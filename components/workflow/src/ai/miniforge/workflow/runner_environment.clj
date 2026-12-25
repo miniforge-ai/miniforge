@@ -535,6 +535,21 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} track-unpublished
+  "PHASE-CTX noting the phase CONTEXT ran, as :execution/unpublished-phases,
+   when the boundary persist that returned RESULT did not put its work on
+   the remote: it was skipped, failed or threw, or committed and held the
+   commit back (`:pushed? false`). Only a persist that pushes clears them,
+   since its push carries every earlier commit. One that finds nothing to
+   commit leaves them: a held persist finds nothing either."
+  [context result phase-ctx]
+  (let [{:keys [pushed? no-changes?]} (when (and (some? result) (dag/ok? result))
+                                        (dag/unwrap result))]
+    (cond
+      (true? pushed?) (dissoc phase-ctx :execution/unpublished-phases)
+      (true? no-changes?) phase-ctx
+      :else (update phase-ctx :execution/unpublished-phases (fnil conj #{}) (boundary-phase context)))))
+
 (defn ^{:stratum 1} warn-pre-acquired-egress!
   "Warn about the egress of a governed capsule its caller acquired before
    the run, as `mf run --sandbox` does: `opts` carries its :executor,

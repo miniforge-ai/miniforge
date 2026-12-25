@@ -87,6 +87,7 @@
    :execution/task-base-refs
    :execution/unpersisted-phases
    :execution/pushed-sha
+   :execution/unpublished-phases
    :execution/mode
    :execution/completed-with-warnings?])
 

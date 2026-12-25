@@ -20,7 +20,8 @@
    outcome of persist-workspace-at-phase-boundary! leaves a log entry
    naming the phase and the reason; a worktree known only to the phase
    context still persists. Each boundary's result is tracked on the run:
-   the phases still unpersisted and the commit last pushed."
+   the phases still unpersisted, those still unpublished and the commit
+   last pushed."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.dag-executor.result :as result]
@@ -71,10 +72,25 @@
                  nil]]
         (is (= commit-2 (:execution/pushed-sha (env/track-pushed r pushed))) (pr-str r))))))
 
+(deftest ^{:stratum 1} test-work-is-unpublished-until-a-push
+  (testing "given a held commit, a rejected or a skipped persist → its phase
+            is unpublished; given nothing to commit → the phases stay as
+            they were; given a push → they clear"
+    (let [at    (fn [phase] {:execution/current-phase phase})
+          held  (env/track-unpublished (at :implement) (result/ok {:persisted? true :pushed? false :commit-sha commit-1}) {})
+          clean (env/track-unpublished (at :verify) (result/ok {:persisted? false :commit-sha nil :no-changes? true}) held)]
+      (is (= #{:implement} (:execution/unpublished-phases held)))
+      (is (= #{:implement} (:execution/unpublished-phases clean)))
+      (doseq [r [(result/err :persist-push-failed "rejected") nil]]
+        (is (= #{:implement :review} (:execution/unpublished-phases (env/track-unpublished (at :review) r clean)))
+            (pr-str r)))
+      (is (nil? (:execution/unpublished-phases
+                 (env/track-unpublished (at :release) (result/ok {:persisted? true :pushed? true :commit-sha commit-3}) clean)))))))
+
 (deftest ^{:stratum 1} test-each-phase-step-tracks-its-boundary-persist
-  (testing "given a rejected push → its phase stays unpersisted and the last
-            pushed commit as it was; given a later push → the phase is
-            cleared and its commit recorded"
+  (testing "given a rejected push → its phase stays unpersisted and
+            unpublished, and the last pushed commit as it was; given a later
+            push → the phase is cleared and its commit recorded"
     (let [control-state (atom {:paused false :stopped false :adjustments {}})
           context  (ctx/create-context {:workflow/id :test :workflow/version "1.0.0"
                                         :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
@@ -87,8 +103,10 @@
         (let [rejected (phase-step/execute-phase [] context {} control-state)
               pushed   (phase-step/execute-phase [] rejected {} control-state)]
           (is (seq (:execution/unpersisted-phases rejected)))
+          (is (seq (:execution/unpublished-phases rejected)))
           (is (nil? (:execution/pushed-sha rejected)))
           (is (empty? (:execution/unpersisted-phases pushed)))
+          (is (empty? (:execution/unpublished-phases pushed)))
           (is (= commit-2 (:execution/pushed-sha pushed))))))))
 
 (deftest ^{:stratum 1} skipped-persist-is-logged-with-its-reason

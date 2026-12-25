@@ -102,7 +102,7 @@
    `runner-phase-step/execute-phase` tracks it."
   [ctx phase result]
   (let [at (assoc ctx :execution/current-phase phase)]
-    (->> (env/track-unpersisted at at result) (env/track-pushed result))))
+    (->> (env/track-unpersisted at at result) (env/track-unpublished at result) (env/track-pushed result))))
 
 (def ^{:stratum 0} ^:private commit-1
   "A commit a boundary persist pushed, as `git rev-parse HEAD` gives it."
@@ -175,8 +175,8 @@
           anomaly (get-in result [:error :data :merge/anomaly])]
       (is (dag/err? result))
       (is (= :anomalies/dag-task-work-not-pushed (:anomaly/category anomaly)))
-      (is (= {:task/branch "task/env-1" :execution/unpersisted-phases [:release :verify]}
-             (select-keys anomaly [:task/branch :execution/unpersisted-phases])))
+      (is (= {:task/branch "task/env-1" :execution/unpublished-phases [:release :verify]}
+             (select-keys anomaly [:task/branch :execution/unpublished-phases])))
       (is (every? #(str/includes? (get-in result [:error :message]) %) ["task/env-1" "release, verify"]))
       (is (nil? (registered result)))
       (is (= 1 (:tasks-failed (run-one-task-plan result)))))))
@@ -194,11 +194,58 @@
       (is (= commit-2 (get-in result [:data :task-commit-sha])))
       (is (= "task/env-1" (:branch (registered result)))))))
 
+(deftest ^{:stratum 1} test-a-governed-task-whose-last-commit-was-held-fails
+  (testing "given a completed governed run whose last boundary committed its
+            work but held it back, as an uninspectable secrets scan does →
+            the task fails, naming the held phase, and no branch is
+            registered"
+    (let [run    (-> completed-governed-run
+                     (boundary :implement (dag/ok {:persisted? true :pushed? true :commit-sha commit-1}))
+                     (boundary :release (dag/ok {:persisted? true :pushed? false :commit-sha commit-2})))
+          result (task-result run)
+          anomaly (get-in result [:error :data :merge/anomaly])]
+      (is (= :anomalies/dag-task-work-not-pushed (:anomaly/category anomaly)))
+      (is (= [:release] (:execution/unpublished-phases anomaly)))
+      (is (str/includes? (get-in result [:error :message]) "release"))
+      (is (nil? (registered result))))))
+
+(deftest ^{:stratum 1} test-a-held-commit-after-a-rejected-push-names-both
+  (testing "given a push rejected at implement and a last boundary that
+            commits but holds the commit back → the task fails, naming
+            both phases"
+    (let [result  (task-result (-> completed-governed-run
+                                   (boundary :implement (dag/err :persist-push-failed "rejected"))
+                                   (boundary :release (dag/ok {:persisted? true :pushed? false :commit-sha commit-2}))))
+          anomaly (get-in result [:error :data :merge/anomaly])]
+      (is (= [:implement :release] (:execution/unpublished-phases anomaly)))
+      (is (str/includes? (get-in result [:error :message]) "implement, release")))))
+
+(deftest ^{:stratum 1} test-a-held-boundary-with-nothing-new-keeps-a-rejected-push
+  (testing "given a push rejected at implement and a last boundary that is
+            held with nothing new to commit, which git-persist! reports as
+            no changes → the task fails, naming implement"
+    (let [result  (task-result (-> completed-governed-run
+                                   (boundary :implement (dag/err :persist-push-failed "rejected"))
+                                   (boundary :release (dag/ok {:persisted? false :commit-sha nil :no-changes? true}))))
+          anomaly (get-in result [:error :data :merge/anomaly])]
+      (is (dag/err? result))
+      (is (= [:implement] (:execution/unpublished-phases anomaly))))))
+
+(deftest ^{:stratum 1} test-a-held-commit-a-later-push-carries-is-done
+  (testing "given a held commit and a later boundary that pushes, which
+            carries the held commit with it → done, with the later commit"
+    (let [result (task-result (-> completed-governed-run
+                                  (boundary :implement (dag/ok {:persisted? true :pushed? false :commit-sha commit-1}))
+                                  (boundary :release (dag/ok {:persisted? true :pushed? true :commit-sha commit-2}))))]
+      (is (dag/ok? result))
+      (is (= commit-2 (get-in result [:data :task-commit-sha]))))))
+
 (deftest ^{:stratum 1} test-a-local-task-is-not-checked-for-pushes
-  (testing "given a completed local run with an unpersisted phase → done,
-            as before, since local mode keeps work in a bundle, not on a
-            remote"
+  (testing "given a completed local run with a held and an unpersisted phase
+            → done, as before, since local mode keeps work in a bundle, not
+            on a remote"
     (let [result (task-result (-> (assoc completed-governed-run :execution/mode :local)
+                                  (boundary :implement (dag/ok {:persisted? true :pushed? false :commit-sha commit-1}))
                                   (boundary :release (dag/err :persist-failed "bundle failed"))))]
       (is (dag/ok? result))
       (is (= "task/env-1" (:branch (registered result)))))))

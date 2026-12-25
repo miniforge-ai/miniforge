@@ -10,7 +10,8 @@
 
 This changes behaviour. A governed DAG task whose run completed while some phase's work never reached the
 remote used to report done. It now fails with `:anomalies/dag-task-work-not-pushed`, naming its branch and those
-phases. Its dependents do not run, and its branch is not registered for them.
+phases. Its dependents do not run, and its branch is not registered for them. This covers a phase whose push
+failed and a phase whose commit was held back from the remote, when no later push carried either.
 
 Each boundary persist that pushes now also records the commit it pushed (`:execution/pushed-sha`), and a done task
 carries the last one as `:task-commit-sha`.
@@ -42,22 +43,45 @@ which is separate from this.
 So a failed push at an intermediate boundary stays a warning. A phase still unpersisted when the run completes
 means no later push carried its work.
 
+A held commit is the other way work misses the remote. A boundary persist holds its commit (`:push? false`) when a
+gate other than `:no-secrets` denied the phase, or when the outgoing-secrets scan could not inspect the worktree
+(`:worktree-uninspectable`). `git-persist!` then commits and returns ok `{:persisted? true :pushed? false}`, and
+`track-unpersisted` clears the phase as it does for any ok result. The next persist with `:push? true` pushes the
+held commit, because the remote is not at HEAD. After the last boundary nothing pushes it: release pushes only its
+own pull request branch, never `task/<environment-id>`. A gate-denied last phase does not complete the run, so a
+held last boundary in a completed run means the secrets scan could not inspect it. Failing the task there is the
+fail-closed result.
+
+So the two ways work misses the remote are tracked as one set, apart from `:execution/unpersisted-phases`, which
+names phases in commit messages. Two sets would leave a gap: after a rejected push, a held boundary with nothing new
+to commit returns ok `{:no-changes? true}`, because a held persist does not ask the remote whether a commit is
+owed. That ok clears the unpersisted phase, and nothing was held.
+
 ## Changes in Detail
 
 1. `dag_task_execution.clj`:
-   1. New `unpushed-work-anomaly`. For a completed run in governed mode with `:execution/unpersisted-phases`, it
+   1. New `unpushed-work-anomaly`. For a completed run in governed mode with `:execution/unpublished-phases`, it
       returns `{:anomaly/category :anomalies/dag-task-work-not-pushed}` with a catalog message
       (`:dag/task-work-not-pushed`), `:task/branch` and the phases, sorted.
    2. `run-mini-workflow` fails the task with it rather than reporting done. A done task carries
       `:task-commit-sha` from `:execution/pushed-sha`, and `workflow-result->dag-result` passes it on.
    3. `workflow-result->dag-result` already passes any `:anomaly/category` map through as the error's message,
       and keeps it under `:merge/anomaly`. So the new anomaly reaches the DAG's result with no change there.
-2. `runner_environment.clj`: new `track-pushed` sets `:execution/pushed-sha` when a boundary persist pushed a commit.
-   A held commit (`:pushed? false`), a clean worktree, a skipped or a failed persist keep the last one.
-3. `runner_phase_step.clj`: `execute-phase` applies `track-pushed` after `track-unpersisted`, to the same persist
-   result.
-4. `checkpoint_store_records.clj`: `:execution/pushed-sha` is checkpointed, so a resumed task keeps it.
-   `context.clj` documents the key.
+2. `runner_environment.clj`:
+   1. New `track-pushed` sets `:execution/pushed-sha` when a boundary persist pushed a commit. A held commit
+      (`:pushed? false`), a clean worktree, a skipped or a failed persist keep the last one.
+   2. New `track-unpublished` adds the phase to `:execution/unpublished-phases` when its persist did not push its
+      work: it was skipped, failed or threw, or committed and held the commit. Only a persist that pushes clears the
+      set, since its push carries every earlier commit. One that finds nothing to commit leaves it, since a held
+      persist finds nothing either. With `:push? true`, git-persist! reports no changes only when the remote is
+      already at HEAD, so keeping the set there fails closed and loses nothing. `track-unpersisted` is unchanged,
+      so a later commit message still names only phases whose work it commits.
+3. `runner_phase_step.clj`: `execute-phase` applies `track-unpublished` and `track-pushed` after
+   `track-unpersisted`, to the same persist result.
+4. The anomaly carries `:execution/unpublished-phases`, and its message names them. The catalog text says the work
+   was not pushed and no later push carried it.
+5. `checkpoint_store_records.clj`: `:execution/pushed-sha` and `:execution/unpublished-phases` are checkpointed,
+   so a resumed task keeps them. `context.clj` documents both keys.
 
 The check sits where a DAG task is judged done, not in the runner. A run's FSM reaches `:completed` inside the
 phase step, before that step's boundary persist runs, and a terminal state is not rewritten
@@ -66,7 +90,8 @@ its work with its own push.
 
 Local mode is not checked. It keeps work in a bundle, not on a remote, and its persist never pushes. A governed run
 cannot skip its environment (`refuse-skipped-environment-conflict!`), so in governed mode a phase stays unpersisted
-only when its persist was rejected, threw, or found a secret.
+only when its persist was rejected, threw, or found a secret, and a phase is unpublished for those reasons or a
+held commit.
 
 ## Testing Plan
 
@@ -76,18 +101,31 @@ only when its persist was rejected, threw, or found a secret.
          phases. No branch is registered, and a one-task plan reports it failed.
       2. A push rejected at one boundary and a later one that succeeds: the task is done with the later commit as
          `:task-commit-sha`, and its branch is registered.
-      3. Local mode with an unpersisted phase: done, as before.
+      3. A governed run whose last boundary held its commit: the task fails, its unpublished phases are
+         `[:release]`, and no branch is registered.
+      4. A push rejected at implement, then a last boundary that holds its commit: the task fails, naming both.
+      5. A push rejected at implement, then a last boundary held with nothing new to commit, which git-persist!
+         reports as no changes: the task fails, naming implement.
+      6. A held commit and a later boundary that pushes: done, with the later commit.
+      7. Local mode with a held and an unpersisted phase: done, as before.
    2. `runner_environment_persist_test`:
       1. `track-pushed` records a pushed commit, and keeps the last one for a held commit, a clean worktree, a
          rejected and a skipped persist.
-      2. Two `execute-phase` steps, with the phase step and the boundary persist stubbed: a rejected push, then a
-         pushed one. The phase is cleared and the commit recorded.
-   3. `checkpoint_store_test`: `:execution/pushed-sha` survives a checkpoint.
+      2. `track-unpublished` adds the phase for a held commit, a rejected and a skipped persist, keeps the set
+         through a clean worktree, and clears it on a push.
+      3. Two `execute-phase` steps, with the phase step and the boundary persist stubbed: a rejected push, then a
+         pushed one. The phase is unpersisted and unpublished after the first, both cleared after the second, and
+         the commit recorded.
+   3. `checkpoint_store_test`: `:execution/pushed-sha` and `:execution/unpublished-phases` survive a checkpoint.
 2. Mutants, each run against the two namespaces above:
    1. The final check removed.
    2. The check applied in local mode too.
    3. `track-pushed` not applied in `execute-phase`.
    4. A commit recorded without a push.
+   5. `track-unpublished` not applied in `execute-phase`.
+   6. The final check reads `:execution/unpersisted-phases` instead.
+   7. `track-unpublished` clears the set on a clean worktree.
+   8. `track-unpublished` adds nothing for a held commit.
 3. The workflow namespaces whose tests run a phase step, a boundary persist or a DAG task. Results are under Results
    below.
 4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
@@ -98,13 +136,19 @@ only when its persist was rejected, threw, or found a secret.
 1. `dag_task_execution_test`, `runner_environment_persist_test`, `checkpoint_store_test`,
    `runner_iteration_control_test`, `runner_extended_test`, `runner_environment_test`,
    `environment_notifications_test`, `stop_signal_test`, `dag_orchestrator_test`, `dag_resilience_failover_test`,
-   `dag_finalize_test` and `runner_test`: 175 tests, 515 assertions, no failure.
-2. The new tests take 0.1 ms to 40 ms each, warm. The slowest is the checkpoint round trip, at 39.8 ms.
-3. Each mutant fails tests, out of 17 tests and 53 assertions in the two namespaces:
-   1. The final check removed: 5 failures and 1 error.
+   `dag_finalize_test` and `runner_test`: 180 tests, 533 assertions, no failure.
+2. The new tests take 0.1 ms to 0.2 ms each, warm. The checkpoint round trip takes 43.8 ms.
+3. Each mutant fails tests, out of 22 tests and 70 assertions in the two namespaces:
+   1. The final check removed: 11 failures and 3 errors.
    2. The check applied in local mode too: 2 failures.
    3. `track-pushed` not applied: 1 failure.
    4. A commit recorded without a push: 1 failure.
+   5. `track-unpublished` not applied: 1 failure.
+   6. The final check reads `:execution/unpersisted-phases`: 6 failures and 2 errors.
+   7. A clean worktree clears the set: 5 failures.
+   8. A held commit adds nothing: 9 failures and 1 error.
+4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+   warning.
 
 ## Deployment Plan
 
@@ -115,8 +159,11 @@ branch and phases.
 
 ## Related Issues/PRs
 
-1. The capsule merge of a task's parents (`feat/capsule-parent-merge`) checks each parent against the commit its
-   task pushed. The workflow PR after this one passes that commit, `:task-commit-sha`.
+1. The capsule merge of a task's parents (#3361) checks each parent against the commit its task pushed. The
+   workflow PR after this one passes that commit, `:task-commit-sha`.
+2. For that PR: a task's release pushes its own pull request branch, not the task's branch. Dependents resolve and
+   pin the task's branch, `task/<environment-id>`, so `:task-commit-sha` is the last commit pushed there, never the
+   release push's.
 
 ## Checklist
 
@@ -124,4 +171,6 @@ branch and phases.
 - [x] A failed push that a later push makes good stays a warning
 - [x] Local mode is unchanged
 - [x] The last pushed commit is recorded only when a push succeeded
+- [x] A commit held back from the remote at the task's end fails the task like a failed push
+- [x] A rejected push stays failing through a later held boundary, with or without a new commit
 - [ ] Every Copilot finding fixed or answered

@@ -97,20 +97,20 @@
 
 (defn ^{:stratum 0} unpushed-work-anomaly
   "The failure of a governed task whose run RESULT completed while phases
-   it ran are still unpersisted (`:execution/unpersisted-phases`): their
-   work is not on BRANCH on the remote, which the task's dependents and
-   its pull request read. A push that failed at an earlier boundary and
-   succeeded at a later one leaves no phase unpersisted. Nil otherwise, and
-   always in local mode, which keeps work in a bundle, not on a remote."
+   it ran are still unpublished (`:execution/unpublished-phases`): their
+   work is not on BRANCH on the remote, which the task's dependents merge.
+   A push that failed or was held at an earlier boundary and succeeded at
+   a later one leaves none. Nil otherwise, and always in local mode, which
+   keeps work in a bundle, not on a remote."
   [result branch]
-  (let [phases (sort-by name (:execution/unpersisted-phases result))]
+  (let [phases (sort-by name (:execution/unpublished-phases result))]
     (when (and (= :governed (:execution/mode result)) (seq phases))
       {:anomaly/category :anomalies/dag-task-work-not-pushed
        :anomaly/message (messages/t :dag/task-work-not-pushed
                                     {:branch (str branch)
                                      :phases (str/join ", " (map name phases))})
        :task/branch branch
-       :execution/unpersisted-phases (vec phases)})))
+       :execution/unpublished-phases (vec phases)})))
 
 (defn ^{:stratum 0} workflow-result->dag-result [task-id description wf-result]
   (if (:success? wf-result)

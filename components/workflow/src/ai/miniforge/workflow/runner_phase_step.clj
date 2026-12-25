@@ -101,6 +101,7 @@
                                          ctx/transition-to-failed)
         persisted (env/persist-workspace-at-phase-boundary! context stepped)
         phase-context (->> (env/track-unpersisted context stepped persisted)
+                           (env/track-unpublished context persisted)
                            (env/track-pushed persisted))
         ran (:execution/current-phase context)
         error-message (ran-phase-rate-limit-message ran phase-context control-state)]

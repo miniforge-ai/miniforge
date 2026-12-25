@@ -71,6 +71,9 @@
    :execution/unpersisted-phases — Phases whose boundary persist committed
                                  nothing; the next boundary commit names them
    :execution/pushed-sha       — The commit a boundary persist last pushed
+   :execution/unpublished-phases — Phases whose boundary persist did not
+                                 push their work, until a later persist
+                                 pushes
    :execution/gate-failure-history — Every gate-denied phase result's
                                  {:phase :gate-failures}, oldest first;
                                  :execution/phase-results keeps only the
