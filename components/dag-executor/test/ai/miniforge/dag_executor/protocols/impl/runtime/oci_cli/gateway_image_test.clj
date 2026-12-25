@@ -208,17 +208,23 @@
         (is (= "FAKE cannot delete" (get-in r [:error :data :cleanup])))))))
 
 (deftest ^{:stratum 1} test-a-build-stores-its-id-under-the-claim-lock
-  (let [started (promise)
+  ;; The build's thread is BLOCKED once it waits to enter the lock this
+  ;; test holds, so the check below runs after its attempt to store.
+  (let [worker  (promise)
         proceed (promise)
         k       [:podman "podman" "fake-sha"]
         running (gateway-image/claim! k nil (fn []
-                                             (deliver started true)
+                                             (deliver worker (Thread/currentThread))
                                              @proceed
-                                             (result/ok {:image id})))]
-    (deref started 1000 nil)
+                                             (result/ok {:image id})))
+        ^Thread w (deref worker 1000 nil)]
     (locking gateway-image/builds
       (deliver proceed true)
-      (Thread/sleep 50)
+      (is (loop [n 0]
+            (cond (= "BLOCKED" (str (.getState w))) true
+                  (< n 5000)                        (do (Thread/sleep 1) (recur (inc n)))
+                  :else                             false))
+          "the build waits on the claim lock")
       (is (nil? (get @gateway-image/built-ids k)) "the id waits for the lock")
       (is (contains? @gateway-image/builds k)))
     (is (= id (get-in (deref running 1000 nil) [:data :image])))
