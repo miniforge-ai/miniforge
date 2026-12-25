@@ -34,6 +34,7 @@
     :refer [default-exec-timeout-ms run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -137,9 +138,10 @@
    again. The build runs on its own thread, one per key at a time, and an
    acquisition waits on it at most `wait-ms`: past that it fails with
    `:egress/gateway-image-building`, and the build goes on, keeping its id
-   for a later acquisition. A failed build, one that throws included, is
-   `:egress/gateway-image-failed` and is not kept, so the next acquisition
-   builds again."
+   for a later acquisition. A failed build, one that throws an exception
+   included, is `:egress/gateway-image-failed` and is not kept, so the next
+   acquisition builds again. An Error or an interrupt in the cause chain
+   (`cleanup/fatal-cause`) propagates, out of the deref that waits on it."
   [descriptor wait-ms]
   (if-let [dockerfile (resource-bytes (images/dockerfile :gateway))]
     (let [k    [(descriptor/kind descriptor) (descriptor/executable descriptor) (sha256-hex dockerfile)]
@@ -156,7 +158,9 @@
                                           r)
                                         (catch Object _
                                           (let [t (:throwable &throw-context)]
-                                            (failed (or (ex-message t) (.getName (class t))))))
+                                            (if (cleanup/fatal-cause t)
+                                              (cleanup/propagate! t)
+                                              (failed (or (ex-message t) (.getName (class t)))))))
                                         (finally (locking builds (swap! builds dissoc k)))))]
                               (swap! builds assoc k f)
                               f)))

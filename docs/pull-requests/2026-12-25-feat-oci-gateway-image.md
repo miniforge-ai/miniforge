@@ -36,8 +36,9 @@ from the id its own build wrote, as §8.3 requires.
       the runtime can reach another store, such as rootless and rootful Podman or another connection, which the
       descriptor does not name. A miss drops the id and builds again. A failed build is not kept, so the next
       acquisition builds again.
-   2. One build runs per key at a time, on its own thread, which turns anything the build throws into
-      `:egress/gateway-image-failed`. A call that finds one running waits on it, at most
+   2. One build runs per key at a time, on its own thread, which turns an exception the build throws into
+      `:egress/gateway-image-failed`. An Error or an interrupt in the cause chain (`resource-cleanup`'s
+      `fatal-cause`) propagates instead, out of the caller's deref. A call that finds one running waits on it, at most
       `wait-ms`. Past that it fails with `:egress/gateway-image-building`, and the build goes on and keeps its
       id for a later acquisition in the process. The message says so, says that the layers fetched so far stay
       cached, and says to retry the run.
@@ -64,7 +65,8 @@ from the id its own build wrote, as §8.3 requires.
       without another build.
    5. A build that fails, writes no id or writes something that is not an id is refused, and the next call
       builds again. So is a build whose runtime command throws: the waiting caller gets
-      `:egress/gateway-image-failed` with the exception's message, not an `ExecutionException`.
+      `:egress/gateway-image-failed` with the exception's message, not an `ExecutionException`. An
+      `AssertionError` from the runtime command propagates, and `builds` is left empty.
    6. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
       and its user is 1000:1000.
 2. `dockerfile-pins-test` reads the gateway Dockerfile as well and finds its download pinned and checked.

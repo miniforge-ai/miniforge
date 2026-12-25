@@ -144,6 +144,12 @@
       (ensure! podman)
       (is (= 2 @starts) "the next acquisition builds again"))))
 
+(deftest ^{:stratum 1} test-an-error-in-the-build-propagates-and-is-not-kept
+  (with-redefs [process/run-runtime-timed (fn [& _] (throw (AssertionError. "FAKE fatal")))]
+    (let [e (is (thrown? java.util.concurrent.ExecutionException (ensure! podman)))]
+      (is (instance? AssertionError (some-> e .getCause)))))
+  (is (empty? @gateway-image/builds)))
+
 (deftest ^{:stratum 1} test-the-gateway-image-has-the-clojure-images-base-and-babashka
   (is (= (instructions :clojure "FROM") (instructions :gateway "FROM")))
   (is (= (filter #(str/starts-with? % "ARG BB_") (instructions :clojure "ARG"))
