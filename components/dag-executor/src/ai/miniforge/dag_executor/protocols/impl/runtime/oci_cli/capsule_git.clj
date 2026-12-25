@@ -97,16 +97,28 @@
       (into ["--" clone-url workdir])))
 
 (defn ^{:stratum 0} repo-name
-  "REPO-URL as text may show it: its host and path, with no scheme,
-   userinfo, query or fragment. `git-remote` strips userinfo from http(s)
-   URLs only; an ssh:// URL can still carry a password, and any URL a
-   token in its query."
+  "REPO-URL as text may show it, with no credential. A URL with a scheme
+   shows its host and path, with no scheme, userinfo, query or fragment.
+   An scp-like `[user@]host:path` shows host and path, and a local path
+   shows as it is: `@`, `?` and `#` are literal in both. A remote-helper
+   address, `<transport>::<address>`, shows its transport and its
+   address, shown this way when it is a URL with a scheme, else
+   withheld, since an opaque address can hold anything. `git-remote`
+   strips userinfo from http(s) URLs only; an ssh:// URL or a helper's
+   URL can still carry a password, and any URL a token in its query."
   [repo-url]
-  (let [url     (first (str/split (str repo-url) #"[?#]" 2))
-        no-auth (fn [s] (str/replace-first s #"^[^/]*@" ""))]
-    (if-let [[_ after-scheme] (re-matches #"(?i)[a-z][a-z0-9+.-]*://(.*)" url)]
-      (no-auth after-scheme)
-      (no-auth url))))
+  (let [url    (str repo-url)
+        helper (re-matches #"([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
+        scheme (re-matches #"(?i)[a-z][a-z0-9+.-]*://(.*)" (first (str/split url #"[?#]" 2)))
+        scp    (re-matches #"(?:[^/]*@)?([^@/:]+:.*)" url)]
+    (cond
+      helper (let [[_ transport address] helper]
+               (str transport "::" (if (re-matches #"(?i)[a-z][a-z0-9+.-]*://.*" address)
+                                     (repo-name address)
+                                     (messages/t :oci/helper-address-withheld))))
+      scheme (str/replace-first (second scheme) #"^[^/]*@" "")
+      scp    (second scp)
+      :else  url)))
 
 (defn- ^{:stratum 0} network-command-for
   "`cmd` as a remote command runs with credential env `env`: with no HTTP
@@ -137,10 +149,14 @@
    `checked-out-branch-command` in it. A failed lookup is returned as it
    is. A lookup that prints no branch has no base branch: the clone of a
    remote whose HEAD is detached at a commit no branch points to, or
-   names a branch the remote does not have. That is an error naming the
-   repository by its `repo-name`, in its text and its data."
+   names a branch the remote does not have, or of an empty remote. That
+   is an error naming the repository by its `repo-name`, in its text and
+   its data. Only empty lines of the lookup's output are dropped, not
+   whitespace: git allows a branch name to end in non-ASCII whitespace,
+   such as U+2003."
   [branch listed repo-url]
-  (let [checked-out (when (result/ok? listed) (not-empty (str/trim (str (get-in listed [:data :stdout])))))
+  (let [checked-out (when (result/ok? listed)
+                      (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))
         repo        (repo-name repo-url)]
     (cond
       branch               (result/ok (str branch))

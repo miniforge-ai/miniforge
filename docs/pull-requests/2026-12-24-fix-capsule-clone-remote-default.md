@@ -20,14 +20,24 @@ If the lookup succeeds and finds no branch checked out, the bootstrap
 fails with `:capsule-default-branch-unresolved` and the catalog text
 `:oci/default-branch-unresolved`, which names the repository. That
 happens when the remote's HEAD is detached at a commit no branch points
-to, or names a branch the remote does not have. A lookup that fails,
+to, names a branch the remote does not have, or the remote is empty.
+The text says to name a branch, or to push a first commit to an empty
+repository. A lookup that fails,
 such as when the container stops after cloning, is returned as it is.
 As with any failed bootstrap, the container is removed.
 
-The error names the repository by host and path only (`repo-name`), in
+The error names the repository without a credential (`repo-name`), in
 its text and its `:repo` data. `git-remote` already strips userinfo
-from http(s) URLs, but not from an `ssh://user:password@` URL, and no
-URL's query or fragment, which can hold a token.
+from http(s) URLs, but not from an `ssh://user:password@` URL, a URL a
+remote helper wraps (`<transport>::<url>`), or any URL's query or
+fragment, which can hold a token. A URL with a scheme shows its host
+and path; a helper shows its transport, and its URL shown that way or
+`<address withheld>` for an opaque address; an scp-like address shows
+`host:path`; a local path shows as it is.
+
+The lookup's output is split on newlines and only empty lines are
+dropped. Trimming it also dropped non-ASCII whitespace, which git
+allows at the end of a branch name.
 
 ## Motivation
 
@@ -46,11 +56,11 @@ checked out costs one local git command and no network.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the branch the clone checked out, else the typed error. `repo-name`: a URL's host and path, for the error. `bootstrap-workspace!` uses them and no longer defaults to "main". |
-| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`. |
-| `capsule_clone_default_branch_test.clj` (new) | Five tests of the functions. |
+| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the branch the clone checked out, else the typed error. `repo-name`: the repository for the error, with no credential. `bootstrap-workspace!` uses them and no longer defaults to "main". |
+| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, and `:oci/helper-address-withheld` for an opaque helper address. |
+| `capsule_clone_default_branch_test.clj` (new) | Seven tests of the functions. |
 | `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. |
-| `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Five tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config. |
+| `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config. |
 
 What a remote's HEAD does to a clone with no `--branch`, checked with
 git 2.54:
@@ -68,6 +78,12 @@ git 2.54:
    sha then failed with a generic error.
 5. A tag with the default branch's name: the lookup prints the branch's
    name. `symbolic-ref --short` printed `heads/develop` for this.
+6. An empty remote: `git clone` succeeds with a warning, the clone's
+   HEAD is unborn, the lookup prints nothing, and the bootstrap fails
+   with the typed error. `git clone --branch main` of it fails, so the
+   text also gives the step for an empty repository.
+7. A branch ending in U+2003 (an em space): `check-ref-format` accepts
+   it, the clone checks it out, and the lookup prints its exact bytes.
 
 ## Testing Plan
 
@@ -97,6 +113,13 @@ is: no system config and no `init.defaultBranch`.
       at the branch's sha.
    5. A bare remote whose HEAD names a missing branch: the typed error,
       naming the repository.
+   6. An empty bare remote: the typed error, with the catalog text.
+   The component tests also cover `repo-name` for a helper wrapping a
+   URL with a password (helper, host and path), an opaque helper
+   address (withheld), a local path and an scp-like address with
+   literal `@`, `?` and `#` (kept), and an scp-like address with
+   `user:password@` (dropped); and `cloned-base-branch` keeping a
+   branch name that ends in U+2003.
 3. The OCI executor's existing tests that call `bootstrap-workspace!`:
    `oci-cli-fake-runtime-test`, `oci-cli-test`,
    `oci-cli-security-gate-test` and `session-mount-test`.
@@ -139,6 +162,16 @@ a swallowed lookup error, 1 failed assertion; `symbolic-ref` back, 6.
 The component tests take under 1 ms and the five integration tests 301
 to 580 ms.
 
+After the second review's fixes, the namespaces they touch,
+`capsule-clone-default-branch-test`, `oci-cli-test` and
+`capsule-clone-default-branch-integration-test`: 88 tests and 308
+assertions, 0 failures, 0 errors. Each new mutant was caught: a helper
+address shown as it is, 2 failed and 0 erred; the trim back, 1 failed
+and 0 erred; an scp-like path cut at `?`, 1 failed and 0 erred; a local
+path cut at `@` and `?`, 2 failed and 0 erred. The component tests take
+0 ms or less and the six integration tests 117 to 390 ms. clj-kondo: 0
+errors, 0 warnings. `bb lint:stratum-files`: clean.
+
 ### Review fixes
 
 Copilot's review of f04ed25ee:
@@ -156,6 +189,23 @@ Copilot's review of f04ed25ee:
    environment without `GIT_*` variables, with `GIT_CONFIG_GLOBAL`
    `/dev/null` and `GIT_CONFIG_NOSYSTEM` 1, for fixture setup and for
    the host adapter.
+
+### Second review's fixes
+
+Copilot's review of 11ce0d19dd:
+
+1. Thread 5056258971: a remote-helper address wrapping a URL with a
+   password showed the password in the error and its `:repo`.
+   `repo-name` now shows a helper's transport and its URL's host and
+   path, or withholds an opaque address. Local and scp-like paths keep
+   literal `@`, `?` and `#`, and an scp-like address loses only its
+   user part.
+2. Thread 5056258996: an empty remote reached the error, whose step,
+   naming a branch, does not work for it. The text now also says to
+   push a first commit to an empty repository.
+3. Thread 5056259014: `str/trim` dropped U+2003 and other non-ASCII
+   whitespace that git allows in a branch name, so `:base-branch` could
+   name another branch. Only empty lines are dropped now.
 
 ## Deployment Plan
 

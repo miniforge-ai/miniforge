@@ -170,6 +170,20 @@
             (is (= {:repo (str bare)} (get-in r [:error :data]))))))
       (finally (delete-tree! root)))))
 
+(deftest ^{:stratum 2} test-an-empty-remote-fails-the-bootstrap-with-the-typed-error
+  (let [root (temp-dir)]
+    (try
+      (let [empty-remote (io/file root "empty.git")
+            work         (io/file root "work")]
+        (git! root "init" "-q" "--bare" (str empty-remote))
+        (testing "given an empty remote, which clones with an unborn HEAD → the
+                  typed error with the catalog text, which covers an empty remote"
+          (let [r (bootstrap empty-remote work {})]
+            (is (= :capsule-default-branch-unresolved (get-in r [:error :code])))
+            (is (= (messages/t :oci/default-branch-unresolved {:repo (str empty-remote)})
+                   (get-in r [:error :message]))))))
+      (finally (delete-tree! root)))))
+
 (use-fixtures :each with-isolated-git)
 
 (comment

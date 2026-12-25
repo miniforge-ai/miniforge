@@ -49,6 +49,25 @@
         (is (= {:repo shown} (get-in r [:error :data])) url)
         (is (not (re-find #"4242|tok-|pass" (pr-str r))) url)))))
 
+(deftest ^{:stratum 0} test-a-remote-helper-address-is-shown-without-its-credential
+  (testing "given a helper wrapping a URL with a password → the helper, and
+            the URL's host and path"
+    (is (= "persistent-https::h/o/r.git"
+           (capsule-git/repo-name "persistent-https::https://user:pw-4242@h/o/r.git?t=tok-4242"))))
+  (testing "given a helper with an opaque address → the helper, and the
+            address withheld"
+    (is (= (str "ext::" (messages/t :oci/helper-address-withheld))
+           (capsule-git/repo-name "ext::ssh -i key-4242 h %S o/r.git")))))
+
+(deftest ^{:stratum 0} test-local-and-scp-paths-keep-their-literal-characters
+  (testing "given a local path with @, ? and # → the path as it is"
+    (is (= "/srv/a@b/r?x#y" (capsule-git/repo-name "/srv/a@b/r?x#y")))
+    (is (= "a@b/r" (capsule-git/repo-name "a@b/r"))))
+  (testing "given an scp-like address → no user or password, and the path
+            as it is"
+    (is (= "h:o/r@v2.git?x#y" (capsule-git/repo-name "git@h:o/r@v2.git?x#y")))
+    (is (= "h:o/r.git" (capsule-git/repo-name "user:pw-4242@h:o/r.git")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} unresolved?
@@ -79,6 +98,10 @@
   (testing "given no name and a lookup that prints one branch → that branch"
     (is (= (result/ok "develop")
            (capsule-git/cloned-base-branch nil (result/ok {:stdout "\n\ndevelop\n\n"}) repo-url))))
+  (testing "given no name and a branch ending in U+2003, which git allows →
+            that exact name, not one trimmed to another branch's"
+    (is (= (result/ok "release\u2003")
+           (capsule-git/cloned-base-branch nil (result/ok {:stdout "\nrelease\u2003\n\n"}) repo-url))))
   (testing "given no name and a lookup that prints no branch → an error naming the repository, not \"main\""
     (is (unresolved? (capsule-git/cloned-base-branch nil (result/ok {:stdout "\n\n"}) repo-url)))))
 
