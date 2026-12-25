@@ -74,35 +74,35 @@
       (let [[_ opts'] (preparation/acquire-environment child-workflow {} opts)]
         [@seen opts']))))
 
-(deftest ^{:stratum 1} a-child-keeps-the-parents-earlier-deadline-test
+(deftest ^{:stratum 1} test-a-child-keeps-the-parents-earlier-deadline
   (let [time-left (- (:deadline-ms parent-limit) child-start-ms)]
-    (testing "a governed child gets the parent's deadline and the time left"
+    (testing "given a governed child → it gets the parent's deadline and the time left"
       (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
              (:run-time-limit (time-limit/with-run-time-limit
                                child-workflow {:execution-mode :governed :run-time-limit parent-limit}
                                child-start-ms)))))
-    (testing "a local child inherits the deadline too"
+    (testing "given a local child → it inherits the deadline too"
       (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
              (:run-time-limit (time-limit/with-run-time-limit
                                child-workflow {:run-time-limit parent-limit} child-start-ms)))))
-    (testing "a child's own limit wins when it ends first"
+    (testing "given a child limit that ends first → the child's own limit wins"
       (is (= {:time-limit-ms 5000 :deadline-ms (+ child-start-ms 5000)}
              (:run-time-limit (time-limit/with-run-time-limit
                                {:workflow/config {:max-total-time-seconds 5}}
                                {:execution-mode :governed :run-time-limit parent-limit}
                                child-start-ms)))))
-    (testing "a child started after the deadline has no time left"
+    (testing "given a child started after the deadline → it has no time left"
       (is (= -5000 (get-in (time-limit/with-run-time-limit
                             child-workflow {:run-time-limit parent-limit}
                             (+ (:deadline-ms parent-limit) 5000))
                            [:run-time-limit :time-limit-ms]))))))
 
-(deftest ^{:stratum 1} a-dag-task-run-inherits-the-limit-test
+(deftest ^{:stratum 1} test-a-dag-task-run-inherits-the-limit
   (is (= parent-limit (:run-time-limit (sub-workflow/task-sub-opts {:execution/time-limit parent-limit}))))
   (is (not (contains? (sub-workflow/task-sub-opts {}) :run-time-limit))
       "a run without a limit passes none"))
 
-(deftest ^{:stratum 1} a-child-launched-after-the-deadline-is-refused-test
+(deftest ^{:stratum 1} test-a-child-launched-after-the-deadline-is-refused
   (with-redefs [clock/now-ms (constantly (:deadline-ms parent-limit))
                 environment/acquire-execution-environment! (fn [_ _] (throw (ex-info "launched" {})))]
     (let [[acquired opts'] (preparation/acquire-environment child-workflow {}
@@ -115,14 +115,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-governed-childs-capsule-stops-by-the-parents-deadline-test
+(deftest ^{:stratum 2} test-a-governed-childs-capsule-stops-by-the-parents-deadline
   (let [[env-opts opts'] (capture-child-acquisition {:execution-mode :governed
                                                      :run-time-limit parent-limit})]
     (is (= (:deadline-ms parent-limit) (:deadline-ms env-opts))
         "the capsule is given the parent's deadline, not a limit of its own")
     (is (= (:deadline-ms parent-limit) (get-in opts' [:run-time-limit :deadline-ms])))))
 
-(deftest ^{:stratum 2} the-dag-starts-no-batch-past-the-deadline-test
+(deftest ^{:stratum 2} test-the-dag-starts-no-batch-past-the-deadline
   (let [now      (atom parent-start-ms)
         launched (atom [])
         [logger _] (log/collecting-logger)
@@ -142,7 +142,7 @@
     (is (= 1 (:tasks-unreached result)))
     (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))))
 
-(deftest ^{:stratum 2} a-paused-dag-past-its-deadline-launches-nothing-test
+(deftest ^{:stratum 2} test-a-paused-dag-past-its-deadline-launches-nothing
   (let [launched (atom [])
         [logger _] (log/collecting-logger)
         result (with-redefs [clock/now-ms (constantly (:deadline-ms parent-limit))
@@ -156,9 +156,9 @@
     (is (empty? @launched))
     (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))))
 
-(deftest ^{:stratum 2} a-task-failing-at-the-deadline-gives-the-timeout-test
-  (testing "root fails as the deadline passes and takes left down with it,
-            so no task is ready; the DAG still returns the run's timeout"
+(deftest ^{:stratum 2} test-a-task-failing-at-the-deadline-gives-the-timeout
+  (testing "given root fails as the deadline passes and takes left down with it,
+            so no task is ready → the DAG still returns the run's timeout"
     (let [now (atom parent-start-ms)
           [logger entries] (log/collecting-logger)
           result (with-redefs [clock/now-ms (fn [] @now)
@@ -173,8 +173,8 @@
       (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))
       (is (logged? entries :dag/deadline-passed)))))
 
-(deftest ^{:stratum 2} a-rate-limit-cooldown-ends-at-the-deadline-test
-  (testing "root is rate-limited for 10 minutes with 30 s left; the
+(deftest ^{:stratum 2} test-a-rate-limit-cooldown-ends-at-the-deadline
+  (testing "given root rate-limited for 10 minutes with 30 s left → the
             cooldown is cut to the 30 s, and the run then times out"
     (let [now (atom parent-start-ms)
           slept (atom [])
@@ -188,9 +188,9 @@
       (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))
       (is (= 100 (get-in result [:metrics :tokens])) "the rate-limited batch's spend is kept"))))
 
-(deftest ^{:stratum 2} a-rate-limit-at-the-deadline-does-not-pause-the-run-test
-  (testing "root is rate-limited for 3 hours, which would checkpoint and
-            pause the run, but the deadline passed while it ran: the run
+(deftest ^{:stratum 2} test-a-rate-limit-at-the-deadline-does-not-pause-the-run
+  (testing "given root rate-limited for 3 hours, which would checkpoint and
+            pause the run, and the deadline passed while it ran → the run
             times out, and no pause or resume hint is published"
     (let [now (atom parent-start-ms)
           stream (es/create-event-stream {:sinks []})

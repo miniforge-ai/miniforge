@@ -112,7 +112,7 @@
             its result is returned"
     (is (= passing-run (verify/with-test-run-slot nil nil (constantly passing-run))))))
 
-(deftest ^{:stratum 1} the-test-timeout-is-cut-to-the-time-left-test
+(deftest ^{:stratum 1} test-the-test-timeout-is-cut-to-the-time-left
   (testing "given a minute left before the run's deadline → the test
             command's timeout is at most that minute, not the 30-minute
             default; with no deadline it is the default"
@@ -193,7 +193,7 @@
       (is (not (realized? ran)))
       (is (= 0 (.availablePermits slots))))))
 
-(deftest ^{:stratum 2} the-deadline-ends-a-wait-for-a-slot-test
+(deftest ^{:stratum 2} test-the-deadline-ends-a-wait-for-a-slot
   (testing "given no free slot and 30 ms left before the run's deadline →
             the wait ends, no tests run, and no permit is added"
     (let [slots  (Semaphore. 0 true)
@@ -205,7 +205,7 @@
       (is (not (realized? ran)))
       (is (= 0 (.availablePermits slots))))))
 
-(deftest ^{:stratum 2} enter-verify-after-the-deadline-runs-no-tests-test
+(deftest ^{:stratum 2} test-verify-after-the-deadline-runs-no-tests
   (testing "given a run whose deadline has passed → verify takes the free
             slot, runs no tests, reports the deadline and frees the slot"
     (let [slots (Semaphore. 1 true)

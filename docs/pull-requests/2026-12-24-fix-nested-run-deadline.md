@@ -165,7 +165,8 @@ Run with a temporary `MINIFORGE_HOME`:
    deadline, a child acquired after the deadline launches nothing, the
    DAG starts no batch past the deadline, and a paused DAG past its
    deadline launches nothing.
-3. `stop-signal-test`: the DAG pause wait still ends on a cancel.
+3. `stop-signal-test`: the DAG pause wait still ends on a cancel. Its
+   test changes only an argument, so it keeps its name.
 4. `run-deadline-inheritance-test` also covers the sweep's DAG fixes: a
    rate limit at the deadline does not pause the run, a cooldown ends
    at the deadline, and a task failing at the deadline gives the run's
@@ -191,7 +192,21 @@ Run with a temporary `MINIFORGE_HOME`:
 10. clj-kondo reports nothing on the changed files, and
     `bb lint:stratum-files` passes on them.
 
-RESULTS
+Results, before the test renames:
+
+1. The 18 namespaces of the changed components' and project's deadline,
+   merge, verify and DAG tests: 153 tests, 592 assertions, 0 failures,
+   0 errors.
+2. The 12 replaced-function mutants were each caught (1 to 10 failures
+   or errors each), and so were the 5 source mutants (1 or 2 failures
+   each).
+3. The new tests take 33 ms or less each, except
+   `test-merge-git-ends-at-the-deadline` (350 ms), which is under
+   `projects/miniforge/test`.
+
+The new tests were then renamed to `test-<behavior>`, with their
+`testing` strings in the "given … → …" form (dewey 400). After the
+rename, the four namespaces that hold them gave 22 tests, 71 assertions, 0 failures, 0 errors.
 
 ## Deployment Plan
 
@@ -211,5 +226,8 @@ None. Merge in order, back to back: #3332, #3328, this PR, then #3339.
       error, the run's `:pipeline-timeout` error, catalog text
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
-- [x] New tests are under the components' `test` directories, each well
-      under 100 ms
+- [x] New tests of 100 ms or more are under `projects/miniforge/test`;
+      the rest take 33 ms or less, under the components' `test`
+      directories
+- [x] New tests are named `test-<behavior>`, with "given … → …"
+      `testing` strings

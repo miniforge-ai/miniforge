@@ -52,17 +52,17 @@
       (dag-sub-workflow/task-sub-opts context multi-parent-task))
     @seen))
 
-(deftest ^{:stratum 1} merge-git-ends-at-the-deadline-test
+(deftest ^{:stratum 1} test-merge-git-ends-at-the-deadline
   (let [now (System/currentTimeMillis)]
-    (testing "before the deadline, git runs as before"
+    (testing "given a deadline ahead → git runs as before"
       (let [[{:keys [exit out]}] (git-by (+ now 10000) "--version")]
         (is (zero? exit))
         (is (re-find #"git version" out))))
-    (testing "past the deadline, git is not started"
+    (testing "given a passed deadline → git is not started"
       (let [[result took] (git-by (dec now) "--version")]
         (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)} result))
         (is (< took 1000))))
-    (testing "a git step that hangs is stopped at the deadline"
+    (testing "given a git step that hangs → it is stopped at the deadline"
       (let [[{:keys [exit err]} took] (git-by (+ (System/currentTimeMillis) 300)
                                               "-c" "alias.hang=!sleep 30" "hang")]
         (is (= -1 exit))
@@ -71,8 +71,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} the-merge-runs-under-the-runs-deadline-test
-  (testing "a run with a deadline merges under it; one without, under none"
+(deftest ^{:stratum 2} test-the-merge-runs-under-the-runs-deadline
+  (testing "given a run with a deadline → the merge runs under it, and given none → under none"
     (is (= 1234 (deadline-seen-by-the-merge {:execution/time-limit {:time-limit-ms 1 :deadline-ms 1234}})))
     (is (nil? (deadline-seen-by-the-merge {})))))
 
