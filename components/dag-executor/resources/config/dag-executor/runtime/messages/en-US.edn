@@ -111,6 +111,8 @@
   "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
   :gateway/image-failed
   "Could not build the model gateway image, so the governed launch stopped before anything was created: {reason}"
+  :gateway/image-building
+  "The model gateway image {image} was still building after {ms} ms, so the governed launch stopped before anything was created. The build goes on while this process runs, and a later acquisition in it uses the image; the layers it has fetched stay cached either way. Retry the run."
   :gateway/image-no-id
   "the build wrote no image id to its --iidfile"
   :gateway/image-no-dockerfile

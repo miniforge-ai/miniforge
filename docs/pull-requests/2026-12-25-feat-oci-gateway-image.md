@@ -31,16 +31,21 @@ from the id its own build wrote, as §8.3 requires.
    so that it stays within three layers. Behavior is unchanged.
 4. `oci-cli/gateway_image.clj`, new:
    1. `ensure-image!`: the gateway image's id for the descriptor's runtime. The first call builds it and keeps
-      the id, keyed by the runtime kind and the sha256 of the Dockerfile. Later calls in the process reuse the
-      id. A failed build is not kept, so the next acquisition builds again.
-   2. `build!`: copies the Dockerfile into a new directory, the build context and nothing else, and runs
-      `build --iidfile <file> -t <name> -f <Dockerfile> <context>`. It reads the id from the iidfile and
-      removes the directory. The build runs out of reach of an interrupt and for at most 15 minutes. An
-      acquisition that times out during a first build leaves the build to finish, so the next acquisition
-      finds its id or its cached layers.
-   3. `image-id`: the `sha256:<64 hex>` id in iidfile text. Podman 5.8.3 writes the prefixed form, and a bare
+      the id, keyed by the runtime kind, its executable and the sha256 of the Dockerfile. A later call reuses
+      the id only once `present?` finds it with `image inspect`. The image can be removed (`rmi`, a prune), or
+      the runtime can reach another store, such as rootless and rootful Podman or another connection, which the
+      descriptor does not name. A miss drops the id and builds again. A failed build is not kept, so the next
+      acquisition builds again.
+   2. One build runs per key at a time, on its own thread. A call that finds one running waits on it, at most
+      `wait-ms`. Past that it fails with `:egress/gateway-image-building`, and the build goes on and keeps its
+      id for a later acquisition in the process. The message says so, says that the layers fetched so far stay
+      cached, and says to retry the run.
+   3. `build!`: copies the Dockerfile into a new directory, the build context and nothing else, and runs
+      `build --iidfile <file> -t <name> -f <Dockerfile> <context>`, for at most 15 minutes. It reads the id from
+      the iidfile and removes the directory.
+   4. `image-id`: the `sha256:<64 hex>` id in iidfile text. Podman 5.8.3 writes the prefixed form, and a bare
       id is prefixed.
-   4. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
+   5. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
       the launch exists.
 5. `runtime/messages/en-US.edn`: the build failure messages.
 
@@ -50,10 +55,15 @@ from the id its own build wrote, as §8.3 requires.
    1. Iidfile text gives a prefixed, lowercased id, and anything else gives none.
    2. The first call builds once, with the Dockerfile alone in the context, `--iidfile`, the `:gateway` name,
       `-f` and the context. It removes the build's directory, and a second call reuses the id. Another runtime
-      kind builds its own.
-   3. A build that fails, writes no id or writes something that is not an id is refused, and the next call
+      kind, or another executable of the same kind, builds its own.
+   3. A kept id that `image inspect` no longer finds is built again. Once the store holds it again, it is
+      reused.
+   4. Two calls that wait 10 ms on a build still running are refused with `:egress/gateway-image-building`, and
+      the second waits on the first one's build. The build goes on to its end, and a later call reuses its id
+      without another build.
+   5. A build that fails, writes no id or writes something that is not an id is refused, and the next call
       builds again.
-   4. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
+   6. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
       and its user is 1000:1000.
 2. `dockerfile-pins-test` reads the gateway Dockerfile as well and finds its download pinned and checked.
    `images-test`: `:gateway` is fully qualified and is not a task runner.
@@ -62,6 +72,12 @@ from the id its own build wrote, as §8.3 requires.
 4. By hand on Podman 5.8.3: the bundled Dockerfile, copied alone into a new context and built with `--iidfile`,
    writes `sha256:<id>`. `run --pull=never <id> bb --version` prints babashka v1.13.231, and the default user is
    uid 1000.
+5. A cold build, measured on the same Podman machine in a new, empty store (`podman --root` and `--runroot` in
+   a directory removed afterwards), took 19 s, including the eclipse-temurin base pull and the babashka
+   download. The default acquisition timeout is 120 s. A slower network can still outlast it, and the
+   `:egress/gateway-image-building` refusal covers that case.
+6. Each of these mutants failed the tests: reusing a kept id without `image inspect`, starting a second build
+   beside a running one, and keying without the executable.
 
 ## Deployment Plan
 

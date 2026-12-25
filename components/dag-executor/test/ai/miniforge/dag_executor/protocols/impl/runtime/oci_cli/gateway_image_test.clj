@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image-test
   "The gateway image (N11-delta-2 §8.3): built from the bundled Dockerfile
-   alone, run only by the id the build wrote, kept for the process."
+   alone, run only by the id the build wrote, kept for the process while
+   the store still holds it."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
@@ -34,15 +35,26 @@
 (def ^{:stratum 0} id (str "sha256:" (apply str (repeat 64 "b"))))
 
 (defn- ^{:stratum 0} fake-build
-  "A `run-runtime-timed` that records each call's args and the context's
-   files, and writes `iid-text` to the `--iidfile` path when given one."
-  [calls exit iid-text]
-  (fn [_timeout _descriptor & args]
-    (let [ctx (io/file (last args))]
-      (swap! calls conj {:args (vec args) :context (sort (map #(.getName ^java.io.File %) (.listFiles ctx)))})
-      (when iid-text
-        (spit (second (drop-while #(not= "--iidfile" %) args)) iid-text))
-      {:exit exit :out "" :err (if (zero? exit) "" "FAKE build error\n")})))
+  "A `run-runtime-timed` that records each build's args and the context's
+   files, and writes `iid-text` to the `--iidfile` path when given one. An
+   `image inspect` finds an image when `present` holds true, and a build
+   first waits on `gate` when given one."
+  ([calls exit iid-text] (fake-build calls exit iid-text (atom true) nil))
+  ([calls exit iid-text present gate]
+   (fn [_timeout _descriptor & args]
+     (if (= ["image" "inspect"] (take 2 args))
+       {:exit (if @present 0 1) :out "" :err ""}
+       (let [ctx (io/file (last args))]
+         (some-> gate deref)
+         (swap! calls conj {:args (vec args) :context (sort (map #(.getName ^java.io.File %) (.listFiles ctx)))})
+         (when iid-text
+           (spit (second (drop-while #(not= "--iidfile" %) args)) iid-text))
+         {:exit exit :out "" :err (if (zero? exit) "" "FAKE build error\n")})))))
+
+(defn- ^{:stratum 0} ensure!
+  "`ensure-image!` with a wait no fake build outlasts."
+  [descriptor]
+  (gateway-image/ensure-image! descriptor 5000))
 
 (defn- ^{:stratum 0} instructions
   "The lines of the bundled Dockerfile for `image-key` that start with
@@ -62,8 +74,8 @@
 (deftest ^{:stratum 1} test-the-first-call-builds-and-later-calls-reuse-the-id
   (let [calls (atom [])]
     (with-redefs [process/run-runtime-timed (fake-build calls 0 (str id "\n"))]
-      (is (= {:image id :built? true} (:data (gateway-image/ensure-image! podman))))
-      (is (= {:image id :built? false} (:data (gateway-image/ensure-image! podman))))
+      (is (= {:image id :built? true} (:data (ensure! podman))))
+      (is (= {:image id :built? false} (:data (ensure! podman))))
       (let [[{:keys [args context]} & more] @calls
             ctx (last args)]
         (is (nil? more) "one build")
@@ -72,9 +84,40 @@
         (is (= ["-t" "docker.io/miniforge/task-gateway:latest" "-f" (str ctx "/Dockerfile") ctx]
                (drop 3 args)))
         (is (not (.exists (io/file ctx))) "the build's directory is removed")))
-    (testing "another runtime kind builds its own"
+    (testing "another runtime kind, or another executable of it, builds its own"
       (with-redefs [process/run-runtime-timed (fake-build calls 0 id)]
-        (is (:built? (:data (gateway-image/ensure-image! (descriptor/make-descriptor {:runtime-kind :docker})))))))))
+        (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :docker})))))
+        (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
+                                                                 :executable   "/opt/other/podman"})))))))))
+
+(deftest ^{:stratum 1} test-a-kept-id-the-store-no-longer-holds-is-built-again
+  (let [calls   (atom [])
+        present (atom true)]
+    (with-redefs [process/run-runtime-timed (fake-build calls 0 id present nil)]
+      (ensure! podman)
+      (reset! present false)
+      (is (= {:image id :built? true} (:data (ensure! podman))) "a removed image is built again")
+      (is (= 2 (count @calls)))
+      (reset! present true)
+      (is (= {:image id :built? false} (:data (ensure! podman))) "an image the store holds is reused")
+      (is (= 2 (count @calls))))))
+
+(deftest ^{:stratum 1} test-an-acquisition-that-outwaits-the-build-is-refused-and-the-build-goes-on
+  (let [calls (atom [])
+        gate  (promise)]
+    (with-redefs [process/run-runtime-timed (fake-build calls 0 id (atom true) gate)]
+      (doseq [_ (range 2)]
+        (let [r (gateway-image/ensure-image! podman 10)]
+          (is (= :egress/gateway-image-building (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) "still building after 10 ms"))
+          (is (str/includes? (get-in r [:error :message]) "Retry the run"))))
+      (is (= 1 (count @gateway-image/builds)) "the second acquisition waited on the first one's build")
+      (let [running (val (first @gateway-image/builds))]
+        (deliver gate true)
+        (is (= id (get-in @running [:data :image])) "the build went on to its end"))
+      (is (= {:image id :built? false} (:data (ensure! podman))) "a later acquisition uses the id it kept")
+      (is (= 1 (count @calls)) "one build")
+      (is (empty? @gateway-image/builds)))))
 
 (deftest ^{:stratum 1} test-a-failed-build-is-refused-and-not-kept
   (doseq [[exit iid-text text] [[1 (str id "\n") "FAKE build error"]
@@ -82,11 +125,11 @@
                                 [0 "not an id" "no image id"]]]
     (let [calls (atom [])]
       (with-redefs [process/run-runtime-timed (fake-build calls exit iid-text)]
-        (let [r (gateway-image/ensure-image! podman)]
+        (let [r (ensure! podman)]
           (is (= :egress/gateway-image-failed (get-in r [:error :code])) (pr-str exit iid-text))
           (is (str/includes? (get-in r [:error :message]) text))
           (is (str/includes? (get-in r [:error :message]) "before anything was created")))
-        (gateway-image/ensure-image! podman)
+        (ensure! podman)
         (is (= 2 (count @calls)) "the next acquisition builds again")))))
 
 (deftest ^{:stratum 1} test-the-gateway-image-has-the-clojure-images-base-and-babashka
@@ -97,4 +140,9 @@
       "the context is the Dockerfile alone, so nothing is copied in")
   (is (= ["USER 1000:1000"] (instructions :gateway "USER"))))
 
-(use-fixtures :each (fn [t] (reset! gateway-image/built-ids {}) (t) (reset! gateway-image/built-ids {})))
+(use-fixtures :each (fn [t]
+                      (reset! gateway-image/built-ids {})
+                      (reset! gateway-image/builds {})
+                      (t)
+                      (reset! gateway-image/built-ids {})
+                      (reset! gateway-image/builds {})))
