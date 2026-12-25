@@ -5,6 +5,7 @@
   (:require [ai.miniforge.config.interface :as config]
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
@@ -16,7 +17,8 @@
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,26 +60,18 @@
             (is (.isCancelled pending))
             (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))))
 
-(deftest ^{:stratum 0} test-fatal-release-escapes-after-disposal-audit-and-revocation
-  (creation/with-creatable
-    (fn [{:keys [host/runtime] :as fixture}]
-      (let [pending (java.util.concurrent.CompletableFuture.)
-            permit! dispatch/launch-if-current!
-            fatal (AssertionError.)
-            fail! (fn [& args] (apply permit! args) (throw fatal))
-            capture (fn [invoke!] (try (invoke!) (catch AssertionError error error)))]
-        (with-redefs [dispatch/launch-if-current! fail!]
-          (let [[error calls] (wire/with-response phase/execute-kubernetes-load-creation!
-                                                 fixture pending (constantly nil) capture)
-                events (forward/dispositions fixture)
-                id (get-in fixture [:input :load :limits :effect/id])
-                record (effect/read-record (:effects-directory runtime) id)]
-            (is (identical? fatal error))
-            (is (= 1 (count (creation/posts calls))))
-            (is (.isCancelled pending))
-            (is (= [:proposed :committing :unknown-outcome] (mapv :opsv/effect-state events)))
-            (is (= :unknown-outcome (:effect/state record)))
-            (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))))))
+(defn- ^{:stratum 0} release-fault! [fixture pending fatal interruption]
+  (let [permit! dispatch/launch-if-current!
+        record! audit/record!
+        audit! (fn [& args]
+                 (if (and interruption (.isCancelled pending))
+                   (throw+ interruption)
+                   (apply record! args)))
+        fail! (fn [& args] (apply permit! args) (throw+ fatal))
+        capture (fn [invoke!]
+                  (faults/capture-interruption! #(try+ (invoke!) (catch AssertionError error error))))]
+    (with-redefs [dispatch/launch-if-current! fail! audit/record! audit!]
+      (wire/with-response phase/execute-kubernetes-load-creation! fixture pending (constantly nil) capture))))
 
 (deftest ^{:stratum 0} test-expired-start-stays-unsubmitted-when-permit-release-fails
   (creation/with-creatable
@@ -131,6 +125,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} verify-release! [interruption]
+  (creation/with-creatable
+    (fn [{:keys [host/runtime] :as fixture}]
+      (let [pending (java.util.concurrent.CompletableFuture.)
+            fatal (AssertionError.)
+            [[error interrupted?] calls] (release-fault! fixture pending fatal interruption)
+            events (forward/dispositions fixture)
+            id (get-in fixture [:input :load :limits :effect/id])
+            record (effect/read-record (:effects-directory runtime) id)]
+        (is (identical? fatal error))
+        (is (= (some? interruption) interrupted?))
+        (is (= (if interruption [interruption] []) (vec (.getSuppressed fatal))))
+        (is (= 1 (count (creation/posts calls))))
+        (is (.isCancelled pending))
+        (is (= (cond-> [:proposed :committing] (not interruption) (conj :unknown-outcome))
+               (mapv :opsv/effect-state events)))
+        (is (= :unknown-outcome (:effect/state record)))
+        (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))))
+
 (defn- ^{:stratum 1} interrupted! [stage states posts {:keys [host/runtime] :as fixture}]
   (let [[[result calls] restored?]
         (with-redefs [admission/admit (if (= :admission stage) interrupt! admission/admit)
@@ -162,6 +175,12 @@
         (is (true? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-fatal-release-escapes-after-disposal-audit-and-revocation
+  (verify-release! nil))
+
+(deftest ^{:stratum 2} test-interrupted-audit-cannot-mask-fatal-release
+  (verify-release! (InterruptedException.)))
 
 (deftest ^{:stratum 2} authority-loss-during-preparation-refuses-pod-creation
   (doseq [change [:stop :expiry :revoke :policy]]
