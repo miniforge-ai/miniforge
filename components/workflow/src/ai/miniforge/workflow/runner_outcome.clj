@@ -3,11 +3,13 @@
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.workflow.runner-outcome
   "Project pipeline failures, completion warnings, and output evidence."
-  (:require [ai.miniforge.dag-executor.interface :as dag-exec]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.context :as ctx]
-            [ai.miniforge.workflow.messages :as messages]))
+            [ai.miniforge.workflow.messages :as messages]
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,12 +34,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} pipeline-failure
-  [context error-type category message data]
-  (-> context
-      (update :execution/errors conj (make-execution-error error-type message))
-      (update :execution/response-chain
-              response/add-failure :pipeline category (assoc data :error message))
-      (ctx/transition-to-failed)))
+  "CONTEXT failed: an execution error of ERROR-TYPE with MESSAGE, plus
+   EXTRA's keys when given, and a response-chain failure of CATEGORY
+   with DATA."
+  ([context error-type category message data]
+   (pipeline-failure context error-type category message data nil))
+  ([context error-type category message data extra]
+   (-> context
+       (update :execution/errors conj (make-execution-error error-type message extra))
+       (update :execution/response-chain
+               response/add-failure :pipeline category (assoc data :error message))
+       (ctx/transition-to-failed))))
 
 (defn ^{:stratum 1} extract-output
   "Synthesize :execution/output from completed pipeline context.
@@ -109,5 +116,17 @@
                     (messages/t :status/phase-retries-exhausted
                                 {:phase (name phase) :retries retries})
                     {:phase phase :retries retries}))
+
+(defn ^{:stratum 2} handle-pipeline-timeout
+  "A governed run passed the deadline of RUN-LIMIT, its :run-time-limit
+   (`time-limit/with-run-time-limit`). Its capsule stops itself at the
+   same limit (N11 §2.2), so the run fails with a :timeout anomaly instead
+   of starting another phase."
+  [context run-limit]
+  (let [seconds (time-limit/limit-seconds run-limit)
+        message (messages/t :status/pipeline-timeout {:seconds seconds})
+        data    (select-keys run-limit [:time-limit-ms :deadline-ms])]
+    (pipeline-failure context :pipeline-timeout :anomalies.executor/timeout message data
+                      {:data data :anomaly (anomaly/anomaly :timeout message data)})))
 
 (comment ::runner-outcome)

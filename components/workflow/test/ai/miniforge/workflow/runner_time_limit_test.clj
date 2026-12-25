@@ -3,17 +3,29 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.runner-time-limit-test
   "A governed run's wall-clock limit (N11 §2.2): the runner computes it
-   before acquisition and gives it to the capsule. A local run has no
-   limit."
+   before acquisition, gives it to the capsule, and fails the run with a
+   :timeout anomaly once the deadline passes. A local run has no limit."
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.dag-executor.interface :as dag-exec]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
+   [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.governed-environment :as governed]
+   [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.phase-test-support :as phase-test-support]
+   [ai.miniforge.workflow.runner :as runner]
+   [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
    [ai.miniforge.workflow.runner-defaults :as defaults]
    [ai.miniforge.workflow.runner-environment :as environment]
+   [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [ai.miniforge.workflow.runner-preparation :as preparation]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+(use-fixtures :each
+  phase-test-support/with-workflow-phase-test-support
+  checkpoint-test-support/with-temp-checkpoint-root)
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -30,6 +42,22 @@
   "The limit of `run-limit`, in seconds."
   60)
 
+(defn- ^{:stratum 0} test-context
+  "A context for one phase, with LIMIT as its time limit when given."
+  [limit]
+  (cond-> (ctx/create-context {:workflow/id :test
+                               :workflow/version "1.0.0"
+                               :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+                              {:task "Test"}
+                              {})
+    limit (assoc :execution/time-limit limit)))
+
+(defn- ^{:stratum 0} live-control-state []
+  (atom {:paused false :stopped false :adjustments {}}))
+
+(defn- ^{:stratum 0} timeout-error [result]
+  (some #(when (= :pipeline-timeout (:type %)) %) (:execution/errors result)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private configured-limit-ms (* 1000 configured-limit-seconds))
@@ -41,6 +69,15 @@
 (def ^{:stratum 1} ^:private run-limit
   "A run's :run-time-limit, `limit-seconds` from `start-ms`."
   {:time-limit-ms (* 1000 limit-seconds) :deadline-ms (+ start-ms (* 1000 limit-seconds))})
+
+(defn- ^{:stratum 1} iterate-once
+  "One `runner/execute-single-iteration` of CONTEXT under CONTROL-STATE
+   (a live one by default). Its checkpoint write is stubbed: these tests
+   are about the deadline, and a durable write would make them slow."
+  ([context] (iterate-once context (live-control-state)))
+  ([context control-state]
+   (with-redefs [runner-checkpoint/checkpoint! (constantly nil)]
+     (runner/execute-single-iteration [] context {} control-state))))
 
 (defn- ^{:stratum 1} capture-acquisition
   "Run `preparation/acquire-environment` for WORKFLOW with OPTS, the clock
@@ -72,6 +109,12 @@
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
     (is (= {} (time-limit/with-run-time-limit configured-workflow {} start-ms)))))
 
+(deftest ^{:stratum 2} expired-test
+  (is (false? (time-limit/expired? nil start-ms)) "no limit never expires")
+  (is (false? (time-limit/expired? run-limit (dec (:deadline-ms run-limit)))))
+  (is (true? (time-limit/expired? run-limit (:deadline-ms run-limit))))
+  (is (= limit-seconds (time-limit/limit-seconds run-limit))))
+
 (deftest ^{:stratum 2} governed-env-config-carries-the-limit-test
   (testing "the env-config the capsule executor receives has :time-limit-ms"
     (let [seen (atom nil)
@@ -93,6 +136,60 @@
                 :run-time-limit run-limit}
                (constantly nil))]
     (is (= run-limit (:execution/time-limit built)))))
+
+(deftest ^{:stratum 2} a-passed-deadline-starts-no-phase-test
+  (let [ran (atom false)]
+    (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))
+                  phase-step/execute-phase (fn [_ context _ _] (reset! ran true) context)]
+      (let [result (iterate-once (test-context run-limit))
+            error  (timeout-error result)]
+        (is (false? @ran))
+        (is (= :failed (:execution/status result)))
+        (is (= (messages/t :status/pipeline-timeout {:seconds limit-seconds}) (:message error)))
+        (is (= :timeout (get-in error [:anomaly :anomaly/type])))
+        (is (= (:time-limit-ms run-limit) (get-in error [:anomaly :anomaly/data :time-limit-ms])))))))
+
+(deftest ^{:stratum 2} a-deadline-passed-during-the-phase-fails-the-run-test
+  (testing "the phase's LLM calls see the deadline, and the run fails after the phase"
+    (let [now  (atom start-ms)
+          seen (atom [])]
+      (with-redefs [clock/now-ms (fn [] @now)
+                    llm/call-with-cancel-signal (fn [cancelled? f]
+                                                  (swap! seen conj (cancelled?))
+                                                  (let [result (f)]
+                                                    (swap! seen conj (cancelled?))
+                                                    result))
+                    phase-step/execute-phase (fn [_ context _ _]
+                                               (reset! now (:deadline-ms run-limit))
+                                               context)]
+        (let [result (iterate-once (test-context run-limit))]
+          (is (= [false true] @seen) "false before the deadline, true once it passes")
+          (is (= :failed (:execution/status result)))
+          (is (some? (timeout-error result))))))))
+
+(deftest ^{:stratum 2} a-run-completed-at-the-deadline-stays-completed-test
+  (let [now (atom start-ms)]
+    (with-redefs [clock/now-ms (fn [] @now)
+                  phase-step/execute-phase (fn [_ context _ _]
+                                             (reset! now (:deadline-ms run-limit))
+                                             (assoc context :execution/status :completed))]
+      (let [result (iterate-once (test-context run-limit))]
+        (is (= :completed (:execution/status result)))
+        (is (nil? (timeout-error result)))))))
+
+(deftest ^{:stratum 2} a-stop-wins-over-a-passed-deadline-test
+  (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))]
+    (let [result (iterate-once (test-context run-limit)
+                               (atom {:paused false :stopped true :adjustments {}}))]
+      (is (= :cancelled (:execution/status result)))
+      (is (nil? (timeout-error result))))))
+
+(deftest ^{:stratum 2} a-local-run-has-no-deadline-test
+  (with-redefs [clock/now-ms (constantly Long/MAX_VALUE)
+                phase-step/execute-phase (fn [_ context _ _] context)]
+    (let [result (iterate-once (test-context nil))]
+      (is (nil? (timeout-error result)))
+      (is (not= :failed (:execution/status result))))))
 
 (deftest ^{:stratum 2} preparation-gives-the-capsule-the-limit-test
   (testing "a governed acquisition asks for the run's limit, and opts' carry

@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.workflow.runner-iteration
-  "Apply dashboard control around one checkpointed phase step."
+  "Apply dashboard control and a governed run's time limit around one
+   checkpointed phase step."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.llm.interface :as llm]
             [ai.miniforge.logging.interface :as log]
@@ -11,7 +12,8 @@
             [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-outcome :as outcome]
-            [ai.miniforge.workflow.runner-phase-step :as phase-step]))
+            [ai.miniforge.workflow.runner-phase-step :as phase-step]
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,13 +37,15 @@
   (boolean (some #(= :dashboard-stop (:type %)) (:execution/errors context))))
 
 (defn- ^{:stratum 0} execute-cancellable
-  "Run one phase step. Its LLM calls see the run's cancel: once
-   CONTROL-STATE is stopped, a streaming agent call in flight kills the
-   agent's process tree and returns, and a later one ends as it starts. The
-   phase then finishes its own flow, boundary persist included, and the
-   caller records the stop."
+  "Run one phase step. Its LLM calls see the run's cancel and its
+   deadline: once CONTROL-STATE is stopped or CONTEXT's deadline passes, a
+   streaming agent call in flight kills the agent's process tree and
+   returns, and a later one ends as it starts. The phase then finishes its
+   own flow, boundary persist included, and the caller records the stop or
+   the timeout."
   [pipeline context callbacks control-state]
-  (llm/call-with-cancel-signal #(boolean (:stopped @control-state))
+  (llm/call-with-cancel-signal #(or (boolean (:stopped @control-state))
+                                   (time-limit/deadline-passed? context))
                                #(phase-step/execute-phase pipeline context callbacks
                                                           control-state)))
 
@@ -75,21 +79,32 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} execute-single-iteration
-  "Apply control and phase policy, and checkpoint the resulting context."
+  "Apply control and phase policy, and checkpoint the resulting context.
+   A stop wins over a timeout. A governed run whose deadline has passed
+   starts no phase, and one whose deadline passes during a phase fails
+   with a timeout unless the phase completed the run."
   [pipeline context callbacks control-state]
   (await-resume! control-state)
   (let [stopped-before (check-stopped control-state)
-        phase-context (if stopped-before
+        skip-phase?   (or (some? stopped-before) (time-limit/deadline-passed? context))
+        phase-context (if skip-phase?
                         context
                         (execute-cancellable pipeline context callbacks control-state))
+        completed?    (= :completed (:execution/status phase-context))
         ;; A stop during the phase is recorded once, unless the phase completed the run.
         stop-anomaly (or stopped-before
-                         (when-not (or (= :completed (:execution/status phase-context))
-                                       (stop-recorded? phase-context))
+                         (when-not (or completed? (stop-recorded? phase-context))
                            (check-stopped control-state)))
-        result (if stop-anomaly
+        result (cond
+                 stop-anomaly
                  (apply-dashboard-stop phase-context stop-anomaly)
-                 phase-context)]
+
+                 (and (not completed?) (not (ctx/cancelled? phase-context))
+                      (time-limit/deadline-passed? phase-context))
+                 (outcome/handle-pipeline-timeout phase-context
+                                                  (:execution/time-limit phase-context))
+
+                 :else phase-context)]
     ;; A failed write is warned about and published, never thrown, so
     ;; the run goes on without that checkpoint.
     (runner-checkpoint/checkpoint! result)
