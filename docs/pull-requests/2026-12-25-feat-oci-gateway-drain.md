@@ -95,8 +95,10 @@ No runtime change: nothing calls `start!` or `release!` yet.
 Merge order: this PR merges right after #3348, and S2b-3, the first caller of `start!` and `release!`, stacks on
 it. So no caller reaches main without this fix. When #3348 merges, this PR is retargeted to main. Before it merges,
 main is merged in, which brings #3311's `:gateway` map. `:drain-ms 5000` is then added to that map in backends.edn,
-with its llm test. `default-drain-ms` is then deleted if the backends.edn schema PR has landed and supplies the
-default; otherwise it stays as the only fallback until that PR removes it.
+with its llm test. If #3384, the backends.edn schema, has merged by then, the same commit adds
+`[:drain-ms {:optional true} pos-int?]` to `backend-schema/Gateway`: that map is closed, so backends.edn with the
+field and no schema entry fails to load. `default-drain-ms` is then deleted if the schema supplies the default;
+otherwise it stays as the only fallback.
 
 ## Related Issues/PRs
 
@@ -105,6 +107,7 @@ default; otherwise it stays as the only fallback until that PR removes it.
 3. #3330: the gateway program's drain on the stop signal and its drained line.
 4. #3311: the `:claude` backend's `:gateway` map, which gets `:drain-ms`.
 5. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+6. #3384: the backends.edn schema, whose closed `Gateway` map needs the `:drain-ms` entry this PR adds.
 
 ## Checklist
 
