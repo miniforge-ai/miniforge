@@ -144,9 +144,10 @@ No configuration change. Operators should know of these behavior changes:
 
 ### Known Limits
 
-1. That a build does not take a pulled image as cache was measured on Podman 5.8.x only, and read from the source
-   for Docker's legacy builder and BuildKit. It was not measured on nerdctl or BuildKit on containerd, or on Podman
-   versions other than 5.8.x.
+1. Every run with a real runtime in the Testing Plan used Podman 5.8.x. Nothing here was run on Docker, nerdctl,
+   BuildKit on containerd, or another Podman version. For those, the build with `--iidfile`, the id the build
+   writes, the inspect of that id, the run by id, and whether a build takes a pulled image as cache were checked
+   against their `--help` output, docs and source only.
 2. The copy a build runs from keeps each file's contents, not its file mode, and the hash covers contents only.
    Today's contexts hold only the two Dockerfiles, which no `COPY` reads, so this changes no image. A context
    that later adds an executable file for `COPY` would need its mode kept and hashed. A Dockerfile read from a
