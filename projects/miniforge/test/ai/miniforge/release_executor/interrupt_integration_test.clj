@@ -43,6 +43,15 @@
         (neg? left) nil
         :else       (do (Thread/sleep 20) (recur (- left 20)))))))
 
+(defn- ^{:stratum 0} appears-within?
+  "True once a file exists at `path`, waiting up to `ms`."
+  [path ms]
+  (loop [left ms]
+    (cond
+      (fs/exists? path) true
+      (neg? left)       false
+      :else             (do (Thread/sleep 20) (recur (- left 20))))))
+
 (defn- ^{:stratum 0} parent-pid
   "The pid of `handle`'s parent process, or nil."
   [^java.lang.ProcessHandle handle]
@@ -116,4 +125,30 @@
             (is (true? flag?))
             (is (and sh (gone-within? sh 3000)) "the shell is killed")
             (is (and sleep (gone-within? sleep 3000)) "the sleep it started is killed")))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 1} an-interrupt-releases-the-readers-after-the-kill-test
+  (testing "the interrupt branch releases the output readers after the kill and before it returns, with the flag set; the kill is stubbed, so nothing is signalled and the sh ends by itself"
+    (let [dir     (fs/create-temp-dir {:prefix "shell-interrupt-readers-"})
+          started (str (fs/path dir "started"))
+          steps   (atom [])
+          outcome (promise)
+          runner  (Thread. ^Runnable
+                   (fn []
+                     (let [r (with-redefs-fn {#'shell/destroy-all!     (fn [& _] (swap! steps conj :kill))
+                                              #'shell/release-readers! (fn [& _] (swap! steps conj :readers) true)}
+                               #(shell/run-bounded ["sh" "-c" (str "echo > '" started "'; sleep 2")]
+                                                   {:timeout-ms 60000}))]
+                       ;; Read before anything else can clear it.
+                       (deliver outcome {:r r :flag? (.isInterrupted (Thread/currentThread))}))))]
+      (try
+        (.start runner)
+        (is (appears-within? started 5000) "the sh started")
+        (.interrupt runner)
+        (let [{:keys [r flag?]} (deref outcome 10000 nil)]
+          (is (:interrupted? r))
+          (is (str/includes? (str (:err r)) "child processes were killed"))
+          (is (true? flag?) "the flag is set again after the wait's catch cleared it")
+          (is (= [:kill :readers] @steps)))
+        (.join runner 5000)
         (finally (fs/delete-tree dir))))))
