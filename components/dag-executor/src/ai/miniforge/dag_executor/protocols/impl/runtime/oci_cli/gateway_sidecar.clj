@@ -43,7 +43,8 @@
   (:import
    (java.io File)
    (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.util.regex Pattern)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,18 +62,43 @@
   (result/err code (messages/t message-key params) params))
 
 (defn ^{:stratum 0} sidecar-out
-  "The sidecar's stdout so far, or nil when the runtime cannot read it."
-  [descriptor sidecar]
-  (let [r (run-runtime-timed default-release-timeout-ms descriptor "logs" sidecar)]
+  "The stdout so far of `container` (a name or an id), read within
+   `timeout-ms`, or nil when the runtime cannot read it in that time."
+  [descriptor container timeout-ms]
+  (let [r (run-runtime-timed timeout-ms descriptor "logs" container)]
     (when (zero? (:exit r)) (:out r))))
 
 (defn ^{:stratum 0} stopped?
   "True when the runtime reports the container named `sidecar` not
-   running. A failed `inspect`, an interrupted one included, is not
-   taken as stopped."
-  [descriptor sidecar]
-  (let [r (run-runtime-timed default-release-timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" sidecar)]
+   running, within `timeout-ms`. A failed `inspect`, an interrupted or
+   timed-out one included, is not taken as stopped."
+  [descriptor sidecar timeout-ms]
+  (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" sidecar)]
     (and (zero? (:exit r)) (= "false" (str/trim (str (:out r)))))))
+
+(defn ^{:stratum 0} program-dir-prefix
+  "The name prefix of `attempt`'s program directory, which records its
+   owner so that release deletes only a directory of the same attempt."
+  [attempt]
+  (str "miniforge-gateway-program-" attempt "-"))
+
+(defn ^{:stratum 0} owned-dir?
+  "True when `dir`'s name is `prefix` (`program-dir-prefix`'s) followed by
+   the digits the JDK adds to a temporary directory's name, and nothing
+   else, so an attempt whose id starts another's does not match."
+  [dir prefix]
+  (some? (re-matches (re-pattern (str (Pattern/quote prefix) "\\d+"))
+                     (.getName (io/file dir)))))
+
+(defn ^{:stratum 0} owned-sidecars
+  "`{:ids [...]}`: the containers named `sidecar` that carry `attempt`'s
+   label, by id, or nil when the runtime cannot list them."
+  [descriptor sidecar attempt]
+  (let [listed (run-runtime-timed default-release-timeout-ms descriptor "ps" "-a" "-q"
+                                  "--filter" (str "label=" attempt-label "=" attempt)
+                                  "--filter" (str "name=^" sidecar "$"))]
+    (when (zero? (:exit listed))
+      {:ids (vec (remove str/blank? (str/split-lines (str (:out listed)))))})))
 
 (defn ^{:stratum 0} gated-argv
   "Ok `{:argv argv}`: the sidecar's `run` argv once `gateway-gate` passes
@@ -90,27 +116,16 @@
 
 (defn ^{:stratum 0} with-cleanup
   "`failure` (a start step's) with `released`, the release that followed
-   it, under `:cleanup` and in its message when that release failed."
-  [failure released]
+   it, under `:cleanup` and in its message when that release failed, and
+   the `record` (no secret in it) under `:release-record`, so the caller
+   can release it again."
+  [failure released record]
   (if (result/ok? released)
     failure
     (-> failure
         (assoc-in [:error :data :cleanup] (:error released))
+        (assoc-in [:error :data :release-record] record)
         (update-in [:error :message] str " " (get-in released [:error :message])))))
-
-(defn ^{:stratum 0} remove-sidecar!
-  "Removes the container named `sidecar` when it carries `attempt`'s label,
-   by the id that listing gave, so one of that name from another
-   acquisition stays. Ok `{:released? b}`."
-  [descriptor sidecar attempt]
-  (let [listed (run-runtime-timed default-release-timeout-ms descriptor "ps" "-a" "-q"
-                                  "--filter" (str "label=" attempt-label "=" attempt)
-                                  "--filter" (str "name=^" sidecar "$"))
-        ids    (remove str/blank? (str/split-lines (str (:out listed))))]
-    (result/ok {:released? (and (zero? (:exit listed))
-                                (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor
-                                                                          "rm" "-f" %)))
-                                        ids))})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -121,17 +136,22 @@
    sidecar's user reads it, so it is readable by all. Ok `{:dir path}`, or
    `:egress/gateway-program-missing` naming the first file not on the
    classpath, before any directory exists. A throw while the directory is
-   filled removes it and propagates (`cleanup/after-failure!`)."
-  [files config]
+   filled removes it and propagates (`cleanup/after-failure!`). The
+   directory's name starts with `program-dir-prefix` of `attempt`, and
+   `config` is printed whatever the caller's printer bindings are."
+  [files config attempt]
   (if-let [missing (first (remove io/resource files))]
     (failed :egress/gateway-program-missing :gateway/program-missing {:file missing})
-    (let [dir (.toFile (Files/createTempDirectory "miniforge-gateway-program-" (make-array FileAttribute 0)))]
+    (let [dir (.toFile (Files/createTempDirectory (program-dir-prefix attempt) (make-array FileAttribute 0)))]
       (try+
         (doseq [f files
                 :let [out (io/file dir "src" f)]]
           (io/make-parents out)
           (with-open [in (io/input-stream (io/resource f))] (io/copy in out)))
-        (spit (io/file dir gateway/config-name) (pr-str config))
+        (spit (io/file dir gateway/config-name)
+              (binding [*print-length* nil *print-level* nil *print-dup* false *print-readably* true
+                        *print-meta* false *print-namespace-maps* false]
+                (pr-str config)))
         (doseq [^File f (file-seq dir)]
           (session-files/set-mode! (.toPath f) (if (.isDirectory f) "rwxr-xr-x" "rw-r--r--")))
         (result/ok {:dir (str dir)})
@@ -151,34 +171,51 @@
 (defn ^{:stratum 1} await-ready!
   "Ok once the sidecar's stdout holds the gateway's ready line, else
    `:egress/gateway-start-failed` at once when the sidecar has exited, or
-   after `timeout-ms`."
+   once `timeout-ms` has passed. Each read of the logs or the state is
+   bounded by the time left, so the wait ends within `timeout-ms` and
+   counts no ready line read after it."
   [descriptor sidecar timeout-ms]
-  (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))]
+  (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))
+        left     #(quot (- deadline (System/nanoTime)) 1000000)]
     (loop []
-      (cond
-        (gateway/ready? (sidecar-out descriptor sidecar)) (result/ok {})
-        (stopped? descriptor sidecar)
-        (failed :egress/gateway-start-failed :gateway/exited {:sidecar sidecar})
-        (< (System/nanoTime) deadline)
-        (do (Thread/sleep (max 1 (min ready-poll-ms (quot (- deadline (System/nanoTime)) 1000000)))) (recur))
-        :else (failed :egress/gateway-start-failed :gateway/not-ready {:sidecar sidecar :ms timeout-ms})))))
+      (let [ms  (left)
+            out (when (pos? ms) (sidecar-out descriptor sidecar ms))]
+        (cond
+          (not (pos? (left)))
+          (failed :egress/gateway-start-failed :gateway/not-ready {:sidecar sidecar :ms timeout-ms})
+
+          (gateway/ready? out) (result/ok {})
+
+          (stopped? descriptor sidecar (max 1 (left)))
+          (failed :egress/gateway-start-failed :gateway/exited {:sidecar sidecar})
+
+          :else
+          (do (Thread/sleep (max 1 (min ready-poll-ms (left)))) (recur)))))))
 
 (defn ^{:stratum 1} release!
   "Releases what `record` (`start!`'s) names, in §2.3's order after the
-   capsule: reads the gateway's evidence lines, removes the sidecar, then
-   each network, each only when it carries the record's ownership label,
-   then the program directory. Every step runs even when one before it
-   fails. Ok `{:released? true :evidence/model-gateway lines}`, else the
-   first failure, a network still in use (`:egress/network-in-use`)
-   included."
+   capsule: finds the sidecar by its name and the record's ownership label
+   together, reads the gateway's evidence lines from it and removes it, by
+   id, then removes each network that carries the label, then the program
+   directory when its name records the same attempt. Another acquisition's
+   resources stay, and its evidence is not read. Every step runs even when
+   one before it fails. Ok `{:released? true :evidence/model-gateway
+   lines}`, else the first failure, a network still in use
+   (`:egress/network-in-use`) included."
   [descriptor {:keys [attempt sidecar networks program-dir]}]
-  (let [lines   (gateway/evidence (sidecar-out descriptor sidecar))
-        removed (remove-sidecar! descriptor sidecar attempt)
+  (let [owned   (owned-sidecars descriptor sidecar attempt)
+        lines   (if-let [id (first (:ids owned))]
+                  (gateway/evidence (sidecar-out descriptor id default-release-timeout-ms))
+                  [])
+        removed (and owned
+                     (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
+                             (:ids owned)))
         nets    (mapv #(network/remove-network! descriptor % attempt) (reverse networks))]
-    (when program-dir (session-files/delete-tree! program-dir))
+    (when (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
+      (session-files/delete-tree! program-dir))
     (cond
       (some (complement result/ok?) nets) (first (remove result/ok? nets))
-      (not (get-in removed [:data :released?]))
+      (not removed)
       (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
       :else (result/ok {:released? true :evidence/model-gateway lines}))))
 
@@ -206,7 +243,7 @@
   (let [sidecar (gateway/sidecar-name-for container-name)
         image   (gateway-image/ensure-image! descriptor image-wait-ms)
         id      (get-in image [:data :image])
-        staged  (when id (stage-program! program-files (gateway/gateway-config resolved)))
+        staged  (when id (stage-program! program-files (gateway/gateway-config resolved) attempt))
         dir     (get-in staged [:data :dir])
         record  {:attempt     attempt
                  :sidecar     sidecar
@@ -240,4 +277,4 @@
               (result/ok record)
               (let [released (volatile! nil)]
                 (cleanup/finish! (constantly nil) #(vreset! released (release! descriptor record)))
-                (with-cleanup started @released)))))))))
+                (with-cleanup started @released record)))))))))

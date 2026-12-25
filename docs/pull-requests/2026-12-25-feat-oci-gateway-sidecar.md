@@ -34,22 +34,27 @@ same name from another acquisition stays.
          most 30 s for the ready line on the sidecar's stdout.
 
       It returns the record `release!` takes, with the networks the capsule joins after its `run`. On a failure it
-      releases that record and returns the failure; a release that fails too goes under the failure's
-      `:cleanup` and into its message. On a throw, an interrupt included, it releases the record through
-      `resource-cleanup`'s `after-failure!` and the throw propagates. Both releases run with a pending interrupt
-      cleared, then restored: an interrupted runtime command returns a failure and leaves the flag set, and with
-      it set every later command would end at once.
+      releases that record and returns the failure; a release that fails too goes under the failure's `:cleanup`
+      and into its message, with the record, which holds no secret, under `:release-record`. On a throw, an
+      interrupt included, it releases the record through `resource-cleanup`'s `after-failure!` and the throw
+      propagates. Both releases run with a pending interrupt cleared, then restored: an interrupted runtime
+      command returns a failure and leaves the flag set, and with it set every later command would end at once.
    2. `stage-program!`: a new directory holding the listed classpath files under `src/` and the gateway's
       configuration as `config.edn`, mode 755 for directories and 644 for files, since the sidecar's user reads it
       and nothing in it is secret. A file missing from the classpath is `:egress/gateway-program-missing`, before
-      any directory exists. A throw while the directory is filled removes it and propagates.
-   3. `release!`: reads the evidence lines from the sidecar's stdout, then removes the sidecar, found by its name
-      and the ownership label together, and each network through `network/remove-network!`. Then it deletes the
-      program directory. Every step runs even when one before it fails. A network still in use fails with
+      any directory exists. A throw while the directory is filled removes it and propagates. The directory's name
+      records the ownership id. The configuration is printed with fixed printer settings, as `secret-bytes` is.
+   3. `release!`: finds the sidecar by its name and the ownership label together, reads the evidence lines from
+      its stdout and removes it, both by its id, then removes each network through `network/remove-network!`. It
+      deletes the program directory only when the directory's name records the same ownership id. Another
+      acquisition's sidecar, networks and directory stay, and its evidence is not read. Every step runs even when
+      one before it fails. A network still in use fails with
       `:egress/network-in-use`.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
       argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
-      sidecar stopped; its output is not put in the message, which must hold no part of the credential.
+      sidecar stopped; its output is not put in the message, which must hold no part of the credential. Each read
+      of the logs or the state in the wait is bounded by the time left, and a ready line read after the deadline
+      does not count.
 2. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network.
@@ -58,8 +63,9 @@ same name from another acquisition stays.
 ## Testing Plan
 
 1. `gateway-sidecar-test`, against a fake runtime CLI that keeps what it creates with its labels:
-   1. The program directory holds the files and the configuration, with the modes above. A missing file is
-      refused, naming it.
+   1. The program directory holds the files and the configuration, with the modes above, and the configuration
+      reads back whole under a caller's `*print-length*` and `*print-level*` of 1. A missing file is refused,
+      naming it.
    2. `start!` creates the network with the route metric and the label, then runs exactly the argv
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory.
@@ -69,13 +75,19 @@ same name from another acquisition stays.
       directory, and the throw propagates, the interrupt flag with it. A `run` an interrupt ended (exit 130, the
       flag left set, as the real helpers do) is still removed, since the fake ends every command while the flag
       is set, and the flag is set again afterwards. A removal that fails after a failed start is reported under
-      `:cleanup` and in the message. A throw while the program directory is filled removes it.
+      `:cleanup` and in the message, with the record under `:release-record` and no secret in the failure. A throw
+      while the program directory is filled removes it.
    5. A refused image, or a token the gate finds in the argv, runs no runtime command.
-   6. A record with another ownership id removes nothing. A network that cannot be removed fails release, and
-      the sidecar and the directory still go.
-2. `network-test`: the options follow the keys, in order. 18 tests, 152 assertions with `gateway-sidecar-test`,
+   6. A record with another ownership id, or with one that starts this one's, removes nothing, keeps the
+      directory and reads no logs. A network that cannot be removed fails release, and the sidecar and the
+      directory still go.
+   7. A ready wait of 20 ms whose reads each take 30 ms fails as not ready, though the read returned the ready
+      line, and passes no read a bound above 20 ms.
+2. `network-test`: the options follow the keys, in order. 19 tests, 166 assertions with `gateway-sidecar-test`,
    on the JVM. These mutants each failed the tests: no rollback on a throw, the rollback run with the flag set,
-   the rollback's failure dropped, no stop check, and no removal on a throw while staging.
+   the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
+   without the owner, the directory deleted without the owner or matched by prefix, the configuration printed
+   with the caller's bindings, an unbounded log read, a late ready line accepted, and no release record.
 3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,

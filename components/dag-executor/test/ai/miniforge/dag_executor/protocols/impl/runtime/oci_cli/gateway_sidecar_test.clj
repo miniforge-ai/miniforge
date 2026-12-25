@@ -182,18 +182,21 @@
     (f)))
 
 (deftest ^{:stratum 1} test-the-program-directory-holds-the-files-and-config-readable-by-all
-  (let [r   (sidecar/stage-program! program-files {:port 8790})
-        dir (get-in r [:data :dir])]
+  (let [config {:port 8790 :upstream {:host "upstream.invalid" :port 443} :headers ["x-api-key" "anthropic-version"]}
+        r      (binding [*print-length* 1 *print-level* 1] (sidecar/stage-program! program-files config attempt))
+        dir    (get-in r [:data :dir])]
     (try
       (is (result/ok? r))
+      (is (sidecar/owned-dir? dir (sidecar/program-dir-prefix attempt)) "the name records the attempt")
       (is (= (slurp (io/resource (first program-files))) (slurp (io/file dir "src" (first program-files)))))
-      (is (= {:port 8790} (edn/read-string (slurp (io/file dir gateway/config-name)))))
+      (is (= config (edn/read-string (slurp (io/file dir gateway/config-name))))
+          "the caller's printer bindings do not truncate the configuration")
       (is (= "rwxr-xr-x" (mode dir)))
       (is (= "rwxr-xr-x" (mode (io/file dir "src" "config"))))
       (is (= "rw-r--r--" (mode (io/file dir gateway/config-name))))
       (finally (some-> dir session-files/delete-tree!))))
   (testing "a file not on the classpath is refused, naming it"
-    (let [r (sidecar/stage-program! ["no/such/gateway.clj"] {})]
+    (let [r (sidecar/stage-program! ["no/such/gateway.clj"] {} attempt)]
       (is (= :egress/gateway-program-missing (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "no/such/gateway.clj"))))
   (testing "a throw while the directory is filled removes it and propagates"
@@ -201,8 +204,20 @@
       (with-redefs [session-files/set-mode! (fn [path _]
                                               (reset! made (str path))
                                               (throw (java.io.IOException. "FAKE chmod")))]
-        (is (thrown-with-msg? java.io.IOException #"FAKE chmod" (sidecar/stage-program! program-files {}))))
+        (is (thrown-with-msg? java.io.IOException #"FAKE chmod" (sidecar/stage-program! program-files {} attempt))))
       (is (not (.exists (io/file @made)))))))
+
+(deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
+  (let [limits (atom [])]
+    (with-redefs [process/run-runtime-timed (fn [ms _d & args]
+                                              (swap! limits conj ms)
+                                              (Thread/sleep 30)
+                                              {:exit 0 :err ""
+                                               :out  (if (= "logs" (first args)) "{:model-gateway/ready true}\n" "true\n")})]
+      (let [r (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) 20)]
+        (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
+        (is (seq @limits))
+        (is (every? #(<= 1 % 20) @limits) "each read is bounded by the time left")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -231,7 +246,8 @@
         (reset! (:calls rt) [])
         (let [released (with-runtime rt #(sidecar/release! podman record))]
           (is (= {:released? true :evidence/model-gateway [evidence-line]} (:data released)))
-          (is (= [["logs" side]] (take 1 @(:calls rt))))
+          (is (= [["logs" (str side "-id")]] (filter #(= "logs" (first %)) @(:calls rt)))
+              "the evidence is read from the sidecar that carries the label, by its id")
           (is (empty? @(:sidecars rt)))
           (is (empty? @(:networks rt)))
           (is (not (.exists (io/file program-dir))))))
@@ -284,6 +300,8 @@
     (is (= :egress/network-remove-failed (get-in r [:error :data :cleanup :code])))
     (is (str/includes? (get-in r [:error :message]) "FAKE run error"))
     (is (str/includes? (get-in r [:error :message]) (str capsule "-net")) "the message names what stayed")
+    (is (= [(str capsule "-net")] (get-in r [:error :data :release-record :networks])) "the record to release again")
+    (is (not-any? #(str/includes? (pr-str r) %) [token ((:value resolved))]) "no secret in the failure")
     (is (not (.exists (io/file (staged-dir rt)))))))
 
 (deftest ^{:stratum 2} test-a-sidecar-that-exits-fails-without-waiting
@@ -308,10 +326,15 @@
 (deftest ^{:stratum 2} test-release-removes-only-what-carries-its-label-and-reports-a-network-in-use
   (let [rt     (fake-runtime {})
         record (:data (with-runtime rt #(sidecar/start! podman (launch))))]
-    (testing "another acquisition's record removes nothing"
-      (with-runtime rt #(sidecar/release! podman (assoc record :attempt "another-attempt" :program-dir nil)))
-      (is (= 1 (count @(:sidecars rt))))
-      (is (= 1 (count @(:networks rt)))))
+    (testing "another acquisition's record removes nothing and reads no evidence"
+      (doseq [other ["another-attempt" (subs attempt 0 8)]]
+        (reset! (:calls rt) [])
+        (let [r (with-runtime rt #(sidecar/release! podman (assoc record :attempt other)))]
+          (is (= [] (get-in r [:data :evidence/model-gateway])) other)
+          (is (not-any? #(= "logs" (first %)) @(:calls rt)) other))
+        (is (= 1 (count @(:sidecars rt))) other)
+        (is (= 1 (count @(:networks rt))) other)
+        (is (.exists (io/file (:program-dir record))) (str other ": the directory stays"))))
     (testing "a network that cannot be removed fails release; the sidecar and the directory still go"
       (let [rt2 (assoc rt :timed (let [f (:timed rt)]
                                    (fn [ms d & args]
