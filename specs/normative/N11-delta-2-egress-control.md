@@ -1610,8 +1610,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 
 ## Annex A — Current Implementation (informative)
 
-This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
-`components/dag-executor/src/ai/miniforge/dag_executor/` unless stated. `oci_cli/` stands for
+This annex records the code on main. A PR that changes a behavior recorded here updates its bullet in the same
+PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unless stated. `oci_cli/` stands for
 `protocols/impl/runtime/oci_cli/`.
 
 - **Profiles.** `build-security-args` (`oci_cli/container.clj`) adds `--network=none` for `:none` and
@@ -1623,8 +1623,12 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `:repo-url`, `:branch`, and `:repo-path`. The CLI's `--sandbox` path (`prepare-sandbox`,
   `bases/cli/src/ai/miniforge/cli/workflow_runner/sandbox.clj`) passes only `:repo-url` and `:branch`. With no
   `:network-profile`, these capsules run on the runtime's default network with unrestricted egress.
-- **Destination guard.** `rg '169\.254|ssrf' components bases` finds nothing. No code blocks loopback, private,
-  CGNAT, or link-local destinations.
+- **Destination guard.** No code refuses loopback, private, CGNAT, or link-local destinations by address class
+  (§4). The Kubernetes NetworkPolicies below allow listed destinations only, which is not the same check.
+  `rg '169\.254|ssrf' components bases` finds only checks and tests: the `agent-environment` egress conformance
+  check probes `169.254.169.254` as a receiver a sandbox must not reach
+  (`components/agent-environment/src/ai/miniforge/agent_environment/conformance/egress.clj`), and a Kubernetes
+  settings test refuses it as a hosted worker's gateway address.
 - **Agent placement.** `assemble-initial-context`
   (`components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`) sets `:execution/exec-fn` to
   `capsule-exec-fn` in governed mode, but no production code reads that key. The governed agent CLI therefore
@@ -1635,17 +1639,25 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to
   the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
   can read it. The governed workflow path above passes no `:env`.
-- **Open-egress warning.** No code emits a warning for a governed capsule with unrestricted egress.
+- **Open-egress warning.** The OCI-CLI executor records `:egress/open?` on the capsule's metadata from the
+  launch plan's security args (`open-egress?`, `oci_cli/container.clj`): true with no profile and for `:standard`
+  and `:full`. Governed mode warns for each such capsule a run uses, whether the run acquired it
+  (`warn-acquired-egress!`, `runner_environment.clj`) or its caller did, as `mf run --sandbox` does
+  (`warn-pre-acquired-egress!`). `warn-open-egress!`
+  (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
+  a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
+  does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
 - **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
   declares no `:gateway` map, and `images.edn` has no gateway image.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
   remote credential only on git commands that contact the remote: the bootstrap clone, fetch, push and
-  `ls-remote` (`git-network-command?`, `oci_cli/capsule_git.clj`). It arrives as `GIT_CONFIG_*` env that sets an
+  `ls-remote` (`git-network-command?`, `oci_cli/git_credentials.clj`). It arrives as `GIT_CONFIG_*` env that sets an
   `http.<origin>.extraheader`. `bootstrap-workspace!` clones over HTTPS only when a credential resolves; an SSH
-  `:repo-url` otherwise stays on SSH. The Kubernetes executor's `exec-in-pod` ignores exec options, so neither
-  credential reaches a Kubernetes pod.
+  `:repo-url` otherwise stays on SSH. The Kubernetes executor's `exec-in-pod`
+  (`protocols/impl/kubernetes_exec.clj`) reads only `:timeout-ms` from its options, so neither credential reaches
+  a Kubernetes pod.
 - **Proxy variables.** For an untrusted plan, `untrusted-env-blanks` gives every proxy variable an empty value,
   under any env-config value, which survives with its userinfo stripped. A trusted plan gets no blanks.
   `create-container` passes an untrusted plan's proxy variables with `-e`. §2.1's routing replaces them.
@@ -1654,20 +1666,28 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `:base-url-env` names the base-URL override. No backend declares credential hosts or auth header names,
   which §5.2 adds.
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
-  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Neither capability of §8.1 is
-  declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. None of §8.1's three capabilities
+  is declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
   used only for the `:rootless` finding in `plan_security.clj`.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
-  `oci_cli/container.clj`). The container carries no label. `release-environment!`
-  (`protocols/impl/runtime/oci_cli.clj`) stops and removes it by that name. No code creates a network or a
-  sidecar.
+  `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
+  UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
+  (`remove-attempt-containers`). No label carries §2.1's ownership id. `release-environment!`
+  (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule by its name. No code creates a network or
+  a sidecar.
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
-  (`protocols/impl/kubernetes.clj`) carries no network restriction and does not set
-  `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
-  `components/agent-environment-kubernetes` builds one Namespace and one Pod per environment. Its pod sets
-  `automountServiceAccountToken: false`, which meets §10 item 5. It creates no NetworkPolicy, proxy pod or node
-  isolation. Only `projects/agent-environments` uses it.
+  (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
+  environment the executor checks that neither the Job template the API server returns nor the running Pod mounts
+  a service-account token (`mount-disabled?`, `protocols/impl/kubernetes_task_token.clj`), which meets §10
+  item 5. The Job spec carries no network restriction, and the executor creates no NetworkPolicy. The separate
+  `components/agent-environment-kubernetes`, which `projects/agent-environments` and `projects/job-service` use,
+  builds one Namespace and one Pod per environment, and its pod sets `automountServiceAccountToken: false`. A
+  keyed namespace (`room.clj`) gets a NetworkPolicy that allows traffic only within the namespace plus DNS to
+  `kube-dns`, and one that lets the keyed workload reach the configured API endpoints. A hosted placement gets one
+  NetworkPolicy, `miniforge-worker` (`worker_policy.clj`), that allows egress only to the configured gateway and
+  DNS addresses; `worker_guard.clj` creates it and checks that it is the namespace's only policy. Neither
+  component creates a proxy pod (§10 item 1) or a node-isolation control (§10 item 4).
 
 N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and not implemented.
 

@@ -4,15 +4,17 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# docs(N11-delta-2): missing gateway evidence and the server-sent event bound
+# docs(N11-delta-2): missing gateway evidence, the server-sent event bound, and Annex A on main
 
 ## Overview
 
-Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified:
+Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, and a correction of Annex A:
 
 1. §5.8.10: when release cannot read the gateway's request lines whole, it still removes the sidecar and
    records `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`.
 2. §5.8.7 item 4: an event's size, which the 1 MiB bound limits, is its bytes without line terminators.
+3. Annex A now records the code on main, and each PR that changes a recorded behavior updates its bullet. Six
+   bullets that code merged since 2026-12-09 had made false are corrected.
 
 ## Motivation
 
@@ -25,6 +27,10 @@ Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified:
    with LF. One that counts the bytes it holds when a read ends can also differ by where the upstream split its
    reads. That outcome can be neither tested nor reproduced. Counting the bytes without line terminators makes
    it one outcome per event. #3329 implements the definition.
+3. Annex A said it recorded the code as of `21deea8fe` (2026-12-09), while the gateway PRs update its bullets one
+   at a time, so its date no longer held. Several bullets also no longer matched main: #3340 added the
+   open-egress warning the annex said no code emits, and #2866, #3133, #3192 and #3253 changed what it says
+   about Kubernetes and container labels.
 
 ## Changes in Detail
 
@@ -37,6 +43,21 @@ Two additions to N11-delta-2 §5.8, the model gateway, which #3315 specified:
 5. Test Obligations 47 (unreadable logs) and 48 (one outcome per event at the bound, whatever the split and the
    terminator).
 6. The date.
+7. Annex A:
+   1. The header: the annex records the code on main, and a PR that changes a recorded behavior updates its
+      bullet in the same PR.
+   2. Destination guard: `rg '169\.254|ssrf'` now finds the `agent-environment` egress conformance check and a
+      Kubernetes settings test. Neither blocks a destination. The bullet now says that no code refuses a
+      destination by address class (§4), and that the Kubernetes NetworkPolicies allow listed destinations only.
+   3. Open-egress warning: what #3340 does, for the capsule a run acquires for itself and the one its caller
+      acquires, as `mf run --sandbox` does.
+   4. Forge credentials: `git-network-command?` is in `oci_cli/git_credentials.clj`, and `exec-in-pod` is in
+      `protocols/impl/kubernetes_exec.clj` and reads only `:timeout-ms` from its options.
+   5. Registry: §8.1 now names three capabilities, not two.
+   6. Naming and release: the launch-attempt label of #3253, which carries no ownership id.
+   7. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false` and checks the server's Job and
+      Pod (#3192). `agent-environment-kubernetes` creates NetworkPolicies for keyed namespaces (#2866) and for
+      hosted placements (#3133), and `projects/job-service` also uses it.
 
 ## Testing Plan
 
@@ -47,6 +68,36 @@ Docs only. markdownlint passes. Each claim was checked against the code:
    checks.
 2. `podman logs` writes the container's stderr to its own stderr, so a reason that copied the runtime's stderr
    could carry the sidecar's output.
+3. Each Annex A bullet, against main at `7597449ee`:
+   1. Profiles: `build-security-args` adds `--network=none` only for `:none` and `:restricted`; `network-profiles`
+      is unchanged; `--pids-limit` comes from the registry's `:defaults`. Unchanged.
+   2. Governed default: `acquire-execution-environment!` builds an env-config of `:repo-url`, `:branch` and
+      `:repo-path` and passes it to `governed-environment/acquire!`; `prepare-sandbox` passes `:repo-url` and
+      `:branch`. No workflow or CLI source sets `:network-profile`. Unchanged.
+   3. Destination guard: every `169\.254` match is in `agent-environment`'s egress conformance check or a test.
+      No match for `ssrf`.
+   4. Agent placement: only `runner_preparation.clj` names `:execution/exec-fn`, and no source reads it; the
+      `refuse-network-access-when-governed!` docstring still says the agent CLI starts on the host. Unchanged.
+   5. Agent credentials: `agent-credential-names`, `filter-env-by-trust`, and `build-launch-plan`'s use of
+      `backend-credential-env`, with `:claude`'s two credential names. Unchanged.
+   6. Open-egress warning: `open-egress?`, `warn-open-egress!`, `warn-acquired-egress!`,
+      `warn-pre-acquired-egress!` and `format-warning-line`, and #3340's doc.
+   7. Model gateway: no source creates a gateway, network or token; no source reads a backend's `:gateway`.
+      #3311 and #3318 update this bullet for their own declarations. Unchanged here.
+   8. Forge credentials: `gh-exec-opts` and its callers, `git-network-command?`, `bootstrap-workspace!`'s clone
+      URL, and `exec-in-pod`'s argv, which holds no env.
+   9. Proxy variables: `untrusted-env-blanks` and `create-container`'s `-e` for an untrusted plan. Unchanged.
+   10. Backend data: `backends.edn` on main declares no credential hosts or auth headers. #3311 updates this
+       bullet. Unchanged here.
+   11. Registry: `registry.edn`'s capability sets, and `descriptor/capable?`, used only for `:rootless` in
+       `plan_security.clj`.
+   12. Naming and release: `container-name-for`, `attempt-label`, `remove-attempt-containers` and
+       `release-environment!`. No network code is on main (#3316 is open).
+   13. Kubernetes: `kubernetes.clj`'s Job spec, `kubernetes_task_token.clj` and its two callers, and
+       `agent-environment-kubernetes`' `room.clj`, `worker_policy.clj`, `worker_guard.clj`, `manifests.clj` and
+       the projects whose deps name it. No source in either component creates a proxy pod or a node-isolation
+       control.
+   14. N11 Annex A.2 still lists network policy enforcement (§8.2) as specified and not implemented.
 
 ## Deployment Plan
 
@@ -57,6 +108,9 @@ None. #3348 and #3329 implement it.
 1. #3315, the N11-delta-2 model gateway spec, merged.
 2. #3348, the sidecar's start and release, which records the marker.
 3. #3329, the relay, which bounds server-sent events.
+4. #3340, the open-egress warning, merged.
+5. #2866, #3133, #3192 and #3253: the Kubernetes and label changes Annex A now records, merged.
+6. #3311 and #3318, which update the model gateway and backend data bullets for their own declarations.
 
 ## Checklist
 
