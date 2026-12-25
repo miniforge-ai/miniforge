@@ -7,28 +7,46 @@
    §2.2), starts no phase, and frees its owner lock; a resume whose
    deadline passed first keeps its checkpoint; and a phase callback that
    throws after the deadline gives the timeout. Here, not in the workflow
-   component, because a whole run takes over 100 ms."
+   component, because a whole run takes over 100 ms.
+
+   It uses no brick's test namespace: `bb test:integration` runs project
+   tests without the bricks' test directories. Its one phase is
+   registered below, and its checkpoint root comes from this project's
+   `checkpoint-root-support`."
   (:require
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.tenancy.interface :as tenancy]
    [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
    [ai.miniforge.workflow.checkpoint-store-records :as checkpoint-records]
-   [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
+   [ai.miniforge.workflow.checkpoint-root-support :as checkpoint-root-support]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.messages :as messages]
-   [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-environment :as environment]
    [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [slingshot.slingshot :refer [throw+]]))
 
-(use-fixtures :each
-  phase-test-support/with-workflow-phase-test-support
-  checkpoint-test-support/with-temp-checkpoint-root)
+(use-fixtures :each checkpoint-root-support/with-temp-checkpoint-root)
 
 ;------------------------------------------------------------------------------ Layer 0
+
+;; :acquisition-deadline-done, the phase every workflow here runs,
+;; completes at once.
+(defmethod ^{:stratum 0} phase/get-phase-interceptor-method :acquisition-deadline-done
+  [config]
+  {:name   ::done
+   :config (phase/merge-with-defaults config)
+   :enter  (fn [ctx]
+             (phase/enter-context ctx :acquisition-deadline-done :deadline-tester [] {:tokens 1 :iterations 1 :time-seconds 1}
+                                  (System/currentTimeMillis) nil))
+   :leave  (fn [ctx]
+             (-> ctx
+                 (assoc-in [:phase :status] :completed)
+                 (assoc-in [:phase :result] (phase/success nil "done" {:tokens 0 :duration-ms 0}))))
+   :error  (fn [ctx _] ctx)})
 
 (def ^{:stratum 0} ^:private start-ms
   "The epoch millisecond the test clock reads when the run starts."
@@ -42,7 +60,7 @@
   {:workflow/id :acquisition-deadline
    :workflow/version "1.0.0"
    :workflow/config {:max-total-time-seconds 90}
-   :workflow/pipeline [{:phase phase-test-support/runner-test-done}]})
+   :workflow/pipeline [{:phase :acquisition-deadline-done}]})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -66,16 +84,16 @@
   (testing "a resume whose deadline passed before acquisition fails with its
             timeout on its checkpoint's context: the run id, saved
             artifacts, acting identity and phase results stay"
-    (checkpoint-test-support/call-with-temp-checkpoint-root
+    (checkpoint-root-support/call-with-temp-checkpoint-root
      (fn [root]
        (let [stamp    (java.time.Instant/parse "2026-12-25T00:00:00Z")
              acting   (tenancy/establish-acting (tenancy/operator-identity "operator" stamp) stamp)
              workflow {:workflow/id :test :workflow/version "1.0.0"
-                       :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+                       :workflow/pipeline [{:phase :acquisition-deadline-done}]}
              artifact {:status :success :summary "from the earlier attempt"}
              saved    (-> (ctx/create-context workflow {:task "Test"} {:acting acting})
                           (assoc :execution/mode :local :execution/artifacts [artifact]))
-             results  {phase-test-support/runner-test-plan {:status :completed :summary "plan"}}
+             results  {:plan {:status :completed :summary "plan"}}
              result   (runner/run-pipeline workflow {:task "Test"}
                                            {:checkpoint/root root
                                             :resume-machine-snapshot (checkpoint-records/build-machine-snapshot saved)
@@ -98,7 +116,7 @@
           result (with-redefs [clock/now-ms (fn [] @now)]
                    (runner/run-pipeline {:workflow/id :callback-deadline
                                          :workflow/version "1.0.0"
-                                         :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+                                         :workflow/pipeline [{:phase :acquisition-deadline-done}]}
                                         {:task "x"}
                                         {:skip-environment?     true
                                          :skip-lifecycle-events true
@@ -129,6 +147,10 @@
       (is (= {:time-limit-ms 90000 :deadline-ms (+ start-ms 90000)} (:execution/time-limit result)))
       (is (= :failed (:execution/status (run-past-the-deadline run-id ran)))
           "a second run of the id took the lock"))))
+
+(phase/register-phase-defaults! :acquisition-deadline-done
+                                {:phase :acquisition-deadline-done :agent :deadline-tester :gates []
+                                 :budget {:tokens 1 :iterations 1 :time-seconds 1}})
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.acquisition-deadline-test))

@@ -126,6 +126,30 @@ Copilot's third review found four more:
    `preparation/resumed-or-new-context`, the same context
    `build-initial-context` uses.
 
+Copilot's fourth review found two more:
+
+1. A phase step that threw after the deadline skipped the deadline
+   check (thread 5054461261). The caller's `:on-phase-complete`
+   callback, which `execution-step/execute-entered` does not guard, is
+   one such step. `runner-execution-boundary/crashed` recorded only
+   `:pipeline-exception`. It now fails a run whose deadline has passed
+   with its timeout: the `:pipeline-exception` error stays in
+   `:execution/errors`, before the `:pipeline-timeout` error, which
+   names it as `:timeout/cause`. A fatal error still propagates first.
+   A stopped run keeps its existing handling and is not reported as a
+   timeout.
+2. Building the executor registry and selecting its executor run
+   `<runtime> info` probes with a fixed 5 s timeout each, before the
+   deadline reaches env-config (thread 5054461228). The auto-probe tries
+   Podman, then Docker, and `select-executor` probes the winner again,
+   so about 15 s per acquisition. `with-probe-deadline` now puts a
+   governed run's deadline in the registry's `:docker` config. The probe
+   PR, `fix/runtime-probe-deadline`, off main, makes the probes honour it: each probe's timeout is cut to
+   the time left, and none runs after the deadline. It is a
+   dag-executor change. `descriptor.clj` and `selector.clj` were over
+   stratum-lint's layer limit on main, so any change to them needs a
+   namespace split, which is why it is its own PR.
+
 Fixed in the stacked PRs:
 
 1. #3338: a DAG task's run did not inherit its parent's deadline, and
@@ -139,15 +163,17 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 694 reportable lines against #3332, over the 600-line
-budget. The third review's four fixes, each with its test, added 113.
-388 of the 694 are tests, 294 of them in `runner-time-limit-test`. The
-one part that stands alone, the worktree executor, is already split out
-as PR #3352. What remains is one change, the runner's time limit, and
-its review fixes: splitting further would separate a fix from the test
-that pins it, or the limit from the code that enforces it.
+This PR is 778 reportable lines against #3332, over the 600-line
+budget. The third review's four fixes, each with its test, added 113,
+and the fourth review's two fixes added 84. 442 of the 778 are tests,
+326 of them in `runner-time-limit-test`. The parts that stand alone are
+already split out: the worktree executor as PR #3352, and the runtime
+probes as `fix/runtime-probe-deadline`. What remains is one change, the
+runner's time limit, and its review fixes: splitting further would
+separate a fix from the test that pins it, or the limit from the code
+that enforces it.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: four review fixes and their tests
+MINIFORGE_PR_BUDGET_OVERRIDE: six review fixes and their tests
 
 ## Changes in Detail
 
@@ -159,11 +185,12 @@ MINIFORGE_PR_BUDGET_OVERRIDE: four review fixes and their tests
 | `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. That context is a resume's restored one, or a new one (`preparation/resumed-or-new-context`). It carries the requested `:execution/mode` and the `:execution/time-limit`, the keys `build-initial-context` sets. |
 | `workflow/runner_phase_step.clj` | `apply-backoff-if-retrying!` cuts the retry backoff to the time left (`time-limit/bound-wait-ms`). |
 | `workflow/checkpoint_store_records.clj` | `:execution/time-limit` joins `persisted-execution-keys`. |
-| `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:deadline-ms` in a governed run's env-config. A worktree gets none. |
+| `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:deadline-ms` in a governed run's env-config, and in its registry's `:docker` config for the runtime probes (`with-probe-deadline`). A worktree gets none. |
+| `workflow/runner_execution_boundary.clj` | `crashed` fails a run that threw after its deadline with its timeout, keeping the exception as an earlier error and as `:timeout/cause`, unless the run is stopped or the error is fatal. |
 | `workflow/runner_iteration.clj` | `execute-single-iteration` starts no phase once the deadline has passed. After a phase it fails the run on a passed deadline, unless the phase completed the run or a stop was recorded. A stop wins over a timeout. The cancel check for the phase's LLM calls is also true once the deadline passes. `await-resume!` ends on a passed deadline. |
 | `workflow/runner_outcome.clj` | `handle-pipeline-timeout`; `timeout-anomaly`; `capsule-deadline-ms`, which throws the timeout when the deadline has passed; `call-before-deadline`, which returns `[result nil]`, or `[nil timeout]` when the deadline passed before or during the call, with an acquisition failure's category as `:timeout/cause`. `pipeline-failure` gains an arity that adds keys to the execution error. |
 | `config/workflow/messages/en-US.edn` | `:status/pipeline-timeout`. |
-| `projects/miniforge/test/.../acquisition_deadline_test.clj` (new) | `run-pipeline` with a deadline that passes in acquisition. |
+| `projects/miniforge/test/.../acquisition_deadline_test.clj` (new) | `run-pipeline` with a deadline that passes in acquisition, and with an `:on-phase-complete` that throws after the deadline. |
 
 Why the per-iteration check and not the earlier branch's future and
 deref: a deref that times out leaves the pipeline thread running against
@@ -227,6 +254,40 @@ This PR alone bounds a single run. Read with it: #3338 and #3339.
    given the deadline, but on its own this PR does not make the worktree
    executor honour it. PR #3352 does. Without it, provisioning
    runs to its end, and the run then times out.
+5. The runtime probes get the deadline in their config, but only
+   `fix/runtime-probe-deadline` makes them honour it. Without it, each probe keeps its 5 s.
+6. A run that throws is failed on the context its pipeline loop started
+   from, not the last iteration's, as before this PR. That holds for the
+   timeout from item 1 of the fourth review too.
+
+### Bounds left on purpose
+
+A sweep of every blocking call between a run's start and its last
+deadline check found these, which this PR leaves as they are:
+
+1. Release and cleanup after the run (`runner-terminal/finalize!`,
+   `runner-cleanup/post-workflow-cleanup!`) run past the deadline: the
+   OCI capsule's stop and removal, up to 120 s each, the host worktree's
+   removal, the terminal checkpoint and the caller's
+   `:observe-signal-fn`. Cutting them short would leave the capsule or
+   worktree behind.
+2. Checkpoint writes during the run wait up to 10 s for the store's
+   lock, and event publishing holds the stream's monitor. A configured
+   fleet sink's POST waits up to 10 s. These record the run, so they are
+   not cut.
+3. The caller's `:on-phase-start` and `:on-phase-complete` callbacks
+   are the caller's code and are not bounded. One that throws after the
+   deadline now gives the timeout.
+4. Local git on the governed path (`git --version` when the worktree
+   executor checks its availability, `git rev-parse HEAD` for the
+   environment record, and `git worktree remove` when a capsule attach
+   fails) is not bounded. It runs no hook and uses no network.
+
+The other gaps the sweep found are fixed in the PRs that own the code:
+the runtime probes (`fix/runtime-probe-deadline`), worktree provisioning (PR #3352), DAG
+tasks' test-run slot, host merge git and HTTP backend calls (#3338),
+the `mf run --sandbox` image build (#3339), and the Kubernetes capsule's
+deadline (its own PR off main, not yet open).
 
 Main has no limit at all today, so this PR alone is an improvement for
 nested runs too: the parent's capsule and its phases are bounded.
@@ -245,7 +306,10 @@ Run with a temporary `MINIFORGE_HOME`:
    deadline, a completed run, stop over timeout, and a local run with no
    deadline. Also: a retry backoff cut to the time left, a governed
    run's host worktree given the deadline, and a checkpoint that records
-   the limit while a resume takes its own.
+   the limit while a resume takes its own. Also: the registry config
+   carries the deadline, and a pipeline that throws after the deadline
+   gives the timeout with the exception kept, while one that throws
+   before it, one under a stopped run, and a fatal error do not.
 2. `ai.miniforge.workflow.acquisition-deadline-test` (new, under
    `projects/miniforge/test`, because it runs `run-pipeline` and takes
    over 100 ms): the run ends `:failed` with the timeout, no phase
@@ -253,7 +317,9 @@ Run with a temporary `MINIFORGE_HOME`:
    limit, and a second run of the same id takes the owner lock. A
    second test resumes a local run whose deadline has already passed:
    it fails with its timeout under the same run id, and its checkpoint
-   keeps the saved artifacts, acting identity and phase results.
+   keeps the saved artifacts, acting identity and phase results. A third
+   runs a pipeline whose `:on-phase-complete` throws after the deadline:
+   the run fails with its timeout, the `:pipeline-exception` error kept.
 3. Existing `runner-iteration-control-test`, `runner-preparation-test`,
    `runner-environment-*` and CLI run tests pass.
 4. Mutants, each a replaced function, run against the new tests:
@@ -262,23 +328,40 @@ Run with a temporary `MINIFORGE_HOME`:
    opts, `runner-session` failing it without the mode and limit,
    `await-resume!` ignoring the deadline, `with-run-time-limit`
    ignoring an inherited limit, `bound-wait-ms` returning the whole wait,
-   `persisted-execution-keys` without `:execution/time-limit`, and
-   `resumed-or-new-context` always making a new context. Three source
+   `persisted-execution-keys` without `:execution/time-limit`,
+   `resumed-or-new-context` always making a new context, and
+   `with-probe-deadline` returning the config unchanged. Five source
    mutants also run: `initial-context` back on `create-context`, the
-   host worktree's config without `:deadline-ms`, and the backoff
-   without the cut. Each must be caught.
+   host worktree's config without `:deadline-ms`, the backoff without
+   the cut, `crashed` without the timeout branch, and `crashed` turning
+   a stopped run's throw into a timeout. Each must be caught.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Result on this branch, after merging #3332's head 2e977b3ad: 47
-namespaces ran 482 tests and 1755 assertions, with 0 failures and 0
-errors. They are the runner, runner-environment, runner-iteration,
-preparation, DAG, resume, stop-signal and time-limit tests in
-`workflow`, the `workflow-runner` and `run` command tests in `cli`, the
-OCI CLI and image tests in `dag-executor`, and the new project test. All
-9 mutants were caught, and so were the three source mutants (2, 1 and 2
-failed assertions). Each test in `runner-time-limit-test` took 3 ms or
-less. The two project tests took 443 and 274 ms.
+Result on this branch at the fourth review's fix: 48 namespaces ran
+506 tests and 1831 assertions, with 0 failures and 0 errors. They are
+the runner, runner-environment, runner-iteration, preparation, DAG,
+resume, stop-signal, trigger and time-limit tests in `workflow`, the
+`workflow-runner` and `run` command tests in `cli`, the OCI CLI and
+image tests in `dag-executor`, and the new project tests. All 10
+mutants were caught, and so were the five source mutants (2, 1, 2, 5
+and 1 failed assertions). Each test in `runner-time-limit-test` took 3
+ms or less. The three project tests took 119, 80 and 77 ms.
+
+CI's project tests failed at c5df67302, with two errors in
+`acquisition-deadline-test`. Its fixture,
+`phase-test-support/with-workflow-phase-test-support`, loads the
+namespaces `config/phase/workflow-test-support-namespaces.edn` lists,
+and one of them, `ai.miniforge.phase.loader-support`, is in
+`components/phase/test`, which the project's test classpath does not
+include. It passed locally because that run's classpath had every
+brick's test directory. The test now registers its one phase itself and
+takes its checkpoint root from this project's `checkpoint-root-support`,
+so it loads no brick test namespace. Run as CI runs it,
+`clojure -M:test:integration` in `projects/miniforge`, 212 namespaces:
+1128 tests and 14918 assertions, 0 failures, 0 errors. Main's CI at
+3134083dc ran 1125 tests, and this PR's at c5df67302 ran 1127, two of
+them with errors.
 
 No test starts a real capsule.
 
@@ -300,10 +383,12 @@ can merge before or after them.
    `mf run --sandbox` capsule gets the run's deadline.
 4. PR #3352 (`fix/worktree-provision-deadline`), off main: the worktree
    executor ends provisioning by the deadline this PR passes it.
-5. PR #506, closed unmerged: the earlier attempt on
+5. `fix/runtime-probe-deadline`, off main, opened after this push: the runtime
+   probes end by the deadline this PR puts in the registry config.
+6. PR #506, closed unmerged: the earlier attempt on
    `feat/n11-artifact-export-timeout`.
-6. `work/done/capsule-timeout-enforcement.spec.edn`: the earlier plan.
-7. N11 §2.2 and §5.3; N11 §12 N11.CP.2 (time bounds).
+7. `work/done/capsule-timeout-enforcement.spec.edn`: the earlier plan.
+8. N11 §2.2 and §5.3; N11 §12 N11.CP.2 (time bounds).
 
 ## Checklist
 
