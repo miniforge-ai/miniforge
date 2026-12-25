@@ -225,6 +225,15 @@
       (is (= "old\nmore\n" (repo-file "old.txt")) "a changed file")
       (is (= "new\n" (repo-file "src/new.txt")) "an added file"))))
 
+(deftest ^{:stratum 2} a-configured-whitespace-rule-does-not-change-what-lands-test
+  (doseq [[rule path] [["fix" "src/b.txt"] ["error" "src/c.txt"]]]
+    (testing (str "given config that sets apply.whitespace to " rule " → the committed bytes land")
+      (run-git! *repo* "config" "apply.whitespace" rule)
+      (task-branch! rule "main" {path "trailing  \n"})
+      (let [output (combined/combine! (run-context {:c rule}) {:c {:task/id :c}} #{:c})]
+        (is (= [path] (:combined/files (combined/land! *repo* output))))
+        (is (= "trailing  \n" (repo-file path)))))))
+
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})

@@ -82,6 +82,12 @@
    from `submodule-change`."
   ["--no-textconv" "--ignore-submodules=none"])
 
+(def ^{:stratum 0} config-proof-apply-args
+  "Arguments of every `land!` apply. `--whitespace=nowarn` keeps
+   `apply.whitespace` config from rewriting the lines a patch adds, or
+   refusing them: the committed bytes land."
+  ["apply" "--binary" "--whitespace=nowarn"])
+
 (defn ^{:stratum 0} submodule-change
   "The anomaly for ENTRIES, `raw-entries`, that change a submodule's
    revision, or nil. An uncommitted change cannot carry a revision, so
@@ -181,10 +187,12 @@
           (empty? entries)            (merge {:combined/files []} mark)
           blocked                     blocked
           :else
-          (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
+          (let [check (apply merge-git/run-git worktree
+                             (conj config-proof-apply-args "--check" :in (:out patch)))]
             (if-not (zero? (:exit check))
               (git-failure :conflict :dag/combined-does-not-apply {} check)
-              (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
+              (let [applied (apply merge-git/run-git worktree
+                                   (conj config-proof-apply-args :in (:out patch)))]
                 (if (zero? (:exit applied))
                   (merge {:combined/files (mapv :path entries)} mark)
                   (git-failure :fault :dag/combined-landing-failed {} applied))))))))))

@@ -27,7 +27,8 @@ minutes.
 
 | File | Change |
 |------|--------|
-| `workflow/dag_combined_output.clj` | `land!` adds `:combined/one-task? true` to its result when `one-task?` holds: the combined output has one leaf, the merge base of its commit and the checkout is the checkout's `HEAD`, and the checkout has no uncommitted change. One git command is added, `git status`, which gives both. When it fails, the work lands without the mark. |
+| `workflow/dag_combined_output.clj` | `land!` adds `:combined/one-task? true` to its result when `one-task?` holds: the combined output has one leaf, the merge base of its commit and the checkout is the checkout's `HEAD`, and the checkout has no uncommitted change. One git command is added, `git status`, which gives both. When it fails, the work lands without the mark. Both `git apply` commands pass `--whitespace=nowarn`. |
+| `workflow/dag_sub_workflow.clj` | `task-sub-opts` gives each task the run's `:policy-packs`. |
 | `workflow/execution_dag.clj` | `apply-dag-success` keeps the mark on the context as `:execution/dag-one-task? true`. |
 | `workflow/execution_lifecycle.clj` | `skipped-after-dag?` accepts `:skip-after-dag? :one-task`: the phase is skipped when the tasks opened pull requests and the context has the mark. `true` means what it did. |
 | `canonical-sdlc-v2.0.0.edn` | verify has `:skip-after-dag? :one-task`. |
@@ -46,23 +47,32 @@ these:
    existing ones.
 4. An uncommitted change in the run's checkout did not stop the skip, though
    the task had not verified it (found by Copilot).
+5. A caller that supplies its own policy packs had them evaluated by the run's
+   gates and not by its tasks', which used the shipped pack. Skipping the
+   run's verify would have skipped those rules (found by Copilot).
+6. With `apply.whitespace=fix` in git's config, the landing rewrote trailing
+   whitespace in added lines, so the checkout differed from the task's tree.
+   With `error` it refused the landing (found by Copilot).
 
 ## Testing Plan
 
 1. `dag_combined_output_integration_test`, with real git: one task, a chain of
    two and a task that changed nothing are marked. Two leaves, a checkout with
    a commit the task's branch lacks, an edited file, a new one or a moved
-   submodule, and a failing `git status` are not.
+   submodule, and a failing `git status` are not. With `apply.whitespace` set
+   to `fix` or `error`, the committed bytes land.
 2. `dag_delivered_run_test`: with the mark and a pull request, verify is
    recorded as skipped. With the mark and no pull request, verify, review and
    release run. The existing tests cover a run without the mark, which enters
    verify.
 3. `loader_integration_test`: the shipped canonical-sdlc pipeline has
    `:one-task` on verify and `true` on review and release.
-4. These three files pass under Babashka: 34 tests, 126 assertions. CI runs
+4. `dag_resilience_execution_test`: a task gets the run's policy packs, an
+   empty list included, and no key when the run has none.
+5. These four files pass under Babashka: 53 tests, 178 assertions. CI runs
    them on the JVM.
-5. Seventeen breakages of the conditions, the marks and the pipeline flag each
-   fail at least one of these tests.
+6. Twenty breakages of the conditions, the marks, the pipeline flag, the packs
+   and the whitespace option each fail at least one of these tests.
 
 ## Deployment Plan
 
