@@ -14,9 +14,11 @@ call stops reading its output at the deadline. A process still running
 at the deadline gets SIGTERM, then SIGKILL once it has had 200 ms
 (`:git-term-grace-ms` in `worktree.edn`) in place of 1 s. git removes
 its lock files on SIGTERM, and in tests it exited 11 to 57 ms after
-one. Before this, one call could end up to about 2 s past the deadline
-while holding `worktree-lock`. Every other caller of the shared runner
-keeps its current policy.
+one. Every strict provisioning git takes its options from one helper,
+`deadline/git-options`, so each gets that wait, the two submodule calls
+included. Before this, one call could end up to about 2 s past the
+deadline while holding `worktree-lock`. Every other caller of the
+shared runner keeps its current policy.
 
 ## Motivation
 
@@ -45,10 +47,10 @@ task's provisioning waits through the overrun as well.
 | `runtime/process.clj` | `settle-drains!` gains a floor arity: the least wait after the exit, `graceful-shutdown-ms` by default, and 0 for a strict call. New `destroy-process-tree-by!`: the wait after SIGTERM is the time left before the deadline, capped at `graceful-shutdown-ms` and at least the floor it is given. The wait after SIGKILL stays `graceful-shutdown-ms`. |
 | `runtime/process_shutdown.clj` | `stop!` gains an arity that takes separate SIGTERM and SIGKILL waits. The 2-arity is unchanged. |
 | `worktree.clj` | `run-git` passes its leading options map to `run-runtime-timed` whole, so `:strict?` reaches it. `resolve-branch-sha` takes `run-git`'s options map (BOUND) in place of a timeout. |
-| `worktree/deadline.clj` | `git-bound` replaces `timeout-ms`: the time left, at least 1 ms, with `:strict? true` and `:term-grace-ms` from config, or nil without a deadline. `add-git` and the base lookup use it. `timeout-ms` had no other caller. |
-| `worktree.edn`, `worktree/config.clj` | New `:git-term-grace-ms 200`, validated with the submodule timeout. `git-term-grace-ms` reads it. |
+| `worktree/deadline.clj` | New `git-options`: a provisioning git's options for a timeout. Under a deadline they add `:strict? true` and `:term-grace-ms` from config; without one they hold only the timeout. `git-bound` replaces `timeout-ms`: `git-options` with the time left, at least 1 ms, or nil without a deadline. `add-git` and the base lookup use it. `timeout-ms` had no other caller. |
+| `worktree.edn`, `worktree/config.clj` | New `:git-term-grace-ms 200`, validated with the submodule timeout. `git-term-grace-ms` reads it. The comment names the locks it is for. |
 | `worktree/provision.clj` | The base lookup passes `(deadline/git-bound deadline-ms)`. |
-| `worktree/submodules.clj` | With a deadline, `submodule update` and `submodule status` are strict. Without one they keep the configured timeout, not strict. |
+| `worktree/submodules.clj` | `submodule update` and `submodule status` take their options from `deadline/git-options`: with a deadline, strict and with the SIGTERM wait; without one, only the configured timeout. |
 
 Every other caller of `run-runtime-timed` passes a number, so it keeps
 the 1 s drain floor and the 1 s SIGTERM grace. Those callers are the
@@ -71,6 +73,20 @@ The cleanup commands are such calls, and they run past the deadline.
    in 200 ms is killed and can still leave a lock. PR #3393 names a
    task-branch ref lock left behind in its error
    (`:worktree-branch-locked`).
+4. In a linked worktree, `submodule update --init` writes
+   `submodule.<name>.url` and `.active` to the common dir's
+   `.git/config`, since provisioning does not set
+   `extensions.worktreeConfig`, and clones each submodule's gitdir under
+   `.git/worktrees/<id>/modules/`. Measured with git 2.54.0. The
+   rollback (`git worktree remove --force`, then `worktree prune`)
+   deletes the worktree's admin dir, with those gitdirs and any lock in
+   them, but not a `config.lock` left in the common dir. That lock
+   blocks every later config write. git holds it only while it writes
+   an entry, and its SIGTERM handler removes it as it does a ref or
+   index lock, so a stopped `submodule update` gets the same 200 ms. A
+   git killed while it holds the lock leaves it; no hook runs during
+   that write, so no test holds git there. The project test below holds
+   `submodule update` at a ref lock in the submodule's gitdir instead.
 
 ### The SIGTERM wait for git
 
@@ -105,10 +121,12 @@ because the project tests measure time.
    1. `test-a-provisioning-bound-is-the-time-left-and-strict`: a deadline
       a minute out gives 1 to 60000 ms, strict. A passed deadline gives
       1 ms. No deadline gives nil.
-   2. `test-provisioning-git-under-a-deadline-is-strict`: under a
-      deadline, the base lookup, the add and both submodule calls carry
-      `:strict? true`. Without one, the submodule calls carry
-      `:strict? false` and the lookup and the add have no bound.
+   2. `test-provisioning-git-under-a-deadline-is-strict-with-the-sigterm-wait`:
+      under a deadline, the base lookup, the add and both submodule
+      calls carry `:strict? true` and the configured `:term-grace-ms`.
+      Without one, the submodule calls carry only `:timeout-ms`, and the
+      lookup and the add have no bound. Renamed, since its assertions
+      changed.
    The first test also checks `:term-grace-ms` against `worktree.edn`.
    3. `test-bounded-git-delegates-the-deadline-and-argv-to-the-owned-process-runner`
       now expects the options map. Only its expected argv changed, so it
@@ -131,6 +149,12 @@ because the project tests measure time.
       `git worktree add -b`, held by a reference-transaction hook with
       the task branch's ref lock taken, past a 1 s `git-bound`. The call
       returns 124 and no `*.lock` is left under `.git`.
+   5. `test-a-submodule-update-stopped-at-a-provisioning-bound-leaves-no-lock`:
+      a real `submodule update --init --recursive` in a linked worktree,
+      held by a reference-transaction hook once a ref update in the
+      submodule's gitdir holds its lock, past a 2 s bound from
+      `git-options`. The call returns 124 and no `*.lock` is left under
+      the common dir's `.git`, the submodule gitdirs included.
 3. Component, `process-strict-stop-test` (new):
    `destroy-process-tree-by!` asks `stop!` for the floor after SIGTERM
    once the deadline has passed, 0 with no floor, the graceful wait
@@ -153,6 +177,11 @@ because the project tests measure time.
       (`strict-deadline-integration-test`).
    8. `git-bound` without `:term-grace-ms` (`worktree-test`,
       `strict-deadline-integration-test`).
+   9. The submodule calls with their own options map, strict but
+      without `:term-grace-ms` (`worktree-test`).
+   10. `git-options` without `:term-grace-ms` (`worktree-test`;
+       `strict-deadline-integration-test` is run five times with it to
+       measure how often the real-git tests catch it).
 6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -170,6 +199,18 @@ After the SIGTERM wait for git: the nine namespaces ran 178 tests with
 less. Each new mutant was caught: the floor ignored, 2 failed and 0
 erred; `run-runtime-timed` dropping `:term-grace-ms`, 1 failed and 0
 erred; `git-bound` without `:term-grace-ms`, 4 failed and 0 erred.
+clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: clean.
+
+After the submodule calls took `git-options`: `worktree-test`,
+`worktree-locked-entry-test`, `executor-test` and
+`strict-deadline-integration-test` ran 82 tests with 270 assertions, 0
+failures and 0 errors. The new project test takes 2809 ms; the renamed
+`worktree-test` test takes 3 ms. Each real-git lock test passed 5 of 5
+runs. Mutants 9 and 10 were caught by `worktree-test`: the update's own
+map, 2 failed; the status's own map, 2 failed; `git-options` without
+`:term-grace-ms`, 7 failed. With mutant 10, each real-git lock test
+still passed 5 of 5 runs, so they do not catch it; the trace above left
+a lock in 1 of 5 such runs. The unit test is what requires the wait.
 clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: clean.
 
 ## Deployment Plan

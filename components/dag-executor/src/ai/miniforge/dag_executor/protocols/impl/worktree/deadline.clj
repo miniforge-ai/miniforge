@@ -47,20 +47,28 @@
   ([] (result/err :timeout (messages/t :worktree/deadline-passed)))
   ([cause] (result/err :timeout (messages/t :worktree/deadline-passed) {:cause cause})))
 
+(defn ^{:stratum 0} git-options
+  "`worktree/run-git`'s leading options for a provisioning git bounded by
+   TIMEOUT-MS. Under a DEADLINE-MS the call is :strict?, so its reads and
+   the stop of a process still running end at that bound, not up to a
+   second or two past it (`run-runtime-timed`): provisioning holds the
+   worktree lock. A git still running then gets :term-grace-ms after
+   SIGTERM (`settings/git-term-grace-ms`) to remove its lock files before
+   SIGKILL. Every strict provisioning git takes its options from here.
+   Without a deadline, only the timeout."
+  [timeout-ms deadline-ms]
+  (cond-> {:timeout-ms timeout-ms}
+    deadline-ms (assoc :strict? true :term-grace-ms (settings/git-term-grace-ms))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} git-bound
-  "`worktree/run-git`'s leading options for a provisioning call that ends
-   by DEADLINE-MS: as :timeout-ms the time left, at least 1 ms (the process
-   runner reads 0 as no bound), and :strict?, so the call's reads and the
-   stop of a process still running end at that bound, not up to a second
-   or two past it (`run-runtime-timed`). Provisioning holds the worktree
-   lock. A git still running at the bound gets :term-grace-ms after
-   SIGTERM (`settings/git-term-grace-ms`) to remove its lock files before
-   SIGKILL. nil without a deadline."
+  "`git-options` for a provisioning call that ends by DEADLINE-MS, with
+   the time left as its timeout, at least 1 ms: the process runner reads
+   0 as no bound. nil without a deadline."
   [deadline-ms]
   (when deadline-ms
-    {:timeout-ms (max 1 (ms-left deadline-ms)) :strict? true :term-grace-ms (settings/git-term-grace-ms)}))
+    (git-options (max 1 (ms-left deadline-ms)) deadline-ms)))
 
 (defn ^{:stratum 1} submodule-timeout-ms
   "CONFIGURED, the submodule timeout from config, cut to the time left

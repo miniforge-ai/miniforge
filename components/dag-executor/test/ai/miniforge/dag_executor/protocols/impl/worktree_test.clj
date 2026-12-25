@@ -993,17 +993,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-provisioning-git-under-a-deadline-is-strict
-  (testing "given a run deadline → the base lookup, the add and both submodule calls are strict"
-    (let [bounds (provisioning-bounds (+ (System/currentTimeMillis) 60000))]
-      (doseq [sub [["rev-parse" "main"] ["worktree" "add"] ["submodule" "update"] ["submodule" "status"]]]
-        (is (true? (:strict? (get bounds sub))) (pr-str sub)))))
-  (testing "given no deadline → the submodule calls keep their configured timeout and are
-            not strict, and the base lookup and the add are not bounded"
-    (let [bounds (provisioning-bounds nil)]
-      (is (= [false false] (mapv #(:strict? (get bounds %)) [["submodule" "update"] ["submodule" "status"]])))
-      (is (= {["rev-parse" "main"] nil ["worktree" "add"] nil}
-             (select-keys bounds [["rev-parse" "main"] ["worktree" "add"]]))))))
+(deftest ^{:stratum 1} test-provisioning-git-under-a-deadline-is-strict-with-the-sigterm-wait
+  (let [grace-ms   (get (config/load-config-resource settings/resource-path) :git-term-grace-ms)
+        submodules [["submodule" "update"] ["submodule" "status"]]]
+    (testing "given a run deadline → the base lookup, the add and both submodule calls
+              are strict, each with the configured SIGTERM wait"
+      (let [bounds (provisioning-bounds (+ (System/currentTimeMillis) 60000))]
+        (doseq [sub (into [["rev-parse" "main"] ["worktree" "add"]] submodules)]
+          (is (true? (:strict? (get bounds sub))) (pr-str sub))
+          (is (= grace-ms (:term-grace-ms (get bounds sub))) (pr-str sub)))))
+    (testing "given no deadline → the submodule calls have only their configured
+              timeout, and the base lookup and the add are not bounded"
+      (let [bounds (provisioning-bounds nil)]
+        (is (= [#{:timeout-ms} #{:timeout-ms}] (mapv #(set (keys (get bounds %))) submodules)))
+        (is (= {["rev-parse" "main"] nil ["worktree" "add"] nil}
+               (select-keys bounds [["rev-parse" "main"] ["worktree" "add"]])))))))
 
 (deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
   (testing "once the lock is taken: no git runs"

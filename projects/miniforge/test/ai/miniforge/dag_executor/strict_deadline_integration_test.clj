@@ -58,6 +58,17 @@
   [marker]
   (str "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q refs/heads/task-x && { : > '" marker "'; sleep 5; }\nexit 0\n"))
 
+(def ^{:stratum 0 :private true} submodule-bound-ms
+  "The bound for a `submodule update`, which starts more processes than a
+   `worktree add` before it reaches its first ref update."
+  2000)
+
+(defn- ^{:stratum 0} pausing-ref-hook
+  "A reference-transaction hook that creates MARKER and outlives the bound
+   once any ref update holds its lock."
+  [marker]
+  (str "#!/bin/sh\n[ \"$1\" = prepared ] && { : > '" marker "'; sleep 5; }\nexit 0\n"))
+
 (defn- ^{:stratum 0} lock-files
   "The *.lock files under DIR."
   [dir]
@@ -120,6 +131,32 @@
                                      "-C" repo "worktree" "add" "-b" "task-x"
                                      (str (fs/path root "wt" "task-x")) sha)]
         (is (fs/exists? marker) "the hook paused with the ref lock held")
+        (is (= 124 (:exit reply)))
+        (is (= [] (lock-files (fs/path repo ".git"))))))))
+
+(deftest ^{:stratum 1 :integration true} test-a-submodule-update-stopped-at-a-provisioning-bound-leaves-no-lock
+  (testing "given `submodule update --init` in a linked worktree, paused holding a
+            ref lock in the submodule's gitdir past provisioning's bound → a
+            timeout, and no *.lock left in the repository's common dir"
+    (fs/with-temp-dir [root {}]
+      (let [sub         (fixtures/repo! (fs/path root "sub") {"s.txt" "s"})
+            repo        (fixtures/repo! (fs/path root "repo") {"a.txt" "a"})
+            _           (git! repo "-c" "protocol.file.allow=always" "submodule" "add" "-q" sub "mods/sub")
+            _           (git! repo "commit" "-q" "-m" "submodule")
+            worktree    (str (fs/path root "wt"))
+            _           (git! repo "worktree" "add" "-q" "-b" "task-s" worktree)
+            hook        (fs/path root "hooks" "reference-transaction")
+            marker      (str (fs/path root "paused"))
+            _           (fs/create-dirs (fs/parent hook))
+            _           (spit (str hook) (pausing-ref-hook marker))
+            _           (fs/set-posix-file-permissions hook "rwx------")
+            deadline-ms (+ (System/currentTimeMillis) submodule-bound-ms)
+            reply       (worktree/run-git (deadline/git-options submodule-bound-ms deadline-ms)
+                                          "-c" "protocol.file.allow=always"
+                                          "-c" (str "core.hooksPath=" (fs/parent hook))
+                                          "-C" worktree "submodule" "update" "--init" "--recursive"
+                                          "--checkout" "--" ".")]
+        (is (fs/exists? marker) "the hook paused with a ref lock held")
         (is (= 124 (:exit reply)))
         (is (= [] (lock-files (fs/path repo ".git"))))))))
 
