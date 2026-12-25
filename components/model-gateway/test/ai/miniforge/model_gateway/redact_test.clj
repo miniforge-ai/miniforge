@@ -55,7 +55,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} every-form-is-replaced-by-the-token-form
+(deftest ^{:stratum 2} test-every-form-is-replaced-by-the-token-form
   (doseq [[v t] (map vector
                      (redact/forms (.getBytes fake-value "UTF-8"))
                      (redact/forms (.getBytes fake-token "UTF-8")))
@@ -64,7 +64,7 @@
       (is (not (str/includes? out v)))
       (is (str/includes? out t)))))
 
-(deftest ^{:stratum 2} base64-echo-at-each-offset-loses-the-value
+(deftest ^{:stratum 2} test-base64-echo-at-each-offset-loses-the-value
   (let [middle (subs fake-value 3 (- (count fake-value) 3))]
     (doseq [[encoder decoder] [[(Base64/getEncoder) (Base64/getDecoder)]
                                [(Base64/getUrlEncoder) (Base64/getUrlDecoder)]
@@ -78,12 +78,12 @@
       (is (not (str/includes? out encoded)) (str "prefix " (count prefix)))
       (is (not (str/includes? decoded middle)) (str "prefix " (count prefix))))))
 
-(deftest ^{:stratum 2} hex-echo-in-either-case-is-replaced
+(deftest ^{:stratum 2} test-hex-echo-in-either-case-is-replaced
   (let [h (str/join (map #(format "%02x" (int %)) fake-value))]
     (doseq [form [h (str/upper-case h)]]
       (is (not (str/includes? (redact/redact r form) form))))))
 
-(deftest ^{:stratum 2} text-that-cannot-begin-a-form-is-not-held
+(deftest ^{:stratum 2} test-text-that-cannot-begin-a-form-is-not-held
   (testing "a server-sent event goes out whole, so streams are not buffered"
     (is (= ["" "data: {\"type\":\"ping\"}\n\n"]
            (redact/step r "" "data: {\"type\":\"ping\"}\n\n"))))
@@ -92,7 +92,7 @@
       (is (= "ok " out))
       (is (= (subs fake-value 0 10) held)))))
 
-(deftest ^{:stratum 2} a-form-split-across-chunks-is-still-replaced
+(deftest ^{:stratum 2} test-a-form-split-across-chunks-is-still-replaced
   (doseq [v (remove nil? (redact/forms (.getBytes fake-value "UTF-8")))
           :let [whole (str "data: x" v "y\n\n")]
           i (split-points whole 7 (count v))]

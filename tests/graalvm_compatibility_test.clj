@@ -45,7 +45,8 @@
    ;; The model gateway runs only under babashka, in its sidecar
    ;; (N11-delta-2 §5.8), so its own tests run here as well as on the JVM.
    [ai.miniforge.model-gateway.interface-test]
-   [ai.miniforge.model-gateway.redact-test]))
+   [ai.miniforge.model-gateway.redact-test]
+   [ai.miniforge.model-gateway.request-test]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -190,7 +191,8 @@
   (let [result (run-tests 'graalvm-compatibility-test 'graalvm.dependency-policy-test
                          'graalvm.discovery-files-test
                          'ai.miniforge.model-gateway.interface-test
-                         'ai.miniforge.model-gateway.redact-test)]
+                         'ai.miniforge.model-gateway.redact-test
+                         'ai.miniforge.model-gateway.request-test)]
     (System/exit (if (zero? (+ (:fail result) (:error result))) 0 1))))
 
 (defn ^{:stratum 0} jvm-only-component?

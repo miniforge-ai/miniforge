@@ -27,4 +27,5 @@
 
 (def ^{:stratum 0} program-files
   "Classpath paths of the gateway program's files."
-  ["ai/miniforge/model_gateway/redact.clj"])
+  ["ai/miniforge/model_gateway/redact.clj"
+   "ai/miniforge/model_gateway/request.clj"])

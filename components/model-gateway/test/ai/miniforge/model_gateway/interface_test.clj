@@ -45,13 +45,13 @@
   [sym]
   (str (-> (name sym) (str/replace "-" "_") (str/replace "." "/")) ".clj"))
 
-(deftest ^{:stratum 0} program-files-are-on-the-classpath
+(deftest ^{:stratum 0} test-program-files-are-on-the-classpath
   (doseq [path gateway/program-files]
     (is (io/resource path) path)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} program-files-require-only-each-other-and-babashka
+(deftest ^{:stratum 1} test-program-files-require-only-each-other-and-babashka
   (let [listed (set gateway/program-files)]
     (doseq [path gateway/program-files
             sym  (required (ns-form path))]
