@@ -22,7 +22,7 @@
             [catalog-container :as container]
             [clojure.string :as str]
             [oss-operations :as ops]
-            [task-messages :as msg]))
+            [catalog-policy :as policy]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,10 +38,6 @@
   "Only a prepared worker exports a Git bundle alongside its receipt."
   "change.bundle")
 
-(defn ^{:stratum 0} require! [ok stage]
-  (when-not ok
-    (throw (ex-info (msg/t :catalog/isolation-failed {:stage stage}) {:stage stage}))))
-
 (defn ^{:stratum 0} initialize! [{:keys [job passwd policy uid]}]
   (let [home (fs/path job container/home-name)
         owner-only "rwx------"]
@@ -53,14 +49,12 @@
 (defn ^{:stratum 0} worker! [settings task & args]
   (apply p/shell (container/worker settings task args)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} runner-paths [settings uid temp]
+(defn ^{:stratum 0} runner-paths [settings uid temp]
   (let [root (fs/path temp (:catalog/workspace settings))
         jdk (System/getenv "JAVA_HOME")
         cli (-> (fs/which "clojure") fs/canonicalize fs/parent fs/parent str)]
-    (require! (str/ends-with? cli "/ClojureTools") :clojure)
-    (require! (and jdk (str/starts-with? jdk "/opt/hostedtoolcache/Java_")) :jdk)
+    (policy/require! (str/ends-with? cli "/ClojureTools") :clojure)
+    (policy/require! (and jdk (str/starts-with? jdk "/opt/hostedtoolcache/Java_")) :jdk)
     {:policy settings
      :job (fs/path root "job")
      :passwd (fs/path root "passwd")
@@ -69,6 +63,21 @@
      :jdk jdk
      :cli cli}))
 
+(defn ^{:stratum 0} wait-for-socket! [socket {:catalog/keys [startup-attempts poll-interval-ms]}]
+  (loop [remaining startup-attempts]
+    (when-not (fs/exists? socket {:nofollow-links true})
+      (policy/require! (pos? remaining) :startup)
+      (Thread/sleep poll-interval-ms)
+      (recur (dec remaining)))))
+
+(defn ^{:stratum 0} start! [settings]
+  (let [command (container/inspector settings)
+        id (str/trim (:out (apply p/shell {:out :string} command)))]
+    (policy/require! (re-matches #"[0-9a-f]{64}" id) :container-id)
+    id))
+
+;------------------------------------------------------------------------------ Layer 1
+
 (defn ^{:stratum 1} export! [{:keys [policy job]} destination]
   (let [limit (:catalog/artifact-limit-bytes policy)
         no-links {:nofollow-links true}]
@@ -76,21 +85,8 @@
     (doseq [name [container/result-name bundle]
             :let [file (fs/path job name)]
             :when (or (= name container/result-name) (fs/exists? file no-links))]
-      (require! (and (fs/regular-file? file no-links) (<= (fs/size file) limit)) :artifact)
+      (policy/require! (and (fs/regular-file? file no-links) (<= (fs/size file) limit)) :artifact)
       (fs/copy file (fs/path destination name)))))
-
-(defn ^{:stratum 1} wait-for-socket! [socket {:catalog/keys [startup-attempts poll-interval-ms]}]
-  (loop [remaining startup-attempts]
-    (when-not (fs/exists? socket {:nofollow-links true})
-      (require! (pos? remaining) :startup)
-      (Thread/sleep poll-interval-ms)
-      (recur (dec remaining)))))
-
-(defn ^{:stratum 1} start! [settings]
-  (let [command (container/inspector settings)
-        id (str/trim (:out (apply p/shell {:out :string} command)))]
-    (require! (re-matches #"[0-9a-f]{64}" id) :container-id)
-    id))
 
 (defn ^{:stratum 1} prepare! [{:keys [policy] :as settings}]
   (doseq [task (:catalog/prepare policy)] (worker! settings task)))
@@ -101,26 +97,19 @@
     (apply worker! settings task args)
     (finally (fs/delete-if-exists (ops/signing-key job)))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} execute! [{:keys [policy job] :as settings}]
-  (let [request-dir "../request"]
-    (fs/copy (fs/path request-dir container/request-name) (fs/path job container/request-name))
-    (signed-worker! (assoc settings :execute? true) (:catalog/worker policy))))
-
-(defn ^{:stratum 2} paths [settings]
+(defn ^{:stratum 1} paths [settings]
   (let [temp (System/getenv "RUNNER_TEMP")
         uid (str/trim (:out (p/shell {:out :string} "id" "-u")))]
-    (require! (re-matches #"[1-9][0-9]*" uid) :nonroot)
-    (require! (and temp (fs/absolute? temp)) :runner-temp)
+    (policy/require! (re-matches #"[1-9][0-9]*" uid) :nonroot)
+    (policy/require! (and temp (fs/absolute? temp)) :runner-temp)
     (runner-paths settings uid temp)))
 
-(defn ^{:stratum 2} with-inspector! [{:keys [policy job] :as settings} operation]
+(defn ^{:stratum 1} with-inspector! [{:keys [policy job] :as settings} operation]
   (let [tool (fs/canonicalize tool-checkout)
         ipc (fs/path (fs/parent job) "ipc")
         socket (fs/path ipc (fs/file-name (:catalog/socket policy)))
         isolated (assoc settings :ipc ipc :tool tool)]
-    (require! (fs/regular-file? (fs/path tool "stratum_lint" "interface.clj")) :private-tool)
+    (policy/require! (fs/regular-file? (fs/path tool "stratum_lint" "interface.clj")) :private-tool)
     (fs/create-dir ipc)
     (try
       (let [id (start! isolated)]
@@ -131,6 +120,13 @@
       (finally
         (fs/delete-if-exists socket)
         (fs/delete ipc)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute! [{:keys [policy job] :as settings}]
+  (let [request-dir "../request"]
+    (fs/copy (fs/path request-dir container/request-name) (fs/path job container/request-name))
+    (signed-worker! (assoc settings :execute? true) (:catalog/worker policy))))
 
 (defn ^{:stratum 2} verify! [{:keys [job] :as settings}]
   (export! settings output)
