@@ -85,19 +85,6 @@
   [resource]
   [["escalate" resource] ["create" resource] ["patch" resource] ["update" resource]])
 
-(defn- ^{:stratum 0} escalations
-  "The answers to escalating the role that the question `k` in `answers` is
-   about. A create of any name may give its role the name of any role of
-   its kind and place, so each of their escalations counts for it."
-  [answers k]
-  (let [role (pop k)
-        own (get answers (conj role "escalate") :answer/unknown)]
-    (if (and (= "create" (peek k)) (= 2 (count role)))
-      (cons own (for [[[kind place _ verb :as asked] answer] answers
-                      :when (and (= 4 (count asked)) (= "escalate" verb) (= role [kind place]))]
-                  answer))
-      [own])))
-
 (defn- ^{:stratum 0} cluster-binds
   "Binding ClusterRoles of any name and of each of `roles`, asked of the
    cluster: a bind that a RoleBinding grants in a namespace, which that
@@ -324,11 +311,12 @@
 
 (defn- ^{:stratum 1} rewritten
   "The answer to each make or change in `answers` of a role, keyed by role
-   and verb: as `any-of` its `escalations` where it is admitted. A role
-   bound to the maker then gives it whatever rules it writes there."
+   and verb: admitted only where escalating that role is too. A role bound
+   to the maker then gives it whatever rules it writes there. A make names
+   no role to Kubernetes, so only escalating any role counts for it."
   [answers]
   (into {} (for [[k answer] answers :let [verb (peek k)] :when (not= "escalate" verb)]
-             [(into ["rewrite"] k) (if (= :answer/admitted answer) (any-of (escalations answers k)) answer)])))
+             [(into ["rewrite"] k) (all-of [answer (get answers (conj (pop k) "escalate") :answer/unknown)])])))
 
 (def ^{:private true :stratum 1} unlabelled
   "The labels of a workload tried without the provider's: admission may
@@ -426,12 +414,13 @@
 
 (defn- ^{:stratum 1} asked-in
   "The questions of each of `asked` in `place`'s `namespace`, of any object
-   and of each that `grants` name for one of them, keyed by `kind`, the
-   place and the name."
+   and, but for the `grants/nameless?`, of each that `grants` name for one
+   of them, keyed by `kind`, the place and the name."
   [asked grants kind place namespace]
-  (into (questions asked namespace nil [kind place])
-        (map #(questions asked namespace % [kind place %]))
-        (grants/named grants asked)))
+  (let [by-name (remove grants/nameless? asked)]
+    (into (questions asked namespace nil [kind place])
+          (map #(questions by-name namespace % [kind place %]))
+          (grants/named grants by-name))))
 
 (defn- ^{:stratum 1} impersonated
   "The answer to each of `questions`, which are by mode and then by key:

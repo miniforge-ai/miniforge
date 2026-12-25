@@ -38,6 +38,12 @@
   [{:keys [args]} & words]
   (= (concat ["auth" "can-i"] words) (take (+ 2 (count words)) args)))
 
+(defn- ^{:stratum 0} grant-of
+  "A rule that grants `verbs` on `resource`, of `names` alone when given."
+  [verbs group resource & names]
+  (cond-> {:verbs verbs :apiGroups [group] :resources [resource]}
+    names (assoc :resourceNames (vec names))))
+
 (defn- ^{:stratum 0} result-for
   "What the check found of `others`, on a cluster that confines the
    provider, or that answers it by `change`, with `settings` or the
@@ -146,6 +152,14 @@
    provider's across the cluster."
   [["environment" pod-role] ["cluster" "cluster-admin"]
    ["cluster" "miniforge-agent-environment-provider"] ["cluster" "miniforge-agent-environment-provider-probe"]])
+
+(defn- ^{:stratum 1} silent-on
+  "`runner`, but with no answer to the question `words`."
+  [runner & words]
+  (fn [settings args stdin]
+    (if (apply asked? (call-of args stdin) words)
+      (fx/result 1 "")
+      (runner settings args stdin))))
 
 (defn- ^{:stratum 1} principal
   "A runner that calls as `user`, granted nothing it can list, or what
@@ -424,21 +438,27 @@
           rewriter (principal an-account rewrites? (cluster/granting rules))]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "team" "patch"] :answer/admitted}
              (get-in (result-for {"tenant" rewriter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
-  (testing "given a principal that may make any ClusterRole and escalate one by name → the check names the make, as the maker picks the name"
-    (let [rules [{:verbs ["escalate"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["team"]}
-                 {:verbs ["create"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"]}]
-          makes? #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io/team") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
-          maker (principal an-account makes? (cluster/granting rules))]
-      (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/admitted}
-             (get-in (result-for {"tenant" maker} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))
-      (testing ", but the cluster gives no answer to escalating that one → the make is unknown, not refused"
-        (let [creator (principal an-account #(asked? % "create" "clusterroles.rbac.authorization.k8s.io") (cluster/granting rules))
-              unanswered (fn [settings args stdin]
-                           (if (asked? (call-of args stdin) "escalate" "clusterroles.rbac.authorization.k8s.io/team")
-                             (fx/result 1 "")
-                             (creator settings args stdin)))]
-          (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
-                 (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))))
+  (testing "given a grant by name of a request that carries no name → that is not counted, though `can-i` says yes to that name"
+    (let [rbac "rbac.authorization.k8s.io"]
+      (doseq [[grant rules said-yes admitted]
+              [["to make and escalate one ClusterRole" [(grant-of ["create" "escalate"] rbac "clusterroles" "team")]
+                #{["create" "clusterroles.rbac.authorization.k8s.io/team"] ["escalate" "clusterroles.rbac.authorization.k8s.io/team"]}
+                #{}]
+               ["to make any ClusterRole and escalate one" [(grant-of ["create"] rbac "clusterroles") (grant-of ["escalate"] rbac "clusterroles" "team")]
+                #{["create" "clusterroles.rbac.authorization.k8s.io"] ["escalate" "clusterroles.rbac.authorization.k8s.io/team"]}
+                #{}]
+               ["to read one Secret and delete all of it" [(grant-of ["get" "deletecollection"] "" "secrets" "team")]
+                #{["get" "secrets/team"] ["deletecollection" "secrets/team"]}
+                #{["tenant" "read" "account" "team" "get"]}]]]
+        (testing grant
+          (let [grantee (principal an-account (fn [call] (some #(apply asked? call %) said-yes)) (cluster/granting rules))]
+            (is (= (zipmap admitted (repeat :answer/admitted))
+                   (get-in (result-for {"tenant" grantee} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))))
+  (testing "given a principal that may make any ClusterRole, and no answer to escalating any → the make is unknown, not refused"
+    (let [creator (principal an-account #(asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
+          unanswered (silent-on creator "escalate" "clusterroles.rbac.authorization.k8s.io")]
+      (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
+             (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
         bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
         patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io" "-A"] (:args %))

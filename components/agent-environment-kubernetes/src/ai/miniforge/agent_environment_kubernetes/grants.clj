@@ -44,6 +44,15 @@
      :resource (cond-> resource subresource (str "/" subresource))
      :any-resource (cond-> #{"*"} subresource (conj (str "*/" subresource)))}))
 
+(defn ^{:stratum 0} nameless?
+  "Whether `question` is of a request that carries no name: to delete all
+   objects, or to create one, unless through another's subresource. A rule
+   that names objects grants no such request, though asked of one of those
+   names `kubectl auth can-i` says that it does."
+  [[verb _ & options]]
+  (or (= "deletecollection" verb)
+      (and (= "create" verb) (not-any? #(str/starts-with? (str %) "--subresource=") options))))
+
 (defn ^{:stratum 0} scope
   "The namespace that arguments of `kubectl auth can-i` ask about, or nil."
   [question]
@@ -65,20 +74,16 @@
 
 (defn- ^{:stratum 1} grants?
   "True when the rule grants what `question` asks, for the object it names
-   or else for some object of that kind, as RBAC reads a rule. A request to
-   create an object, or to delete all of them, carries no name, so a rule
-   that names objects grants no such request."
+   or else for some object of that kind, as RBAC reads a rule."
   [{:keys [verbs apiGroups resources resourceNames]} question]
-  (let [{:keys [verb group object resource any-resource]} (asked question)
-        nameless? (or (= "deletecollection" verb)
-                      (and (= "create" verb) (not (str/includes? resource "/"))))]
+  (let [{:keys [verb group object resource any-resource]} (asked question)]
     (boolean (and (some #{"*" verb} verbs)
                   (some #{"*" group} apiGroups)
                   (some (conj any-resource resource) resources)
                   (cond
                     (empty? resourceNames) true
                     object (some #{object} resourceNames)
-                    :else (not nameless?))))))
+                    :else (not (nameless? question)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -49,9 +49,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
       principal lacks, of any name and of each name its grants give. Kubernetes allows that
       only to one that may escalate the role too. A role bound to the principal then gives
       it whatever it writes there, and a ClusterRole made with an aggregation label adds
-      its rules to roles such as `edit`. A make of any name counts as admitted where any
-      role of its kind may be escalated, as the maker picks the name, and as unknown
-      where one of them gets no answer.
+      its rules to roles such as `edit`. A make carries no name to Kubernetes, so only
+      escalating a role of any name counts for it. A role made by name is made by a patch
+      or an update, which are asked of that name.
    4. Running a command there, and in the account's namespace. Adding a container to a
       pod in both, as `kubectl debug` does. Patching or updating a workload in both, as
       `kubectl set image` does, and the scale of each controller that has one, as `kubectl
@@ -132,7 +132,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    delete by name.
 4. **Grants of single objects are read from the API server's list.** Asked about a kind
    as a whole, RBAC refuses what they give. When a principal's grants cannot all be
-   listed, the check is unrun, unless an answer was already wrong.
+   listed, the check is unrun, unless an answer was already wrong. A create and a delete
+   of all carry no name, so a grant of one object gives neither, though `kubectl auth
+   can-i` says that it does. `grants.clj` holds that rule, and neither is asked by name.
 5. **The token is asked about, never asked for.** A successful request would hand out the
    provider's token. An owner who refuses it in admission alone sees this check fail.
    The token Secret is created in a dry run only, so Kubernetes never fills it. A
@@ -162,11 +164,18 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    2. An account with the built-in `edit` role, granted cluster-wide, fails with 127
       wrong answers at one isolation level, each admitted. It may take the provider
       account's token and run commands in its pods.
+   3. Two accounts pass: one that may create and escalate one named role, and one that
+      may create any role and escalate one. Sent by hand, a create, an apply and an
+      update were refused to both. One that may also patch the named role fails, for
+      that patch alone.
+   4. An account that may get one Secret and delete all of it by name fails for the get
+      alone. Kubernetes refused it the delete, narrowed to that name too.
 3. 76 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
-   rewrites, role makes, or the names a grant gives them, pairing a make with only its own
-   escalation, dropping the workloads without labels under either account, asking about
+   rewrites, role makes, or the names a grant gives them, counting the escalation of one
+   name for a make of any, asking by name about a create or a delete of all, dropping the
+   workloads without labels under either account, asking about
    objects of no namespace in one, taking a namespace's bind grants for the cluster's,
    asking about a Namespace across the cluster, dropping its status or finalize,
    asking about a delete of every Namespace, dropping the probe account's token, the
@@ -190,7 +199,9 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    main and #3310 merged in. They ran under Babashka. All pass.
    1. `room-key-test` needs a Linux `kubectl`, and was given one.
    2. `worker-egress-test` does nothing on kind. It needs a native cluster.
-   3. Without #3310, `room-key-test` and two tests of `http-checks-test` fail. The cause
+   3. The rule for requests that carry no name came after that run. The provider
+      confinement tests, which run these checks, passed again with it.
+   4. Without #3310, `room-key-test` and two tests of `http-checks-test` fail. The cause
       is an admission policy on main, which this PR does not touch.
 5. Some of item 3's changes ran before this branch was rebuilt on main, with #2991's
    checks, and have not been run since.
@@ -199,15 +210,16 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1503 of 600 reportable lines. The lines past 600 are a fix
-the cluster run asked for, in how a missing Role is read, and the last twenty-five review
+MINIFORGE_PR_BUDGET_OVERRIDE: 1529 of 600 reportable lines. The lines past 600 are a fix
+the cluster run asked for, in how a missing Role is read, and the last twenty-six review
 fixes: emptied roles, bindings across the cluster, pods under the
 default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
 scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
 role rewrites and makes, workloads without the provider's labels, each account's token and
 node proxies, certificates from the cluster's signer, signer reviews, deletes of all,
 changes of a finalizer or an owner alone, requests made by name, deletes of all Secrets,
-constrained impersonation, and a provider that cannot be named.
+constrained impersonation, a provider that cannot be named, and requests that carry no
+name.
 Each probes one more way past contract item 6. Split off, the check would ship passing
 principals that it knows can get past it.
 
