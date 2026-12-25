@@ -28,11 +28,13 @@
    3. Provider-specific env var (GH_TOKEN, GITLAB_TOKEN)
    4. CLI fallback (gh auth token)
 
-   Layer 0: Schema and path
-   Layer 1: Load and validate
+   Layer 0: Schema, validation and path
+   Layer 1: Load
    Layer 2: Token resolution"
   (:require
    [aero.core :as aero]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.config.messages :as messages]
    [ai.miniforge.config.user :as user]
    [clojure.java.io :as io]
    [clojure.string :as str]))
@@ -45,27 +47,42 @@
 
 (defn ^{:stratum 0} validate-profile
   "Validate a profile map. Returns {:valid? bool :errors [...]}.
-   Checks that :tokens is a map with keyword keys and string values,
-   and that :identity has :name and :email when present."
+   Checks that :tokens is a map whose every value is a non-blank string,
+   and that :identity's :name and :email are strings when present. An
+   error names the key, never its value: a token is a secret."
   [profile]
-  (let [errors (cond-> []
-                 (and (:tokens profile)
-                      (not (map? (:tokens profile))))
-                 (conj ":tokens must be a map")
+  (let [tokens (:tokens profile)
+        errors (cond-> []
+                 (and tokens (not (map? tokens)))
+                 (conj (messages/t :profile/tokens-not-a-map))
+
+                 (map? tokens)
+                 (into (for [[k v] (sort-by (comp str key) tokens)
+                             :when (not (and (string? v) (not (str/blank? v))))]
+                         (messages/t :profile/token-invalid {:key k})))
 
                  (and (:identity profile)
                       (not (map? (:identity profile))))
-                 (conj ":identity must be a map")
+                 (conj (messages/t :profile/identity-not-a-map))
 
                  (and (get-in profile [:identity :email])
                       (not (string? (get-in profile [:identity :email]))))
-                 (conj ":identity/:email must be a string")
+                 (conj (messages/t :profile/identity-field-not-a-string {:key :email}))
 
                  (and (get-in profile [:identity :name])
                       (not (string? (get-in profile [:identity :name]))))
-                 (conj ":identity/:name must be a string"))]
+                 (conj (messages/t :profile/identity-field-not-a-string {:key :name})))]
     {:valid? (empty? errors)
      :errors errors}))
+
+(defn ^{:stratum 0} invalid-profile
+  "The :invalid-input anomaly for the profile at PATH (nil: one passed in)
+   that `validate-profile` gave ERRORS."
+  [path errors]
+  (anomaly/anomaly :invalid-input
+                   (messages/t :profile/invalid {:path (or path (messages/t :profile/passed-in))
+                                                 :errors (str/join "; " errors)})
+                   {:profile/path path :profile/errors errors}))
 
 ;; Token resolution
 (defn- ^{:stratum 0} env-value
@@ -123,18 +140,30 @@
            (future-cancel line))))
      (catch Exception _ nil))))
 
+(defn- ^{:stratum 1} token-env
+  "The token in environment variable NAME (`env-value`), or nil when it
+   is unset or blank: a blank token variable counts as unset, as gh
+   treats an empty GH_TOKEN."
+  [name]
+  (let [value (env-value name)]
+    (when-not (str/blank? value) value)))
+
 ;; Load and validate
 (defn ^{:stratum 1} load-profile
   "Load user profile from ~/.miniforge/profile.edn using Aero.
-   Returns the profile map, or nil if file does not exist."
+   Returns the profile map, nil if the file does not exist or Aero cannot
+   read it, or the :invalid-input anomaly (`invalid-profile`) when it
+   fails `validate-profile`."
   ([] (load-profile profile-path))
   ([path]
    (let [f (io/file path)]
      (when (.exists f)
-       (try
-         (aero/read-config f)
-         (catch Exception _
-           nil))))))
+       (when-let [profile (try
+                            (aero/read-config f)
+                            (catch Exception _
+                              nil))]
+         (let [{:keys [valid? errors]} (validate-profile profile)]
+           (if valid? profile (invalid-profile path errors))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -149,18 +178,29 @@
 
    Arguments:
    - host-kind: :github, :gitlab, :bitbucket, or :custom
-   - opts: optional map with :profile (pre-loaded profile map)
+   - opts: optional map with :profile (pre-loaded profile map), checked
+     with `validate-profile` as a loaded one is
 
-   The profile is read only when MINIFORGE_GIT_TOKEN is unset.
+   A blank environment variable counts as unset, so the chain goes on
+   past it (`token-env`); a blank profile token fails `validate-profile`.
 
-   Returns: token string or nil."
+   Returns a token string, nil, or the profile's :invalid-input anomaly
+   (`invalid-profile`): a profile that fails `validate-profile` stops the
+   chain at step 2, so its token is never replaced by a fallback's. The
+   profile is read only when MINIFORGE_GIT_TOKEN is unset."
   [host-kind & [{:keys [profile]}]]
-  (or (env-value "MINIFORGE_GIT_TOKEN")
-      (get-in (or profile (load-profile)) [:tokens host-kind])
-      (case host-kind
-        :gitlab  (env-value "GITLAB_TOKEN")
-        ;; :timeout and :interrupted are no token; an interrupt stays
-        ;; set on the thread, so the caller's next wait stops too.
-        :github  (or (env-value "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
-        ;; bitbucket, custom — no additional fallback
-        nil)))
+  (or (token-env "MINIFORGE_GIT_TOKEN")
+      (let [profile (if profile
+                      (let [{:keys [valid? errors]} (validate-profile profile)]
+                        (if valid? profile (invalid-profile nil errors)))
+                      (load-profile))]
+        (if (anomaly/anomaly? profile)
+          profile
+          (or (get-in profile [:tokens host-kind])
+              (case host-kind
+                :gitlab  (token-env "GITLAB_TOKEN")
+                ;; :timeout and :interrupted are no token; an interrupt stays
+                ;; set on the thread, so the caller's next wait stops too.
+                :github  (or (token-env "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
+                ;; bitbucket, custom — no additional fallback
+                nil))))))

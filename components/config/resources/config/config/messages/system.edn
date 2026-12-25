@@ -29,6 +29,27 @@
   :config-file/extra-forms
   "found {count} top-level forms"
 
+  ;; Raised by config.profile/validate-profile and load-profile for
+  ;; <miniforge-home>/profile.edn. They name a key, never its value: a
+  ;; token is a secret.
+  :profile/tokens-not-a-map
+  ":tokens must be a map"
+
+  :profile/token-invalid
+  ":tokens {key} must be a non-blank string"
+
+  :profile/identity-not-a-map
+  ":identity must be a map"
+
+  :profile/identity-field-not-a-string
+  ":identity {key} must be a string"
+
+  :profile/invalid
+  "Profile {path} is not valid: {errors}"
+
+  :profile/passed-in
+  "passed in"
+
   :config-file/locked
   "Config file {path} is being written by another miniforge process; try again."
 

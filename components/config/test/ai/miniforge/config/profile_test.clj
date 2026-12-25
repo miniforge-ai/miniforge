@@ -18,6 +18,7 @@
 (ns ai.miniforge.config.profile-test
   "Tests for user profile loading and token resolution."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.profile :as profile]))
@@ -44,6 +45,45 @@
     (let [result (profile/validate-profile {:tokens "not-a-map"})]
       (is (not (:valid? result)))
       (is (some #(re-find #":tokens" %) (:errors result))))))
+
+(deftest ^{:stratum 0} test-validate-profile-checks-each-token
+  (testing "given a number token → one error naming its key, without the value"
+    (let [result (profile/validate-profile {:tokens {:github "tok-ok" :gitlab 4242}})]
+      (is (not (:valid? result)))
+      (is (= [":tokens :gitlab must be a non-blank string"] (:errors result)))
+      (is (not-any? #(str/includes? % "4242") (:errors result)))))
+  (testing "given a blank string token → the same one error"
+    (let [result (profile/validate-profile {:tokens {:github "tok-ok" :gitlab "   "}})]
+      (is (not (:valid? result)))
+      (is (= [":tokens :gitlab must be a non-blank string"] (:errors result)))))
+  (testing "given non-blank string tokens → the profile is valid"
+    (is (:valid? (profile/validate-profile {:tokens {:github "tok-ok"}})))))
+
+(deftest ^{:stratum 0} test-an-invalid-profile-fails-the-load-and-the-token-lookup
+  (let [tmp (java.io.File/createTempFile "profile-test" ".edn")]
+    (try
+      (spit tmp "{:tokens {:github 4242}}")
+      (testing "given a profile.edn with a number token → load-profile returns the
+                :invalid-input anomaly, with the errors and the path, and no value"
+        (let [loaded (profile/load-profile (.getPath tmp))]
+          (is (anomaly/anomaly? loaded))
+          (is (= :invalid-input (:anomaly/type loaded)))
+          (is (= [":tokens :github must be a non-blank string"]
+                 (get-in loaded [:anomaly/data :profile/errors])))
+          (is (= (.getPath tmp) (get-in loaded [:anomaly/data :profile/path])))
+          (is (not (str/includes? (pr-str loaded) "4242")))))
+      (finally
+        (.delete tmp))))
+  (with-redefs [profile/env-value    (constantly nil)
+                profile/gh-cli-token (fn [& _] (throw (AssertionError. "no fallback runs past an invalid profile")))]
+    (testing "given a passed-in profile with a bad token, for the host asked or
+              another → resolve-token returns the anomaly and runs no fallback"
+      (let [r (profile/resolve-token :github {:profile {:tokens {:github 4242}}})]
+        (is (anomaly/anomaly? r))
+        (is (nil? (get-in r [:anomaly/data :profile/path]))))
+      (is (anomaly/anomaly? (profile/resolve-token :github {:profile {:tokens {:github "tok" :gitlab ""}}}))))
+    (testing "given a valid passed-in profile → its token"
+      (is (= "tok" (profile/resolve-token :github {:profile {:tokens {:github "tok"}}}))))))
 
 (deftest ^{:stratum 0} validate-profile-bad-identity-test
   (testing "Non-map :identity fails"
@@ -96,6 +136,19 @@
         (reset! env {})
         (is (= "profile-token" (profile/resolve-token :github)))
         (is (= 1 @loads))))))
+
+(deftest ^{:stratum 0} test-a-blank-token-variable-counts-as-unset
+  (testing "given blank MINIFORGE_GIT_TOKEN, GH_TOKEN and GITLAB_TOKEN → each is
+            passed over: GitHub gets gh's token, GitLab nil"
+    (with-redefs [profile/env-value    (fn [name] (get {"MINIFORGE_GIT_TOKEN" "" "GH_TOKEN" "  " "GITLAB_TOKEN" ""} name))
+                  profile/load-profile (constantly nil)
+                  profile/gh-cli-token (constantly "gh-token")]
+      (is (= "gh-token" (profile/resolve-token :github)))
+      (is (nil? (profile/resolve-token :gitlab)))))
+  (testing "given a non-blank override → it is used, and the profile is not read"
+    (with-redefs [profile/env-value    (fn [name] (get {"MINIFORGE_GIT_TOKEN" "override" "GH_TOKEN" "env"} name))
+                  profile/load-profile (fn [& _] (throw (AssertionError. "the profile is not read with the override set")))]
+      (is (= "override" (profile/resolve-token :github))))))
 
 (deftest ^{:stratum 0} resolve-token-nil-for-unknown-host-test
   (testing "Unknown host kind with no profile returns nil"
