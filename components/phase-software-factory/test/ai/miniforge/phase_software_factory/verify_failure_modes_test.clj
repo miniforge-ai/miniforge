@@ -656,6 +656,15 @@
       (is (= :verify/timeout
              (get-in (verify/leave-verify (make-leave-ctx entered :implement)) [:phase :verdict]))))))
 
+(deftest ^{:stratum 2} a-capsule-run-stopped-before-its-summary-is-a-timeout-test
+  (doseq [[given output] [["no output" ""] ["output cut short" "Testing demo.a-test\n"]]]
+    (testing (str "given a capsule run stopped at its deadline with " given " → a timeout, not a repair")
+      (let [stopped (verify/run-tests-in-capsule!
+                     (constantly {:data {:stdout output :stderr "" :exit-code 124} :timed-out? true})
+                     :executor :env "/workspace" :timeout-ms 1)
+            left    (verify/leave-verify (make-leave-ctx (entered-result stopped) :implement))]
+        (is (= :verify/timeout (get-in left [:phase :verdict])))))))
+
 (deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
   ;; A counted failure's summary holds test names and counts, never a
   ;; provider's reply, so matching them against the rate-limit pattern ends

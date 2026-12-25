@@ -4,6 +4,8 @@
 {:bb-tasks/messages
  {:severity/error "Error:"
   :severity/warning "Warning:"
+  :catalog/invalid-isolation-setting "Invalid catalog isolation setting {key}."
+  :catalog/isolation-failed "Catalog isolation failed at {stage}."
   :list/separator ", "
   :storage-guard-check/missing-jdk "Expected a usable Java {major} installation on the ARM64 runner."
   :storage-guard-check/wrong-architecture "Expected a native ARM64 runtime."
