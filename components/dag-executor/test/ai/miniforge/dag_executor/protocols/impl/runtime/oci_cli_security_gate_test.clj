@@ -113,12 +113,13 @@
 
 (defn- ^{:stratum 0} acquire-stubbed
   "acquire-environment! on EXECUTOR with DEADLINE-MS, the runtime stubbed:
-   the image is present, RESOLVE! gives its digest, and each container
-   starts, its launch plan added to LAUNCHED."
-  [executor launched deadline-ms resolve!]
+   the image is present, RESOLVE! gives its digest, READ-ENV! (when given)
+   runs as the image's ENV is read, and each container starts, its launch
+   plan added to LAUNCHED."
+  [executor launched deadline-ms resolve! & [read-env!]]
   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
                 oci-img/resolve-image-digest!  (fn [_ _] (resolve!))
-                oci-img/image-env              (fn [_ _] {})
+                oci-img/image-env              (fn [_ _] (some-> read-env! (apply [])) {})
                 oci-ctr/create-container       (fn [_d container-name _image _workdir
                                                     _env _resources _network
                                                     & {:keys [execution-plan]}]
@@ -534,30 +535,44 @@
           (is (= :untrusted (get-in @launched [:plan :trust-level]))))))))
 
 (deftest ^{:stratum 1} acquire-bounds-the-capsule-by-its-deadline-test
+  ;; The launch's clock is an atom the stubbed pull and ENV read advance, so
+  ;; the time they take is set by the test, not slept.
   (let [launched (atom [])
-        acquire  (fn [deadline-ms & [resolve-ms]]
-                   (acquire-stubbed (rootless-executor) launched deadline-ms
-                                    (fn [] (some-> resolve-ms Thread/sleep) valid-digest)))]
+        start    (System/currentTimeMillis)
+        clock    (atom start)
+        gate     oci-gate/gate-before-deadline
+        acquire  (fn [deadline-ms & {:keys [resolve-ms env-ms]}]
+                   (reset! clock start)
+                   (reset! launched [])
+                   (with-redefs [oci-gate/gate-before-deadline
+                                 (fn [env-config _now-fn gate-fn] (gate env-config #(deref clock) gate-fn))]
+                     (acquire-stubbed (rootless-executor) launched deadline-ms
+                                      (fn [] (some->> resolve-ms (swap! clock +)) valid-digest)
+                                      (fn [] (some->> env-ms (swap! clock +))))))
+        limit    (fn [] (:time-limit-ms (first @launched)))]
     (testing "a deadline already passed launches nothing"
-      (let [r (acquire (dec (System/currentTimeMillis)))]
+      (let [r (acquire (dec start))]
         (is (= :timeout (get-in r [:error :code])))
         (is (empty? @launched))))
     (testing "the capsule sleeps no longer than the time left at launch"
-      (let [r     (acquire (+ (System/currentTimeMillis) deadline-lead-ms))
-            plan  (first @launched)
-            limit (:time-limit-ms plan)]
+      (let [r    (acquire (+ start deadline-lead-ms))
+            plan (first @launched)]
         (is (result/ok? r))
-        (is (<= 1 limit deadline-lead-ms))
-        (is (= ["sleep" (str (quot (+ limit (dec one-second-ms)) one-second-ms))] (:command plan)))))
-    (testing "the time left is read after the image resolves, as after a
-              pull, and a deadline that passes meanwhile launches nothing"
-      (reset! launched [])
-      (is (result/ok? (acquire (+ (System/currentTimeMillis) deadline-lead-ms) 30)))
-      (is (<= (:time-limit-ms (first @launched)) (- deadline-lead-ms 30)))
-      (reset! launched [])
-      (let [r (acquire (+ (System/currentTimeMillis) 10) 30)]
-        (is (= :timeout (get-in r [:error :code])))
-        (is (empty? @launched))))))
+        (is (= deadline-lead-ms (limit)))
+        (is (= ["sleep" (str (quot deadline-lead-ms one-second-ms))] (:command plan)))))
+    (testing "the time left is read after the image resolves, as after a pull"
+      (is (result/ok? (acquire (+ start deadline-lead-ms) :resolve-ms 20000)))
+      (is (= (- deadline-lead-ms 20000) (limit))))
+    (testing "and after the image's ENV is read, however long that takes"
+      (is (result/ok? (acquire (+ start deadline-lead-ms) :env-ms 15000)))
+      (is (= (- deadline-lead-ms 15000) (limit)))
+      (is (result/ok? (acquire (+ start deadline-lead-ms) :resolve-ms 20000 :env-ms 15000)))
+      (is (= (- deadline-lead-ms 35000) (limit))))
+    (testing "a deadline that passes during the pull or the ENV read launches nothing"
+      (doseq [delay [{:resolve-ms 20000} {:env-ms 20000}]]
+        (let [r (apply acquire (+ start 10000) (mapcat identity delay))]
+          (is (= :timeout (get-in r [:error :code])) (pr-str delay))
+          (is (empty? @launched) (pr-str delay)))))))
 
 (deftest ^{:stratum 1} acquire-stops-at-the-deadline-test
   (testing "a step still running at the deadline is interrupted then, not
