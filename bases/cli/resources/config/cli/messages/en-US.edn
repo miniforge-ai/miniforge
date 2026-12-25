@@ -872,6 +872,8 @@
   "Chain execution commands (run, list)."
   :workflow-runner.help/workflow-run-summary
   "Execute a registered workflow by ID."
+  :workflow-runner.help/workflow-run-notes
+  "--json, the same as -o json, prints one JSON document whose keys are stable.\n-o edn prints the whole run context, for debugging; its form is not stable."
   :workflow-runner.help/workflow-list-summary
   "List available workflows discoverable on the classpath."
   :workflow-runner.help/workflow-execute-summary

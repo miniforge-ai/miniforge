@@ -182,7 +182,7 @@
   "Exits 1 when the workflow id is missing, when the run throws, and when
    it ends in anything but success (see `cmd-run/finish!`)."
   [m]
-  (let [{:keys [workflow-id version input input-json output quiet dashboard-url]} (util/get-opts m)]
+  (let [{:keys [workflow-id version input input-json output json quiet dashboard-url]} (util/get-opts m)]
     (if-not workflow-id
       (cmd-shared/usage-error! :workflow-run/usage "workflow run <workflow-id> [options]")
       (cmd-run/finish!
@@ -192,7 +192,8 @@
           {:version (or version "latest")
            :input input
            :input-json input-json
-           :output (or output :pretty)
+           ;; `--json` is `-o json` (N5.CLI.3).
+           :output (if json :json (or output :pretty))
            :quiet (boolean quiet)
            :dashboard-url dashboard-url})
          (catch Exception e
