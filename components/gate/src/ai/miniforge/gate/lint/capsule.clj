@@ -26,7 +26,6 @@
    linter has ended (`ended-line`). That status is the linter's; without
    the line, there is none."
   (:require [ai.miniforge.gate.shell-quote :as shell-quote]
-            [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.string :as str]
             [slingshot.slingshot :refer [try+]]))
 
@@ -56,20 +55,21 @@
    outcome shape. With the `ended-line` the exit is the one it names,
    whatever became of the call after. Without it the linter was stopped at
    its deadline, was interrupted, was stopped for its output's size, or
-   never ran to its end."
+   never ran to its end. Its output is what the executor had read
+   (`:captured`) when it had to end the call itself."
   [token result]
-  (let [data   (get result :data)
-        exit   (get data :exit-code)
-        text   (str (get data :stderr (get-in result [:error :message])))
+  (let [message {:stderr (get-in result [:error :message])}
+        read    (get result :captured (merge message (get result :data)))
+        text    (str (get read :stderr))
         [line status] (re-find (re-pattern (ended-line token "(\\d+)")) text)
-        output {:out (str (get data :stdout))
-                :err (cond-> text line (str/replace-first line "\n"))}]
+        output  {:out (str (get read :stdout))
+                 :err (cond-> text line (str/replace-first line "\n"))}]
     (cond
-      line                                       (assoc output :outcome :exited :exit (parse-long status))
-      (get result :timed-out?)                   (assoc output :outcome :timed-out)
-      (.isInterrupted (Thread/currentThread))    (assoc output :outcome :interrupted)
-      (= subprocess/output-limit-exit-code exit) (assoc output :outcome :overflowed)
-      :else                                      (assoc output :outcome :not-started))))
+      line                                    (assoc output :outcome :exited :exit (parse-long status))
+      (get result :timed-out?)                (assoc output :outcome :timed-out)
+      (.isInterrupted (Thread/currentThread)) (assoc output :outcome :interrupted)
+      (get result :output-limit?)             (assoc output :outcome :overflowed)
+      :else                                   (assoc output :outcome :not-started))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -21,7 +21,7 @@
 # fix(gate): a linter its container could not run is not a finding
 
 **Branch:** `fix/capsule-lint-finish-marker`
-**Base:** `fix/lint-gate-unfinished`
+**Base:** `main`
 
 ## Overview
 
@@ -68,8 +68,14 @@ which happened. Copilot's review of that pull request found all three.
    `gate.lint.command`, which now chooses between the capsule and the host.
 6. The message for a linter that could not start now also covers one that was cut
    off, as when its container is removed while it runs.
-
-This needs no change in the executors, and works for any runtime they drive.
+7. **The container and pod executors say more about a call they ended**, beside
+   `:timed-out?` on the result. Nothing in `:data` changes, and the lint gate is the
+   only reader.
+   1. `:output-limit? true`: the output passed the capture limit. The gate used to
+      tell this from exit code 141, which a runtime CLI can also return by itself.
+   2. `:captured`: what had been read when the deadline passed. The executors dropped
+      it, so a runtime CLI that stalled after the linter had finished turned the
+      linter's findings into a time-out.
 
 Two limits:
 
@@ -85,26 +91,28 @@ Two limits:
    127 and 141, a program that is not installed, one whose name holds another call's
    line, and a file that is not executable. They also cover each answer a runtime
    can give instead, an error that quotes the command line, and a runtime that fails
-   or runs into the deadline after the linter ended.
+   or runs into the deadline after the linter ended, with and without `:captured`.
 2. A gate test covers a linter the capsule does not have: denied, and marked as a
    check that never finished.
 3. Integration tests go through the real container and pod adapters, with
    stand-in `docker` and `kubectl` programs: a finding, the linter's own exit
    127, a missing linter, a runtime that refuses the call, a runtime CLI that
-   does not exist, a runtime that fails after the linter passed, and an interrupt.
+   does not exist, a runtime that fails after the linter passed, one that stalls
+   after the linter reported a finding, one that exits 141 by itself, a linter that
+   writes past the capture limit, and an interrupt.
 4. These suites pass under Babashka. CI runs them on the JVM.
-5. 18 deliberate breakages of the new code each fail a test.
+5. 26 deliberate breakages of the new code each fail a test.
 6. The command line behaves the same in bash, dash and zsh.
 7. stratum-lint and clj-kondo are clean on every changed Clojure file.
 
 ## Deployment Plan
 
-Merge after the pull request it is based on. There is nothing to migrate.
+Merge normally. There is nothing to migrate.
 
 ## Related Issues/PRs
 
 1. [miniforge-ai/miniforge#3356](https://github.com/miniforge-ai/miniforge/pull/3356),
-   which this is based on.
+   which this follows.
 
 ## Checklist
 

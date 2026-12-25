@@ -79,7 +79,10 @@
             (answer 126 (str "exec failed: " (sut/command-line token ["x"])))]
            ["the end of another call's linter" :not-started (answer 1 (sut/ended-line other-token 1))]
            ["no exit code" :not-started {:ok? false :error {:message "pod not found"}}]
-           ["output past the capture limit" :overflowed (answer subprocess/output-limit-exit-code "too much")]
+           ["output past the capture limit" :overflowed
+            (assoc (answer subprocess/output-limit-exit-code "too much") :output-limit? true)]
+           ["the runtime's own exit with the output-limit code" :not-started
+            (answer subprocess/output-limit-exit-code "Error: broken pipe")]
            ["a stop at the deadline" :timed-out (assoc (answer 124 "") :timed-out? true)]]]
     (testing (str "given " given " → " expected)
       (is (= expected (:outcome (sut/outcome token result))))))
@@ -98,6 +101,14 @@
            ["a call that then runs into its deadline" (assoc (answer 124 (sut/ended-line token 0)) :timed-out? true)]]]
     (testing (str "given a linter that passed and " given " → the linter's exit 0")
       (is (= [:exited 0] ((juxt :outcome :exit) (sut/outcome token result)))))))
+
+(deftest ^{:stratum 1} test-a-call-the-executor-ended-has-the-output-it-had-read
+  (let [ending (fn [stderr] (sut/outcome token (assoc (answer 124 "timed out") :timed-out? true
+                                                      :captured {:stdout "a.clj:1: bad" :stderr stderr})))]
+    (testing "given a linter that ended before the runtime stalled → its exit and findings"
+      (is (= {:outcome :exited :exit 1 :out "a.clj:1: bad" :err "\n"} (ending (sut/ended-line token 1)))))
+    (testing "given a linter that had not ended → timed out, with what it had printed"
+      (is (= {:outcome :timed-out :out "a.clj:1: bad" :err "slow"} (ending "slow"))))))
 
 (deftest ^{:stratum 1} test-only-this-call-s-line-is-removed
   (testing "given a linter that prints another call's line → it stays in the output"
