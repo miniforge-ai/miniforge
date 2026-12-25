@@ -10,5 +10,6 @@
 ;; 65,536 bytes is at most 16,384 tokens by the llm component's
 ;; 4-characters-per-token estimate, which leaves 22,616 of those tokens for
 ;; the comments, the files the spec inlines and the implementer's system
-;; prompt.
+;; prompt. Code diffs often run nearer 3 characters per token; at 3, the
+;; cap is about 21,845 tokens and leaves about 17,155.
 {:pr-lifecycle/fix-spec-max-diff-bytes 65536}

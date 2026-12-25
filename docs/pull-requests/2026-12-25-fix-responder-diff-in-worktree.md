@@ -62,9 +62,11 @@ codex models; the Claude models have 200,000 or more).
    N12 §5). On a 128,000-token window that is 39,000 tokens.
 2. 65,536 bytes is at most 16,384 tokens by the llm component's
    4-characters-per-token estimate (a byte count is never below the
-   character count).
-3. That leaves 22,616 of the 39,000 tokens for the comments, the files the
-   spec inlines and the implementer's system prompt.
+   character count). Code diffs often run nearer 3 characters per token,
+   which makes the cap about 21,845 tokens.
+3. That leaves 22,616 of the 39,000 tokens at 4 characters per token, or
+   about 17,155 at 3, for the comments, the files the spec inlines and the
+   implementer's system prompt.
 
 For scale, the squashed diffs of #3345 and #3340 are 37,762 and 64,496
 bytes.
@@ -103,8 +105,8 @@ diff, up to 64 KiB. An operator can change the cap in
 
 ## Related Issues/PRs
 
-1. #3360 stopped the responder tests from running the real `gh`. This PR
-   is stacked on it.
+1. #3360 (merged) stopped the responder tests from running the real
+   `gh`. This branch was stacked on it and has main merged in.
 2. #495 added the PR diff fetch.
 3. #3309 (open) uses the same config pattern for the fix path's git
    deadline.
