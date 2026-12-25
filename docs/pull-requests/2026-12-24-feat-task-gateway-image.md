@@ -29,7 +29,9 @@ capsule's sidecar runs from one image whatever image the capsule uses.
    pinning checks read it.
 3. `dockerfile_pins_test`: the catalog now has three bundled Dockerfiles, and a new test checks that every
    Dockerfile that installs bb pins one version and one pair of sums.
-4. `images_test`: the `:gateway` Dockerfile lookup.
+4. `images_test`: the `:gateway` Dockerfile lookup. The pre-commit stratum autofix also labeled this file's
+   definitions by layer, moved the two tests that use `fully-qualified-image-pattern` into a Layer 1 section, and
+   dropped the blank line after the license header; no test body changed.
 
 ## Testing Plan
 
