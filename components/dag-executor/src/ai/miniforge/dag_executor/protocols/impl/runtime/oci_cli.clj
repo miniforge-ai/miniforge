@@ -53,8 +53,7 @@
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-    :refer [deadline-passed-result deadline-passed? default-workdir security-gate-check
-            with-launch-time-limit]]
+    :refer [default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -124,17 +123,16 @@
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        ;; The time left before a run's deadline is read here, after any
-        ;; image build, so the capsule stops by that deadline. With none
-        ;; left nothing launches.
-        (let [now-ms (System/currentTimeMillis)
+        ;; The digest is resolved first, pulling the image when it is
+        ;; missing, so the time left before a run's deadline is read after
+        ;; it and the capsule stops by that deadline. With none left, at
+        ;; that read or after the gate, nothing launches.
+        (let [digest (resolve-image-digest! descriptor image)
               session-config (session-files/with-session-mount
-                              (with-launch-time-limit env-config now-ms)
-                              (some-> session-root deref) (container-name-for task-id))
-              gate-result (if (deadline-passed? env-config now-ms)
-                            (deadline-passed-result env-config)
-                            (security-gate-check descriptor image session-config
-                                                 resolve-image-digest! image-env))]
+                              env-config (some-> session-root deref) (container-name-for task-id))
+              gate-result (gate-before-deadline
+                           session-config #(System/currentTimeMillis)
+                           #(security-gate-check descriptor image % (constantly digest) image-env))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)
