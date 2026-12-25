@@ -47,6 +47,7 @@
   ;; worktree provisioning
   :worktree/deadline-passed  "The run's deadline passed before its worktree was ready"
   :worktree/lock-interrupted "Interrupted while waiting to create the worktree"
+  :worktree/base-interrupted "Interrupted while resolving {branch}, the worktree's base"
 
   ;; Kubernetes observations
   :kubernetes/pod-not-found "No pod found for job"

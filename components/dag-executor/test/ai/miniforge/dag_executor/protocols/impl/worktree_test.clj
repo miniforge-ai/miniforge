@@ -939,6 +939,30 @@
             (is @warned?
                 "warning was emitted before creation proceeded")))))))
 
+(deftest ^{:stratum 0} test-an-interrupted-base-lookup-ends-provisioning-before-any-add
+  (testing "given the base's rev-parse interrupted, as a cancelled timed git returns it →
+            :exec-interrupted with the flag kept, and no add or removal starts"
+    (let [calls  (atom [])
+          record (fn [& args]
+                   (let [sub (if (= "rm" (first args)) ["rm"] (vec (take 2 (git-mock/subcommand args))))]
+                     (swap! calls conj sub)
+                     (if (= "rev-parse" (first sub))
+                       (do (.interrupt (Thread/currentThread))
+                           {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+                       {:exit 0 :out "" :err ""})))]
+      (with-redefs [worktree/run-git record
+                    worktree/run-shell record
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [[r interrupted?] (try [(worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                                         (+ (System/currentTimeMillis) 60000))
+                                     (.isInterrupted (Thread/currentThread))]
+                                    (finally (Thread/interrupted)))]
+          (is (= :exec-interrupted (get-in r [:error :code])))
+          (is (= (messages/t :worktree/base-interrupted {:branch "main"}) (get-in r [:error :message])))
+          (is (true? interrupted?))
+          (is (= [["rev-parse" "main"]] @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-deadline-during-provisioning-ends-it-and-removes-what-it-left-test
