@@ -53,12 +53,19 @@
 
 (defn ^{:stratum 0} bounded-resources
   "RESOURCES with :resources/timeout-seconds, the Job's
-   activeDeadlineSeconds, cut to LEFT-MS rounded up to whole seconds, so
-   Kubernetes ends the Job by the run's deadline. A sooner timeout is
-   kept, and RESOURCES are unchanged without LEFT-MS."
-  [resources left-ms]
-  (cond-> resources
-    left-ms (update :resources/timeout-seconds min (long (Math/ceil (/ left-ms 1000.0))))))
+   activeDeadlineSeconds, for a run LEFT-MS before its deadline: the time
+   left, rounded up to whole seconds, or the task's own timeout when it
+   set one (EXPLICIT?) and that is sooner. So Kubernetes ends the Job by
+   the run's deadline, and a task without a timeout of its own lives as
+   long as its run. Without LEFT-MS, RESOURCES are unchanged: the task's
+   timeout, else the packaged 3600 (N11 §5.3)."
+  [resources explicit? left-ms]
+  (if left-ms
+    (let [left-seconds (long (Math/ceil (/ left-ms 1000.0)))]
+      (assoc resources :resources/timeout-seconds
+             (cond-> left-seconds
+               explicit? (min (:resources/timeout-seconds resources)))))
+    resources))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -83,4 +90,4 @@
   (bounded-config config (ms-left env-config (now-ms))))
 
 (comment
-  (bounded-resources {:resources/timeout-seconds 3600} 90500))
+  (bounded-resources {:resources/timeout-seconds 3600} false 90500))

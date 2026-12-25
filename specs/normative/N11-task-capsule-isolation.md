@@ -319,7 +319,7 @@ Implementations SHOULD provide sensible defaults for omitted fields:
 | `:runtime/class` | `:docker` if Docker available, else `:k8s` if K8s available |
 | `:network-policy/mode` | `:deny-default` |
 | `:workspace/mode` | `:checkout` |
-| `:resources/timeout-seconds` | `3600` |
+| `:resources/timeout-seconds` | the time left before the run's deadline; `3600` when the run has none |
 | `:task/evidence-required` | `true` |
 
 ---

@@ -217,12 +217,12 @@
     ;; and the pod's observation, each by the time left when it starts
     ;; (N11 §2.2); past it no Job is created.
     (let [left (run-deadline/ms-left env-config (run-deadline/now-ms))
-          effective (settings/task-resources config (:resources env-config))
+          effective (settings/task-resources config (:resources env-config) left)
           job-name (str job-prefix (subs (str task-id) 0 task-id-width))
           workdir (get env-config :workdir (resources/default-workdir))
           job-spec (build-job-spec job-name namespace image workdir
                                    (:env env-config)
-                                   (some-> (:data effective) (run-deadline/bounded-resources left))
+                                   (:data effective)
                                    task-id)
           context {:job-name job-name
                    :task-id task-id
