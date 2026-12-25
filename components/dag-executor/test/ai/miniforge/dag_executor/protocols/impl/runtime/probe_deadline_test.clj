@@ -42,14 +42,15 @@
       (f)
       @seen)))
 
-(deftest ^{:stratum 0} a-killed-probe-gets-no-grace-past-the-deadline-test
-  (testing "no deadline, or one past the kill by more than the grace: the usual 1 s"
-    (is (= 1000 (descriptor/shutdown-grace-ms nil 5000)))
-    (is (= 1000 (descriptor/shutdown-grace-ms 60000 5000))))
-  (testing "a deadline closer than that: the time it leaves"
-    (is (= 400 (descriptor/shutdown-grace-ms 5400 5000))))
-  (testing "a probe whose timeout is the deadline: none"
-    (is (= 0 (descriptor/shutdown-grace-ms 300 300)))))
+(deftest ^{:stratum 0} test-a-killed-probe-gets-no-grace-past-the-deadline
+  (testing "given no deadline, or one more than the grace off at the kill → the usual 1 s"
+    (is (= 1000 (descriptor/shutdown-grace-ms nil)))
+    (is (= 1000 (descriptor/shutdown-grace-ms 55000))))
+  (testing "given a deadline closer than that → the time it leaves"
+    (is (= 400 (descriptor/shutdown-grace-ms 400))))
+  (testing "given a deadline reached or passed at the kill → none"
+    (is (= 0 (descriptor/shutdown-grace-ms 0)))
+    (is (= 0 (descriptor/shutdown-grace-ms -50)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -64,11 +65,11 @@
       (descriptor/runtime-info (docker-descriptor) deadline-ms)
       @seen)))
 
-(deftest ^{:stratum 1} selection-gives-every-probe-the-deadline-test
-  (testing "auto-probe and an explicit kind both pass the config's deadline"
+(deftest ^{:stratum 1} test-selection-gives-every-probe-the-deadline
+  (testing "given auto-probe or an explicit kind → each probe gets the config's deadline"
     (is (= [42 42] (deadlines-probed #(selector/select-runtime {:deadline-ms 42}))))
     (is (= [42] (deadlines-probed #(selector/select-runtime {:runtime-kind :docker :deadline-ms 42})))))
-  (testing "the selected executor's availability check passes it too"
+  (testing "given the selected executor's availability check → it gets the deadline too"
     (is (= [42] (deadlines-probed
                  #(dag/executor-available?
                    (oci-cli/map->OciCliExecutor {:config     {:deadline-ms 42}
@@ -76,14 +77,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-probe-ends-by-the-deadline-test
+(deftest ^{:stratum 2} test-a-probe-ends-by-the-deadline
   (let [now (System/currentTimeMillis)]
-    (testing "no deadline, or one far off: the probe's own 5 s"
+    (testing "given no deadline, or one far off → the probe's own 5 s"
       (is (= 5000 (probe-timeout nil)))
       (is (= 5000 (probe-timeout (+ now 60000)))))
-    (testing "a deadline 1 s off cuts the timeout to the time left"
+    (testing "given a deadline 1 s off → the timeout is cut to the time left"
       (is (< 0 (probe-timeout (+ now 1000)) 1001)))
-    (testing "past the deadline no probe runs and the runtime is unavailable"
+    (testing "given a deadline that has passed → no probe runs and the runtime is unavailable"
       (is (nil? (probe-timeout (dec now))))
       (is (= {:available? false :reason (messages/t :descriptor/probe-deadline-passed)}
              (descriptor/runtime-info (docker-descriptor) (dec now)))))))

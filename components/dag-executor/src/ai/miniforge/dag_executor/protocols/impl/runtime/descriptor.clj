@@ -83,21 +83,39 @@
 ;; Probe
 (def ^{:stratum 0} ^:private probe-timeout-ms 5000)
 
-(defn- ^{:stratum 0} run-probe
+(defn ^{:stratum 0} shutdown-grace-ms
+  "The wait for an exit after each signal to a killed probe, LEFT-MS
+   before the run's deadline (nil: no deadline): the usual grace, cut to
+   the time left, so a probe that ignores SIGTERM is killed by the
+   deadline."
+  [left-ms]
+  (if left-ms
+    (max 0 (min runtime-process/graceful-shutdown-ms left-ms))
+    runtime-process/graceful-shutdown-ms))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} run-probe
   "Invoke `<exe> info --format <template>` and return the shell result,
-   killing the probe after TIMEOUT-MS, with GRACE-MS to exit after each
-   signal. Wrapped so the executor can mock this in tests."
-  [exe template timeout-ms grace-ms]
+   killing the probe TIMEOUT-MS after this call starts. The wait is what
+   is left of that once the process and its stream readers are set up,
+   so setup does not extend it, and with none left the probe is killed at
+   once. After each signal it waits the grace DEADLINE-MS, the run's
+   epoch-millisecond deadline or nil, leaves then (`shutdown-grace-ms`).
+   Wrapped so the executor can mock this in tests."
+  [exe template timeout-ms deadline-ms]
   (try
-    (let [process (.start (ProcessBuilder. (into-array String [exe "info" "--format" template])))
+    (let [until      (+ (System/currentTimeMillis) timeout-ms)
+          process    (.start (ProcessBuilder. (into-array String [exe "info" "--format" template])))
           stdout-fut (runtime-process/read-stream-future (.getInputStream process))
           stderr-fut (runtime-process/read-stream-future (.getErrorStream process))]
-      (if (.waitFor process timeout-ms TimeUnit/MILLISECONDS)
+      (if (.waitFor process (max 0 (- until (System/currentTimeMillis))) TimeUnit/MILLISECONDS)
         {:exit (.exitValue process)
          :out  (String. ^bytes @stdout-fut "UTF-8")
          :err  (String. ^bytes @stderr-fut "UTF-8")}
         (do
-          (runtime-process/destroy-process-tree! process grace-ms)
+          (runtime-process/destroy-process-tree!
+           process (shutdown-grace-ms (some-> deadline-ms (- (System/currentTimeMillis)))))
           (future-cancel stdout-fut)
           (future-cancel stderr-fut)
           {:exit 124
@@ -105,18 +123,6 @@
            :err  (messages/t :descriptor/probe-timeout {:ms timeout-ms})})))
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out ""})))
-
-(defn ^{:stratum 0} shutdown-grace-ms
-  "The wait for an exit after each signal, for a probe started LEFT-MS
-   before the run's deadline (nil: no deadline) and killed after
-   TIMEOUT-MS: the usual grace, cut to the time the deadline leaves then,
-   so a probe that ignores SIGTERM is killed by the deadline."
-  [left-ms timeout-ms]
-  (if left-ms
-    (max 0 (min runtime-process/graceful-shutdown-ms (- left-ms timeout-ms)))
-    runtime-process/graceful-shutdown-ms))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} unknown-kind-error
   "Return an ex-info anomaly for an unrecognized runtime kind."
@@ -205,7 +211,7 @@
              exe          (executable descriptor)
              template     (registry/flag runtime-kind :info-format-template)
              timeout-ms   (min probe-timeout-ms (or left probe-timeout-ms))
-             result       (run-probe exe template timeout-ms (shutdown-grace-ms left timeout-ms))]
+             result       (run-probe exe template timeout-ms deadline-ms)]
          (if (zero? (:exit result))
            {:available?      true
             :runtime-version (str/trim (:out result))}

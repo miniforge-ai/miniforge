@@ -93,6 +93,16 @@ deadline leaves when the probe is killed. A probe whose timeout is the
 deadline gets no wait, so SIGKILL follows SIGTERM at once. With no
 deadline, the wait is 1 s, as before.
 
+Copilot's review of e0ca3f64b (thread 5055701327): the timeout was
+computed before the process and its stream readers were set up, and
+the wait then still took the whole of it, so slow setup pushed the kill
+past the deadline. `run-probe` now takes the deadline itself
+(`[exe template timeout-ms deadline-ms]`). It fixes the probe's end,
+`timeout-ms` after the call starts, before starting the process, and
+waits only what is left of it after setup, nothing when none is. The
+grace after each signal is computed at the kill from the time the
+deadline leaves then: `shutdown-grace-ms` now takes only that.
+
 ### Bounds left on purpose
 
 1. After the probe exits, `run-probe` reads its stdout and stderr with
@@ -113,13 +123,17 @@ Run with a temporary `MINIFORGE_HOME`:
    the catalog text. The explicit and the auto-probe path, and the OCI
    executor's `available?`, each pass the deadline. `shutdown-grace-ms`
    gives 1 s with no deadline or one far off, the time left when the
-   deadline is nearer, and 0 when the probe's timeout is the deadline.
+   deadline is nearer, and 0 when the deadline is reached or passed at
+   the kill.
 2. `runtime-probe-deadline-integration-test` (new, under
    `projects/miniforge/test`, because it starts a process and waits
    300 ms): a fake runtime whose `info` hangs is reported unavailable
    in under 2 s, and its process is gone. One whose `info` ignores
    SIGTERM is reported unavailable in under 1 s, and its process is
-   gone. With the full 1 s wait (mutant 6) it fails.
+   gone. With the full 1 s wait (mutant 6) it fails. Setup that lasts
+   until the deadline (the stream readers held until then): a probe
+   that ignores SIGTERM is killed less than 500 ms past the deadline,
+   and its process is gone.
 3. Existing `selector-test`, `executor-test`,
    `executor-runtime-selection-test` and `oci-cli-test` pass.
 4. Mutants, each must be caught:
@@ -129,6 +143,7 @@ Run with a temporary `MINIFORGE_HOME`:
    4. `select-auto` dropping it.
    5. `available?` dropping it (source mutant).
    6. `shutdown-grace-ms` always giving the full 1 s.
+   7. `run-probe` waiting the whole timeout after setup (source mutant).
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -158,6 +173,15 @@ caught (6 errors, then 2, 1, 1 and 3 failed assertions), and the
 `available?` source mutant failed 1 assertion. `probe-deadline-test`
 takes under 1 ms, and `runtime-probe-deadline-integration-test`, both
 cases, 671 ms.
+
+After the second review fix (the deadline into `run-probe`, its three
+cases, test renames): `probe-deadline-test`,
+`runtime-probe-deadline-integration-test` and `oci-cli-test` ran 79
+tests and 285 assertions, with 0 failures and 0 errors. Source mutant 7
+failed the delayed-setup case, 1 assertion. `probe-deadline-test`
+takes under 1 ms, and the project test 1695 ms for its three cases.
+The other nine namespaces of the earlier runs were not rerun; CI runs
+them.
 
 ## Deployment Plan
 

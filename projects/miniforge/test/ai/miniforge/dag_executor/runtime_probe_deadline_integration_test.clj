@@ -21,10 +21,12 @@
    it starts a real process and waits for the deadline."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.io File]
+   [java.util.concurrent CountDownLatch TimeUnit]
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]))
 
@@ -45,35 +47,51 @@
 
 (defn- ^{:stratum 0} probe-hung-runtime
   "Probe a runtime whose `info` runs PRELUDE, then sleeps 30 s, with a
-   deadline 300 ms off. Returns [result ms-taken probe-pid]."
-  [prelude]
-  (let [dir    (.toFile (Files/createTempDirectory "hung-runtime" (make-array FileAttribute 0)))
-        pidf   (File. dir "pid")
-        script (File. dir "runtime")]
-    (try
-      (spit script (str "#!/bin/sh\n" prelude "echo $$ > '" pidf "'\nexec sleep 30\n"))
-      (.setExecutable script true)
-      (let [d       (descriptor/make-descriptor {:runtime-kind :docker :executable (str script)})
-            started (System/currentTimeMillis)
-            result  (descriptor/runtime-info d (+ started 300))]
-        [result (- (System/currentTimeMillis) started) (parse-long (str/trim (slurp pidf)))])
-      (finally
-        (run! #(.delete ^File %) (reverse (file-seq dir)))))))
+   deadline OFF-MS off. With SLOW-SETUP?, the probe's stream readers
+   start only once the deadline has passed. Returns
+   [result ms-taken probe-pid ms-past-the-deadline]."
+  ([prelude] (probe-hung-runtime prelude 300 false))
+  ([prelude off-ms slow-setup?]
+   (let [dir    (.toFile (Files/createTempDirectory "hung-runtime" (make-array FileAttribute 0)))
+         pidf   (File. dir "pid")
+         script (File. dir "runtime")
+         reader runtime-process/read-stream-future]
+     (try
+       (spit script (str "#!/bin/sh\n" prelude "echo $$ > '" pidf "'\nexec sleep 30\n"))
+       (.setExecutable script true)
+       (let [d        (descriptor/make-descriptor {:runtime-kind :docker :executable (str script)})
+             started  (System/currentTimeMillis)
+             deadline (+ started off-ms)
+             slow     (fn [stream]
+                        (.await (CountDownLatch. 1) (max 0 (- deadline (System/currentTimeMillis))) TimeUnit/MILLISECONDS)
+                        (reader stream))
+             result   (with-redefs [runtime-process/read-stream-future (if slow-setup? slow reader)]
+                        (descriptor/runtime-info d deadline))
+             ended    (System/currentTimeMillis)]
+         [result (- ended started) (parse-long (str/trim (slurp pidf))) (- ended deadline)])
+       (finally
+         (run! #(.delete ^File %) (reverse (file-seq dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-hung-probe-is-killed-at-the-deadline-test
-  (testing "a runtime whose `info` hangs is reported unavailable by the
-            deadline, and its process is gone"
+(deftest ^{:stratum 1} test-a-hung-probe-is-killed-at-the-deadline
+  (testing "given a runtime whose `info` hangs → it is reported unavailable
+            by the deadline, and its process is gone"
     (let [[result took pid] (probe-hung-runtime "")]
       (is (false? (:available? result)))
       (is (< took 2000) "ended by the deadline, not the probe's own 5 s")
       (is (not (alive? pid)))))
-  (testing "one that ignores SIGTERM is killed at the deadline, not after
-            the usual 1 s grace"
+  (testing "given one that ignores SIGTERM → it is killed at the deadline,
+            not after the usual 1 s grace"
     (let [[result took pid] (probe-hung-runtime "trap '' TERM\n")]
       (is (false? (:available? result)))
       (is (< took 1000) "300 ms to the deadline, then SIGKILL with no grace")
+      (is (not (alive? pid)))))
+  (testing "given setup that lasts until the deadline, for a probe that
+            ignores SIGTERM → it is killed at once, not after its timeout"
+    (let [[result _ pid past] (probe-hung-runtime "trap '' TERM\n" 1000 true)]
+      (is (false? (:available? result)))
+      (is (< past 500) "ms past the deadline: the old wait was the whole 1 s timeout")
       (is (not (alive? pid))))))
 
 (comment
