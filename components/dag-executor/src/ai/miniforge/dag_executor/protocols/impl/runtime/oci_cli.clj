@@ -41,7 +41,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout without-interrupt]]
+    :refer [default-acquisition-timeout-ms removing-unless-ok without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! recorded-remote remote-credential-env with-git-credentials
             workspace-exec-fn workspace-opts]]
@@ -53,7 +53,7 @@
     :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-    :refer [default-workdir gate-before-deadline security-gate-check]]
+    :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -108,11 +108,12 @@
         (result/ok {:available? false :reason (.getMessage e)}))))
 
   (acquire-environment! [this task-id env-config]
-    ;; Wrap in with-acquisition-timeout so a stuck daemon or hung image
-    ;; pull fails fast (default 120 s) instead of blocking the workflow
-    ;; indefinitely. Per-call override via env-config :acquisition-timeout-ms.
-    (with-acquisition-timeout
-      (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)
+    ;; Bounded so a stuck daemon or hung image pull fails fast (default
+    ;; 120 s, or env-config :acquisition-timeout-ms) instead of blocking the
+    ;; workflow indefinitely, and by env-config's :deadline-ms when that is
+    ;; sooner: an acquire running at the run's deadline stops then.
+    (acquire-by-deadline
+      env-config default-acquisition-timeout-ms (System/currentTimeMillis)
       (fn []
         ;; Lazy image build: ensure the image exists locally before creating the container.
         ;; Looks up image in task-runner-images by name; builds from bundled Dockerfile if missing.

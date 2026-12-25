@@ -110,6 +110,38 @@
   (is (false? (oci-gate/deadline-passed? {} 100000)) "no deadline")
   (is (false? (oci-gate/deadline-passed? nil 100000))))
 
+(defn- ^{:stratum 0} acquire-stubbed
+  "acquire-environment! on EXECUTOR with DEADLINE-MS, the runtime stubbed:
+   the image is present, RESOLVE! gives its digest, and each container
+   starts, its launch plan added to LAUNCHED."
+  [executor launched deadline-ms resolve!]
+  (with-redefs [oci-img/image-exists?          (fn [_ _] true)
+                oci-img/resolve-image-digest!  (fn [_ _] (resolve!))
+                oci-img/image-env              (fn [_ _] {})
+                oci-ctr/create-container       (fn [_d container-name _image _workdir
+                                                    _env _resources _network
+                                                    & {:keys [execution-plan]}]
+                                                 (swap! launched conj execution-plan)
+                                                 (result/ok {:container-id "c1"
+                                                             :container-name container-name}))
+                oci-img/container-image-digest (constantly nil)]
+    (proto/acquire-environment! executor "abcd1234efgh"
+                                {:workdir "/workspace" :deadline-ms deadline-ms})))
+
+(deftest ^{:stratum 0} acquisition-timeout-ms-test
+  (testing "without a deadline the acquisition timeout is unchanged"
+    (is (= 120000 (oci-gate/acquisition-timeout-ms {} 120000 70000)))
+    (is (= 5000 (oci-gate/acquisition-timeout-ms {:acquisition-timeout-ms 5000} 120000 70000)))
+    (is (= 0 (oci-gate/acquisition-timeout-ms {:acquisition-timeout-ms 0} 120000 70000))))
+  (testing "a deadline sooner than the timeout bounds it"
+    (is (= 30000 (oci-gate/acquisition-timeout-ms {:deadline-ms 100000} 120000 70000)))
+    (is (= 30000 (oci-gate/acquisition-timeout-ms {:deadline-ms 100000 :acquisition-timeout-ms 0}
+                                                  120000 70000))
+        "with no timeout, the deadline still bounds it"))
+  (testing "a timeout sooner than the deadline is kept"
+    (is (= 5000 (oci-gate/acquisition-timeout-ms {:deadline-ms 100000 :acquisition-timeout-ms 5000}
+                                                 120000 70000)))))
+
 (def ^{:stratum 0} ^:private deadline-lead-ms
   "How far ahead of the launch a test deadline is: ten minutes, far longer
    than a stubbed acquire takes."
@@ -447,26 +479,9 @@
 
 (deftest ^{:stratum 1} acquire-bounds-the-capsule-by-its-deadline-test
   (let [launched (atom [])
-        executor (oci-cli/map->OciCliExecutor
-                  {:config     {}
-                   :descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
-                   :image      "task-runner:latest"
-                   :network    nil})
         acquire  (fn [deadline-ms & [resolve-ms]]
-                   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                                 oci-img/resolve-image-digest!  (fn [_ _]
-                                                                  (some-> resolve-ms Thread/sleep)
-                                                                  valid-digest)
-                                 oci-img/image-env              (fn [_ _] {})
-                                 oci-ctr/create-container       (fn [_d container-name _image _workdir
-                                                                     _env _resources _network
-                                                                     & {:keys [execution-plan]}]
-                                                                  (swap! launched conj execution-plan)
-                                                                  (result/ok {:container-id "c1"
-                                                                              :container-name container-name}))
-                                 oci-img/container-image-digest (fn [_ _] valid-digest)]
-                     (proto/acquire-environment! executor "abcd1234efgh"
-                                                 {:workdir "/workspace" :deadline-ms deadline-ms})))]
+                   (acquire-stubbed (rootless-executor) launched deadline-ms
+                                    (fn [] (some-> resolve-ms Thread/sleep) valid-digest)))]
     (testing "a deadline already passed launches nothing"
       (let [r (acquire (dec (System/currentTimeMillis)))]
         (is (= :timeout (get-in r [:error :code])))
@@ -487,6 +502,29 @@
       (let [r (acquire (+ (System/currentTimeMillis) 10) 30)]
         (is (= :timeout (get-in r [:error :code])))
         (is (empty? @launched))))))
+
+(deftest ^{:stratum 1} acquire-stops-at-the-deadline-test
+  (testing "a step still running at the deadline is interrupted then, not
+            at the 120 s acquisition timeout, and nothing launches"
+    (let [launched (atom [])
+          stopped  (promise)
+          started  (System/nanoTime)
+          r        (acquire-stubbed (rootless-executor) launched (+ (System/currentTimeMillis) 40)
+                                    (fn []
+                                      (try (Thread/sleep 2000)
+                                           (catch InterruptedException e
+                                             (deliver stopped true)
+                                             (throw e)))
+                                      valid-digest))
+          took-ms  (quot (- (System/nanoTime) started) 1000000)]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (< took-ms 1000) "the deadline was 40 ms away")
+      (is (true? (deref stopped 1000 false)))
+      (is (empty? @launched))))
+  (testing "with the deadline already passed no step runs"
+    (let [r (acquire-stubbed (rootless-executor) (atom []) (dec (System/currentTimeMillis))
+                             (fn [] (throw (ex-info "a step ran" {}))))]
+      (is (= :timeout (get-in r [:error :code])) "a step that ran would give :acquire-failed"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
