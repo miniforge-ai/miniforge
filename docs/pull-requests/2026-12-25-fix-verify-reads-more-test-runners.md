@@ -1,0 +1,101 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(verify): count tests from pytest, Jest, Vitest, Go and Maven
+
+## Overview
+
+Verify now counts the tests that pytest, Jest, Vitest, `go test` and Maven
+report, as well as those of clojure.test and Cargo.
+
+## Motivation
+
+Verify passes a run only when it can count tests, and it could count only
+clojure.test and Cargo. A passing pytest, Jest, Go or Maven run was marked
+failed and sent back to implement, which had nothing to fix.
+
+The rule itself stays. Exit 0 with no summary that verify can read fails, and
+the `:tests-pass` gate fails a run that counted no tests.
+
+## Changes in Detail
+
+1. `verify/runner_tally.clj` (new) holds a table of summary formats, Cargo's
+   included, and adds up what they count. An entry can also match a line that
+   says the run failed outside any test, such as Go's `[build failed]`, Maven's
+   `BUILD FAILURE` or pytest's `INTERNALERROR>`.
+2. `verify/output.clj` uses the table in place of `parse-cargo`. The output can
+   hold several summaries, and any failure among them fails the run. A Clojure
+   or Rust test can print another runner's summary as data, always before its
+   own runner's summary. So when the output has a clojure.test or Cargo summary,
+   the other runners' summaries count only after the last of those.
+3. `go test` without `-v` prints no test counts, so verify counts packages, and
+   its summary says packages.
+4. The message for output that verify cannot read names the runners it reads.
+5. The user guide lists the runners, describes `:spec/test-command`, and says
+   how to use any other runner.
+
+## Behavior changes for Cargo and clojure.test
+
+1. A Cargo run with a failed test, a crashed test binary or a doc test that did
+   not build now fails in verify. It fails even when the command exits 0, as in
+   `cargo test; true`, or retries after a crash.
+2. A Cargo run that exits non-zero with no failed test says so and gives the
+   exit code. Before, it reported "0 failure(s), 0 error(s)".
+3. Cargo summaries printed in color are counted. Before, they counted as 0
+   tests.
+4. A clojure.test failure fails the run, and is reported, when the output also
+   has a Cargo summary. Before, only Cargo's counts were read.
+5. A clojure.test failure with no summary after it now fails a run that also
+   prints "nothing to test".
+
+## Limits
+
+1. The command verify runs is not changed. A pytest, Go or Maven repository
+   still sets `:spec/test-command`.
+2. `go test` without `-v` prints the same line for a package whose tests were
+   all skipped, so that run passes.
+3. In `a; b`, a failure of `a` can be lost, because the exit code is that of
+   `b`. Verify may not read `a`'s output, or may take it for text that a test
+   of `b` printed. The user guide says to use `&&`.
+4. A Cargo run that did not compile is not recognized when the command exits 0
+   and an earlier `cargo test` in it passed.
+5. A Vitest run that is set to ignore unhandled errors fails when it has one.
+6. Failing tests are named in the summary only for clojure.test. For other
+   runners the implementer gets the counts and the start and end of the output.
+7. pytest and Go summaries are read only at the start of a line, so not behind
+   a prefix that a tool such as Turborepo adds.
+
+## Testing Plan
+
+1. `verify_test_runners_test.clj` covers passing, failing, broken, skipped and
+   unreadable output for these runners, through verify and the `:tests-pass`
+   gate, and output that mixes runners.
+2. pytest 7.2 and Cargo were run through verify: passing, failing, skipped,
+   colored, crashed, stopped early and with a hidden exit code.
+3. The Jest, Vitest, Go and Maven formats come from each project's reporter
+   source. Those tools were not run.
+4. 40,000 random command lines over all these runners, with known outcomes, were
+   compared with `main`. No passing run fails. No failed run passes that `main`
+   fails. The failed runs that pass on both are those of limit 3, and a
+   clojure.test run that stopped early after a clean namespace.
+5. The slowest input tried, 10 MB of log lines, took 1.4 s to read under
+   Babashka, and 3.2 s on a heavily loaded machine. `main` took 0.5 s and 0.8 s.
+
+## Deployment Plan
+
+None. The change takes effect with the next release.
+
+## Related Issues/PRs
+
+1. #2247 made the test gates fail a run that has no evidence of tests.
+2. #2826 made a whole run pass only when its tests pass.
+
+## Checklist
+
+1. A passing run of each runner passes verify and the `:tests-pass` gate.
+2. A run with no counted test still fails the gate.
+3. The existing verify tests pass unchanged.
+4. The user guide lists what verify reads.

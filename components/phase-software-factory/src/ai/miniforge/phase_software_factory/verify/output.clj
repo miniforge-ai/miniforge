@@ -133,10 +133,11 @@
 (defn- ^{:stratum 1} parse-tally
   "The result of a run whose summaries `runner-tally` counted. These runners
    count tests, not assertions, so both fields hold the tests."
-  [{:keys [tests failures errors broken?]} output exit-code]
+  [{:keys [tests failures errors broken? packages?]} output exit-code]
   (let [clean?  (and (zero? failures) (zero? errors))
         passed? (and clean? (not broken?) (zero? exit-code))]
     (cond-> (result/summary passed? tests tests failures errors output)
+      packages? (assoc :packages? true)
       (and clean? (not passed?)) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-no-tests [output exit-code]

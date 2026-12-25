@@ -44,7 +44,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} parse-test-output
-  "Parse Clojure or Cargo summaries; the runner's exit code remains authoritative."
+  "Parse a test runner's summary; the runner's exit code remains authoritative."
   output/parse-test-output)
 
 (def ^{:stratum 0} default-config
@@ -569,7 +569,10 @@
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
-                     (messages/t :verify/tests-passed {:pass-count pass-count})
+                     (messages/t (if (:packages? test-results)
+                                   :verify/packages-passed
+                                   :verify/tests-passed)
+                                 {:pass-count pass-count})
                      (output/verify-failure-message test-results raw-fails raw-errors))
         result     (verify-result env-id passed? summary metrics)]
 

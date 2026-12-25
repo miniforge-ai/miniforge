@@ -14,8 +14,10 @@
 ;; A format is a map of patterns. `:summary` matches the runner's own summary
 ;; lines, and the count patterns are read in those lines only. A count pattern
 ;; with a group adds up the numbers it captures; one without counts its matches.
+;; A runner that prints a total gives `:ran`, less `:skipped`, not `:passed`.
 ;; `:broken` matches a line anywhere in the output that says the run failed. It
 ;; catches a failure that no test reports when the command hides the exit code.
+;; `:packages?` marks a format that counts test packages, not tests.
 ;; Repeats are bounded, so a long line costs linear work.
 (def ^{:stratum 0} ^:private cargo-format
   "`cargo test --workspace` prints one summary per test binary, and the first
@@ -24,6 +26,11 @@
    :passed   #"(\d+) passed"
    :failures #"(\d+) failed"
    :broken   #"(?m)^error: (?:doc)?test failed, to rerun"})
+
+(def ^{:stratum 0} ^:private failed-go-package-pattern
+  "A failed package's line, which ends with its time or with a reason such as
+   `[build failed]`."
+  #"(?m)^FAIL\t\S+(?:\t\d| \[)")
 
 (defn- ^{:stratum 0} count-in
   "The numbers `pattern` captures in `text`, added up, or its matches counted
@@ -36,10 +43,13 @@
   "Several runners' tallies as one."
   [tallies]
   (let [counts    (apply merge-with + (map #(select-keys % [:tests :failures :errors]) tallies))
-        broken?   (boolean (some :broken? tallies))]
-    (assoc counts :broken? broken?)))
+        broken?   (boolean (some :broken? tallies))
+        packages? (every? :packages? tallies)]
+    (assoc counts :broken? broken? :packages? packages?)))
 
-(def ^{:stratum 0} ^:private runner-formats
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private runner-formats
   "The formats of every runner but Cargo, one entry per runner. Only the first
    of a runner's formats found in the output is counted."
   [;; pytest: `=== 1 failed, 2 passed, 1 xfailed in 0.12s ===`; -q drops the
@@ -60,9 +70,25 @@
    [{:summary  #" Tests +(?:\d+ [a-z]+(?: [a-z]+)? \| ){0,6}\d+ [a-z]+(?: [a-z]+)? \(\d+\)"
      :passed   #"(\d+) (?:passed|expected fail)"
      :failures #"(\d+) failed"
-     :broken   #" (?:Test Files +[1-9]\d* failed|Errors +[1-9]\d* error)"}]])
-
-;------------------------------------------------------------------------------ Layer 1
+     :broken   #" (?:Test Files +[1-9]\d* failed|Errors +[1-9]\d* error)"}]
+   ;; Go names its tests only under -v, or when one fails. A subtest's line is
+   ;; indented and counts with its parent. Without -v only packages are named.
+   [{:summary  #"(?m)^--- (?:PASS|FAIL|SKIP): "
+     :passed   #"PASS"
+     :failures #"FAIL"
+     :broken   failed-go-package-pattern}
+    {:summary   #"(?m)^(?:ok  \t|FAIL\t|\?   \t)[^\n]*"
+     :passed    #"(?m)^ok  \t(?![^\n]*\[no tests to run\])"
+     :broken    failed-go-package-pattern
+     :packages? true}]
+   ;; Maven Surefire and Failsafe print one totals line per module. A class's
+   ;; own line goes on to its elapsed time, so it is not counted again.
+   [{:summary  #"(?m)Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+(?:, Flakes: \d+)?[ \t]*$"
+     :ran      #"run: (\d+)"
+     :skipped  #"Skipped: (\d+)"
+     :failures #"Failures: (\d+)"
+     :errors   #"Errors: (\d+)"
+     :broken   #"\[INFO\] BUILD FAILURE"}]])
 
 (defn- ^{:stratum 1} plain-text [output]
   (str/replace (str output) color-code-pattern ""))
@@ -70,17 +96,20 @@
 (defn- ^{:stratum 1} format-tally
   "The tests one format's summary lines count in `text`, or nil when `text`
    has no such line."
-  [text {:keys [summary passed failures errors broken]}]
+  [text {:keys [summary passed ran skipped failures errors broken packages?]}]
   (when-let [lines (re-seq summary text)]
     (let [summaries (str/join "\n" lines)
           failed    (count-in failures summaries)
           errored   (count-in errors summaries)
-          tests     (+ (count-in passed summaries) failed errored)
+          tests     (if ran
+                      (- (count-in ran summaries) (count-in skipped summaries))
+                      (+ (count-in passed summaries) failed errored))
           broken?   (pos? (count-in broken text))]
-      {:tests    tests
-       :failures failed
-       :errors   errored
-       :broken?  broken?})))
+      {:tests     tests
+       :failures  failed
+       :errors    errored
+       :broken?   broken?
+       :packages? (true? packages?)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -92,7 +121,7 @@
 (defn ^{:stratum 2} tally
   "The tests that the summaries of every runner but Cargo count in `output`,
    added up, or nil when it has none. `:broken?` is true when a runner said its
-   run failed."
+   run failed, and `:packages?` when only packages were counted."
   [output]
   (let [text (plain-text output)]
     (some->> runner-formats

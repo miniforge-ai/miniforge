@@ -4,8 +4,8 @@
 (ns ai.miniforge.phase-software-factory.verify-test-runners-test
   "Verify counts the tests of runners other than clojure.test.
 
-   The pytest and Cargo output was captured from real runs. The Jest and Vitest
-   lines follow what each project's own reporter source prints."
+   The pytest and Cargo output was captured from real runs. The Jest, Vitest,
+   Go and Maven lines follow what each project's own reporter source prints."
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -49,18 +49,29 @@
          "=============================== 1 error in 0.05s ===============================\n")
     2 0 1]
    ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 1 0]
-   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 2 0]])
+   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 2 0]
+   ["go test"
+    (str "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\tacme/pay\t0.012s\n"
+         "ok  \tacme/web\t0.010s\nFAIL\n")
+    1 1 0]
+   ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1]])
 
 (def ^{:stratum 0} ^:private untested-runs
   "[case output] for runs that exited 0 without running a test."
   [["pytest skipped every test" "============================== 1 skipped in 0.01s =====\n"]
    ["pytest expected every test to fail, so may have run none" "=== 1 xfailed in 0.01s ===\n"]
-   ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]])
+   ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]
+   ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
+   ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
+   ["go test found no test files" "?   \tacme/pay\t[no test files]\n"]
+   ["Maven skipped every test" "[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 2\n"]])
 
 (def ^{:stratum 0} ^:private unreadable-runs
   "[case output] that no runner's summary matches."
   [["prose about tests" "All 12 tests passed, 3 packages in 0.5s\n"]
-   ["a line shaped like pytest's" "3 packages in 0.50s\n"]])
+   ["a line shaped like pytest's" "3 packages in 0.50s\n"]
+   ["a Maven class line without the totals"
+    "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in acme.ATest\n"]])
 
 (defn- ^{:stratum 0} entered
   "The ctx verify's :enter returns when its test command printed `output` and
@@ -107,13 +118,26 @@
    ["Vitest"
     " Test Files  1 passed (1)\n      Tests  3 passed | 1 expected fail | 1 skipped (5)\n   Start at  10:00:00\n"
     4]
+   ["go test -v"
+    (str "=== RUN   TestA\nFAIL\tprinted/by-a-test\n=== RUN   TestA/sub\n--- PASS: TestA (0.00s)\n"
+         "    --- PASS: TestA/sub (0.00s)\n=== RUN   TestB\n--- PASS: TestB (0.00s)\n"
+         "=== RUN   TestC\n--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n")
+    2]
+   ["Maven, two modules"
+    (str "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in acme.ATest\n"
+         "mail subject: BUILD FAILURE\n[INFO] \n[INFO] Results:\n[INFO] \n"
+         "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\n[INFO] \n"
+         "[WARNING] Tests run: 5, Failures: 0, Errors: 0, Skipped: 1\n[INFO] BUILD SUCCESS\n")
+    7]
+   ["Maven with a flaky test" "[WARNING] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Flakes: 1\r\n" 4]
    ["Cargo in color"
     "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
     7]
    ["Cargo, then clojure.test" (str cargo-run clojure-run) 7]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
    ["pytest, then Jest" "=== 2 passed in 0.01s ===\nTests:       5 passed, 5 total\n" 7]
-   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\n" 2]])
+   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\n" 2]
+   ["go test, then pytest" "ok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n" 3]])
 
 (def ^{:stratum 1} ^:private broken-runs
   "[case output] for runs that failed with no test counted as failed."
@@ -124,12 +148,17 @@
     "=== 2 passed in 0.01s ===\nTest Suites: 1 failed, 1 total\nTests:       0 total\n"]
    ["Cargo passed, then a Jest suite did not load"
     (str cargo-run "Test Suites: 1 failed, 1 total\nTests:       0 total\n")]
+   ["go test, broken build" "ok  \tacme/web\t0.010s\nFAIL\tacme/pay [build failed]\nFAIL\n"]
+   ["go test -v, broken build"
+    "--- PASS: TestA (0.00s)\nPASS\nok  \tacme/web\t0.010s\nFAIL\tacme/pay [build failed]\nFAIL\n"]
    ["Jest, a suite that did not load"
     "Test Suites: 1 failed, 1 passed, 2 total\nTests:       2 passed, 2 total\n"]
    ["Vitest, a file that did not load"
     " Test Files  1 failed | 1 passed (2)\n      Tests  2 passed (2)\n"]
    ["Vitest, an unhandled error"
     " Test Files  1 passed (1)\n      Tests  2 passed (2)\n     Errors  1 error\n"]
+   ["Maven, a later module that did not compile"
+    "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD FAILURE\n"]
    ["Cargo, a test binary that crashed"
     (str "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n"
          "running 1 test\nerror: test failed, to rerun pass `--test crash`\n")]
@@ -161,6 +190,15 @@
         (is (str/starts-with? (get-in ctx [:phase :result :summary])
                               (messages/t :verify/output-unparseable)))
         (is (not (tests-pass? ctx)))))))
+
+(deftest ^{:stratum 1} test-go-without-v-counts-packages
+  (testing "given go test without -v, which prints no test counts → its packages are counted, and named as such"
+    (let [output "ok  \tacme/pay\t0.012s\nok  \tacme/web\t(cached)\tcoverage: 80.0% of statements\n?   \tacme/cli\t[no test files]\n"
+          ctx    (entered output 0)]
+      (is (= 2 (:test-count (verify/parse-test-output output 0))))
+      (is (= (messages/t :verify/packages-passed {:pass-count 2})
+             (get-in ctx [:phase :result :summary])))
+      (is (tests-pass? ctx)))))
 
 (deftest ^{:stratum 1} test-printed-text-does-not-decide-a-run
   (doseq [[runner output tests] [["clojure.test" clojure-run 5] ["Cargo" cargo-run 7]]

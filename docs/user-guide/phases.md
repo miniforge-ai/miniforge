@@ -62,6 +62,32 @@ retries automatically.
 Runs the full verification suite: syntax checking, linting, secret detection,
 and test execution. This is the final quality gate before review.
 
+Verify runs `cargo test --workspace` in a repository with a `Cargo.toml`,
+`npm test` in one with a `package.json`, and `bb test` in any other. A governed
+run uses `bb test`. Set `:spec/test-command` in the spec to run something else,
+such as `pytest` or `go test ./...`.
+
+Exit 0 alone does not pass. The command's output must also show that at least
+one test passed and none failed. The exception is a change-aware runner, such as
+`bb test`, that reports nothing to test. Verify reads the summaries of:
+
+1. clojure.test and Cargo.
+2. pytest, except under `-qq`, which prints no summary.
+3. Jest and Vitest.
+4. `go test`. Without `-v` it names packages, not tests, so verify counts
+   packages and cannot tell when every test in one was skipped.
+5. Maven Surefire and Failsafe, except under `mvn -q`.
+
+For any other runner, have the test command also print the counts in Cargo's
+form, and exit with the runner's own exit code:
+
+```text
+test result: ok. 12 passed; 0 failed
+```
+
+Join several commands with `&&`, not `;`, so that a failure in any of them
+fails the run. Verify does not read every runner's failures from the output.
+
 If verification fails and `:on-fail :implement` is configured, the pipeline
 returns to the implement phase for another attempt.
 
@@ -145,15 +171,16 @@ What happens next depends on the failure:
    back to the failed one.
 5. A rate limit ends the run at once, unless it hits a task in the task DAG.
    A plan phase that succeeds with at least one task runs its tasks as a DAG.
-   There a rate-limited task waits up to 30 minutes and runs again, moves to
-   another allowed backend, or pauses the run with a checkpoint to resume later.
+   There a rate-limited task waits up to 30 minutes and runs again, or moves to
+   another allowed backend. Otherwise it pauses the run with a checkpoint to
+   resume later.
 
 Two limits cover every phase, including phases you add yourself:
 
 1. A run fails after three tries of the same phase in a row.
 2. A run allows five redirects that can lead back to the failed phase, then
-   fails. A redirect that cannot lead back is not limited, so end an undo phase
-   with `:on-success :done` to make sure it always runs.
+   fails. A redirect that cannot lead back is not limited. To make sure an undo
+   phase always runs, end it with `:on-success :done`.
 
 `mf events show <workflow-id>` lists what happened.
 
@@ -163,22 +190,21 @@ gates pass or the limit is reached.
 ## Plans Split into Tasks
 
 When the plan splits a spec into a DAG of tasks, each task runs the
-pipeline's implement through release phases on its own branch, and can open
-its own pull request. After the DAG, the run goes on from the phase after
+pipeline's implement through release phases on its own branch. Each task can
+also open its own pull request. After the DAG, the run goes on from the phase after
 implement:
 
-- First, the run merges the branches of the tasks no other task depends on
-  and copies the combined changes, uncommitted, into its own checkout, so the
-  phases after it check the plan's work as a whole. If those branches
-  conflict, the changes do not apply to the checkout, or they move a
-  submodule's revision, which uncommitted changes cannot carry, the run
-  fails. A conflict is not resolved: the resolution would be in no task's
-  pull request.
+- First, the run merges the branches of the tasks no other task depends on.
+  It copies the combined changes, uncommitted, into its own checkout, so the
+  phases after it check the plan's work as a whole. The run fails if those
+  branches conflict or the changes do not apply to the checkout. It also fails
+  if they move a submodule's revision, which uncommitted changes cannot carry.
+  A conflict is not resolved: the resolution would be in no task's pull
+  request.
   A task that finished in an earlier attempt of a resumed run has no branch in
-  this one, and the tasks after it started without its work, so the checkout
-  lacks it and a run that otherwise passes completes with warnings. A task
-  that ran without a worktree has no branch either, so it is left out of the
-  merge.
+  this one. The tasks after it started without its work, so the checkout lacks
+  it, and a run that otherwise passes completes with warnings. A task that ran
+  without a worktree has no branch either, so it is left out of the merge.
 - Once the tasks have opened pull requests, a pipeline entry with
   `:skip-after-dag? true` is skipped, because each task already did that
   phase's work. canonical-sdlc marks review and release this way. When the
