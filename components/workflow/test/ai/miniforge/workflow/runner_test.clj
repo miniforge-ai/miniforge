@@ -82,10 +82,6 @@
       (is (= :test (:execution/workflow-id ctx)))
       (is (= :running (:execution/status ctx)))
       (is (= {:task "Test"} (:execution/input ctx)))
-      (is (contains? ctx :execution/supervision-runtime))
-      (is (contains? ctx :execution/meta-coordinator))
-      (is (identical? (:execution/supervision-runtime ctx)
-                      (:execution/meta-coordinator ctx)))
       (is (vector? (:execution/artifacts ctx)))
       (is (number? (:execution/started-at ctx))))))
 
@@ -354,7 +350,8 @@
                         :workflow/pipeline [{:phase test-done-phase}]}
               restored {test-plan-phase {:status :completed :summary "plan, from the earlier attempt"}
                         test-implement-phase {:status :completed :summary "implement, from it too"}}
-              snapshot (checkpoint-records/build-machine-snapshot (ctx/create-context workflow {:task "Test"} {}))]
+              snapshot (checkpoint-records/build-machine-snapshot
+                    (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/mode :local))]
           (doseq [opts [{:resume-machine-snapshot snapshot} {:workflow-id (random-uuid)}]]
             (let [result (runner/run-pipeline workflow {:task "Test"}
                                               (assoc opts
@@ -398,7 +395,7 @@
     (let [workflow {:workflow/id :test
                     :workflow/version "1.0.0"
                     :workflow/pipeline [{:phase test-done-phase}]}
-          resume-ctx (ctx/create-context workflow {:task "Test"} {})
+          resume-ctx (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/mode :local)
           result (runner/run-pipeline workflow
                                       {:task "Ignored"}
                                       {:resume-machine-snapshot
@@ -433,6 +430,7 @@
           plan-state (workflow-fsm/start-execution machine initial-state)
           fsm-at-implement (workflow-fsm/transition-execution machine plan-state :phase/succeed)
           mid-snapshot {:execution/id (random-uuid)
+                        :execution/mode :local
                         :execution/workflow-id (:workflow/id workflow)
                         :execution/workflow-version (:workflow/version workflow)
                         :execution/input {:task "Original"}
@@ -503,7 +501,9 @@
                     :workflow/pipeline [{:phase test-done-phase}]}
           result (runner/run-pipeline workflow {:task "Test"} {})]
       (is (= :completed (:execution/status result)))
-      (is (= :completed (:_state (:execution/fsm-state result))))))
+      (is (= :completed (:_state (:execution/fsm-state result))))
+      (is (response/succeeded? (:execution/response-chain result)))
+      (is (vector? (:execution/artifacts result)))))
 
   (testing "FSM state transitions on failure"
     (let [workflow {:workflow/pipeline []}
@@ -542,6 +542,8 @@
       (is (= :completed (:execution/status result)))
       (is (some? (:execution/output result))
           ":execution/output should be present after run-pipeline")
+      (is (not (contains? result :execution/judge-verdicts))
+          "the judge's verdict cache, holding whole file revisions, stays inside the run")
       (let [output (:execution/output result)]
         (is (= :completed (:status output)))
         (is (vector? (:artifacts output)))
@@ -617,6 +619,7 @@
                     :workflow/pipeline [{:phase test-done-phase}]}
           metadata {:base-branch "trunk"}
           resume-ctx (assoc (ctx/create-context workflow {:task "Test"} {})
+                            :execution/mode :local
                             :execution/environment-metadata metadata)]
       (with-redefs-fn
         {acquire-var (fn [& _] nil)}

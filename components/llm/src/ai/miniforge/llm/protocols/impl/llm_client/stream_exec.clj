@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.stream-exec
   "Running the agent CLI as a streaming subprocess: `stream-exec-fn`, the
-   stream loop, the stream-timing settings, the keepalive interval, the
-   default progress monitor, and the result maps."
+   stream loop, the stream-timing settings, the default progress monitor,
+   and the result maps."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -50,12 +50,6 @@
    :err (:anomaly/message stream-anomaly)
    :exit -1
    :anomaly stream-anomaly})
-
-(def ^{:stratum 0} ^:private keepalive-min-interval-ms
-  "Floor on the keepalive interval so the worker doesn't burn cycles
-   pinging the monitor in a tight loop on production-sized thresholds.
-   1s is plenty fine-grained for a 180+ second stagnation window."
-  1000)
 
 (defn- ^{:stratum 0} network-drop-timeout
   "Shape the network-monitor's `:on-drop` diagnostic into the same
@@ -98,10 +92,6 @@
 ;; Names spell out intent so the surrounding code reads as the why,
 ;; not the what. Tuning history lives in inline doc-comments next to
 ;; each constant.
-(defn ^{:stratum 0} default-stagnation-threshold-ms
-  []
-  (settings/client-default [:stream :default-stagnation-threshold-ms]))
-
 (defn ^{:stratum 0} default-max-total-ms
   []
   (settings/client-default [:stream :default-max-total-ms]))
@@ -123,14 +113,22 @@
   (settings/client-default [:stream :post-kill-join-timeout-ms]))
 
 (defn- ^{:stratum 0} start-stream-process!
-  [cmd {:keys [workdir stdin]}]
-  (let [builder (ProcessBuilder. ^java.util.List cmd)]
-    (subprocess/apply-process-env! builder (subprocess/agent-env))
+  "Start `cmd` with the agent environment, writing `stdin` to it.
+   `runtime-exec` names the container runtime binary a task executor
+   resolved. Only a `cmd` that runs that binary is its exec process: it
+   keeps this process's environment, as the executor's own calls do, and
+   nothing is written to its stdin, which stays open until it ends. Any
+   other `cmd` gets the agent environment, whatever the option says."
+  [cmd {:keys [workdir stdin runtime-exec]}]
+  (let [runtime-exec? (boolean (and runtime-exec (= runtime-exec (first cmd))))
+        builder (ProcessBuilder. ^java.util.List cmd)]
+    (when-not runtime-exec?
+      (subprocess/apply-process-env! builder (subprocess/agent-env)))
     (when workdir
       (.directory builder (io/file workdir)))
     (let [process (agent-processes/start! builder)
           stderr (atom "")
-          stdin-thread (subprocess/write-process-stdin! process stdin)
+          stdin-thread (when-not runtime-exec? (subprocess/write-process-stdin! process stdin))
           stderr-thread (subprocess/read-process-stderr! process stderr)]
       {:process process
        :stderr stderr
@@ -147,32 +145,8 @@
 
 (defn ^{:stratum 1} default-progress-monitor []
   (pm/create-progress-monitor
-   {:stagnation-threshold-ms  (default-stagnation-threshold-ms)
-    :max-total-ms             (default-max-total-ms)
+   {:max-total-ms             (default-max-total-ms)
     :min-activity-interval-ms (default-min-activity-interval-ms)}))
-
-(defn- ^{:stratum 1} keepalive-interval-ms
-  "Refresh interval for the stream-side keepalive thread.
-
-   Tied to the configured stagnation threshold so the keepalive fires
-   well within the window — at one-third of the threshold we get
-   three refreshes per stagnation-window, so a brief reader stall
-   never races the timer.
-
-   Two clamps:
-   - lower: `keepalive-min-interval-ms` to avoid a hot-loop on
-     production stagnation values.
-   - upper: strictly less than the stagnation threshold so the
-     keepalive always fires before stagnation can. The min wins
-     when the configured threshold is small (e.g. tests using
-     80ms) so the lower-bound floor doesn't push the interval
-     past the threshold."
-  [monitor]
-  (let [stagnation (get @monitor :stagnation-threshold-ms
-                        (default-stagnation-threshold-ms))
-        target     (long (/ stagnation 3))
-        ceiling    (max 1 (dec stagnation))]
-    (min ceiling (max keepalive-min-interval-ms target))))
 
 (defn ^{:stratum 1} process-stream-lines [out-reader monitor on-line]
   (let [out-lines (atom [])
@@ -217,7 +191,8 @@
    Options:
    - `:progress-monitor`  — caller-supplied progress monitor; defaults
                             to a fresh `default-progress-monitor`.
-   - `:workdir`, `:stdin` — passed through to `start-stream-process!`.
+   - `:workdir`, `:stdin`, `:runtime-exec` — passed through to
+                            `start-stream-process!`.
    - `:backend-key`       — when set, starts the network-drop monitor
                             against the corresponding provider endpoint
                             (PR-B). Disabled when omitted so legacy
@@ -235,11 +210,12 @@
    is restored before the InterruptedException is rethrown."
   ([cmd on-line]
    (stream-exec-fn cmd on-line {}))
-  ([cmd on-line {:keys [progress-monitor workdir stdin backend-key
+  ([cmd on-line {:keys [progress-monitor workdir stdin runtime-exec backend-key
                         network-monitor-opts]}]
    (let [monitor (or progress-monitor (default-progress-monitor))
          stream-process (start-stream-process! cmd {:workdir workdir
-                                                    :stdin stdin})
+                                                    :stdin stdin
+                                                    :runtime-exec runtime-exec})
          process (:process stream-process)]
      ;; The implement watchdog stops a stalled agent by interrupting this
      ;; thread. Unless the agent CLI dies here it keeps running, MCP
@@ -248,21 +224,10 @@
      (try+
        (let [out-reader (java.io.BufferedReader.
                          (java.io.InputStreamReader. (.getInputStream process)))
-             ;; Decouple stagnation from the CLI's emission cadence.
-             ;; claude in --input-format text mode does not emit
-             ;; rate_limit_event during the model's think phase, so the
-             ;; stream-heartbeat-based stagnation guard has no signal
-             ;; during legitimate thinking on heavy prompts (2026-05-07
-             ;; stage-3 dogfood: stagnation timeout at 180s with 6
-             ;; init-time chunks then nothing for the model's full
-             ;; think). Keepalive refreshes the monitor while the JVM-side
-             ;; reader is alive; max-total-ms remains the wedge backstop.
-             stop-keepalive! (pm/start-keepalive! monitor
-                                                  (keepalive-interval-ms monitor))
-             ;; Network-drop monitor — independent of the keepalive. PR-B
-             ;; of the network-resilience stack. Probes the provider every
-             ;; `default-probe-interval-ms` (10s) and fires once after
-             ;; `default-failure-threshold` (3) consecutive failures.
+             ;; Network-drop monitor, PR-B of the network-resilience
+             ;; stack. Probes the provider every `default-probe-interval-ms`
+             ;; (10s) and fires once after `default-failure-threshold` (3)
+             ;; consecutive failures.
              ;; on-drop: stamps the network-drop reason into the shared
              ;; atom and destroys the subprocess tree so the reader
              ;; loop exits immediately (the agent is hung on socket I/O
@@ -296,7 +261,6 @@
              (try
                (process-stream-lines out-reader monitor on-line)
                (finally
-                 (stop-keepalive!)
                  (when stop-network-monitor! (stop-network-monitor!))))
              ;; A network-drop signal (if any) supersedes whatever
              ;; pm/check-timeout returned — the subprocess was killed by
@@ -305,7 +269,7 @@
              ;; root cause for the workflow / PR-C auto-resumer.
              effective-timeout (or @network-drop-reason timeout)
              ;; Stream ended with a timeout reason (stream-idle,
-             ;; stagnation, total-max, or network-drop) — the subprocess
+             ;; total-max, or network-drop) — the subprocess
              ;; is hung or silent. Kill it so `deref` returns immediately
              ;; instead of waiting 10 min for a process that will not exit.
              terminal-failure (or effective-timeout anomaly)

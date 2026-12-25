@@ -36,17 +36,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Regression-floor constants
-(def ^{:stratum 0} ^:private min-stagnation-threshold-ms
-  "Floor for the planner main-turn :stagnation-threshold-ms. Below
-   this, Opus's pre-first-chunk think on heavy planner prompts trips
-   stagnation before the first structured-EDN chunk lands. This is the
-   regression floor PR #781 establishes."
-  180000)
-
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the planner main-turn :max-total-ms. Covers the longest
-   historical successful planner run."
-  600000)
+  "Floor for the planner main-turn :max-total-ms. Below this, planners
+   still writing their plan are cut mid-turn: completed dogfood planner
+   turns have taken up to 588s, and two turns cut at a 600s ceiling were
+   still writing."
+  1200000)
 
 ;; Test fixtures
 (def ^{:stratum 0} valid-plan
@@ -452,12 +447,70 @@
                   ["Feature is implemented" "Tests pass"])]
       (is (:valid? result))))
 
+  (testing "given a criterion written as a map → a function it names is required too"
+    (is (not (:valid? (planner-plan/validate-already-satisfied
+                       {:plan/status :already-satisfied
+                        :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
+                       [{:criterion "`missing-fn` exists"}])))))
+
+  (testing "given a criterion that names a function → only that whole name in
+            the evidence counts, with or without a namespace"
+    (doseq [[criterion proof valid?]
+            [["`wanted-fn` exists"      "unwanted-fn"               false]
+             ["`wanted-fn` exists"      "wanted-fn-test"            false]
+             ["`wanted-fn` exists"      "wanted-fn!"                false]
+             ["`wanted-fn` exists"      "wanted-fn.clj"             false]
+             ["`wanted-fn` exists"      "wanted-fn/other-fn"        false]
+             ["`wanted-fn` exists"      "src/wanted-fn/core.clj"    false]
+             ["`wanted-fn` exists"      "all of src/wanted-fn/"     false]
+             ["`wanted-fn` exists"      "(defn wanted-fn [x])"      true]
+             ["`wanted-fn` exists"      "a.b/other-fn my.ns/wanted-fn" true]
+             ["`wanted-fn` exists"      "Calls `sut/wanted-fn`."    true]
+             ["`wanted-fn` exists"      "wanted-fn's finally block" true]
+             ["`my.ns/register!` runs"  "yes"                       false]
+             ["`my.ns/register!` runs"  "register! in my/ns.clj"    true]
+             ["`ready?` is public"      "ready"                     false]
+             ["`ready?` is public"      "ns/ready? at line 3"       true]
+             ["`spec->text` is public"  "spec and text"             false]
+             ["It writes `plan.edn`"    "write-plan!"               true]]]
+      (is (= valid? (:valid? (planner-plan/validate-already-satisfied
+                              {:plan/status :already-satisfied
+                               :plan/evidence [{:satisfied-by "a.clj:12" :proof proof}]}
+                              [criterion])))
+          (str criterion " / " proof))))
+
   (testing "accepts with nil acceptance criteria"
     (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
                   nil)]
       (is (:valid? result)))))
+
+(deftest ^{:stratum 0} the-planner-is-shown-and-held-to-the-acceptance-criteria-test
+  (testing "given a task with criteria → the prompt has them, and a claim that
+            the work is done is refused when its evidence does not name the
+            function a criterion names; a criterion written as a map is
+            shown as the string a plan's criteria must be"
+    (let [prompt (atom nil)
+          claim {:plan/status :already-satisfied
+                 :plan/evidence [{:requirement "r" :satisfied-by "a.clj" :proof "other-fn"}]}]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                    planner-session/invoke-planner-session
+                    (fn [_session _client user-prompt & _]
+                      (reset! prompt user-prompt)
+                      {:success true :content (pr-str claim)})
+                    artifact-session/with-session
+                    (fn [_context body-fn]
+                      {:llm-result (body-fn {}) :artifact claim :worktree-artifacts {}})]
+        (let [result (core/invoke (planner/create-planner {})
+                                  {:llm-backend {:type :fake}}
+                                  {:task/type :plan
+                                   :task/description "d"
+                                   :task/acceptance-criteria ["`wanted-fn` exists"
+                                                              {:criterion "It runs"}]})]
+          (is (str/includes? @prompt (pr-str ["`wanted-fn` exists"
+                                              (pr-str {:criterion "It runs"})])))
+          (is (str/includes? (str (:error result)) "claim rejected")))))))
 
 (deftest ^{:stratum 0} task-dependency-order-test
   (testing "returns tasks in dependency order"
@@ -770,14 +823,17 @@
       (is (number? (:risk-count summary))))))
 
 (deftest ^{:stratum 1} planner-progress-monitor-thresholds-loaded-test
-  ;; Guards the 2026-05-04 stagnation-threshold fix at the planner
-  ;; boundary: a regression in prompt loading or
-  ;; create-planner-progress-monitor would otherwise let the threshold
-  ;; values silently drift back to a too-tight default. Asserts the
-  ;; loaded :progress-monitor opt carries the resources/prompts/planner.edn
-  ;; values that give Opus room to think on heavy first turns.
-  (testing ":progress-monitor passed to LLM reflects planner.edn thresholds"
+  ;; Guards the planner's total budget at the planner boundary: a
+  ;; regression in prompt loading or create-planner-progress-monitor
+  ;; would otherwise let :max-total-ms silently drift back to a
+  ;; too-tight default. Asserts the loaded :progress-monitor opt carries
+  ;; the resources/prompts/planner.edn value on the llm/chat-stream call,
+  ;; the call through which a streaming CLI backend applies it (a buffered
+  ;; call has its own exec timeout). It checks that the planner passes the
+  ;; monitor, not that the LLM client enforces it.
+  (testing "given planner.edn → :progress-monitor passed to LLM carries its total budget"
     (let [captured (atom nil)
+          buffered (atom nil)
           fake-llm-client {:type :fake}
           fake-plan {:plan/id (random-uuid)
                      :plan/name "stub"
@@ -791,7 +847,7 @@
                                                      (pr-str fake-plan)
                                                      "\n```"))
                     llm/chat (fn [_client _prompt opts]
-                               (reset! captured opts)
+                               (reset! buffered opts)
                                {:status :success})
                     llm/chat-stream (fn [_client _prompt _on-chunk opts]
                                       (reset! captured opts)
@@ -817,19 +873,17 @@
             (core/invoke agent {:llm-backend fake-llm-client
                                 :title "t"
                                 :description "t"
-                                :intent "t"}
+                                :intent "t"
+                                :on-chunk (fn [_chunk])}
                          "build a thing")
             (catch Exception _))
+          (is (nil? @buffered) "A planner given :on-chunk streams its call")
           (is (some? @captured) "LLM client should have been called")
           (let [monitor (:progress-monitor @captured)]
             (is (some? monitor)
                 ":progress-monitor opt must reach the LLM client")
-            (let [state @monitor]
-              (is (>= (:stagnation-threshold-ms state)
-                      min-stagnation-threshold-ms)
-                  "Stagnation threshold must be ≥ min-stagnation-threshold-ms — Opus needs room for the pre-first-chunk think on heavy planner prompts")
-              (is (>= (:max-total-ms state) min-total-budget-ms)
-                  "Total budget must be ≥ min-total-budget-ms — covers the longest historical successful planner run"))))))))
+            (is (>= (:max-total-ms @monitor) min-total-budget-ms)
+                "Total budget must be ≥ min-total-budget-ms, so a planner still writing its plan is not cut")))))))
 
 (deftest ^{:stratum 1} planner-submission-retry-fires-on-success-without-artifact
   (testing "a CLEAN success that produced plan prose but NO artifact triggers recovery

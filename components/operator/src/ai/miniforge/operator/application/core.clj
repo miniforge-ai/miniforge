@@ -48,6 +48,7 @@
    :invalid-policy-evaluation :application/invalid-policy-evaluation
    :no-live-runner :application/no-live-runner
    :no-policy-evaluator :application/no-policy-evaluator
+   :attested-history :application/attested-history
    :no-resume-context :application/no-resume-context
    :no-resume-launcher :application/no-resume-launcher
    :not-implemented :application/not-implemented

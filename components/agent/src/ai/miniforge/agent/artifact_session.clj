@@ -41,9 +41,9 @@
    [cheshire.core :as json]
    [clojure.string :as str]
    [malli.core :as m]
-   [slingshot.slingshot :refer [try+]])
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import
-   [java.nio.file Files]
+   [java.nio.file Files Path]
    [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -55,6 +55,12 @@
    [:dir [:string {:min 1}]]
    [:mcp-config-path [:string {:min 1}]]
    [:artifact-path [:string {:min 1}]]])
+
+(def ^{:stratum 0} capsule-artifact-dir-prefix
+  "A capsule session's writable directory, the context server's artifact
+   dir: in the capsule's /tmp, outside the checkout, so `git add -A` there
+   never stages it."
+  "/tmp/miniforge-artifacts-")
 
 (defn ^{:stratum 0} create-session!
   "Create a new artifact session with a temporary directory.
@@ -80,6 +86,9 @@
       ;; artifacts from prior dogfood runs) from polluting the WARN signal.
       :explicit-workdir? (some? workdir)
       :config-root (or workdir dir)
+      ;; Where the config root leads before the agent runs; cleanup
+      ;; touches its config files only while it still leads there.
+      :config-root-id (readers/path-identity (or workdir dir))
       :source-root source-root
       :mcp-config-path config-path
       :artifact-path artifact-path
@@ -95,7 +104,10 @@
                                          (catch Exception _ nil))]
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
-                                snap))})))
+                                snap))
+      ;; The role files already in an explicit worktree, by their bytes,
+      ;; so `cleanup-session!` puts them back as they were.
+      :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
   "Write context cache EDN to the session directory.
@@ -133,8 +145,33 @@
                   {:missing :execution/execute-fn
                    :component :agent/artifact-session})))
 
+(defn- ^{:stratum 0} session-files-refusal
+  "The failed LLM response a governed session returns, with catalog
+   `message`, when its session files were not written: the agent CLI never
+   started (`readers/allowlist-refused?` reads it as terminal)."
+  [message data]
+  {:success false
+   :error   {:type "session-files-refused" :message message}
+   :anomaly (anomaly/anomaly :fault message (assoc data :component :agent/artifact-session))})
+
+(defn- ^{:stratum 0} refused-session-result
+  "What `with-session` returns for a governed `session` refused before its
+   CLI started (`:refusal`): nothing is read from the session."
+  [session]
+  {:llm-result (:refusal session) :artifact nil :worktree-artifacts {} :context-misses nil :context-reads nil
+   :codex-answers nil :codex-answer-log :absent :pre-session-snapshot (:pre-session-snapshot session) :session-mode :capsule})
+
+(defn- ^{:stratum 0} in-checkout?
+  "True when `dir` is relative (the CLI resolves it in the checkout), or is
+   the checkout `workdir` or under it, by normalized path elements."
+  [dir workdir]
+  (let [path #(.normalize (.toPath (java.io.File. (str %))))]
+    (boolean (or (not (.isAbsolute ^Path (path dir))) (and workdir (.startsWith ^Path (path dir) ^Path (path workdir)))))))
+
 (defn ^{:stratum 0} cleanup-capsule-session!
-  "Remove the session directory inside the capsule.
+  "Remove the session's writable directory inside the capsule, then its
+   session files (`:remove-session-files!`), also when the first throws an
+   exception or is interrupted; a JVM Error propagates at once.
 
    Runs with the thread's interrupt flag cleared and sets it again
    afterwards. An interrupted agent call (the implement watchdog's kill)
@@ -142,20 +179,31 @@
    `docker exec` is interruptible, so the removal would otherwise stop
    before it ran."
   [session]
-  (let [interrupted? (Thread/interrupted)]
-    (try+
-      ((:exec! session) (:executor session) (:environment-id session)
-                        (str "rm -rf " (file-artifacts/shell-quote (:dir session))) {:workdir (:workdir session)})
-      ;; JVM Errors stay fatal. A new interrupt during the cleanup is
-      ;; kept visible as the flag, without replacing the session outcome.
-      (catch Error fatal (throw fatal))
-      (catch InterruptedException _ (.interrupt (Thread/currentThread)))
-      ;; `Object`, not `Exception`: try+ matches an ex-info by its data
-      ;; map, so a class selector would let it escape and replace the
-      ;; outcome of the session being cleaned up.
-      (catch Object _ nil)
+  (let [interrupted?   (Thread/interrupted)
+        new-interrupt? (volatile! false)
+        step!          (fn [f]
+                         (try+
+                           (f)
+                           ;; JVM Errors stay fatal. A new interrupt is kept
+                           ;; visible as the flag once both steps ran, without
+                           ;; replacing the session outcome.
+                           (catch Error fatal (throw fatal))
+                           (catch InterruptedException _ (vreset! new-interrupt? true))
+                           ;; `Object`, not `Exception`: try+ matches an ex-info
+                           ;; by its data map, so a class selector would let it
+                           ;; escape and replace the outcome of the session.
+                           (catch Object _ nil))
+                         ;; An executor that answers an interrupt as data sets
+                         ;; the flag again; clear it so the next step runs.
+                         (when (Thread/interrupted) (vreset! new-interrupt? true)))]
+    (try
+      (step! #((:exec! session) (:executor session) (:environment-id session)
+                                (str "rm -rf " (file-artifacts/shell-quote (:dir session)))
+                                {:workdir (:workdir session)}))
+      (when-let [remove! (:remove-session-files! session)]
+        (step! #(remove! (:executor session) (:environment-id session) (:session-id session))))
       (finally
-        (when interrupted?
+        (when (or interrupted? @new-interrupt?)
           (.interrupt (Thread/currentThread)))))))
 
 ;; Session → MCP opts
@@ -196,9 +244,12 @@
    written.
 
    Scans all 5 phase roles (:plan :implement :verify :review :release)
-   regardless of the current phase - stale artifacts from previous phases
-   will appear in :worktree-artifacts but are ignored by callers that key
-   on a specific role.
+   regardless of the current phase, before and after the session, and
+   parses only the role files whose content the session wrote or changed.
+   A role file can be on disk before the session (one the repository
+   holds, or an earlier capsule session's); it is left out. On the host,
+   `cleanup-session!` then puts the role files back as they were before
+   the session, after they are read here.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -217,29 +268,38 @@
    files). A nil `:artifact` combined with an empty `:worktree-artifacts`
    is the machine-readable signal that no artifact was produced. Callers
    that key on phase output MUST treat this combination as a workflow fault
-   - no artifact means the implementing agent did not deliver work product."
+   - no artifact means the implementing agent did not deliver work product.
+
+   A Cursor allowlist refusal (`readers/allowlist-refused?`) is terminal: Cursor
+   never ran, so nothing is read from the session or the worktree, and an
+   artifact already there, such as an old `.miniforge/plan.edn`, is never
+   returned with the refusal."
   [session body-fn read-outputs-fn cleanup-fn mode]
   (try
-    (let [result              (body-fn session)
-          workdir             (:workdir session)
+    (let [workdir             (:workdir session)
           read-role-artifact  (readers/role-reader-for-mode mode session workdir)
-          worktree-artifacts  (if (:explicit-workdir? session)
-                                (readers/collect-worktree-artifacts read-role-artifact workdir)
-                                {})
+          read-role-content   (readers/role-content-reader-for-mode mode session workdir)
+          read-contents       #(if (:explicit-workdir? session)
+                                 (readers/read-roles read-role-content parsing/worktree-roles)
+                                 {})
+          ;; Read before the session too: a role file it leaves unchanged
+          ;; is an earlier session's, not this one's output. Only the role
+          ;; files it wrote are parsed.
+          pre-session         (read-contents)
+          result              (body-fn session)
+          refused?            (readers/allowlist-refused? result)
+          collect?            (and (:explicit-workdir? session) (not refused?))
+          written-roles       (if collect?
+                                (readers/session-written-roles pre-session (read-contents))
+                                #{})
+          worktree-artifacts  (readers/read-roles read-role-artifact written-roles)
           {:keys [artifact context-misses context-reads codex-answers
-                  codex-answer-log]} (read-outputs-fn session)
-          ;; Track whether any .miniforge/<role>.edn files existed on disk,
-          ;; independent of parse success. A file that exists but contains
-          ;; malformed EDN returns nil from read-role-artifact (and emits
-          ;; :warn/worktree-artifact-parse) — that nil is dropped by
-          ;; collect-worktree-artifacts, making worktree-artifacts appear
-          ;; empty even though the agent DID write a file. Without this flag,
-          ;; :warn/no-artifact-found fires on top of the parse WARN.
-          ;; Host-mode only: capsule mode defers existence probing to a future
-          ;; iteration to avoid extra executor round-trips per role.
-          any-file-existed?   (and (:explicit-workdir? session)
-                                   (= mode :host)
-                                   (readers/any-worktree-files-exist? workdir))]
+                  codex-answer-log]} (when-not refused? (read-outputs-fn session))
+          ;; A role file this session wrote that did not parse is dropped
+          ;; from worktree-artifacts, and :warn/worktree-artifact-parse
+          ;; already reports it. A file an earlier session left does not
+          ;; count: this session delivered nothing.
+          wrote-role-file?    (boolean (seq written-roles))]
       ;; Diagnostic INFO: MCP submission channel was skipped but the
       ;; worktree-promotion channel succeeded. Suppresses alarm for the normal
       ;; Write-based submission pattern while still being visible for diagnostics.
@@ -248,25 +308,12 @@
                  (seq worktree-artifacts))
         (parsing/emit-system-message! :info/mcp-artifact-skipped
                               (or workdir "<no-workdir>")))
-      ;; Hard-failure WARN: neither submission channel produced an artifact AND
-      ;; no worktree role files were present on disk.
-      ;;
-      ;; Host mode: `any-file-existed?` suppresses the warn when a file was
-      ;; present on disk but failed to parse — :warn/worktree-artifact-parse
-      ;; already covers that failure mode and firing both warnings would be
-      ;; misleading.
-      ;;
-      ;; Capsule mode: `any-file-existed?` is always false here (existence
-      ;; probing is skipped to avoid an extra executor round-trip per role —
-      ;; see the comment above), so a parse-failed worktree file CAN trigger
-      ;; both :warn/capsule-worktree-artifact-parse and :warn/no-artifact-found.
-      ;; Accepted trade-off for now; future work can either lift existence
-      ;; probing into capsule mode or thread parse-failure signals back out
-      ;; of `read-capsule-worktree-artifact`.
-      (when (and (:explicit-workdir? session)
+      ;; Hard-failure WARN: neither submission channel produced an artifact
+      ;; and the session wrote no role file.
+      (when (and collect?
                  (nil? artifact)
                  (empty? worktree-artifacts)
-                 (not any-file-existed?))
+                 (not wrote-role-file?))
         (readers/emit-no-artifact-warning! session workdir))
       {:llm-result           result
        :artifact             artifact
@@ -297,10 +344,33 @@
   [config-root f]
   (some? (readers/linked-entry (or config-root (System/getProperty "user.dir")) f)))
 
-(defn ^{:stratum 0} allowlist-refused?
-  "True when `response` is `cursor-allowlist-refusal`'s."
-  [response]
-  (= "cursor-allowlist-linked" (get-in response [:error :type])))
+(defn ^{:stratum 0} config-root-moved?
+  "True when the session's config root no longer leads where it did when
+   the session was created (`:config-root-id`): moved, replaced, or
+   swapped for a link. `linked-config?` starts below the root, so it
+   cannot see that; a root that was already a link then is recorded as
+   one and is not moved. A session with no recorded identity counts as
+   moved while its root can be read."
+  [session]
+  (not= (:config-root-id session) (readers/path-identity (:config-root session))))
+
+(def ^{:stratum 0} allowlist-refused?
+  "Alias of `readers/allowlist-refused?`."
+  readers/allowlist-refused?)
+
+(defn ^{:stratum 0} launch-dir
+  "The directory an agent CLI started with LLM `opts` runs in: their
+   `:workdir`, else the JVM's working directory."
+  [opts]
+  (or (:workdir opts) (System/getProperty "user.dir")))
+
+(def ^{:stratum 0} ^:private cursor-refusal-messages
+  {:capsule-unenforced :artifact-session/cursor-allowlist-capsule-unenforced
+   :missing            :artifact-session/cursor-allowlist-missing
+   :linked             :artifact-session/cursor-allowlist-linked
+   :no-workdir         :artifact-session/cursor-allowlist-no-workdir
+   :elsewhere          :artifact-session/cursor-allowlist-elsewhere
+   :git-dirs           :artifact-session/cursor-allowlist-git-dirs})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -394,6 +464,14 @@
   "Alias of `cli-config/server-command`."
   cli-config/server-command)
 
+(defn- ^{:stratum 0} codex-read-root
+  "Where a host session's Codex context server reads: the explicit worktree,
+   else the source root. A Codex role without a shell reads only through
+   that server, so a server reading the source root would show a reviewer
+   the code before the work in the worktree."
+  [{:keys [explicit-workdir? workdir source-root]}]
+  (if explicit-workdir? workdir source-root))
+
 (def ^{:stratum 0} uuid-str?
   "Alias of `parsing/uuid-str?`."
   parsing/uuid-str?)
@@ -408,52 +486,93 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} governed-session-args
+  "The `create-capsule-session!` arguments for a governed `context`: the
+   executor, environment, capsule workdir and executor functions the
+   workflow put in it (`:execution/execute-fn`,
+   `:execution/write-session-files-fn`, `:execution/remove-session-files-fn`)."
+  [context]
+  [(:execution/executor context)
+   (:execution/environment-id context)
+   (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
+   (or (:execution/execute-fn context) (missing-execute-fn!))
+   {:write-session-files!  (:execution/write-session-files-fn context)
+    :remove-session-files! (:execution/remove-session-files-fn context)}])
+
 (defn ^{:stratum 1} write-capsule-mcp-config!
-  "Write MCP config and Claude settings inside the capsule.
-   The server command resolves to capsule-local bb/miniforge binary:
-   `bb miniforge` runs the CLI, whose subcommand is `context-server`
-   (`mcp-context-server` is the name of the bb task, not a CLI command)."
+  "Write the MCP config and Claude settings as the capsule's session files
+   (`:write-session-files!`): read-only to the agent and outside the
+   checkout. The context server and the hook run `bb miniforge`
+   (`context-server` is the CLI subcommand; `mcp-context-server` is only a
+   bb task name). The server's artifact dir is the session's writable
+   `:dir`. When there is no writer, the files cannot be written, or the
+   writer put them in the checkout, the session is removed and gets a
+   `:refusal` (`session-files-refusal`) in place of its config: the CLI
+   must not run without them, nor with config the agent can change. A
+   writer that throws removes the session and the exception propagates."
   [session]
-  (let [exec!       (:exec! session)
-        executor    (:executor session)
-        env-id      (:environment-id session)
-        session-dir (:dir session)
+  (let [write!     (:write-session-files! session)
         ;; Inside the capsule, bb and miniforge are available directly
-        srv-cmd     {:command "bb" :args ["miniforge" "context-server"
-                                          "--artifact-dir" session-dir]}
-        mcp-config  (json/generate-string
-                     {"mcpServers" {"context" {"command" (:command srv-cmd)
-                                               "args"    (:args srv-cmd)}}}
-                     {:pretty true})
-        hook-cmd    (hook-eval-command ["bb" "miniforge"] (:role session) (:workdir session))
-        settings    (json/generate-string (cli-config/pre-tool-use-settings
-                                           hook-cmd (cli-config/role-allowed-tools (:role session)))
-                                          {:pretty true})]
-    ;; Write configs inside capsule
-    (exec! executor env-id (str "cat > " (file-artifacts/shell-quote (:mcp-config-path session)) " << 'MCPEOF'\n" mcp-config "\nMCPEOF")
-           {:workdir (:workdir session)})
-    (exec! executor env-id (str "cat > " (file-artifacts/shell-quote (str session-dir "/claude-settings.json")) " << 'SETTINGSEOF'\n" settings "\nSETTINGSEOF")
-           {:workdir (:workdir session)})
-    (assoc session
-           :mcp-allowed-tools mcp-tools
-           :supervision {:hook-eval-cmd hook-cmd
-                         :settings-path (str session-dir "/claude-settings.json")
-                         :opencode-permission (tool-supervisor/opencode-permission (:role session))
-                         :policy :workspace-write})))
+        srv-cmd    {:command "bb" :args ["miniforge" "context-server" "--artifact-dir" (:dir session)]}
+        mcp-config (json/generate-string
+                    {"mcpServers" {"context" {"command" (:command srv-cmd)
+                                              "args"    (:args srv-cmd)}}}
+                    {:pretty true})
+        hook-cmd   (hook-eval-command ["bb" "miniforge"] (:role session) (:workdir session))
+        settings   (json/generate-string (cli-config/pre-tool-use-settings
+                                          hook-cmd (cli-config/role-allowed-tools (:role session)))
+                                         {:pretty true})
+        ;; A writer that throws, not only one that fails, removes the session.
+        written    (when write!
+                     (try+ (write! (:executor session) (:environment-id session) (:session-id session)
+                                   {"mcp-config.json" mcp-config "claude-settings.json" settings})
+                           (catch Object _ (cleanup-capsule-session! session) (throw+))))
+        config-dir (get-in written [:data :dir])
+        ;; The checkout is agent-writable, so config there could be changed.
+        reason     (cond
+                     (not (and (:ok? written) config-dir)) (or (get-in written [:error :message]) (pr-str written))
+                     (in-checkout? config-dir (:workdir session)) (msg/t :artifact-session/session-files-in-checkout {:dir config-dir}))
+        refusal    (cond
+                     (nil? write!) (session-files-refusal (msg/t :artifact-session/session-files-fn-missing)
+                                                          {:missing :execution/write-session-files-fn})
+                     reason        (session-files-refusal (msg/t :artifact-session/session-files-failed {:reason reason})
+                                                          {:error (:error written)}))]
+    (if refusal
+      (do (cleanup-capsule-session! session) (assoc session :refusal refusal))
+      (assoc session
+             :config-dir config-dir
+             :mcp-config-path (str config-dir "/mcp-config.json")
+             :mcp-allowed-tools mcp-tools
+             :supervision {:hook-eval-cmd hook-cmd
+                           :settings-path (str config-dir "/claude-settings.json")
+                           :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                           :codex (cli-config/codex-supervision (:role session) srv-cmd)
+                           :policy :workspace-write}))))
 
 (defn ^{:stratum 1} write-cursor-permissions-for-session!
   "Rewrite the session's .cursor/cli.json allowlist with a role's
-   `disallowed-tools` applied (e.g. a reviewer that must not Write).
+   `disallowed-tools` applied (e.g. a reviewer that must not Write), the
+   MCP denies of the session's `:role` (every MCP tool for a session with
+   no role) and the managed denies (`write-cursor-permissions!`).
 
-   No-op for capsule sessions — Cursor configs are host-only. Returns the
-   path, or nil when skipped."
+   No-op for capsule sessions — Cursor configs are host-only — and for a
+   session with no config root, which would otherwise write into the JVM's
+   working directory. Also no-op when git cannot say where the config
+   root's git dir and common dir are (`cli-config/cursor-git-dir-deny`):
+   a file that denies only `.git` would leave them writable. The rules
+   are computed once and passed to the write, so the file holds the dirs
+   git named for this check. Returns the path, or nil when skipped."
   [session disallowed-tools]
   (when-not (or (:capsule? session)
+                (nil? (:config-root session))
                 (linked-config? (:config-root session)
                                 (cli-config/cursor-permissions-file (:config-root session))))
-    (write-cursor-permissions! (:config-root session)
-                               (:mcp-allowed-tools session)
-                               disallowed-tools)))
+    (when-let [git-deny (cli-config/cursor-git-dir-deny (:config-root session))]
+      (write-cursor-permissions! (:config-root session)
+                                 (:role session)
+                                 (:mcp-allowed-tools session)
+                                 disallowed-tools
+                                 git-deny))))
 
 (defn ^{:stratum 1} write-mcp-config!
   "Write session config files for all supported CLI backends.
@@ -463,8 +582,8 @@
    - <session-dir>/claude-settings.json — Claude CLI hooks (passed via --settings)
    - .codex/config.toml — Codex MCP server config (cleaned up after session)
    - .cursor/mcp.json — Cursor MCP server config (cleaned up after session)
-   - .cursor/cli.json — Cursor default-deny permission allowlist
-     (cleaned up after session)
+   - .cursor/cli.json — Cursor permission rules: the role's allows and its
+     deny rules (cleaned up after session)
 
    Also populates :mcp-allowed-tools and :supervision on the session, and
    tracks the project-scoped files (.codex/config.toml, .cursor/mcp.json,
@@ -481,6 +600,7 @@
    Returns: session (for threading)"
   [session]
   (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
+        codex-cmd     (server-command (:dir session) (codex-read-root session) (:workdir session))
         config-root   (:config-root session)
         ;; A config file with a link on its path is not written, so that
         ;; neither the write nor the restore follows the link.
@@ -498,7 +618,7 @@
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
         codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
         cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
-        cursor-perms  (when perms-file (write-cursor-permissions! config-root mcp-tools nil))
+        cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
     (assoc session
@@ -510,6 +630,7 @@
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
+                         :codex (cli-config/codex-supervision (:role session) codex-cmd)
                          :policy :workspace-write
                          :task-context (:task-context session)
                          :phase (:phase session)})))
@@ -525,28 +646,58 @@
    (preserving the agent's change). Restores .cursor/cli.json to its
    exact pre-session bytes from :mcp-config-restore, whatever the session
    left there (or deletes it if miniforge created it).
+   Unless the config root moved (below), then puts an explicit worktree's
+   `.miniforge/<role>.edn` files back as they were before the session
+   (`readers/restore-role-files!`), after `run-session` has read them,
+   even when cleaning a config file throws.
+   A role link that leads to a config file leaves that file as it was
+   before the session too.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
    it, would follow the link out of the worktree. The session directory,
    which holds them when there is no workdir, is deleted without
    following links (`fs/delete-tree`).
+   When the config root itself was moved or swapped for a link since the
+   session was created (`config-root-moved?`), no config file is touched,
+   and a session directory that is that root is removed only when it is
+   a link or empty, whether or not the session wrote any file: the
+   message is printed on stderr and returned as a `:conflict` anomaly.
+   Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"
   [session]
-  ;; Clean up injected MCP entries from project-scoped config files
-  (doseq [path (:mcp-cleanup-files session)
-          :when (not (linked-config? (:config-root session) path))]
-    (when-not (some->> (get (:mcp-config-restore session) path)
-                       (cli-config/restore-config! path))
-      (cond
-        (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
-        (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
-        (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
-                                           path (get-in (:mcp-config-restore session) [path :original])))))
-  (try+
-   (fs/delete-tree (:dir session))
-   (catch Object _ nil)))
+  (let [files  (:mcp-cleanup-files session)
+        roles  (:pre-session-role-bytes session)
+        moved? (and (or (seq files) roles) (config-root-moved? session))]
+    ;; Clean up injected MCP entries from project-scoped config files
+    (try+
+     (doseq [path files
+             :when (not (or moved? (linked-config? (:config-root session) path)))]
+       (when-not (some->> (get (:mcp-config-restore session) path)
+                          (cli-config/restore-config! path))
+         (cond
+           (str/ends-with? path "config.toml") (cleanup-codex-mcp-config! path)
+           (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
+           (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
+                                              path (get-in (:mcp-config-restore session) [path :original])))))
+     ;; After the configs: a role link may lead to one, which the config
+     ;; cleanup must see as the session left it. In `finally`, so a config
+     ;; the cleanup cannot read leaves no session role file behind.
+     (finally
+       (when-not moved?
+         (some->> roles (readers/restore-role-files! (:workdir session))))))
+    ;; A moved root that is the session directory is no longer ours: a
+    ;; link or an empty directory there is removed, any other is left.
+    (try+
+     (if (and (= (:dir session) (:config-root session)) (config-root-moved? session))
+       (fs/delete-if-exists (:dir session))
+       (fs/delete-tree (:dir session)))
+     (catch Object _ nil))
+    (when moved?
+      (let [message (msg/t :artifact-session/config-root-moved {:root (:config-root session)})]
+        (binding [*out* *err*] (println message))
+        (anomaly/anomaly :conflict message {:config-root (:config-root session) :files files})))))
 
 (defn ^{:stratum 1} validate-session
   "Validate a session map against the Session schema.
@@ -568,27 +719,35 @@
 
 (defn ^{:stratum 1} create-capsule-session!
   "Create an artifact session inside a task capsule.
-   Session directory is created inside the capsule's workspace via executor.
-   Returns session map with capsule-relative paths and resolved exec! fn.
+   Its writable directory (`:dir`, the context server's artifact dir) is
+   made in the capsule's /tmp via the executor; `write-capsule-mcp-config!`
+   writes its config as session files. Returns the session map with
+   capsule paths and the executor functions.
 
    Three-arity form fails with a configuration error because agent must not
-   reach upward into dag-executor. Four-arity form accepts the execute-fn
-   injected by workflow."
+   reach upward into dag-executor. The workflow injects the executor's
+   `execute-fn` and, in `session-fns`, its `:write-session-files!` and
+   `:remove-session-files!`; without them the config write fails."
   ([executor env-id workdir]
    (create-capsule-session! executor env-id workdir (missing-execute-fn!)))
   ([executor env-id workdir execute-fn]
-   (let [exec!       execute-fn
-         session-dir (str workdir "/.miniforge-session")
-         _           (exec! executor env-id (str "mkdir -p " (file-artifacts/shell-quote session-dir)) {:workdir workdir})]
-     {:dir               session-dir
-      :mcp-config-path   (str session-dir "/mcp-config.json")
-      :artifact-path     (str session-dir "/artifact.edn")
-      :capsule?          true
-      :explicit-workdir? true
-      :exec!             exec!
-      :executor          executor
-      :environment-id    env-id
-      :workdir           workdir
+   (create-capsule-session! executor env-id workdir execute-fn {}))
+  ([executor env-id workdir execute-fn {:keys [write-session-files! remove-session-files!]}]
+   (let [exec!      execute-fn
+         session-id (str (random-uuid))
+         dir        (str capsule-artifact-dir-prefix session-id)
+         _          (exec! executor env-id (str "mkdir -p " (file-artifacts/shell-quote dir)) {:workdir workdir})]
+     {:dir                   dir
+      :session-id            session-id
+      :artifact-path         (str dir "/artifact.edn")
+      :capsule?              true
+      :explicit-workdir?     true
+      :exec!                 exec!
+      :write-session-files!  write-session-files!
+      :remove-session-files! remove-session-files!
+      :executor              executor
+      :environment-id        env-id
+      :workdir               workdir
       :pre-session-snapshot (try
                               (file-artifacts/snapshot-via-executor
                                exec! executor env-id workdir)
@@ -613,20 +772,45 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} cursor-allowlist-refusal
-  "Install the role's Cursor allowlist (`write-cursor-permissions-for-session!`)
-   and return nil; or, when `llm-client` runs Cursor in a host session and
-   `.cursor/cli.json` has a link on its path, a failed LLM response the
-   caller returns instead of running Cursor, which would read the linked
-   file with `--force`."
-  [session llm-client disallowed-tools]
-  (when (and (nil? (write-cursor-permissions-for-session! session disallowed-tools))
-             (not (:capsule? session))
-             (= :cursor (llm/client-backend llm-client)))
-    (let [path    (str (cli-config/cursor-permissions-file (:config-root session)))
-          message (msg/t :artifact-session/cursor-allowlist-linked {:path path})]
-      {:success false
-       :error   {:type "cursor-allowlist-linked" :message message}
-       :anomaly (anomaly/anomaly :conflict message {:path path})})))
+  "Install the role's Cursor allowlist in a host `session`
+   (`write-cursor-permissions-for-session!`, with the `:disallowed-tools` of
+   the LLM `opts`) and return nil; or, when `llm-client` runs Cursor, a
+   failed LLM response the caller returns instead of calling the LLM.
+   Cursor runs with `--force` and reads `.cursor/cli.json` where it starts
+   (`launch-dir`), so it is refused unless the session installed that file
+   there: with no session or config root (a call outside an artifact
+   session), when the file has a link on its path, when `opts` carry no
+   `:workdir`, or when they start Cursor outside the session's config
+   root, as with a session that has no explicit worktree, or when git
+   cannot say where the config root's git dir and common dir are, so the
+   file could not deny writes to them (`:git-dirs`). With no
+   `:workdir` the CLI inherits the JVM's working directory, which the
+   check cannot resolve by path: `user.dir` names where the JVM started,
+   and that directory may have been moved and replaced since. In a capsule
+   session it is always refused (`:capsule-unenforced`), before the host
+   checks: no allowlist is written in the capsule."
+  [session llm-client opts]
+  (let [installed (write-cursor-permissions-for-session! session (:disallowed-tools opts))
+        dir       (str (fs/canonicalize (launch-dir opts)))
+        root      (some-> (:config-root session) fs/canonicalize str)
+        reason    (cond
+                    (not= :cursor (llm/client-backend llm-client)) nil
+                    (:capsule? session) :capsule-unenforced
+                    (nil? root)      :missing
+                    (and (nil? installed)
+                         (linked-config? (:config-root session)
+                                         (cli-config/cursor-permissions-file (:config-root session)))) :linked
+                    (nil? (:workdir opts)) :no-workdir
+                    (not= dir root)  :elsewhere
+                    (nil? installed) :git-dirs)]
+    (when reason
+      (let [path    (str (cli-config/cursor-permissions-file
+                          (if (= :linked reason) (:config-root session) dir)))
+            message (msg/t (cursor-refusal-messages reason) {:path path :root root :cwd dir})]
+        {:success false
+         :error   {:type "cursor-allowlist-refused" :message message}
+         :anomaly (anomaly/anomaly (if (= :capsule-unenforced reason) :unsupported :conflict)
+                                   message {:path path :reason reason})}))))
 
 (defmacro ^{:stratum 2} with-artifact-session
   "Execute body with an artifact session, returning the artifact if found.
@@ -657,26 +841,6 @@
        (finally
          (cleanup-session! session#)))))
 
-(defmacro ^{:stratum 2} with-capsule-artifact-session
-  "Execute body with a capsule-aware artifact session (N11 §6.3).
-   Like with-artifact-session but session files live inside the task capsule.
-   Binding form: [session executor env-id workdir execute-fn]."
-  [[session-sym executor env-id workdir execute-fn] & body]
-  (let [execute-fn-form (or execute-fn
-                            `(throw (ex-info
-                                      "Capsule artifact sessions require :execution/execute-fn"
-                                      {:missing :execution/execute-fn
-                                       :component :agent/artifact-session})))]
-    `(let [session# (-> (create-capsule-session! ~executor ~env-id ~workdir ~execute-fn-form)
-                        write-capsule-mcp-config!)
-           ~session-sym session#]
-       (try
-         (let [result# (do ~@body)]
-           {:llm-result result#
-            :artifact (read-capsule-artifact session#)})
-         (finally
-           (cleanup-capsule-session! session#))))))
-
 (defn ^{:stratum 2} with-readonly-session
   "Like `with-session`, but for READ-ONLY agents (e.g. the reviewer) that
    consume the MCP context cache but produce NO worktree artifact.
@@ -698,7 +862,7 @@
 
    Use when an agent needs cached reads (context_read/grep/glob) for
    exploration but does not write files. The hook's role comes from
-   `context` as for `with-session`."
+   `context`, and a governed refusal is returned, as for `with-session`."
   [context body-fn]
   (let [run (fn [session read-answers-fn cleanup-fn]
               (try
@@ -709,14 +873,12 @@
                    :codex-answer-log answer-log})
                 (finally (cleanup-fn session))))]
     (if (governed? context)
-      (let [executor (:execution/executor context)
-            env-id   (:execution/environment-id context)
-            workdir  (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
-            exec!    (or (:execution/execute-fn context) (missing-execute-fn!))
-            session  (-> (create-capsule-session! executor env-id workdir exec!)
-                         (assoc :role (:agent/role context))
-                         write-capsule-mcp-config!)]
-        (run session read-capsule-codex-answers cleanup-capsule-session!))
+      (let [session (-> (apply create-capsule-session! (governed-session-args context))
+                        (assoc :role (:agent/role context))
+                        write-capsule-mcp-config!)]
+        (if (:refusal session)
+          (select-keys (refused-session-result session) [:llm-result :codex-answers :codex-answer-log])
+          (run session read-capsule-codex-answers cleanup-capsule-session!)))
       (let [workdir (:execution/worktree-path context)
             session (-> (if workdir
                           (create-session! {:workdir workdir
@@ -745,17 +907,17 @@
 
    Returns normalized map:
    {:llm-result :artifact :worktree-artifacts :context-misses :context-reads
-    :codex-answers :codex-answer-log :pre-session-snapshot :session-mode}"
+    :codex-answers :codex-answer-log :pre-session-snapshot :session-mode}
+   A governed session whose session files were not written returns its
+   refusal as `:llm-result` without calling `body-fn` or reading anything."
   [context body-fn]
     (if (governed? context)
-      (let [executor (:execution/executor context)
-            env-id   (:execution/environment-id context)
-            workdir  (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
-            exec!    (or (:execution/execute-fn context) (missing-execute-fn!))
-            session  (-> (create-capsule-session! executor env-id workdir exec!)
-                       (assoc :role (:agent/role context))
-                       write-capsule-mcp-config!)]
-      (run-session session body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule))
+      (let [session (-> (apply create-capsule-session! (governed-session-args context))
+                        (assoc :role (:agent/role context))
+                        write-capsule-mcp-config!)]
+        (if (:refusal session)
+          (refused-session-result session)
+          (run-session session body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule)))
     (let [workdir (:execution/worktree-path context)
           session (-> (if workdir
                         (create-session! {:workdir workdir

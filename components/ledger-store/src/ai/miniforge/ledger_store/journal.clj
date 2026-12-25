@@ -32,6 +32,7 @@
    [ai.miniforge.ledger-store.chain-files :as chain-files]
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.store-identity :as identity]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [clojure.java.io :as io]))
 
@@ -43,7 +44,7 @@
   [seen dir k]
   (let [known (get @seen k)]
     (anomaly/let-ok [on-disk (chain-files/listing dir k (get known :chain/revision 0))
-                     extended (chain/extended k known on-disk)]
+                     extended (chain-files/located dir k (chain/extended k known on-disk))]
       (when extended (swap! seen update k chain/later extended))
       extended)))
 
@@ -68,7 +69,7 @@
    The listing reads later records lazily, so this runs under the lock."
   [dir k]
   (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
-                   _ (chain/extended k nil on-disk)]
+                   _ (chain-files/located dir k (chain/extended k nil on-disk))]
     (mapv (comp chain/hashed second) (:chain/records on-disk))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -90,7 +91,7 @@
   (anomaly/let-ok [current (head seen dir k)]
     (if (not= revision (:chain/revision current))
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
-      (anomaly/let-ok [record (chain/next-record k current entry)
+      (anomaly/let-ok [record (chain-files/located dir k (chain/next-record k current entry))
                        digest (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
         (swap! seen update k chain/later (chain/head-of record digest))
         {:ledger/revision (:ledger/revision record)}))))
@@ -116,7 +117,12 @@
   (let [dir (io/file dir)
         seen (atom {})
         unsettled-keys (atom #{})]
-    (reify ledger/LedgerStore
+    (reify ledger/DurableLedger
+      (durable? [_] true)
+      ledger/PinnedStore
+      (store-identity! [_ create?] (identity/identity! dir :journal create?))
+      (probe-pinned! [_] (identity/probe! dir))
+      ledger/LedgerStore
       (read-entry [_ k]
         (or (disk/key-refusal k)
             (if (unwritten? seen dir k)

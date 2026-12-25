@@ -32,8 +32,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} integration-classpath-roots
-  "Keep project scenarios and their shared storage/executor/gate/subprocess/llm fixtures out of production builds."
+  "Keep project scenarios and their shared component fixtures out of production builds."
   ["test" "integration"
+   "../../bases/cli/test"
+   "../../components/control-plane/test"
+   "../../components/execution-grant/test"
    "../../components/file-durability/test"
    "../../components/dag-executor/test"
    "../../components/gate/test"
@@ -77,6 +80,10 @@
   (is (= ["ai.miniforge.cli.core-help-examples-test"
           "ai.miniforge.workflow.kernel-loader-integration-test"]
          (sut/discovered-project-tests "miniforge-core"))))
+
+(deftest ^{:stratum 0} discovers-qualification-project-test-test
+  (is (= ["ai.miniforge.hosting-target.local-target-integration-test"]
+         (sut/discovered-project-tests "qualification"))))
 
 (deftest ^{:stratum 0} external-tests-are-skipped-by-default-test
   (testing "the skip form drops :test from ^:external vars only"
@@ -196,7 +203,7 @@
     (testing "integration tests stay out of :test, which Polylith runs under poly test :all"
       (is (empty? (filter #{"test" "integration" "e2e"}
                           (get-in aliases [:test :extra-paths])))))
-    (testing "the :integration alias carries project tests and shared storage/executor/gate/subprocess/llm fixtures"
+    (testing "the :integration alias carries project tests and shared brick fixtures"
       (is (= integration-classpath-roots
              (get-in aliases [:integration :extra-paths]))))
     (testing "the :e2e alias carries test/, whose support namespaces e2e requires"

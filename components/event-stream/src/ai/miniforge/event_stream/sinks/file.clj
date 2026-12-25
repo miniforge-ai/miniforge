@@ -27,30 +27,21 @@
    [ai.miniforge.event-stream.sinks.cleanup :as cleanup]
    [ai.miniforge.event-stream.sinks.naming :as naming]
    [ai.miniforge.file-durability.interface :as disk]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [clojure.java.io :as io])
   (:import
    [java.nio.file Files StandardCopyOption]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} publish-durably!
-  "Write `bytes` to `tmp`, rename it to `target` atomically, and force the
-   bytes and the destination's directory entries to stable storage before
-   returning, so an acknowledged event survives a host crash. Throws when
-   any step fails; the caller removes `tmp`."
-  [^java.io.File tmp ^java.io.File target bytes]
-  (let [published (disk/publish-bytes!
-                   tmp bytes
-                   (fn []
-                     (Files/move (.toPath tmp) (.toPath target)
-                                 (into-array StandardCopyOption
-                                             [StandardCopyOption/ATOMIC_MOVE
-                                              StandardCopyOption/REPLACE_EXISTING]))
-                     target))]
-    (when (anomaly/any-anomaly? published)
-      (throw (ex-info (str "Event file not persisted: " (:anomaly/message published))
-                      {:anomaly published})))
-    published))
+(defn- ^{:stratum 0} move-into-place!
+  "Rename `tmp` to `target` atomically, replacing it, and return `target`."
+  [^java.io.File tmp ^java.io.File target]
+  (Files/move (.toPath tmp) (.toPath target)
+              (into-array StandardCopyOption
+                          [StandardCopyOption/ATOMIC_MOVE
+                           StandardCopyOption/REPLACE_EXISTING]))
+  target)
 
 (defn ^{:stratum 0} workflow-dir
   "Return the per-workflow directory for an in-flight workflow. As of
@@ -86,7 +77,28 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} file-sink
+(defn- ^{:stratum 1} publish-durably!
+  "Write `bytes` to `tmp`, rename it to `target` atomically, and force the
+   bytes and the destination's directory entries to stable storage before
+   returning, so an acknowledged event survives a host crash. Throws when
+   any step fails; the caller removes `tmp`.
+
+   The publication's FileChannel would close at its first write on an
+   interrupted thread, and the event would have no file. So a pending
+   interrupt is cleared for the publication and set again afterwards
+   (`holding-interrupt`). An interrupt that arrives during the publication
+   fails it at the next channel call."
+  [^java.io.File tmp ^java.io.File target bytes]
+  (let [published (resource-cleanup/holding-interrupt
+                   (partial disk/publish-bytes! tmp bytes (partial move-into-place! tmp target)))]
+    (when (anomaly/any-anomaly? published)
+      (throw (ex-info (str "Event file not persisted: " (:anomaly/message published))
+                      {:anomaly published})))
+    published))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} file-sink
   "Create a file sink that writes each event as a Transit-JSON file.
 
    File layout:

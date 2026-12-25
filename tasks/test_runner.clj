@@ -65,7 +65,9 @@
   {"miniforge"          ["test" "integration"]
    "job-service"        ["test"]
    "miniforge-core"     ["test"]
-   "agent-environments" ["test"]})
+   "data-foundry"       ["test"]
+   "agent-environments" ["test"]
+   "qualification"      ["test"]})
 
 (def ^{:stratum 0} ^:private kind-test-root
   "Opt-in tests that drive a real cluster, local kind or a named native

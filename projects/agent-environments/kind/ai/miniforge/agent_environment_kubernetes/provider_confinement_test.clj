@@ -29,7 +29,9 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing use-fixtures]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,7 +49,13 @@
   "A fragment of each pod rule's message: the first rule a pod breaks is the one its refusal names."
   {:level "labelled with an isolation level" :class "on the RuntimeClass" :selector "with the node selector"
    :exact "exact NoSchedule ones" :listed "with the tolerations its" :placement "name no node"
-   :account "mount no service account token" :container "probe only by exec"})
+   :account "mount no service account token" :grace "at most 30 seconds to stop" :container "probe only by exec"})
+
+(def ^{:stratum 0} grace-bound
+  "The most seconds the provider pod policy lets a pod take to stop: the Kubernetes default."
+  30)
+
+(def ^{:stratum 0} day-seconds (* 24 60 60))
 
 (def ^{:stratum 0} binding-policy "miniforge-agent-environment-provider-rolebindings")
 
@@ -89,9 +97,6 @@
     (let [r (poll)]
       (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
 
-(defn- ^{:stratum 0} as-provider [run settings args stdin]
-  (run settings (into ["--as=system:serviceaccount:miniforge-agent-environment:provider"] args) stdin))
-
 (defn- ^{:stratum 0} binding-shapes [own unmanaged]
   (let [stranger {:kind "ServiceAccount" :name "default" :namespace "miniforge-agent-environment"}]
     {"another role" (assoc own :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name "system:basic-user"})
@@ -131,7 +136,7 @@
 
 (defn- ^{:stratum 1} probe-pod [isolation]
   (let [{:keys [settings env]} *confined*]
-    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation))
+    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation) (Instant/now))
         (assoc-in [:metadata :name] "confinement-probe"))))
 
 (defn- ^{:stratum 1} check-pod
@@ -170,6 +175,8 @@
      "another scheduler" [:placement (on shared {:schedulerName "other-scheduler"})]
      "a mounted token" [:account (on shared {:automountServiceAccountToken true})]
      "another service account" [:account (on shared {:serviceAccountName "confinement-other"})]
+     "a grace period just over the bound" [:grace (on shared {:terminationGracePeriodSeconds (inc grace-bound)})]
+     "a grace period of a day" [:grace (on shared {:terminationGracePeriodSeconds day-seconds})]
      "a gRPC readiness probe" [:container (assoc-in shared [:spec :containers 0 :readinessProbe] {:grpc {:port 9090}})]}))
 
 (defn- ^{:stratum 1} provisioned [provider isolation]
@@ -195,6 +202,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-the-refusal-checks-pass-for-the-providers-account
+  (when kind-cluster
+    (testing "given the provider's access installed → every refusal check passes"
+      (let [results (kubernetes/run-refusal-checks (:settings *confined*) (partial cluster-target/as-provider admin)
+                                                   {:other-class other-class})]
+        (is (= 10 (count results)))
+        (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))))
+
 (defn- ^{:stratum 2} with-confined-provider
   "Around `f`: make the classes, install the access for `settings`, wait for
    its policies, provision one environment per isolation level as the
@@ -205,8 +220,8 @@
     (f)
     (let [own (:cluster/settings kind-cluster)
           as-admin #(admin own %1 %2)
-          as-account #(as-provider admin own %1 %2)
-          provider (kubernetes/create-provider (settings) (partial as-provider admin))]
+          as-account #(cluster-target/as-provider admin own %1 %2)
+          provider (kubernetes/create-provider (settings) (partial cluster-target/as-provider admin))]
       (try
         (is (every? #(admitted? (as-admin ["apply" "-f" "-"] (json/generate-string %))) runtime-classes))
         (is (installed? (kubernetes/install-access! (settings) admin)))
@@ -228,9 +243,10 @@
   (when kind-cluster
     (let [dedicated (probe-pod :isolation/dedicated-kernel)
           shared (probe-pod :isolation/shared-kernel)]
-      (testing "given the provider's own pod at each isolation level → admitted"
+      (testing "given the provider's own pod at each isolation level, or with a grace period of 30 seconds → admitted"
         (is (admitted? (dry-run dedicated)))
-        (is (admitted? (dry-run shared))))
+        (is (admitted? (dry-run shared)))
+        (is (admitted? (dry-run (assoc-in shared [:spec :terminationGracePeriodSeconds] grace-bound)))))
       (is (admitted? (admin (:cluster/settings kind-cluster) ["create" "serviceaccount" "confinement-other" "-n" (get-in *confined* [:env :target/namespace])] nil)))
       (doseq [[shape [rule pod]] (pod-shapes dedicated shared)]
         (testing (str "given " shape " → refused by its rule")

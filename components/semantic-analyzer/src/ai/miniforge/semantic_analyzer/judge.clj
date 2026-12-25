@@ -12,7 +12,13 @@
    A call that fails, or an answer that does not parse, is a judge failure:
    one violation per rule asked about, never an empty result.
 
-   Layer 0: one judge call and its outcome
+   The caller of a batched call keeps the answers it accepts in an atom,
+   {[rule path content] violations}, with `keep-verdicts!`, and reads them
+   with `kept-verdicts`. A judge asked the same question twice can answer
+   differently, and an unchanged file must not pass one round of a gate and
+   fail the next.
+
+   Layer 0: one judge call and its outcome; the verdicts kept for a file
    Layer 1: the single-rule and batched judge calls (over Layer 0)
    Layer 2: the repo-file variant of the single-rule call (over Layer 1)"
   (:require
@@ -26,12 +32,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} judge-call
-  "Ask the judge once with a built prompt. Returns {:raws [...]} with the
-   parsed findings, or {:failure kw :detail str} when the call failed
-   (`:success false`) or its answer did not parse."
+  "Ask the judge once with a built prompt, at `limits/judge-effort`.
+   Returns {:raws [...]} with the parsed findings, or {:failure kw :detail str}
+   when the call failed (`:success false`) or its answer did not parse."
   [llm-client complete-fn {:keys [system user]}]
   (let [response (complete-fn llm-client {:system   system
-                                          :messages [{:role "user" :content user}]})
+                                          :messages [{:role "user" :content user}]
+                                          :effort   limits/judge-effort})
         content  (str (get response :content ""))
         raws     (parsing/parse-judge-response content)]
     (cond
@@ -46,7 +53,31 @@
       :else
       {:raws raws})))
 
+(defn ^{:stratum 0} kept-verdicts
+  "{rule violations} for the `rules` the `verdicts` atom has an answer for on
+   this very path and content, with no violations for a rule the file passed.
+   Empty when `verdicts` is nil."
+  [verdicts rules file-path file-content]
+  (let [answers (some-> verdicts deref)]
+    (into {}
+          (keep (fn [rule]
+                  (when-let [violations (get answers [rule file-path file-content])]
+                    [rule violations])))
+          rules)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} kept-or
+  "`violations` about `rules` on this path and content, except that a rule
+   the `verdicts` atom holds a verdict for reports that verdict in place of
+   its own violations. A violation tagged with no rule stays. `violations`
+   when `verdicts` is nil."
+  [verdicts rules file-path file-content violations]
+  (let [kept     (kept-verdicts verdicts rules file-path file-content)
+        kept-ids (into #{} (map :rule/id) (keys kept))]
+    (into (into [] (mapcat val) kept)
+          (remove (comp kept-ids :rule/id))
+          violations)))
 
 (defn ^{:stratum 1} analyze-file
   [llm-client complete-fn rule file-path file-content]
@@ -82,6 +113,26 @@
             raws)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} keep-verdicts!
+  "Keep `violations`, an accepted answer about `rules` on this path and
+   content, in the `verdicts` atom: each rule's violations, none for a rule
+   the file passed. A judge failure is no verdict, so an answer holding one
+   keeps nothing. A verdict already kept stays: the first answer stands.
+   Returns the violations the atom now holds for `rules`, so a caller whose
+   answer came second reports the one kept. For an answer holding a judge
+   failure, returns it with each rule the atom holds a verdict for reporting
+   that verdict (see `kept-or`); `violations` when `verdicts` is nil."
+  [verdicts rules file-path file-content violations]
+  (if (and verdicts (not-any? :semantic/judge-failure violations))
+    (let [by-rule (parsing/index-by-rule {} violations)
+          answers (into {}
+                        (map (fn [rule]
+                               [[rule file-path file-content] (get by-rule (:rule/id rule) [])]))
+                        rules)
+          held    (swap! verdicts (partial merge-with (fn [kept _later] kept)) answers)]
+      (into [] (mapcat #(get held [% file-path file-content])) rules))
+    (kept-or verdicts rules file-path file-content violations)))
 
 (defn ^{:stratum 2} analyze-file-in-repo
   "Analyze a single file from the repo against a rule. Selection left

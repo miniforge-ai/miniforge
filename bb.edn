@@ -126,7 +126,7 @@
   ;; ──────────────────────────────────────────────────────────────────────────
 
   qualify
-  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name>. Gates are listed in resources/qualification/gates.edn."
+  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name> <arguments>. Gates are listed in resources/qualification/gates.edn."
    :requires ([ai.miniforge.bb-qualify.interface :as qualify])
    :task (System/exit (qualify/run! "resources/qualification/gates.edn" "." *command-line-args*))}
 
@@ -138,6 +138,16 @@
   {:doc "Verify native storage protection in both JVM products and Babashka on macOS"
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
+
+  ci:storage-jdk
+  {:doc "Select the preinstalled Linux ARM64 JDK for subsequent storage checks"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/select-jdk! (first *command-line-args*) (System/getenv))}
+
+  test:storage-guard
+  {:doc "Exercise native launch exclusion against independent publication workers on Java and Babashka"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/run!)}
 
   test:stratum-lint-files
   {:doc  "Integration test: stratum/lint-files! exit-code paths (uses git-dep, may fetch on first run)"
@@ -414,6 +424,11 @@
    :requires ([release])
    :task (release/stable!)}
 
+  release:notes-fit
+  {:doc  "Measure the notes GitHub would generate for TAG and write release.yml's fits/changes outputs to GITHUB_OUTPUT"
+   :requires ([release-notes])
+   :task (release-notes/check!)}
+
   stable:ci-tag
   {:doc  "Tag GITHUB_SHA stable after its main CI run passed every job (ci.yml's stable-tag job runs this)"
    :requires ([release])
@@ -633,17 +648,17 @@
    :task (apply bench/verify *command-line-args*)}
 
   dogfood:check
-  {:doc "Check dogfooding prerequisites"
+  {:doc "Check dogfooding prerequisites (usage: bb dogfood:check [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/check *command-line-args*)}
 
   dogfood:dry-run
-  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path])"
+  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/dry-run *command-line-args*)}
 
   dogfood
-  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path])"
+  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path [run-flags...]]; flags go to bb miniforge run)"
    :requires ([dogfood])
    :task (apply dogfood/run *command-line-args*)}
 
@@ -835,6 +850,16 @@
   ;; CLI Development
   ;; ──────────────────────────────────────────────────────────────────────────
 
+  catalog:isolated
+  {:doc "Run a disposable factory container with a file-only stratum lint socket"
+   :requires ([catalog-isolation])
+   :task (catalog-isolation/isolated! *command-line-args*)}
+
+  catalog:worker
+  {:doc "Configure disposable signing and execute the catalog request inside the worker"
+   :requires ([catalog-isolation])
+   :task (catalog-isolation/execute-worker! (System/getenv "RUNNER_TEMP"))}
+
   catalog:setup-factory
   {:doc "Install pinned factory tools and normal commit hooks"
    :requires ([oss-operations])
@@ -844,6 +869,26 @@
   {:doc "Configure isolated factory and catalog checkouts"
    :requires ([oss-operations])
    :task (oss-operations/configure! *command-line-args*)}
+
+  catalog:sign
+  {:doc "Verify and install a GitHub-signed catalog commit in the specified checkout"
+   :requires ([catalog-signing])
+   :task (println (catalog-signing/sign! (first *command-line-args*) (rest *command-line-args*) (System/getenv)))}
+
+  catalog:checkpoint-discovery
+  {:doc "Sign the discovery cache and, on success, the public site and history"
+   :requires ([oss-operations])
+   :task (oss-operations/discovery! *command-line-args*)}
+
+  catalog:verify-worker
+  {:doc "Verify the disposable signature before handing off a prepared catalog commit"
+   :requires ([oss-operations])
+   :task (oss-operations/verify-worker! *command-line-args*)}
+
+  catalog:check-outcome
+  {:doc "Check the persisted result of the current implementation turn"
+   :requires ([oss-operations])
+   :task (oss-operations/check-outcome! *command-line-args*)}
 
   catalog:publish
   {:doc "Publish product implementation outcomes without model calls"
@@ -915,7 +960,9 @@
                  "components/effect-transaction/resources"
                  "components/execution-grant/src"
                  "components/execution-grant/resources"
+                 "components/conformance/src"
                  "components/runtime-signing/src"
+                 "components/workflow-identity/src"
                  "components/runtime-signing/resources"
                  "components/kubernetes-target/src"
                  "components/file-durability/src"
@@ -1114,7 +1161,7 @@
                 clj-statecharts/clj-statecharts {:mvn/version "0.1.5"}
                 aero/aero        {:mvn/version "1.1.6"}
                 io.github.lispyclouds/bblgum {:git/sha "df647fb50f32e05b26e46e58d7249b4798e469e6"}
-                http-kit/http-kit {:mvn/version "2.8.0"}
+                http-kit/http-kit {:mvn/version "2.9.0"}
                 hiccup/hiccup     {:mvn/version "2.0.0-RC3"}
                 slingshot/slingshot {:mvn/version "0.12.2"}
                 org.clojure/data.json {:mvn/version "2.4.0"}}

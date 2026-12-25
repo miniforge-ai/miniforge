@@ -54,7 +54,7 @@ Parsing workflow spec: examples/demo/add-utility-function.edn
 Running workflow: Add string normalization utility to logging component
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Miniforge Workflow Runner
+Miniforge workflow runner
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 → Phase :explore started
@@ -110,7 +110,7 @@ ls ~/.miniforge/artifacts/
 - **Multi-agent** — specialized agents for each SDLC phase
 - **Self-improving** — miniforge can build features for itself
 - **Cost-efficient** — $0.30-0.50 per feature, intelligent model selection
-- **Traceable** — every agent decision is logged in evidence bundles
+- **Traceable** — phases, gate results and failures go to the run's event record
 
 ## Next Steps
 

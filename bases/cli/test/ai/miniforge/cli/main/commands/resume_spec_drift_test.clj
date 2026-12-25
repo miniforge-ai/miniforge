@@ -4,8 +4,9 @@
 (ns ai.miniforge.cli.main.commands.resume-spec-drift-test
   "`mf resume` checks the spec a run started from against the hash its
    manifest recorded: a changed spec is refused unless --force, the check
-   holds when the snapshot cannot be restored, an unknown hash is said out
-   loud, and a new attempt keeps the recorded spec."
+   reads the manifest independently of the snapshot, warns about an unknown
+   hash and carries the recorded spec into a new attempt. The same records
+   determine the run's repository."
   (:require [ai.miniforge.automation-edge-correlator.interface :as correlator]
             [ai.miniforge.cli.main :as main]
             [ai.miniforge.cli.main.commands.resume :as sut]
@@ -24,11 +25,17 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private events-only
-  "A run reconstructed from events alone: no snapshot restored."
+(def ^{:stratum 0} ^:private local-run
+  "A local spec run with no manifest in the reconstructed context."
   {:completed-phases [:plan] :phase-results {:plan {}} :event-count 3
+   :machine-snapshot {:execution/mode :local :execution/id (random-uuid)
+                      :execution/input {:spec/path "work/x.spec.edn"}}
    :completed-dag-tasks #{} :completed-dag-artifacts []
    :workflow-spec {:name "canonical-sdlc" :version "1.0.0"}})
+
+(def ^{:stratum 0} ^:private recorded-repository
+  "The repository a run's snapshot recorded its worktree was cut from."
+  "/recorded-repo")
 
 (defn- ^{:stratum 0} manifest-for [spec content]
   {:workflow/spec-path spec :workflow/spec-hash (config/sha256-hex content)})
@@ -43,7 +50,7 @@
         stream (es/create-event-stream {:sinks []})
         out (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                           workflow/read-checkpoint-manifest (fn [_] manifest)
-                          context/create-llm-client (fn [_ _ _] :llm-client)
+                          context/create-llm-client (constantly :llm-client)
                           es/create-event-stream (constantly stream)
                           supervisory/attach! (fn [_] nil)
                           correlator/attach! (fn [_] nil)
@@ -82,49 +89,69 @@
           manifest (manifest-for spec "original")]
       (spit spec "edited")
       (testing "without --force nothing runs, no resume is published, and the error names --force"
-        (let [{:keys [run-opts thrown event-types]} (resume-with events-only manifest {})]
+        (let [{:keys [run-opts thrown event-types]} (resume-with local-run manifest {})]
           (is (nil? run-opts))
           (is (empty? event-types))
           (is (str/includes? (ex-message thrown) "--force"))))
       (testing "with --force it runs, after a warning, as a resume"
-        (let [{:keys [run-opts out]} (resume-with events-only manifest {:force true})]
+        (let [{:keys [run-opts out]} (resume-with local-run manifest {:force true})]
           (is (some? run-opts))
           (is (some? (:resume-from run-opts)))
           (is (str/includes? out "--force"))))
       (testing "an unchanged spec resumes without a word"
-        (let [{:keys [run-opts out]} (resume-with events-only (manifest-for spec "edited") {})]
+        (let [{:keys [run-opts out]} (resume-with local-run (manifest-for spec "edited") {})]
           (is (some? run-opts))
           (is (not (str/includes? out "spec"))))))))
 
-(deftest ^{:stratum 1} the-check-holds-when-the-snapshot-is-not-restored
-  ;; reconstruct-context carries no :checkpoint-manifest (snapshot missing
-  ;; or unreadable, event fallback); the manifest on disk still reads.
-  (fs/with-temp-dir [dir {:prefix "resume-spec-"}]
-    (let [spec (str (fs/path dir "task.spec.edn"))]
-      (spit spec "edited")
-      (is (some? (:thrown (resume-with events-only (manifest-for spec "original") {})))))))
-
 (deftest ^{:stratum 1} an-unknown-hash-is-said-not-passed
   (testing "no readable manifest"
-    (let [{:keys [run-opts out]} (resume-with events-only nil {})]
+    (let [{:keys [run-opts out]} (resume-with local-run nil {})]
       (is (some? run-opts))
       (is (str/includes? out "cannot check that the spec"))))
   (testing "a spec run whose manifest recorded no hash"
-    (let [{:keys [out]} (resume-with (assoc events-only :machine-snapshot
-                                            {:execution/input {:spec/path "work/x.spec.edn"}})
-                                     {:workflow/id 1} {})]
+    (let [{:keys [out]} (resume-with local-run {:workflow/id 1} {})]
       (is (str/includes? out "no spec hash was recorded")))))
 
-(deftest ^{:stratum 1} a-hash-free-manifest-without-a-snapshot-warns
-  ;; No snapshot restored: nothing shows the run was not started from a spec.
-  (is (str/includes? (:out (resume-with events-only {:workflow/id 1} {}))
-                     "no spec hash was recorded")))
+(deftest ^{:stratum 1} a-missing-snapshot-refuses-even-with-force
+  (let [{:keys [thrown run-opts]} (resume-with (dissoc local-run :machine-snapshot)
+                                             {:workflow/id 1} {:force true})]
+    (is (nil? run-opts))
+    (is (str/includes? (ex-message thrown) "execution mode"))))
 
 (deftest ^{:stratum 1} the-resumed-run-carries-the-recorded-spec
   (fs/with-temp-dir [dir {:prefix "resume-spec-"}]
     (let [spec (str (fs/path dir "task.spec.edn"))
           manifest (manifest-for spec "same")]
       (spit spec "same")
-      (is (= manifest (:checkpoint/spec (:run-opts (resume-with events-only manifest {}))))))))
+      (is (= manifest (:checkpoint/spec (:run-opts (resume-with local-run manifest {}))))))))
+
+;; The repository the resumed run works in
+(defn- ^{:stratum 1} snapshot-run
+  "A run whose snapshot recorded `recorded-repository`."
+  []
+  (assoc-in local-run [:machine-snapshot :execution/environment-metadata :repo-path] recorded-repository))
+
+(deftest ^{:stratum 1} a-run-with-no-record-of-its-repository-uses-the-working-directorys
+  (is (= "." (:repo-path (:run-opts (resume-with local-run nil {}))))))
+
+(deftest ^{:stratum 1} without-a-recorded-repository-the-run-uses-its-specs-repository
+  (fs/with-temp-dir [dir {:prefix "resume-spec-"}]
+    (let [repo (fs/canonicalize dir)
+          spec (str (fs/path repo "work" "task.spec.edn"))]
+      (fs/create-dirs (fs/path repo ".git"))
+      (fs/create-dirs (fs/parent spec))
+      (spit spec "same")
+      (is (= (str repo)
+             (:repo-path (:run-opts (resume-with local-run (manifest-for spec "same") {}))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-resumed-run-uses-the-repository-its-snapshot-recorded
+  (testing "given a restored snapshot → the repository it recorded"
+    (is (= recorded-repository (:repo-path (:run-opts (resume-with (snapshot-run) nil {}))))))
+  (testing "given a rewind, which drops the snapshot → still the recorded one"
+    (let [{:keys [run-opts]} (resume-with (snapshot-run) nil {:from-phase :plan})]
+      (is (nil? (:resume-machine-snapshot run-opts)))
+      (is (= recorded-repository (:repo-path run-opts))))))
 
 (comment ::resume-spec-drift)

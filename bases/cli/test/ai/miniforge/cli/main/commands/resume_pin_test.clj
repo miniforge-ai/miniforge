@@ -29,10 +29,11 @@
         run-opts (atom nil)
         out (with-redefs [wr/reconstruct-context
                           (fn [_ _] {:completed-phases [:plan] :phase-results {:plan {}} :event-count 1
+                                     :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                                      :completed-dag-tasks #{} :completed-dag-artifacts []
                                      :workflow-spec {:name "canonical-sdlc" :version "1.0.0"}})
                           workflow/pin-checkpoint! (fn [id] (reset! pinned id) pin-result)
-                          context/create-llm-client (fn [_ _ _] :llm-client)
+                          context/create-llm-client (constantly :llm-client)
                           es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                           supervisory/attach! (fn [_] nil)
                           correlator/attach! (fn [_] nil)

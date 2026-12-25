@@ -54,22 +54,24 @@
 ;; it with a credential and records the remote that persist/restore and
 ;; release authenticate against; a separate clone after acquisition left
 ;; both without one. A branch the remote lacks now fails acquisition rather
-;; than silently leaving the default branch checked out.
+;; than silently leaving the default branch checked out. The run was refused
+;; before this when the spec has no repository to clone.
 (defn ^{:stratum 0} prepare-sandbox [spec enriched-spec]
   (let [prep-result (dag/prepare-runtime-executor!
                      (runtime-env/selection-config {:image-type :clojure}))]
     (if-not (dag/ok? prep-result)
       prep-result
       (let [executor   (:executor (dag/unwrap prep-result))
-            repo-url   (clone-target/infer-repo-url spec enriched-spec)
-            env-config (cond-> {}
-                         repo-url (assoc :repo-url repo-url
-                                         :branch (clone-target/infer-branch spec enriched-spec)))
+            env-config {:repo-url (clone-target/infer-repo-url spec enriched-spec)
+                        :branch (clone-target/infer-branch spec enriched-spec)}
             env-result (dag/acquire-environment! executor (random-uuid) env-config)]
         (if-not (dag/ok? env-result)
           env-result
           (dag/ok {:executor executor
                    :environment-id (:environment-id (dag/unwrap env-result))
+                   ;; The capsule's own record, :egress/open? included, for
+                   ;; the run's governed egress warning (N11-delta-2 EG.41).
+                   :environment-metadata (:metadata (dag/unwrap env-result))
                    :sandbox-workdir "/workspace"}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -84,11 +86,12 @@
       (let [result (prepare-sandbox spec enriched-spec)]
         (if-not (dag/ok? result)
           [(assoc base-context :sandbox-error result) nil]
-          (let [{:keys [executor environment-id sandbox-workdir]} (dag/unwrap result)]
+          (let [{:keys [executor environment-id environment-metadata sandbox-workdir]} (dag/unwrap result)]
             (when-not quiet
               (println (display/colorize :green "  ✓ Sandbox container ready")))
             [(assoc base-context
                     :executor executor
                     :environment-id environment-id
+                    :environment-metadata environment-metadata
                     :sandbox-workdir sandbox-workdir)
              (sandbox-release-fn executor environment-id)]))))))

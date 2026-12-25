@@ -22,7 +22,6 @@
    - Branch/PR creation
    - CI status monitoring
    - Review monitoring
-   - Comment triage (actionable vs non-actionable)
    - Comment classification (change-request/question/bot/noise)
    - PR monitor loop (autonomous comment resolution)
    - Automated fix generation for CI failures and review feedback
@@ -171,38 +170,7 @@
    :task/id :pr/id :pr/sha :fix/type`. Pure constructor."
   events/fix-pushed)
 
-;; Comment triage
-(def ^{:stratum 0} classify-comment
-  "Classify a comment as actionable or non-actionable.
-
-   Arguments:
-   - comment: Comment string or map with :body :author :path :line
-
-   Options:
-   - :threshold - Actionable score threshold (default 1)
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable? bool :reason keyword :scores {...}}
-
-   Example:
-     (classify-comment \"Please fix the null pointer exception\")
-     ; => {:actionable? true :reason :actionable-indicators ...}"
-  triage/classify-comment)
-
-(def ^{:stratum 0} triage-comments
-  "Triage a collection of comments.
-
-   Options:
-   - :policy - :actionable-only (default) :all :none
-   - :threshold - Actionable score threshold
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable [...] :non-actionable [...] :stats {...}}
-
-   Example:
-     (triage-comments [\"LGTM\" \"Please add tests\"])"
-  triage/triage-comments)
-
+;; CI failure and requested-change triage
 (def ^{:stratum 0} parse-ci-failure
   "Parse CI failure logs into structured actionable items.
 
@@ -267,7 +235,8 @@
    - :poll-interval-ms - Polling interval (default 30000)
    - :required-approvals - Number of required approvals (default 1)
    - :event-bus - Event bus for publishing events
-   - :triage-policy - Comment triage policy (default :actionable-only)
+   - :self-author - Login whose comments are never acted on (default: gh's)
+   - :trusted-authors - Logins that count whatever access GitHub shows
 
    Example:
      (def monitor (create-review-monitor dag-id run-id task-id 123 \"/path/to/repo\"
@@ -276,7 +245,7 @@
 
 (def ^{:stratum 0} poll-review-status
   "Poll review status once.
-   Returns {:status keyword :reviews {...} :new-comments [...] :events [...]}"
+   Returns {:status keyword :reviews {...} :actionable-comments [...] :events [...]}"
   review/poll-review-status)
 
 (def ^{:stratum 0} run-review-monitor
@@ -440,7 +409,7 @@
 
 (def ^{:stratum 0} with-pr-worktree
   "Bracketing helper: fetch PR head, create an ephemeral detached
-   worktree at `sha` under `/tmp/mf-review-<sha>`, invoke `f` with
+   worktree at `sha` under `/tmp/mf-review-<sha>-<uuid>`, invoke `f` with
    `{:worktree-path string :sha string}`, then clean up. Returns
    `(dag/ok {:result <f-return> :sha <sha>})` on success or the
    failing DAG result on setup failure."
@@ -590,9 +559,11 @@
   policy-fs/safe-worktree-entry-path)
 
 (def ^{:stratum 0} hooks-disabled-git-args
-  "Global git options that stop every hook from running. The fix loop
-   puts them before each git command it issues after writing generated
-   files; other writers of agent output can do the same."
+  "Global git options that stop the hooks directory's hooks and the
+   fsmonitor hook from running and refuse the ext:: transport; a hook the
+   config defines (hook.<name>.command) still runs. The fix loop puts them
+   before each git command it issues after writing generated files; other
+   writers of agent output can do the same."
   git-dir/hooks-disabled-args)
 
 ;; Fix loop
@@ -794,7 +765,8 @@
 
 (def ^{:stratum 0} fetch-pr-comments
   "Fetch all comments for a PR (review + issue comments).
-   Returns DAG result with :comments vector."
+   Returns an ok DAG result with a :comments vector when every page of both
+   lists is read, else an error result. See `pr-poller/fetch-pr-comments`."
   poller/fetch-pr-comments)
 
 (def ^{:stratum 0} post-pr-comment
@@ -1009,14 +981,6 @@
 
   ;; 3. Run lifecycle
   ;; (run-lifecycle! ctrl {:code/files [...]})
-
-  ;; Triage example
-  (triage-comments
-   ["LGTM!"
-    "Please add error handling for nil input"
-    "Nice work overall"
-    "This needs a security review - possible SQL injection"])
-  ; => {:actionable [{...} {...}] :non-actionable [{...} {...}] ...}
 
   ;; CI status computation
   (compute-ci-status

@@ -29,6 +29,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.capsule-session-support :as support]
    [ai.miniforge.agent.protocols.records.specialized :as specialized]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,22 +59,20 @@
       (conj "a handler is not {type command, command <string>}"))))
 
 (defn- ^{:stratum 0} capsule-settings
-  "Run write-capsule-mcp-config! with a recording exec! and return the
-   settings JSON it writes inside the capsule, parsed."
+  "Run write-capsule-mcp-config! with recording session-file functions and
+   return the settings JSON it writes as a session file, parsed."
   []
-  (let [scripts (atom [])
-        exec!   (fn [_executor _env-id script _opts] (swap! scripts conj script) {:exit-code 0})]
+  (let [calls (atom [])]
     (session/write-capsule-mcp-config!
-     {:exec!           exec!
-      :executor        :capsule
-      :environment-id  "env-1"
-      :dir             "/tmp/session"
-      :mcp-config-path "/tmp/session/mcp-config.json"
-      :workdir         "/workspace"
-      :role            :reviewer})
-    (->> @scripts
-         (some #(second (re-find #"(?s)<< 'SETTINGSEOF'\n(.*)\nSETTINGSEOF" %)))
-         json/parse-string)))
+     (merge {:exec!           (fn [& _] {:exit-code 0})
+             :executor        :capsule
+             :environment-id  "env-1"
+             :session-id      "s-1"
+             :dir             "/tmp/miniforge-artifacts-s-1"
+             :workdir         "/workspace"
+             :role            :reviewer}
+            (support/session-fns calls)))
+    (json/parse-string (support/written-file calls "claude-settings.json"))))
 
 (defn- ^{:stratum 0} settings-command
   "The PreToolUse hook command in the Claude settings file a host session
@@ -96,15 +95,14 @@
     :repair-fn     (fn [output _errors _context] output)}))
 
 (defn- ^{:stratum 0} capsule-context
-  "A governed execution context whose exec! records each script."
-  [scripts]
-  {:execution/mode           :governed
-   :execution/executor       :capsule
-   :execution/environment-id "env-1"
-   :execution/worktree-path  "/workspace"
-   :execution/execute-fn     (fn [_executor _env-id script _opts]
-                               (swap! scripts conj script)
-                               {:exit-code 0 :data {:stdout ""}})})
+  "A governed execution context whose session-file writer records each call."
+  [calls]
+  (merge {:execution/mode           :governed
+          :execution/executor       :capsule
+          :execution/environment-id "env-1"
+          :execution/worktree-path  "/workspace"
+          :execution/execute-fn     (fn [& _] {:ok? true :data {:exit-code 0 :stdout ""}})}
+         (support/session-files-context calls)))
 
 (deftest ^{:stratum 0} hook-command-runs-under-sh-test
   (testing "a missing miniforge command exits 2, the code Claude reads as block, not 127"
@@ -136,11 +134,11 @@
         (is (str/includes? (:llm-result ((:invoke-fn agent) {} "task"))
                            (str "hook-eval --role " (name role) " --root "))))))
   (testing "a capsule session writes the role into the settings it puts in the capsule"
-    (let [scripts (atom [])
-          agent   (role-agent :implementer #(session/with-session % (constantly nil)))]
-      ((:invoke-fn agent) (capsule-context scripts) "task")
-      (is (some #(str/includes? % "bb miniforge hook-eval --role implementer --root /workspace || exit 2")
-                @scripts))))
+    (let [calls (atom [])
+          agent (role-agent :implementer #(session/with-session % (constantly nil)))]
+      ((:invoke-fn agent) (capsule-context calls) "task")
+      (is (str/includes? (support/written-file calls "claude-settings.json")
+                         "bb miniforge hook-eval --role implementer --root /workspace || exit 2"))))
   (testing "a session with no :agent/role has no --role, so hook-eval refuses every tool"
     (is (str/includes? (:llm-result (session/with-session {} settings-command))
                        "hook-eval --root "))))

@@ -100,18 +100,67 @@
    child process. Args: []."
   shell/local-git-env)
 
+(def ^{:stratum 0} run-bounded
+  "Run argv `args` with a deadline, prompts off and empty stdin by default
+   (`ai.miniforge.release-executor.shell/run-bounded`): {:exit :out :err},
+   or, once the deadline killed the process and its descendants, exit 124
+   with :timed-out? true. An interrupt kills them too, and a thread already
+   interrupted starts nothing: either way exit `interrupted-exit-code` with
+   :interrupted? true and an :anomaly, the thread's interrupt flag set. It
+   throws only when the process cannot start. Args: [args opts]; opts :dir
+   :env :extra-env :in :out :timeout-ms :no-trace?."
+  shell/run-bounded)
+
+(def ^{:stratum 0} interrupted-exit-code
+  "`run-bounded`'s :exit for a call an interrupt ended or kept from
+   starting."
+  shell/interrupted-exit-code)
+
+(def ^{:stratum 0} pinned-object-args
+  "Global git options that pin what an object id names and what a walk
+   from it reaches: replace refs, the commit-graph file and pack bitmaps
+   off. Used with `pinned-object-env` by `push-commit!`, and by the fix
+   loop's staging, commit and reads of the commit it pushes."
+  git/pinned-object-args)
+
+(def ^{:stratum 0} pinned-object-env
+  "GIT_GRAFT_FILE=/dev/null, the environment half of `pinned-object-args`."
+  git/pinned-object-env)
+
 (def ^{:stratum 0} commit-changes!
-  "Commit staged changes. Args: [worktree-path message], plus optional
-   git-args (global git options placed before `commit`, e.g. to disable
-   hooks) and extra-env (e.g. GIT_INDEX_FILE for a temporary index).
+  "Commit staged changes. Args: [worktree-path message].
    Returns {:success? bool :commit-sha string :error string}"
   git/commit-changes!)
 
 (def ^{:stratum 0} push-branch!
   "Push branch to remote. Args: [worktree-path branch], plus optional
-   github-token and git-args (global git options placed before `push`).
-   Returns {:success? bool :error string}"
+   github-token. Returns {:success? bool :error string}"
   git/push-branch!)
+
+(def ^{:stratum 0} push-commit!
+  "Push a commit, by its full id, to a remote branch that origin reports at
+   the commit `expected` (a lease), with what an id names pinned
+   (`pinned-object-args`), no pre-push hook, push signing, tags or
+   submodules, reading objects only from `store`'s :objects directory and
+   parents only down to the commits its :shallow file lists. Refused
+   while the repository's own config sets a hook key, or when git cannot
+   list that config: the listing fails, is interrupted, or runs past
+   `ai.miniforge.release-executor.git/config-list-timeout-ms`. At
+   `expected` git does not check that the commit descends from it; the
+   caller pushes only a commit whose one parent is `expected`.
+   Args: [worktree-path sha branch github-token git-args store expected].
+   Returns {:success? bool :error string}"
+  git/push-commit!)
+
+(def ^{:stratum 0} remote-branch-sha!
+  "The commit origin's branch names, via `git <git-args> ls-remote`.
+   Args: [worktree-path branch github-token & [git-args]].
+   Returns {:success? true :sha sha-or-nil} (nil: no such branch), or a
+   failure when origin cannot be asked or its fetch and push URLs differ.
+   Reading those URLs is local and has a deadline: a read past it fails
+   with :timed-out?, an interrupted one with :interrupted? and the
+   thread's interrupt flag set."
+  git/remote-branch-sha!)
 
 (def ^{:stratum 0} create-pr!
   "Create a PR using gh CLI.

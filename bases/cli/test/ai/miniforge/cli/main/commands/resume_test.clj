@@ -29,9 +29,11 @@
    [ai.miniforge.cli.main.commands.resume :as sut]
    [ai.miniforge.cli.main.commands.resume-anomaly :as resume-anomaly]
    [ai.miniforge.cli.workflow-selection-config :as selection-config]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.supervisory-state.interface :as supervisory]
    [ai.miniforge.workflow.interface :as workflow]
+   [ai.miniforge.workflow.interface.checkpoints :as checkpoints]
    [ai.miniforge.workflow-resume.interface :as wr]
    [slingshot.slingshot :refer [try+]]))
 
@@ -116,13 +118,13 @@
                        :workspace-checkpoint {:branch "task-a"
                                               :bundle-path "/tmp/task-a.bundle"}
                        :phase-results {:plan {:status :completed}}
-                       :machine-snapshot {:execution/id workflow-id}
+                       :machine-snapshot {:execution/mode :local :execution/id workflow-id}
                        :workflow-spec {:name "canonical-sdlc"
                                        :version "1.0.0"}}]
     (with-redefs [wr/reconstruct-context (fn [_events-dir _workflow-id] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_workflow _provider _quiet] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
@@ -158,7 +160,7 @@
   (let [pipeline-ran? (atom false)
         pinned? (atom false)]
     (with-redefs [wr/reconstruct-context
-                  (fn [_ _] {:machine-snapshot {:execution/id (random-uuid)}
+                  (fn [_ _] {:machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                              :phase-results {}})
                   context/require-operator? (constantly true)
                   workflow/pin-checkpoint! (fn [& _] (reset! pinned? true))
@@ -185,13 +187,13 @@
   (let [workflow-id (random-uuid)
         reconstructed {:completed-phases [:plan]
                        :event-count 0
-                       :machine-snapshot {:execution/id workflow-id
+                       :machine-snapshot {:execution/mode :local :execution/id workflow-id
                                           :execution/current-phase :verify}
                        :workflow-spec {:name "canonical-sdlc" :version "1.0.0"}}]
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
@@ -237,7 +239,7 @@
                        :completed-dag-tasks #{}
                        :completed-dag-artifacts []
                        :phase-results {:plan {:status :completed}}
-                       :machine-snapshot {:execution/id workflow-id
+                       :machine-snapshot {:execution/mode :local :execution/id workflow-id
                                           :execution/status :failed
                                           :execution/fsm-state {:_state :failed}}
                        :workflow-spec {:name "canonical-sdlc"
@@ -245,7 +247,7 @@
     (with-redefs [wr/reconstruct-context (fn [_events-dir _workflow-id] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_workflow _provider _quiet] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
@@ -277,24 +279,29 @@
 
 (defn- ^{:stratum 0} resume-with
   "Run `resume-workflow` over `reconstructed` with every runtime seam
-   stubbed; returns what reached `run-pipeline`, the event stream and the
-   control registration. Like the runner, the stub calls `:on-run-owned` with the
+   stubbed; returns what reached `run-pipeline`, the event stream, the
+   control registration, the printed info lines and the backend override
+   the LLM client was created with (`:backend`). Like the runner, the stub calls `:on-run-owned` with the
    run id; with `::owner-busy` it refuses the run first, as the owner lock
    does for a live run, and the result has `:refused? true`. The workflow
    id is `::workflow-id` in `opts`, else fresh; the workflow's pipeline is
-   `::pipeline`, else plan, implement, verify."
+   `::pipeline`, else plan, implement, verify. The run ends with `::status`,
+   else :completed; when `::status` makes the resume throw, the result has the
+   exception as `:thrown`. Quiet unless `opts` has `:quiet false`."
   [reconstructed opts]
   (let [captured (atom {})
         create-stream es/create-event-stream]
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   selection-config/resolve-selection-profile (fn [_] :configured-default)
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (fn [_workflow _spec _quiet backend]
+                                              (swap! captured assoc :backend backend)
+                                              :llm-client)
                   es/create-event-stream (fn [] (:stream (swap! captured assoc :stream (create-stream {:sinks []}))))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
                   control/register-workflow-control! (fn [id _ _] (swap! captured assoc :registered id))
                   control/release-workflow-control! (fn [_] nil)
-                  main-display/print-info (fn [& _] nil)
+                  main-display/print-info (fn [line] (swap! captured update :printed (fnil conj []) line))
                   main-display/print-error (fn [& _] nil)
                   sut/load-workflow (fn [workflow-type workflow-version _]
                                       (swap! captured assoc :loaded [workflow-type workflow-version])
@@ -309,10 +316,12 @@
                                        (throw (ex-info "run is live" {::refused true})))
                                      ((:on-run-owned run-opts) (:workflow-id run-opts))
                                      (swap! captured assoc :workflow workflow :input input :opts run-opts)
-                                     {:execution/status :completed})]
-      (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (assoc opts :quiet true))
+                                     {:execution/status (get opts ::status :completed)})]
+      (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (merge {:quiet true} opts))
            (catch clojure.lang.ExceptionInfo e
-             (if (::refused (ex-data e)) (swap! captured assoc :refused? true) (throw e))))
+             (cond (::refused (ex-data e)) (swap! captured assoc :refused? true)
+                   (contains? opts ::status) (swap! captured assoc :thrown e)
+                   :else (throw e))))
       @captured)))
 
 (defn- ^{:stratum 0} resumed-events
@@ -346,13 +355,110 @@
   "The spec's example pipeline: explore, plan, implement, verify, release."
   (mapv #(hash-map :phase %) [:explore :plan :implement :verify :release]))
 
+(defn- ^{:stratum 0} marked-history [id field]
+  (let [local {:machine-snapshot {:execution/id id :execution/mode :local}}
+        started {:event/type :workflow/started :workflow/id id}]
+    [[(assoc local :manifest {field nil}) [started]]
+     [(assoc-in local [:machine-snapshot field] nil) [started]]
+     [local [(assoc started field nil)]]
+     [local [started {field nil}]]]))
+
+(defn- ^{:stratum 0} attempt-host-resume [id opts]
+  (try+ (sut/resume-workflow id opts)
+        (catch map? a (:anomaly/category a))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} local-mode-cannot-downgrade-attested-history
+  (let [effects (atom [])
+        id (random-uuid)
+        opts {:quiet true :pin true :force true :execution-mode "local"}]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (doseq [field [:record/binding :workflow/identity-digest :workflow/attempt-id :authority/fence-generation]
+              [checkpoint events] (marked-history id field)]
+        (with-redefs [checkpoints/load-checkpoint-data (constantly checkpoint)
+                      es/read-workflow-events-by-id (constantly events)]
+          (is (true? (:resume/requires-controller? (wr/reconstruct-context "events" (str id)))))
+          (is (= :anomalies/forbidden (attempt-host-resume id opts)))
+          (is (= :anomalies/forbidden (attempt-host-resume id (assoc opts :from-phase :plan)))))))
+    (is (empty? @effects))))
+
+(deftest ^{:stratum 1} resume-checks-spec-drift-under-the-reconstructed-root
+  (let [id (random-uuid)
+        expected {:checkpoint/root "/recorded"}
+        manifest {:workflow/spec-path "edited" :workflow/spec-hash "old"}
+        reads (atom [])
+        pins (atom [])]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/recorded")
+                  checkpoints/load-checkpoint-data
+                  (fn [_ opts]
+                    (is (= expected opts))
+                    {:machine-snapshot {:execution/id id :execution/mode :local} :manifest manifest})
+                  es/read-workflow-events-by-id (constantly [])
+                  workflow/read-checkpoint-manifest
+                  (fn [_ opts] (swap! reads conj opts) manifest)
+                  workflow/spec-drift (fn [value] (assoc value :spec/expected-hash "old" :spec/actual-hash "new"))
+                  workflow/pin-checkpoint! (fn [_ opts] (swap! pins conj opts))]
+      (is (= :anomalies/conflict (attempt-host-resume id {:quiet true :pin true})))
+      (is (= [expected] @pins @reads)))))
+
+(deftest ^{:stratum 1} partial-event-history-blocks-a-local-default-checkpoint
+  (let [effects (atom [])
+        id (random-uuid)
+        local {:machine-snapshot {:execution/id id :execution/mode :local} :manifest {}}
+        events (with-meta [{:event/type :workflow/started :workflow/id id}]
+                 {:event-stream/unreadable-files ["truncated.json"]})]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/default")
+                  checkpoints/load-checkpoint-data (constantly local)
+                  es/read-workflow-events-by-id (constantly events)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (let [recorded (wr/reconstruct-context "events" (str id))]
+        (is (= 1 (:event-count recorded)))
+        (is (true? (:resume/requires-controller? recorded))))
+      (is (= :anomalies/forbidden (attempt-host-resume id {:quiet true :pin true :force true})))
+      (is (empty? @effects)))))
+
+(deftest ^{:stratum 1} resume-requires-a-recorded-local-mode
+  (with-redefs [config/user-config-requires-governed? (constantly false)]
+    (let [local {:completed-phases [:plan] :phase-results {:plan {}}
+                 :machine-snapshot {:execution/id (random-uuid) :execution/mode :local}}]
+      (doseq [opts [{} {:execution-mode "local"} {:from-phase :plan}]]
+        (is (= :local (get-in (resume-with local opts) [:opts :execution-mode])))))
+    (let [effects (atom [])]
+      (doseq [[snapshot opts category]
+              [[{:execution/mode :governed} {} :anomalies/unsupported]
+               [{:execution/mode :governed} {:run-id (str (random-uuid))
+                                             :correlation-id (str (random-uuid))} :anomalies/unsupported]
+               [{:execution/mode :governed} {:execution-mode "local"} :anomalies/conflict]
+               [{:execution/mode :governed} {:from-phase :plan :force true} :anomalies/unsupported]
+               [{} {:execution-mode :local :force true} :anomalies/forbidden]
+               [{:execution/mode "local"} {} :anomalies/forbidden]
+               [{:execution/mode :unknown} {} :anomalies/forbidden]
+               [nil {} :anomalies/forbidden]]]
+        (with-redefs [checkpoints/load-checkpoint-data
+                      (fn [id] (when snapshot {:machine-snapshot (assoc snapshot :execution/id (parse-uuid id))}))
+                      es/read-workflow-events-by-id (constantly [{:event/type :workflow/started}])
+                      workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                      context/create-llm-client (fn [& _] (swap! effects conj :client))
+                      sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+          (is (= category
+                 (try+ (sut/resume-workflow (random-uuid) (assoc opts :quiet true :pin true))
+                       (catch map? a (:anomaly/category a))))
+              (str [snapshot opts]))))
+      (is (empty? @effects)))))
 
 (deftest ^{:stratum 1} from-phase-rewinds-and-drops-the-snapshot-test
   (let [snapshot-id (random-uuid)
         reconstructed {:completed-phases [:plan :implement]
                        :phase-results {:plan {} :implement {}}
-                       :machine-snapshot {:execution/id snapshot-id
+                       :machine-snapshot {:execution/mode :local :execution/id snapshot-id
                                           :execution/current-phase :verify}}
         run-id (random-uuid)
         {:keys [workflow opts registered]}
@@ -368,7 +474,7 @@
           (resume-with {:completed-phases [:plan :implement :verify]
                         :phase-results {:plan {:summary "plan"} :implement {:summary "old"}
                                         :verify {:summary "old"}}
-                        :machine-snapshot {:execution/id (random-uuid)
+                        :machine-snapshot {:execution/mode :local :execution/id (random-uuid)
                                            :execution/input {:task "original"}
                                            :execution/acting acting
                                            :execution/current-phase :verify}}
@@ -380,6 +486,7 @@
   (testing "a rewind does not carry the old run's DAG work into the re-run"
     (let [{:keys [opts]} (resume-with {:completed-phases [:plan :implement]
                                        :phase-results {:plan {} :implement {}}
+                                       :machine-snapshot {:execution/mode :local}
                                        :completed-dag-tasks #{:task-a}
                                        :completed-dag-artifacts [{:artifact/id "a"}]}
                                       {:from-phase :plan})]
@@ -393,7 +500,7 @@
                        :workspace/commit-sha commit-sha :workflow/phase phase})
           history {:completed-phases [:plan :implement]
                    :phase-results {:plan {} :implement {}}
-                   :machine-snapshot {:execution/id (random-uuid)}
+                   :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                    :workspace-checkpoint implement-checkpoint}
           workspace-after (fn [from-phase]
                             (with-redefs [sut/read-event-file
@@ -406,12 +513,13 @@
           "no checkpoint before the rewind point: a fresh workspace")))
   (testing "a phase the run never recorded is refused"
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"never recorded"
-                          (resume-with {:completed-phases [:plan]} {:from-phase :release})))))
+                          (resume-with {:completed-phases [:plan] :machine-snapshot {:execution/mode :local}}
+                                       {:from-phase :release})))))
 
 (deftest ^{:stratum 1} rewind-uses-only-checkpointed-state-test
   (let [checkpointed {:completed-phases [:plan :implement]
                       :phase-results {:plan {:status :completed} :implement {:status :completed}}
-                      :machine-snapshot {:execution/id (random-uuid)
+                      :machine-snapshot {:execution/mode :local :execution/id (random-uuid)
                                          :execution/workflow-id :snapshot-workflow
                                          :execution/workflow-version "2.0.0"}}
         events-only {:completed-phases [:plan :implement]
@@ -423,17 +531,13 @@
                           (select-keys refused [:resume/reason :resume/phases]))))]
     (testing "a rewound checkpoint-only run keeps its workflow identity"
       (is (= [:snapshot-workflow "2.0.0"] (:loaded (resume-with checkpointed {:from-phase :implement})))))
-    (testing "results rebuilt from events are telemetry, never handed to the run"
-      (is (nil? (get-in (resume-with events-only {}) [:opts :resume-phase-results]))))
     (testing "a rewind keeping a phase with no checkpointed result is refused"
       (is (= {:resume/reason :phase-results-not-checkpointed :resume/phases [:plan]}
-             (refusal events-only :implement)))
-      (is (= {:resume/reason :phase-results-not-checkpointed :resume/phases [:plan]}
              (refusal (update checkpointed :phase-results dissoc :plan) :implement))))
-    (testing "an events-only rewind to the first phase keeps nothing and runs"
-      (let [{:keys [workflow opts]} (resume-with events-only {:from-phase :plan})]
-        (is (= [{:phase :plan} {:phase :implement} {:phase :verify}] (:workflow/pipeline workflow)))
-        (is (nil? (:resume-phase-results opts)))))))
+    (testing "events alone cannot establish local mode, even on a full rewind"
+      (doseq [opts [{} {:from-phase :plan} {:from-phase :implement}]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"execution mode"
+                              (resume-with events-only opts)))))))
 
 (deftest ^{:stratum 1} a-running-run-is-not-resumed-test
   (testing "the run's owner lock is held: the resume is refused before anything runs"
@@ -443,25 +547,25 @@
                     sut/run-pipeline (fn [& _] (reset! ran true) {:execution/status :completed})]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"still running \(process 4242"
                               (resume-with {:completed-phases [:plan]
-                                            :machine-snapshot {:execution/id (random-uuid)}}
+                                            :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}
                                            {}))))
       (is (false? @ran))))
-  (testing "a root that cannot be looked up refuses the resume; --force checks the default root"
+  (testing "an unknown root refuses resume even with --force"
     (let [roots (atom [])
           unknown (anomaly/anomaly :unavailable "events unreadable" {})
-          recorded {:completed-phases [:plan] :machine-snapshot {:execution/id (random-uuid)}}]
+          recorded {:completed-phases [:plan] :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}]
       (with-redefs [workflow/run-checkpoint-root (constantly unknown)
                     workflow/run-owner (fn [_ root] (swap! roots conj root) nil)]
         (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {})))
         (is (= [] @roots) "no lock is looked up under an unknown root")
-        (is (map? (resume-with recorded {:force true})))
-        (is (= [nil] @roots) "with --force the default root is checked")))))
+        (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {:force true})))
+        (is (empty? @roots) "force cannot substitute the default root")))))
 
 (deftest ^{:stratum 1} new-attempt-keeps-the-run-lineage-test
   (let [snapshot-id (random-uuid)
         snapshotted {:completed-phases [:plan]
                      :phase-results {:plan {}}
-                     :machine-snapshot {:execution/id snapshot-id}}]
+                     :machine-snapshot {:execution/mode :local :execution/id snapshot-id}}]
     (testing "a new attempt continues the run it resumes"
       (let [{:keys [opts]} (resume-with snapshotted {:run-id (str (random-uuid))})]
         (is (= snapshot-id (:origin-id opts)))
@@ -478,7 +582,7 @@
   (let [snapshot-id (random-uuid)
         snapshotted {:completed-phases [:plan]
                      :phase-results {:plan {}}
-                     :machine-snapshot {:execution/id snapshot-id}}]
+                     :machine-snapshot {:execution/mode :local :execution/id snapshot-id}}]
     (testing "a snapshot of a live, unfinished run resumes under its own id, which --run-id may repeat"
       (with-running-run snapshot-id
         #(do (is (= snapshot-id (:workflow-id (:opts (resume-with snapshotted {})))))
@@ -513,7 +617,7 @@
         (is (not (str/includes? (str (:anomaly/message refused)) "already exists")))))
     (testing "a --run-id that is not a UUID is refused"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"--run-id must be a UUID"
-                            (resume-with {:completed-phases []} {:run-id "not-a-uuid"}))))
+                            (resume-with snapshotted {:run-id "not-a-uuid"}))))
     (testing "--correlation-id reaches the run; without it none is imposed"
       (let [correlation-id (random-uuid)]
         (is (= correlation-id
@@ -534,7 +638,7 @@
 (deftest ^{:stratum 1} a-run-id-with-a-run-directory-is-taken-test
   (let [snapshotted {:completed-phases [:plan]
                      :phase-results {:plan {}}
-                     :machine-snapshot {:execution/id (random-uuid)}}]
+                     :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}]
     (with-temp-events-dir
       (fn [base-dir]
         (with-redefs [sut/events-dir (.getPath ^java.io.File base-dir)]
@@ -556,7 +660,7 @@
         (let [snapshot-id (random-uuid)
               snapshotted {:completed-phases [:plan]
                            :phase-results {:plan {}}
-                           :machine-snapshot {:execution/id snapshot-id
+                           :machine-snapshot {:execution/mode :local :execution/id snapshot-id
                                               :execution/metrics {:tokens 9 :cost-usd 1.5}}}
               recorded! (fn [^java.io.File dir]
                           (doseq [^java.io.File f (reverse (file-seq base-dir))
@@ -593,7 +697,7 @@
           ;; The run checkpointed :cancelled, then stopped before its terminal event.
           (es/publish! original (es/create-envelope original :workflow/started snapshot-id "started"))
           (let [cancelled {:completed-phases [:plan] :phase-results {:plan {}}
-                           :machine-snapshot {:execution/id snapshot-id
+                           :machine-snapshot {:execution/mode :local :execution/id snapshot-id
                                               :execution/status :cancelled}}
                 {:keys [registered opts]} (resume-with cancelled {})]
             (is (not= snapshot-id registered) "a new attempt, under a fresh id (N2 2.2)")
@@ -614,7 +718,7 @@
               month-ago   (- (System/currentTimeMillis) (* 30 24 60 60 1000))
               snapshotted {:completed-phases [:plan]
                            :phase-results {:plan {}}
-                           :machine-snapshot {:execution/id snapshot-id}}]
+                           :machine-snapshot {:execution/mode :local :execution/id snapshot-id}}]
           ;; A run that failed a month ago, still in live/.
           (doseq [t [:workflow/started :workflow/failed]]
             (es/publish! original (es/create-envelope original t snapshot-id (name t))))
@@ -648,14 +752,14 @@
           (write-event! dir "20260420T000001Z-b.json" (event "~:workflow/started" 1))
           (is (not= snapshot-id
                     (:registered (resume-with {:completed-phases [:plan] :phase-results {:plan {}}
-                                               :machine-snapshot {:execution/id snapshot-id}}
+                                               :machine-snapshot {:execution/mode :local :execution/id snapshot-id}}
                                               {})))
               "the failure is the newest event, so the run resumes as a new attempt"))))))
 
 (deftest ^{:stratum 1} a-run-archived-while-its-events-are-read-resumes-as-a-new-attempt-test
   (let [snapshot-id (random-uuid)
         snapshotted {:completed-phases [:plan] :phase-results {:plan {}}
-                     :machine-snapshot {:execution/id snapshot-id}}]
+                     :machine-snapshot {:execution/mode :local :execution/id snapshot-id}}]
     (doseq [[label partial-read] [["the scan comes back empty" (constantly nil)]
                                   ["the scan misses the moved files"
                                    (fn [_ _] (with-meta [{:event/type :workflow/started}]
@@ -710,14 +814,17 @@
                                         :workspace/commit-sha "c" :workspace/phase phase})
         history {:completed-phases [:plan :implement :verify]
                  :phase-results {:plan {} :implement {} :verify {}}
-                 :machine-snapshot {:execution/id (random-uuid) :execution/metrics {:tokens 9 :cost-usd 1.5}}}
+                 :machine-snapshot {:execution/mode :local :execution/id (random-uuid)
+                                    :execution/metrics {:tokens 9 :cost-usd 1.5}}}
         resume (fn [events opts] (with-redefs [sut/read-event-file (constantly events)] (resume-with history opts)))
         attempt-id (random-uuid)
-        {:keys [opts stream]} (resume (mapv persisted [["after-plan" :plan] ["after-implement" :implement]])
+        {:keys [opts stream]} (resume (mapv persisted [["after-plan" :plan] ["after-implement" :implement]
+                                                       ["in-release" :release]])
                                       {:run-id (str attempt-id)})
         attempt-events (es/get-events stream)]
-    (testing "a retry under a new id records the run's workspace checkpoints under that id, with their phases"
-      (is (= [["after-plan" :plan] ["after-implement" :implement]]
+    (testing "a retry under a new id records the run's workspace checkpoints under that id, with
+              their phases: all of them, one from a phase that never completed included"
+      (is (= [["after-plan" :plan] ["after-implement" :implement] ["in-release" :release]]
              (map (juxt :branch :phase) (wr/extract-workspace-checkpoints attempt-events))))
       (is (every? #(= attempt-id (:workflow/id %)) attempt-events)))
     (testing "its cost counts only its own work"
@@ -732,10 +839,12 @@
            (is (= 9 (get-in opts [:resume-machine-snapshot :execution/metrics :tokens]))))))))
 
 (deftest ^{:stratum 1} an-accepted-resume-hands-the-runner-its-resume-facts-test
-  (testing "given no snapshot and explore, plan and verify completed → the runner resumes at
+  (testing "given a failed local run with explore, plan and verify completed → the runner resumes at
             implement, skipping explore and plan; the CLI publishes no :workflow/resumed itself"
     (let [{:keys [stream] :as captured}
           (resume-with {:completed-phases [:explore :plan :verify]
+                        :failed? true
+                        :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                         :phase-results {:explore {} :plan {} :verify {}}}
                        {::pipeline five-phase-pipeline})
           facts (resume-facts captured)]
@@ -745,6 +854,8 @@
   (testing "given a failed implement result → implement is the resume phase, not a skipped one"
     (is (= {:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]}
            (resume-facts (resume-with {:completed-phases [:explore :plan]
+                                       :failed? true
+                                       :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                                        :phase-results {:explore {} :plan {}
                                                        :implement {:status :failed}}}
                                       {::pipeline five-phase-pipeline})))))
@@ -752,23 +863,57 @@
     (is (= {:from-state :checkpointed :from-phase :plan :skipping [:explore]}
            (resume-facts (resume-with {:completed-phases [:explore :plan :implement]
                                        :phase-results {:explore {} :plan {} :implement {}}
-                                       :machine-snapshot {:execution/id (random-uuid)
+                                       :machine-snapshot {:execution/mode :local :execution/id (random-uuid)
                                                           :execution/current-phase :verify
                                                           :execution/fsm-state {:_state :running}}}
-                                      {::pipeline five-phase-pipeline :from-phase :plan})))))
-  (testing "given every phase completed in a run not marked completed → the last phase, so the
-            run still starts as a resume and never as :workflow/started"
-    (let [facts (resume-facts (resume-with {:completed-phases [:plan :implement :verify]
-                                            :phase-results {:plan {} :implement {} :verify {}}}
-                                           {}))]
-      (is (= {:from-state :checkpointed :from-phase :verify :skipping [:plan :implement]} facts))
-      (is (valid-resume-facts? facts)))))
+                                      {::pipeline five-phase-pipeline :from-phase :plan}))))))
+
+(deftest ^{:stratum 1} a-resume-runs-on-the-backend-flag-test
+  (let [failed-run {:completed-phases [:plan]
+                    :failed? true
+                    :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
+                    :phase-results {:plan {}}}
+        client-backend (fn [opts] (get (resume-with failed-run opts) :backend ::no-client))]
+    (testing "given --backend → the resumed run's client is made for that backend"
+      (let [flag-backend :claude]
+        (is (= flag-backend (client-backend {:backend flag-backend})))))
+    (testing "without it → no override, so the workflow's or config.edn's backend is used"
+      (is (nil? (client-backend {}))))))
+
+(deftest ^{:stratum 1} a-run-with-no-phase-left-is-refused-test
+  (let [every-phase {:completed-phases [:plan :implement :verify]
+                     :phase-results {:plan {} :implement {} :verify {}}}
+        with-status (fn [status]
+                      (assoc every-phase :failed? (= :failed status)
+                             :machine-snapshot {:execution/id (random-uuid) :execution/mode :local
+                                                :execution/status status}))
+        attempt     (fn [history opts]
+                      (let [{:keys [opts thrown printed]} (resume-with history (merge {::status :completed} opts))
+                            data (ex-data thrown)]
+                        {:started? (some? opts) :resumes-from (get-in opts [:resume-from :from-phase])
+                         :refusal (select-keys data [:anomaly/category :phases])
+                         :message (:anomaly/message data) :printed printed}))]
+    (testing "given every phase completed in a run not recorded as completed → no attempt starts, and
+              the refusal says what to pass to run a phase again"
+      (doseq [history [(with-status :cancelled) (with-status :failed)]]
+        (let [{:keys [started? refusal message]} (attempt history {})]
+          (is (false? started?))
+          (is (= {:anomaly/category :anomalies/conflict :phases [:plan :implement :verify]} refusal))
+          (is (str/includes? message "--from-phase")))))
+    (testing "given that run and --from-phase → an attempt from that phase"
+      (is (= [true :verify]
+             ((juxt :started? :resumes-from) (attempt (with-status :failed) {:from-phase :verify})))))
+    (testing "given a running snapshot of a workflow that defines no pipeline → it resumes, and no
+              count of its phases is printed"
+      (let [{:keys [started? printed]} (attempt (with-status :running) {::pipeline nil :quiet false})]
+        (is (true? started?))
+        (is (not-any? #(re-find #"phases remaining|every phase" %) printed))))))
 
 (deftest ^{:stratum 1} a-resume-continues-the-runs-sequence-test
   (let [run-id (random-uuid)
         events-already-saved 7
         history {:completed-phases [:plan] :phase-results {:plan {}}
-                 :machine-snapshot {:execution/id run-id}}
+                 :machine-snapshot {:execution/mode :local :execution/id run-id}}
         resumed-number (fn [opts]
                          ;; The run's numbered events, saved as the stream writes them.
                          (doseq [n (range events-already-saved)]
@@ -792,6 +937,8 @@
   (testing "given a run that is live by the time run-pipeline claims it → no event published"
     (let [{:keys [stream refused?]}
           (resume-with {:completed-phases [:explore :plan :verify]
+                        :failed? true
+                        :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                         :phase-results {:explore {} :plan {} :verify {}}}
                        {::pipeline five-phase-pipeline ::owner-busy true})]
       (is (true? refused?))
@@ -803,9 +950,84 @@
     (let [facts (resume-facts
                  (resume-with {:completed-phases [:plan]
                                :phase-results {:plan {}}
-                               :machine-snapshot {:execution/id (random-uuid)
+                               :machine-snapshot {:execution/mode :local :execution/id (random-uuid)
                                                   :execution/current-phase :opsv/verify
                                                   :execution/fsm-state {:_state :running :redirect-count 1}}}
                               {::pipeline [{:phase :plan} {:phase :opsv/verify} {:phase :release}]}))]
       (is (= {:from-state :running :from-phase :opsv/verify :skipping [:plan]} facts))
       (is (valid-resume-facts? facts)))))
+
+(deftest ^{:stratum 1} a-resume-reports-the-phase-it-starts-at-test
+  (let [pipeline (fn [& phases] (mapv #(hash-map :phase %) phases))
+        report (fn [reconstructed pipeline]
+                 (let [captured (resume-with (merge {:completed-phases [:plan] :phase-results {:plan {}}} reconstructed)
+                                             {::pipeline pipeline :quiet false})]
+                   [(first (filter #(str/starts-with? % "Resuming from phase") (:printed captured)))
+                    (resume-facts captured)]))
+        snapshot (fn [phase index]
+                   {:execution/id (random-uuid) :execution/mode :local
+                    :execution/current-phase phase
+                    :execution/phase-index index
+                    :execution/fsm-state {:_state :running}})]
+    (testing "given a snapshot past the pipeline's first phase → its phase, and only the phases from there on remain"
+      (is (= ["Resuming from phase: verify (2 phases remaining)"
+              {:from-state :running :from-phase :verify :skipping [:plan :implement]}]
+             (report {:machine-snapshot (snapshot :verify 2)} (pipeline :plan :implement :verify :release)))))
+    (testing "given a namespaced phase → its namespace is printed, as the resume event names it"
+      (is (= ["Resuming from phase: opsv/verify (2 phases remaining)"
+              {:from-state :running :from-phase :opsv/verify :skipping [:plan]}]
+             (report {:machine-snapshot (snapshot :opsv/verify 1)} (pipeline :plan :opsv/verify :release)))))
+    (testing "given a failed run whose snapshot recorded a later phase → the first phase that runs
+              again, from its checkpoints: a terminal run is not made active again"
+      (is (= ["Resuming from phase: implement (3 phases remaining)"
+              {:from-state :checkpointed :from-phase :implement :skipping [:plan]}]
+             (report {:failed? true :machine-snapshot (snapshot :verify 2)}
+                     (pipeline :plan :implement :verify :release)))))
+    (testing "given a pipeline naming a phase twice → the entry the snapshot recorded"
+      (is (= ["Resuming from phase: verify (2 phases remaining)"
+              {:from-state :running :from-phase :verify :skipping [:plan :verify]}]
+             (report {:machine-snapshot (snapshot :verify 2)} (pipeline :plan :verify :verify :release)))))
+    (testing "given a recorded index that is another phase's, or none → the phase's first entry"
+      (doseq [index [0 9 nil]]
+        (is (= ["Resuming from phase: verify (2 phases remaining)"
+                {:from-state :running :from-phase :verify :skipping [:plan :implement]}]
+               (report {:machine-snapshot (snapshot :verify index)}
+                       (pipeline :plan :implement :verify :release))))))))
+
+(deftest ^{:stratum 1} a-non-terminal-resume-names-its-phase-and-run-test
+  (testing "given a quiet new attempt that stops at :running → the failure names the phase it
+            started from and the attempt's run id, where its events are, not the resumed run's"
+    (let [source (random-uuid)
+          attempt (random-uuid)
+          {:keys [thrown]} (resume-with {:completed-phases [:plan]
+                                         :phase-results {:plan {}}
+                                         :machine-snapshot {:execution/id source :execution/mode :local
+                                                            :execution/current-phase :opsv/verify
+                                                            :execution/fsm-state {:_state :running}}}
+                                        {::pipeline [{:phase :plan} {:phase :opsv/verify}]
+                                         ::workflow-id source ::status :running :run-id (str attempt)})]
+      (is (= (str "Resume from phase opsv/verify returned non-terminal status :running; treating as failure."
+                  " The events log of run " attempt " shows how far it got.")
+             (:anomaly/message (ex-data thrown))))
+      (is (= {:workflow-id source :run-id (str attempt) :phase :opsv/verify :status :running}
+             (update (select-keys (ex-data thrown) [:workflow-id :run-id :phase :status]) :run-id str))))))
+
+(deftest ^{:stratum 1} a-resume-prints-one-outcome-test
+  (let [outcome (fn [status]
+                  (let [{:keys [printed thrown]}
+                        (resume-with {:completed-phases [:plan] :phase-results {:plan {}}
+                                      :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}
+                                     {::status status :quiet false})
+                        data (ex-data thrown)]
+                    {:completion-lines (filterv #(str/starts-with? % "Resumed workflow completed") printed)
+                     :failure (some->> (:anomaly/message data) (re-find #"non-terminal status [^;]*"))
+                     :data (find data :status)}))]
+    (testing "given a terminal status → the completion line and no failure"
+      (is (= {:completion-lines ["Resumed workflow completed with status: :failed"] :failure nil :data nil}
+             (outcome :failed))))
+    (testing "given a run that did not finish → the failure and no completion line"
+      (is (= {:completion-lines [] :failure "non-terminal status :running" :data [:status :running]}
+             (outcome :running))))
+    (testing "given no status at all → the failure says so, and its data keeps the nil"
+      (is (= {:completion-lines [] :failure "non-terminal status (none)" :data [:status nil]}
+             (outcome nil))))))

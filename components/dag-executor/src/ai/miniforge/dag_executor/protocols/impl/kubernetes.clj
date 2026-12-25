@@ -28,6 +28,7 @@
    The canonical job configuration is documented in:
    resources/executor/kubernetes/job-template.yaml"
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-admission :as admission]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
@@ -64,8 +65,14 @@
 (defn ^{:stratum 0} build-job-spec
   "Build a Kubernetes Job spec for task execution.
 
-   Creates a Job with a single container that runs 'sleep infinity' to keep
-   the pod alive for interactive command execution.
+   The `task` container runs 'sleep infinity' to keep the pod alive for
+   interactive command execution, as uid 1000 on a read-only root with
+   writable /tmp, HOME and the workdir (`resources/capsule-workdir`), where
+   the workspace volume is mounted. Its emptyDir volumes are root's, so
+   its env marks the workdir safe for git (`workspace/safe-workdir-env`),
+   and the `git-config` init container writes the image's global git
+   config to HOME. The `session-writer` container, as another user, writes
+   the session files `task` mounts read-only.
 
    The spec matches the canonical template at:
    resources/executor/kubernetes/job-template.yaml"
@@ -87,25 +94,59 @@
           :template
           {:metadata {:labels {:app "miniforge"
                                :component "task-executor"
-                               :job-name job-name}}
+                               :job-name job-name}
+                      ;; kubectl exec and cp reach the task container. A
+                      ;; keyword key, as the Job's other keys: the Job
+                      ;; round-trips through JSON, which keywordizes keys.
+                      :annotations {:kubectl.kubernetes.io/default-container "task"}}
            :spec {:restartPolicy "Never"
+                  :automountServiceAccountToken false
                   :terminationGracePeriodSeconds 10
+                  :securityContext {:runAsUser resources/capsule-uid
+                                    :runAsGroup resources/capsule-uid
+                                    :fsGroup resources/capsule-uid
+                                    :runAsNonRoot true
+                                    :seccompProfile {:type "RuntimeDefault"}}
+                  :initContainers
+                  [{:name "git-config"
+                    :image image
+                    :imagePullPolicy "IfNotPresent"
+                    :command ["sh" "-c" resources/git-config-script]
+                    :env [{:name "HOME" :value capsule-paths/home}]
+                    :resources {:limits {:memory "32Mi" :cpu "50m"}
+                                :requests {:memory "16Mi" :cpu "10m"}}
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "home" :mountPath capsule-paths/home}]}]
                   :containers
                   [{:name "task"
                     :image image
                     :imagePullPolicy "IfNotPresent"
-                    :workingDir (or workdir (resources/default-workdir))
-                    :command ["sh" "-c" "trap 'exit 0' TERM; sleep infinity & wait"]
-                    :env (resources/build-env-vars env-map)
+                    :workingDir (resources/capsule-workdir workdir)
+                    :command resources/keep-alive
+                    :env (resources/build-env-vars
+                          (-> (update-vals (update-keys env-map name) str)
+                              (assoc "HOME" capsule-paths/home)
+                              (workspace/safe-workdir-env {} (resources/capsule-workdir workdir))))
                     :resources (resources/build-resource-spec resources)
-                    :securityContext {:runAsNonRoot false
-                                      :readOnlyRootFilesystem false
-                                      :allowPrivilegeEscalation false
-                                      :capabilities {:drop ["ALL"]}}
-                    :volumeMounts [{:name "workspace"
-                                    :mountPath "/workspace"}]}]
-                  :volumes [{:name "workspace"
-                             :emptyDir {:sizeLimit "1Gi"}}]}}}})
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "workspace" :mountPath (resources/capsule-workdir workdir)}
+                                   {:name "tmp" :mountPath "/tmp"}
+                                   {:name "home" :mountPath capsule-paths/home}
+                                   {:name "session" :mountPath capsule-paths/session-mount
+                                    :readOnly true}]}
+                   {:name resources/session-writer
+                    :image image
+                    :imagePullPolicy "IfNotPresent"
+                    :command resources/keep-alive
+                    :resources {:limits {:memory "32Mi" :cpu "50m"}
+                                :requests {:memory "16Mi" :cpu "10m"}}
+                    :securityContext (assoc resources/container-security
+                                            :runAsUser resources/writer-uid :runAsGroup resources/writer-uid)
+                    :volumeMounts [{:name "session" :mountPath capsule-paths/session-mount}]}]
+                  :volumes [{:name "workspace" :emptyDir {:sizeLimit "1Gi"}}
+                            {:name "tmp" :emptyDir {:sizeLimit "512Mi"}}
+                            {:name "home" :emptyDir {:sizeLimit "512Mi"}}
+                            {:name "session" :emptyDir {:sizeLimit "16Mi"}}]}}}})
 
 ;; ============================================================================
 ;; Kubernetes Operations
@@ -113,8 +154,8 @@
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
-  (let [result (client/run-kubectl kubectl-path "cp" local-path
-                            (str namespace "/" pod-name ":" remote-path))]
+  (let [result (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil "cp" "-c" "task" local-path
+                                           (str namespace "/" pod-name ":" remote-path))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
       (result/err :copy-failed (:err result)))))
@@ -122,9 +163,9 @@
 (defn ^{:stratum 0} copy-from-pod
   "Copy files from pod to host."
   [kubectl-path namespace pod-name remote-path local-path]
-  (let [result (client/run-kubectl kubectl-path "cp"
-                            (str namespace "/" pod-name ":" remote-path)
-                            local-path)]
+  (let [result (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil "cp" "-c" "task"
+                                           (str namespace "/" pod-name ":" remote-path)
+                                           local-path)]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
       (result/err :copy-failed (:err result)))))
@@ -180,11 +221,13 @@
                                    task-id)
           context {:job-name job-name
                    :task-id task-id
-                   :workdir workdir
+                   :workdir (resources/capsule-workdir workdir)
                    :namespace namespace
                    :options env-config}]
-      (if (result/err? effective)
-        effective
+      (cond
+        (result/err? effective) effective
+        (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
+        :else
         (acquisition/acquire! (partial creation/create! kubectl-path job-spec
                                                      (:kubernetes/creation-request-timeout-ms config))
                             (partial client/wait-for-pod-ready kubectl-path namespace job-name config)
@@ -209,6 +252,34 @@
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
+  (exec-argv [_this environment-id command opts]
+    (try+
+      (if (seq (:env opts))
+        (result/err :env-unsupported
+                    (messages/t :executor/exec-argv-env {:names (str (vec (sort-by str (keys (:env opts)))))}))
+        ;; As execute!: the lookup runs within the call's deadline, and the
+        ;; supervisor gets what is left of it.
+        (let [until (env-deadline/call-deadline (System/nanoTime) (:timeout-ms opts))
+              pod-result (if-let [pod-name (get @pod-cache environment-id)]
+                           (result/ok {:pod-name pod-name})
+                           (client/get-pod-for-job kubectl-path namespace environment-id until))]
+          ;; The transport answers an interrupt with a failed reply and the
+          ;; thread's flag set; here it stays an interrupt, flag and all.
+          (when (.isInterrupted (Thread/currentThread))
+            (throw (InterruptedException. (messages/t :kubernetes/pod-interrupted))))
+          (if (result/ok? pod-result)
+            (let [pod-name (get-in pod-result [:data :pod-name])]
+              (swap! pod-cache assoc environment-id pod-name)
+              (result/ok {:argv (kubernetes-exec/exec-argv (client/executable kubectl-path) namespace
+                                                           pod-name (some-> until env-deadline/budget-ms) command)}))
+            pod-result)))
+      (catch InterruptedException interrupted
+        (.interrupt (Thread/currentThread))
+        (throw interrupted))
+      (catch Error fatal (throw fatal))
+      (catch Object _
+        (result/err :exec-failed (ex-message (:throwable &throw-context))))))
+
   (copy-to! [_this environment-id local-path remote-path]
     (try+
       (if-let [pod-name (get @pod-cache environment-id)]
@@ -224,6 +295,39 @@
         (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))
       (catch Exception e
         (result/err :copy-failed (.getMessage e)))))
+
+  ;; run-kubectl-bounded returns a failed reply rather than throwing.
+  (write-session-files! [_this environment-id session-id files]
+    (if-let [bad (capsule-paths/invalid-names session-id files)]
+      (result/err :invalid-session-files
+                  (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
+      (if-let [pod-name (get @pod-cache environment-id)]
+        (let [dir (capsule-paths/session-dir session-id)
+              failed (some (fn [[file-name content]]
+                             (let [r (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms
+                                                                 (.getBytes ^String content "UTF-8")
+                                                                 "exec" "-i" pod-name "-n" namespace
+                                                                 "-c" resources/session-writer "--" "sh" "-c"
+                                                                 resources/write-session-file-script "sh" dir file-name)]
+                               (when-not (zero? (:exit r)) r)))
+                           files)]
+          (if failed
+            (result/err :session-files-failed (:err failed))
+            (result/ok {:dir dir})))
+        (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))))
+
+  (remove-session-files! [_this environment-id session-id]
+    (if-let [bad (capsule-paths/invalid-names session-id {})]
+      (result/err :invalid-session-files
+                  (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
+      (if-let [pod-name (get @pod-cache environment-id)]
+        (let [r (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil
+                                            "exec" pod-name "-n" namespace "-c" resources/session-writer
+                                            "--" "rm" "-rf" (capsule-paths/session-dir session-id))]
+          (if (zero? (:exit r))
+            (result/ok {:removed? true})
+            (result/err :session-files-failed (:err r))))
+        (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))))
 
   (release-environment! [_this environment-id]
     (try+

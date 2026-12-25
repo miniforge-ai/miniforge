@@ -22,7 +22,8 @@
    whose directory the working tree then replaces with a link to a
    directory outside the repo. Each of the three files holds a violation.
    The last test puts a link in place of a file, or of a directory above
-   it, after the check, as a race would."
+   it, after the check, as a race would. The first puts a FIFO, in the
+   repo-write fixture, at the path each read and write is given."
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -31,6 +32,7 @@
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.execute-git :as git]
             [ai.miniforge.compliance-scanner.execute-patch :as execute-patch]
+            [ai.miniforge.compliance-scanner.repo-write-fixtures :as fx]
             [ai.miniforge.compliance-scanner.scan :as scan]
             [ai.miniforge.compliance-scanner.symlink :as symlink])
   (:import [java.nio.file FileVisitOption Files Path]
@@ -54,6 +56,19 @@
    :task/violations [{:rule/id :std/clojure :rule/category "210" :rule/title "Nil-safe map access"
                       :file file :line 2 :current "(or (:timeout m) 5000)"
                       :suggested "(get m :timeout 5000)" :auto-fixable? true}]})
+
+(deftest ^{:stratum 0} a-fifo-is-refused-and-never-opened-test
+  (fx/with-fixture
+    (fn [{:keys [repo]}]
+      (if-not (fx/fifo! repo "probe")
+        (println "a-fifo-is-refused-and-never-opened-test: skipped, no mkfifo")
+        (doseq [[f & more] [[#'symlink/read-in-repo] [#'symlink/read-exact-in-repo] [#'symlink/write-in-repo! "text"]
+                            [#'symlink/create-in-repo! "text"] [#'symlink/create-refusal]]]
+          (let [rel (str "pipe-" (:name (meta f)))]
+            (fx/fifo! repo rel)
+            (is (= :not-regular (get-in (fx/within-deadline (str (io/file repo rel)) #(apply f repo rel more))
+                                        [:anomaly/data :reason]))
+                (str f))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -88,13 +103,17 @@
           (run! #(Files/deleteIfExists %) (reverse (vec (iterator-seq (.iterator paths))))))))))
 
 (defn- ^{:stratum 1} execute-recording
-  "Run `execute!` on a plan fixing `files`, with git and gh recorded rather
-   than run. Returns `{:result <execute! result> :calls [[<arg> ...] ...]}`."
+  "Run `execute!` on a plan fixing `files`, with the tree clean, HEAD taken
+   to track every file, and git and gh recorded rather than run. Returns `{:result <execute! result> :calls [[<arg> ...] ...]}`."
   [repo files]
   (let [calls (atom [])]
-    (with-redefs [git/reset-to-origin-main! (fn [& _] nil)
-                  git/create-rule-branch!   (fn [& _] nil)
-                  git/git!                  (fn [_ & args] (swap! calls conj (vec args)) "")
+    (with-redefs [git/clean-tree?           (constantly true)
+                  git/reset-to-origin-main! (constantly true)
+                  git/create-rule-branch!   (constantly true)
+                  git/in-head?              (constantly true)
+                  git/start-ref             (fn [_] [:branch "main"])
+                  git/return-to!            (fn [& _] true)
+                  git/git!                  (fn [_ & args] (swap! calls conj (vec args)) {:exit 0 :out ""})
                   shell/sh                  (fn [& args] (swap! calls conj (vec args))
                                               {:exit 0 :out "https://example.invalid/pull/1\n"})]
       {:result (scanner/execute! {:dag-tasks (mapv task files)} repo)
@@ -129,7 +148,7 @@
           (is (= 1 (:files-changed result)))
           (is (= 1 (count (:prs result))) "the one rule opened one PR")
           (is (= ["regular.clj"] (filterv #{"regular.clj" "linked.clj" "sub/inner.clj"}
-                                          (first (filter #(= "add" (first %)) calls))))))
+                                          (first (filter #(some #{"add"} (take 2 %)) calls))))))
         (testing "the result names each refused file"
           (is (every? anomaly/anomaly? (:files-refused result)))
           (is (= ["linked.clj" "sub/inner.clj"]
@@ -148,6 +167,24 @@
             (is (= 0 (:files-changed result)))
             (is (= [file] (mapv #(get-in % [:anomaly/data :file]) (:files-refused result))))))))))
 
+(deftest ^{:stratum 2} a-dangling-link-is-refused-as-a-link-test
+  (with-fixture
+    (fn [{:keys [repo]}]
+      (let [files   ["dangling.clj" "gone-dir/inner.clj"]
+            refused #(mapv (juxt :file :reason) (map :anomaly/data %))]
+        (doseq [[link target] [["dangling.clj" "../gone.clj"] ["gone-dir" "../gone-dir"]]]
+          (Files/createSymbolicLink (.toPath (io/file repo link)) (.toPath (io/file target))
+                                    (make-array FileAttribute 0)))
+        (testing "a dangling link at the file, or at a directory above it, is refused as a link"
+          (let [{:keys [result calls]} (execute-recording repo files)]
+            (is (= [] calls) "no add, commit, push or gh call")
+            (is (= (mapv vector files [:symlink :symlink]) (refused (:files-refused result))))))
+        (testing "so is a write to either"
+          (is (= (mapv vector files [:symlink :symlink])
+                 (refused (map #(symlink/write-in-repo! repo % "x") files)))))
+        (is (not-any? #(.exists (io/file repo %)) ["../gone.clj" "../gone-dir"])
+            "nothing is made where the links point")))))
+
 (deftest ^{:stratum 2} a-link-put-in-after-the-check-is-not-read-or-written-test
   (with-fixture
     (fn [{:keys [repo outside]}]
@@ -159,7 +196,7 @@
                         (Files/createSymbolicLink (.toPath (io/file repo rel)) (.toPath (io/file target))
                                                   (make-array FileAttribute 0)))
             read-then (fn [& relink-args]
-                        (let [read-file symlink/read-in-repo]
+                        (let [read-file symlink/read-exact-in-repo]
                           (fn [root path] (let [content (read-file root path)] (apply relink! relink-args) content))))
             refused   (fn [file result]
                         (is (anomaly/anomaly? result))
@@ -174,11 +211,11 @@
             (refused "sub/inner.clj" (execute-patch/patch-file! repo "sub/inner.clj" fix)))
           (testing "a link put in between the read and the write, at the file or at a directory
                     above it, is refused by the write"
-            (with-redefs [symlink/read-in-repo (read-then "regular.clj" "../outside.clj")]
+            (with-redefs [symlink/read-exact-in-repo (read-then "regular.clj" "../outside.clj")]
               (refused "regular.clj" (execute-patch/patch-file! repo "regular.clj" fix)))
             (io/make-parents (io/file repo "d/inner.clj"))
             (spit (io/file repo "d/inner.clj") source)
-            (with-redefs [symlink/read-in-repo (read-then "d" "../outside-dir" "d/inner.clj")]
+            (with-redefs [symlink/read-exact-in-repo (read-then "d" "../outside-dir" "d/inner.clj")]
               (refused "d/inner.clj" (execute-patch/patch-file! repo "d/inner.clj" fix))))
           (testing "any other I/O error is a :fault anomaly, not reported as a link"
             (let [result (execute-patch/patch-file! repo "missing.clj" fix)]

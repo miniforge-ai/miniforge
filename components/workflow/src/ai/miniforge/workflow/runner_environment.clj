@@ -226,6 +226,17 @@
                               :execution-mode execution-mode
                               :config/key [:llm :codex :network-access?]})))
 
+(def ^{:stratum 0} ^:private environment-options
+  "Run options that need an execution environment, each with the test for
+   a value that needs one."
+  [[:execution-mode #{:governed}]
+   [:executor some?]
+   [:environment-id some?]
+   [:worktree-path some?]
+   [:sandbox-workdir some?]
+   [:resume-workspace some?]
+   [:expected-start-commit some?]])
+
 (defn- ^{:stratum 0} pin-checkpoint-commit!
   "For a CHECKPOINT that recorded its commit, the result of putting its
    branch at that commit; otherwise RESTORED, the bundle restore's result.
@@ -288,7 +299,40 @@
        (:throwable &throw-context)
        #(boundary/release! (:executor environment) (:environment-id environment))))))
 
+(defn- ^{:stratum 0} release-acquired!
+  "Release ENVIRONMENT, and the host worktree a governed capsule holds."
+  [environment]
+  (cleanup/finish!
+   #(boundary/release! (:executor environment) (:environment-id environment))
+   #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} warn-acquired-egress!
+  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`).
+   When the warning throws, as its publication does on an interrupt,
+   ENVIRONMENT and its host worktree are released before the cause
+   propagates: the runner installs its own cleanup only after acquisition
+   returns."
+  [event-stream run-id environment]
+  (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
+    (catch Object _
+      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
+
+(defn ^{:stratum 1} refuse-skipped-environment-conflict!
+  "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
+   environment (`:skip-environment?`) and also carry an option that needs
+   one (`environment-options`): a governed run, an executor, environment or
+   workspace path the caller supplied, a workspace to restore or a start
+   commit to check. Running would ignore one of the two, or hand phases a
+   workspace whose work is never persisted."
+  [workflow-id opts]
+  (when-let [option (when (:skip-environment? opts)
+                      (some (fn [[k needs?]] (when (needs? (get opts k)) k)) environment-options))]
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :env/skip-conflict {:workflow-id (str workflow-id)
+                                                             :option (str option)})
+                             {:workflow/id workflow-id :option option})))
 
 (defn- ^{:stratum 1} started-at-checkpoint
   "ENVIRONMENT when its worktree's HEAD is the commit its CHECKPOINT was
@@ -401,6 +445,7 @@
         ;; requires a worktree.
         skip     (cond
                    (= :secrets-detected denial) :secrets-detected
+                   (get-in context [:execution/opts :skip-environment?]) :environment-skipped
                    (nil? executor) :no-executor
                    (nil? env-id) :no-environment-id
                    (not (or (= :governed mode) workdir)) :no-worktree
@@ -412,12 +457,14 @@
       ;; A skipped persist is a silent loss of work unless it is said out
       ;; loud: trap-bench series 4/5 read an allowed implement whose fix
       ;; was never on the task branch, with nothing in the log or events.
-      (do (log/warn env-logger :workflow :workflow/persist-skipped
-                    {:message (messages/t :env/persist-skipped
-                                          {:phase (name phase) :reason (name skip)})
-                     :data {:phase phase :reason skip :mode mode
-                            :environment-id? (some? env-id)
-                            :worktree? (some? workdir)}})
+      ;; A run that skipped its environment has no workspace to lose.
+      (do ((if (= :environment-skipped skip) log/info log/warn)
+           env-logger :workflow :workflow/persist-skipped
+           {:message (messages/t :env/persist-skipped
+                                 {:phase (name phase) :reason (name skip)})
+            :data {:phase phase :reason skip :mode mode
+                   :environment-id? (some? env-id)
+                   :worktree? (some? workdir)}})
           nil)
       (try
         (let [;; Unscanned work is committed but held back from the remote
@@ -477,6 +524,17 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} warn-pre-acquired-egress!
+  "Warn about the egress of a governed capsule its caller acquired before
+   the run, as `mf run --sandbox` does: `opts` carries its :executor,
+   :environment-id and :environment-metadata. A capsule whose metadata does
+   not report its egress is warned about as not confirmed restricted
+   (`notifications/warn-open-egress!`). Nothing for a local run."
+  [opts]
+  (when (= :governed (:execution-mode opts))
+    (notifications/warn-open-egress! env-logger (:event-stream opts) (:workflow-id opts)
+                                     (select-keys opts [:environment-id :environment-metadata]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Full acquisition and release
@@ -495,10 +553,16 @@
    commit. A worktree that does not start at the pinned commit
    (`start-mismatch`) is released and throws the same anomaly.
 
+   A governed capsule whose egress is open is warned about once it is
+   acquired (`notifications/warn-open-egress!`): on the environment log,
+   and as an event for run `run-id` on `event-stream`. A warning that
+   throws releases the capsule and its host worktree first
+   (`warn-acquired-egress!`).
+
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace]}]
+                       runtime-config resume-workspace event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
@@ -549,6 +613,8 @@
       (response/throw-anomaly! :anomalies.executor/acquisition-failed
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
+    (when (= :governed mode)
+      (warn-acquired-egress! event-stream run-id acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)

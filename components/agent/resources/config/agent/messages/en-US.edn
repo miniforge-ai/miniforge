@@ -1,5 +1,16 @@
 {:agent/messages
- {;; Reviewer scope-bound verdict — missing scope at dispatch time.
+ {;; Governed capsule sessions (artifact_session.clj). The agent CLI must
+  ;; not start without its hook settings and MCP config in place.
+  :artifact-session/session-files-fn-missing
+  "A governed agent session needs the executor's session-file writer (:execution/write-session-files-fn); the agent CLI was not started."
+
+  :artifact-session/session-files-failed
+  "Could not write the agent session's config files into the task capsule, so the agent CLI was not started: {reason}"
+
+  :artifact-session/session-files-in-checkout
+  "the executor put them in the checkout ({dir}), which the agent can change"
+
+  ;; Reviewer scope-bound verdict — missing scope at dispatch time.
   ;; Raised when no scope signal can be resolved from the review task; spec
   ;; authors must declare `:spec/intent {:scope [...]}` or callers must
   ;; supply per-task scope. See PR #1039 + reviewer/scope.clj.
@@ -11,6 +22,14 @@
   ;; :review/issues because its :file fell outside the task scope.
   :reviewer.scope/filter-applied
   "Reviewer scope filter moved {filtered-count} finding(s) out of :review/issues; {kept-count} remain in-scope."
+
+  ;; Reviewer prompt — the code section of a review whose artifact changed
+  ;; no files: usually an implementer that reports the work already done.
+  :reviewer.prompt/no-changed-files
+  "No files changed. Implement's summary:\n\n{summary}\n\nWith no change to read, review the task itself: for each requirement, find the code that meets it and the test that covers it, reading files with `context_read`. Request changes for a requirement that no code meets or no test covers."
+
+  :reviewer.prompt/no-summary
+  "(Implement gave no summary.)"
 
   ;; Reviewer gates — human-readable review summaries surfaced to operators
   ;; and embedded in :review/summary on the artifact. {total}/{passed}/{failed}
@@ -67,7 +86,24 @@
   "Ignoring {key} \"{model}\": the {backend} backend does not serve that model, so the next model setting or the {backend} default applies. Change or remove {key}."
 
   ;; Artifact session — Cursor not run because the role's permission
-  ;; allowlist could not be installed (artifact_session.clj
-  ;; cursor-allowlist-refusal). {path} is .cursor/cli.json.
+  ;; allowlist is not installed where Cursor starts (artifact_session.clj
+  ;; cursor-allowlist-refusal). {path} is .cursor/cli.json; {root} is the
+  ;; session's config root; {cwd} is the directory Cursor would start in.
   :artifact-session/cursor-allowlist-linked
-  "Cursor was not run: {path} has a link on its path, so the role's permission allowlist was not installed, and Cursor would read the linked file instead. Replace the link with a regular file, or remove it."}}
+  "Cursor was not run: {path} has a link on its path, so the role's permission allowlist was not installed, and Cursor would read the linked file instead. Replace the link with a regular file, or remove it."
+  :artifact-session/cursor-allowlist-elsewhere
+  "Cursor was not run: it would start in {cwd}, but the session installed the role's permission allowlist in {root}, and Cursor reads its allowlist only where it starts. Run this role with another backend."
+  :artifact-session/cursor-allowlist-no-workdir
+  "Cursor was not run: this call passes no working directory, so Cursor would start in the JVM's own working directory, and the check cannot confirm that is {root}, where the session installed the role's permission allowlist. Run this role with another backend."
+  :artifact-session/cursor-allowlist-git-dirs
+  "Cursor was not run: git could not say where the git metadata of {root} is, so the role's permission allowlist at {path} could not deny writes to it, and Cursor runs with --force. Run this role in a git worktree, or with another backend."
+  :artifact-session/cursor-allowlist-missing
+  "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."
+  :artifact-session/cursor-allowlist-capsule-unenforced
+  "Cursor was not run: this governed call would run it in the task capsule, where the role's Cursor permissions are not installed, and Cursor runs with --force. Run this role with another backend."
+
+  ;; Artifact session cleanup — the config root was moved or swapped for
+  ;; a link after the session started (artifact_session.clj
+  ;; cleanup-session!). {root} is the session's config root.
+  :artifact-session/config-root-moved
+  "Session cleanup did not restore or delete the agent CLI config files and role files under {root}: that directory was moved or replaced after the session started, so the cleanup could reach files outside it. Check .codex/config.toml, .cursor/mcp.json, .cursor/cli.json and .miniforge/ under {root} by hand."}}

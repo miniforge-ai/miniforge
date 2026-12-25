@@ -50,7 +50,8 @@ Three main runs logged the same download counts each time:
    `release.yml` now use the action. The other two are gone (items 6.2 and 7).
 3. The Babashka minimum job in `ci.yml` uses it too.
 4. Pull requests and release tags only restore. They read main's caches, so they
-   download only what they change.
+   download only what they change. A release that follows a green push to main runs on
+   main, so it saves too.
    1. Pull requests held about 8 GB of caches, and main about 2 GB. GitHub's
       limit is 10 GB, and it drops the least recently used caches past that.
    2. Larger caches saved by every pull request would push main's out.
@@ -62,13 +63,15 @@ Three main runs logged the same download counts each time:
       job would run the libraries in it. It downloads its own instead.
    3. Its Clojure setup no longer restores the tools from a cache, for the
       same reason. That action does so unless told not to.
-7. Five more jobs can write, and now follow the same two rules: no unpinned
+7. Six more jobs can write, and now follow the same two rules: no unpinned
    third-party action, and no cache restored.
    1. `bump-standards.yml` makes an app token that can write. It had an
       unpinned Clojure setup and a cache step.
    2. `refresh-cost-table.yml` makes one too. Its setup restored Babashka from
       a cache.
-   3. Three jobs of `oss-improvement.yml` make one, and its publish job can
+   3. `oss-discovery.yml` makes one since #3131. It had an unpinned setup that restored
+      Babashka from a cache.
+   4. Three jobs of `oss-improvement.yml` make one, and its publish job can
       also write to Pages. They set up their tools through
       `.github/actions/setup-catalog-runtime`, which had an unpinned setup
       that restored them from a cache.
@@ -79,8 +82,9 @@ Three main runs logged the same download counts each time:
    until one of them changes. `tasks/stratum.clj` names one such.
 2. A pull request that adds a dependency downloads it on each push until the
    change is on main.
-3. Five workflows that install Clojure cache no libraries.
-   1. `refresh-cost-table.yml` runs weekly, and `oss-improvement.yml` hourly.
+3. Six workflows that install Clojure or Babashka cache no libraries.
+   1. `refresh-cost-table.yml` and `oss-discovery.yml` run weekly, and
+      `oss-improvement.yml` hourly.
    2. `bump-standards.yml` runs when the standards change.
    3. Two run on few pull requests and never on main: `darwin-storage.yml` and
       `copilot-code-review.yml`.
@@ -123,8 +127,10 @@ Three main runs logged the same download counts each time:
 ## Deployment Plan
 
 Merging is enough. The new keys match no old cache, so the first main run
-downloads everything once. Until it has saved, so does each pull request.
-GitHub drops the old caches once they go unused.
+downloads everything once. Until it has saved, so does each pull request. A
+release of a commit from before the merge would fail, as that commit lacks the
+new action. The next green push to main releases. GitHub drops the old caches
+once they go unused.
 
 ## Related Issues/PRs
 

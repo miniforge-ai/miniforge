@@ -34,7 +34,11 @@
    :title "Wire actions" :train-id "train-1"})
 
 (def ^{:stratum 0} ^:private train-fixture
-  {:train/id "train-1" :train/name "Release train" :train/status :open :train/prs []})
+  "A train with one PR ready to merge."
+  {:train/id "train-1" :train/name "Release train" :train/status :open
+   :train/prs [{:pr/number 12 :pr/repo "acme/app" :pr/title "Wire actions"
+                :pr/status :approved :pr/ci-status :passed :pr/merge-order 1}]
+   :train/ready-to-merge [12]})
 
 (def ^{:stratum 0} ^:private evidence-fixture
   {:trains [{:train-name "Release train" :pr-count 1
@@ -78,7 +82,7 @@
   (let [modal        (fn [scope]
                        (str (h/html (sut/filter-modal-fragment
                                      {:scope scope :facets {} :filters modal-filters}))))
-        layout       (sut/layout "Dashboard" [:div "Body"])
+        layout       (sut/layout :dashboard "Dashboard" [:div "Body"])
         stats        (str (sut/stats-fragment stats-fixture))
         fleet        (sut/fleet-view {:trains [train-fixture]})
         fleet-empty  (sut/fleet-view {:trains []})
@@ -152,6 +156,13 @@
     (testing "given the blocked column → it adds the global entity-status filter"
       (is (str/includes? tag "data-filter-id=\"entity-status\"")))))
 
+(deftest ^{:stratum 2} kanban-columns-read-in-sentence-case
+  (testing "given each column → its name comes from the catalog in sentence case (UI-013)"
+    (let [dag (:dag (rendered-surfaces))]
+      (are [label-key] (str/includes? dag (str ">" (msg/t label-key) "</button>"))
+        :dag/column-blocked :dag/column-ready :dag/column-running :dag/column-done)
+      (is (not (re-find #">[A-Z]{3,}</button>" dag))))))
+
 (deftest ^{:stratum 2} train-detail-refreshes-after-an-action
   (testing "given a train action succeeds → app.js fires refresh, and the detail reloads from its page"
     (let [html (:train-detail (rendered-surfaces))]
@@ -164,6 +175,27 @@
   (testing "given the train page answers with an error → the reload swaps in the error, not nothing"
     (is (str/includes? (sut/train-detail-view {:error "Train not found"})
                        "<div class=\"train-detail\"><div class=\"error\">Train not found</div></div>"))))
+
+(deftest ^{:stratum 2} irreversible-actions-ask-first
+  (let [{:keys [train-detail workflow]} (rendered-surfaces)
+        merge-next (control-tag train-detail "train-action" "data-train-action=\"merge-next\"")]
+    (testing "given a ready PR → Merge Next names it in its confirmation and sends its number"
+      (is (str/includes? merge-next "data-pr-number=\"12\""))
+      (is (str/includes? merge-next
+                         (str "data-confirm=\""
+                              (str/replace (msg/t :fleet/merge-next-confirm
+                                                  {:repo "acme/app" :number 12 :title "Wire actions"})
+                                           "\"" "&quot;")
+                              "\""))))
+    (testing "given no PR is ready → no Merge Next, and a line says why"
+      (let [html (sut/train-detail-view (dissoc train-fixture :train/ready-to-merge))]
+        (is (not (str/includes? html "data-train-action=\"merge-next\"")))
+        (is (str/includes? html (msg/t :fleet/merge-next-none-ready)))))
+    (testing "given a running workflow → Cancel asks first; Pause does not"
+      (is (str/includes? (control-tag workflow "workflow-command" "data-command=\"cancel\"")
+                         (str "data-confirm=\"" (msg/t :workflow/cancel-confirm) "\"")))
+      (is (not (str/includes? (control-tag workflow "workflow-command" "data-command=\"pause\"")
+                              "data-confirm"))))))
 
 (deftest ^{:stratum 2} data-attribute-values-are-escaped
   (testing "given a repository name with quotes and tags → the attribute stays one value"

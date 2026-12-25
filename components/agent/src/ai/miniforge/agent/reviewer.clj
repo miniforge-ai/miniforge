@@ -36,6 +36,7 @@
    [ai.miniforge.agent.reviewer.session :as session]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
@@ -62,7 +63,8 @@
    context server reads through to the worktree on a cache miss). The
    standards addendum lives in `effective-system` and is counted toward the
    estimate but never trimmed here — bailing pre-flight is preferred to
-   silently dropping enforcement rules. Delegates the ladder to
+   silently dropping enforcement rules. The shed prompt also leaves out
+   `:task/base-diff`, which grows with the change. Delegates the ladder to
    `context-budget/assemble-within-budget`."
   [input effective-system model reserve]
   (let [artifact (or (:task/artifact input) input)]
@@ -72,7 +74,8 @@
       :reserve          reserve
       :build-full       #(reviewer-prompts/build-review-prompt input)
       :build-shed       #(reviewer-prompts/build-review-prompt
-                          input reviewer-prompts/format-artifact-manifest)
+                          (dissoc input :task/base-diff)
+                          reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
 
 (defn- ^{:stratum 0} emit-prompt-size!
@@ -108,9 +111,10 @@
                                  :prompt/enumeration-retry-max-turns
                                  6)}
                      monitor (assoc :progress-monitor monitor))]
-    (if on-chunk
-      (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-      (llm/chat llm-client retry-prompt retry-opts))))
+    (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
+        (if on-chunk
+          (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+          (llm/chat llm-client retry-prompt retry-opts)))))
 
 (defn- ^{:stratum 0} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
@@ -154,17 +158,15 @@
        monitor (assoc :progress-monitor monitor))
      on-chunk user-prompt prior-content)
     (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt
-                        user-prompt prior-content)
-          normalized (combine/combine-normalized-review-results
-                      (mapv #(result-boundary/normalize-llm-result
-                              {:response (invoke-enumeration-retry-session
-                                          llm-client retry-prompt on-chunk %
-                                          monitor)
-                               :parse-response llm-response/parse-review-response})
-                            systems))
-          re-review (:parsed-content normalized)]
-      (when (and re-review (llm-response/well-formed-recovery? re-review))
-        re-review))))
+                        user-prompt prior-content)]
+      (llm-response/only-well-formed
+       (combine/combine-normalized-review-results
+        (mapv #(result-boundary/normalize-llm-result
+                {:response (invoke-enumeration-retry-session
+                            llm-client retry-prompt on-chunk %
+                            monitor)
+                 :parse-response llm-response/parse-review-response})
+              systems))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -307,13 +309,11 @@
                                 context llm-client user-prompt on-chunk
                                 session-systems monitor budget-usd max-turns))
                   response (:response normalized)
-                  content (:content normalized)
-                  tokens (:tokens normalized)
-                  cost-usd (:cost-usd normalized)]
+                  content (:content normalized)]
 
               (log/info logger :reviewer :reviewer/llm-called
                         {:data {:success (boolean (and response (llm/success? response)))
-                                :tokens tokens
+                                :tokens (:tokens normalized)
                                 :streaming? (boolean on-chunk)}})
 
               (let [;; Parse LLM review
@@ -382,6 +382,18 @@
                                      :kept-count     (count initial-llm-issues)
                                      :retry-path     :initial})))
 
+                    ;; Only a :blocking issue blocks: a rejection whose
+                    ;; issues are all warnings and nits is a conditional
+                    ;; approval. It is decided on the review the reviewer
+                    ;; gave, and such a review gets no enumeration retry.
+                    warnings-only? (llm-response/warnings-only-rejection?
+                                    {:llm-decision initial-llm-decision
+                                     :decisions    (or (:session-decisions normalized)
+                                                       [(:review/decision llm-review)])
+                                     :llm-issues   initial-llm-issues
+                                     :blocking     (into (vec (:blocking-issues gate-result))
+                                                         (:review/blocking-issues llm-review))})
+
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
                     ;; cannot act on it, and silent "rejected but listed
@@ -390,17 +402,23 @@
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
                     ;; Otherwise the initial rejection stands as-is.
-                    recovered-review (when (llm-response/enumeration-retry?
-                                            initial-llm-decision initial-llm-issues
-                                            (:blocking-issues gate-result))
-                                       (log/info logger :reviewer
-                                                 :reviewer/enumeration-retry
-                                                 {:data {:initial-decision    initial-llm-decision
-                                                         :initial-issue-count (count initial-llm-issues)
-                                                         :gate-blocking-count (count (:blocking-issues gate-result))}})
-                                       (recover-review-enumeration-across-sessions
-                                        llm-client session-systems monitor on-chunk
-                                        user-prompt content))
+                    enumeration-retry (when (and (not warnings-only?)
+                                                 (llm-response/enumeration-retry?
+                                                  initial-llm-decision initial-llm-issues
+                                                  (:blocking-issues gate-result)))
+                                        (log/info logger :reviewer
+                                                  :reviewer/enumeration-retry
+                                                  {:data {:initial-decision    initial-llm-decision
+                                                          :initial-issue-count (count initial-llm-issues)
+                                                          :gate-blocking-count (count (:blocking-issues gate-result))}})
+                                        (recover-review-enumeration-across-sessions
+                                         llm-client session-systems monitor on-chunk
+                                         user-prompt content))
+                    recovered-review (:parsed-content enumeration-retry)
+                    ;; The retry spent tokens whether or not its review is
+                    ;; used, so every exit below reports both calls.
+                    {:keys [tokens cost-usd] :as spent} (usage/total [normalized enumeration-retry])
+                    normalized (merge normalized spent)
                     ;; When recovery succeeds, the first call's parse failure
                     ;; no longer represents the agent's verdict — clearing
                     ;; this keeps the recovered review off the parse-failure
@@ -439,9 +457,13 @@
                                          recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
+                    supported-decision (if warnings-only?
+                                         :conditionally-approved
+                                         llm-decision)
+
                     ;; Merge decisions: gates can override LLM
-                    final-decision (if llm-decision
-                                     (gates/merge-gate-overrides llm-decision (:decision gate-result) config)
+                    final-decision (if supported-decision
+                                     (gates/merge-gate-overrides supported-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
                     all-blocking (into (vec (:blocking-issues gate-result))
@@ -502,11 +524,12 @@
                     (let [failing-gate-ids (->> gate-feedbacks
                                                 (remove :passed?)
                                                 (mapv :gate-id))
-                          gate-overrode-llm? (and (some? llm-decision)
-                                                  (not= llm-decision final-decision))]
+                          gate-overrode-llm? (and (some? supported-decision)
+                                                  (not= supported-decision final-decision))]
                       (log/info logger :reviewer :reviewer/review-complete
                                 {:data {:decision final-decision
                                         :llm-decision llm-decision
+                                        :supported-decision supported-decision
                                         :timeout-only-review? timeout-only-review?
                                         :backend-adaptive-timeout? backend-adaptive-timeout?
                                         :gates-passed (:passed counts)
@@ -529,7 +552,7 @@
                                           :gates-failed (:failed counts)
                                           :llm? true})
 
-                    (artifact/build-review-result review counts duration tokens :cost-usd cost-usd)))
+                    (artifact/build-review-result review counts duration tokens spent)))
                  (some? (:codex-answers normalized))
                  (assoc :codex-answers (:codex-answers normalized))
                  (some? (:codex-answer-log normalized))

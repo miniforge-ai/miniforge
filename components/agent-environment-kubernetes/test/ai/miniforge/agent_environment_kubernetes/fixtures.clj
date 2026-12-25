@@ -169,6 +169,12 @@
 (defn- ^{:stratum 0} failed-create [uid message]
   {:kind "Event" :reason "FailedCreate" :involvedObject {:uid uid} :message message})
 
+(defn ^{:stratum 0} pod-create?
+  "True for the call creating the workload pod; the namespace create sends
+   the same arguments, so only the manifest body tells them apart."
+  [args stdin]
+  (and (= "create" (first args)) (= "Pod" (:kind (json/parse-string stdin true)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} namespace-metadata

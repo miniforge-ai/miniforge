@@ -1,5 +1,6 @@
 {:event-commit/messages
  {:commit/identity-conflict "Event identity already names a different publication."
+  :commit/unlinked-outcome "Full-stop outcome requires the matching committed request in this workflow."
   :commit/sequence-exhausted "Event scope has exhausted its sequence numbers."
   :commit/recovery-required "Event publication is fenced until storage recovery completes."
   :commit/reentrant "Storage must not recursively publish into its own journal."

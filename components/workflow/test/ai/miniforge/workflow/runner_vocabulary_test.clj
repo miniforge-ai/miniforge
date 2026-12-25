@@ -5,7 +5,6 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.workflow.execution :as execution]
-            [ai.miniforge.workflow.monitoring :as monitoring]
             [ai.miniforge.workflow.rate-limit-judgment-fixtures :as judgment]
             [ai.miniforge.workflow.runner-callbacks :as callbacks]
             [ai.miniforge.workflow.runner-defaults :as defaults]
@@ -45,7 +44,6 @@
 
 (defn- ^{:stratum 0} policy-step [context stepped]
   (with-redefs [execution/execute-phase-step (constantly stepped)
-                monitoring/clear-transient-state identity
                 environment/persist-workspace-at-phase-boundary! (constantly nil)
                 events/check-backend-health-at-boundary! (constantly nil)]
     (phase-step/execute-phase [] context {} nil)))
@@ -95,7 +93,7 @@
         context (stuck-context)]
     (with-redefs [defaults/max-consecutive-phase-retries (constantly 2)
                   iteration/execute-single-iteration
-                  (fn [_ context _ _ _] (swap! calls inc) context)]
+                  (fn [_ context _ _] (swap! calls inc) context)]
       (let [result (pipeline-loop/execute-pipeline-loop
                      [{:phase :implement}] context {} (atom {}) 50)]
         (is (= :failed (:execution/status result)))
@@ -110,7 +108,6 @@
           context (assoc-in (stuck-context)
                              [:execution/phase-results :implement :error :message] message)]
       (with-redefs [execution/execute-phase-step (recording calls :phase context)
-                    monitoring/clear-transient-state identity
                     environment/persist-workspace-at-phase-boundary! (recording calls :persist nil)
                     events/check-backend-health-at-boundary! (recording calls :health nil)]
         (let [result (phase-step/execute-phase [] context {} nil)]

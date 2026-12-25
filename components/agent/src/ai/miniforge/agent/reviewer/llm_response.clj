@@ -40,8 +40,12 @@
      false `:rejected`.
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
-     the LLM once when a rejection lands without inline blockers"
-  (:require [ai.miniforge.agent.edn-response :as edn-response]
+     the LLM once when a rejection lands without inline blockers
+   - `warnings-only-rejection?` — a rejection whose issues are all
+     warnings and nits is a conditional approval: only :blocking issues
+     block"
+  (:require [ai.miniforge.agent.artifact-session :as artifact-session]
+            [ai.miniforge.agent.edn-response :as edn-response]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.issues :as issues]
@@ -97,13 +101,13 @@
 
 ;; Backend-timeout detection
 (defn ^{:stratum 0} backend-timeout-issue?
-  "True when `message` looks like a reviewer-backend timeout / stagnation
-   message rather than a code-review finding. Matched as a regex against
-   the strings the runner / progress-monitor emit."
+  "True when `message` looks like a reviewer-backend timeout message
+   rather than a code-review finding. Matched as a regex against the
+   strings the runner / progress-monitor emit."
   [message]
   (boolean
    (and (string? message)
-        (re-find #"(?i)(adaptive timeout|stagnation timeout|timed out|stream-idle|timeout)"
+        (re-find #"(?i)(adaptive timeout|timed out|stream-idle|timeout)"
                  message))))
 
 ;; Enumeration-retry validator + recovery
@@ -123,6 +127,27 @@
   (and (contains? issues/rejection-decisions llm-decision)
        (not (issues/review-has-blocking? llm-issues))
        (empty? gate-blocking)))
+
+(defn ^{:stratum 0} warnings-only-rejection?
+  "True when a review rejects although it grades every issue below
+   :blocking: LLM-DECISION is a rejection, LLM-ISSUES lists at least one
+   issue and none is :blocking, BLOCKING (the gates' blocking issues and
+   the review's :review/blocking-issues strings) is empty, and every
+   reviewer session gave a ReviewArtifact decision in DECISIONS. Only a
+   :blocking issue blocks, so such a review is a conditional approval; a
+   reviewer that wants a warning fixed grades it :blocking.
+
+   A rejection that lists no issue, or whose session gave no decision, is
+   not one: the enumeration retry asks for its blockers, and the
+   rejection stands if it names none."
+  [{:keys [llm-decision decisions llm-issues blocking]}]
+  (boolean
+   (and (contains? issues/rejection-decisions llm-decision)
+        (seq decisions)
+        (every? #(contains? issues/valid-decisions %) decisions)
+        (seq llm-issues)
+        (not (issues/review-has-blocking? llm-issues))
+        (empty? blocking))))
 
 (defn ^{:stratum 0} well-formed-recovery?
   "True when a re-reviewed ReviewArtifact resolves the malformed-rejection
@@ -193,23 +218,32 @@
          (empty? issue-vec)
          (every? backend-timeout-issue? blocking-issues))))
 
-(defn ^{:stratum 1} recover-review-enumeration
-  "Run ONE bounded enumeration-retry turn and return the re-parsed
-   ReviewArtifact when the recovery is well-formed (enumerates blockers
-   OR corrects to a non-rejection decision), or nil when recovery ALSO
-   produced a malformed rejection — in which case the original raw
-   rejection stands as-is."
+(defn ^{:stratum 1} only-well-formed
+  "An enumeration retry's normalized result, its `:parsed-content` nil
+   unless the retry is well-formed (enumerates blockers OR corrects to a
+   non-rejection decision). The rest is kept either way: the retry spent
+   tokens whether or not its review is usable."
+  [normalized]
+  (update normalized :parsed-content
+          #(when (and % (well-formed-recovery? %)) %)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} recover-review-enumeration
+  "Run ONE bounded enumeration-retry turn. Returns its normalized result,
+   with the re-parsed ReviewArtifact under `:parsed-content`, or nil there
+   when the retry ALSO produced a malformed rejection — in which case the
+   original raw rejection stands as-is."
   [llm-client base-opts on-chunk user-prompt prior-content]
   (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
         retry-opts   (assoc base-opts :max-turns
                             (get @reviewer-prompts/reviewer-prompt-data
                                  :prompt/enumeration-retry-max-turns
                                  default-enumeration-retry-max-turns))
-        response     (if on-chunk
-                       (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-                       (llm/chat llm-client retry-prompt retry-opts))
-        normalized   (result-boundary/normalize-llm-result
-                      {:response response :parse-response parse-review-response})
-        re-review    (:parsed-content normalized)]
-    (when (and re-review (well-formed-recovery? re-review))
-      re-review)))
+        response     (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
+                         (if on-chunk
+                           (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+                           (llm/chat llm-client retry-prompt retry-opts)))]
+    (only-well-formed
+     (result-boundary/normalize-llm-result
+      {:response response :parse-response parse-review-response}))))

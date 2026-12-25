@@ -68,3 +68,34 @@
                                                               :execution "gpt-5.2-codex"}}})]
                      (model/resolve-llm-client-for-role :implementer nil))]
       (is (nil? resolved)))))
+
+(def ^{:stratum 0} ^:private role-model
+  "The execution-tier model the stubbed config names; the claude backend
+   serves it, so the role's client is derived with it."
+  "claude-sonnet-4-6")
+
+(defn- ^{:stratum 0} counting-exec-fn
+  "An exec function that counts its calls in `calls` and starts nothing."
+  [calls]
+  (fn [& _]
+    (swap! calls inc)
+    {:out "" :err "" :exit 0}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-role-client-keeps-the-governed-mark
+  (testing "given a governed shared client → the role's client is governed and refuses a host CLI call"
+    (let [calls (atom 0)
+          exec-fn (counting-exec-fn calls)
+          shared (llm/governed-client (llm/create-client {:backend :claude
+                                                          :exec-fn exec-fn
+                                                          :stream-exec-fn exec-fn}))
+          resolved (with-redefs [config/load-merged-config
+                                 (fn [] {:agents {:default-models {:execution role-model}}})]
+                     (model/resolve-llm-client-for-role :implementer shared))]
+      (is (= role-model (llm/client-model resolved)) "the role's client was derived")
+      (is (llm/client-governed? resolved))
+      (doseq [response [(llm/complete resolved {:prompt "p"})
+                        (llm/complete-stream resolved {:prompt "p"} (fn [_chunk] nil))]]
+        (is (= :anomalies.llm/host-exec-refused (get-in response [:anomaly :anomaly/subtype]))))
+      (is (zero? @calls)))))

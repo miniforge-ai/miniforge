@@ -5,7 +5,7 @@
 ;; creates detailed implementation plans.
 
 {:prompt/id :planner
- :prompt/version "2.6.0"
+ :prompt/version "2.7.0"
  :prompt/agent :planner
 
  ;; Hard turn cap passed to the backend CLI. Observed 2026-04-18: at 40
@@ -15,20 +15,18 @@
  ;; work/n07-opsv-agent-budgets.spec.edn.
  :prompt/max-turns 80
 
- ;; Main-turn progress monitor. The planner sees a user prompt that
- ;; embeds the spec PLUS the explore phase's existing-files section —
- ;; on real specs that's typically 100k+ tokens. Opus on a 100k-token
- ;; first turn empirically takes 90-180s to emit its first assistant
- ;; chunk; while it's thinking the Claude CLI emits one rate_limit_event
- ;; early in the stream and then nothing more until tokens come back.
- ;; The 60s stagnation threshold this used to carry fired BEFORE the
- ;; model had any chance to respond on the event-log-tool-visibility
- ;; dogfood (2026-05-04, run5: 0 tokens, 0 cost, killed at 60s).
- ;; 180s gives Opus room for its pre-first-chunk think; 600s overall
- ;; covers the longest historical successful planner run (6.6m).
+ ;; Main-turn progress monitor. :max-total-ms is a backstop for a planner
+ ;; that keeps writing but never finishes; a silent CLI is caught by the
+ ;; stream line timeout (client-defaults.edn :stream :line-timeout-ms).
+ ;; Only a streamed call to a streaming CLI backend applies this monitor;
+ ;; a buffered CLI call (no chunk callback) is bounded by client-defaults.edn
+ ;; :exec :default-timeout-ms and an HTTP backend by :http :idle-timeout-ms.
+ ;; Over 106 dogfood planner turns the 101 that completed took up to 588s
+ ;; (p95 540s), and the two that reached a 600s ceiling were both still
+ ;; writing, one in the middle of its plan.edn Write. 1200s leaves room
+ ;; for that tail, as the reviewer's ceiling does.
  :prompt/progress-monitor
- {:stagnation-threshold-ms     180000
-  :max-total-ms                600000
+ {:max-total-ms                1200000
   :min-activity-interval-ms    3000}
 
  ;; Headroom reserved below the model's context window when deciding whether
@@ -44,7 +42,7 @@
  ;; Ceiling on eagerly-inlined file bodies as a fraction of the effective
  ;; window. Window-FIT is not enough: 2026-07-21 dogfood sent a 148,803-token
  ;; planner prompt that "fit" a 150k effective window by 0.8% — the turn could
- ;; not finish inside the 600s phase timeout and the phase was killed mid-turn.
+ ;; not finish inside the 600s limit then in force and was killed mid-turn.
  ;; Above this fraction the bodies shed to a manifest (still reachable via
  ;; context_read), keeping prompts small enough to complete a turn.
  :prompt/max-inline-window-fraction 0.5
@@ -55,8 +53,7 @@
  ;; is one Write call.
  :prompt/submission-retry-max-turns 4
  :prompt/submission-retry-monitor
- {:stagnation-threshold-ms     30000
-  :max-total-ms                120000
+ {:max-total-ms                120000
   :min-activity-interval-ms    2000}
 
  ;; User-turn template wrapped around every spec the planner sees.
@@ -317,7 +314,10 @@ work is needed, proceed with normal plan generation.
    acyclic graph) - no circular dependencies.
 
 3. **Acceptance Criteria**: Every task must have clear, verifiable acceptance criteria.
-   Prefer criteria that can be automatically tested.
+   Prefer criteria that can be automatically tested. When the task you are
+   given has `:task/acceptance-criteria`, the specification requires each of
+   them: copy each one, as worded, into the task that meets it. One that asks
+   for a new test is met by writing that test, not by a test that exists.
 
 4. **Task Types**:
    - :implement - Write production code and the tests that pin it

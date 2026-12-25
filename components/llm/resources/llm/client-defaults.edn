@@ -31,6 +31,11 @@
   :openrouter {:provider {:data_collection "deny"
                           :zdr true}}}
 
+ ;; A buffered CLI call's limit: the host process (`default-exec-fn`) and a
+ ;; task capsule call (`capsule-exec-fn`, passed to the executor's `execute!`)
+ ;; both stop at it.
+ :exec {:default-timeout-ms 600000}
+
  ;; Framework defaults for a monitored streaming run. A role overrides
  ;; them per turn through its prompt config's :prompt/progress-monitor
  ;; block (components/agent/resources/prompts/{planner,reviewer,implementer}.edn);
@@ -38,14 +43,11 @@
  ;; write many files (2026-09-04 trap-bench series 9 cut two of them at
  ;; this 10-minute default).
  :stream
- {:default-stagnation-threshold-ms 120000
-  :default-max-total-ms 600000
+ {:default-max-total-ms 600000
   :default-min-activity-interval-ms 5000
-  ;; Hard "no stdout line at all" timeout. Distinct from stagnation:
-  ;; stagnation tracks meaningful progress (parsed events that refresh
-  ;; activity), while line-timeout fires whenever stdout is empty for
-  ;; this long regardless of what the parser would have done with the
-  ;; line. Opus on a 100k-token first-turn prompt empirically goes
+  ;; Hard "no stdout line at all" timeout: it fires whenever stdout is
+  ;; empty for this long, regardless of what the parser would have done
+  ;; with the line. Opus on a 100k-token first-turn prompt empirically goes
   ;; silent on stdout for 180-300s after the initial system+rate_limit
   ;; pair (next line is the first assistant chunk). 180s used to fire
   ;; before the model could emit anything (event-log-tool-visibility

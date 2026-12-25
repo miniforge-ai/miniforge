@@ -19,6 +19,7 @@
   "Planner agent implementation.
    Analyzes specifications and creates detailed implementation plans."
   (:require
+   [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
    [ai.miniforge.agent.model :as model]
@@ -30,6 +31,7 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
+   [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
@@ -71,13 +73,16 @@
         (catch Exception _ nil)))))
 
 (defn ^{:stratum 0} spec->text
-  "Convert a spec to text for the LLM."
+  "SPEC as text for the LLM. Printed whole, it has its acceptance criteria as
+   strings, as a plan's must be: the planner copies them into its tasks."
   [spec]
   (if (map? spec)
     (or (:description spec)
         (:spec/content spec)
         (:content spec)
-        (pr-str spec))
+        (pr-str (cond-> spec
+                  (contains? spec :task/acceptance-criteria)
+                  (update :task/acceptance-criteria (comp vec criteria/items)))))
     (str spec)))
 
 (defn- ^{:stratum 0} planner-log-data
@@ -223,10 +228,9 @@
                   final-normalized     (or (:normalized retry-result) normalized)
                   final-submitted-plan (or (:submitted-plan retry-result) submitted-plan)
                   final-parsed-plan    (or (:parsed-plan retry-result) parsed-plan)
-                  retry-tokens         (if (identical? final-llm-response llm-response)
-                                         0
-                                         (get final-llm-response :tokens 0))
-                  tokens               (+ (get llm-response :tokens 0) retry-tokens)]
+                  ;; What both turns spent, whichever of them the result
+                  ;; comes from.
+                  {:keys [tokens] :as spent} (usage/total [normalized (:normalized retry-result)])]
               (when (seq context-misses)
                 (log/info logger :planner :planner/context-cache-misses
                           {:data {:miss-count (count context-misses)
@@ -261,9 +265,8 @@
                     (let [plan-final (planner-plan/finalize-plan plan-or-anom)]
                       ;; Check for already-satisfied response
                       (if (= :already-satisfied (:plan/status plan-final))
-                        (let [criteria (get input :spec/acceptance-criteria
-                                           (get input :acceptance-criteria []))
-                              validation (planner-plan/validate-already-satisfied plan-final criteria)]
+                        (let [validation (planner-plan/validate-already-satisfied
+                                          plan-final (:task/acceptance-criteria input))]
                           (if (:valid? validation)
                             (let [output {:plan/id (random-uuid)
                                           :plan/name "already-satisfied"
@@ -319,10 +322,8 @@
                       (artifact-session/merge-answer-logs
                        (keep identity [codex-answer-log
                                        (:codex-answer-log retry-result)])))
-               ;; A session that reported no usage makes `tokens` a lower
-               ;; bound, not a measurement, whichever path the result took.
-               (some :usage-unavailable? [normalized (:normalized retry-result)])
-               (assoc-in [:metrics :usage-unavailable?] true))))))))
+               true
+               (update :metrics usage/with-spend spent))))))))
 
       :validate-fn planner-plan/validate-plan
 

@@ -1,0 +1,16 @@
+{:paths ["src" "resources"]
+ :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/agent-worker {:local/root "../agent-worker"}
+        ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/artifact {:local/root "../artifact"}
+        ai.miniforge/caller-identity {:local/root "../caller-identity"}
+        ai.miniforge/content-hash {:local/root "../content-hash"}
+        ai.miniforge/effect-transaction {:local/root "../effect-transaction"}
+        ai.miniforge/execution-grant {:local/root "../execution-grant"}
+        ai.miniforge/file-durability {:local/root "../file-durability"}
+        ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/ledger-store {:local/root "../ledger-store"}
+        ai.miniforge/tenancy {:local/root "../tenancy"}
+        metosin/malli {:mvn/version "0.16.4"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {}}}}

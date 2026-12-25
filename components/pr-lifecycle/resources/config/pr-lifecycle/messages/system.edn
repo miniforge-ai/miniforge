@@ -25,6 +25,34 @@
   :monitor-state/budget-held
   "Budget for PR #{pr-number} was not saved: it stands in for state that could not be read."
 
+  ;; pr-poller — gh's reply for a PR names no state, or one GitHub does not have
+  :poller/unknown-pr-state
+  "gh reported state {state} for PR #{pr-number}; expected OPEN, CLOSED or MERGED"
+
+  ;; pr-poller — new comments found on a PR during a monitor poll
+  :poller/new-comments
+  "{count} new comment(s) on PR #{pr-number}"
+
+  ;; monitor-loop — the loop ended without a throw (no open PRs, or a manual stop)
+  :loop/stopped
+  "PR monitor loop stopped"
+
+  ;; monitor-loop — one PR's time budget ran out; the loop goes on
+  :loop/pr-budget-stopped
+  "PR #{pr-number} stopped: {reason}"
+
+  ;; monitor-loop — one PR's cycle threw; the loop goes on
+  :loop/cycle-error
+  "Error in monitor cycle"
+
+  ;; monitor-loop — one comment's handler threw; the PR's other comments still get theirs
+  :handler/threw
+  "A comment handler threw on PR #{pr-number}"
+
+  ;; Ends a PR diff that a comment-fix spec carries cut (responder-fix/bound-diff)
+  :responder/diff-cut
+  "[PR diff cut: showing the first {kept} of {total} bytes]"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"
@@ -77,10 +105,80 @@
   :ci/logs-unavailable
   "No failed-job logs for failing CI checks"
 
+  ;; pr-reviews — `gh pr view --json reviews` printed no list of reviews
+  :review/no-reviews-list
+  "gh pr view returned no list of reviews"
+
+  ;; pr-reviews — `gh api --paginate --slurp .../comments` printed no list of pages of comments
+  :review/no-comments-list
+  "gh api returned no list of pages of comments"
+
+  ;; review-monitor — reviews, comments or the signed-in login unreadable
+  :review/poll-failed
+  "Could not read the PR's reviews, its comments or the signed-in login"
+
+  ;; review-monitor — a poll produced review or comment events
+  :review/events-generated
+  "Review events generated"
+
+  ;; review-monitor — the polling loop started
+  :review/monitor-started
+  "Review monitor started"
+
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading
   "Failed job logs:"
 
   ;; fix-loop — CI fix refused because there is no log text to fix from
   :fix/ci-logs-missing
-  "CI failed but no failed-job logs were fetched; the fixer is not run without them"}}
+  "CI failed but no failed-job logs were fetched; the fixer is not run without them"
+
+  ;; fix-loop — a fix a gate refused: taken back after it was applied, or
+  ;; left as committed when its commit fails the gates again
+  :fix/gates-failed
+  "Fix refused: it failed the {gates} gate: {errors}"
+
+  ;; fix-loop — a fix refused because HEAD or the PR branch moved, or
+  ;; because origin or HEAD cannot be read before it
+  :fix/head-moved
+  "Fix not committed or pushed: the fix session moved HEAD or the branch {branch} in {path}, so a push would carry commits the fix gates never read. Commits the session added: [{commits}]. They are left in place."
+  :fix/head-unreadable
+  "Fix not started: git cannot read HEAD in {path}, so the commits a push would carry cannot be checked"
+  :fix/tip-unreadable
+  "Fix not started: the tip of {branch} on origin cannot be read from {path}, so there is no commit to measure the fix from: {error}"
+  :fix/no-remote-branch
+  "origin has no branch {branch}"
+  :fix/prior-unreadable
+  "Fix not applied: a file it names in {path} cannot be read, so a refused fix could not be put back"
+  :fix/head-not-at-base
+  "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."
+  :fix/commit-moved
+  "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
+  :fix/commit-rejected
+  "Fix committed but not pushed, and left in place: commit {sha} in {path} could not be shown to pass the fix gates as committed. {error}"
+  :fix/push-failed
+  "Fix committed but not pushed, and left in place: the push of commit {sha} from {path} failed: {error}"
+  :fix/objects-uncopied
+  "the push's own store could not be made, or the objects the push reads could not all be read, checked against their ids and copied into it, so git did not run"
+  :fix/push-unknown
+  "Fix committed and left in place, but the push of commit {sha} from {path} did not finish, so it may have reached origin or may still reach it: {error}"
+  :fix/commit-unreadable
+  "the files commit {sha} changes, or base's copies of them, cannot be read, do not match their ids, or include an entry the fix check does not take (a submodule, a mode git does not write, or a name git does not write or that is not UTF-8)"
+  :fix/stage-head-unreadable
+  "git cannot read the commit HEAD names"
+  :fix/index-uncompared
+  "git cannot compare the index with the commit HEAD names"
+  :fix/index-unfilled
+  "git cannot read the commit HEAD names into the index lock"
+  :fix/tree-unwritable
+  "git cannot refresh the staged index, write its tree or read the tree of the commit it was staged on: {error}"
+  :fix/nothing-to-commit
+  "nothing to commit: the fix changes no file"
+  :fix/signing-unreadable
+  "git cannot read commit.gpgSign as a boolean, so the fix is not committed: {error}"
+  :fix/commit-tree-failed
+  "git commit-tree failed: {error}"
+  :fix/head-reflog
+  "commit: fix loop"
+  :fix/head-not-recorded
+  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"}}

@@ -41,7 +41,8 @@
    [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.shell :as shell]
    [clojure.string]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +54,10 @@
   (clojure.string/includes?
    (if (string? cmd) cmd (clojure.string/join " " cmd))
    s))
+
+(def ^{:stratum 0 :private true} signal-wait-ms
+  "Longest a test waits for another thread's signal before it fails."
+  2000)
 
 ;; Default descriptor used by tests that exercise CLI argument shaping
 ;; rather than runtime selection. `make-descriptor` defaults to :docker.
@@ -602,6 +607,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
@@ -656,6 +662,7 @@
                   "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraHeader"
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
                                                 (result/ok {:exit-code 0}))]
         (let [executor (recorded-remote-executor)]
@@ -793,8 +800,8 @@
           cred                 (delay {"GIT_CONFIG_COUNT" "1"
                                        "GIT_CONFIG_KEY_0" "core.hooksPath"
                                        "GIT_CONFIG_VALUE_0" "/dev/null"})
-          credentialed         (:env (with-git-credentials {:git-credentials? true :env caller-env} cred))
-          plain                (:env (with-git-credentials {:env caller-env} cred))]
+          credentialed         (:env (with-git-credentials {:git-credentials? true :env caller-env} cred (delay 0)))
+          plain                (:env (with-git-credentials {:env caller-env} cred (delay 0)))]
       (is (= [["core.hooksPath" "/dev/null"] ["http.proxy" "http://proxy.example:3128"]]
              ((private-fn 'git-config-entries) credentialed)))
       (doseq [env [credentialed plain]]
@@ -810,6 +817,7 @@
             keyword-keyed GIT_CONFIG_* entries still reach the command"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
+                    oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
                                                 (result/ok {:exit-code 0}))]
         (proto/execute! (oci-cli/create-docker-executor {:image "test:latest"}) "c1" ["git" "push"]
@@ -847,6 +855,37 @@
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} without-interrupt-keeps-an-interrupt-that-arrives-while-f-runs-test
+  (testing "given an interrupt while this thread waits for (f) → (f) finishes
+            without seeing it, its value is returned, and the interrupt is
+            set again after"
+    (let [^Thread waiter (Thread/currentThread)
+          waiting (promise)
+          taken   (promise)
+          start   future-call
+          ;; A future that signals when it is waited on, and when that wait
+          ;; ends with an interrupt.
+          watched (fn [task]
+                    (reify clojure.lang.IDeref
+                      (deref [_]
+                        (deliver waiting true)
+                        (try+ @task
+                              (catch InterruptedException e
+                                (deliver taken true)
+                                (throw e))))))
+          run     (with-redefs [future-call #(watched (start %))]
+                    (oci-acq/without-interrupt
+                     (fn []
+                       (let [waiting? (deref waiting signal-wait-ms false)]
+                         (.interrupt waiter)
+                         {:waiting? waiting?
+                          :taken?   (deref taken signal-wait-ms false)
+                          :seen?    (.isInterrupted (Thread/currentThread))}))))
+          ;; Read before `is`, which clears a pending interrupt.
+          flag    (Thread/interrupted)]
+      (is (= {:waiting? true :taken? true :seen? false} run))
+      (is (true? flag)))))
 
 (defn- ^{:stratum 1} cancel-once-started
   "A `future-cancel` that cancels only once STARTED is delivered. The
@@ -949,6 +988,33 @@
                 :resources {:pids-limit caller-pids-limit})]
       (is (= 1 (count (filter #{"--pids-limit"} args))))
       (is (= (str caller-pids-limit) (flag-value args "--pids-limit"))))))
+
+(deftest ^{:stratum 1} a-launch-attempt-labels-its-container-and-removes-only-that-test
+  (testing "given an attempt → its container carries the attempt label; without one → no label"
+    (is (= "ai.miniforge.launch-attempt=a-1"
+           (flag-value (capture-create-container-args (docker-descriptor) :attempt "a-1") "--label")))
+    (is (not-any? #{"--label"} (capture-create-container-args (docker-descriptor)))))
+  (let [calls (atom [])
+        removal (fn [responses]
+                  (reset! calls [])
+                  (with-redefs [oci-run/run-runtime-timed
+                                (fn [_timeout _descriptor & args]
+                                  (swap! calls conj (vec args))
+                                  (get responses (vec args) {:exit 0 :out "" :err ""}))]
+                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1") [:data :released?])))
+        listing ["ps" "-a" "-q" "--filter" "label=ai.miniforge.launch-attempt=a-1"]]
+    (testing "given the attempt's containers listed → each is removed by id, and released"
+      (is (true? (removal {listing {:exit 0 :out "id1\nid2\n" :err ""}})))
+      (is (= [listing ["rm" "-f" "id1"] ["rm" "-f" "id2"]] @calls)))
+    (testing "given none listed → released, and nothing removed"
+      (is (true? (removal {})))
+      (is (= [listing] @calls)))
+    (testing "given the list fails → not released, and nothing removed"
+      (is (false? (removal {listing {:exit 125 :out "" :err "no runtime"}})))
+      (is (= [listing] @calls)))
+    (testing "given a removal fails → not released"
+      (is (false? (removal {listing {:exit 0 :out "id1\n" :err ""}
+                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"
@@ -1109,6 +1175,14 @@
           (is (some #(cmd-contains? % "git fetch") @commands))
           (is (some #(cmd-contains? % "git checkout") @commands)))))))
 
+(deftest ^{:stratum 1} create-container-never-pulls-test
+  (testing "the run argv of every runtime in the registry carries that
+            runtime's :no-pull flag, so a missing image fails the run instead
+            of being pulled"
+    (doseq [kind (registry/known-kinds)]
+      (let [args (capture-create-container-args {:runtime/kind kind})]
+        (is (= ["run" "-d" "--pull=never"] (take 3 args)) (str kind))))))
+
 (deftest ^{:stratum 1} create-container-stop-timeout-test
   (doseq [kind supported-kinds-under-test]
     (testing (str "runtime " kind)
@@ -1195,7 +1269,11 @@
                     (fn [_d _id cmd opts _started]
                       (swap! calls conj [cmd opts])
                       {:data {:exit-code 0
-                              :stdout (if (= cmd "git status --porcelain") " M f" "sha")}})]
+                              :stdout (cond
+                                        (= cmd "git status --porcelain") " M f"
+                                        (and (vector? cmd) (some #{"ls-remote"} cmd))
+                                        "sha\trefs/heads/task/x\n"
+                                        :else "sha")}})]
         (is (true? (get-in (proto/persist-workspace! executor "c1" {:branch "task/x"})
                            [:data :persisted?])))
         (let [authed (credentialed-calls @calls)]

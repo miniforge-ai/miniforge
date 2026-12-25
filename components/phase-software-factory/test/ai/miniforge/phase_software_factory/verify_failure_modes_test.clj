@@ -84,6 +84,16 @@
       (let [r (verify/parse-test-output "No changed bricks to test" 0)]
         (is (true? (:passed? r)))
         (is (true? (:no-tests? r)))))
+    (testing "given bb test's no-project message + zero exit → passes as nothing to test"
+      (let [r (verify/parse-test-output "✓ No changed or affected projects since stable" 0)]
+        (is (true? (:passed? r)))
+        (is (true? (:no-tests? r)))))
+    (testing "given a no-project message, then another command's summary → the summary's counts"
+      (let [r (verify/parse-test-output
+               (str "✓ No changed or affected projects since stable\n" clean-text) 0)]
+        (is (true? (:passed? r)))
+        (is (= 5 (:test-count r)))
+        (is (not (:no-tests? r)))))
     (testing "'nothing to test' + non-zero exit -> fail, reflected as an error (not '0 errors')"
       (let [r (verify/parse-test-output "nothing to test" 1)]
         (is (false? (:passed? r)))
@@ -645,6 +655,15 @@
                                                              {:timeout-ms 1 :test-cmd "bb test"})))]
       (is (= :verify/timeout
              (get-in (verify/leave-verify (make-leave-ctx entered :implement)) [:phase :verdict]))))))
+
+(deftest ^{:stratum 2} a-capsule-run-stopped-before-its-summary-is-a-timeout-test
+  (doseq [[given output] [["no output" ""] ["output cut short" "Testing demo.a-test\n"]]]
+    (testing (str "given a capsule run stopped at its deadline with " given " → a timeout, not a repair")
+      (let [stopped (verify/run-tests-in-capsule!
+                     (constantly {:data {:stdout output :stderr "" :exit-code 124} :timed-out? true})
+                     :executor :env "/workspace" :timeout-ms 1)
+            left    (verify/leave-verify (make-leave-ctx (entered-result stopped) :implement))]
+        (is (= :verify/timeout (get-in left [:phase :verdict])))))))
 
 (deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
   ;; A counted failure's summary holds test names and counts, never a

@@ -26,6 +26,7 @@
    [ai.miniforge.agent-worker.controller :as controller]
    [ai.miniforge.agent-worker.fake :as fake]
    [ai.miniforge.agent-worker.lifecycle :as lifecycle]
+   [ai.miniforge.agent-worker.native :as native]
    [ai.miniforge.agent-worker.schema :as schema]
    [ai.miniforge.agent-worker.session :as session]
    [ai.miniforge.agent-worker.validation :as v]))
@@ -60,7 +61,8 @@
 (defn ^{:stratum 0} create-controller
   "A worker controller over `:workers` (selection keyword to worker), the
    agent-environment controller `:environment` (an `env/Controller`), and
-   `:clock`."
+   `:clock`. An optional trusted `:with-record!` port serializes a binding
+   and supplies an acknowledged record and synchronous publication function."
   [opts]
   (or (v/check v/ControllerOptions opts) (controller/create opts)))
 
@@ -71,12 +73,12 @@
    different content for the same attempt is refused."
   [wc acting grant lease submission]
   (or (v/check v/Acting acting v/MaybeGrant grant v/Lease lease schema/Submission submission)
-      (lifecycle/start! wc acting grant lease submission)))
+      (controller/execute! wc (:submission/binding submission) #(lifecycle/start! % acting grant lease submission))))
 
 (defn ^{:stratum 0} inspect
   "The session's `Status`. A completed session is evidence, not acceptance."
   [wc acting session]
-  (or (v/check v/Acting acting schema/Session session) (lifecycle/inspect wc acting session)))
+  (or (v/check v/Acting acting schema/Session session) (controller/execute! wc (:session/binding session) #(lifecycle/inspect % acting session))))
 
 (defn ^{:stratum 0} send-input!
   "Steer a session between turns: the next turn's session, or a refusal
@@ -84,26 +86,40 @@
    checked again, since each turn spends."
   [wc acting grant session text]
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Session session schema/NonBlank text)
-      (lifecycle/send-input! wc acting grant session text)))
+      (controller/execute! wc (:session/binding session) #(lifecycle/send-input! % acting grant session text))))
 
 (defn ^{:stratum 0} request-cancel!
   "Ask the running turn to stop: `{:cancel/requested? bool}`. Requested is
    not applied; `inspect` reports what happened."
   [wc acting session]
-  (or (v/check v/Acting acting schema/Session session) (lifecycle/request-cancel! wc acting session)))
+  (or (v/check v/Acting acting schema/Session session) (controller/execute! wc (:session/binding session) #(lifecycle/request-cancel! % acting session))))
 
 (defn ^{:stratum 0} persist-artifacts!
   "Persist what every turn of the session's attempt wrote through the
    environment's artifact store."
   [wc acting session]
-  (or (v/check v/Acting acting schema/Session session) (lifecycle/persist-artifacts! wc acting session)))
+  (or (v/check v/Acting acting schema/Session session) (controller/execute! wc (:session/binding session) #(lifecycle/persist-artifacts! % acting session))))
 
 (defn ^{:stratum 0} usage
-  "The session's `Usage`; a quantity the worker did not report is nil."
+  "The session's `Usage`; a quantity the worker did not report is nil. An
+   anomaly when the worker's report cannot be read."
   [wc acting session]
-  (or (v/check v/Acting acting schema/Session session) (lifecycle/usage wc acting session)))
+  (or (v/check v/Acting acting schema/Session session) (controller/execute! wc (:session/binding session) #(lifecycle/usage % acting session))))
 
 (defn ^{:stratum 0} fake-worker
   "An in-memory worker; `ai.miniforge.agent-worker.fake` documents its options."
   ([] (fake/create {}))
   ([opts] (fake/create opts)))
+
+(defn ^{:stratum 0} native-worker
+  "The native worker for `kind` on the llm backend of the same name
+   (`:worker/claude`, `:worker/codex`), or a `worker-unavailable` anomaly."
+  [kind]
+  (native/create kind))
+
+(defn ^{:stratum 0} governed-codex-worker
+  "Build the opt-in hosted Codex worker. The trusted composition supplies
+   the gateway URL. A supplied credential function delivers a short-lived
+   bearer to Codex on launch; otherwise the environment supplies it."
+  ([base-url] (native/create-governed-codex base-url))
+  ([base-url credential!] (native/create-governed-codex base-url credential!)))
