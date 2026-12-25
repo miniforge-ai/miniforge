@@ -39,17 +39,18 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
       interrupted before it starts still reaches its evidence line and a late interrupt reaches no other request.
    4. `relayed!`: a failure inside the gateway (`gateway-error`) gets the gateway's own `502` when nothing was
       sent yet. Once a response is under way it gets the interrupted event and close, so an open stream never
-      looks complete (§7.1, §5.8.7).
+      looks complete (§7.1, §5.8.7). Every send, the failure's included, goes through one wrapper that marks the
+      gateway's own close before http-kit's `:on-close` runs, so that close is not logged as `client-closed`.
    5. `start!`: http-kit on the gateway port at the bind address, with the request body bound and no `Server`
       header.
 2. `main`, new:
    1. `await-secret!`: waits for the secret file in the tmpfs, reads it once and deletes it. A file that does
       not parse gives nothing, and the parse error is not printed, since its message could quote the file.
    2. `context`: the relay context, with the redactor and the backend's `:stream-interrupted` event carrying the
-      catalog message. A value the redactor refuses (under 16 bytes, blank included, #3325) gives
-      `{:refusal :value-too-short}` and no context.
+      catalog message. A value the redactor refuses (under 16 bytes, #3325) gives `{:refusal :value-too-short}`,
+      and a value of whitespace alone, however long, gives `{:refusal :value-blank}`; neither gives a context.
    3. `-main`: starts the server and prints the ready line, or prints the system catalog's reason (`no-secret`,
-      `value-too-short`) on stderr and exits 1. The gateway never starts without a redactor.
+      `value-too-short`, `value-blank`) on stderr and exits 1. The gateway never starts without a redactor.
    4. `interrupted-event`: the event's data as one line of JSON (cheshire, bundled in babashka), so no message
       can break the frame.
 3. Catalogs: `:stream-interrupted` for the capsule; `system.edn` for the operator.
@@ -65,9 +66,12 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
    gets `502` before anything is sent and the interrupted event after a stream's headers; an upstream that
    accepts and never answers fails the transport with `HttpTimeoutException` at the configured timeout; a
    capsule disconnect, before or after the relay starts, interrupts the relay and gives one `client-closed`
-   entry, and the gateway's own close is not taken for one.
+   entry, and the gateway's own close is not taken for one, after a response or after a failure inside the
+   gateway, with or without a response under way; the fake channel's closing send calls `:on-close`, as
+   http-kit's does.
 3. Entry point: the secret file is read once and deleted, a missing or unparseable one gives nothing; the
-   context carries the interrupted event and the redactor; a blank or short value gives no context; each reason
+   context carries the interrupted event and the redactor; a blank or short value gives no context, and neither
+   do sixteen spaces or a longer mix of whitespace; each reason
    the gateway does not start has operator text.
 4. By hand, under babashka 1.12.217, against a local fake upstream: an event stream arrived in whole events, each
    redacted, with `Set-Cookie` dropped, and one evidence line with the route label.

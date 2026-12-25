@@ -39,24 +39,30 @@
 
 (deftest ^{:stratum 0} test-an-upstream-that-sends-no-headers-in-time-fails-the-transport
   ;; A listener that accepts and never answers; the wait for headers ends
-  ;; at the timeout, which the relay answers as `upstream-unavailable`.
+  ;; at the timeout, which the relay answers as `upstream-unavailable`. On
+  ;; a loaded JVM the connect itself can outlast 30 ms, and the JDK then
+  ;; throws the subclass HttpConnectTimeoutException.
   (with-open [listener (java.net.ServerSocket. 0 1 (java.net.InetAddress/getLoopbackAddress))]
     (let [send!  (server/java-transport (server/http-client) 30)
           thrown (try (send! {:method "POST" :url (str "http://127.0.0.1:" (.getLocalPort listener) "/v1/messages")
                               :headers {} :body (.getBytes "{}" "UTF-8")})
                       nil
                       (catch Exception e e))]
-      (is (= "java.net.http.HttpTimeoutException" (some-> thrown class .getName))))))
+      (is (instance? java.net.http.HttpTimeoutException thrown) (pr-str (some-> thrown class .getName))))))
 
 (defn- ^{:stratum 0} accepted
   "Runs the handler on an accepted request whose relay is `relay-fn`, with
    the channel's callbacks driven by `drive` (given on-open and on-close).
-   Returns the evidence entries logged within a second."
+   A closing send calls on-close, as http-kit's does. Returns the evidence
+   entries logged within a second."
   [relay-fn drive]
-  (let [logged (atom [])
-        one    (promise)]
-    (with-redefs [hk/as-channel (fn [_req callbacks] (drive callbacks) {:status 200})
-                  hk/send!      (fn [_ch _data _close?] true)
+  (let [logged    (atom [])
+        one       (promise)
+        callbacks (atom nil)]
+    (with-redefs [hk/as-channel (fn [_req cbs] (reset! callbacks cbs) (drive cbs) {:status 200})
+                  hk/send!      (fn [ch _data close?]
+                                  (when close? ((:on-close @callbacks) ch :server-close))
+                                  true)
                   relay/relay!  relay-fn]
       ((server/handler {:declaration fixture/declaration :token fixture/token}
                        #(do (swap! logged conj %) (deliver one true)))
@@ -112,16 +118,20 @@
     (is (= ["client-closed"] (map :reason entries)))))
 
 (deftest ^{:stratum 1} test-the-gateways-own-close-is-no-disconnect
-  (let [sent    (promise)
-        entries (accepted (fn [_ctx send! _req]
+  (let [entries (accepted (fn [_ctx send! _req]
                             (send! {:status 200 :body "x"} true)
-                            (deliver sent true)
                             {:status 200 :reason nil})
-                          (fn [{:keys [on-open on-close]}]
-                            (on-open ::channel)
-                            (deref sent 1000 nil)
-                            (on-close ::channel :server-close)))]
-    (is (= [{:route "POST /v1/messages" :status 200 :reason nil}] (map #(dissoc % :ms) entries)))))
+                          (fn [{:keys [on-open]}] (on-open ::channel)))]
+    (is (= [{:route "POST /v1/messages" :status 200 :reason nil}] (map #(dissoc % :ms) entries))))
+  (testing "nor is the close that ends a failure inside the gateway"
+    (doseq [[sends status] [[[] 502] [[[{:status 200 :headers {}} false]] 200]]]
+      (let [entries (accepted (fn [_ctx send! _req]
+                                (doseq [[data close?] sends] (send! data close?))
+                                (throw (IllegalStateException. "a gateway bug")))
+                              (fn [{:keys [on-open]}] (on-open ::channel)))]
+        (is (= [{:route "POST /v1/messages" :status status :reason "gateway-error"}]
+               (map #(dissoc % :ms) entries))
+            (str status))))))
 
 (defn- ^{:stratum 1} fail-after
   "Relays with a relay that sends `sends` and then throws. Returns

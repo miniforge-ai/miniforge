@@ -56,8 +56,13 @@
   (doseq [v ["" "sk-short"]]
     (is (= {:refusal :value-too-short}
            (main/context {:declaration fixture/declaration} {:token fixture/token :value v} ::transport))))
+  (testing "a value of whitespace alone, however long, gives none"
+    (doseq [v [(apply str (repeat redact/min-value-bytes " ")) (str "\t" (apply str (repeat 40 " ")) "\n")]]
+      (is (= {:refusal :value-blank}
+             (main/context {:declaration fixture/declaration} {:token fixture/token :value v} ::transport))
+          (pr-str v))))
   (testing "each reason the gateway does not start has operator text"
-    (doseq [k [:no-secret :value-too-short]]
+    (doseq [k [:no-secret :value-too-short :value-blank]]
       (is (str/includes? (messages/system k {:min redact/min-value-bytes}) "did not start") (name k)))
     (is (str/includes? (messages/system :value-too-short {:min redact/min-value-bytes}) "16 bytes"))))
 

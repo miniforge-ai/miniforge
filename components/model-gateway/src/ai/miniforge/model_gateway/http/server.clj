@@ -78,8 +78,10 @@
    that fails inside the gateway (§7.1 `gateway-error`) gets a `502` when
    nothing was sent yet; once a response is under way it gets the
    `:stream-interrupted` event and close, so an open stream never looks
-   complete. `state` records when the gateway itself closes the channel
-   (:done?). The catch is plain `try` for the reason `relay` gives."
+   complete. Every send goes through one wrapper, the failure's included,
+   so `state` records each close the gateway itself makes (:done?) before
+   http-kit's `:on-close` runs. The catch is plain `try` for the reason
+   `relay` gives."
   [ctx ch req state]
   (let [sent  (atom nil)
         send! (fn [data close?]
@@ -89,7 +91,7 @@
     (try (relay/relay! ctx send! req)
          (catch Throwable _
            (let [status @sent]
-             (hk/send! ch (if status (:interrupted-event ctx) (relay/gateway-response 502 :gateway-error)) true)
+             (send! (if status (:interrupted-event ctx) (relay/gateway-response 502 :gateway-error)) true)
              {:status (or status 502) :reason :gateway-error})))))
 
 (defn- ^{:stratum 0} closed-by-client!

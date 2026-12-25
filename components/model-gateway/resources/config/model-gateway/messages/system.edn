@@ -3,4 +3,7 @@
   "The model gateway received no credential before its wait ended, so it did not start."
 
   :value-too-short
-  "The model gateway's credential value is shorter than {min} bytes, so it did not start."}}
+  "The model gateway's credential value is shorter than {min} bytes, so it did not start."
+
+  :value-blank
+  "The model gateway's credential value is only whitespace, so it did not start."}}

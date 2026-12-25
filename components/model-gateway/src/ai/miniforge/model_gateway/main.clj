@@ -32,7 +32,8 @@
    [ai.miniforge.model-gateway.redact :as redact]
    [cheshire.core :as json]
    [clojure.edn :as edn]
-   [clojure.java.io :as io]))
+   [clojure.java.io :as io]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,13 +75,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} context
-  "The relay context for `config` and `secret`, with `transport`, or
-   `{:refusal :value-too-short}` when the value gets no redactor
-   (`redact/redactor`): the gateway does not start without one."
+  "The relay context for `config` and `secret`, with `transport`, or a
+   refusal: `{:refusal :value-too-short}` when the value gets no redactor
+   (`redact/redactor`), and `{:refusal :value-blank}` for a value of
+   whitespace alone, however long. The gateway does not start with
+   either."
   [{:keys [declaration upstream max-body max-event]} {:keys [token value]} transport]
-  (let [redactor (redact/redactor value token)]
-    (if (:refusal redactor)
-      redactor
+  (let [redactor (redact/redactor value token)
+        refusal  (or (:refusal redactor) (when (str/blank? value) :value-blank))]
+    (if refusal
+      {:refusal refusal}
       {:declaration       declaration
        :upstream          upstream
        :token             token
