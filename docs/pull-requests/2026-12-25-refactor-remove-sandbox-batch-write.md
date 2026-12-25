@@ -40,6 +40,9 @@ A search of `components`, `bases`, `projects` and `development` finds these call
    remaining e2e tests still write files in the container (`sandbox-write-file-e2e-test`) and write, stage and commit
    there (`sandbox-git-operations-e2e-test`, `sandbox-full-pipeline-clojure-image-test`). A removed e2e test covered
    no function this PR keeps.
+4. The pre-commit stratum autofix relabelled `sandbox_e2e_test.clj`, which had no stratum labels. Its functions and
+   tests now carry `^{:stratum n}` under Layer 0 to 2 headers, `*containers*` moved up to Layer 0, and the
+   `use-fixtures` call moved to the end of the file. That change is kept, as the hook made it; no test changed.
 
 ## Testing Plan
 
@@ -48,15 +51,18 @@ A search of `components`, `bases`, `projects` and `development` finds these call
    a copy changes nothing.
 3. A search for the five removed names in `components`, `bases`, `projects`, `development`, `docs/design` and
    `specs` finds only `release-executor.files/write-and-stage-files!`, a separate function in another namespace.
-4. The e2e namespace loads. Its tests need Docker and the task-runner image, so they were not run.
+4. The e2e namespace loads, before and after the autofix relabel. Its tests need Docker and the task-runner image,
+   so they were not run.
 
 ### Results
 
 1. `sandbox_test`: 46 tests, 127 assertions, no failure. The release-executor suite, 17 namespaces: 325 tests, 1043
    assertions, no failure.
-2. clj-kondo: no error or warning. stratum-lint: no finding; `--fix` changes nothing.
+2. clj-kondo: no error or warning. stratum-lint: no finding in the two component files. The pre-commit hook's
+   autofix relabelled the e2e file, as Changes item 4 says.
 3. The search finds only `release-executor.files/write-and-stage-files!`.
-4. `ai.miniforge.workflow.sandbox-e2e-test` loads.
+4. `ai.miniforge.workflow.sandbox-e2e-test` loads, before and after the relabel, and registers its three tests and
+   its fixture.
 
 ## Deployment Plan
 
