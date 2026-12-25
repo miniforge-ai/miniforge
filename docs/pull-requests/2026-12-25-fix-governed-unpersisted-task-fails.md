@@ -97,8 +97,11 @@ reports `:on-remote? true`, which clears the set as a push does.
    `track-unpersisted`, to the same persist result.
 5. The anomaly carries `:execution/unpublished-phases`, and its message names them. The catalog text says the work
    was not pushed and no later push carried it.
-6. `checkpoint_store_records.clj`: `:execution/pushed-sha` and `:execution/unpublished-phases` are checkpointed,
-   so a resumed task keeps them. `context.clj` documents both keys.
+6. `context.clj` documents both new keys. They live only in a run's context, not in its checkpoint
+   (`persisted-execution-keys` does not list them), and are read only for a DAG task's result. A DAG task always
+   starts with an empty set, since no DAG task starts from a checkpoint: `task-sub-opts` passes no resume options,
+   and a resumed parent runs each unfinished task fresh. A future DAG-task resume would need to decide what to
+   carry.
 
 The check sits where a DAG task is judged done, not in the runner. A run's FSM reaches `:completed` inside the
 phase step, before that step's boundary persist runs, and a terminal state is not rewritten
@@ -136,7 +139,6 @@ held commit.
       4. Two `execute-phase` steps, with the phase step and the boundary persist stubbed: a rejected push, then a
          pushed one. The phase is unpersisted and unpublished after the first, both cleared after the second, and
          the commit recorded.
-   3. `checkpoint_store_test`: `:execution/pushed-sha` and `:execution/unpublished-phases` survive a checkpoint.
 2. JVM, `components/dag-executor`:
    1. `workspace_test`, with a stubbed exec-fn: a held persist, with changes and with a clean worktree, runs no
       `ls-remote` and no push. With a clean worktree it reports HEAD held back and commits nothing; a HEAD that
@@ -175,7 +177,7 @@ held commit.
    `runner_iteration_control_test`, `runner_extended_test`, `runner_environment_test`,
    `environment_notifications_test`, `stop_signal_test`, `dag_orchestrator_test`, `dag_resilience_failover_test`,
    `dag_finalize_test` and `runner_test`: 180 tests, 533 assertions, no failure.
-2. The new tests take 0.1 ms to 0.2 ms each, warm. The checkpoint round trip takes 43.8 ms.
+2. The new tests take 0.1 ms to 0.2 ms each, warm.
 3. Each mutant fails tests, out of 22 tests and 70 assertions in the two namespaces:
    1. The final check removed: 11 failures and 3 errors.
    2. The check applied in local mode too: 2 failures.
@@ -191,7 +193,7 @@ held commit.
    1. `workspace_test`, `oci_cli_test`, `executor_test`, `interface_test`, `worktree_detached_persist_test` and
       `worktree_test`, with `dag_task_execution_test`, `environment_notifications_test`, `gate_denied_persist_test`,
       `runner_environment_persist_test`, `runner_environment_test`, `runner_extended_test` and
-      `checkpoint_store_test`: 297 tests, 954 assertions, no failure.
+      `checkpoint_store_test`: 296 tests, 952 assertions, no failure, with the checkpoint keys dropped.
    2. The new and changed tests take 0.0 ms to 0.2 ms each, warm. The changed `oci_cli_test` test stubs the
       container's git config count, as its neighbours do, so it starts no runtime process.
    3. Mutants 9 to 16 each fail tests, out of 127 tests in the four namespaces they run against: 3, 3, 1, 1, 3, 3,
@@ -208,20 +210,12 @@ branch and phases.
 
 ## Known Limits
 
-1. A held persist with nothing to commit counts as unpublished when its HEAD differs from the commit this run last
-   put on the branch, even when the remote branch is already at HEAD because something outside this run put it
-   there. If no later boundary pushes or finds the branch at HEAD, the task fails although its work is on the
-   remote. In a completed run only an unreadable secrets scan holds the last boundary: a phase a gate denied does
-   not end a completed run, since its `:on-fail` goes to an earlier phase and the phases after that run again. So
-   this needs the scan to fail to read the capsule checkout at the last boundaries while the persist's own git
-   commands work.
-2. A governed resume does not start from the base. `acquire-execution-environment!` passes the resume workspace's
-   `:branch`, the task branch its last pushed persist announced, to the bootstrap clone. The new capsule
-   therefore starts at that branch's last pushed commit. A commit held back before the run stopped existed only in
-   the old capsule. The checkpoint keeps `:execution/unpublished-phases`, so its phase stays unpublished after the
-   resume. The first persist after the resume that pushes, or finds the branch at HEAD, clears it, as it does for
-   any earlier commit, so a resumed task can be done without a commit that was held back before it stopped. Before
-   this PR such a task reported done as well.
+A held persist with nothing to commit counts as unpublished when its HEAD differs from the commit this run last put
+on the branch, even when the remote branch is already at HEAD because something outside this run put it there. If
+no later boundary pushes or finds the branch at HEAD, the task fails although its work is on the remote. In a
+completed run only an unreadable secrets scan holds the last boundary: a phase a gate denied does not end a
+completed run, since its `:on-fail` goes to an earlier phase and the phases after that run again. So this needs the
+scan to fail to read the capsule checkout at the last boundaries while the persist's own git commands work.
 
 ## Related Issues/PRs
 

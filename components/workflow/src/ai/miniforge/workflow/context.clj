@@ -70,10 +70,13 @@
    :execution/redirect-count   — Derived from machine context
    :execution/unpersisted-phases — Phases whose boundary persist committed
                                  nothing; the next boundary commit names them
-   :execution/pushed-sha       — The commit a boundary persist last pushed
+   :execution/pushed-sha       — The commit a boundary persist last put on
+                                 the remote branch
    :execution/unpublished-phases — Phases whose boundary persist did not
-                                 push their work, until a later persist
-                                 pushes
+                                 put their work on the remote, until a
+                                 later persist does. Both live only in the
+                                 run's context, not its checkpoint, and
+                                 are read only for a DAG task's result
    :execution/gate-failure-history — Every gate-denied phase result's
                                  {:phase :gate-failures}, oldest first;
                                  :execution/phase-results keeps only the

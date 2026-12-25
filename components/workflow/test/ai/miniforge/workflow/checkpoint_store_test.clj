@@ -239,23 +239,6 @@
                                          (:execution/id ctx) {:checkpoint/root checkpoint-root}))]
         (is (= #{:implement} (:execution/unpersisted-phases snapshot)))))))
 
-(deftest ^{:stratum 0} test-the-push-tracking-survives-a-checkpoint
-  ;; Dropped at checkpoint, a resumed governed task that pushes nothing new
-  ;; would report no commit for its dependents to merge.
-  (testing "given a context with a pushed commit and an unpublished phase → its checkpoint carries both"
-    (checkpoint-test-support/call-with-temp-checkpoint-root
-      (fn [checkpoint-root]
-        (let [commit   (apply str (repeat 40 "1"))
-              workflow {:workflow/id :test :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
-              ctx      (assoc (ctx/create-context workflow {:task "Test"} {:checkpoint/root checkpoint-root})
-                              :execution/pushed-sha commit
-                              :execution/unpublished-phases #{:release})
-              _        (checkpoint-store/persist-execution-state! ctx)
-              snapshot (:machine-snapshot (checkpoint-store/load-checkpoint-data
-                                           (:execution/id ctx) {:checkpoint/root checkpoint-root}))]
-          (is (= commit (:execution/pushed-sha snapshot)))
-          (is (= #{:release} (:execution/unpublished-phases snapshot))))))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} persist-and-load-checkpoint-data-test
