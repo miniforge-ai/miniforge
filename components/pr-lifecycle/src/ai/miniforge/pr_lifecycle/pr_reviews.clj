@@ -16,13 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.pr-reviews
-  "A PR's submitted reviews: reading them from GitHub, where each reviewer
-   stands, and which comments ask for a change."
+  "A PR's submitted reviews and comments: reading them from GitHub, where
+   each reviewer stands, and which comments ask for a change."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.pr-poller :as pr-poller]
+   [ai.miniforge.schema.interface :as schema]
    [cheshire.core :as json]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -62,6 +64,27 @@
           :comment/author-association author-association
           :comment/created-at submitted-at})))
 
+(def ^{:stratum 0} comment-endpoints
+  "The REST endpoints of a PR's inline and conversation comments, each with
+   the :comment/type its comments get."
+  [["pulls" :review-comment] ["issues" :issue-comment]])
+
+(defn- ^{:stratum 0} comments-command
+  [endpoint pr-number]
+  ["gh" "api" (str "repos/{owner}/{repo}/" endpoint "/" pr-number "/comments?per_page=100")])
+
+(defn- ^{:stratum 0} normalize-rest-comment
+  "A REST comment in the shape `pr-poller/fetch-pr-comments` gives."
+  [comment-type {:keys [id body user author_association created_at path line original_line]}]
+  (cond-> {:comment/id id
+           :comment/body body
+           :comment/author (:login user)
+           :comment/author-association author_association
+           :comment/created-at created_at
+           :comment/type comment-type}
+    path (assoc :comment/path path)
+    (or line original_line) (assoc :comment/line (or line original_line))))
+
 (def ^{:stratum 0} requester-categories
   "Categories besides :change-request that reach a fix from a reviewer
    whose review requests changes, however the comment is worded."
@@ -78,6 +101,21 @@
       (dag/err :gh-output-unparseable (ex-message e) {:raw output}))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} read-comments
+  "The comments at one of `comment-endpoints` as an ok result of a vector,
+   or an error result when gh fails or prints no JSON list of comments."
+  [worktree-path pr-number [endpoint comment-type]]
+  (let [result (ci-checks/run-gh-command (comments-command endpoint pr-number) worktree-path)
+        output (:output (:data result))
+        parsed (if (dag/ok? result) (parse-json output) result)
+        comments (when (sequential? (:data parsed))
+                   (mapv #(normalize-rest-comment comment-type %) (:data parsed)))]
+    (cond
+      (dag/err? parsed) parsed
+      (and comments (every? #(schema/valid? pr-poller/PrComment %) comments)) (dag/ok comments)
+      :else (dag/err :gh-output-unparseable (messages/system-t :review/no-comments-list)
+                     {:raw output}))))
 
 (defn- ^{:stratum 1} for-the-fix?
   "True when a classified comment asks for a change, or is a question or a
@@ -126,6 +164,15 @@
                                                  :trusted-authors trusted-authors)]
     (filterv #(for-the-fix? requester-set %) (:all classified))))
 
+(defn ^{:stratum 2} fetch-comments
+  "Read PR `pr-number`'s inline and conversation comments, as an ok result
+   of {:comments [...]}. Unlike `pr-poller/fetch-pr-comments`, which returns
+   what it can, this is an error result unless both are read and parsed."
+  [worktree-path pr-number]
+  (let [results (mapv #(read-comments worktree-path pr-number %) comment-endpoints)]
+    (or (first (filter dag/err? results))
+        (dag/ok {:comments (into [] (mapcat :data) results)}))))
+
 (defn ^{:stratum 2} fetch-pr-reviews
   "Read the reviews of PR `pr-number` and GitHub's decision on them."
   [worktree-path pr-number]
@@ -138,4 +185,5 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (fetch-pr-reviews "." 2837))
+  (fetch-pr-reviews "." 2837)
+  (fetch-comments "." 2837))

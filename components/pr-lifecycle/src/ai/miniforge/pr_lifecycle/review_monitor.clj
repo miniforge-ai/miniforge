@@ -209,7 +209,7 @@
   [monitor logger]
   (let [{:keys [pr-number worktree-path required-approvals comment-tracker trusted-authors]} @monitor
         reviews-result (pr-reviews/fetch-pr-reviews worktree-path pr-number)
-        comments-result (pr-poller/fetch-pr-comments worktree-path pr-number)
+        comments-result (pr-reviews/fetch-comments worktree-path pr-number)
         self-author (resolve-self-author @monitor)]
     (swap! monitor assoc
            :self-author self-author
