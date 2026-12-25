@@ -1,0 +1,107 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(phase-software-factory): a governed implement builds no context pack from a stale host worktree
+
+## Overview
+
+A governed run's implement phase built its context pack, and the file contents it shows the agent, from the host
+worktree. In governed mode that worktree is a placeholder cut on the host, and the agent's work happens in the
+capsule. When the two are at different commits, the agent was shown files the capsule does not hold. Implement now
+builds its context pack from the host worktree only when the host worktree is at the commit the capsule's clean
+workspace is at. Otherwise it builds no pack and reads the files in scope from the capsule. It records which one it
+used, and says so at warn level when it has no repository index.
+
+## Motivation
+
+Governed acquisition builds a host worktree first, then the capsule (`governed_environment/acquire!`). Implement's
+`build-context-pack` indexes `:execution/worktree-path`, the host worktree, and `resolve-existing-files` takes the
+pack's `:existing-files` before it reads anything from the capsule.
+
+The two differ in a governed DAG chain A → B. B's base branch is `task/A`, which exists only on the remote. The host
+cannot cut B's placeholder from it, and `create-empty-worktree` falls back to the host's HEAD. B's capsule clones
+`task/A`. B's agent was shown the files from before A's work, while its capsule held A's work. #3351 makes DAG tasks
+governed in a governed run, which makes this case reachable. A standalone governed run on a host behind the remote
+had the same mismatch.
+
+Fetching `task/A` into the host to cut the placeholder from it is ruled out: a checkout runs the host's hooks and
+the tree's `.gitattributes` filters on content the capsule made.
+
+## Changes in Detail
+
+1. `implement_context.clj`:
+   1. `capsule-head` (layer 0): `git rev-parse HEAD` in the capsule's workspace, through `:execution/execute-fn`.
+      Nil when `git status --porcelain` shows any change, or when either command fails or throws. A capsule with
+      uncommitted changes holds more than its commit.
+   2. `host-head` (layer 0): `git rev-parse HEAD` in the host worktree, or nil when git fails there.
+   3. `context-source` (layer 1): `:worktree` for a run with no `:execution/execute-fn` (a local run, whose worktree
+      is its workspace), without running git. In governed mode, `:worktree` when both heads are known and equal,
+      else `:capsule`. A commit either side cannot read counts as not equal.
+2. `implement.clj`:
+   1. `build-implement-task` decides the source once, when there is no cached pack, and builds the host pack only
+      for `:worktree`. For `:capsule`, `resolve-existing-files` reads the files in scope from the capsule
+      (`load-files-from-capsule`, unchanged). It returns the source as `:context-source`.
+   2. `enter-implement` carries the source as `:execution/context-source`, so later attempts reuse it as they reuse
+      the cached files and pack. On first use of `:capsule` it logs `:implement/context-from-capsule` at warn level,
+      with its text from the catalog. The result's output carries `:code/context-source`, which travels with the
+      implement artifact as `:code/base-refs` does.
+3. `config/phase/messages/en-US.edn`: `:implement/context-from-capsule`.
+
+A governed run whose host worktree and capsule are at different commits has no repository index or search ranking
+in implement. A context pack built inside the capsule is the follow-up that restores it.
+
+## Testing Plan
+
+1. JVM, `components/phase-software-factory`, new `implement_context_source_test`. The capsule is a fake
+   `:execution/execute-fn`, and the host worktree's commit a stub of `host-head`.
+   1. A local run is `:worktree`, and no git runs.
+   2. A host worktree at the capsule's commit, with a clean capsule: `:worktree`. The host pack is built, and its
+      files are the ones shown.
+   3. An A → B chain: the host worktree at the host's commit, the capsule at task A's. `:capsule`, no host pack is
+      built, and the file shown is the capsule's, read with `cat`.
+   4. Not equal: a host worktree git cannot read, as a placeholder with no base commit; a capsule whose rev-parse
+      fails; a capsule with an uncommitted change; a capsule exec that throws.
+   5. `enter-implement`: the context carries `:execution/context-source :capsule`, the output carries
+      `:code/context-source :capsule`, and the warning is logged once with catalog text. A later attempt with the
+      source recorded logs nothing.
+2. JVM, `projects/miniforge`, new `implement_context_source_integration_test`, with a real host git repository
+   in a temp directory, hooks off, deleted after. Each test spawns git several times, so it sits with the
+   project's tests.
+   1. `host-head` reads the repository's commit. It gives nil for a directory that is not a repository, and for a
+      repository with no commit, where `git rev-parse HEAD` prints `HEAD` and exits 128.
+   2. Through `build-implement-task` with the real `host-head` and context pack: the capsule at task A's commit
+      gives the capsule's file and no host pack; the capsule at the host's commit gives the host pack.
+3. Mutants, each run against both namespaces:
+   1. Always use the host pack.
+   2. Ignore a capsule's uncommitted changes.
+   3. Do not record the source in the output.
+   4. Ignore git's exit code on the host.
+4. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
+   `implement_spend_test` and `implement_retry_integration_test`.
+5. stratum-lint check, then `--fix` on a copy. clj-kondo.
+
+### Results
+
+To be filled in from the run before push.
+
+## Deployment Plan
+
+No configuration change. A governed implement whose host worktree is not at its capsule's commit now reads its
+files from the capsule and has no repository index. It logs `:implement/context-from-capsule` at warn level when
+that happens. A local run is unchanged and runs no extra git.
+
+## Related Issues/PRs
+
+1. #3351 makes a governed run's DAG tasks governed. Its review found this mismatch in a governed A → B chain.
+2. A context pack built inside the capsule, so a governed run keeps its repository index, is planned next.
+
+## Checklist
+
+- [x] A governed implement builds a host context pack only when the host worktree is at the capsule's commit
+- [x] Otherwise its files come from the capsule
+- [x] Which source it used is recorded, and a run with no index logs a warning from the catalog
+- [x] Local mode is unchanged
+- [ ] Every Copilot finding fixed or answered
