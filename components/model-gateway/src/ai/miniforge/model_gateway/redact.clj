@@ -29,7 +29,7 @@
    [clojure.string :as str])
   (:import
    (java.nio.charset StandardCharsets)
-   (java.util Base64 Base64$Encoder)
+   (java.util Arrays Base64 Base64$Encoder)
    (java.util.regex Pattern)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -90,6 +90,17 @@
     (into [(.encodeToString encoder b) (.encodeToString unpadded b)]
           (map aligned [0 1 2]))))
 
+(defn ^{:stratum 0} base64-source
+  "The longest prefix of `token-bytes` whose length is congruent to `n`
+   modulo 3: the bytes the token's base64 forms come from when they replace
+   the forms of an `n`-byte value. Each replacement then ends in a partial
+   group of the same size, with the same padding, as the form it replaces,
+   so an echo inside a longer base64 string still decodes (§5.8.8). A
+   decoded echo holds the token less up to its last 2 bytes."
+  ^bytes [^bytes token-bytes n]
+  (let [k (alength token-bytes)]
+    (Arrays/copyOf token-bytes (int (- k (mod (- k n) 3))))))
+
 (defn ^{:stratum 0} redact
   "`s` (latin-1) with every form of the value replaced, matched exactly:
    for bodies and header values."
@@ -108,19 +119,22 @@
 (defn ^{:stratum 1} forms
   "Every form of `b` that §5.8.8 matches, in a fixed order, as latin-1
    strings: raw, hex lower and upper, then base64 standard and URL-safe.
-   An entry is nil when `b` is too short to have that form."
-  [^bytes b]
-  (let [h (hex b)]
-    (-> [(bytes->latin1 b) h (str/upper-case h)]
-        (into (base64-forms (Base64/getEncoder) b))
-        (into (base64-forms (Base64/getUrlEncoder) b)))))
+   The base64 forms are those of `b64`, `b` unless given. An entry is nil
+   when the bytes are too short to have that form."
+  ([^bytes b] (forms b b))
+  ([^bytes b ^bytes b64]
+   (let [h (hex b)]
+     (-> [(bytes->latin1 b) h (str/upper-case h)]
+         (into (base64-forms (Base64/getEncoder) b64))
+         (into (base64-forms (Base64/getUrlEncoder) b64))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} redactor
   "A redactor of credential `value` by `token`, both strings. Each form of
    the value is replaced by the token's form at the same position in
-   `forms`. A value form that occurs twice keeps its first replacement.
+   `forms`, its base64 forms taken from `base64-source`. A value form that
+   occurs twice keeps its first replacement.
    The name pattern matches the same forms without regard to ASCII case;
    forms that differ only in case (hex lower and upper) share one key, the
    first form's, with that form's token replacement. Returns
@@ -131,9 +145,10 @@
   (let [value-bytes (.getBytes (str value) StandardCharsets/UTF_8)]
     (if (< (alength value-bytes) min-value-bytes)
       {:refusal :value-too-short}
-      (let [pairs        (->> (map vector
+      (let [token-bytes  (.getBytes token StandardCharsets/UTF_8)
+            pairs        (->> (map vector
                                    (forms value-bytes)
-                                   (forms (.getBytes token StandardCharsets/UTF_8)))
+                                   (forms token-bytes (base64-source token-bytes (alength value-bytes))))
                               (filter (comp seq first)))
             first-wins   (fn [key-of]
                            (reduce (fn [m [v t]] (let [k (key-of v)] (if (contains? m k) m (assoc m k (or t "")))))

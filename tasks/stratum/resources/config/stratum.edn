@@ -1,0 +1,7 @@
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+{:stratum/revision "ccde3a1182a3c68e6579a10bcc18506db3a5e469"
+ :stratum/max-frame-bytes 4194304
+ :stratum/batch-files 64
+ :stratum/tool-timeout-ms 30000
+ :stratum/client-timeout-ms 90000
+ :stratum/shutdown-ms 1000}

@@ -4,10 +4,13 @@
 (ns ai.miniforge.event-stream.attested
   "Controller-only publication into an exclusively owned, per-run durable journal."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.event-stream.boundary.publication-input :as input]
             [ai.miniforge.event-stream.commit-model :as model]
+            [ai.miniforge.event-stream.journal-record :as record]
             [ai.miniforge.event-stream.journal-storage :as storage]
             [ai.miniforge.event-stream.attested-receipt :as receipt]
+            [ai.miniforge.workflow-identity.interface :as identity]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,7 +41,30 @@
       (and (= signed receipt) (receipt/verified? controller owner receipt)) receipt
       :else (receipt/refused signed))))
 
+(defn- ^{:stratum 0} receipt-sample [controller event]
+  ;; Exercise the real binding shape, issuer and key ID without minting a receipt.
+  ;; UUIDs and hex SHA-256 fields have fixed widths. Use non-hex signature padding
+  ;; and the widest supported counters so the sample cannot be mistaken for evidence.
+  (let [owner {:workflow/id (:workflow/id event)
+               :workflow/identity-digest (apply str (repeat 64 "0"))
+               :workflow/attempt-id (random-uuid)
+               :authority/fence-generation Long/MAX_VALUE}
+        record (assoc (merge event owner) :event/sequence-number Long/MAX_VALUE)]
+    (try+
+      (when-let [value (identity/unsigned-record-binding controller owner (:event/type event)
+                                                        (str (:event/id event)) record)]
+        (assoc record :record/binding (assoc value :binding/signature (apply str (repeat 64 "x")))))
+      (catch IllegalArgumentException _ nil))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} portable-draft? [controller draft]
+  (let [prepared (when (clean-draft? draft) (input/prepare draft))]
+    (boolean
+     (when (vector? prepared)
+       (let [[scope clean] prepared]
+         (when-let [sample (receipt-sample controller clean)]
+           (string? (artifact/encode-snapshot (record/wrap-event scope sample)))))))))
 
 (defn- ^{:stratum 1} publish! [store controller owner [scope clean]]
   (let [state (get-in store [:journal :state])]
