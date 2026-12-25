@@ -136,6 +136,13 @@
     (is (nil? (sut/backend-command registry unlisted-backend)))))
 
 (deftest ^{:stratum 2} test-backend-follows-the-cli-order
+  (testing "given a --backend flag → the flag's backend, over the spec, env var and user config"
+    (is (= claude-backend
+           (sut/select-backend {:flag-backend claude-backend
+                                :spec codex-spec
+                                :env-backend (name codex-backend)
+                                :user-config user-config
+                                :backend-config backend-config}))))
   (testing "given a spec that names a backend → the spec's backend, over the env var and user config"
     (is (= codex-backend
            (sut/select-backend {:spec codex-spec
@@ -164,4 +171,7 @@
     (let [spec-file (str (fs/path dir "task.spec.edn"))]
       (spit spec-file (pr-str codex-spec))
       (testing "given an EDN spec that names a backend → that backend, whatever the environment holds"
-        (is (= codex-backend (sut/run-backend backend-config spec-file)))))))
+        (is (= codex-backend (sut/run-backend backend-config spec-file nil))))
+      (testing "given a --backend flag as well → the flag's backend, over the spec file's"
+        (is (= claude-backend
+               (sut/run-backend backend-config spec-file claude-backend)))))))

@@ -44,3 +44,14 @@
           (is (= "env-1" (:environment-id (dag/unwrap r))))
           (is (= {:repo-url "https://github.com/o/r.git" :branch "feature/x"} @acquired))
           (is (false? @cloned?)))))))
+
+(deftest ^{:stratum 0} setup-sandbox-context-carries-the-capsule-metadata-test
+  (testing "the acquired capsule's metadata reaches the run's context, so a
+            governed run can warn about its egress (N11-delta-2 EG.41)"
+    (with-redefs [dag/prepare-runtime-executor! (fn [_] (dag/ok {:executor :executor}))
+                  dag/acquire-environment!      (fn [& _] (dag/ok {:environment-id "env-1"
+                                                                   :metadata {:egress/open? true}}))
+                  clone-target/infer-repo-url   (fn [_ _] "https://github.com/o/r.git")
+                  clone-target/infer-branch     (fn [_ _] "main")]
+      (let [[context _release] (sut/setup-sandbox-context {} true {} {} true)]
+        (is (= {:egress/open? true} (:environment-metadata context)))))))
