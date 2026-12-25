@@ -450,7 +450,7 @@ gateway program and the executor contain no backend-specific code.
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
-server library adds `Content-Length: 0` to any other response to `HEAD` (§5.8.7 item 7):
+server library adds `Content-Length` to any other response to `HEAD` (§5.8.7 item 7):
 
 ```clojure
 :routes [{:method "POST" :path "/v1/messages"}
@@ -729,12 +729,11 @@ events and reads every other response to its end before sending any of it.
    out, such a failure gets `502` with `gateway-error`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
-7. **Bodyless responses.** A relayed `204`, `304` or response to `HEAD`, and a `:local` `204`, get no body and no
-   `Content-Length` (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers.
-   Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for a `204` or `304` whose
-   body is nil, but adds `Content-Length` to any other response to `HEAD`: `0` for a nil body, else the body's
-   length; §5.8.1 keeps `HEAD` routes `:local`, and §5.8.11 item 9 covers a refusal. The one in babashka 1.12.217
-   also adds it to every `304` and to a `204` whose body is empty.
+7. **Bodyless responses.** A relayed `204` or `304`, and a `:local` `204`, get no body and no `Content-Length`
+   (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers. No response to `HEAD` is
+   relayed (§5.8.1). Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for a
+   `204` or `304` whose body is nil, and adds `Content-Length` to any other response to `HEAD`, which §5.8.11
+   item 9 covers. The one in babashka 1.12.217 also adds it to every `304` and to a `204` whose body is empty.
 
 The upstream client reports a body cut short, under a `Content-Length` or chunked framing or an HTTP/2 reset, as
 an I/O error, not as its end. A body whose end is the closing of an HTTP/1.1 connection has no such signal: there
@@ -821,7 +820,10 @@ declares, such as `GET`.
 8. The server library adds `Content-Type: text/html; charset=utf-8` to a relayed response other than a `304`
    that has none, such as an upstream `204` without one.
 9. A refusal to `HEAD` has no body but carries the server library's `Content-Length` of its refusal text, which a
-   `GET` of the same request need not match (measured in babashka 1.13.231).
+   `GET` of the same request need not match. This is a known deviation from RFC 9110 §8.6, which allows that
+   field in a response to `HEAD` only when it equals the `GET`'s. The server library causes it: it adds the field
+   to every response to `HEAD` but a `204` or `304` with a nil body, and its `0` for a nil body matches no better
+   (measured in babashka 1.13.231).
 10. The provider check (§5.8.1) reads the capsule's env only. A settings file the agent writes inside the capsule
     can still set a `:provider-env` variable, and its run then fails with the provider's error.
 
@@ -1349,7 +1351,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
 | N11D2.EG.35 | MUST | At the gateway, answer a declared `:local` route itself without a credential and send it nowhere; on every other route accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
-| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a `204`, a `304` or a response to `HEAD` with no body and no `Content-Length`; end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
+| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a relayed `204` or `304`, and a `:local` `204`, with no body and no `Content-Length`, and a refusal to `HEAD` with no body (§5.8.11 item 9); end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
 | N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the networks §5.8.2 gives the launch's profile, each network the executor creates labeled with the ownership id and given a bridge name it chose; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 | N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
 | N11D2.EG.39 | MUST | Run a governed gateway launch with no profile under `:standard`; refuse one under `:none` with `:egress/gateway-needs-network` and one under `:full` with `:egress/profile-forbidden`, before any network or container exists (§5.8.2). |
