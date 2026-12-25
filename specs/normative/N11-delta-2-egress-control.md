@@ -985,8 +985,8 @@ digest before launch, as `:runtime/require-image-digest-pin` (N11-delta §6) req
 security gate checks the sidecar's launch plan as it checks the capsule's.
 
 The model gateway (§5.8) runs from its own image, `:gateway` in `images.edn`
-(`docker.io/miniforge/task-gateway:latest`), whichever image the capsule uses. The task image build makes it
-locally, with the same build path and checks as the clojure task image:
+(`docker.io/miniforge/task-gateway:latest`), whichever image the capsule uses. The executor builds it locally,
+with the same pins and download checks as the clojure task image:
 
 1. `FROM` the eclipse-temurin 21 JDK digest that `Dockerfile.task-runner-clojure` already pins:
    `docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d`.
@@ -1002,7 +1002,8 @@ produced. At the first gateway acquisition of the miniforge process it builds th
 context, with the runtime's `--iidfile` option, and keeps the id that file holds, keyed by the sha256 of the
 bundled context. Later acquisitions in the process reuse it. The runtime's layer cache makes a repeat build
 fast, and nothing persists the id across processes. The sidecar runs with that id and `--pull=never`. An image
-found by name is never run, whether a build made it or a pull did.
+found by name is never run, whether a build made it or a pull did. A build that fails, or writes no id, fails the
+acquisition with `:egress/gateway-image-failed` before anything else of the launch exists.
 
 The gateway program is the `model-gateway` component. Its interface lists the classpath files that make up the
 program: its own namespaces and catalog, and the `messages` component it reads the catalog with. The executor
