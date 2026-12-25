@@ -27,15 +27,18 @@
 
 (def ^:private ^{:stratum 0} token
   "A token a quote's written end may not fall inside: a keyword's `:` or
-   `::`, or a name, the letters, digits and punctuation of a symbol,
+   `::`, a run of dots such as `..`, or a name. A name is an optional `.`,
+   as in `.getName`, then the letters, digits and punctuation of a symbol,
    keyword name or number, as `+` in `try+`, `-` in `try-self-healing`,
    `?` in `valid?`, `'` in `x'` and `#` in `x#`. A `.` or `:` is inside a
    name only before more of it, as in `clojure.string`, `a:b` and `1.5`,
    so the full stop or colon that ends prose ends it. The colons are a
    token of their own, so `p/x` is whole in `:p/x`, but `:u/k` starts
    inside the `::` of `::u/k`. A `'` or `#` does not start a name: in
-   `'foo` and `#'foo` they are the reader's."
-  #"::?|[\p{L}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{N}*+!?'<>=/$%&|_#-]))*")
+   `'foo` and `#'foo` they are the reader's. A name's repetition is
+   possessive, so a long run matches without the regex engine recursing
+   once per character."
+  #"::?|\.?[\p{L}\p{N}*+!?<>=/$%&|_-](?:[\p{L}\p{N}*+!?'<>=/$%&|_#-]|[.:](?=[\p{L}\p{N}*+!?'<>=/$%&|_#-]))*+|\.+")
 
 (defn- ^{:stratum 0} run-char?
   "True when character C can be part of a `token`: a letter, a digit, or

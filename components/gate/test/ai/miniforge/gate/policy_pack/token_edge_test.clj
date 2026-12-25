@@ -39,6 +39,14 @@
     (is (= [5] (token-edge/whole-occurrences "(f #'foo)" "foo)" #{:start :end})))
     (is (empty? (token-edge/whole-occurrences "(f x'foo)" "foo)" #{:start :end}))
         "a quote inside a symbol is the symbol's"))
+  (testing "a run of dots is a token, and so is a name after one dot"
+    (is (= [9] (token-edge/whole-occurrences "(.. x y) (. x y)" "(." #{:start :end})))
+    (is (= [14] (token-edge/whole-occurrences "(.getName f) (getName g)" "getName" #{:start :end}))))
+  (testing "a long run of token characters is read without overflowing the stack"
+    (let [long-run (apply str (repeat 100000 \x))
+          text     (str "\"" long-run "\"")]
+      (is (= [0] (token-edge/whole-occurrences text (str "\"" long-run) #{:start :end})))
+      (is (empty? (token-edge/whole-occurrences text "\"x" #{:start :end})))))
   (testing "an end EDGES leaves out may stop anywhere"
     (is (= [0 6] (token-edge/whole-occurrences "(try+ (try (f))" "(try" #{:start})))
     (is (= [2 4] (token-edge/whole-occurrences "x-y y" "y" #{:end}))))
