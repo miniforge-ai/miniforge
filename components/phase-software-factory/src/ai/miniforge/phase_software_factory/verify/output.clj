@@ -7,6 +7,7 @@
             [ai.miniforge.phase-software-factory.verify.compile-error :as compile-error]
             [ai.miniforge.phase-software-factory.verify.failure-block :as block]
             [ai.miniforge.phase-software-factory.verify.result :as result]
+            [ai.miniforge.phase-software-factory.verify.runner-tally :as runner-tally]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [clojure.string :as str]))
 
@@ -60,12 +61,14 @@
   "Why a run that named no failing test failed: its exit code, and the
    signal it likely stands for when the code is `config/signal-exit-base`
    plus a signal number. The code alone cannot prove a signal: a program
-   can exit with it directly."
+   can exit with it directly. Exit 0 means the runner's own output said the
+   run failed and the command hid its exit code."
   [exit-code]
   (let [signal (- exit-code config/signal-exit-base)]
-    (if (<= 1 signal config/max-signal)
-      (messages/t :verify/killed-by-signal {:exit-code exit-code :signal signal})
-      (messages/t :verify/exited-without-failure {:exit-code exit-code}))))
+    (cond
+      (zero? exit-code) (messages/t :verify/hidden-failure)
+      (<= 1 signal config/max-signal) (messages/t :verify/killed-by-signal {:exit-code exit-code :signal signal})
+      :else (messages/t :verify/exited-without-failure {:exit-code exit-code}))))
 
 (defn- ^{:stratum 0} failing-test-list
   "Comma-separated failing test names, at most `config/max-named-failures`, with
@@ -104,23 +107,30 @@
          (take config/max-failure-blocks)
          (mapv #(block/failure-block (subvec lines %))))))
 
-(defn- ^{:stratum 0} parse-cargo
-  "Sum every test binary's `test result:` summary; `cargo test --workspace`
-   prints one per binary, and the first is often a library with no unit tests."
-  [output exit-code]
-  (let [counts (for [[_ _ passed-text failed-text]
-                     (re-seq #"test result: (\w+)\. (\d+) passed; (\d+) failed" output)]
-                 [(parse-long passed-text) (parse-long failed-text)])
-        passed (reduce + 0 (map first counts))
-        failed (reduce + 0 (map second counts))
-        tests (+ passed failed)]
-    (result/summary (zero? exit-code) tests tests failed 0 output)))
-
 (defn- ^{:stratum 0} clojure-summary? [output]
   (and (some? (re-find config/ran-tests-pattern output))
        (some? (re-find config/namespace-summary-pattern output))))
 
+(defn- ^{:stratum 0} deciding-result
+  "The result that decides a run, from those of each summary in its output: one
+   that counted a failure, or else one that failed outside any test, or else one
+   that counted a test. The first of `results` wins a tie."
+  [results]
+  (let [failed  (remove :passed? results)
+        counted (remove :uncounted-error? failed)
+        tested  (filter (comp pos? :test-count) results)]
+    (first (concat counted failed tested results))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} parse-tally
+  "The result of a run whose summaries `runner-tally` counted. These runners
+   count tests, not assertions, so both fields hold the tests."
+  [{:keys [tests failures errors broken?]} output exit-code]
+  (let [clean?  (and (zero? failures) (zero? errors))
+        passed? (and clean? (not broken?) (zero? exit-code))]
+    (cond-> (result/summary passed? tests tests failures errors output)
+      (and clean? (not passed?)) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-no-tests [output exit-code]
   (cond-> (assoc (result/summary (zero? exit-code) 0 0 0 0 output) :no-tests? true)
@@ -175,13 +185,21 @@
 (defn ^{:stratum 2} parse-test-output
   "Parse a test run's output. A test summary wins over a runner's no-work
    line: a multi-command run can print both, and the summary counts the
-   tests that ran."
+   tests that ran. A clojure.test run stopped before its first summary shows
+   only its failure headers, which count as one."
   [output exit-code]
-  (cond
-    (re-find #"test result:" output) (parse-cargo output exit-code)
-    (clojure-summary? output) (parse-clojure output exit-code)
-    (re-find #"(?i)No changed bricks|No changed or affected projects|nothing to test" output) (parse-no-tests output exit-code)
-    :else (parse-unsummarized output exit-code)))
+  (let [cargo    (runner-tally/cargo-tally output)
+        clojure? (clojure-summary? output)
+        stopped? (and (not clojure?) (some pos? (header-counts output)))
+        no-work? (re-find #"(?i)No changed bricks|No changed or affected projects|nothing to test" output)
+        results  (cond-> []
+                   cargo    (conj (parse-tally cargo output exit-code))
+                   clojure? (conj (parse-clojure output exit-code))
+                   stopped? (conj (parse-unsummarized output exit-code)))]
+    (cond
+      (seq results) (deciding-result results)
+      no-work?      (parse-no-tests output exit-code)
+      :else         (parse-unsummarized output exit-code))))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond
