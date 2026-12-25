@@ -124,40 +124,6 @@
       (is (some #{"please"} (get-in result [:indicators :actionable])))
       (is (some #{"fix"} (get-in result [:indicators :actionable]))))))
 
-;------------------------------------------------------------------------------ Batch Triage
-(deftest ^{:stratum 0} triage-comments-default-policy-test
-  (testing "Default policy returns only actionable comments"
-    (let [comments ["Please fix the bug"
-                    "LGTM"
-                    "Great work!"
-                    "This is a security vulnerability"]
-          result (triage/triage-comments comments)]
-      (is (= 2 (get-in result [:stats :actionable-count])))
-      (is (= 2 (get-in result [:stats :non-actionable-count])))
-      (is (= 4 (get-in result [:stats :total])))
-      (is (= :actionable-only (get-in result [:stats :policy])))
-      (is (every? :actionable? (:actionable result))))))
-
-(deftest ^{:stratum 0} triage-comments-all-policy-test
-  (testing ":all policy returns all classified comments"
-    (let [comments ["Fix this" "LGTM"]
-          result (triage/triage-comments comments :policy :all)]
-      (is (= 2 (count (:actionable result)))
-          "All comments should appear in :actionable when policy is :all"))))
-
-(deftest ^{:stratum 0} triage-comments-none-policy-test
-  (testing ":none policy returns empty actionable"
-    (let [comments ["Fix this" "Security bug here"]
-          result (triage/triage-comments comments :policy :none)]
-      (is (empty? (:actionable result))))))
-
-(deftest ^{:stratum 0} triage-empty-comments-test
-  (testing "Triaging empty sequence returns zero stats"
-    (let [result (triage/triage-comments [])]
-      (is (= 0 (get-in result [:stats :total])))
-      (is (empty? (:actionable result)))
-      (is (empty? (:non-actionable result))))))
-
 ;------------------------------------------------------------------------------ CI Failure Parsing
 (deftest ^{:stratum 0} parse-ci-failure-test-failures-test
   (testing "Parses test failure lines from logs"

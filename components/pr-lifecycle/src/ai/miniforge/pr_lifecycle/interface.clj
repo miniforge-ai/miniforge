@@ -189,20 +189,6 @@
      ; => {:actionable? true :reason :actionable-indicators ...}"
   triage/classify-comment)
 
-(def ^{:stratum 0} triage-comments
-  "Triage a collection of comments.
-
-   Options:
-   - :policy - :actionable-only (default) :all :none
-   - :threshold - Actionable score threshold
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable [...] :non-actionable [...] :stats {...}}
-
-   Example:
-     (triage-comments [\"LGTM\" \"Please add tests\"])"
-  triage/triage-comments)
-
 (def ^{:stratum 0} parse-ci-failure
   "Parse CI failure logs into structured actionable items.
 
@@ -1012,14 +998,6 @@
 
   ;; 3. Run lifecycle
   ;; (run-lifecycle! ctrl {:code/files [...]})
-
-  ;; Triage example
-  (triage-comments
-   ["LGTM!"
-    "Please add error handling for nil input"
-    "Nice work overall"
-    "This needs a security review - possible SQL injection"])
-  ; => {:actionable [{...} {...}] :non-actionable [{...} {...}] ...}
 
   ;; CI status computation
   (compute-ci-status

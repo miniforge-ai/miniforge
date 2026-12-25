@@ -236,37 +236,6 @@
                   :non-actionable non-actionable-matches}
      :comment parsed}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} triage-comments
-  "Triage a collection of comments.
-
-   Arguments:
-   - comments: Sequence of comments (strings or maps)
-
-   Options:
-   - :policy - :actionable-only (default) :all :none
-   - :threshold - Actionable score threshold
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable [...] :non-actionable [...] :stats {...}}"
-  [comments & {:keys [policy threshold author-whitelist]
-               :or {policy :actionable-only threshold 1 author-whitelist #{}}}]
-  (let [classified (map #(classify-comment % :threshold threshold
-                                           :author-whitelist author-whitelist)
-                        comments)
-        actionable (filter :actionable? classified)
-        non-actionable (remove :actionable? classified)]
-    {:actionable (case policy
-                   :actionable-only (vec actionable)
-                   :all (vec classified)
-                   :none [])
-     :non-actionable (vec non-actionable)
-     :stats {:total (count comments)
-             :actionable-count (count actionable)
-             :non-actionable-count (count non-actionable)
-             :policy policy}}))
-
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; Classify individual comments
@@ -278,14 +247,6 @@
 
   (classify-comment "This is a security vulnerability - SQL injection possible")
   ; => {:actionable? true :reason :actionable-indicators ...}
-
-  ;; Triage a batch
-  (triage-comments
-   ["Great work!"
-    "Please add tests for this function"
-    "LGTM"
-    "Bug: this crashes when input is nil"])
-  ; => {:actionable [...] :non-actionable [...] :stats {:actionable-count 2 ...}}
 
   ;; Parse CI failures
   (parse-ci-failure
