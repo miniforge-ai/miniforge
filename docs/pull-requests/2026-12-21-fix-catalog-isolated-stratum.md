@@ -27,8 +27,9 @@ current checkout, including the lint transport shared by the gate and hook.
 - Run the factory on a copy of the public checkout in a pinned Linux Node
   image. Only the job directory is writable on the host. Mount the toolchain
   and the socket directory read-only. Drop capabilities and prohibit new
-  privileges. Keep disposable signing inside the worker. Verify its commit in
-  a separate invocation without the model key.
+  privileges. Issue a one-use key immediately before starting the worker.
+  The host keeps the trusted public key outside all worker mounts. The
+  worker deletes its private file on loading the key into its local agent.
 - Mount Java's resolved certificate store read-only. A [hosted signing
   preview](https://github.com/miniforge-ai/miniforge/actions/runs/51457976181)
   reached the commit hook but Java could not find trusted roots in the
@@ -48,10 +49,14 @@ current checkout, including the lint transport shared by the gate and hook.
 - Run the parser without network access, credentials, repository or factory
   mounts. Give it a read-only root, limited memory, processes and CPU, and
   disposable scratch space. Only the socket directory is writable on the
-  host. Tear down this container even if the worker fails. Signature
-  verification runs without a linter.
-- Copy only regular, bounded result and bundle files after the container
-  exits. Preserve the publisher, independent comparisons and merge criteria.
+  host. Tear down this container even if the worker fails.
+- After container exit, copy only regular, bounded result and bundle files.
+  Reject links and pipes before reading any JSON. For prepared results, fetch
+  the bundle's HEAD into the original runner checkout without checking out
+  worker code. Require a good Git signature for the issued principal and the
+  exact commit in the receipt. The verifier uses the trusted checkout's
+  tasks, executables and Git configuration. It gets no model key.
+- Preserve the publisher, independent comparisons and merge criteria.
 
 ## Review boundaries
 
@@ -71,7 +76,9 @@ socket. A nonzero process UID does not establish a rootless Docker daemon.
 - Exercise the socket with the sender files and clean, malformed, fixable
   and over-budget examples. Check the closed-socket path.
 - Check the workflow's token scope, early revocation, probe conditions and
-  container mounts. Reject links from the worker at export.
+  container mounts. Reject links, pipes and oversized files before parsing.
+  Check receipts against a real signed bundle and reject mismatched commits
+  and signatures without a trusted key.
 - After merge, run the workflow on main with only `lint_probe` enabled.
   Check that the cycle, publication and comparison jobs skip and that the
   lint suite passes without a model request.

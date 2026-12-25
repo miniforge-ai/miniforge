@@ -86,34 +86,30 @@
   (with-redefs [fs/which stub-binary fs/canonicalize identity]
     (let [expected @fixture
           {:keys [policy uid] :as settings} (runner expected)
-          phases (concat (:catalog/prepare policy) [(:catalog/worker policy) (:catalog/verify policy)])]
+          phases (concat (:catalog/prepare policy) [(:catalog/worker policy)])]
       (is (= (:accounts expected) (str/split-lines (container/accounts policy uid))))
       (doseq [task phases
               :let [execute? (= task (:catalog/worker policy))
-                    verify? (= task (:catalog/verify policy))
-                    options-map (cond-> (assoc settings :execute? execute?) verify? (dissoc :ipc))
-                    command (container/worker options-map task [])
-                    mounted (cond-> (:worker expected) verify? pop)
+                    command (container/worker (assoc settings :execute? execute?) task [])
                     inherited (remove #(str/includes? % "=") (options "--env" command))]]
         (is (every? (set command) (:isolation expected)))
-        (is (= mounted (options "--mount" command)))
+        (is (= (:worker expected) (options "--mount" command)))
         (is (some #(str/starts-with? % (str "PATH=" (:catalog/binaries policy) ":")) command))
         (is (some #{(:tls expected)} command))
-        (is (= (not verify?) (contains? (set command) (:socket expected))))
+        (is (contains? (set command) (:socket expected)))
         (is (= (if execute? (:model-env expected) #{}) (set inherited)))))))
 
-(deftest ^{:stratum 1 :integration true} test-phase-selects-credentials-and-verification-has-no-socket
-  (let [{:keys [policy] :as settings} (dissoc (runner @fixture) :ipc)
+(deftest ^{:stratum 1 :integration true} test-phase-selects-credentials-and-verification-never-starts-a-worker
+  (let [{:keys [policy] :as settings} (runner @fixture)
         observed (atom [])]
-    (letfn [(worker! [options task & _]
-              (swap! observed conj [task (:execute? options) (contains? options :ipc)]))]
-      (with-redefs [host/worker! worker! host/export! (constantly nil) fs/copy (constantly nil)]
-        (host/prepare! (assoc settings :ipc :active))
-        (host/execute! (assoc settings :ipc :active))
+    (letfn [(worker! [options task & _] (swap! observed conj [task (:execute? options)]))]
+      (with-redefs [host/worker! worker! host/signed-worker! worker! fs/copy (constantly nil)
+                    host/export! (constantly nil) p/shell (fn [& args] (swap! observed conj args))]
+        (host/prepare! settings)
+        (host/execute! settings)
         (host/verify! settings)))
-    (is (= (concat (map #(vector % nil true) (:catalog/prepare policy))
-                   [[(:catalog/worker policy) true true] [(:catalog/verify policy) nil false]])
-           @observed))))
+    (is (= (conj (mapv #(vector % nil) (:catalog/prepare policy))
+                 [(:catalog/worker policy) true] (:verification @fixture)) @observed))))
 
 (deftest ^{:stratum 1 :integration true} test-factory-uses-the-issued-signing-socket
   (let [issued "fixture.sock"
@@ -156,6 +152,12 @@
       (fs/create-sym-link result hidden)
       (is (thrown? Exception (export! "bad")))
       (is (not (fs/exists? (fs/path root "bad" container/result-name))))
+      (fs/delete result)
+      (p/shell "mkfifo" (str result))
+      (let [invocations (atom [])]
+        (with-redefs [host/output (fs/path root "fifo") p/shell (fn [& args] (swap! invocations conj args))]
+          (is (thrown? Exception (host/verify! (assoc settings :job job))))
+          (is (empty? @invocations))))
       (fs/delete result)
       (spit (str result) "{}")
       (let [limited (assoc-in settings [:policy :catalog/artifact-limit-bytes] 1)]

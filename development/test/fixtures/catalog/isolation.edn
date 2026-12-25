@@ -26,6 +26,8 @@
  :listener ["--config" "/tasks/stratum/bb.edn" "-cp" "/tasks:/tool" "serve" "/ipc/lint.sock"]
  :offline ["--network=none" "--read-only" "--log-driver=none"]
  :model-env #{"GH_TOKEN" "OPENROUTER_API_KEY" "MINIFORGE_LLM_MODEL" "OSS_RETRY_ID" "OSS_RETRY_PROPOSAL"}
+ :verification ["bb" "catalog:verify-worker" "../implementation/result.json"
+                "../implementation/change.bundle" "/scratch/trusted-signers"]
  :setup ["--source" "/scratch/job/source" "--worker"]
  :execution ["bb" "miniforge" "catalog" "execute" "--source" "/scratch/job/source"
              "--request" "/scratch/job/request.json" "--output" "/scratch/job"]

@@ -21,6 +21,7 @@
             [babashka.process :as p]
             [catalog-container :as container]
             [clojure.string :as str]
+            [oss-operations :as ops]
             [task-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -97,12 +98,18 @@
 (defn ^{:stratum 1} prepare! [{:keys [policy] :as settings}]
   (doseq [task (:catalog/prepare policy)] (worker! settings task)))
 
-(defn ^{:stratum 1} execute! [{:keys [policy job] :as settings}]
-  (let [request-dir "../request"]
-    (fs/copy (fs/path request-dir container/request-name) (fs/path job container/request-name))
-    (worker! (assoc settings :execute? true) (:catalog/worker policy))))
+(defn ^{:stratum 1} signed-worker! [{:keys [job] :as settings} task & args]
+  (ops/issue-key! job)
+  (try
+    (apply worker! settings task args)
+    (finally (fs/delete-if-exists (ops/signing-key job)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute! [{:keys [policy job] :as settings}]
+  (let [request-dir "../request"]
+    (fs/copy (fs/path request-dir container/request-name) (fs/path job container/request-name))
+    (signed-worker! (assoc settings :execute? true) (:catalog/worker policy))))
 
 (defn ^{:stratum 2} paths [settings]
   (let [temp (System/getenv "RUNNER_TEMP")
@@ -128,6 +135,7 @@
         (fs/delete-if-exists socket)
         (fs/delete ipc)))))
 
-(defn ^{:stratum 2} verify! [{:keys [policy] :as settings}]
-  (worker! settings (:catalog/verify policy) (container/path (:catalog/job policy) container/result-name))
-  (export! settings output))
+(defn ^{:stratum 2} verify! [{:keys [job] :as settings}]
+  (export! settings output)
+  (p/shell "bb" "catalog:verify-worker" (container/path output container/result-name)
+           (container/path output bundle) (ops/trusted-signers job)))

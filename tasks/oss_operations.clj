@@ -37,6 +37,13 @@
 
 (def ^{:stratum 0} PublicationConfig [:map [:state-branch [:string {:min 1}]]])
 
+(defn ^{:stratum 0} signing-key [job]
+  (str (fs/path job "catalog-worker")))
+
+(defn ^{:stratum 0} trusted-signers [job]
+  ;; This file stays on the host, outside the job mount.
+  (str (fs/path (fs/parent job) "trusted-signers")))
+
 (defn ^{:stratum 0} checked [schema value]
   (if (m/validate schema value) value
       (throw (ex-info (str :catalog/invalid-input) {:contract schema}))))
@@ -76,15 +83,25 @@
   (command! directory "git" "config" "user.name" name)
   (command! directory "git" "config" "user.email" email))
 
+(defn ^{:stratum 1} issue-key! [job]
+  (let [anchor (trusted-signers job)
+        key (signing-key job)
+        issued (signing-key (fs/parent job))]
+    (try
+      (command! "." "ssh-keygen" "-q" "-t" "ed25519" "-N" "" "-f" issued)
+      (spit anchor (str factory-email " " (slurp (str issued ".pub"))))
+      (fs/move (str issued ".pub") (str key ".pub"))
+      (fs/move issued key)
+      (finally (fs/delete-if-exists issued)))))
+
 (defn ^{:stratum 1} worker-signing! [source temp]
   (let [lifetime (:catalog/signing-lifetime-seconds (isolation/load-policy isolation/resource))
-        key (str (fs/path temp "catalog-worker"))
+        key (signing-key temp)
         socket (str key ".sock")
         public (str key ".pub")
         allowed (str key ".allowed")]
     (process/shell {:out :string} "ssh-agent" "-a" socket "-t" (str lifetime) "-s")
     (try
-      (command! source "ssh-keygen" "-q" "-t" "ed25519" "-N" "" "-f" key)
       (process/shell {:extra-env {"SSH_AUTH_SOCK" socket}} "ssh-add" key)
       (finally (fs/delete-if-exists key)))
     (spit allowed (str factory-email " " (slurp public)))
@@ -93,12 +110,14 @@
       (command! source "git" "config" "--local" setting value))
     socket))
 
-(defn ^{:stratum 1} verify-worker! [[result]]
-  (let [record (json/parse-string (slurp result) true)]
-    (checked [:enum "prepared" "failed" "tabled"] (:status record))
-    (when (= "prepared" (:status record))
-      (command! "." "git" "verify-commit" "--"
-                (checked [:re #"[a-f0-9]{40}"] (get-in record [:prepared :commit-sha]))))))
+(defn ^{:stratum 1} verify-bundle! [repository sha bundle signers]
+  ;; Read Git configuration only from the trusted checkout. Never check out a worker tree.
+  (command! repository "git" "-c" "fetch.fsckObjects=true" "fetch" "--no-tags" "--no-recurse-submodules" bundle "HEAD")
+  (let [trust (str "gpg.ssh.allowedSignersFile=" signers)
+        ;; %G? is G only for a good signature. Require the issued principal and the exact commit too.
+        proof "--format=%H:%G?:%GS"
+        verified (process/shell {:dir repository :out :string} "git" "-c" trust "log" "-1" proof "FETCH_HEAD" "--")]
+    (checked [:= (str sha ":G:" factory-email)] (str/trim (:out verified)))))
 
 (defn ^{:stratum 1} setup-factory! []
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
@@ -115,6 +134,12 @@
     (command! root "git" "push" "origin" (str "HEAD:" branch))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} verify-worker! [[result bundle signers]]
+  (let [record (json/parse-string (slurp result) true)]
+    (checked [:enum "prepared" "failed" "tabled"] (:status record))
+    (when (= "prepared" (:status record))
+      (verify-bundle! "." (checked [:re #"^[a-f0-9]{40}\z"] (get-in record [:prepared :commit-sha])) bundle signers))))
 
 (defn ^{:stratum 2} discovery! [[root outcome run]]
   (checked [:= signing/state-branch] (current-branch root))

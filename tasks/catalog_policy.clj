@@ -62,8 +62,7 @@
    [:catalog/worker-path [:vector {:min 1} ContainerPath]]
    [:catalog/worker-env [:map {:closed true} ["MINIFORGE_LLM_BACKEND" :string]]]
    [:catalog/prepare [:vector {:min 1} [:re #"^[a-z-]+:[a-z-]+\z"]]]
-   [:catalog/worker [:re #"^catalog:[a-z-]+\z"]]
-   [:catalog/verify [:re #"^catalog:[a-z-]+\z"]]])
+   [:catalog/worker [:re #"^catalog:[a-z-]+\z"]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

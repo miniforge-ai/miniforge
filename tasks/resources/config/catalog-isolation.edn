@@ -21,5 +21,4 @@
  :catalog/worker-path ["/usr/bin" "/bin"]
  :catalog/worker-env {"MINIFORGE_LLM_BACKEND" "opencode"}
  :catalog/prepare ["catalog:setup-factory" "test:stratum-lint-files" "poly:check"]
- :catalog/worker "catalog:worker"
- :catalog/verify "catalog:verify-worker"}
+ :catalog/worker "catalog:worker"}

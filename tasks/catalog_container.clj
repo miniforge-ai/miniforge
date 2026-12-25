@@ -123,7 +123,7 @@
         destination (:catalog/job policy)
         working (path destination source-name)
         cacerts (fs/canonicalize (fs/path jdk "lib" "security" "cacerts"))
-        env (cond-> (worker-settings policy cli) ipc (assoc lint/socket-env socket))]
+        env (assoc (worker-settings policy cli) lint/socket-env socket)]
     (concat unprivileged ["--rm" "--user" user "--workdir" working]
             (mapcat environment env)
             (mount job destination true)
@@ -132,6 +132,6 @@
             (mount jdk (:catalog/jdk policy) false)
             (mount cacerts trust-store false)
             (mapcat (partial binary binaries) runner-tools)
-            (when ipc (mount ipc (fs/parent socket) false))
+            (mount ipc (fs/parent socket) false)
             (when execute? (mapcat #(vector "--env" %) model-env))
             [image "bb" task] args)))

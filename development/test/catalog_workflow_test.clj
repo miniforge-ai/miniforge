@@ -76,8 +76,8 @@
 (deftest ^{:stratum 0 :integration true} test-disposable-worker-signs-after-key-deletion-and-cleans-up-on-load-failure
   (doseq [fail? [false true]]
     (fs/with-temp-dir [root {:prefix "mf-key-"}]
-      (let [dir (str root)
-            key (str (fs/path root "catalog-worker"))
+      (let [dir (str (fs/create-dir (fs/path root "job")))
+            key (operations/signing-key dir)
             issued (atom nil)
             pid (atom nil)
             shell process/shell
@@ -91,7 +91,8 @@
                     result))]
         (try
           (operations/command! dir "git" "init" "-q" "-b" "fixture")
-          (operations/configure-repository! dir "Fixture" "factory@miniforge.ai")
+          (operations/configure-repository! dir "Fixture" operations/factory-email)
+          (operations/issue-key! dir)
           (with-redefs [process/shell run]
             (if fail?
               (is (thrown-with-msg? Exception #"Simulated ssh-add" (operations/worker-signing! dir dir)))
@@ -104,7 +105,19 @@
                         :extra-env {"SSH_AUTH_SOCK" socket "GIT_CONFIG_GLOBAL" (str (fs/path root "isolated"))}}]
               (is (= (str key ".sock") socket))
               (is (zero? (:exit (shell opts "git" "commit" "--allow-empty" "-m" "Worker fixture"))))
-              (is (zero? (:exit (shell opts "git" "verify-commit" "HEAD"))))))
+              (is (zero? (:exit (shell opts "git" "verify-commit" "HEAD"))))
+              (let [repo (str (fs/create-dir (fs/path root "host")))
+                    bundle (str (fs/path root "change.bundle"))
+                    sha (str/trim (:out (shell opts "git" "rev-parse" "HEAD")))
+                    anchor (operations/trusted-signers dir)
+                    verify! #(operations/verify-bundle! repo % bundle anchor)]
+                (operations/command! repo "git" "init" "-q" "-b" "trusted")
+                (shell opts "git" "bundle" "create" bundle "HEAD")
+                (spit (str key ".allowed") "")
+                (is (seq (verify! sha)))
+                (is (thrown? Exception (verify! (str/reverse sha))))
+                (spit anchor "")
+                (is (thrown? Exception (verify! sha))))))
           (finally
             (is (some? @pid))
             (when @pid
@@ -115,13 +128,13 @@
 (deftest ^{:stratum 0} only-a-prepared-worker-result-can-supply-a-commit-for-verification
   (let [sha (apply str (repeat 40 "a"))
         calls (atom [])]
-    (with-redefs [operations/command! (fn [& args] (swap! calls conj args))]
+    (with-redefs [operations/verify-bundle! (fn [& args] (swap! calls conj args))]
       (doseq [status ["failed" "tabled"]]
         (operations/verify-worker! [(java.io.StringReader. (str "{\"status\":\"" status "\"}"))]))
       (is (thrown? Exception (operations/verify-worker! [(java.io.StringReader. "{\"status\":\"prepared\"}")])))
       (operations/verify-worker! [(java.io.StringReader.
-                                   (str "{\"status\":\"prepared\",\"prepared\":{\"commit-sha\":\"" sha "\"}}"))])
-      (is (= [["." "git" "verify-commit" "--" sha]] @calls)))))
+                                   (str "{\"status\":\"prepared\",\"prepared\":{\"commit-sha\":\"" sha "\"}}")) "bundle" "anchor"])
+      (is (= [["." sha "bundle" "anchor"]] @calls)))))
 
 (deftest ^{:stratum 0} discovery-only-grants-write-access-for-verified-publication
   (let [job (get-in (yaml/parse-string (slurp ".github/workflows/oss-discovery.yml")) [:jobs :catalog])
