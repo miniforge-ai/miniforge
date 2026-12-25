@@ -456,8 +456,9 @@ answers itself, without contacting the upstream:
          {:method "HEAD" :path "/api/hello" :local {:status 204}}]
 ```
 
-Claude Code sends `HEAD /api/hello` to its base URL as a connectivity check. The gateway answers it with `204`
-and records it like any other request (§5.8.10).
+Claude Code sends `HEAD /api/hello` to its base URL as a connectivity check, without a credential. The gateway
+answers it with `204` and no body, never contacts the upstream for it, and records it like any other request
+(§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
 (§5.2). That value then replaces `:upstream`. It MUST be an `https` URL, or the acquisition fails with
@@ -613,7 +614,10 @@ naming each rule that failed, and nothing has been created.
 
 #### 5.8.5 Requests
 
-The gateway checks each request in this order:
+A request whose method and path equal a route that declares `:local` is answered with that route's `:local`
+response before the checks below. It never reaches the upstream and gets no body, so it needs no credential. The
+exemption follows the declaration: a route without `:local` is never exempt, whatever its path. Every other
+request is checked in this order:
 
 1. **Credential.** The `:client-header` MUST hold exactly the scheme, one space, and the token, compared in
    constant time. Every other `:auth-headers` header MUST be absent or empty. Otherwise the request is refused
@@ -680,7 +684,10 @@ events and reads every other response to its end before sending any of it.
    `[:data :error :message]`, serializes `:data` as one line of JSON, and writes
    `"\n\nevent: " event "\ndata: " json "\n\n"`. The leading blank line ends any event the cut left open.
    JSON escapes every quote, backslash and newline, so no message can break the frame. The request's
-   evidence line records `upstream-interrupted`.
+   evidence line records `upstream-interrupted`. A failure inside the gateway ends the request the same way
+   once a streamed response's headers are out, while the response is still writable, and records
+   `gateway-error`: the client sees an interrupted result, never one that looks complete. Before the headers go
+   out, such a failure gets `502` with `gateway-error`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
 
@@ -731,8 +738,15 @@ The gateway writes one line to stdout per request: the route, the status, the re
 duration. The route is the matched declared route's method and path, or a fixed placeholder: `unmatched-method`
 for a method no route declares, `unmatched-route` for a declared method on an undeclared path. The client's own
 method, path and header names never reach a log line, so a token or value a capsule puts in them is not
-recorded. The gateway never writes a header, body, query, token or value. Release reads these lines before it removes
-the sidecar and records them under `:evidence/model-gateway` (§9).
+recorded. The gateway never writes a header, body, query, token or value. Release reads these lines before it
+removes the sidecar and records them under `:evidence/model-gateway` (§9).
+
+The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
+included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
+`400` with the fixed body `Unsupported HTTP method` and closes, and babashka 1.12's closes the connection.
+Neither writes to stdout or stderr, and such a request leaves no evidence line. The gateway adds no logging of
+decoder errors. `unmatched-method` is therefore the line of a method the decoder supports and no route
+declares, such as `GET`.
 
 #### 5.8.11 Known Limits
 
@@ -829,7 +843,7 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `upstream-interrupted` | A model gateway response whose upstream body ended early: `502` when buffered, else the `:stream-interrupted` event (§5.8.7) |
 | `response-too-large` | A buffered model gateway response larger than 32 MiB, raw or decoded, refused with `502` (§5.8.7) |
 | `upstream-unavailable` | A model gateway upstream that cannot be reached or whose certificate fails verification, refused with `502` (§5.8.6) |
-| `gateway-error` | A model gateway request that failed inside the gateway; the response is closed and the evidence line records it (§5.8.10) |
+| `gateway-error` | A model gateway request that failed inside the gateway: `502` before the response's headers are sent; once a streamed response's headers are out, the `:stream-interrupted` event, then close (§5.8.7) |
 
 ### 7.2 Agent Context
 
@@ -866,12 +880,18 @@ This delta adds three capabilities to N11-delta §4:
 | `:network-modes/isolated` | Creates and removes a routed user network that no container outside it can reach (§5.8.2) |
 
 `:restricted` and `:standard` require the first two, and a launch with a model gateway credential (§5.8)
-requires `:network-modes/isolated`. The executor MUST check them before step 1 of §2.3. A runtime
-missing either cannot provide those profiles (§2.4). When no substrate can, the acquisition fails with
-`:egress/capability-missing`, naming the capability. A runtime advertises
+requires `:network-modes/isolated` and, for the capsule's second network, `:network-attach`. The executor MUST
+check them before step 1 of §2.3. A runtime missing one cannot provide those profiles (§2.4). When no substrate
+can, the acquisition fails with `:egress/capability-missing`, naming the capability. A runtime advertises
 `:network-modes/internal` only for `(runtime, version, OS)` triples where Test Obligation 1 passes, and
 `:network-modes/isolated` only where Test Obligation 31 passes. Podman advertises it with
 `network create --opt isolate=strict`. Docker does not advertise it until the obligation is run there.
+
+Where the obligation passed is data: the kind's `:isolated-network-qualified` registry entry names the live
+facts it was measured under (rootless or not, network backend, least version) and the `info` template that
+reads them. The executor reads them once per run, and `:network-modes/isolated` holds only when they match.
+Otherwise the acquisition fails with `:egress/runtime-unqualified`, naming the fact and its value; facts that
+cannot be read fail the same way. Podman's entry is rootful, netavark, and 5.8.3 or later.
 
 ### 8.2 Flag Dialect
 
@@ -1237,7 +1257,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.32 | MUST | Serve a `:gateway` backend's credential only through the model gateway: the capsule gets the gateway's URL and a token, never the value; fail a launch whose credential the gateway cannot serve, never copying the value (§5.8.1, §5.8.3). |
 | N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
-| N11D2.EG.35 | MUST | At the gateway, accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
+| N11D2.EG.35 | MUST | At the gateway, answer a declared `:local` route itself without a credential and send it nowhere; on every other route accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
 | N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; end a cut stream with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
 | N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the networks §5.8.2 gives the launch's profile, each network the executor creates labeled with the ownership id and given a bridge name it chose; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 | N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
@@ -1247,6 +1267,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.42 | MUST | Take the gateway's ownership id only from the acquisition's record; with none, remove nothing and fail with `:egress/gateway-unowned` while a resource with an expected name remains (§5.8.9). |
 | N11D2.EG.43 | MUST | Log only the matched route or a fixed placeholder, never the client's method, path or header names (§5.8.10). |
 | N11D2.EG.44 | MUST | Run the sidecar only from the id the executor's own build of the bundled context produced, never from an image found by name (§8.3). |
+| N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when the runtime's live facts match its registry qualification; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
 
 ### Test Obligations
 
@@ -1396,7 +1417,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     has a digest field. A buffered body cut short, under a `Content-Length` and chunked, gets `502` and no part of
     the body; so does one over 32 MiB. A gzip body arrives decoded; an unknown coding and a `206` get `502`. An
     upstream error body arrives unchanged. An upstream with an untrusted certificate gets `502` with only the
-    gateway's text. A `302` arrives as `302` and is not followed.
+    gateway's text. A `302` arrives as `302` and is not followed. A failure inside the gateway after a streamed
+    response's headers are out ends the stream with the parsed `:stream-interrupted` event and records
+    `gateway-error`; one before the headers gives `502` with `gateway-error`.
 31. On each runtime that advertises `:network-modes/isolated`, for a `:standard` gateway capsule: a container on
     the default network and one on another isolated network each fail to connect to the gateway's port, while a
     control connection from the capsule succeeds. The capsule resolves the sidecar's name and an outside name,
@@ -1414,9 +1437,12 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     naming those it found. A capsule of a later acquisition that reuses the name, with its own sidecar and
     network, survives a release of the earlier acquisition that has no record, and so do its sidecar and
     network.
-35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, an
-    `http` upstream override, and a runtime without `:network-modes/isolated` each fail before any network or
-    container exists, with §5.8.1's anomaly, and no container receives the value.
+35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, and an
+    `http` upstream override each fail before any network or container exists, with §5.8.1's anomaly, and no
+    container receives the value. A launch whose configuration explicitly selects a runtime kind without
+    `:network-modes/isolated` (§2.4) fails the same way with `:egress/capability-missing` naming the
+    capability, and one whose live facts do not match the kind's qualification (§8.1) with
+    `:egress/runtime-unqualified` naming the fact.
 36. Claude Code in the capsule, given only the gateway's URL and token, sends a request with a visibly fake value
     behind the gateway and reports the upstream's authentication error, which shows the request reached the
     upstream with the fake value. A run with a real value is an operator step.
@@ -1434,13 +1460,18 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 40. A `:stream-interrupted` event written with a message holding a quote, a backslash and a newline is one event:
     the frame has one `event:` line and one `data:` line, and the data parses back to the declared map with that
     message at `[:error :message]`.
-41. A request whose path is `/<token>`, one whose method is the token, and one that carries the token or the
-    value as a header name leave no 8-byte substring of the token or the value in the gateway's stdout or in
-    `:evidence/model-gateway`. The first two requests' lines name `unmatched-route` and `unmatched-method`.
+41. A request whose method is the token, one whose path is `/<token>`, and one that carries the token or the
+    value as a header name leave no 8-byte substring of the token or the value in the gateway's stdout or
+    stderr, in the decoder's response, or in `:evidence/model-gateway`. The first gets the decoder's refusal and
+    no evidence line. A `GET` to a declared path names `unmatched-method`, and a `POST` to `/<token>` names
+    `unmatched-route`.
 42. With another image tagged with the gateway image's name before the first gateway acquisition, the sidecar
     runs the id the executor's build produced, not the tagged image's id, and that image's process never starts.
 43. Each governed `:standard` acquisition emits the open-egress warning once, naming the capsule; a `:restricted`
     one does not.
+44. `HEAD /api/hello` with no auth header gets `204` with no body, and the upstream receives no request.
+    `POST /v1/messages` with no auth header gets `403` with `credential-not-issued`. With a declaration whose
+    `HEAD /api/hello` route has no `:local`, that request needs the token too.
 
 ---
 

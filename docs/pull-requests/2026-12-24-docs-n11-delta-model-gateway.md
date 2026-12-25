@@ -45,27 +45,31 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       argv passes the capsule's security gate and eight gateway rules (no privilege, hardening flags, one
       read-only host mount, the profile's networks only, no published port, the local image id with
       `--pull=never`, no env, no secret in argv) before any network or container exists.
-   5. §5.8.5–§5.8.8: request checks (exact bearer token, other auth headers empty, routes, `Upgrade`), header
-      handling, why §5.3 item 4's first case does not apply, upstream rules, and redaction scope. Responses:
+   5. §5.8.5–§5.8.8: request checks (exact bearer token, other auth headers empty, routes, `Upgrade`), with a declared
+      `:local` route such as Claude Code's credential-less `HEAD /api/hello` answered before them and never forwarded;
+      header handling, why §5.3 item 4's first case does not apply, upstream rules, and redaction scope. Responses:
       server-sent events stream; every other response is read to its end and sent with the gateway's own
-      `Content-Length` or refused with `502`, because http-kit cannot abort a body once its headers are out. A
-      stream is forwarded in whole events of up to 1 MiB; a cut stream drops the partial event and ends with the
-      backend's `:stream-interrupted` event, declared as data, which the gateway serializes as JSON with its
-      message, so no message can break the frame.
+      `Content-Length` or refused with `502`, because http-kit cannot abort a body once its headers are out. A stream is
+      forwarded in whole events of up to 1 MiB; a cut stream drops the partial event and ends with the backend's
+      `:stream-interrupted` event, declared as data, which the gateway serializes as JSON with its message, so no
+      message can break the frame. A failure inside the gateway ends an open stream the same way, and gets `502` before
+      the headers.
    6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id, taken
       only from the acquisition's record (with none, release removes nothing and names what it found); evidence
-      lines that name only the matched route or a fixed placeholder; and known limits (any capsule process can
+      lines that name only the matched route or a fixed placeholder, with requests the HTTP decoder refuses
+      (a token-valued method among them) leaving no line and no output; and known limits (any capsule process can
       use the token, no spend limit, sidecar cost, open egress under `:standard`, `:restricted` reaching only
       the gateway, library limits).
    7. §6.3: gateway credentials need no CA. §7.1: adds `path-not-allowed`, `upstream-interrupted`,
       `response-too-large`, `upstream-unavailable` and `gateway-error`, and the gateway's case of
-      `credential-not-issued`. §8.1–§8.2: adds
-      `:network-modes/isolated`, advertised by Podman only.
+      `credential-not-issued`. §8.1–§8.2: adds `:network-modes/isolated`, advertised by Podman only and held
+      only where the runtime's live facts match its registry qualification (rootful, netavark, 5.8.3 or later),
+      else `:egress/runtime-unqualified`.
    8. §8.3: the gateway image `docker.io/miniforge/task-gateway:latest`, built locally from the pinned
       eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. The sidecar
       runs only the id the executor's own `--iidfile` build produced, never an image found by name. Records the
       Java source, JVM Clojure, Node and capsule-image babashka alternatives with their measurements.
-   9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.44 and Test Obligations 27–43.
+   9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.45 and Test Obligations 27–44.
       Annex A and Open Questions updated.
 2. `specs/SPEC_INDEX.md`: 0.34.0-draft, summary bullet and version history.
 
