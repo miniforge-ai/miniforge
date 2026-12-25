@@ -46,6 +46,16 @@
           :else nil))
       "?"))
 
+(defn ^{:stratum 0} format-warning-line
+  "The line for a security warning event, or nil for any other event. A
+   :capsule/open-egress event names a governed capsule whose egress is open
+   (N11-delta-2 EG.41). `start-progress!` prints it on stderr in every
+   output mode, so `format-event-line` does not render it."
+  [event]
+  (when (= :capsule/open-egress (:event/type event))
+    (ansi/colorize :yellow (messages/t :workflow-runner/capsule-open-egress
+                                       {:capsule (:capsule/id event)}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} dependency-event-line
@@ -103,8 +113,6 @@
                                                              :bundle-path (or (:workspace/bundle-path event)
                                                                               (:workspace/commit-sha event)
                                                                               "(no archive path)")}))
-      :capsule/open-egress (ansi/colorize :yellow (messages/t :workflow-runner/capsule-open-egress
-                                                              {:capsule (:capsule/id event)}))
       :agent/started (ansi/colorize :cyan (messages/t :workflow-runner/agent-started
                                                       {:agent agent}))
       :agent/completed (ansi/colorize :green (messages/t :workflow-runner/agent-completed

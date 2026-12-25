@@ -21,7 +21,8 @@
    [clojure.string :as str]
    [ai.miniforge.cli.app-config :as app-config]
    [ai.miniforge.cli.messages :as messages]
-   [ai.miniforge.cli.workflow-runner.display :as sut]))
+   [ai.miniforge.cli.workflow-runner.display :as sut]
+   [ai.miniforge.cli.workflow-runner.display-ansi :as ansi]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -57,13 +58,18 @@
         (is (.contains line "PHASE:extract:completed"))))))
 
 (deftest ^{:stratum 0} open-egress-event-line-names-the-capsule-test
-  (testing "a :capsule/open-egress event prints the catalog warning naming
-            the capsule (N11-delta-2 EG.41)"
-    (let [line (sut/format-event-line {:event/type :capsule/open-egress
-                                       :capsule/id "miniforge-task-abcd1234"})]
+  (testing "a :capsule/open-egress event's warning line is the catalog
+            warning naming the capsule (N11-delta-2 EG.41), whose first
+            visible word is Warning, so the color is not its only sign; it is
+            not a progress line, and no other event is a warning"
+    (let [event {:event/type :capsule/open-egress :capsule/id "miniforge-task-abcd1234"}
+          line  (sut/format-warning-line event)]
+      (is (nil? (sut/format-event-line event)))
+      (is (nil? (sut/format-warning-line {:event/type :workflow/started})))
       (is (.contains line (messages/t :workflow-runner/capsule-open-egress
                                       {:capsule "miniforge-task-abcd1234"})))
-      (is (.contains line "miniforge-task-abcd1234")))))
+      (is (.contains line "miniforge-task-abcd1234"))
+      (is (str/starts-with? (ansi/strip-ansi line) "Warning:")))))
 
 (deftest ^{:stratum 0} workflow-runner-error-help-uses-message-catalog-test
   (testing "error help output is assembled from message resources"

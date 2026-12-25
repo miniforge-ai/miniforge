@@ -227,7 +227,7 @@
   :workflow-runner/phase-completed "{symbol} Phase {phase} {outcome}"
   :workflow-runner/milestone "★ Milestone: {message}"
   :workflow-runner/workspace-persisted "  ↳ Persisted ({phase}): {bundle-path}"
-  :workflow-runner/capsule-open-egress "⚠ Governed capsule {capsule} has open egress: its network is not restricted, so it can reach any host."
+  :workflow-runner/capsule-open-egress "Warning: governed capsule {capsule} has open egress. Its network is not restricted, so it can reach any host."
   :workflow-runner/agent-started "  • Agent {agent} started"
   :workflow-runner/agent-completed "  • Agent {agent} completed"
   :workflow-runner/agent-failed "  • Agent {agent} failed"

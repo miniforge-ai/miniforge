@@ -13,7 +13,9 @@ acquires such a capsule. The warning names the capsule and goes to three places:
 
 1. The environment log, at warn level.
 2. The run's event stream, as a `:capsule/open-egress` event.
-3. The CLI's live progress output, as a yellow line.
+3. The CLI's stderr, in every output mode, as a yellow line that starts with the word "Warning", so the color does
+   not carry the meaning alone. `--quiet` hides progress, not this warning, and on stderr it stays out of `--json`'s
+   stdout.
 
 All three texts come from message catalogs.
 
@@ -44,7 +46,12 @@ This implements N11-delta-2 requirement EG.41 and test obligation TO 43 (§5.8.2
       acquisition, outside the acquisition's `try+`, with the environment logger. It takes `:event-stream` and
       `:run-id` in its options. Local mode does not warn.
    4. `runner_preparation.clj`: `acquire-environment` passes the run's event stream and run id.
-4. CLI: `format-event-line` renders `:capsule/open-egress` in yellow from `:workflow-runner/capsule-open-egress`.
+4. CLI:
+   1. `display_event_line.clj`: `format-warning-line` (layer 0) renders `:capsule/open-egress` in yellow from
+      `:workflow-runner/capsule-open-egress`, and is nil for any other event. `format-event-line` does not render it.
+   2. `display_progress.clj`: `start-progress!` now subscribes even when `quiet?`, which a run sets for `--quiet`
+      and `--json`. A warning line prints on stderr in every mode. A progress line prints on stdout unless
+      `quiet?`, as before.
 5. Catalogs: `:capsule/open-egress` (event-stream), `:env/open-egress` (workflow) and
    `:workflow-runner/capsule-open-egress` (CLI).
 
@@ -56,11 +63,18 @@ This implements N11-delta-2 requirement EG.41 and test obligation TO 43 (§5.8.2
    1. A governed acquisition whose capsule reports open egress logs one warning with the catalog text naming the
       capsule, and publishes one `:capsule/open-egress` event for the run.
    2. Closed egress, no report, and a local run warn nowhere.
-3. `display-test` `open-egress-event-line-names-the-capsule-test`: the CLI line for a `:capsule/open-egress` event
-   is the catalog warning naming the capsule.
+3. CLI:
+   1. `display-test` `open-egress-event-line-names-the-capsule-test`: the warning line for a `:capsule/open-egress`
+      event is the catalog warning naming the capsule, and its first visible word is "Warning:". It is not a
+      progress line, and another event is not a warning.
+   2. `display-output-test` `start-progress-prints-open-egress-on-stderr-in-every-mode-test`: plain, `--quiet` and
+      `--json` (which a run passes as quiet) each print the warning once on stderr and never on stdout. A phase
+      line still prints on stdout in plain mode, and stdout stays empty under `--quiet` and `--json`.
 4. Run together, with the event-stream component's tests (including `event-type-registry-test` and
    `privacy-map-test`), the workflow's environment, runner-environment, runner-preparation and governed tests, the
-   dag-executor's `oci-cli-*` tests and the CLI's display tests: 868 tests, 5908 assertions, no failure.
+   dag-executor's `oci-cli-*` tests and the CLI's display tests: 869 tests, 5923 assertions, no failure. Every
+   test namespace under the CLI's `workflow_runner`, since `start-progress!` now subscribes in quiet mode too:
+   307 tests, 942 assertions, no failure.
 5. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning on the changed files.
 
@@ -68,6 +82,16 @@ This implements N11-delta-2 requirement EG.41 and test obligation TO 43 (§5.8.2
 
 No configuration change. Every governed run now prints the warning for its capsule until egress is restricted.
 `:full` warns as well: it also runs on the default network.
+
+Where it shows: the capsule is acquired before the run publishes `:workflow/started`, so after the run's header
+and any preflight output, the warning is the first line of the run, ahead of "workflow started" and every phase.
+The CLI line is on stderr in every mode, `--quiet` and `--json` included. The environment log is a stdout logger,
+so its warn line prints just before it. A DAG run warns once for each task's capsule, since each task's
+sub-workflow acquires its own.
+
+With `--json`, the environment log's line, like every warning that logger writes, still lands on stdout beside
+the JSON. That is so on main for every environment warning, and the next PR routes that logger to stderr under
+`--json`.
 
 Two governed paths do not warn yet, since they do not report egress:
 
