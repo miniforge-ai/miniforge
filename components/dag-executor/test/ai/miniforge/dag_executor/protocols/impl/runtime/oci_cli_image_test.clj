@@ -122,10 +122,15 @@
 
 (deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-digest-of-a-task-repository-test
   (testing "a digest reference to a task image's repository is never pulled,
-            though the catalog lists that repository by tag"
-    (doseq [[_ {:keys [image]}] oci-img/task-runner-images]
-      (let [pinned (str (oci-img/image-repository image) "@" digest)
+            though the catalog lists that repository by tag, under any of
+            Docker Hub's host names"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images
+            host                ["docker.io" "index.docker.io" "registry-1.docker.io"
+                                 "registry.hub.docker.com" "Docker.IO"]]
+      (let [path   (subs (oci-img/image-repository image) (count "docker.io/"))
+            pinned (str host "/" path "@" digest)
             calls  (atom [])]
+        (is (oci-img/task-image-repository? pinned) pinned)
         (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
           (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
           (is (= [] (pulls @calls)) pinned))))))
@@ -141,7 +146,12 @@
                                 ["localhost/x:tag"                         "localhost/x"]
                                 ["miniforge/task-runner:latest"            "docker.io/miniforge/task-runner"]
                                 ["alpine"                                  "docker.io/library/alpine"]
-                                ["ghcr.io/a/b/c:1"                         "ghcr.io/a/b/c"]]]
+                                ["ghcr.io/a/b/c:1"                         "ghcr.io/a/b/c"]
+                                ["GHCR.io/A/b:1"                           "ghcr.io/A/b"]
+                                ["docker.io/alpine"                        "docker.io/library/alpine"]
+                                ["index.docker.io/library/alpine:3"        "docker.io/library/alpine"]
+                                ["registry.hub.docker.com/alpine"          "docker.io/library/alpine"]
+                                ["Registry-1.Docker.IO/a/b"                "docker.io/a/b"]]]
       (is (= repository (oci-img/image-repository image)) image)))
   (testing "a task image's repository by any tag or digest, and only that, is a
             task repository"

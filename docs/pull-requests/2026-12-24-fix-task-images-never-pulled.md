@@ -31,9 +31,11 @@ Task images are built locally and must never be pulled. Before this change two p
    1. `digest-pinned?` (layer 0): true for a reference ending in `@sha256:<64 hex>`.
    2. `task-image-key` (layer 1): the images.edn key of a task image, or nil. It reads every entry but `:default`, so
       a task image added to images.edn later is covered without a code change.
-   3. `image-repository` (layer 0): the repository a reference names, without its tag or digest, with `docker.io`
-      or `docker.io/library` filled in for a short name. A colon before the last slash is a registry port, as in
-      `localhost:5000/x:tag`. `task-image-repository?` (layer 1) is true for any reference, by tag or digest, to a
+   3. `image-repository` (layer 0): the repository a reference names, without its tag or digest, in one spelling.
+      A colon before the last slash is a registry port, as in `localhost:5000/x:tag`. The host is lower-cased and
+      the path kept. Docker Hub is `docker.io` under any of its host names (`index.docker.io`,
+      `registry-1.docker.io`, `registry.hub.docker.com`) and for a short name, and a one-part path there is under
+      `library/`. `task-image-repository?` (layer 1) is true for any reference, by tag or digest, to a
       task image's repository.
    4. `resolve-image-digest!` (layer 2): pulls only a missing, digest-pinned reference outside every task image's
       repository. A digest reference to a task image's repository is never pulled, though images.edn lists that
@@ -72,8 +74,9 @@ Task images are built locally and must never be pulled. Before this change two p
    task image.
 8. Tests:
    1. `oci_cli_image_test`: no task image missing locally is pulled; a task image pinned by digest is not pulled; a
-      digest reference to each task image's repository is not pulled; `image-repository` on tags, digests, a
-      registry port, `localhost` and short names, and `task-image-repository?`; every images.edn entry with a
+      digest reference to each task image's repository is not pulled, under each of Docker Hub's host names and an
+      upper-case host; `image-repository` on tags, digests, a registry port, `localhost`, short names and the Docker
+      Hub aliases, and `task-image-repository?`; every images.edn entry with a
       `:dockerfile` is given by tag; `ensure-task-image!` and `ensure-image!` refuse a buildable entry given by
       digest as `:image-ref-not-buildable`, with no runtime call; a
       missing digest-pinned remote image is pulled and a missing tag reference is not; `digest-pinned?`;

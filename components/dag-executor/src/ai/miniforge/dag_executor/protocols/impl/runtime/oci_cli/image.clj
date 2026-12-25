@@ -123,23 +123,29 @@
       nil)))
 
 (defn ^{:stratum 0} image-repository
-  "The repository image reference `image` names, without its tag or digest.
-   A short name is read as Docker Hub's: `alpine` is docker.io/library/alpine
-   and `a/b` is docker.io/a/b. A colon before the last slash belongs to a
-   registry port, as in `localhost:5000/x:tag`."
+  "The repository image reference `image` names, without its tag or digest,
+   in one spelling per repository. A colon before the last slash belongs to
+   a registry port, as in `localhost:5000/x:tag`. The host is lower-cased,
+   and the path kept. Docker Hub is docker.io under any of its names
+   (index.docker.io, registry-1.docker.io, registry.hub.docker.com) and for
+   a short name, and a one-part path there is under library/: `alpine`,
+   `docker.io/alpine` and `index.docker.io/library/alpine:3` are all
+   docker.io/library/alpine."
   [image]
   (let [named (first (str/split (str image) #"@" 2))
         slash (str/last-index-of named "/")
         colon (str/last-index-of named ":")
         repo  (if (and colon (or (nil? slash) (> colon slash))) (subs named 0 colon) named)
         parts (str/split repo #"/")
-        host  (first parts)]
-    (cond
-      (= 1 (count parts))         (str "docker.io/library/" repo)
-      (or (str/includes? host ".")
-          (str/includes? host ":")
-          (= "localhost" host))   repo
-      :else                       (str "docker.io/" repo))))
+        head  (str/lower-case (first parts))
+        host? (and (next parts)
+                   (or (str/includes? head ".") (str/includes? head ":") (= "localhost" head)))
+        host  (if host? head "docker.io")
+        hub?  (contains? #{"docker.io" "index.docker.io" "registry-1.docker.io" "registry.hub.docker.com"} host)
+        path  (if host? (rest parts) parts)]
+    (str/join "/" (concat [(if hub? "docker.io" host)]
+                          (when (and hub? (= 1 (count path))) ["library"])
+                          path))))
 
 (defn ^{:stratum 0} digest-pinned?
   "True when image reference `image` names its content by digest
