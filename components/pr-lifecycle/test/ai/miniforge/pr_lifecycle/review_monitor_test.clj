@@ -105,6 +105,19 @@
       ;; alice's approval is cancelled by their changes-requested
       (is (= 0 (:approval-count result))))))
 
+(deftest ^{:stratum 0} a-reviewers-latest-position-counts-test
+  (testing "given changes requested, then approval by the same reviewer → approved"
+    (is (= [:approved ["alice"] []]
+           ((juxt :status :approvers :changes-requested-by)
+            (review/compute-review-status [{:author "alice" :state "APPROVED" :submitted-at "2026-12-02"}
+                                           {:author "alice" :state "CHANGES_REQUESTED" :submitted-at "2026-12-01"}] 1)))))
+  (testing "given a later review that only comments → the approval stands"
+    (is (= :approved (:status (review/compute-review-status [{:author "alice" :state "APPROVED"}
+                                                             {:author "alice" :state "COMMENTED"}] 1)))))
+  (testing "given a dismissed request for changes → it no longer counts"
+    (is (= :pending (:status (review/compute-review-status [{:author "alice" :state "CHANGES_REQUESTED"}
+                                                            {:author "alice" :state "DISMISSED"}] 1))))))
+
 (deftest ^{:stratum 0} compute-review-status-empty-reviews-test
   (testing "No reviews yields :pending"
     (let [result (review/compute-review-status [] 1)]

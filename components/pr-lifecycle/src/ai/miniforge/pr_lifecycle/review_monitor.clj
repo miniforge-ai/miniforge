@@ -24,9 +24,9 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.logging.interface :as log]
-   [clojure.set :as set]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -53,37 +53,27 @@
     :pending))
 
 (defn ^{:stratum 0} compute-review-status
-  "Compute overall review status from reviews.
+  "Compute overall review status from where each reviewer stands: their
+   latest approval, request for changes or dismissal.
 
    Arguments:
-   - reviews: Sequence of review maps with :state :author etc.
-   - required-approvals: Number of required approvals (default 1)
+   - reviews: Sequence of review maps with :state :author :submitted-at
+   - required-approvals: Number of required approvals
 
    Returns {:status keyword :approvers [...] :changes-requested-by [...]}"
   [reviews required-approvals]
-  (let [by-state (group-by #(keyword (str/lower-case (or (:state %) ""))) reviews)
-        approved (get by-state :approved [])
-        changes-requested (get by-state :changes_requested [])
-
-        approvers (mapv :author approved)
-        requesters (mapv :author changes-requested)
-
-        ;; Most recent changes_requested takes precedence over earlier approvals
-        ;; from the same reviewer
-        unique-approvers (set/difference
-                          (set approvers)
-                          (set requesters))
-
+  (let [standing (group-by :state (pr-reviews/standing-reviews reviews))
+        approvers (mapv :author (get standing "APPROVED"))
+        requesters (mapv :author (get standing "CHANGES_REQUESTED"))
         status (cond
-                 (seq changes-requested) :changes-requested
-                 (>= (count unique-approvers) required-approvals) :approved
+                 (seq requesters) :changes-requested
+                 (>= (count approvers) required-approvals) :approved
                  :else :pending)]
-
     {:status status
-     :approvers (vec unique-approvers)
+     :approvers approvers
      :changes-requested-by requesters
      :reviews reviews
-     :approval-count (count unique-approvers)
+     :approval-count (count approvers)
      :required-approvals required-approvals}))
 
 (defn ^{:stratum 0} extract-review-comments
