@@ -96,6 +96,33 @@
    " :r 2"
    " :q {:b \"done\"}}"])
 
+(def ^{:stratum 0} ^:private touching-lines
+  "EDN data whose first line holds two entries with no space between them,
+   with an entry added on line 2."
+  ["{:a \"one\":p \"done\""
+   " :added 1"
+   " :q \"done\"}"])
+
+(def ^{:stratum 0} ^:private shared-line-lines
+  "EDN data whose entry on lines 1-2 ends on the line the next one starts
+   on, with an entry added on line 3."
+  ["{:a   \"First"
+   "   part\"   :p {:b \"done\"}"
+   " :added 1"
+   " :q {:b \"done\"}}"])
+
+(def ^{:stratum 0} ^:private alike-lines
+  "EDN data whose first and last entries hold the same string, with an
+   entry added on line 2 between them."
+  ["{:p/x \"done\""
+   " :added 1"
+   " :q \"done\"}"])
+
+(def ^{:stratum 0} ^:private set-lines
+  "EDN data whose first entry's value is a set of two strings."
+  ["{:s #{\"one two\" \"three four\"}"
+   " :added 1}"])
+
 (def ^{:stratum 0} ^:private keyword-text-lines
   "EDN data whose first line holds a string that ends in `:k ` and another
    string, with an entry added on line 2."
@@ -231,8 +258,25 @@
         "quoted as one string, but matched from one entry into another")
     (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... :b \"done\""}))
         "a string left open, matched inside one line that holds both entries")
+    (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... done\""}))
+        "quoted as one string, but matched across two entries on one line")
+    (is (= [[1 1]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... one\""}))
+        "held by one of the entries that share a line")
+    (is (= [[1 4]] (placement/quote-spans shared-line-lines {:file data-file :current ":a \"First ... done\""}))
+        "matched across two entries that share the line one ends on")
+    (is (= [[1 2]] (placement/quote-spans shared-line-lines {:file data-file :current ":a \"First ... part\""}))
+        "held by an entry that ends on a line another starts on")
+    (is (= [[1 3]] (placement/quote-spans touching-lines {:file data-file :current "\":p ... \""}))
+        "a quote from one string's closing quote to the next one's opening quote")
+    (is (= [[1 1]] (placement/quote-spans touching-lines {:file data-file :current ":p \"do...\""}))
+        "held by an entry that starts right after another's string")
     (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":p... \"done\""}))
         "the ellipsis follows the keyword, so it is outside the string")
+    (doseq [quote [":p... \"done\"" ":p ... \"done\"" "p/x ... done"]]
+      (is (= [[1 3]] (placement/quote-spans alike-lines {:file data-file :current quote}))
+          (str "not quoted as one string, so it may end at the later copy: " quote)))
+    (is (= [[1 2]] (placement/quote-spans set-lines {:file data-file :current "\"one ... four\""}))
+        "quoted as one string, but matched across two strings of one entry")
     (is (= [[1 1]] (placement/quote-spans repeated-lines {:file data-file :current "\"First ... one\""}))
         "one string with no keyword, cut short in its middle")
     (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))

@@ -21,6 +21,7 @@
    or two from the code it quotes under :current."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
+            [clojure.set :as set]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -61,15 +62,11 @@
   #"\s*(?:\.\.\.|…)\s*")
 
 (def ^{:stratum 0} ^:private one-string
-  "A quote of one string literal, alone or as the value of one keyword that
-   holds no ellipsis, and nothing else but a comma after it. The character
-   after its first double quote is none that follows a string's closing
-   quote (whitespace, a comma, a comment, a closing bracket) or starts an
-   ellipsis, so a quote that starts inside one string and ends inside
-   another does not match. The string's repetition is possessive: a
+  "One string literal, alone or as the value of one keyword that holds no
+   ellipsis, and nothing else. The string's repetition is possessive: a
    backtracking one overflows the stack on a string some thousands of
    characters long."
-  #"\s*(?::(?!\S*(?:\.\.\.|…))[^\s\"\\,;()\[\]{}]+\s+)?\"(?![\s,;.…)\]}])(?:[^\"\\]|\\.)*+\"\s*,?\s*")
+  #"\s*(?::(?!\S*(?:\.\.\.|…))[^\s\"\\,;()\[\]{}]+\s+)?\"(?:[^\"\\]|\\.)*+\"\s*")
 
 (defn- ^{:stratum 0} holds?
   "True when line number N of LINES contains TEXT."
@@ -137,15 +134,6 @@
     (let [spans (edited-forms/form-spans (str/join "\n" lines) true)]
       (when-not (anomaly/anomaly? spans) spans))))
 
-(defn- ^{:stratum 0} entry-widened
-  "SPAN, the [first last] lines of a quote matched with part of a string
-   left out, run on to the end of the latest-ending unit of UNITS (from
-   `entry-units`) that holds both lines. Nil when none does: the match then
-   crosses entries, so what was left out is not inside one string."
-  [units [from to]]
-  (let [ends (keep #(when (<= (:start %) from to (:end %)) (:end %)) units)]
-    (when (seq ends) [from (apply max ends)])))
-
 (defn- ^{:stratum 0} widened
   "SPAN, the [first last] lines of a quote matched with part of it left
    out, run on to the end of the top-level forms of FORMS (from
@@ -196,6 +184,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} region-within
+  "The lines of a quote's place, REGION, the [start end] offsets of the
+   joined text it covers, when it lies inside one of ENTRIES (from
+   `string-entries`): from the line it starts on, as STARTS (from
+   `line-starts`) gives it, to the entry's last. Nil when none holds it."
+  [starts entries [start end]]
+  (when-let [entry (first (filter #(<= (:from %) start end (:to %)) entries))]
+    [(line-at starts start) (:end entry)]))
+
 (defn- ^{:stratum 1} near-hits
   "The line numbers of NEAR whose line of LINES holds TEXT, in NEAR's
    order; none when there is no TEXT."
@@ -211,13 +208,30 @@
   (boolean (re-find ellipsis-onward (str current))))
 
 (defn- ^{:stratum 1} string-elided?
-  "True when QUOTE has an ellipsis and is `one-string`: what the judge left
-   out is part of that string, so it lies inside the entry of EDN data that
-   holds the string. Any other quote may leave out code between entries,
-   and the code it ends with may stand in more than one of them."
+  "True when QUOTE has an ellipsis and reads as `one-string`: where the
+   file holds it inside one such entry (`region-within`), what the judge
+   left out is part of that entry's string. Any other quote may leave out
+   code between entries, and the code it ends with may stand in more than
+   one of them."
   [quote]
   (let [text (str quote)]
     (boolean (and (re-find ellipsis-onward text) (re-matches one-string text)))))
+
+(defn- ^{:stratum 1} string-entries
+  "{:from :to :end} for each of UNITS (from `entry-units`) whose source is
+   `one-string`: the offsets it starts at and ends before in the `joined`
+   text whose lines start at STARTS (from `line-starts`), and its last
+   line. LINES is the file's content the units were read from. A column's
+   offset is how long the line before it is once `collapsed`, so an entry
+   after a space starts at that space, where no quote does."
+  [lines starts units]
+  (let [line-offset (set/map-invert starts)
+        offset      (fn [line col]
+                      (+ (line-offset line)
+                         (count (collapsed (subs (get lines (dec line)) 0 (dec col))))))]
+    (for [{:keys [text start end start-col end-col]} units
+          :when (re-matches one-string text)]
+      {:from (offset start start-col) :to (offset end end-col) :end end})))
 
 (defn- ^{:stratum 1} gapped?
   "True when QUOTE has a `trailing-elision` on a line before its last that
@@ -284,20 +298,24 @@
   (->> (map vector (iterate inc 1) (map collapsed lines))
        (remove (comp empty? second))))
 
-(defn- ^{:stratum 1} joined-spans
-  "[first last] for each place the `joined` text of NUMBERED (from
-   `collapsed-lines`) holds PARTS, a quote on one line whole (as
+(defn- ^{:stratum 1} regions
+  "[start end], the offsets it starts at and ends before, for each place
+   TEXT (from `joined`) holds PARTS, a quote on one line whole (as
    `quote-spans` collapses it) or split where the judge left text out
    (`quote-parts`): from each place holding the first part, the nearest
-   places after it holding the rest in order (`end-of-parts`). The lines
-   the place starts and ends on."
-  [numbered [lead & more]]
-  (let [text   (joined numbered)
-        starts (line-starts numbered)]
-    (for [at   (occurrences text lead)
-          :let [end (end-of-parts text (+ at (count lead)) more)]
-          :when end]
-      [(line-at starts at) (line-at starts (dec end))])))
+   places after it holding the rest in order (`end-of-parts`)."
+  [text [lead & more]]
+  (for [at   (occurrences text lead)
+        :let [end (end-of-parts text (+ at (count lead)) more)]
+        :when end]
+    [at end]))
+
+(defn- ^{:stratum 1} region-lines
+  "The [first last] lines a place, the [start end] offsets of REGION,
+   starts and ends on, in the joined text whose lines start at STARTS
+   (from `line-starts`)."
+  [starts [start end]]
+  [(line-at starts start) (line-at starts (dec end))])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -321,7 +339,7 @@
    that holds judge FINDING's quote (:current), in order: every place in the
    file the quote can be about. A place is a run of consecutive lines that
    holds the quote line for line (`line-runs`), or lines that hold it once
-   whitespace is collapsed (`joined-spans`), since a judge may quote a form
+   whitespace is collapsed (`regions`), since a judge may quote a form
    that spans lines on one line. The collapsed quote is its lines as
    `quote-lines` reads them, joined: a trailing elision on a line before the
    last would otherwise stay inside it. When nothing holds the quote that
@@ -331,8 +349,8 @@
    the end of its top-level form in FILE (`widened`). In EDN data, where
    one top-level map can hold the whole file, a quote of one string cut
    short inside it (`string-elided?`) runs on only to the end of the entry
-   that holds the place (`entry-widened`), when one does. Otherwise an ellipsis
-   the file holds is the code's, not one the judge wrote. Each place of a
+   that holds the whole place (`region-within`), when one does. Otherwise an
+   ellipsis the file holds is the code's, not one the judge wrote. Each place of a
    quote `cut-short?` at its end runs on past what it holds (`run-on`), and
    of one `cut-front?` back before it (`run-back`), so the code the judge
    left out is inside the place. FILE is read as forms only when a place is
@@ -340,18 +358,22 @@
   [lines {:keys [file current]}]
   (let [quoted   (quote-lines current)
         numbered (collapsed-lines lines)
+        text     (joined numbered)
+        starts   (line-starts numbered)
         forms    (delay (top-level-forms file lines))
-        units    (delay (when (string-elided? current) (entry-units file lines)))
-        widen    #(or (entry-widened @units %) (widened @forms (count lines) %))
+        entries  (delay (when (string-elided? current)
+                          (string-entries lines starts (entry-units file lines))))
+        spanned  (partial region-lines starts)
+        widen    #(or (region-within starts @entries %) (widened @forms (count lines) (spanned %)))
         front    (if (cut-front? current) #(run-back @forms %) identity)
         end      (if (cut-short? current) #(run-on @forms (count lines) %) identity)
         held     (concat (some->> quoted (line-runs lines))
                          (some->> quoted (str/join " ") collapsed not-empty vector
-                                  (joined-spans numbered)))
+                                  (regions text) (map spanned)))
         elided   (when (or (empty? held) (gapped? current))
-                   (some->> (quote-parts current) (joined-spans numbered)))]
+                   (some->> (quote-parts current) (regions text)))]
     (->> (concat (map (comp front end) held)
-                 (map (comp front (if (cut-short? current) end widen)) elided))
+                 (map (comp front (if (cut-short? current) (comp end spanned) widen)) elided))
          distinct
          sort)))
 

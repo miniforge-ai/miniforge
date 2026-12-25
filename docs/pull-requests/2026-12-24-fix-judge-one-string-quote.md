@@ -13,8 +13,9 @@
 Since #3301, a judge quote cut short inside a string is placed on its own
 catalog entry rather than on the rest of the file. The check for "inside a
 string" read some quotes that span entries as one string. This PR replaces
-it with two checks: the quote must be exactly one string, and one entry of
-the file must hold the whole match.
+it with two checks: the quote must be exactly one string, and the text it
+matches must lie wholly inside one entry of the file that is one string
+too.
 
 ## Motivation
 
@@ -32,38 +33,42 @@ finding about it becomes a warning that does not block.
 
 ## Changes in Detail
 
-1. `placement/one-string` is a pattern for a whole quote: one string, alone
-   or as the value of one keyword that holds no ellipsis, with at most a
-   comma after it. The character after its first double quote cannot be one
-   that follows a closing quote, so an inverted quote does not match.
-2. `placement/string-elided?` requires an ellipsis and `one-string`. The
-   tokenizer it used (`literal-token`, `delimiter`, `code-text`) is
-   deleted. Quotes of several strings, or with brackets, comments or
-   character literals, are not one string.
-3. `placement/entry-widened` narrows a match only when one entry holds both
-   its first and last line. A quote written as one string that the file
-   matches from one entry into another falls back to the top-level form.
+1. `placement/one-string` is a pattern for one string, alone or as the value
+   of one keyword that holds no ellipsis. `placement/string-elided?`
+   requires an ellipsis and this shape; the tokenizer it used
+   (`literal-token`, `delimiter`, `code-text`) is deleted.
+2. `placement/string-entries` gives the exact offsets of each entry of the
+   file whose own source is `one-string`, from the columns
+   `edited-forms/form-spans` reports. `placement/region-within` narrows a
+   match only when it lies inside one of them. Offsets are needed because
+   entries can share a line, or even touch, as in `"one":p "done"`.
+3. `placement/regions` replaces `joined-spans` and returns those offsets;
+   `region-lines` turns them into lines.
 
-A quote of two or more whole entries with an ellipsis in one string now
-widens to the top-level form too. That can keep a finding blocking that
-could warn, never the reverse.
+These now widen to the top-level form too: a quote of two or more whole
+entries with an ellipsis in one string, one with a comma after the string,
+and one of a string inside a set, list or tagged value. That can keep a
+finding blocking that could warn, never the reverse.
 
 ## Testing Plan
 
 1. `placement_test`: both quotes above, the first also within one line that
-   holds both entries; an inverted quote that starts with what reads as a
-   keyword; an ellipsis after a keyword; a quote of one string matched
-   across entries; and one string with no keyword, which still narrows.
-   The cases from #3301 pass unchanged.
-2. Mutants, each failing at least one assertion: no shape check; the shape
-   found anywhere in the quote; any character after the first double quote;
-   an ellipsis allowed in the keyword; an entry that holds only the match's
-   end; never narrowing.
+   holds both entries; a quote of one string matched across entries on
+   separate lines, on one line, and on a line one entry ends and the next
+   starts on; a quote from one string's closing quote to a touching one's
+   opening quote; an ellipsis after a keyword; a quote with no quote marks;
+   one matched across two strings of a set; and each kind that still
+   narrows. The cases from #3301 pass unchanged.
+2. Mutants, each failing at least one assertion: no shape check on the
+   quote; the shape found anywhere in it; an ellipsis allowed in the
+   keyword; no shape check on the entry; no check of the match's start, or
+   of its end; raw columns as offsets; not running on to the entry's end;
+   never narrowing.
 3. The two findings from the observe-own-prs dogfood run that #3301 was
    written for still narrow to their own entries, `[65 65]` and
    `[263 264]`.
 4. `placement-test`, `edited-forms-test`, `policy-pack-scope-test` and
-   `policy-pack-catalog-integration-test` pass (71 tests, 308 assertions).
+   `policy-pack-catalog-integration-test` pass (71 tests, 318 assertions).
 
 ## Deployment Plan
 
@@ -77,6 +82,6 @@ None. Gate change; it takes effect on the next run.
 ## Checklist
 
 - [x] Both reported quotes widen to the top-level form.
-- [x] A match that crosses entries never narrows.
+- [x] A match that crosses entries never narrows, whichever lines they share.
 - [x] The dogfood findings still narrow to their own entries.
 - [x] Each mutant fails a test.
