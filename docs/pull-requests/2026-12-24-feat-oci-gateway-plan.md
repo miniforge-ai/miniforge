@@ -11,7 +11,7 @@
 Adds the OCI executor's model gateway plan as data (N11-delta-2 §5.8.1, §5.8.3, §5.8.4): which credential a
 governed launch's gateway serves and its upstream, or the refusal before anything is created; the run's token;
 the capsule's env; and the sidecar's configuration, `run` argv and secret delivery. The launch plan gives a
-gateway capsule the token and the gateway's URL in place of any credential. Stacked on #3316. The sidecar
+gateway capsule the token and the gateway's URL in place of any credential. The sidecar
 lifecycle that runs this plan comes in the next PR.
 
 ## Motivation
@@ -86,7 +86,7 @@ No runtime change: nothing passes `:model-gateway/*` keys to a launch yet.
 ## Related Issues/PRs
 
 1. #3315 — N11-delta-2 §5.8 spec.
-2. #3316 — isolated networks; this PR is stacked on it.
+2. #3316, merged — isolated networks, which the sidecar lifecycle uses.
 3. #3311 — `backends.edn` `:gateway` declarations, which `resolve-gateway` reads in the next PR.
 4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
 
