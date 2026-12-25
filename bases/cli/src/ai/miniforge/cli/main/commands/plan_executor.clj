@@ -83,10 +83,12 @@
         ;; and the pipeline each task's sub-workflow runs through. A spec run gets
         ;; :execution/run-pipeline-fn from the runner's initial context; this
         ;; path never builds one, so it supplies the same runner here.
-        ctx (assoc ctx :execution/workflow workflow
-                       :execution/run-pipeline-fn workflow/run-pipeline
-                       :workflow-id workflow-id
-                       :pre-completed-ids (get opts :pre-completed-dag-tasks #{}))]
+        ctx (cond-> (assoc ctx :execution/workflow workflow
+                               :execution/run-pipeline-fn workflow/run-pipeline
+                               :workflow-id workflow-id
+                               :pre-completed-ids (get opts :pre-completed-dag-tasks #{}))
+              ;; Each task's sub-workflow takes its PR choice from here.
+              (:no-pr opts) (assoc-in [:execution/opts :create-pr?] false))]
     (when-not quiet
       (display/print-info (str "Executing plan: " plan-id " (" task-count " tasks)"))
       (display/print-info (str "Format: " (name format-type))))

@@ -53,32 +53,51 @@
          :control-state control-state))
 
 (defn- ^{:stratum 0} completed-sub-workflow
-  "Stub pipeline: records each call and returns a completed run."
+  "Stub pipeline: records each call's workflow id and options and returns
+   a completed run."
   [calls]
-  (fn [sub-workflow _input _opts]
-    (swap! calls conj (:workflow/id sub-workflow))
+  (fn [sub-workflow _input opts]
+    (swap! calls conj {:workflow-id (:workflow/id sub-workflow) :opts opts})
     {:execution/status :completed
      :execution/artifacts [{:artifact/id (random-uuid)}]
      :execution/metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} plan-run-executes-tasks-through-the-run-pipeline-test
+(defn- ^{:stratum 1} execute-stubbed-plan
+  "Run `execute-plan` on a plan of `n` tasks with `opts`, every effect
+   stubbed, each task's sub-workflow recorded in `calls`."
+  [calls n opts]
+  (let [stream (es/create-event-stream {:sinks []})]
+    (with-redefs [workflow/run-pipeline (completed-sub-workflow calls)
+                  es/create-event-stream (fn [& _] stream)
+                  supervisory/attach! (constantly nil)
+                  correlator/attach! (constantly nil)
+                  context/create-llm-client (constantly :llm-client)
+                  context/create-workflow-context stub-workflow-context
+                  main-display/print-info (constantly nil)
+                  main-display/print-error (constantly nil)
+                  control/register-workflow-control! (constantly nil)
+                  control/release-workflow-control! (constantly nil)]
+      (plan-executor/execute-plan (plan-with-tasks n) opts))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} plan-run-executes-tasks-through-the-run-pipeline-test
   (testing "with an LLM backend configured, each task runs as a sub-workflow"
     (let [calls (atom [])
-          stream (es/create-event-stream {:sinks []})]
-      (with-redefs [workflow/run-pipeline (completed-sub-workflow calls)
-                    es/create-event-stream (fn [& _] stream)
-                    supervisory/attach! (constantly nil)
-                    correlator/attach! (constantly nil)
-                    context/create-llm-client (constantly :llm-client)
-                    context/create-workflow-context stub-workflow-context
-                    main-display/print-info (constantly nil)
-                    main-display/print-error (constantly nil)
-                    control/register-workflow-control! (constantly nil)
-                    control/release-workflow-control! (constantly nil)]
-        (let [result (plan-executor/execute-plan (plan-with-tasks 2) {:quiet true})]
-          (is (true? (:success? result)))
-          (is (= 2 (:tasks-completed result)))
-          (is (zero? (:tasks-failed result 0)))
-          (is (= 2 (count @calls)) "each task ran through the pipeline fn"))))))
+          result (execute-stubbed-plan calls 2 {:quiet true})]
+      (is (true? (:success? result)))
+      (is (= 2 (:tasks-completed result)))
+      (is (zero? (:tasks-failed result 0)))
+      (is (= 2 (count @calls)) "each task ran through the pipeline fn"))))
+
+(deftest ^{:stratum 2} plan-run-no-pr-opens-no-pr-for-any-task-test
+  (testing "--no-pr reaches every task's sub-workflow"
+    (let [calls (atom [])]
+      (execute-stubbed-plan calls 2 {:quiet true :no-pr true})
+      (is (= [false false] (mapv (comp :create-pr? :opts) @calls)))))
+  (testing "without it every task opens its PR"
+    (let [calls (atom [])]
+      (execute-stubbed-plan calls 2 {:quiet true})
+      (is (= [true true] (mapv (comp :create-pr? :opts) @calls))))))

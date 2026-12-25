@@ -77,6 +77,10 @@
   :ci/logs-unavailable
   "No failed-job logs for failing CI checks"
 
+  ;; pr-reviews — `gh pr view --json reviews` printed no list of reviews
+  :review/no-reviews-list
+  "gh pr view returned no list of reviews"
+
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading
   "Failed job logs:"
