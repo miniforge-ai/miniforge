@@ -139,7 +139,17 @@
           (is (true? (:timed-out? r)))
           (is (= anom (:anomaly r)))
           (is (= "gh auth status timed out" (:error r))
-              "a deadline is not reported as missing auth"))))))
+              "a deadline is not reported as missing auth")))))
+  (testing "an interrupted `gh auth status` keeps :interrupted? and its own message, not missing auth"
+    (with-redefs [fs/which          (fn [& _] "/usr/bin/gh")
+                  shell/run-bounded (fn [& _]
+                                      (.interrupt (Thread/currentThread))
+                                      {:exit shell/interrupted-exit-code :out "" :err "gh auth status was interrupted"
+                                       :interrupted? true})]
+      (let [r (git/check-gh-auth! "tok")]
+        (Thread/interrupted)
+        (is (true? (:interrupted? r)))
+        (is (= "gh auth status was interrupted" (:error r)))))))
 
 (deftest ^{:stratum 0} check-gh-auth-finds-gh-without-which-test
   (testing "gh is located with fs/which; no `which` process is run (Windows has none)"
@@ -356,7 +366,11 @@
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"
     (let [calls (atom 0)]
-      (with-redefs [shell/run-bounded (fn [& _] (swap! calls inc) (throw (InterruptedException. "cancelled")))]
+      (with-redefs [shell/run-bounded (fn [& _]
+                                        ;; run-bounded's interrupt data, the flag set
+                                        (swap! calls inc)
+                                        (.interrupt (Thread/currentThread))
+                                        {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})]
         (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
               push-flag (Thread/interrupted)
               created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
@@ -376,18 +390,21 @@
           (is (:interrupted? created))
           (is (zero? @gh-calls) "gh never starts")
           (is flag)))))
-  (testing "an interrupt with no message still gives the push an error text"
-    (with-redefs [shell/run-bounded (fn [& _] (throw (InterruptedException.)))]
-      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)
-            flag   (Thread/interrupted)]
-        (is (:interrupted? pushed))
-        (is flag)
-        (is (not (str/blank? (:error pushed)))))))
   (testing "another exception with no message gives the push an error text too"
     (with-redefs [shell/run-bounded (fn [& _] (throw (RuntimeException.)))]
       (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)]
         (is (not (:success? pushed)))
         (is (not (str/blank? (:error pushed))))))))
+
+(deftest ^{:stratum 0} a-caller-without-a-catch-keeps-an-interrupt-test
+  (testing "find-pr! on an interrupted thread starts no gh, fails with :interrupted? and gh's not-started message, and leaves the flag set"
+    (.interrupt (Thread/currentThread))
+    (let [r     (git/find-pr! "/nonexistent" "feat/x" nil)
+          flag? (Thread/interrupted)]
+      (is flag?)
+      (is (not (:success? r)))
+      (is (:interrupted? r))
+      (is (str/includes? (str (:error r)) "was not started")))))
 
 (deftest ^{:stratum 0} remote-branch-sha-stops-at-a-stopped-get-url-test
   (testing "a get-url call stopped at its deadline is the lookup's result: the second get-url and the ls-remote do not run"

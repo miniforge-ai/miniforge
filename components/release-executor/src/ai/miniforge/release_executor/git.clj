@@ -178,11 +178,12 @@
    ends a blocked read."
   (* 30 1000))
 
-(defn- ^{:stratum 0} timeout-data
-  "The :timed-out? flag and :timeout anomaly of a shell/run-bounded result,
-   to carry into a shell-failure; {} when the call did not time out."
+(defn- ^{:stratum 0} stop-data
+  "The :timed-out? or :interrupted? flag and the anomaly of a
+   shell/run-bounded result, to carry into a shell-failure; {} when the
+   call was neither stopped at its deadline nor interrupted."
   [run-result]
-  (select-keys run-result [:timed-out? :anomaly]))
+  (select-keys run-result [:timed-out? :interrupted? :anomaly]))
 
 ;; Generic command runner
 (defn ^{:stratum 0} exec!
@@ -204,26 +205,6 @@
         (result/shell-success {:output (str/trim (get r :out ""))})
         (result/shell-failure (str/trim (get r :err ""))
                               {:output (str/trim (get r :out ""))})))
-    (catch InterruptedException e
-      (.interrupt (Thread/currentThread))
-      (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
-    (catch Exception e
-      (result/shell-failure (.getMessage e) {:output ""}))))
-
-(defn ^{:stratum 0} bounded-exec!
-  "`exec!` under `timeout-ms` (`shell/run-bounded`), for a local git call
-   that reads config, which a FIFO can hold with no end: a call past the
-   deadline is killed and fails with :timed-out? and its anomaly. An
-   interrupt kills it too and fails with :interrupted?, the thread's
-   interrupt flag set again."
-  [worktree-path args timeout-ms]
-  (try
-    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms})
-          out (str/trim (get r :out ""))]
-      (if (zero? (:exit r))
-        (result/shell-success {:output out})
-        (result/shell-failure (str/trim (get r :err ""))
-                              (merge {:output out} (select-keys r [:timed-out? :anomaly])))))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
@@ -402,6 +383,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} bounded-exec!
+  "`exec!` under `timeout-ms` (`shell/run-bounded`), for a local git call
+   that reads config, which a FIFO can hold with no end: a call past the
+   deadline is killed and fails with :timed-out? and its anomaly. An
+   interrupt kills it too and fails with :interrupted?, the thread's
+   interrupt flag set."
+  [worktree-path args timeout-ms]
+  (try
+    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms})
+          out (str/trim (get r :out ""))]
+      (if (zero? (:exit r))
+        (result/shell-success {:output out})
+        (result/shell-failure (str/trim (get r :err "")) (merge {:output out} (stop-data r)))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e) {:output ""}))))
+
 (defn- ^{:stratum 1} validate-commit-sha
   "Nil when `sha` is a full commit id (`full-commit-id`), else a
    shell-failure: an abbreviated id or a ref name could name another
@@ -418,7 +415,8 @@
    inherits the ambient environment.
 
    Returns {:available? bool :authenticated? bool :user string :error string},
-   plus :timed-out? and :anomaly when `gh auth status` hit its deadline."
+   plus :timed-out? or :interrupted?, and :anomaly, when `gh auth status`
+   hit its deadline or was interrupted."
   ([] (check-gh-auth! nil))
   ([github-token]
    (try
@@ -432,13 +430,13 @@
           (let [output (get auth-r :out "")
                 user-match (re-find #"Logged in to [^\s]+ account (\S+)" output)]
             (gh-authenticated (or (second user-match) "unknown")))
-          ;; A timeout is not an auth failure: report its own message and
-          ;; carry :timed-out? / :anomaly like the other bounded calls.
+          ;; A timeout or an interrupt is not an auth failure: report its own
+          ;; message and carry its flag and :anomaly like the other bounded calls.
           (merge (gh-available-unauthenticated
-                  (if (:timed-out? auth-r)
+                  (if (some auth-r [:timed-out? :interrupted?])
                     (get auth-r :err "")
                     (str "gh not authenticated. Run: gh auth login\n" (get auth-r :err ""))))
-                 (timeout-data auth-r)))))
+                 (stop-data auth-r)))))
     (catch Exception e
       (gh-unavailable (.getMessage e))))))
 
@@ -496,7 +494,7 @@
                                 (gh-shell-opts worktree-path nil))]
        (if (zero? (:exit r))
          (result/shell-success {:output (get r :out "")})
-         (result/shell-failure (get r :err "") (timeout-data r))))
+         (result/shell-failure (get r :err "") (stop-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
 
@@ -568,13 +566,10 @@
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (timeout-data r))))
-    ;; Interrupted mid-push, it may have reached origin: :interrupted?
-    ;; marks the outcome unknown, and the flag is set again. An exception
-    ;; with no message is named by its class.
-    (catch InterruptedException e
-      (.interrupt (Thread/currentThread))
-      (result/shell-failure (or (.getMessage e) (str e)) {:interrupted? true}))
+        ;; Stopped mid-push, it may have reached origin: :timed-out? or
+        ;; :interrupted? marks the outcome unknown.
+        (result/shell-failure (get r :err "") (stop-data r))))
+    ;; An exception with no message is named by its class.
     (catch Exception e
       (result/shell-failure (or (.getMessage e) (str e))))))
 
@@ -632,7 +627,7 @@
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (timeout-data r))))
+        (result/shell-failure (get r :err "") (stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -666,7 +661,7 @@
                                (gh-shell-opts worktree-path github-token))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (timeout-data r))))
+        (result/shell-failure (get r :err "") (stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -693,11 +688,61 @@
                                      {:error (or (not-empty (str/trim (get r :err "")))
                                                  (not-empty (str/trim (get r :out "")))
                                                  (msg/t :pr/reuse-no-url))})
-                              (merge {:pr-url nil :pr-number nil} (timeout-data r)))))
+                              (merge {:pr-url nil :pr-number nil} (stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
 
-(defn ^{:stratum 1} remote-branch-sha!
+(defn ^{:stratum 1} find-pr!
+  "Look up the PR `branch` already has, in any state, via gh on the host
+   (see pr-lookup). Returns {:success? true :pr pr-or-nil}, or a failure
+   carrying gh's error."
+  [worktree-path branch github-token]
+  (or
+   (validate-safe-branch-name branch)
+   (try
+     (let [r (shell/run-bounded (pr-lookup/lookup-argv branch)
+                                (gh-shell-opts worktree-path github-token))]
+       (if (zero? (:exit r))
+         (result/shell-success {:pr (pr-lookup/parse-lookup (get r :out ""))})
+         (result/shell-failure (get r :err "") (stop-data r))))
+     (catch Exception e
+       (result/shell-failure (.getMessage e))))))
+
+(defn ^{:stratum 1} config-hooks-failure
+  "Nil when the repository's own config sets no hook key
+   (`repository-hook-keys`), else a shell-failure naming the keys. A
+   failure too when `git <git-args> config --list` fails, cannot start,
+   runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
+   or is interrupted, so a hook cannot be ruled out. An interrupt kills
+   the listing's git (`shell/run-bounded`), which leaves the thread's
+   interrupt flag set. No failure carries :timed-out? or :interrupted?: on a
+   push result those keys say the push may have reached origin, and this
+   refusal comes before any push. A hook the config defines can run
+   whatever core.hooksPath says, during a push as well
+   (reference-transaction, when the push updates the remote-tracking ref)."
+  [worktree-path git-args]
+  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
+    (try
+      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
+            found  (repository-hook-keys (:out listed))]
+        (cond
+          (:timed-out? listed)
+          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
+
+          (:interrupted? listed)
+          (result/shell-failure (msg/t :push/config-interrupted))
+
+          (not= 0 (:exit listed))
+          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
+
+          (seq found)
+          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
+      (catch Exception e
+        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} remote-branch-sha!
   "The commit origin's `branch` points at, via `git <git-args> ls-remote`
    on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
    or a failure when the remote did not answer. Only the exact ref is read
@@ -705,7 +750,7 @@
    the push goes run under `config-list-timeout-ms` (`bounded-exec!`); the
    first one that times out or is interrupted is the result, and the
    second does not run after the first stopped. An interrupt fails the
-   call with the thread's interrupt flag set again."
+   call with :interrupted? and the thread's interrupt flag set."
   [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
@@ -732,62 +777,9 @@
                r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
              (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
-             (result/shell-failure (get r :err "") (timeout-data r))))
-         (catch InterruptedException e
-           (.interrupt (Thread/currentThread))
-           (result/shell-failure (.getMessage e)))
+             (result/shell-failure (get r :err "") (stop-data r))))
          (catch Exception e
            (result/shell-failure (.getMessage e))))))))
-
-(defn ^{:stratum 1} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh on the host
-   (see pr-lookup). Returns {:success? true :pr pr-or-nil}, or a failure
-   carrying gh's error."
-  [worktree-path branch github-token]
-  (or
-   (validate-safe-branch-name branch)
-   (try
-     (let [r (shell/run-bounded (pr-lookup/lookup-argv branch)
-                                (gh-shell-opts worktree-path github-token))]
-       (if (zero? (:exit r))
-         (result/shell-success {:pr (pr-lookup/parse-lookup (get r :out ""))})
-         (result/shell-failure (get r :err "") (timeout-data r))))
-     (catch Exception e
-       (result/shell-failure (.getMessage e))))))
-
-(defn ^{:stratum 1} config-hooks-failure
-  "Nil when the repository's own config sets no hook key
-   (`repository-hook-keys`), else a shell-failure naming the keys. A
-   failure too when `git <git-args> config --list` fails, cannot start,
-   runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
-   or is interrupted, so a hook cannot be ruled out. An interrupt kills
-   the listing's git (`shell/run-bounded`) and sets the thread's interrupt
-   flag again. No failure carries :timed-out? or :interrupted?: on a
-   push result those keys say the push may have reached origin, and this
-   refusal comes before any push. A hook the config defines can run
-   whatever core.hooksPath says, during a push as well
-   (reference-transaction, when the push updates the remote-tracking ref)."
-  [worktree-path git-args]
-  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
-    (try
-      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
-            found  (repository-hook-keys (:out listed))]
-        (cond
-          (:timed-out? listed)
-          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
-
-          (not= 0 (:exit listed))
-          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
-
-          (seq found)
-          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
-      (catch InterruptedException _
-        (.interrupt (Thread/currentThread))
-        (result/shell-failure (msg/t :push/config-interrupted)))
-      (catch Exception e
-        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} edit-pr-body!
   "Update the body of an existing PR using gh CLI on the host. Secrets in
@@ -938,13 +930,10 @@
                (pr-already-exists? (get result :err ""))
                (reuse-existing-pr! worktree-path github-token)
 
+               ;; Interrupted mid-create, the PR may exist: :interrupted?
+               ;; marks the outcome unknown.
                :else
                (result/shell-failure (get result :err "")
-                                     (merge {:pr-url nil :pr-number nil} (timeout-data result)))))
-           ;; Interrupted mid-create, the PR may exist: :interrupted? marks the
-           ;; outcome unknown, and the flag is set again.
-           (catch InterruptedException e
-             (.interrupt (Thread/currentThread))
-             (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil :interrupted? true}))
+                                     (merge {:pr-url nil :pr-number nil} (stop-data result)))))
            (catch Exception e
              (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil})))))))))

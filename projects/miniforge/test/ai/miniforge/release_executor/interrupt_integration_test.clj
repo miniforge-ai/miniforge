@@ -69,7 +69,9 @@
         (doseq [step ["get-url" "ls-remote"]]
           (with-redefs [shell/run-bounded (fn [args opts]
                                             (if (some #{step} args)
-                                              (throw (InterruptedException. "fake interrupt"))
+                                              (do (.interrupt (Thread/currentThread))
+                                                  {:exit shell/interrupted-exit-code :out "" :err "fake interrupt"
+                                                   :interrupted? true})
                                               (run args opts)))]
             ;; Read the flag before any assertion: `is` clears a pending interrupt.
             (let [r     (git/remote-branch-sha! worktree "fix/x" nil)
