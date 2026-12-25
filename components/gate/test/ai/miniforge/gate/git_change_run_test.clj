@@ -68,6 +68,26 @@
   [& _]
   (throw (InterruptedException.)))
 
+(def ^{:stratum 0} ^:private git-failure-exit
+  "The exit of a git that ran and failed, as one outside a repository does."
+  128)
+
+(def ^{:stratum 0} ^:private executor-timeout-exit
+  "The exit an executor gives a command it stopped at its deadline."
+  124)
+
+(def ^{:stratum 0} ^:private executor-interrupt-exit
+  "The exit the OCI executor gives a command an interrupt ended."
+  130)
+
+(defn- ^{:stratum 0} interrupting
+  "An executor that, as the executors do when an interrupt ends a command,
+   sets the thread's interrupt flag and returns RESULT."
+  [result]
+  (fn [& _]
+    (.interrupt (Thread/currentThread))
+    result))
+
 (defn- ^{:stratum 0} reading
   "A gate check that makes one git call and passes."
   [_artifact ctx]
@@ -131,19 +151,27 @@
 (deftest ^{:stratum 1} a-check-whose-call-did-not-exit-is-denied-test
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
     (testing "given every call exited, even nonzero, or could not start → the check's own result"
-      (doseq [result [exited {:outcome :exited :exit 128 :out ""} {:outcome :not-started}]]
+      (doseq [result [exited {:outcome :exited :exit git-failure-exit :out "" :err ""} {:outcome :not-started}]]
         (with-redefs [subprocess/run-bounded (constantly result)]
           (is (= {:passed? true} (closed {} host)) (pr-str result)))))
     (testing "given a host call ended by the deadline, the capture limit or an interrupt → denied, marked unfinished"
       (doseq [outcome [:timed-out :overflowed :interrupted]]
-        (with-redefs [subprocess/run-bounded (constantly {:outcome outcome})]
+        (with-redefs [subprocess/run-bounded (constantly {:outcome outcome :out "" :err ""})]
           (is (denied-unfinished? (closed {} host)) (name outcome)))))
     (testing "given the deadline → the reason names it"
       (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (constantly {:outcome :timed-out})]
-        (is (str/includes? (-> (closed {} host) :errors first :message) "4321 ms"))))
-    (testing "given a capsule call the executor marks timed out → denied"
-      (is (denied-unfinished? (closed {} (capsule (atom []) {:ok? true :timed-out? true :data {:exit-code 124}})))))
+                    subprocess/run-bounded (constantly {:outcome :timed-out :out "" :err ""})]
+        (is (str/includes? (-> (closed {} host) :errors first :message) (str configured-ms " ms")))))
+    (testing "given a capsule call the executor marks timed out, or stops at its output limit → denied"
+      (doseq [result [{:ok? true :timed-out? true :data {:exit-code executor-timeout-exit}}
+                      {:ok? true :output-limit? true :data {:exit-code subprocess/output-limit-exit-code :stdout ""}}]]
+        (is (denied-unfinished? (closed {} (capsule (atom []) result))) (pr-str result))))
+    (testing "given a capsule call an interrupt ended, as the OCI or worktree executor reports it → denied, the flag still set"
+      (doseq [result [{:ok? true :data {:exit-code executor-interrupt-exit :stdout ""}}
+                      {:ok? false :error {:code :exec-interrupted :message "interrupted"}}]]
+        (let [[denial flag] (on-thread false #(closed {} {:execution/execute-fn (interrupting result)}))]
+          (is (denied-unfinished? denial) (pr-str result))
+          (is (true? flag)))))
     (testing "given an interrupted thread, or an executor's InterruptedException → denied, the flag still set"
       (with-redefs [subprocess/run-bounded (constantly exited)]
         (let [[result flag] (on-thread true #(closed {} host))]

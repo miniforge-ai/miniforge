@@ -45,6 +45,11 @@
   [r]
   (get-in r [:data :exit-code] (if (:ok? r) 0 1)))
 
+(defn- ^{:stratum 0} capsule-exited
+  "The result of a capsule call that exited with EXIT: R's stdout."
+  [exit r]
+  {:outcome :exited :exit exit :out (str (get-in r [:data :stdout] ""))})
+
 (defn- ^{:stratum 0} host-opts
   "run-bounded's opts: TIMEOUT-MS, CTX's :execution/worktree-path as :dir
    and its :execution/git-env as the whole environment, each when present."
@@ -59,17 +64,20 @@
 
 (defn- ^{:stratum 1} in-capsule
   "ARGV's result through CTX's :execution/execute-fn under TIMEOUT-MS, in
-   `subprocess/run-bounded`'s terms: {:outcome :exited :exit :out}, or
-   {:outcome :timed-out} when the executor marks the result timed out."
+   `subprocess/run-bounded`'s terms: {:outcome :exited :exit :out}, or an
+   ending that is not an exit. The executors mark a timeout (`:timed-out?`)
+   and their output limit (`:output-limit?`); they report an interrupt as a
+   result with the thread's flag set again (exit 130 or an error)."
   [ctx argv timeout-ms]
   (let [execute! (get ctx :execution/execute-fn)
         r        (execute! (get ctx :execution/executor) (get ctx :execution/environment-id)
-                           (shell-quote/command-line argv) (capsule-opts ctx timeout-ms))]
-    (if (timed-out? r)
-      {:outcome :timed-out}
-      {:outcome :exited
-       :exit    (capsule-exit r)
-       :out     (str (get-in r [:data :stdout] ""))})))
+                           (shell-quote/command-line argv) (capsule-opts ctx timeout-ms))
+        exit     (capsule-exit r)]
+    (cond
+      (timed-out? r)                          {:outcome :timed-out}
+      (.isInterrupted (Thread/currentThread)) {:outcome :interrupted}
+      (get r :output-limit?)                  {:outcome :overflowed}
+      :else                                   (capsule-exited exit r))))
 
 (defn- ^{:stratum 1} on-host
   "`subprocess/run-bounded`'s result for ARGV under `host-opts`. It has an
