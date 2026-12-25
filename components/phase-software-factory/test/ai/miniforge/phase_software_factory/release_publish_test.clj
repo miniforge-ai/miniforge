@@ -17,9 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.release-publish-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.phase-software-factory.release-publish :as release-publish]
    [ai.miniforge.release-executor.interface :as release-executor]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -83,3 +85,40 @@
       (is (= :release/pr-missing (get-in (publish true no-pr) [:error :data :type]))))
     (testing "no PR asked for: the push alone completes"
       (is (= :completed (get-in (publish false no-pr) [:output :release/status]))))))
+
+(deftest ^{:stratum 0} a-release-uses-only-a-string-token-test
+  (let [published (atom 0)
+        publish   (fn [ctx resolved]
+                    (with-redefs [config/resolve-token (fn [& _] resolved)
+                                  release-executor/publish-release (fn [& _] (swap! published inc)
+                                                                     {:success? true :artifacts [] :metrics {}})]
+                      (get-in (release-publish/publish-when-allowed
+                               (merge {:phase {:result {:status :success
+                                                        :output {:release/prepared {}}}}
+                                       :execution/id "run"
+                                       :execution/opts {:create-pr? false}
+                                       :worktree-path "/wt"}
+                                      ctx))
+                              [:phase :result])))
+        refused   (anomaly/anomaly :invalid-input "profile.edn: :tokens :github must be a non-blank string"
+                                   {:profile/errors [:github]})]
+    (testing "an anomaly from config's chain fails the release with it, and nothing is pushed"
+      (let [r (publish {} refused)]
+        (is (= (:anomaly/message refused) (get-in r [:error :message])))
+        (is (= refused (get-in r [:error :data :anomaly])))
+        (is (= {:release/prepared {}} (:output r)) "the prepared output is kept")))
+    (testing "a token that is not a non-blank string fails with :release/invalid-token naming its source, not its value"
+      (doseq [[ctx resolved source] [[{} 4242 :config/resolve-token]
+                                     [{} "  " :config/resolve-token]
+                                     [{:execution/github-token 4242} nil :execution/github-token]
+                                     [{:execution/opts {:create-pr? false :github-token ""}} nil :execution/opts]]]
+        (let [r (publish ctx resolved)]
+          (is (= :release/invalid-token (get-in r [:error :data :type])))
+          (is (= source (get-in r [:error :data :anomaly :anomaly/data :token/source])))
+          (is (str/includes? (get-in r [:error :message]) (str source)))
+          (is (not (str/includes? (str r) "4242")) "the value appears nowhere"))))
+    (is (zero? @published) "no refused token reached the executor")
+    (testing "a string token, or none, publishes as before"
+      (is (= :completed (get-in (publish {} "chain-token") [:output :release/status])))
+      (is (= :completed (get-in (publish {} nil) [:output :release/status])))
+      (is (= 2 @published)))))

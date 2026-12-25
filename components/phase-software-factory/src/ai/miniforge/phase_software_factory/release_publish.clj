@@ -20,27 +20,50 @@
    prepared and open its PR, from leave-release, after the gates ran.
 
    Split out of `release` (rule 210)."
-  (:require [ai.miniforge.config.interface :as config]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.config.interface :as config]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.release-executor.interface :as release-executor]
             [ai.miniforge.response.interface :as response]
-            [ai.miniforge.workspace.interface :as workspace]))
+            [ai.miniforge.workspace.interface :as workspace]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} resolve-github-token
-  "Resolve GitHub token for capsule PR operations: the execution
-   context's (passed by the task runner), else `config/resolve-token`'s,
-   the chain the capsule's git credentials use: MINIFORGE_GIT_TOKEN, the
-   profile's GitHub token, GH_TOKEN, then `gh auth token` on the host,
-   which gives up after 10 s."
+  "The GitHub token for capsule PR operations, from the first source that
+   gives one: the execution options' (passed by the task runner), the
+   context's, else `config/resolve-token`'s, the chain the capsule's git
+   credentials use: MINIFORGE_GIT_TOKEN, the profile's GitHub token,
+   GH_TOKEN, then `gh auth token` on the host, which gives up after 10 s.
+
+   Returns a non-blank string, nil when no source gives one, or an
+   anomaly: the one `config/resolve-token` returned, or a
+   :release/invalid-token one naming the source of a token that is not a
+   non-blank string. Its text never includes the value."
   [ctx]
-  (or (get-in ctx [:execution/opts :github-token])
-      (get-in ctx [:execution/github-token])
-      (config/resolve-token :github)))
+  (when-let [[source token] (if-let [token (get-in ctx [:execution/opts :github-token])]
+                              [:execution/opts token]
+                              (if-let [token (get-in ctx [:execution/github-token])]
+                                [:execution/github-token token]
+                                (when-let [token (config/resolve-token :github)]
+                                  [:config/resolve-token token])))]
+    (if (or (anomaly/anomaly? token) (and (string? token) (not (str/blank? token))))
+      token
+      (anomaly/anomaly :invalid-input
+                       (messages/t :release/invalid-token {:source source})
+                       {:type :release/invalid-token :token/source source}))))
+
+(defn- ^{:stratum 0} token-refused
+  "The failure of a release whose GitHub token is ANOMALY
+   (`resolve-github-token`), logged. It carries the anomaly."
+  [anomaly logger]
+  (let [type (get-in anomaly [:anomaly/data :type] :release/token-unresolved)]
+    (log/error logger :release :release/token-refused {:data {:type type}})
+    (response/failure (:anomaly/message anomaly) {:data {:type type :anomaly anomaly}})))
 
 (defn- ^{:stratum 0} pr-missing
   "The failure of a publish asked to open a PR that reported none,
@@ -64,12 +87,23 @@
    release artifacts, the publish metrics and :workflow/pr-info. A failure
    keeps the prepared output (readiness, consultation) beside the error. A
    result with no :release/prepared fails rather than completing without a
-   push."
+   push, and so does one whose :github-token is an anomaly
+   (`token-refused`): nothing is pushed."
   [result publish-context logger]
-  (let [failed (fn [failure]
-                 (cond-> failure
-                   (:output result) (assoc :output (:output result))))]
-    (if-let [prepared (get-in result [:output :release/prepared])]
+  (let [failed   (fn [failure]
+                   (cond-> failure
+                     (:output result) (assoc :output (:output result))))
+        prepared (get-in result [:output :release/prepared])
+        token    (:github-token publish-context)]
+    (cond
+      (not prepared)
+      (failed (response/failure (messages/t :release/not-prepared)
+                                {:data {:type :release/not-prepared}}))
+
+      (anomaly/anomaly? token)
+      (failed (token-refused token logger))
+
+      :else
       (try
         (let [exec-result (release-executor/publish-release prepared publish-context)]
           (cond
@@ -101,9 +135,7 @@
                                                   :metrics (:metrics exec-result)}})))))
         (catch Exception e
           (log/error logger :release :release/publish-threw {:message (ex-message e)})
-          (failed (response/failure e))))
-      (failed (response/failure (messages/t :release/not-prepared)
-                                {:data {:type :release/not-prepared}})))))
+          (failed (response/failure e)))))))
 
 (defn ^{:stratum 1} build-publish-context
   "Build the release executor context from phase context: where the
