@@ -19,7 +19,7 @@
   "The :lint gate with real linters, which take real time, so these run
    with the project's integration tests; the gate component's
    lint.check-test covers the rest with a stand-in. One linter outlives its
-   deadline. The other is the clj-kondo this repository declares, run in a
+   deadline; a policy rule runs two more. The last is the clj-kondo this repository declares, run in a
    worktree of this repository as in a task's, given run 27's defect, for
    implement's artifact and for verify's. The worktree's declaration is cut
    to that clj-kondo entry: the others (stratum-lint resolves a private
@@ -126,7 +126,38 @@
   "`f` called with one arg too few."
   "(ns lint-fixture.z (:require [lint-fixture.x :as x]))\n(x/f 1 2)\n")
 
+(def ^{:stratum 0} absent-linter
+  "A linter whose program does not exist, so it cannot start."
+  {:id :absent :extensions ["clj"] :command ["miniforge-no-such-linter"]})
+
+(def ^{:stratum 0} strict-linter
+  "A linter with one finding for the first file it is given."
+  {:id :strict :extensions ["clj"] :command ["sh" "-c" "echo \"$1:1:1: bad form\"; exit 1" "sh"]})
+
+(def ^{:stratum 0} lint-rule-pack
+  "A policy pack whose one rule runs the declared linters at verify."
+  {:pack/id "p" :pack/name "P"
+   :pack/rules [{:rule/id :test/lint :rule/enabled? true :rule/severity :critical
+                 :rule/applies-to {:phases #{:verify}}
+                 :rule/detection {:type :capability :capability :lint}
+                 :rule/enforcement {:action :hard-halt :message "does not lint"}}]})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} policy-verify-errors
+  "The errors of verify's policy gate under `lint-rule-pack`, for one new
+   file in a repository that declares LINTERS."
+  [linters]
+  (let [path    "src/a.clj"
+        content "(ns a)\n"
+        dir     (git-fixture/temp-git-repo {".miniforge/config.edn" (pr-str {:lint/linters linters})})
+        base    (git-fixture/head-of dir)]
+    (check-test/write! dir {path content})
+    (:errors (gate/check-gate :policy-verify
+                              {:code/files [{:path path :content content :action :create}]}
+                              {:policy-packs             [lint-rule-pack]
+                               :execution/task-base-refs [base]
+                               :execution/worktree-path  dir}))))
 
 (defn ^{:stratum 1} with-repo-worktree
   "F called with a detached worktree of this repository's HEAD in a temp
@@ -158,6 +189,18 @@
           "marked as a check that never finished, not a fault in the code"))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-policy-rule-tells-an-unfinished-linter-from-a-finding
+  (testing "given a linter that could not start → denied, marked as a check that never finished"
+    (let [[error & others] (policy-verify-errors [absent-linter])]
+      (is (nil? others))
+      (is (= :test/lint (:code error)))
+      (is (str/includes? (str (:check/unfinished error)) "could not start"))))
+  (testing "given a finding from another linter too → an ordinary error that names the finding"
+    (let [[error] (policy-verify-errors [absent-linter strict-linter])]
+      (is (not (contains? error :check/unfinished)))
+      (is (str/includes? (str (:message error)) "bad form"))
+      (is (not (str/includes? (str (:message error)) "could not start"))))))
 
 (deftest ^{:stratum 2} test-this-repo-s-clj-kondo-denies-run-27-s-defonce
   (with-repo-worktree

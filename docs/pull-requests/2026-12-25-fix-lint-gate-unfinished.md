@@ -42,9 +42,19 @@ finding (SL003), but the three-in-a-row limit was spent and the task failed.
    run's earlier denials.
 5. **The phase error holds the reason only.** The task graph reads that message
    for rate limits, and a linter's output can name one that is not the model's.
-6. `phase-retried-verdicts` is now `unretried-verdicts`, since it holds a verdict
+6. **A time-out inside a container or a pod is reported as one.** Both executors
+   returned exit code 124 and nothing else, which a command can also return
+   itself. The result now also has `:timed-out? true` when that code came back
+   after the deadline had passed. Verify already read that key for its test run,
+   so a test run stopped in a container now counts there as timed out, not as
+   failing tests.
+7. **A linter that a policy rule runs keeps the mark.** A rule with the `:lint`
+   capability reports through `:policy-verify`, which turned the linter's error
+   into a plain one. When a finding and an unfinished check come together, the
+   error names the finding.
+8. `phase-retried-verdicts` is now `unretried-verdicts`, since it holds a verdict
    that no phase retried.
-7. The readme and the comments in `.miniforge/config.edn` describe the new
+9. The readme and the comments in `.miniforge/config.edn` describe the new
    behavior.
 
 Two limits:
@@ -59,10 +69,12 @@ Two limits:
 1. New unit tests cover how often a linter runs, which endings are marked, when a
    denial counts as unfinished, both phases' verdicts and errors, and what the
    implementer is told. The state-machine tests cover where each verdict leads.
-2. The integration test with a real process past its limit now checks the mark.
+2. Integration tests with real processes cover a linter past its limit, a command
+   stopped at its deadline through each executor, a command that exits 124 by
+   itself, and a policy rule whose linter cannot start.
 3. The changed tests and the implement and verify suites pass under Babashka.
    CI runs them on the JVM.
-4. 18 deliberate breakages of the new code each fail a test.
+4. 29 deliberate breakages of the new code each fail a test.
 5. stratum-lint and clj-kondo are clean on every changed Clojure file.
 
 ## Deployment Plan
