@@ -85,9 +85,9 @@
 
 (defn- ^{:stratum 0} run-probe
   "Invoke `<exe> info --format <template>` and return the shell result,
-   killing the probe after TIMEOUT-MS. Wrapped so the executor can mock
-   this in tests."
-  [exe template timeout-ms]
+   killing the probe after TIMEOUT-MS, with GRACE-MS to exit after each
+   signal. Wrapped so the executor can mock this in tests."
+  [exe template timeout-ms grace-ms]
   (try
     (let [process (.start (ProcessBuilder. (into-array String [exe "info" "--format" template])))
           stdout-fut (runtime-process/read-stream-future (.getInputStream process))
@@ -97,7 +97,7 @@
          :out  (String. ^bytes @stdout-fut "UTF-8")
          :err  (String. ^bytes @stderr-fut "UTF-8")}
         (do
-          (runtime-process/destroy-process-tree! process)
+          (runtime-process/destroy-process-tree! process grace-ms)
           (future-cancel stdout-fut)
           (future-cancel stderr-fut)
           {:exit 124
@@ -105,6 +105,16 @@
            :err  (messages/t :descriptor/probe-timeout {:ms timeout-ms})})))
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out ""})))
+
+(defn ^{:stratum 0} shutdown-grace-ms
+  "The wait for an exit after each signal, for a probe started LEFT-MS
+   before the run's deadline (nil: no deadline) and killed after
+   TIMEOUT-MS: the usual grace, cut to the time the deadline leaves then,
+   so a probe that ignores SIGTERM is killed by the deadline."
+  [left-ms timeout-ms]
+  (if left-ms
+    (max 0 (min runtime-process/graceful-shutdown-ms (- left-ms timeout-ms)))
+    runtime-process/graceful-shutdown-ms))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -182,9 +192,9 @@
    runtime that needs a different probe template just adds an entry.
 
    DEADLINE-MS, the epoch millisecond a governed run's deadline falls at,
-   or nil, cuts the probe's 5 s timeout to the time left. Once it has
-   passed no probe runs and the runtime is reported unavailable (N11
-   §2.2)."
+   or nil, cuts the probe's 5 s timeout to the time left, and the wait
+   for a killed probe to exit (`shutdown-grace-ms`). Once it has passed no
+   probe runs and the runtime is reported unavailable (N11 §2.2)."
   ([descriptor] (runtime-info descriptor nil))
   ([descriptor deadline-ms]
    (let [left (some-> deadline-ms (- (System/currentTimeMillis)))]
@@ -194,7 +204,8 @@
        (let [runtime-kind (kind descriptor)
              exe          (executable descriptor)
              template     (registry/flag runtime-kind :info-format-template)
-             result       (run-probe exe template (min probe-timeout-ms (or left probe-timeout-ms)))]
+             timeout-ms   (min probe-timeout-ms (or left probe-timeout-ms))
+             result       (run-probe exe template timeout-ms (shutdown-grace-ms left timeout-ms))]
          (if (zero? (:exit result))
            {:available?      true
             :runtime-version (str/trim (:out result))}

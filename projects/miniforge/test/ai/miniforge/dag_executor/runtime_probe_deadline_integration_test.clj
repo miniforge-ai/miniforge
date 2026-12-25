@@ -43,26 +43,38 @@
           (do (Thread/sleep 20) (recur))
           live)))))
 
+(defn- ^{:stratum 0} probe-hung-runtime
+  "Probe a runtime whose `info` runs PRELUDE, then sleeps 30 s, with a
+   deadline 300 ms off. Returns [result ms-taken probe-pid]."
+  [prelude]
+  (let [dir    (.toFile (Files/createTempDirectory "hung-runtime" (make-array FileAttribute 0)))
+        pidf   (File. dir "pid")
+        script (File. dir "runtime")]
+    (try
+      (spit script (str "#!/bin/sh\n" prelude "echo $$ > '" pidf "'\nexec sleep 30\n"))
+      (.setExecutable script true)
+      (let [d       (descriptor/make-descriptor {:runtime-kind :docker :executable (str script)})
+            started (System/currentTimeMillis)
+            result  (descriptor/runtime-info d (+ started 300))]
+        [result (- (System/currentTimeMillis) started) (parse-long (str/trim (slurp pidf)))])
+      (finally
+        (run! #(.delete ^File %) (reverse (file-seq dir)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-hung-probe-is-killed-at-the-deadline-test
   (testing "a runtime whose `info` hangs is reported unavailable by the
             deadline, and its process is gone"
-    (let [dir    (.toFile (Files/createTempDirectory "hung-runtime" (make-array FileAttribute 0)))
-          pidf   (File. dir "pid")
-          script (File. dir "runtime")]
-      (try
-        (spit script (str "#!/bin/sh\necho $$ > '" pidf "'\nexec sleep 30\n"))
-        (.setExecutable script true)
-        (let [d       (descriptor/make-descriptor {:runtime-kind :docker :executable (str script)})
-              started (System/currentTimeMillis)
-              result  (descriptor/runtime-info d (+ started 300))
-              took    (- (System/currentTimeMillis) started)]
-          (is (false? (:available? result)))
-          (is (< took 2000) "ended by the deadline, not the probe's own 5 s")
-          (is (not (alive? (parse-long (str/trim (slurp pidf)))))))
-        (finally
-          (run! #(.delete ^File %) (reverse (file-seq dir))))))))
+    (let [[result took pid] (probe-hung-runtime "")]
+      (is (false? (:available? result)))
+      (is (< took 2000) "ended by the deadline, not the probe's own 5 s")
+      (is (not (alive? pid)))))
+  (testing "one that ignores SIGTERM is killed at the deadline, not after
+            the usual 1 s grace"
+    (let [[result took pid] (probe-hung-runtime "trap '' TERM\n")]
+      (is (false? (:available? result)))
+      (is (< took 1000) "300 ms to the deadline, then SIGKILL with no grace")
+      (is (not (alive? pid))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.dag-executor.runtime-probe-deadline-integration-test))

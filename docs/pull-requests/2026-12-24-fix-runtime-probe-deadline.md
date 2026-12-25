@@ -150,7 +150,14 @@ assertions), and the `available?` source mutant failed 1 assertion.
 `probe-deadline-test` takes under 1 ms, and
 `runtime-probe-deadline-integration-test` 318 ms.
 
-P3RESULTS
+After the review fix (`shutdown-grace-ms`, its test, mutant 6 and the
+SIGTERM-ignoring case in the project test): the same 12 namespaces ran
+188 tests and 815 assertions, with 0 failures and 0 errors, including
+`environment-deadline-integration-test`. All five var mutants were
+caught (6 errors, then 2, 1, 1 and 3 failed assertions), and the
+`available?` source mutant failed 1 assertion. `probe-deadline-test`
+takes under 1 ms, and `runtime-probe-deadline-integration-test`, both
+cases, 671 ms.
 
 ## Deployment Plan
 

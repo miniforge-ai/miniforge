@@ -42,6 +42,15 @@
       (f)
       @seen)))
 
+(deftest ^{:stratum 0} a-killed-probe-gets-no-grace-past-the-deadline-test
+  (testing "no deadline, or one past the kill by more than the grace: the usual 1 s"
+    (is (= 1000 (descriptor/shutdown-grace-ms nil 5000)))
+    (is (= 1000 (descriptor/shutdown-grace-ms 60000 5000))))
+  (testing "a deadline closer than that: the time it leaves"
+    (is (= 400 (descriptor/shutdown-grace-ms 5400 5000))))
+  (testing "a probe whose timeout is the deadline: none"
+    (is (= 0 (descriptor/shutdown-grace-ms 300 300)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} probe-timeout
@@ -49,7 +58,7 @@
    nil when no probe runs."
   [deadline-ms]
   (let [seen (atom nil)]
-    (with-redefs [descriptor/run-probe (fn [_ _ timeout-ms]
+    (with-redefs [descriptor/run-probe (fn [_ _ timeout-ms _]
                                          (reset! seen timeout-ms)
                                          {:exit 0 :out "28.0.4" :err ""})]
       (descriptor/runtime-info (docker-descriptor) deadline-ms)
