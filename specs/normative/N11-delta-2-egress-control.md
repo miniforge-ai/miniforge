@@ -596,7 +596,8 @@ Measured on Podman 5.8 with netavark, rootful on macOS:
    internal address. Each is merged with the value the capsule's env already has, comma-joined, and never
    replaces it. A capsule can hold `HTTP_PROXY` or `HTTPS_PROXY`, from the operator's environment or from
    §2.1's egress proxy under `:restricted`, and a CLI that honors them would otherwise send its gateway
-   traffic to the proxy.
+   traffic to the proxy. The value the capsule already has includes what the runtime adds: a local Podman
+   passes its own proxy variables, and a value the launch sets replaces them (measured on Podman 5.8.3).
 6. The token is void when release removes the sidecar. No other process accepts it.
 7. The value comes from the launch's env when a trusted plan carries it, and otherwise from the miniforge
    process env.
