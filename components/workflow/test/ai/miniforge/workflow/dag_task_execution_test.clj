@@ -220,16 +220,31 @@
       (is (= [:implement :release] (:execution/unpublished-phases anomaly)))
       (is (str/includes? (get-in result [:error :message]) "implement, release")))))
 
-(deftest ^{:stratum 1} test-a-held-boundary-with-nothing-new-keeps-a-rejected-push
-  (testing "given a push rejected at implement and a last boundary that is
-            held with nothing new to commit, which git-persist! reports as
-            no changes → the task fails, naming implement"
-    (let [result  (task-result (-> completed-governed-run
-                                   (boundary :implement (dag/err :persist-push-failed "rejected"))
-                                   (boundary :release (dag/ok {:persisted? false :commit-sha nil :no-changes? true}))))
-          anomaly (get-in result [:error :data :merge/anomaly])]
-      (is (dag/err? result))
-      (is (= [:implement] (:execution/unpublished-phases anomaly))))))
+(deftest ^{:stratum 1} test-a-held-boundary-with-nothing-new-is-judged-by-the-pushed-commit
+  (testing "given a last boundary held with nothing new to commit, which
+            git-persist! reports as HEAD held back → done when HEAD is the
+            commit implement pushed; when implement's push was rejected, the
+            task fails, naming both phases"
+    (let [held   (dag/ok {:persisted? true :pushed? false :commit-sha commit-1})
+          done   (task-result (-> completed-governed-run
+                                  (boundary :implement (dag/ok {:persisted? true :pushed? true :commit-sha commit-1}))
+                                  (boundary :release held)))
+          failed (task-result (-> completed-governed-run
+                                  (boundary :implement (dag/err :persist-push-failed "rejected"))
+                                  (boundary :release held)))]
+      (is (dag/ok? done))
+      (is (= commit-1 (get-in done [:data :task-commit-sha])))
+      (is (= [:implement :release] (get-in failed [:error :data :merge/anomaly :execution/unpublished-phases]))))))
+
+(deftest ^{:stratum 1} test-a-held-commit-the-remote-already-has-is-done
+  (testing "given a held commit and a later pushing boundary that finds the
+            remote branch already at HEAD → done, with that commit"
+    (let [result (task-result (-> completed-governed-run
+                                  (boundary :implement (dag/ok {:persisted? true :pushed? false :commit-sha commit-1}))
+                                  (boundary :release (dag/ok {:persisted? false :no-changes? true :on-remote? true
+                                                              :commit-sha commit-1}))))]
+      (is (dag/ok? result))
+      (is (= commit-1 (get-in result [:data :task-commit-sha]))))))
 
 (deftest ^{:stratum 1} test-a-held-commit-a-later-push-carries-is-done
   (testing "given a held commit and a later boundary that pushes, which

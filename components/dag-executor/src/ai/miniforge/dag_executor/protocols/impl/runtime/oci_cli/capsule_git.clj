@@ -109,7 +109,7 @@
    delay that only ls-remote, push and fetch force, so add, status and
    commit, which run hooks and fsmonitor the untrusted workspace defines,
    never see the credential, and a call that reaches no remote (a persist
-   with :push? false and changes to commit) resolves no token. The credential env itself turns
+   with :push? false) resolves no token. The credential env itself turns
    hooks and helpers off (`git-credential-config`). When the delay yields
    no HTTP credential, a network command addressed to the recorded
    `remote`'s :https-url goes to its :clone-url instead, the URL

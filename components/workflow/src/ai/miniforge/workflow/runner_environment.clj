@@ -308,14 +308,15 @@
 
 (defn ^{:stratum 0} track-pushed
   "PHASE-CTX with :execution/pushed-sha set to the commit the boundary
-   persist that returned RESULT pushed, when it pushed one. A persist
-   that committed without pushing, found nothing to do, was skipped or
-   failed leaves the last pushed commit as it was."
+   persist that returned RESULT put on the remote branch: the one it
+   pushed, or HEAD when it found the branch already there (`:on-remote?`).
+   A persist that committed without pushing, was skipped or failed leaves
+   the last one as it was."
   [result phase-ctx]
-  (let [{:keys [pushed? commit-sha]} (when (and (some? result) (dag/ok? result))
-                                       (dag/unwrap result))]
+  (let [{:keys [pushed? on-remote? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                                  (dag/unwrap result))]
     (cond-> phase-ctx
-      (and pushed? (seq commit-sha)) (assoc :execution/pushed-sha commit-sha))))
+      (and (or pushed? on-remote?) (seq commit-sha)) (assoc :execution/pushed-sha commit-sha))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -538,17 +539,21 @@
 (defn ^{:stratum 1} track-unpublished
   "PHASE-CTX noting the phase CONTEXT ran, as :execution/unpublished-phases,
    when the boundary persist that returned RESULT did not put its work on
-   the remote: it was skipped, failed or threw, or committed and held the
-   commit back (`:pushed? false`). Only a persist that pushes clears them,
-   since its push carries every earlier commit. One that finds nothing to
-   commit or push leaves them; a held persist of a clean worktree whose
-   HEAD the remote lacks reports the hold, so its phase is added."
+   the remote: it was skipped, failed or threw, or held HEAD back
+   (`:pushed? false`). A persist that pushed, or found the remote branch at
+   HEAD (`:on-remote?`), clears them, since every earlier commit is in
+   HEAD. Two leave them as they were: nothing to do reported without
+   asking a remote (the local tier's), and a held persist whose HEAD is
+   the commit this run last put on the branch (:execution/pushed-sha). A
+   held persist that committed has a new HEAD, so only one with nothing
+   to commit can match; it adds no work."
   [context result phase-ctx]
-  (let [{:keys [pushed? no-changes?]} (when (and (some? result) (dag/ok? result))
-                                        (dag/unwrap result))]
+  (let [{:keys [pushed? on-remote? no-changes? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                                              (dag/unwrap result))]
     (cond
-      (true? pushed?) (dissoc phase-ctx :execution/unpublished-phases)
-      (true? no-changes?) phase-ctx
+      (or (true? pushed?) (true? on-remote?)) (dissoc phase-ctx :execution/unpublished-phases)
+      (or (true? no-changes?)
+          (and (some? commit-sha) (= commit-sha (:execution/pushed-sha phase-ctx)))) phase-ctx
       :else (update phase-ctx :execution/unpublished-phases (fnil conj #{}) (boundary-phase context)))))
 
 (defn ^{:stratum 1} warn-pre-acquired-egress!

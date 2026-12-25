@@ -60,12 +60,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-last-pushed-commit-is-kept
-  (testing "given a push → its commit is recorded; given a held commit, a
-            clean worktree, a rejected or a skipped persist → the last one
-            is kept"
+  (testing "given a push, or the remote branch found at HEAD → that commit is
+            recorded; given a held commit, nothing to do, a rejected or a
+            skipped persist → the last one is kept"
     (let [pushed (env/track-pushed (result/ok {:persisted? true :pushed? true :commit-sha commit-2})
                                    {:execution/pushed-sha commit-1})]
       (is (= commit-2 (:execution/pushed-sha pushed)))
+      (is (= commit-3 (:execution/pushed-sha
+                       (env/track-pushed (result/ok {:persisted? false :no-changes? true :on-remote? true
+                                                     :commit-sha commit-3})
+                                         pushed))))
       (doseq [r [(result/ok {:persisted? true :pushed? false :commit-sha commit-3})
                  (result/ok {:persisted? false :commit-sha nil :no-changes? true})
                  (result/err :persist-push-failed "rejected")
@@ -74,8 +78,9 @@
 
 (deftest ^{:stratum 1} test-work-is-unpublished-until-a-push
   (testing "given a held commit, a rejected or a skipped persist → its phase
-            is unpublished; given nothing to commit → the phases stay as
-            they were; given a push → they clear"
+            is unpublished; given nothing to do from the local tier → the
+            phases stay as they were; given a push, or the remote branch
+            found at HEAD → they clear"
     (let [at    (fn [phase] {:execution/current-phase phase})
           held  (env/track-unpublished (at :implement) (result/ok {:persisted? true :pushed? false :commit-sha commit-1}) {})
           clean (env/track-unpublished (at :verify) (result/ok {:persisted? false :commit-sha nil :no-changes? true}) held)]
@@ -84,8 +89,21 @@
       (doseq [r [(result/err :persist-push-failed "rejected") nil]]
         (is (= #{:implement :review} (:execution/unpublished-phases (env/track-unpublished (at :review) r clean)))
             (pr-str r)))
-      (is (nil? (:execution/unpublished-phases
-                 (env/track-unpublished (at :release) (result/ok {:persisted? true :pushed? true :commit-sha commit-3}) clean)))))))
+      (doseq [r [(result/ok {:persisted? true :pushed? true :commit-sha commit-3})
+                 (result/ok {:persisted? false :no-changes? true :on-remote? true :commit-sha commit-1})]]
+        (is (nil? (:execution/unpublished-phases (env/track-unpublished (at :release) r clean))) (pr-str r))))))
+
+(deftest ^{:stratum 1} test-a-held-persist-at-the-pushed-commit-adds-nothing
+  (testing "given a held persist whose HEAD is the commit the run last put on
+            the branch → nothing is added; given one at another commit → its
+            phase is added"
+    (let [at     (fn [phase] {:execution/current-phase phase})
+          held   (fn [sha] (result/ok {:persisted? true :pushed? false :commit-sha sha}))
+          pushed {:execution/pushed-sha commit-1}]
+      (is (nil? (:execution/unpublished-phases (env/track-unpublished (at :review) (held commit-1) pushed))))
+      (is (= #{:review} (:execution/unpublished-phases (env/track-unpublished (at :review) (held commit-2) pushed))))
+      (is (= #{:review} (:execution/unpublished-phases (env/track-unpublished (at :review) (held commit-1) {})))
+          "nothing pushed yet"))))
 
 (deftest ^{:stratum 1} test-each-phase-step-tracks-its-boundary-persist
   (testing "given a rejected push → its phase stays unpersisted and

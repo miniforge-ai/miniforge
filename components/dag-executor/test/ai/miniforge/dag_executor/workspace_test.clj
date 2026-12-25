@@ -279,8 +279,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; git-persist!
-(deftest ^{:stratum 2} git-persist!-no-changes-test
-  (testing "Empty `git status --porcelain` and the branch already at HEAD ⇒ no commit, no push, :no-changes? true"
+(deftest ^{:stratum 2} test-a-clean-persist-with-the-branch-at-head-is-on-the-remote
+  (testing "given a clean worktree and the remote branch at HEAD → no commit
+            and no push; :no-changes? and :on-remote?, with HEAD"
     (let [[exec-fn calls] (recording-exec-fn
                            {"git status"    (shell-result "")
                             "git ls-remote" (shell-result (str head-sha "\trefs/heads/task/foo\n"))
@@ -290,7 +291,8 @@
       (let [data (result/unwrap r)]
         (is (false? (:persisted? data)))
         (is (true?  (:no-changes? data)))
-        (is (nil?   (:commit-sha data)))
+        (is (true?  (:on-remote? data)))
+        (is (= head-sha (:commit-sha data)))
         (is (= "task/foo" (:branch data))))
       ;; git add was attempted, but commit/push were not.
       (is (some #(cmd-has? % "git add -A") @calls))
@@ -430,25 +432,21 @@
       (is (true? (:no-changes? (result/unwrap (sut/git-persist! exec-fn {:branch "task/x"})))))
       (is (not-any? #(cmd-has? % "push") @calls)))))
 
-(deftest ^{:stratum 2} test-a-held-clean-persist-asks-the-remote-but-never-pushes
-  (let [held (fn [ls-remote]
-               (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result "")
-                                                         "git ls-remote" ls-remote
-                                                         "git rev-parse" (shell-result head-sha)})]
+(deftest ^{:stratum 2} test-a-held-persist-runs-no-remote-command
+  (let [held (fn [status rev-parse]
+               (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result status)
+                                                         "git rev-parse" rev-parse})]
                  [(sut/git-persist! exec-fn {:branch "task/x" :push? false}) @calls]))]
-    (testing "given HEAD not on the remote, a commit the agent made or a branch never published → HEAD reported
-              held back, with no commit and no push"
-      (doseq [ls-remote [(shell-result "abc\trefs/heads/task/x\n") (shell-result "")]]
-        (let [[r calls] (held ls-remote)]
+    (testing "given :push? false, with changes or a clean worktree → no ls-remote and no push"
+      (doseq [status [" M src/a.clj" ""]]
+        (let [[r calls] (held status (shell-result head-sha))]
           (is (= {:persisted? true :pushed? false :commit-sha head-sha :branch "task/x"} (result/unwrap r)))
-          (is (some #(cmd-has? % "git ls-remote") calls))
-          (is (not-any? #(or (cmd-has? % "push") (cmd-has? % "commit")) calls)))))
-    (testing "given a remote already at HEAD → nothing to do"
-      (is (true? (:no-changes? (result/unwrap (first (held (shell-result (str head-sha "\trefs/heads/task/x\n")))))))))
-    (testing "given an ls-remote that fails → an error, not nothing to do"
-      (let [[r calls] (held {:data {:exit-code 128 :stderr "bad"}})]
-        (is (= :persist-pending-failed (get-in r [:error :code])))
-        (is (not-any? #(cmd-has? % "push") calls))))))
+          (is (not-any? #(or (cmd-has? % "ls-remote") (cmd-has? % "push")) calls) (pr-str status)))))
+    (testing "given a clean worktree → HEAD is reported held back, with no commit"
+      (is (not-any? #(cmd-has? % "commit") (second (held "" (shell-result head-sha))))))
+    (testing "given a clean worktree whose HEAD cannot be read → an error, not nothing to do"
+      (is (= :persist-pending-failed
+             (get-in (first (held "" {:data {:exit-code 128 :stderr "bad"}})) [:error :code]))))))
 
 (deftest ^{:stratum 2} git-persist!-pending-check-failure-is-an-error-test
   (testing "a failed ls-remote on a clean worktree is an error, not :no-changes?"

@@ -12,10 +12,11 @@ This changes behaviour. A governed DAG task whose run completed while some phase
 remote used to report done. It now fails with `:anomalies/dag-task-work-not-pushed`, naming its branch and those
 phases. Its dependents do not run, and its branch is not registered for them. This covers a phase whose push
 failed and a phase whose commit was held back from the remote, when no later push carried either. A held persist
-of a clean worktree now asks the remote whether HEAD is there, so a commit the agent made itself counts as held.
+runs no remote command. With a clean worktree it reports HEAD held back, and its phase counts as unpublished unless
+HEAD is the commit the run last put on the branch, so a commit the agent made itself counts as held.
 
-Each boundary persist that pushes now also records the commit it pushed (`:execution/pushed-sha`), and a done task
-carries the last one as `:task-commit-sha`.
+Each boundary persist that pushes, or finds the branch already at HEAD, now also records that commit
+(`:execution/pushed-sha`), and a done task carries the last one as `:task-commit-sha`.
 
 ## Motivation
 
@@ -55,22 +56,24 @@ fail-closed result.
 
 So the two ways work misses the remote are tracked as one set, apart from `:execution/unpersisted-phases`, which
 names phases in commit messages. Two sets would leave a gap: after a rejected push, a held boundary with nothing new
-to commit returned ok `{:no-changes? true}`. That ok clears the unpersisted phase, and nothing was held.
+to commit returns ok. That ok clears the unpersisted phase, though HEAD never reached the remote.
 
-That answer was the second gap. A held persist of a clean worktree did not ask the remote whether HEAD was there,
-so it reported no changes whatever HEAD held. From an empty set, a commit the agent made itself, or a branch never
-published, was never tracked, and the task reported done without its work on the remote. `git-persist!` now asks
-the remote on a held persist of a clean worktree too, and reports HEAD held back when the remote lacks it.
+The second gap was that answer itself. A held persist of a clean worktree reported no changes whatever HEAD held.
+From an empty set, a commit the agent made itself, or a branch never published, was never tracked, and the task
+reported done without its work on the remote. A held persist still runs no remote command. With a clean worktree
+`git-persist!` now reports HEAD held back, and `track-unpublished` compares it with the commit this run last put on
+the branch: the same commit adds nothing, any other adds the phase. A pushing persist that finds the branch at HEAD
+reports `:on-remote? true`, which clears the set as a push does.
 
 ## Changes in Detail
 
-1. `workspace.clj`, `git-persist!`: the `ls-remote` that decides whether a commit is owed runs when the persist
-   pushes or the worktree is clean, so a held persist of a clean worktree asks too. When the remote lacks HEAD, the
-   result is `{:persisted? true :pushed? false}` with HEAD's commit, as for a held commit, and nothing is committed
-   or pushed. When the remote is at HEAD, it is `{:no-changes? true}`, as before. A failed `ls-remote` is
-   `:persist-pending-failed`, so the boundary does not read it as nothing to do. A held persist with changes
-   commits them and asks nothing, as before. In the capsule, that `ls-remote` resolves the git credential, as a
-   pushing persist's does; only a held persist with changes resolves none.
+1. `workspace.clj`, `git-persist!`: a held persist (`:push? false`) runs no remote command, with or without changes,
+   so in the capsule it resolves no git credential. With a clean worktree it reads HEAD (`git rev-parse HEAD`, a
+   local command) and returns `{:persisted? true :pushed? false}` with that commit, committing and pushing nothing.
+   A pushing persist of a clean worktree still runs `ls-remote` first. When the remote branch is at HEAD it returns
+   `{:no-changes? true :on-remote? true}` with HEAD as `:commit-sha`, where `:commit-sha` was nil; otherwise it
+   pushes. A failed `ls-remote`, or a HEAD that cannot be read, is `:persist-pending-failed`, so the boundary does
+   not read it as nothing to do.
 2. `dag_task_execution.clj`:
    1. New `unpushed-work-anomaly`. For a completed run in governed mode with `:execution/unpublished-phases`, it
       returns `{:anomaly/category :anomalies/dag-task-work-not-pushed}` with a catalog message
@@ -80,14 +83,16 @@ the remote on a held persist of a clean worktree too, and reports HEAD held back
    3. `workflow-result->dag-result` already passes any `:anomaly/category` map through as the error's message,
       and keeps it under `:merge/anomaly`. So the new anomaly reaches the DAG's result with no change there.
 3. `runner_environment.clj`:
-   1. New `track-pushed` sets `:execution/pushed-sha` when a boundary persist pushed a commit. A held commit
-      (`:pushed? false`), a clean worktree, a skipped or a failed persist keep the last one.
-   2. New `track-unpublished` adds the phase to `:execution/unpublished-phases` when its persist did not push its
-      work: it was skipped, failed or threw, or committed and held the commit. Only a persist that pushes clears the
-      set, since its push carries every earlier commit. One that finds nothing to commit or push leaves it.
-      git-persist! reports no changes only when the remote is already at HEAD, so keeping the set there fails
-      closed and loses nothing. `track-unpersisted` is unchanged,
-      so a later commit message still names only phases whose work it commits.
+   1. New `track-pushed` sets `:execution/pushed-sha` to the commit a boundary persist pushed, or to HEAD when it
+      found the branch already there (`:on-remote?`). A held commit (`:pushed? false`), a skipped or a failed
+      persist keep the last one.
+   2. New `track-unpublished` adds the phase to `:execution/unpublished-phases` when its persist did not put its
+      work on the remote: it was skipped, failed or threw, or held HEAD back. A persist that pushed, or found the
+      branch at HEAD, clears the set, since every earlier commit is in HEAD. Two outcomes leave the set as it was:
+      the local tier's nothing to do, which asks no remote, and a held persist whose HEAD is the commit this run
+      last put on the branch (`:execution/pushed-sha`). A held persist that committed has a new HEAD, so only one
+      with nothing to commit can match. `track-unpersisted` is unchanged, so a later commit message still names
+      only phases whose work it commits.
 4. `runner_phase_step.clj`: `execute-phase` applies `track-unpublished` and `track-pushed` after
    `track-unpersisted`, to the same persist result.
 5. The anomaly carries `:execution/unpublished-phases`, and its message names them. The catalog text says the work
@@ -116,26 +121,29 @@ held commit.
       3. A governed run whose last boundary held its commit: the task fails, its unpublished phases are
          `[:release]`, and no branch is registered.
       4. A push rejected at implement, then a last boundary that holds its commit: the task fails, naming both.
-      5. A push rejected at implement, then a last boundary held with nothing new to commit, reported as no
-         changes, as git-persist! did before this PR: the task fails, naming implement.
-      6. A held commit and a later boundary that pushes: done, with the later commit.
-      7. Local mode with a held and an unpersisted phase: done, as before.
+      5. A last boundary held with nothing new to commit, at the commit implement pushed: done, with that commit.
+         The same after a push rejected at implement: the task fails, naming both phases.
+      6. A held commit and a later pushing boundary that finds the branch already at HEAD: done, with that commit.
+      7. A held commit and a later boundary that pushes: done, with the later commit.
+      8. Local mode with a held and an unpersisted phase: done, as before.
    2. `runner_environment_persist_test`:
-      1. `track-pushed` records a pushed commit, and keeps the last one for a held commit, a clean worktree, a
-         rejected and a skipped persist.
+      1. `track-pushed` records a pushed commit and a HEAD found on the remote, and keeps the last one for a held
+         commit, the local tier's nothing to do, a rejected and a skipped persist.
       2. `track-unpublished` adds the phase for a held commit, a rejected and a skipped persist, keeps the set
-         through a clean worktree, and clears it on a push.
-      3. Two `execute-phase` steps, with the phase step and the boundary persist stubbed: a rejected push, then a
+         through the local tier's nothing to do, and clears it on a push and on a HEAD found on the remote.
+      3. A held persist whose HEAD is the run's last pushed commit adds nothing; at another commit, or with nothing
+         pushed yet, it adds the phase.
+      4. Two `execute-phase` steps, with the phase step and the boundary persist stubbed: a rejected push, then a
          pushed one. The phase is unpersisted and unpublished after the first, both cleared after the second, and
          the commit recorded.
    3. `checkpoint_store_test`: `:execution/pushed-sha` and `:execution/unpublished-phases` survive a checkpoint.
 2. JVM, `components/dag-executor`:
-   1. `workspace_test`: a held persist of a clean worktree, with a stubbed exec-fn. The remote at another commit or
-      without the branch: HEAD held back, with an `ls-remote` and no commit or push. The remote at HEAD: no
-      changes. A failed `ls-remote`: `:persist-pending-failed`, with no push. A held persist with changes runs no
-      `ls-remote`.
-   2. `oci_cli_test`: a held capsule persist resolves no git credential when it has changes to commit, and
-      resolves it once when the worktree is clean.
+   1. `workspace_test`, with a stubbed exec-fn: a held persist, with changes and with a clean worktree, runs no
+      `ls-remote` and no push. With a clean worktree it reports HEAD held back and commits nothing; a HEAD that
+      cannot be read is `:persist-pending-failed`. A pushing persist of a clean worktree with the branch at HEAD:
+      `:no-changes?` and `:on-remote?`, with HEAD.
+   2. `oci_cli_test`: a held capsule persist, with changes and with a clean worktree, resolves no git credential
+      and runs no `ls-remote`.
 3. Mutants, each run against the two namespaces above:
    1. The final check removed.
    2. The check applied in local mode too.
@@ -145,9 +153,17 @@ held commit.
    6. The final check reads `:execution/unpersisted-phases` instead.
    7. `track-unpublished` clears the set on a clean worktree.
    8. `track-unpublished` adds nothing for a held commit.
-   9. A held persist of a clean worktree asks the remote nothing (the `(and push? …)` condition restored), against
-      `workspace_test` and `oci_cli_test`.
-   10. A clean worktree reported as no changes whether or not the remote is at HEAD, against `workspace_test`.
+   9. A held persist of a clean worktree runs `ls-remote`.
+   10. A held persist with changes runs `ls-remote`.
+   11. A held persist of a clean worktree reported as no changes.
+   12. A pushing persist that finds the branch at HEAD without `:on-remote?`.
+   13. `:on-remote?` does not clear the set.
+   14. A held persist at the last pushed commit adds its phase.
+   15. A held persist at any commit adds nothing.
+   16. `track-pushed` does not record a HEAD found on the remote.
+
+   Mutants 9 to 16 run against `workspace_test`, `oci_cli_test`, `runner_environment_persist_test` and
+   `dag_task_execution_test`.
 4. The workflow namespaces whose tests run a phase step, a boundary persist or a DAG task. Results are under Results
    below.
 5. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
@@ -171,20 +187,17 @@ held commit.
    8. A held commit adds nothing: 9 failures and 1 error.
 4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
-5. After the review of 8376a7a230:
-   1. `workspace_test`, `oci_cli_test`, `executor_test`, `interface_test`, `worktree_detached_persist_test`,
-      `worktree_test`, `oci_cli_security_gate_test` and `oci_cli_fake_runtime_test`: 237 tests, 870 assertions, no
-      failure. `dag_task_execution_test`, `environment_notifications_test`, `gate_denied_persist_test`,
-      `runner_environment_persist_test`, `runner_environment_test` and `runner_extended_test`: 82 tests, 218
-      assertions, no failure.
-   2. The new `workspace_test` test takes 0.3 ms and the changed `oci_cli_test` test 0.4 ms, warm. The latter
-      stubs the container's git config count, as its neighbours do, so it starts no runtime process.
-   3. Mutants, each fails tests:
-      1. The `(and push? …)` condition restored: 6 failures, out of 103 tests in `workspace_test` and
-         `oci_cli_test`.
-      2. A clean worktree reported as no changes whatever the remote holds: 12 failures and 1 error, out of 28
-         tests in `workspace_test`.
-   4. stratum-lint check, then `--fix` on a copy: no finding. clj-kondo: no error or warning.
+5. After the reviews of 8376a7a230 and 9bfe1449bf, on the final code:
+   1. `workspace_test`, `oci_cli_test`, `executor_test`, `interface_test`, `worktree_detached_persist_test` and
+      `worktree_test`, with `dag_task_execution_test`, `environment_notifications_test`, `gate_denied_persist_test`,
+      `runner_environment_persist_test`, `runner_environment_test`, `runner_extended_test` and
+      `checkpoint_store_test`: 297 tests, 954 assertions, no failure.
+   2. The new and changed tests take 0.0 ms to 0.2 ms each, warm. The changed `oci_cli_test` test stubs the
+      container's git config count, as its neighbours do, so it starts no runtime process.
+   3. Mutants 9 to 16 each fail tests, out of 127 tests in the four namespaces they run against: 3, 3, 1, 1, 3, 3,
+      13 and 2 failures or errors, in that order.
+   4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+      warning.
 
 ## Deployment Plan
 
@@ -192,6 +205,23 @@ No configuration change. A governed DAG task that completes with work no push ca
 dependents do not run. Before, it reported done and its dependents started from a branch without that work. The
 task's log already has the `:workflow/persist-rejected` warning for each failed push. Its error now names the
 branch and phases.
+
+## Known Limits
+
+1. A held persist with nothing to commit counts as unpublished when its HEAD differs from the commit this run last
+   put on the branch, even when the remote branch is already at HEAD because something outside this run put it
+   there. If no later boundary pushes or finds the branch at HEAD, the task fails although its work is on the
+   remote. In a completed run only an unreadable secrets scan holds the last boundary: a phase a gate denied does
+   not end a completed run, since its `:on-fail` goes to an earlier phase and the phases after that run again. So
+   this needs the scan to fail to read the capsule checkout at the last boundaries while the persist's own git
+   commands work.
+2. A governed resume does not start from the base. `acquire-execution-environment!` passes the resume workspace's
+   `:branch`, the task branch its last pushed persist announced, to the bootstrap clone. The new capsule
+   therefore starts at that branch's last pushed commit. A commit held back before the run stopped existed only in
+   the old capsule. The checkpoint keeps `:execution/unpublished-phases`, so its phase stays unpublished after the
+   resume. The first persist after the resume that pushes, or finds the branch at HEAD, clears it, as it does for
+   any earlier commit, so a resumed task can be done without a commit that was held back before it stopped. Before
+   this PR such a task reported done as well.
 
 ## Related Issues/PRs
 
@@ -209,5 +239,7 @@ branch and phases.
 - [x] The last pushed commit is recorded only when a push succeeded
 - [x] A commit held back from the remote at the task's end fails the task like a failed push
 - [x] A rejected push stays failing through a later held boundary, with or without a new commit
-- [x] A held persist of a clean worktree reports HEAD held back when the remote lacks it
+- [x] A held persist runs no remote command; with a clean worktree it reports HEAD held back
+- [x] A held persist at the commit the run last put on the branch adds no unpublished phase
+- [x] A pushing persist that finds the branch at HEAD clears the unpublished phases
 - [ ] Every Copilot finding fixed or answered

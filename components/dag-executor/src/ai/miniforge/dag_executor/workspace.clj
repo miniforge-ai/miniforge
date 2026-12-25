@@ -137,12 +137,15 @@
      :push? false commits without pushing (default true). A later call
      with :push? true pushes whenever the remote's `refs/heads/<branch>`
      is not HEAD -- a held commit, or a branch never created there --
-     even when the worktree is clean. With :push? false and a clean
-     worktree it still asks the remote: HEAD not there is reported as a
-     held commit ({:persisted? true :pushed? false}), not as no changes.
+     even when the worktree is clean. A call with :push? false runs no
+     remote command: with a clean worktree it reports HEAD held back
+     ({:persisted? true :pushed? false}), and its caller, which knows the
+     commit it last pushed, decides whether that is new.
 
    Returns result monad with {:persisted? bool :pushed? bool :commit-sha
-   string :branch string}.
+   string :branch string}. A pushing call with a clean worktree whose
+   remote branch is at HEAD returns {:persisted? false :no-changes? true
+   :on-remote? true} with HEAD as :commit-sha.
    Every git step's exit code is checked: a failed commit or push that
    still reported :persisted? true was a silent loss of work."
   [exec-fn {:keys [branch message remote push?]
@@ -159,26 +162,27 @@
             ;; held back, one the agent made itself, or a branch never created.
             ;; The remote, not the remote-tracking refs: HEAD reachable from
             ;; another branch (the base, a parent task) says nothing about this
-            ;; one. A held, clean persist asks too, so it reports HEAD held
-            ;; back rather than nothing to do; a held one with changes commits
-            ;; them and reports the hold without asking.
-            remote-r (when (and (or push? (not has-changes?)) (not (failed-step status-r "")))
+            ;; one. A held persist never asks: it runs no remote command.
+            remote-r (when (and push? (not (failed-step status-r "")))
                        (exec-fn ["git" "ls-remote" remote (str "refs/heads/" branch)]))
             ;; ls-remote-sha performs an exact ref-column match so a decoy ref
             ;; that merely ends with refs/heads/<branch> is ignored.
             remote-sha (or (ls-remote-sha (get-in remote-r [:data :stdout] "") branch) "")
-            head-r (when (and remote-r (not has-changes?) (not (failed-step remote-r "")))
+            head-r (when (and (not has-changes?) (not (failed-step status-r ""))
+                              (not (failed-step remote-r "")))
                      (exec-fn "git rev-parse HEAD"))
+            head (str/trim (get-in head-r [:data :stdout] ""))
             pending-r (or (when (failed-step remote-r "") remote-r) head-r)
-            pending? (and head-r (not (failed-step head-r ""))
-                          (not= remote-sha (str/trim (get-in head-r [:data :stdout] ""))))]
+            pending? (and push? head-r (not (failed-step head-r "")) (not= remote-sha head))]
         (cond
           (failed-step add-r "") (result/err :persist-add-failed (failed-step add-r "git add failed"))
           (failed-step status-r "") (result/err :persist-status-failed (failed-step status-r "git status failed"))
           ;; Not knowing whether a held commit is owed is not "nothing to do".
           (failed-step pending-r "") (result/err :persist-pending-failed (failed-step pending-r "git ls-remote failed"))
+          (and (not has-changes?) (not push?))
+          (result/ok {:persisted? true :pushed? false :commit-sha head :branch branch})
           (and (not has-changes?) (not pending?))
-          (result/ok {:persisted? false :commit-sha nil :no-changes? true :branch branch})
+          (result/ok {:persisted? false :no-changes? true :on-remote? true :commit-sha head :branch branch})
           :else
           ;; Unsigned: a scratch-worktree commit must not depend on the
           ;; operator's signing agent (see worktree tier commit-staged!).
