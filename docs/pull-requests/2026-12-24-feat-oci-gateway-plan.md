@@ -46,7 +46,10 @@ before any container exists, so every refusal happens with nothing to clean up.
    `no_proxy` keep the value the capsule would otherwise have and gain `:model-gateway/no-proxy`, the gateway's
    names, so a proxy variable in the capsule does not divert its gateway traffic (§5.8.3 item 5).
    `security-gate-check` refuses a gateway launch at any trust level when the image's ENV cannot be read, since
-   a served credential the ENV sets must be blanked.
+   a served credential the ENV sets must be blanked. It also refuses, at every trust level, a launch whose capsule
+   would hold one of env-config's `:model-gateway/provider-env` variables non-blank, from the launch env, a
+   passed-through variable or the image's ENV, with `:egress/provider-mode-unsupported` naming it
+   (`env/provider-variable`, N11-delta-2 §5.8.1, EG.48). Each takes the agent CLI off the gateway.
 3. `oci_cli/env.clj`: `merge-no-proxy`.
 4. `runtime/registry.edn`: Podman's `:no-host-proxy-env`, `:no-runtime-tmpfs` and `:private-tmpfs-options`,
    measured on Podman 5.8.3.
@@ -61,7 +64,9 @@ before any container exists, so every refusal happens with nothing to clean up.
    image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order;
    hostless, malformed and plain-http overrides refused and an uppercase `HTTPS` scheme accepted; the secret
    read back whole under `*print-level* 0` and `*print-length* 1`; a gateway launch whose image ENV cannot be
-   read refused at the trusted and privileged levels.
+   read refused at the trusted and privileged levels; a provider selector refused from the image's ENV at each
+   trust level, from a passed-through variable and from the launch env, and a blank one, or one the launch
+   blanks over the image's value, let through.
 2. Podman behavior behind the registry flags was checked by hand on Podman 5.8.3: with `--read-only` alone,
    `/tmp`, `/var/tmp` and `/dev/shm` are writable; with `--read-only-tmpfs=false` none is; the secret tmpfs
    with these options is mode 0700, owned by uid 1000, refuses execution, and holds no more than 1 MiB.

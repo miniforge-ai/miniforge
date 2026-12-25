@@ -24,7 +24,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [agent-credential-names filter-env-by-trust merge-no-proxy normalize-env
-            refused-env-name? untrusted-env-blanks]]
+            provider-variable refused-env-name? untrusted-env-blanks]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
@@ -142,7 +142,14 @@
    :untrusted plan blanks (`untrusted-env-blanks`). An :untrusted launch
    whose image ENV cannot be read fails closed, and so does a model gateway
    launch at any trust level, since a served credential the ENV sets must
-   be blanked."
+   be blanked.
+
+   env-config's :model-gateway/provider-env, the backend's declared
+   `:provider-env`, lists the variables that take the agent CLI off the
+   gateway. A launch whose capsule would hold one non-blank, from the
+   launch env, a passed-through variable or the image's ENV, fails at
+   every trust level with :egress/provider-mode-unsupported naming it
+   (N11-delta-2 §5.8.1)."
   [descriptor image env-config digest-fn image-env-fn]
   (let [digest          (digest-fn descriptor image)
         image-env       (when digest (image-env-fn descriptor digest))
@@ -152,7 +159,8 @@
                                                 (conj (:session-host-dir env-config)))
                          :rootless-action     plan-security/default-rootless-action}
         decision        (plan-security/check-plan-security plan descriptor security-config)
-        bad-names       (filter refused-env-name? (keys (:env plan)))]
+        bad-names       (filter refused-env-name? (keys (:env plan)))
+        provider        (provider-variable (:model-gateway/provider-env env-config) (:env plan) image-env)]
     (cond
       (response/anomaly-map? decision)
       (result/err :security-policy-violation
@@ -170,6 +178,11 @@
       ;; sets (`build-launch-plan`); an ENV it cannot read could hold one.
       (and (seq (:model-gateway/credential-names env-config)) (nil? image-env))
       (result/err :security-policy-violation (messages/t :gateway/image-env-unreadable {:image image}))
+
+      provider
+      (result/err :egress/provider-mode-unsupported
+                  (messages/t :gateway/provider-mode-unsupported {:variable provider})
+                  {:variable provider})
 
       :else
       (result/ok (assoc (:output decision) :launch-plan plan)))))

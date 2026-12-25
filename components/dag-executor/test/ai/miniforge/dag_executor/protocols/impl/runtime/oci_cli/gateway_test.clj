@@ -111,6 +111,33 @@
         (is (= (if (= :untrusted level) "sc" "corp.example.test,sc") (get env "no_proxy")))
         (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))))
 
+(deftest ^{:stratum 1} test-a-provider-selector-in-the-capsule-env-is-refused
+  (let [providers ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_GATEWAY"]
+        gate      (fn [level launch-env image-env]
+                    (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
+                                                "docker.io/miniforge/task-runner:latest"
+                                                {:agent-backend :claude :trust-level level :env launch-env
+                                                 :env-passthrough ["CLAUDE_CODE_USE_GATEWAY"]
+                                                 :model-gateway/credential-names names
+                                                 :model-gateway/provider-env providers}
+                                                (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                                                (constantly image-env)))]
+    (doseq [level [:untrusted :trusted :privileged]]
+      (testing (str level " from the image's ENV")
+        (let [r (gate level {} {"CLAUDE_CODE_USE_BEDROCK" "1"})]
+          (is (= :egress/provider-mode-unsupported (code r)))
+          (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"} (get-in r [:error :data])))
+          (is (str/includes? (get-in r [:error :message]) "CLAUDE_CODE_USE_BEDROCK")))))
+    (testing "from a passed-through variable, even under an untrusted plan"
+      (is (= {:variable "CLAUDE_CODE_USE_GATEWAY"}
+             (get-in (gate :untrusted {"CLAUDE_CODE_USE_GATEWAY" "true"} {}) [:error :data]))))
+    (testing "from the launch env at a trusted level"
+      (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"}
+             (get-in (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" "1"} {}) [:error :data]))))
+    (testing "blank, or blanked by the launch over the image's value, the launch proceeds"
+      (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" " "} {})))
+      (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" ""} {"CLAUDE_CODE_USE_BEDROCK" "1"}))))))
+
 (deftest ^{:stratum 1} test-a-gateway-launch-with-an-unreadable-image-env-is-refused
   (doseq [level [:trusted :privileged]]
     (let [r (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
