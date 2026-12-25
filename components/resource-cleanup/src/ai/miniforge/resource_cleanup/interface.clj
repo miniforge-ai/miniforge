@@ -22,8 +22,9 @@
 
 (def ^{:stratum 0} holding-interrupt
   "Call f with the thread's pending interrupt cleared, and set the flag again
-   when f returns or throws if it was set on entry. An interrupt that arrives
-   while f runs is left set. Returns what f returns. Args: [f]."
+   when f returns or throws if it was set on entry. The flag is never cleared
+   on exit, so an interrupt that arrives while f runs stays set unless f
+   itself clears it. Returns what f returns. Args: [f]."
   operations/holding-interrupt)
 
 (def ^{:stratum 0} after-failure!

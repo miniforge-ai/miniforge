@@ -19,19 +19,23 @@
    snowflake ids, so its file name depends only on the event and
    `event-file-path` names the file the sink writes."
   []
-  {:event/type :workflow/started
-   :event/id (java.util.UUID. (.getMostSignificantBits (random-uuid)) 0)
-   :event/timestamp (java.util.Date.)
-   :event/version "1.0.0"
-   :event/sequence-number 0
-   :workflow/id (random-uuid)
-   :message "fixture event"})
+  (let [id (java.util.UUID. (.getMostSignificantBits (random-uuid)) 0)
+        workflow-id (random-uuid)
+        timestamp (java.util.Date.)]
+    {:event/type :workflow/started
+     :event/id id
+     :event/timestamp timestamp
+     :event/version "1.0.0"
+     :event/sequence-number 0
+     :workflow/id workflow-id
+     :message "fixture event"}))
 
-(defn- ^{:stratum 0} with-err
-  "Call `f` with `*err*` written to `writer`."
-  [^StringWriter writer f]
-  (binding [*err* (PrintWriter. writer)]
-    (f)))
+(defn- ^{:stratum 0} printed
+  "Call `f`; returns [what it returned, what it wrote to `*err*`]."
+  [f]
+  (let [writer (StringWriter.)
+        result (binding [*err* (PrintWriter. writer)] (f))]
+    [result (str writer)]))
 
 (defn- ^{:stratum 0} occupy!
   "Put a non-empty directory where the sink would write `event`'s file, so
@@ -53,37 +57,36 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check-interrupted-sink [^File dir]
-  (let [sink (file-sink/file-sink {:base-dir (str dir)})
-        errors (StringWriter.)
-        interrupted (partial support/outcome-and-flag support/interrupt!)
-        uninterrupted (partial support/outcome-and-flag (constantly nil))
-        refused (fixture-event)
-        occupied (fixture-event)
-        refused-dir (occupy! dir refused)
-        occupied-dir (occupy! dir occupied)
-        before (mapv entry-names [refused-dir occupied-dir])
-        [held-file held-flag?] (interrupted (partial sink (fixture-event)))
-        [clear-file clear-flag?] (uninterrupted (partial sink (fixture-event)))
-        [failure refused-flag?] (with-err errors (partial interrupted (partial sink refused)))
-        [clear-failure clear-failure-flag?] (with-err errors (partial uninterrupted (partial sink occupied)))]
+(defn- ^{:stratum 1} check-writes [sink]
+  (let [[held-file held-flag?] (support/outcome-and-flag support/interrupt! (partial sink (fixture-event)))
+        [clear-file clear-flag?] (support/outcome-and-flag (constantly nil) (partial sink (fixture-event)))]
     (is (written? held-file) "an event published on an interrupted thread has its file")
     (is (true? held-flag?) "and the thread is still interrupted")
     (is (written? clear-file))
-    (is (false? clear-flag?) "a thread not interrupted is not left interrupted")
-    (is (instance? Throwable clear-failure) "an occupied file name alone fails the write")
-    (is (false? clear-failure-flag?))
-    (is (instance? Throwable failure) "a write that fails on an interrupted thread still fails")
-    (is (true? refused-flag?) "and the thread is still interrupted")
-    (is (not (str/blank? (str errors))) "the sink prints a warning")
-    (is (= before (mapv entry-names [refused-dir occupied-dir]))
-        "each occupying directory is left as it was, with no temporary file beside it")))
+    (is (false? clear-flag?) "a thread not interrupted is not left interrupted")))
+
+(defn- ^{:stratum 1} check-failed-write
+  "A write to an occupied file name, after `before!`, fails, prints the sink's
+   warning, leaves the occupying directory as it was with no temporary file
+   beside it, and leaves the thread interrupted exactly when `interrupted?`."
+  [^File dir sink before! interrupted?]
+  (let [event (fixture-event)
+        event-dir (occupy! dir event)
+        entries (entry-names event-dir)
+        [[failure flag?] warning] (printed (partial support/outcome-and-flag before! (partial sink event)))]
+    (is (instance? Throwable failure) "the occupied file name fails the write")
+    (is (= interrupted? flag?))
+    (is (not (str/blank? warning)) "the sink prints a warning")
+    (is (= entries (entry-names event-dir)) "the occupying directory is unchanged, with no temporary file")))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} the-file-sink-writes-on-an-interrupted-thread-and-keeps-the-interrupt-test
   (fs/with-temp-dir [dir {:prefix "mf-interrupted-sink-"}]
-    (check-interrupted-sink (fs/file dir))))
+    (let [sink (file-sink/file-sink {:base-dir (str dir)})]
+      (check-writes sink)
+      (check-failed-write (fs/file dir) sink (constantly nil) false)
+      (check-failed-write (fs/file dir) sink support/interrupt! true))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.event-stream.interrupted-file-sink-integration-test))

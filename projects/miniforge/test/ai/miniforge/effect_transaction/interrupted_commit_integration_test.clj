@@ -4,8 +4,9 @@
 (ns ai.miniforge.effect-transaction.interrupted-commit-integration-test
   "A guarded commit of a record kept for an owner store, on a thread
    interrupted before its claim is written, leaves the record proposed and
-   sends nothing: the event file sink's hold-off of a pending interrupt does
-   not reach effect-transaction's writes."
+   sends nothing, as on main. effect-transaction does not use the event file
+   sink; this fails if a pending interrupt is held off in file-durability's
+   writers instead, which would let the claim be written."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.fixtures :as fixture]
             [ai.miniforge.effect-transaction.interface :as fx]
@@ -37,11 +38,12 @@
   "An admission permit for a record kept for an owner store, lasting
    `seconds` past the fixture clock."
   [seconds]
-  {:admission/expires-at (.plusSeconds ^java.time.Instant fixture/now seconds)
-   :admission/backend {:store/backend {:store/marker-file "marker" :store/lock-root "locks"
-                                       :store/effect-root "effects" :store/control-root "control"}
-                       :store/lock-domain (random-uuid)
-                       :store/lock-file "lock"}})
+  (let [expires-at (.plusSeconds ^java.time.Instant fixture/now seconds)
+        store {:store/marker-file "marker" :store/lock-root "locks"
+               :store/effect-root "effects" :store/control-root "control"}
+        lock-domain (random-uuid)]
+    {:admission/expires-at expires-at
+     :admission/backend {:store/backend store :store/lock-domain lock-domain :store/lock-file "lock"}}))
 
 (defn- ^{:stratum 0} interrupt-then-permit
   "Admission's permit, returned after interrupting the thread: the claim is
