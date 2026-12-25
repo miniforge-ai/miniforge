@@ -268,8 +268,7 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["networkpolicies"]
   variables:
-    # A variable, as a match condition is given no namespaceObject: reading it
-    # there is an error, which refuses every network policy it judges.
+    # A variable: a match condition that reads namespaceObject errs, which refuses.
     - name: worker
       expression: >-
         object.metadata.name == 'miniforge-worker' ||

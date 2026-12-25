@@ -45,12 +45,17 @@ What the provider may name its policies is unchanged. The policy
 ## Testing Plan
 
 1. On a kind cluster (Kubernetes 1.37), with main's policy:
-   1. `room-key-test` failed: the provider's `room-network` step was refused. Past that
-      step it also failed on the refusal's words.
+   1. `room-key-test` failed: the provider's `room-network` step was refused.
    2. Two tests of `http-checks-test` failed, as each applies an administrator's policy.
-2. On the same version, with this change, `http-checks-test`, `room-key-test` and
-   `room-policy-test` pass. `room-key-test` was given a Linux `kubectl`, which it needs,
-   through `MINIFORGE_ROOM_TEST_KUBECTL`.
+2. On the same version, with this change:
+   1. `http-checks-test`, `egress-envelope-test`, `room-key-test` and `room-policy-test`
+      pass.
+   2. `room-key-test` first failed on the refusal's words, which item 3 of the changes
+      corrects. It was given a Linux `kubectl`, which it needs, through
+      `MINIFORGE_ROOM_TEST_KUBECTL`.
+   3. `egress-envelope-test` failed once, in its half with no envelope: the sandbox
+      reached nothing. Three clusters were sharing a small VM, and that cluster's API
+      server was failing its health checks. It passed when run again with two clusters.
 3. Dry runs by hand, with this change:
    1. An administrator's policy in an ordinary environment is admitted.
    2. One named `miniforge-worker` there is refused, from the administrator and from the
