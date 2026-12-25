@@ -59,6 +59,7 @@
         private-paths (conj unmounted tool)]
     (assert (every? nil? (map #(System/getenv %) forbidden-env)))
     (assert (not-any? fs/exists? private-paths))
+    (assert (= lint/socket-env (System/getenv "MINIFORGE_AGENT_ENV_ALLOW")))
     (assert (fs/exists? (System/getenv lint/socket-env)))))
 
 (defn ^{:stratum 1} inspect! []

@@ -56,9 +56,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: gh api --method DELETE installation/token
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 48c106dfff99f09473dbaea82005c3963144750c
+          ref: ba4465f6e204870bae912d229a7a594176176711
           path: source
           fetch-depth: 0
           submodules: true
