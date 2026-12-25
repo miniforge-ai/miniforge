@@ -45,10 +45,23 @@
     (.interrupt (Thread/currentThread))
     (throw (ex-info "fixture write failed" {}))))
 
-(defn- ^{:stratum 0} refusal-reason
-  "The :gate/publication-reason of a gated step's last execution error."
+(defn- ^{:stratum 0} refusal-data
+  "The anomaly data of a gated step's last execution error."
   [[result _calls]]
-  (-> result :execution/errors last :anomaly :anomaly/data :gate/publication-reason))
+  (-> result :execution/errors last :anomaly :anomaly/data))
+
+(defn- ^{:stratum 0} sleep-on-decision!
+  "A subscriber that makes an interruptible blocking call on the gate
+   decision. On an interrupted thread the call throws and clears the flag."
+  [event]
+  (when (= :gate/decision (:event/type event))
+    (Thread/sleep 1)))
+
+(defn- ^{:stratum 0} interrupt-then-step
+  "Interrupt the thread, then run the gated step on `stream`."
+  [stream]
+  (.interrupt (Thread/currentThread))
+  (support/execute (support/interceptor [:review-approved]) (support/context stream) false))
 
 (defn- ^{:stratum 0} other-envelope [_stream event]
   (assoc event :envelope/id (random-uuid)))
@@ -85,10 +98,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} interrupt-then-step [stream]
-  (.interrupt (Thread/currentThread))
-  (gated-step [:review-approved] (support/context stream)))
-
 (defn- ^{:stratum 1} verify-durable-advance [stream _options]
   (let [[result calls] (gated-step [:review-approved] (support/context stream))
         [decision] (support/decisions stream)]
@@ -96,6 +105,13 @@
     (is (empty? (:execution/errors result)))
     (is (= :review (:gate/phase decision)))
     (is (= 0 (:event/sequence-number decision)))))
+
+(defn- ^{:stratum 1} verify-pending-interrupt-refuses [stream _options]
+  (let [[step-result interrupted?] (step-and-flag (partial interrupt-then-step stream))]
+    (is interrupted?)
+    (is (empty? (support/decisions stream)) "nothing reaches the journal")
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
+    (assert-refused step-result "pending interrupt on a current journal")))
 
 (defn- ^{:stratum 1} verify-closed-journal-refuses [stream _options]
   (events/close-current-event-stream! stream)
@@ -124,16 +140,24 @@
         [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
     (is interrupted?)
     (is (= 1 (count (support/decisions stream))) "the decision was published and written")
-    (is (= :interrupted (refusal-reason step-result)))
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
     (assert-refused step-result "interrupt during publication")))
 
 (deftest ^{:stratum 1} failed-write-on-an-interrupt-keeps-its-reason
   (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-and-fail-on-decision!)]})
         [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
     (is interrupted?)
-    (is (nil? (refusal-reason step-result)) "not the :interrupted refusal")
-    (is (= :sink-write-failed (-> step-result first :execution/errors last :anomaly :anomaly/data :publication/reason)))
+    (is (nil? (:gate/publication-reason (refusal-data step-result))) "not the :interrupted refusal")
+    (is (= :sink-write-failed (:publication/reason (refusal-data step-result))))
     (assert-refused step-result "failed write on an interrupted thread")))
+
+(deftest ^{:stratum 1} interrupt-cleared-by-a-subscriber-still-refuses
+  (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-on-decision!)]})
+        _ (events/subscribe! stream :sleeper sleep-on-decision!)
+        [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
+    (is interrupted?)
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
+    (assert-refused step-result "interrupt cleared by a subscriber")))
 
 (deftest ^{:stratum 1} fatal-publication-error-propagates
   (with-redefs [events/publish-persisted! (partial throwing (AssertionError. "fatal"))]
@@ -167,15 +191,18 @@
     (is (= :phase/fail (transition/determine-phase-event {} recorded)))
     (is (= [:dag :transition] calls))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} pending-interrupt-refuses-before-publication
+(deftest ^{:stratum 1} pending-interrupt-refuses-before-publication
   (let [stream (support/legacy-stream)
         [step-result interrupted?] (step-and-flag (partial interrupt-then-step stream))]
     (is interrupted?)
     (is (empty? (support/decisions stream)) "the decision is not published")
-    (is (= :interrupted (refusal-reason step-result)))
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
     (assert-refused step-result "pending interrupt")))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} pending-interrupt-refuses-before-a-current-journal
+  (journal/with-stream verify-pending-interrupt-refuses))
 
 (deftest ^{:stratum 2} durable-decision-advances-through-a-current-journal
   (journal/with-stream verify-durable-advance))

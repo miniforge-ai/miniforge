@@ -27,6 +27,7 @@
    [ai.miniforge.event-stream.workflow-terminal-fields :as terminal]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.redaction.interface :as redaction]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.event-stream.retention :as retention]
    [ai.miniforge.event-stream.sink-durability :as durability]
@@ -149,13 +150,17 @@
   "Invoke `sink` with `event`, swallowing exceptions and logging them.
    A failing sink must not break others or the publish path. Returns the
    sink's outcome, {:sink/durable? :sink/persisted?}: a durable sink
-   persisted the event when it returned without throwing."
+   persisted the event when it returned without throwing. Throwing an
+   InterruptedException clears the thread's interrupt, so when one is the
+   exception or a cause of it the interrupt is set again."
   [sink event logger]
   (let [durable? (durability/durable-sink? sink)]
     (try
       (sink event)
       {:sink/durable? durable? :sink/persisted? durable?}
       (catch Exception e
+        (when (resource-cleanup/find-cause (partial instance? InterruptedException) e)
+          (.interrupt (Thread/currentThread)))
         (when logger
           (log/warn logger :event-stream :sink-error
                     {:message "Event sink failed"
@@ -165,12 +170,16 @@
 
 (defn- ^{:stratum 0} deliver-to-subscriber!
   "Invoke `callback` for `event` when `filter-fn` accepts it,
-   swallowing exceptions and logging them."
+   swallowing exceptions and logging them. An InterruptedException, thrown
+   or a cause of what was thrown, sets the thread's interrupt again, as in
+   `deliver-to-sink!`."
   [sub-id callback filter-fn event logger]
   (when (filter-fn event)
     (try
       (callback event)
       (catch Exception e
+        (when (resource-cleanup/find-cause (partial instance? InterruptedException) e)
+          (.interrupt (Thread/currentThread)))
         (when logger
           (log/error logger :event-stream :event/callback-error
                      {:message "Event callback failed"
