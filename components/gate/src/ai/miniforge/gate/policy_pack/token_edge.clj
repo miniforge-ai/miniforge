@@ -47,6 +47,16 @@
   [c]
   (boolean (some->> c str (re-matches #"[\p{L}\p{N}*+!?'<>=/$%&|_#.:-]"))))
 
+(def ^:private ^{:stratum 0} joiners
+  "The characters inside a name only before more of it, as `.` in
+   `clojure.string` and `:` in `a:b`."
+  #{\. \:})
+
+(def ^:private ^{:stratum 0} reader-marks
+  "The characters a name may go on with but not start with: before a name
+   they are the reader's, as `'` in `'foo` and `#'` in `#'foo`."
+  #{\' \#})
+
 (defn- ^{:stratum 0} occurrences
   "Each index from offset FROM on at which TEXT holds PART, in order,
    overlapping ones included: for an empty PART, each index from FROM to
@@ -70,19 +80,33 @@
 
 (defn- ^{:stratum 1} inside-token?
   "True when offset P of TEXT falls inside a `token`, after its start and
-   before its end. Only the run of characters around P that a token can
-   hold (`run-char?`) is read, since no token reaches past it."
+   before its end. A character before P that can start a name, a
+   `run-char?` neither among the `joiners` nor the `reader-marks`, is
+   always in one, so the characters from P decide it: P is inside when
+   that name goes on past P. Otherwise only the run of characters around
+   P that a token can hold is read, since no token reaches past it."
   [text p]
-  (let [from    (loop [i p] (if (run-char? (get text (dec i))) (recur (dec i)) i))
-        to      (loop [i p] (if (run-char? (get text i)) (recur (inc i)) i))
-        at      (- p from)
-        matcher (re-matcher token (subs text from to))]
-    (loop []
-      (cond
-        (not (.find matcher))    false
-        (<= at (.start matcher)) false
-        (< at (.end matcher))    true
-        :else                    (recur)))))
+  (let [name-char? #(and (run-char? %) (not (contains? joiners %)))
+        prev       (get text (dec p))]
+    (cond
+      (not (run-char? prev))
+      false
+
+      (and (name-char? prev) (not (contains? reader-marks prev)))
+      (let [c (get text p)]
+        (or (name-char? c) (and (contains? joiners c) (name-char? (get text (inc p))))))
+
+      :else
+      (let [from    (loop [i p] (if (run-char? (get text (dec i))) (recur (dec i)) i))
+            to      (loop [i p] (if (run-char? (get text i)) (recur (inc i)) i))
+            at      (- p from)
+            matcher (re-matcher token (subs text from to))]
+        (loop []
+          (cond
+            (not (.find matcher))    false
+            (<= at (.start matcher)) false
+            (< at (.end matcher))    true
+            :else                    (recur)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

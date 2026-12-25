@@ -47,6 +47,8 @@
           text     (str "\"" long-run "\"")]
       (is (= [0] (token-edge/whole-occurrences text (str "\"" long-run) #{:start :end})))
       (is (empty? (token-edge/whole-occurrences text "\"x" #{:start :end})))))
+  (testing "each place inside a long name is inside it"
+    (is (empty? (token-edge/whole-occurrences (str "(f " (apply str (repeat 10000 \x)) ")") "xx" #{:start :end}))))
   (testing "an end EDGES leaves out may stop anywhere"
     (is (= [0 6] (token-edge/whole-occurrences "(try+ (try (f))" "(try" #{:start})))
     (is (= [2 4] (token-edge/whole-occurrences "x-y y" "y" #{:end}))))
