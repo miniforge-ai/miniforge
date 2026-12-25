@@ -432,7 +432,9 @@
                          watermarks)]
         (when (and logger (seq new-comments))
           (log/info logger :pr-monitor :poller/new-comments
-                    {:message (str (count new-comments) " new comment(s) on PR #" pr-number)
+                    {:message (msg/system-t :poller/new-comments
+                                            {:count (count new-comments)
+                                             :pr-number pr-number})
                      :data {:pr-number pr-number
                             :count (count new-comments)}}))
         (dag/ok {:new-comments new-comments
