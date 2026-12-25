@@ -44,6 +44,11 @@
                            ["no request taken at once" {:registry/url "http://127.0.0.1:5000" :gateway/max-requests 0}]
                            ["more requests at once than a thread pool counts"
                             {:registry/url "http://127.0.0.1:5000" :gateway/max-requests (inc Integer/MAX_VALUE)}]
+                           ["an empty address to listen on" {:registry/url "http://127.0.0.1:5000" :gateway/address ""}]
+                           ["an empty host for clients" {:registry/url "http://127.0.0.1:5000" :gateway/host ""}]
+                           ["a host for clients with a path" {:registry/url "http://127.0.0.1:5000" :gateway/host "gateway:5000/v2"}]
+                           ["a host for clients with a slash after it" {:registry/url "http://127.0.0.1:5000" :gateway/host "gateway:5000/"}]
+                           ["a host for clients that is not text" {:registry/url "http://127.0.0.1:5000" :gateway/host 5000}]
                            ["a port no host has" {:registry/url "http://127.0.0.1:5000" :gateway/port 70000}]
                            ["a registry host with a space in it" {:registry/url "http://host name"}]
                            ["a registry port that is not a number" {:registry/url "http://registry:bad"}]
@@ -54,6 +59,11 @@
                             {:registry/url "http://127.0.0.1:5000" :registry/authorization "Basic c2VjcmV0\n"}]]]
     (testing (str "given " given " → an invalid-input anomaly, before anything is served")
       (is (= :invalid-input (:anomaly/type (sut/start! options)))))))
+
+(deftest ^{:stratum 0} a-host-for-clients-is-kept-as-given-test
+  (doseq [host ["gateway.example" "gateway:5000" "[::1]:5000"]]
+    (testing (str "given " host " → kept")
+      (is (= host (:gateway/host (options/resolved {:registry/url "http://127.0.0.1:5000" :gateway/host host})))))))
 
 (deftest ^{:stratum 0} an-address-is-advertised-as-a-client-names-it-test
   (testing "given an IPv6 address → in brackets; given one in brackets already, or an IPv4 one → as it is"

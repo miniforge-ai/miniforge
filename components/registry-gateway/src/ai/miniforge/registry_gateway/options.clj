@@ -47,7 +47,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Options
-  "A gateway's options. The registry's address is the URL of its root."
+  "A gateway's options. The registry's address is the URL of its root. The
+   host is what clients put before a path: a host, with any port."
   [:map
    [:registry/url [:and :string [:fn {:error/message "must be an http(s) URL of a registry's host, and nothing more"} registry-root?]]]
    [:registry/authorization {:optional true} [:re {:error/message "must be a header value: tabs and visible characters, no line break"} header-value]]
@@ -55,9 +56,10 @@
    [:registry/answer-timeout-ms pos-int?]
    [:gateway/max-requests [:int {:min 1 :max Integer/MAX_VALUE}]]
    [:gateway/head-timeout-ms pos-int?]
-   [:gateway/address {:optional true} :string]
+   [:gateway/address {:optional true} [:string {:min 1}]]
    [:gateway/port {:optional true} [:int {:min 0 :max 65535}]]
-   [:gateway/host {:optional true} :string]])
+   [:gateway/host {:optional true} [:fn {:error/message "must be a host, with any port, and nothing more"}
+                                    #(and (string? %) (not (str/ends-with? % "/")) (registry-root? (str "http://" %)))]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
