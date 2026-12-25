@@ -23,7 +23,7 @@
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
    [ai.miniforge.pr-lifecycle.messages :as messages]
-   [ai.miniforge.pr-lifecycle.pr-poller :as pr-poller]
+   [ai.miniforge.pr-lifecycle.schema :as pr-schema]
    [ai.miniforge.schema.interface :as schema]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -52,7 +52,7 @@
 
 (defn ^{:stratum 0} review-comments
   "The text reviewers submitted with their reviews, as comments of
-   :comment/type :review in the shape `pr-poller/fetch-pr-comments` gives.
+   :comment/type :review in the shape `fetch-comments` gives.
    Their :comment/id is the review's GraphQL node id, a string."
   [reviews]
   (vec (for [{:keys [id author author-association body submitted-at]} reviews
@@ -76,7 +76,7 @@
    (str "repos/{owner}/{repo}/" endpoint "/" pr-number "/comments?per_page=100")])
 
 (defn- ^{:stratum 0} normalize-rest-comment
-  "A REST comment in the shape `pr-poller/fetch-pr-comments` gives."
+  "A REST comment as a `pr-schema/PrComment` map."
   [comment-type {:keys [id body user author_association created_at path line original_line]}]
   (cond-> {:comment/id id
            :comment/body body
@@ -118,7 +118,7 @@
                    (into [] (comp cat (map #(normalize-rest-comment comment-type %))) pages))]
     (cond
       (dag/err? parsed) parsed
-      (and comments (every? #(schema/valid? pr-poller/PrComment %) comments)) (dag/ok comments)
+      (and comments (every? #(schema/valid? pr-schema/PrComment %) comments)) (dag/ok comments)
       :else (dag/err :gh-output-unparseable (messages/system-t :review/no-comments-list)
                      {:raw output}))))
 
