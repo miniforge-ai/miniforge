@@ -26,7 +26,9 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
-   [ai.miniforge.pr-lifecycle.responder-comments :as review-comments]))
+   [ai.miniforge.pr-lifecycle.responder-comments :as review-comments]
+   [babashka.process :as process]
+   [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -73,6 +75,20 @@
         (is (= :fault (:anomaly/type result)))
         (is (= 42 (:pr-number (:anomaly/data result))))
         (is (= "down" (:error (:anomaly/data result))))))))
+
+(deftest ^{:stratum 0} fetch-result-returns-anomaly-when-one-list-is-unread
+  (testing "inline comments read, conversation comments not → :fault anomaly, not the inline comments alone"
+    (with-redefs [process/shell
+                  (fn [_opts & args]
+                    (if (re-find #"/pulls/" (last args))
+                      {:exit 0 :err "" :out (json/generate-string
+                                             [[{:id 1 :body "fix this" :path "src/x.clj" :line 3
+                                                :user {:login "alice"} :author_association "MEMBER"
+                                                :created_at "2026-10-01T00:00:00Z"}]])}
+                      {:exit 1 :out "" :err "rate limited"}))]
+      (let [result (review-comments/fetch-actionable-comments-result "/tmp" 42)]
+        (is (anomaly/anomaly? result))
+        (is (= "rate limited" (:error (:anomaly/data result))))))))
 
 (deftest ^{:stratum 0} fetch-result-anomaly-message-stable
   (testing ":anomaly/message is the canonical fetch-failure string"
