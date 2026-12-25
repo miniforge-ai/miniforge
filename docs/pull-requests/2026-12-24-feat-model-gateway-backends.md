@@ -34,8 +34,8 @@ base-URL handling is checked.
    4. A comment block describing the field.
 2. `components/llm/test/ai/miniforge/llm/backend_gateway_test.clj`: the credential is one `:claude` reads,
    the base-URL variable is the backend's own override, the upstream is `https`, header names are lower case,
-   routes are exact, the event is data with an `:error` map for the message, and `:codex` declares none. Test
-   names follow `testing/standards.mdc`: `test-<behavior>`.
+   the routes are exactly the three declared ones, including the local `204`, the event is the declared data,
+   and `:codex` declares none. Test names follow `testing/standards.mdc`: `test-<behavior>`.
 
 ## Testing Plan
 

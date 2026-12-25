@@ -39,10 +39,11 @@
       (doseq [h (conj auth-headers (:name client-header) credential-header)]
         (is (= h (str/lower-case h)) h))
       (is (every? (set auth-headers) [(:name client-header) credential-header])))
-    (testing "routes are exact methods and paths"
-      (doseq [{:keys [method path]} routes]
-        (is (= method (str/upper-case method)))
-        (is (str/starts-with? path "/"))))
+    (testing "the routes are the gateway's allowlist: the two API calls and the local connectivity check"
+      (is (= [{:method "POST" :path "/v1/messages"}
+              {:method "POST" :path "/v1/messages/count_tokens"}
+              {:method "HEAD" :path "/api/hello" :local {:status 204}}]
+             routes)))
     (testing "the interrupted-stream event is data, with room for the gateway's message"
       (is (= {:event "error" :data {:type "error" :error {:type "api_error"}}} stream-interrupted)))))
 
