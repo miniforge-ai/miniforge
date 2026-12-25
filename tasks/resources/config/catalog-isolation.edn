@@ -19,6 +19,12 @@
  :catalog/root-account ["root" "!" "0" "0" "root" "/root" "/usr/sbin/nologin"]
  :catalog/worker-shell "/bin/sh"
  :catalog/worker-path ["/usr/bin" "/bin"]
- :catalog/worker-env {"MINIFORGE_LLM_BACKEND" "opencode"}
+ ;; The hosted worker runs Debian on x86-64. Keep search independent of host libraries.
+ :catalog/ripgrep {:url "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz"
+                   :member "ripgrep-16.0.0-x86_64-unknown-linux-musl/rg"
+                   :sha256 "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+                   :max-bytes 4194304}
+ :catalog/worker-env {"MINIFORGE_LLM_BACKEND" "opencode"
+                      "LC_ALL" "C.UTF-8"}
  :catalog/prepare ["catalog:setup-factory" "test:stratum-lint-files" "poly:check"]
  :catalog/worker "catalog:worker"}

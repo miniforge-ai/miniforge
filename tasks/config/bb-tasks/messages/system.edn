@@ -21,4 +21,5 @@
   :release-notes/none "none"
   :release-notes/not-looked-up "not looked up"
   :dogfood/no-cli-needed "no CLI needed"
-  :dogfood/unknown-backend "not a backend miniforge run accepts"}}
+  :dogfood/unknown-backend "not a backend miniforge run accepts"
+  :dogfood/kanban-moves-uncommitted "Kanban moves (uncommitted): {paths}"}}

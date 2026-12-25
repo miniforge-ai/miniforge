@@ -31,6 +31,7 @@
  :setup ["--source" "/scratch/job/source" "--worker"]
  :execution ["bb" "miniforge" "catalog" "execute" "--source" "/scratch/job/source"
              "--request" "/scratch/job/request.json" "--output" "/scratch/job"]
+ :locale "LC_ALL=C.UTF-8"
  :tls "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/trust/cacerts"
  :lint-env ["MINIFORGE_STRATUM_SOCKET=/ipc/lint.sock"
             "MINIFORGE_AGENT_ENV_ALLOW=MINIFORGE_STRATUM_SOCKET"]}
