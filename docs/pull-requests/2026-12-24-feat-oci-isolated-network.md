@@ -46,27 +46,34 @@ registry entry cannot tell a rootless or older Podman from the one measured.
       `:egress/network-remove-failed`. Ok data names the id this call removed, or nil.
 2. `runtime/registry.edn`: Podman advertises `:network-modes/isolated` and declares
    `:isolated-network-create ["--opt" "isolate=strict"]`, `:network-bridge-name ["--interface-name"]`, and
-   `:isolated-network-qualified`: the `info` template, its fields, `:rootless #{"false"}`,
-   `:network-backend #{"netavark"}` and `:min-version "5.8.3"`. Only release versions qualify: a version with
-   a prerelease or build suffix, such as `5.8.3-dev` or `5.9.0-rc.1`, is refused with its own message, since
-   only release builds were measured. Distro packages print the plain release (Fedora CoreOS 44's
-   `podman-5.8.3-1` package prints `5.8.3`). Docker does not advertise the capability until it is checked
-   there.
+   `:isolated-network-qualified`: a `|`-separated `info` template, its fields, the `:accepted` values of each
+   field but the version, and `:min-version "5.8.3"`. The accepted values are those of the one setup Test
+   Obligation 31 measured, the podman machine: rootful, netavark `1.17.2`, Fedora CoreOS 44 (`fedora`,
+   `coreos`, `44`), kernel `7.0.9-205.fc44.aarch64`. `isolate=strict` is enforced by netavark's firewall
+   rules, so the host's distribution, kernel and netavark build are part of what was measured; a setup that
+   differs in any field is refused until the obligation has run on it and its values are added. A field with
+   no accepted values is never qualified. Only release versions qualify: a version with a prerelease or build
+   suffix, such as `5.8.3-dev` or `5.9.0-rc.1`, is refused with its own message, since only release builds
+   were measured. Distro packages print the plain release (Fedora CoreOS 44's `podman-5.8.3-1` package prints
+   `5.8.3`). `info` cannot read netavark's firewall driver (nftables here) or whether firewalld runs (inactive
+   here); the spec names these as facts the qualification cannot check. Docker does not advertise the
+   capability until it is checked there.
 3. `runtime/messages/en-US.edn`: the messages these steps return.
 
 ## Testing Plan
 
-1. `network-test`, with the runtime CLI stubbed: the names, version comparison, the facts read from one `info`
-   call, qualification for a qualified Podman and refusal for rootless, a non-netavark backend, an old version,
-   and unparseable or failed `info`, the capability check for Docker, the create argv, removal of an owned
-   network by id without `-f`, a foreign network left in place, a network in use, a failed list, and a network
-   replaced under the same name between the listing and `rm`, which survives while the call reports nothing
-   removed.
-2. Podman behavior behind the flags was checked by hand on a Podman 5.8.2 client with a 5.8.3 rootful machine
-   and netavark 1.17.2: label filters and `--no-trunc` ids on `network ls`, `network inspect` and `network rm`
-   taking an id, the `network inspect` container template, `--interface-name`, the `info` template's output
-   (`false netavark 5.8.3`), and `network rm` refusing a network in use (exit 2). The Podman
-   conformance test (Test Obligation 31) lands with the sidecar PR.
+1. `network-test`, with the runtime CLI stubbed: the names, version comparison, the facts read from one `info` call
+   with an empty field kept in place, qualification for the measured setup and a later release, refusal when any one
+   field differs (rootless, backend, netavark build, distribution, variant, distribution version, kernel), for an old,
+   prerelease or suffixed version, and for unparseable or failed `info`, the capability check for Docker, the create
+   argv, removal of an owned network by id without `-f`, a foreign network left in place, a network in use, a failed
+   list, and a network replaced under the same name between the listing and `rm`, which survives while the call
+   reports nothing removed.
+2. Podman behavior behind the flags was checked by hand on a Podman 5.8.2 client with a 5.8.3 rootful machine and
+   netavark 1.17.2: label filters and `--no-trunc` ids on `network ls`, `network inspect` and `network rm` taking an
+   id, the `network inspect` container template, `--interface-name`, the `info` template's output
+   (`false|netavark|netavark 1.17.2|fedora|coreos|44|7.0.9-205.fc44.aarch64|5.8.3`), and `network rm` refusing a
+   network in use (exit 2). The Podman conformance test (Test Obligation 31) lands with the sidecar PR.
 
 ## Deployment Plan
 

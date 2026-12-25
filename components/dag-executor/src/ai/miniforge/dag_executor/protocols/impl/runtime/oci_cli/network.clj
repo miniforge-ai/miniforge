@@ -97,7 +97,7 @@
   (when-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
                                                           :isolated-network-qualified)]
     (let [r      (run-runtime-timed default-release-timeout-ms descriptor "info" "--format" info-format)
-          values (str/split (str/trim (get r :out "")) #"\s+")]
+          values (str/split (str/trim (get r :out "")) #"\|" -1)]
       (when (and (zero? (:exit r)) (= (count fields) (count values)))
         (zipmap fields values)))))
 
@@ -156,13 +156,16 @@
 
 (defn ^{:stratum 2} check-isolated
   "Ok when the runtime advertises isolated networks and its `facts`
-   (`runtime-facts`) match its registry qualification: rootless or not,
-   network backend, a release version, and least version. Else
+   (`runtime-facts`) match its registry qualification: each field but
+   `:version` holds one of its `:accepted` values (a field with none
+   fails), and `:version` is a release at least `:min-version`. Else
    `:egress/capability-missing`,
    or `:egress/runtime-unqualified` naming the fact that failed; facts
    that could not be read fail as the fact `:info`."
   [descriptor facts]
-  (let [q (registry/flag (descriptor/kind descriptor) :isolated-network-qualified)]
+  (let [q      (registry/flag (descriptor/kind descriptor) :isolated-network-qualified)
+        failed (first (remove #(contains? (get-in q [:accepted %]) (get facts %))
+                              (remove #{:version} (:fields q))))]
     (cond
       (not (descriptor/capable? descriptor isolated-capability))
       (result/err :egress/capability-missing
@@ -175,13 +178,9 @@
                   (messages/t :network/facts-unreadable {:kind (descriptor/kind descriptor)})
                   {:fact :info})
 
-      (not (contains? (:rootless q) (:rootless facts)))
-      (unqualified descriptor :network/unqualified :rootless (:rootless facts)
-                   (str/join ", " (sort (:rootless q))))
-
-      (not (contains? (:network-backend q) (:network-backend facts)))
-      (unqualified descriptor :network/unqualified :network-backend (:network-backend facts)
-                   (str/join ", " (sort (:network-backend q))))
+      failed
+      (unqualified descriptor :network/unqualified failed (get facts failed)
+                   (str/join ", " (sort (get-in q [:accepted failed]))))
 
       (nil? (version-parts (:version facts)))
       (unqualified descriptor :network/not-release :version (:version facts) (:min-version q))

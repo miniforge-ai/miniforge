@@ -56,6 +56,10 @@
 
 (def ^{:stratum 0} uuid "0123abcd-4567-89ef-0123-456789abcdef")
 
+(def ^{:stratum 0} measured
+  "The facts of the setup Test Obligation 31 ran on, in `:fields` order."
+  ["false" "netavark" "netavark 1.17.2" "fedora" "coreos" "44" "7.0.9-205.fc44.aarch64" "5.8.3"])
+
 (defn- ^{:stratum 0} run
   "Calls `f` with the runtime CLI answering each argv from `answers` (a fn of
    the argv). Returns `[result argvs]`."
@@ -83,6 +87,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} info-out
+  "`info` output for the measured setup with the facts at `overrides`
+   (index to value) replaced."
+  [overrides]
+  {:out (str (str/join "|" (reduce-kv assoc measured overrides)) "\n")})
+
 (deftest ^{:stratum 1} test-bridge-names-are-the-executors-own-and-fit-linux
   (is (= "mfs0123abcd45" (network/bridge-name-for uuid "s")))
   (is (= "mfo0123abcd45" (network/bridge-name-for uuid "o")))
@@ -93,12 +103,6 @@
   [info]
   (let [[facts] (run (constantly info) #(network/runtime-facts podman))]
     (network/check-isolated podman facts)))
-
-(deftest ^{:stratum 1} test-facts-come-from-one-info-call
-  (let [[facts calls] (run (constantly {:out "false netavark 5.8.3\n"}) #(network/runtime-facts podman))]
-    (is (= {:rootless "false" :network-backend "netavark" :version "5.8.3"} facts))
-    (is (= [["info" "--format" "{{.Host.Security.Rootless}} {{.Host.NetworkBackend}} {{.Version.Version}}"]]
-           calls))))
 
 (deftest ^{:stratum 1} test-create-uses-the-registry-options-and-the-ownership-label
   (let [[r [argv]] (run (constantly {}) #(network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"))]
@@ -148,21 +152,43 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-facts-come-from-one-info-call
+  (let [[facts calls] (run (constantly (info-out {})) #(network/runtime-facts podman))]
+    (is (= {:rootless "false" :network-backend "netavark" :network-backend-version "netavark 1.17.2"
+            :distribution "fedora" :distribution-variant "coreos" :distribution-version "44"
+            :kernel "7.0.9-205.fc44.aarch64" :version "5.8.3"}
+           facts))
+    (is (= [["info" "--format" (str "{{.Host.Security.Rootless}}|{{.Host.NetworkBackend}}|"
+                                    "{{.Host.NetworkBackendInfo.Version}}|{{.Host.Distribution.Distribution}}|"
+                                    "{{.Host.Distribution.Variant}}|{{.Host.Distribution.Version}}|"
+                                    "{{.Host.Kernel}}|{{.Version.Version}}")]]
+           calls)))
+  (testing "an empty field keeps its place"
+    (let [[facts] (run (constantly (info-out {4 ""})) #(network/runtime-facts podman))]
+      (is (= "" (:distribution-variant facts)))
+      (is (= "44" (:distribution-version facts))))))
+
 (deftest ^{:stratum 2} test-only-a-qualified-runtime-gets-isolation
-  (is (result/ok? (check {:out "false netavark 5.8.3"})))
-  (is (result/ok? (check {:out "false netavark 5.9.0"})))
-  (doseq [[info fact] [[{:out "true netavark 5.8.3"} :rootless]
-                       [{:out "false cni 5.8.3"} :network-backend]
-                       [{:out "false netavark 5.8.2"} :version]
-                       [{:out "false netavark 5.8.3-dev"} :version]
-                       [{:out "false netavark 5.9.0-rc.1"} :version]
-                       [{:out "false netavark"} :info]
-                       [{:out "<no value> <no value> 5.8.3 extra"} :info]
+  (is (result/ok? (check (info-out {}))))
+  (is (result/ok? (check (info-out {7 "5.9.0"}))))
+  (doseq [[info fact] [[(info-out {0 "true"}) :rootless]
+                       [(info-out {1 "cni"}) :network-backend]
+                       [(info-out {2 "netavark 1.17.3"}) :network-backend-version]
+                       [(info-out {3 "debian"}) :distribution]
+                       [(info-out {4 ""}) :distribution-variant]
+                       [(info-out {5 "45"}) :distribution-version]
+                       [(info-out {6 "7.0.10-200.fc44.aarch64"}) :kernel]
+                       [(info-out {7 "5.8.2"}) :version]
+                       [(info-out {7 "5.8.3-dev"}) :version]
+                       [(info-out {7 "5.9.0-rc.1"}) :version]
+                       [{:out "false|netavark|5.8.3"} :info]
+                       [{:out (str (str/join "|" measured) "|extra")} :info]
                        [{:exit 125 :out ""} :info]]]
     (testing (pr-str info)
       (let [r (check info)]
         (is (= :egress/runtime-unqualified (get-in r [:error :code])))
         (is (= fact (get-in r [:error :data :fact])))
         (is (string? (get-in r [:error :message]))))))
-  (is (str/includes? (get-in (check {:out "false netavark 5.8.3-dev"}) [:error :message]) "not a release"))
-  (is (str/includes? (get-in (check {:out "false netavark 5.8.2"}) [:error :message]) "older than")))
+  (is (str/includes? (get-in (check (info-out {7 "5.8.3-dev"})) [:error :message]) "not a release"))
+  (is (str/includes? (get-in (check (info-out {7 "5.8.2"})) [:error :message]) "older than"))
+  (is (str/includes? (get-in (check (info-out {3 "debian"})) [:error :message]) "fedora")))
