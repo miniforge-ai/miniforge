@@ -11,14 +11,6 @@
 
 (def ^{:stratum 0} propagate! cleanup/propagate!)
 
-(defn ^{:stratum 0} nonfatal?
-  "Whether `thrown`, as a `try+` selector sees it, is what a plain
-   `(catch Exception e)` takes: an Exception, or the value of an ex-info or
-   a `throw+`, which slingshot unwraps. An Error, or any other Throwable
-   that is not an Exception, is not."
-  [thrown]
-  (or (instance? Exception thrown) (not (instance? Throwable thrown))))
-
 (defn ^{:stratum 0} restore-interrupt!
   "Set the thread's interrupt when `throwable` is an InterruptedException or
    has one among its causes. A blocking JDK call clears the flag when it
@@ -32,5 +24,4 @@
 
 (comment
   (cause nil)
-  (nonfatal? {})
   (restore-interrupt! nil))

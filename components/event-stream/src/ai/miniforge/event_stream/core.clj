@@ -32,8 +32,7 @@
    [ai.miniforge.event-stream.retention :as retention]
    [ai.miniforge.event-stream.sink-durability :as durability]
    [ai.miniforge.event-stream.sinks.factory :as factory]
-   [ai.miniforge.event-stream.sinks.file :as file]
-   [slingshot.slingshot :refer [try+]]))
+   [ai.miniforge.event-stream.sinks.file :as file]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -147,6 +146,12 @@
    a publish to any other stream keeps them."
   #{})
 
+;; The two delivery catches below stay plain `try`, a deliberate exception
+;; to rule 211's move to `try+`: they must take exactly what
+;; `(catch Exception e)` takes. A `try+` selector sees the ex-data of the
+;; first ex-info among the causes, so an Error caused by one would be
+;; caught, and `try+` walks the causes with no cycle check before any
+;; selector runs.
 (defn- ^{:stratum 0} deliver-to-sink!
   "Invoke `sink` with `event`, swallowing exceptions and logging them.
    A failing sink must not break others or the publish path. Returns the
@@ -156,18 +161,17 @@
    thread's interrupt (`critical/restore-interrupt!`)."
   [sink event logger]
   (let [durable? (durability/durable-sink? sink)]
-    (try+
+    (try
       (sink event)
       {:sink/durable? durable? :sink/persisted? durable?}
-      (catch critical/nonfatal? _
-        (let [e (:throwable &throw-context)]
-          (when logger
-            (log/warn logger :event-stream :sink-error
-                      {:message "Event sink failed"
-                       :data    {:event-type (:event/type event)
-                                 :anomaly    (response/from-exception e)}}))
-          (critical/restore-interrupt! e)
-          {:sink/durable? durable? :sink/persisted? false})))))
+      (catch Exception e
+        (when logger
+          (log/warn logger :event-stream :sink-error
+                    {:message "Event sink failed"
+                     :data    {:event-type (:event/type event)
+                               :anomaly    (response/from-exception e)}}))
+        (critical/restore-interrupt! e)
+        {:sink/durable? durable? :sink/persisted? false}))))
 
 (defn- ^{:stratum 0} deliver-to-subscriber!
   "Invoke `callback` for `event` when `filter-fn` accepts it,
@@ -176,17 +180,16 @@
    interrupt, as in `deliver-to-sink!`."
   [sub-id callback filter-fn event logger]
   (when (filter-fn event)
-    (try+
+    (try
       (callback event)
-      (catch critical/nonfatal? _
-        (let [e (:throwable &throw-context)]
-          (when logger
-            (log/error logger :event-stream :event/callback-error
-                       {:message "Event callback failed"
-                        :data    {:subscriber-id sub-id
-                                  :event-type    (:event/type event)
-                                  :anomaly       (response/from-exception e)}}))
-          (critical/restore-interrupt! e))))))
+      (catch Exception e
+        (when logger
+          (log/error logger :event-stream :event/callback-error
+                     {:message "Event callback failed"
+                      :data    {:subscriber-id sub-id
+                                :event-type    (:event/type event)
+                                :anomaly       (response/from-exception e)}}))
+        (critical/restore-interrupt! e)))))
 
 (defn- ^{:stratum 0} log-published!
   "Debug-log that `event` reached the subscribers."
