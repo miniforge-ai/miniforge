@@ -34,6 +34,7 @@
    dependency (rule 211's first exemption)."
   (:require
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.pid-guard :as pid-guard]
    [clojure.string :as str])
   (:import
    (java.io File)
@@ -73,11 +74,13 @@
     (catch UnsupportedOperationException _ nil)))
 
 (defn- ^{:stratum 0} signal-handles!
-  "Send each live handle in `handles` SIGTERM, or SIGKILL when `force?`.
+  "Send each live handle in `handles` SIGTERM, or SIGKILL when `force?`,
+   skipping any whose pid is 1 or this JVM's (`pid-guard/signalable?`).
    The JDK checks the handle's start time before it signals (see the
    namespace doc)."
   [force? handles]
-  (doseq [^ProcessHandle handle handles :when (.isAlive handle)]
+  (doseq [^ProcessHandle handle handles
+          :when (and (pid-guard/signalable? (.pid handle)) (.isAlive handle))]
     (if force? (.destroyForcibly handle) (.destroy handle))))
 
 (defn ^{:stratum 0} process-state

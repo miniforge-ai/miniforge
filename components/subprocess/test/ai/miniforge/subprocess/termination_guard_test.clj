@@ -23,6 +23,7 @@
    starts; none is written by hand."
   (:require
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.pid-guard :as pid-guard]
    [ai.miniforge.subprocess.termination :as sut]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -162,6 +163,11 @@
           (.delete dir))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} signalable-refuses-init-and-this-process-test
+  (testing "given pid 1, read as this process's oldest ancestor, or this JVM's own pid → not signalable"
+    (is (false? (pid-guard/signalable? (oldest-ancestor-pid))))
+    (is (false? (pid-guard/signalable? (.pid (ProcessHandle/current)))))))
 
 (deftest ^{:stratum 1} group-refusal-test
   (with-child
