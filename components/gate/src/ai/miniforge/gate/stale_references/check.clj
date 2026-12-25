@@ -20,8 +20,10 @@
    a change removes (measured from the task base) fails it where a file
    outside the change still references it -- one importing the producer's
    family, neither a test nor in its component. A removed produced keyword
-   found the same way (any file for a namespaced one) only warns."
-  (:require [ai.miniforge.gate.messages :as messages]
+   found the same way (any file for a namespaced one) only warns. A git
+   read that ends without exiting denies (`git-change/failing-closed`)."
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
             [ai.miniforge.gate.stale-references.repo :as repo]
@@ -68,23 +70,23 @@
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
-        git-ok? (and worktree (some? (repo/git worktree "rev-parse" "--git-dir")))
+        git-ok? (and worktree (some? (repo/git ctx worktree "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
         ;; already carries against the base — see repo/worktree-changed-paths.
         paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (repo/worktree-changed-paths worktree base)))))
+                                     (when git-ok? (repo/worktree-changed-paths ctx worktree base)))))
         artifact-content (into {} (map (juxt :path :content)) files)
         before-of (when (and git-ok? (seq paths))
                     (into {} (keep (fn [path]
-                                     (when-let [b (repo/before-content worktree base path)]
+                                     (when-let [b (repo/before-content ctx worktree base path)]
                                        [path b])))
                           paths))
         after-of (when (and git-ok? (seq paths))
                    (into {} (keep (fn [path]
                                     (when-let [a (or (get artifact-content path)
-                                                     (repo/after-content worktree path))]
+                                                     (repo/after-content ctx worktree path))]
                                       [path a])))
                          paths))
         before-code (update-vals before-of refs/code-text)
@@ -96,7 +98,7 @@
                           ;; so its bare tokens match nothing.
                           :let [own-component (some refs/component-dir producer-paths)
                                 consumers (delay (into #{}
-                                                       (comp (mapcat #(repo/referencing-files worktree paths %))
+                                                       (comp (mapcat #(repo/referencing-files ctx worktree paths %))
                                                              (remove refs/test-path?)
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
@@ -106,9 +108,9 @@
                                             (constantly true)
                                             @consumers)
                                 hits (into [] (comp (filter in-scope?)
-                                                    (keep #(repo/first-hit worktree token %))
+                                                    (keep #(repo/first-hit ctx worktree token %))
                                                     (take refs/max-files-per-token))
-                                           (repo/referencing-files worktree paths token))
+                                           (repo/referencing-files ctx worktree paths token))
                                 files (mapv :file hits)
                                 survives-in (->> after-code
                                                  (keep (fn [[path a]]
@@ -162,7 +164,8 @@
   [_]
   {:name :stale-references
    :description (messages/t :stale-references/description)
-   :check check-stale-references
+   :check (git-change/failing-closed check-stale-references :stale-references-git-unfinished
+                                     :stale-references/git-unfinished)
    :repair nil})
 
 ;; Registry

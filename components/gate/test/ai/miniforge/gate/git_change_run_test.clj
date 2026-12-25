@@ -118,11 +118,14 @@
   (is (= [nil true] (on-thread false #(git-change/run {:execution/execute-fn throw-interrupted} ["git" "status"])))))
 
 (deftest ^{:stratum 1} stale-references-git-runs-under-the-deadline-test
-  (testing "given a git call of the stale-references gate → git-change/run runs it, in this process's directory"
-    (let [seen (atom [])]
+  (testing "given a git call of the stale-references gate, its context naming a checkout and an executor →
+            git-change/run runs it on the host, in this process's directory"
+    (let [seen (atom [])
+          ctx  (assoc (capsule (atom []) {:ok? true :data {:exit-code 0 :stdout "capsule"}})
+                      :execution/worktree-path "/elsewhere")]
       (with-redefs [git-config/timeout-ms  configured-ms
                     subprocess/run-bounded (recording seen exited)]
-        (is (= "host" (repo/git "/w" "rev-parse" "--git-dir"))))
+        (is (= "host" (repo/git ctx "/w" "rev-parse" "--git-dir"))))
       (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
 
 (deftest ^{:stratum 1} a-check-whose-call-did-not-exit-is-denied-test

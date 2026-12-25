@@ -21,7 +21,8 @@
    path's content at that commit and in the worktree, the files that
    mention a string, and the first line of a file that references a token.
    `git` is nil when the command fails, git is missing, or it does not
-   finish (it runs under `git-change/run`)."
+   finish (it runs under `git-change/run`). Each read takes the gate's
+   CTX, so one that does not finish counts against the check."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.stale-references :as refs]
             [clojure.string :as str]))
@@ -31,10 +32,9 @@
 (defn ^{:stratum 0} git
   "Stdout of a git command in `dir`, untrimmed, or nil on any failure. It
    runs in this process's directory under `git-change/run`'s deadline and
-   interrupt handling, so a git that cannot finish, or a missing git,
-   degrades to the gate's fail-open warning."
-  [dir & args]
-  (git-change/run {} (into ["git" "-C" (str dir)] args)))
+   interrupt handling, watched by CTX (`git-change/watch-only`)."
+  [ctx dir & args]
+  (git-change/run (git-change/watch-only ctx) (into ["git" "-C" (str dir)] args)))
 
 (defn- ^{:stratum 0} grep-hit
   [path line]
@@ -50,8 +50,8 @@
    read under the worktree), or nil when it is not a regular file
    (following links) or cannot be read: a FIFO or a device is never
    opened."
-  [worktree path]
-  (git-change/file-text {} (str worktree "/" path)))
+  [ctx worktree path]
+  (git-change/file-text (git-change/watch-only ctx) (str worktree "/" path)))
 
 (defn ^{:stratum 0} change-base
   "The commit the change is measured from: the first resolvable of
@@ -59,7 +59,7 @@
    resolve it, else HEAD. It is resolved in the worktree, where every
    other git call here runs."
   [worktree artifact ctx]
-  (or (git-change/resolve-base {:execution/worktree-path worktree}
+  (or (git-change/resolve-base (assoc (git-change/watch-only ctx) :execution/worktree-path worktree)
                                (git-change/base-candidates artifact ctx))
       "HEAD"))
 
@@ -67,8 +67,8 @@
 
 (defn ^{:stratum 1} before-content
   "The content of `path` at `base`, or nil when the file is new."
-  [worktree base path]
-  (git worktree "show" (str base ":" path)))
+  [ctx worktree base path]
+  (git ctx worktree "show" (str base ":" path)))
 
 (defn ^{:stratum 1} worktree-changed-paths
   "Every path the worktree has changed against `base`: committed and
@@ -76,9 +76,9 @@
    so a retry that changes nothing is still judged on what an earlier
    attempt left. NUL-delimited and untrimmed, so a name git would quote
    (non-ASCII, a quote, a leading space) is listed as it is on disk."
-  [worktree base]
-  (let [tracked (str (git worktree "diff" "-z" "--name-only" base "--"))
-        untracked (str (git worktree "ls-files" "-z" "--others" "--exclude-standard"))]
+  [ctx worktree base]
+  (let [tracked (str (git ctx worktree "diff" "-z" "--name-only" base "--"))
+        untracked (str (git ctx worktree "ls-files" "-z" "--others" "--exclude-standard"))]
     (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
          (remove empty?)
          distinct
@@ -90,10 +90,10 @@
    whole-repo `git grep` -- cheap, and the argv stays constant-size;
    scoping to importers is a set intersection in the caller, never a
    pathspec list that could outgrow the OS argument limit."
-  [worktree changed-paths needle]
+  [ctx worktree changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+  (when-let [out (git ctx worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
     (->> (str/split out #"\u0000")
          (remove empty?)
          (remove (set changed-paths))
@@ -103,8 +103,8 @@
   "`{:file :line :text}` for the first line of `path` that references
    `token` (`refs/token-referenced?`) -- the evidence an implementer can act
    on without re-running the search. Nil when no line does."
-  [worktree token path]
-  (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+  [ctx worktree token path]
+  (when-let [out (git ctx worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
                      "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)

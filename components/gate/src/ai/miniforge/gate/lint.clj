@@ -20,8 +20,10 @@
    `:lint/linters` in its `.miniforge/config.edn` over the files a change
    touches, and denies with their output. Miniforge names no linter of its
    own. Hook-free task commits skip the repo's pre-commit lint, so this
-   gate runs it in implement. The check lives in `lint.check`."
+   gate runs it in implement. The check lives in `lint.check`; a git read
+   it makes that ends without exiting denies (`git-change/failing-closed`)."
   (:require
+   [ai.miniforge.gate.git-change :as git-change]
    [ai.miniforge.gate.lint.check :as check]
    [ai.miniforge.gate.messages :as messages]
    [ai.miniforge.gate.registry :as registry]))
@@ -32,7 +34,7 @@
   [_]
   {:name        :lint
    :description (messages/t :lint/description)
-   :check       check/check-lint
+   :check       (git-change/failing-closed check/check-lint :lint-git-unfinished :lint/git-unfinished)
    :repair      nil})
 
 ;; Gate registration

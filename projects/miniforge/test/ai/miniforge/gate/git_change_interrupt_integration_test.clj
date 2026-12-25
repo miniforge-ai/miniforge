@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-change-interrupt-integration-test
   "Gates over real repositories when git-change/run cannot finish: a git
-   held by a FIFO config ends at the deadline; on an interrupted thread
+   held by a FIFO config ends at the deadline, and the lint and
+   stale-references gates deny then instead of skipping; on an interrupted thread
    the no-secrets gate fails instead of passing, with the flag still set;
    and the scratch index (with git's lock on it) and base export a gate
    makes are removed after an interrupt. Project tests: they build repositories and wait out a
@@ -105,6 +106,24 @@
           (is (nil? out) "nil at the deadline, not ::blocked past it")
           (is (<= short-deadline-ms ms) "it waited for the deadline")))
       (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 1} lint-and-stale-references-deny-on-a-fifo-config-test
+  (testing "given a git held by a FIFO config → lint and stale-references deny, marked unfinished, instead of skipping"
+    (let [dir    (temp-git-repo {"a.py" "x = 1\n"})
+          config (str dir "/.git/config")
+          ctx    {:execution/worktree-path dir}]
+      (try
+        (fs/delete config)
+        (shell/sh "mkfifo" config)
+        (with-redefs [git-config/timeout-ms short-deadline-ms]
+          (let [lint  (without-blocking config #(gate/check-gate :lint {:code/base-refs ["HEAD"]} ctx))
+                stale (without-blocking config #(gate/check-gate :stale-references plain-artifact ctx))]
+            (is (= [:lint-git-unfinished] (mapv :type (:errors lint))))
+            (is (= [:stale-references-git-unfinished] (mapv :type (:errors stale))))
+            (is (every? :check/unfinished (concat (:errors lint) (:errors stale))))))
+        (finally
+          (release-fifo! config)
+          (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 1} an-interrupted-gate-fails-test
   (testing "given an interrupted thread → every git step reads as nil, so the gate fails instead of passing"
