@@ -161,11 +161,11 @@ jobs:
           MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
           GH_TOKEN: ${{ github.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
-        run: bb catalog:isolated execute catalog:worker --source /job/source --worker
+        run: bb catalog:isolated execute
       - name: Verify the worker signature without model credentials
         if: inputs.lint_probe != true
         working-directory: source
-        run: bb catalog:isolated verify catalog:verify-worker /job/result.json
+        run: bb catalog:isolated verify
       - uses: actions/upload-artifact@v4
         if: inputs.lint_probe != true
         with:

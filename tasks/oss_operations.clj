@@ -20,6 +20,7 @@
   (:require [babashka.cli :as cli]
             [babashka.fs :as fs]
             [babashka.process :as process]
+            [catalog-policy :as isolation]
             [catalog-signing :as signing]
             [cheshire.core :as json]
             [clojure.string :as str]
@@ -27,6 +28,10 @@
             [ai.miniforge.bb-config.interface :as config]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} factory-email
+  "The temporary repository identity must match the principal in its allowed signers file."
+  "factory@miniforge.ai")
 
 (def ^{:stratum 0} ToolVersions [:map [:markdownlint-cli :string] [:opencode :string]])
 
@@ -71,21 +76,22 @@
   (command! directory "git" "config" "user.name" name)
   (command! directory "git" "config" "user.email" email))
 
-(defn ^{:stratum 1} worker-signing! [source temp environment]
-  (let [key (str (fs/path temp "catalog-worker"))
+(defn ^{:stratum 1} worker-signing! [source temp]
+  (let [lifetime (:catalog/signing-lifetime-seconds (isolation/load-policy isolation/resource))
+        key (str (fs/path temp "catalog-worker"))
         socket (str key ".sock")
         public (str key ".pub")
         allowed (str key ".allowed")]
-    (process/shell {:out :string} "ssh-agent" "-a" socket "-t" "3600" "-s")
+    (process/shell {:out :string} "ssh-agent" "-a" socket "-t" (str lifetime) "-s")
     (try
       (command! source "ssh-keygen" "-q" "-t" "ed25519" "-N" "" "-f" key)
       (process/shell {:extra-env {"SSH_AUTH_SOCK" socket}} "ssh-add" key)
       (finally (fs/delete-if-exists key)))
-    (spit allowed (str "factory@miniforge.ai " (slurp public)))
+    (spit allowed (str factory-email " " (slurp public)))
     (doseq [[setting value] [["gpg.format" "ssh"] ["gpg.ssh.allowedSignersFile" allowed]
                              ["user.signingkey" public] ["commit.gpgsign" "true"]]]
       (command! source "git" "config" "--local" setting value))
-    (spit environment (str "SSH_AUTH_SOCK=" socket "\n") :append true)))
+    socket))
 
 (defn ^{:stratum 1} verify-worker! [[result]]
   (let [record (json/parse-string (slurp result) true)]
@@ -131,8 +137,8 @@
 
 (defn ^{:stratum 2} configure! [args]
   (let [opts (cli/parse-opts args)]
-    (configure-repository! (:source opts) "Miniforge improvement factory" "factory@miniforge.ai")
-    (when (:worker opts)
-      (worker-signing! (:source opts) (System/getenv "RUNNER_TEMP") (System/getenv "GITHUB_ENV")))
+    (configure-repository! (:source opts) "Miniforge improvement factory" factory-email)
     (when (:state opts) (configure-repository! (:state opts) "Miniforge catalog" "catalog@miniforge.ai"))
-    (when (:authenticate opts) (command! (:source opts) "gh" "auth" "setup-git"))))
+    (when (:authenticate opts) (command! (:source opts) "gh" "auth" "setup-git"))
+    (when (:worker opts)
+      (worker-signing! (:source opts) (System/getenv "RUNNER_TEMP")))))
