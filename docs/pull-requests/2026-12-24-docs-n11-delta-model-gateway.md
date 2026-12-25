@@ -40,8 +40,9 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id,
       evidence lines, and known limits (any capsule process can use the token, no spend limit, sidecar cost,
       open egress, library limits).
-   7. §6.3: gateway credentials need no CA. §7.1: adds `path-not-allowed`, `upstream-interrupted` and
-      `response-too-large`, and the gateway's case of `credential-not-issued`. §8.1–§8.2: adds
+   7. §6.3: gateway credentials need no CA. §7.1: adds `path-not-allowed`, `upstream-interrupted`,
+      `response-too-large`, `upstream-unavailable` and `gateway-error`, and the gateway's case of
+      `credential-not-issued`. §8.1–§8.2: adds
       `:network-modes/isolated`, advertised by Podman only.
    8. §8.3: the gateway image `docker.io/miniforge/task-gateway:latest`, built locally from the pinned
       eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. Records the

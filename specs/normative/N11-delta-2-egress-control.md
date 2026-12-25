@@ -573,8 +573,8 @@ larger body is refused with `413`.
 3. §4's destination guard does not apply to the gateway's upstream. The guard stops the capsule from choosing
    a destination; here the operator fixes the host at acquisition (§5.8.1) and the capsule chooses only a path
    and query among the declared routes.
-4. When the gateway cannot reach the upstream or verify its certificate, it answers `502` with its own text
-   only (§7.1).
+4. When the gateway cannot reach the upstream or verify its certificate, it answers `502` with
+   `upstream-unavailable` and its own text only (§7.1).
 
 #### 5.8.7 Responses
 
@@ -737,6 +737,8 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `path-not-allowed` | A model gateway request whose method and path match no declared route (§5.8.5) |
 | `upstream-interrupted` | A model gateway response whose upstream body ended early: `502` when buffered, else the `:stream-interrupted` event (§5.8.7) |
 | `response-too-large` | A buffered model gateway response larger than 32 MiB, raw or decoded, refused with `502` (§5.8.7) |
+| `upstream-unavailable` | A model gateway upstream that cannot be reached or whose certificate fails verification, refused with `502` (§5.8.6) |
+| `gateway-error` | A model gateway request that failed inside the gateway; the response is closed and the evidence line records it (§5.8.10) |
 
 ### 7.2 Agent Context
 
@@ -1295,7 +1297,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     `/proc/net/tcp`, `tcp6`, `udp` and `udp6`.
 34. A failure at each step of §5.8.9 removes what earlier steps created and fails the acquisition. Release
     removes the capsule, the sidecar and the network in that order. A sidecar or network with the expected name
-    and another ownership id stays. With no ownership id known, release removes nothing and fails.
+    and another ownership id stays. With no ownership id known, release removes nothing; it succeeds when no
+    resource with an expected name exists, and otherwise fails naming those it found.
 35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, an
     `http` upstream override, and a runtime without `:network-modes/isolated` each fail before any network or
     container exists, with §5.8.1's anomaly, and no container receives the value.
