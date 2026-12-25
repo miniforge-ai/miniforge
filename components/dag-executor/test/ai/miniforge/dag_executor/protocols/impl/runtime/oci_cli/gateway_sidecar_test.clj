@@ -459,6 +459,22 @@
       (is (empty? @(:sidecars rt)) (pr-str opts))
       (is (empty? @(:networks rt)) (pr-str opts))
       (is (not (.exists (io/file (:program-dir record)))) (pr-str opts))))
+  (testing "a stop the runtime fails or times out keeps its cause under :stop, without its stderr"
+    (doseq [[exit stop] [[1 {:reason :runtime-failed :exit 1}]
+                         [runtime-process/timeout-exit-code
+                          {:reason :timed-out :ms (+ 6000 process/default-release-timeout-ms)}]]]
+      (let [rt     (fake-runtime {})
+            record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+            rt2    (assoc rt :timed (let [f (:timed rt)]
+                                      (fn [ms d & args]
+                                        (if (= "stop" (first args))
+                                          {:exit exit :out "" :err (str "FAKE stop error " token)}
+                                          (apply f ms d args)))))
+            r      (with-runtime rt2 #(sidecar/release! podman record))]
+        (is (= {:released? true :evidence/model-gateway-unavailable {:reason :not-drained :stop stop}} (:data r))
+            (pr-str stop))
+        (is (not (str/includes? (pr-str r) token)) "the stop's stderr is not copied")
+        (is (empty? @(:sidecars rt)) (pr-str stop)))))
   (testing "a record without a drain time is not stopped, gives :not-drained and is still removed"
     (let [rt     (fake-runtime {})
           record (:data (with-runtime rt #(sidecar/start! podman (launch))))

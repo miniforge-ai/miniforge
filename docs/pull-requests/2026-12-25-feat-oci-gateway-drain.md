@@ -34,12 +34,17 @@ did not read as EDN.
    3. `evidence` now returns the evidence entry: `{:evidence/model-gateway lines}` when the drained line ends the
       output and its count equals the request lines before it, else the unavailable marker with `:not-drained`, or
       with `:count-mismatch` and both counts. Neither the ready line nor the drained line is a request line.
-2. `gateway-sidecar`:
+2. `oci-cli/process`: `exit-failure`, the data a failed runtime call's exit code means: `:timed-out` with its
+   timeout, `:interrupted`, `:capture-limit`, or `:runtime-failed` with the code. `read-evidence` uses it for both
+   `stop` and `logs`; the mapping for `logs` is unchanged.
+3. `gateway-sidecar`:
    1. `start!`'s record carries `:drain-ms`, the value the sidecar's config holds.
    2. `read-evidence` stops the owned sidecar by id with `stop -t <grace>`, then reads its stdout with `logs`. The
       stop's runtime timeout is the grace plus `default-release-timeout-ms`; no literal is added. A stop that fails,
       or a record without a drain time, which is not stopped, leaves no drained line, so it gives `:not-drained`.
-      The sidecar is removed after it either way.
+      A failed stop adds its own failure under `:stop` (`:runtime-failed` with the exit code, or `:timed-out` with
+      the stop's timeout), with none of its stderr, so the release log tells a stop the runtime could not make
+      from a gateway that did not drain. The sidecar is removed after it either way.
    3. `release!` passes the record's `:drain-ms`.
 
 The order on release is the one §5.8.9 sets: the capsule is removed first, then the sidecar is stopped, read and
@@ -54,7 +59,10 @@ part of that order.
    2. A gateway that writes no drained line gives `:not-drained`. One whose count is above the request lines (2
       with one line) or below them (0 with one line) gives `:count-mismatch` with both counts. Each release still
       removes the sidecar, the network and the directory.
-   3. A record without `:drain-ms` is not stopped, gives `:not-drained`, and its sidecar is removed.
+   3. A record without `:drain-ms` is not stopped, gives `:not-drained`, and its sidecar is removed. A stop that
+      exits 1 gives `:not-drained` with `:stop {:reason :runtime-failed :exit 1}`, and one that times out gives
+      `:stop {:reason :timed-out :ms 126000}`, the stop's own timeout. Neither copies the stop's stderr, and both
+      remove the sidecar.
    4. A declaration's `:drain-ms` of 12500 is in the record and gives `stop -t 14` with a 14000 ms grace in the
       timeout. The gateway's config carries the declared value, and the fallback without one.
    5. `evidence` keeps the lines with the drained line last, including none with a count of 0. It gives
@@ -65,7 +73,17 @@ part of that order.
       under an interrupt.
 2. Mutants, each failing the tests: no stop before `logs`, a grace equal to the drain, a stop timeout not derived
    from the grace, the record's `:drain-ms` ignored, the config's `:drain-ms` not from the declaration, the
-   declared `:drain-ms` ignored, no drained-line check, and no count check.
+   declared `:drain-ms` ignored, no drained-line check, no count check, the stop's cause dropped, and the stop's
+   timeout reported as the release timeout.
+3. A probe on Podman 5 on macOS ran the real `start!` and `release!` with the gateway program from #3330, the
+   gateway image, a local stub upstream that holds each request for 30 s, a client container on the gateway
+   network, and a fake credential:
+   1. With a request held at the stub, the client container was removed, as `release-environment!` removes the
+      capsule first, and then `release!` ran. It took 1172 ms and returned the one request line, reason
+      `client-closed`, as whole evidence: the drained line came last with a count of 1.
+   2. With a request held and the sidecar killed (`podman kill`) before `release!`, release returned
+      `:not-drained` and still removed the sidecar and the network.
+   3. Nothing carrying the probe's label was left after either case.
 
 ## Deployment Plan
 

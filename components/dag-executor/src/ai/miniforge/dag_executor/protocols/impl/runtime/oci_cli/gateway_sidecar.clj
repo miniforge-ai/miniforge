@@ -35,12 +35,10 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
-    :refer [default-release-timeout-ms run-runtime-process-timed run-runtime-timed]]
+    :refer [default-release-timeout-ms exit-failure run-runtime-process-timed run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
-   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -110,7 +108,9 @@
    `{:evidence/model-gateway-unavailable why}` with no owned sidecar or
    when `logs` fails. The gateway drains on the stop signal. A stop that
    fails, or none, for a record without a drain time, leaves no drained
-   line to read, so it gives `:not-drained`.
+   line to read, so it gives `:not-drained`; a failed stop adds its own
+   failure under `:stop`, so the log tells a stop the runtime could not
+   make from a gateway that did not drain.
    The runner drops output past its capture limit and fails, so evidence
    is whole or marked missing, never cut short, and missing evidence never
    reads as a run that made no model calls. `why` holds none of the
@@ -118,19 +118,16 @@
   [descriptor id drain-ms]
   (if-not id
     {:evidence/model-gateway-unavailable {:reason :no-sidecar}}
-    (let [_                  (when drain-ms
-                               (let [grace (gateway/stop-grace-s drain-ms)]
-                                 (run-runtime-timed (+ (* 1000 grace) default-release-timeout-ms)
-                                                    descriptor "stop" "-t" (str grace) id)))
-          {:keys [exit out]} (run-runtime-timed default-release-timeout-ms descriptor "logs" id)]
-      (if (zero? exit)
-        (gateway/evidence out)
-        {:evidence/model-gateway-unavailable
-         (condp = exit
-           runtime-process/timeout-exit-code      {:reason :timed-out :ms default-release-timeout-ms}
-           runtime-process/interrupted-exit-code  {:reason :interrupted}
-           runtime-process/output-limit-exit-code {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}
-           {:reason :runtime-failed :exit exit})}))))
+    (let [grace              (some-> drain-ms gateway/stop-grace-s)
+          stop-ms            (some-> grace (* 1000) (+ default-release-timeout-ms))
+          stopped            (when grace (run-runtime-timed stop-ms descriptor "stop" "-t" (str grace) id))
+          {:keys [exit out]} (run-runtime-timed default-release-timeout-ms descriptor "logs" id)
+          entry              (if (zero? exit)
+                               (gateway/evidence out)
+                               {:evidence/model-gateway-unavailable (exit-failure exit default-release-timeout-ms)})]
+      (if (and stopped (not (zero? (:exit stopped))) (:evidence/model-gateway-unavailable entry))
+        (assoc-in entry [:evidence/model-gateway-unavailable :stop] (exit-failure (:exit stopped) stop-ms))
+        entry))))
 
 (defn ^{:stratum 0} gated-argv
   "Ok `{:argv argv}`: the sidecar's `run` argv once `gateway-gate` passes
