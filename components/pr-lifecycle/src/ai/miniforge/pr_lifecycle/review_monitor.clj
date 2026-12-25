@@ -22,11 +22,11 @@
    emits events when reviews are submitted or actionable comments added."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.logging.interface :as log]
-   [babashka.process :as process]
-   [clojure.set :as set]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,25 +39,6 @@
     :changes-requested ; Reviewer requested changes
     :commented         ; Review submitted with comments only
     :dismissed})  ; Review was dismissed
-
-;; GitHub CLI helpers
-(defn ^{:stratum 0} run-gh-command
-  "Run a gh CLI command and return result."
-  [args worktree-path]
-  (try
-    (let [result (apply process/shell
-                        {:dir (str worktree-path)
-                         :out :string
-                         :err :string
-                         :continue true}
-                        args)]
-      (if (zero? (:exit result))
-        (dag/ok {:output (str/trim (:out result ""))})
-        (dag/err :gh-command-failed
-                 (str/trim (:err result ""))
-                 {:exit-code (:exit result)})))
-    (catch Exception e
-      (dag/err :gh-exception (.getMessage e)))))
 
 ;; Review status computation
 (defn ^{:stratum 0} parse-review-decision
@@ -72,37 +53,27 @@
     :pending))
 
 (defn ^{:stratum 0} compute-review-status
-  "Compute overall review status from reviews.
+  "Compute overall review status from where each reviewer stands: their
+   latest approval, request for changes or dismissal.
 
    Arguments:
-   - reviews: Sequence of review maps with :state :author etc.
-   - required-approvals: Number of required approvals (default 1)
+   - reviews: Sequence of review maps with :state :author :submitted-at
+   - required-approvals: Number of required approvals
 
    Returns {:status keyword :approvers [...] :changes-requested-by [...]}"
   [reviews required-approvals]
-  (let [by-state (group-by #(keyword (str/lower-case (or (:state %) ""))) reviews)
-        approved (get by-state :approved [])
-        changes-requested (get by-state :changes_requested [])
-
-        approvers (mapv :author approved)
-        requesters (mapv :author changes-requested)
-
-        ;; Most recent changes_requested takes precedence over earlier approvals
-        ;; from the same reviewer
-        unique-approvers (set/difference
-                          (set approvers)
-                          (set requesters))
-
+  (let [standing (group-by :state (pr-reviews/standing-reviews reviews))
+        approvers (mapv :author (get standing "APPROVED"))
+        requesters (mapv :author (get standing "CHANGES_REQUESTED"))
         status (cond
-                 (seq changes-requested) :changes-requested
-                 (>= (count unique-approvers) required-approvals) :approved
+                 (seq requesters) :changes-requested
+                 (>= (count approvers) required-approvals) :approved
                  :else :pending)]
-
     {:status status
-     :approvers (vec unique-approvers)
+     :approvers approvers
      :changes-requested-by requesters
      :reviews reviews
-     :approval-count (count unique-approvers)
+     :approval-count (count approvers)
      :required-approvals required-approvals}))
 
 (defn ^{:stratum 0} extract-review-comments
@@ -148,14 +119,13 @@
   [monitor]
   (swap! monitor assoc :running? false))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} get-pr-reviews
+;; GitHub reads
+(defn ^{:stratum 0} get-pr-reviews
   "Get reviews for a PR.
 
    Returns result with review information."
   [worktree-path pr-number]
-  (let [result (run-gh-command
+  (let [result (ci-checks/run-gh-command
                 ["gh" "pr" "view" (str pr-number) "--json"
                  "reviews,reviewDecision"]
                 worktree-path)]
@@ -163,12 +133,12 @@
       (dag/ok {:raw (:output (:data result))})
       result)))
 
-(defn ^{:stratum 1} get-pr-comments
+(defn ^{:stratum 0} get-pr-comments
   "Get comments on a PR (both review comments and issue comments).
 
    Returns result with comments."
   [worktree-path pr-number]
-  (let [result (run-gh-command
+  (let [result (ci-checks/run-gh-command
                 ["gh" "pr" "view" (str pr-number) "--json"
                  "comments,reviewComments"]
                 worktree-path)]
@@ -176,18 +146,7 @@
       (dag/ok {:raw (:output (:data result))})
       result)))
 
-(defn ^{:stratum 1} new-comments
-  "Get comments that are new since last check.
-
-   Arguments:
-   - tracker: Comment tracker
-   - comments: Current comments from PR
-
-   Returns sequence of new comments."
-  [tracker comments]
-  (->> comments
-       (filter #(track-comment! tracker %))
-       vec))
+;------------------------------------------------------------------------------ Layer 1
 
 ;; Monitoring
 (defn ^{:stratum 1} create-review-monitor
@@ -226,9 +185,7 @@
          :polls 0
          :running? false}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} poll-review-status
+(defn ^{:stratum 1} poll-review-status
   "Poll review status once.
 
    Arguments:
@@ -262,7 +219,7 @@
 
             ;; Check for new comments
             comments [] ; Would parse from comments-result
-            new-comments (new-comments comment-tracker comments)
+            new-comments (filterv #(track-comment! comment-tracker %) comments)
 
             ;; Triage new comments
             triaged (when (seq new-comments)
@@ -305,9 +262,9 @@
          :actionable-comments actionable-comments
          :events events}))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 3} run-review-monitor
+(defn ^{:stratum 2} run-review-monitor
   "Run the review monitor until approved or changes requested.
 
    Note: This doesn't necessarily terminate - it runs until
