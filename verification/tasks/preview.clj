@@ -51,12 +51,12 @@
 
 (defn ^{:stratum 1} run-fixture! [{:keys [policy] :as settings}]
   (let [tasks (container/path (:catalog/job policy) harness "bb.edn")]
-    (host/worker! settings "--config" tasks "sign")))
+    (host/signed-worker! settings "--config" tasks "sign")))
 
-(defn ^{:stratum 1} assert-private! [job]
-  (let [{:keys [forbidden-env unmounted private-key]} @fixture
+(defn ^{:stratum 1} assert-private! []
+  (let [{:keys [forbidden-env unmounted]} @fixture
         tool (:catalog/tool (policy/load-policy policy/resource))
-        private-paths (conj unmounted tool (container/path job private-key))]
+        private-paths (conj unmounted tool)]
     (assert (every? nil? (map #(System/getenv %) forbidden-env)))
     (assert (not-any? fs/exists? private-paths))
     (assert (fs/exists? (System/getenv lint/socket-env)))))
@@ -89,16 +89,21 @@
         bundle (container/path job host/bundle)
         receipt (container/path job container/result-name)
         {:keys [edit file message]} @fixture]
-    (assert-private! job)
-    (doseq [tool ["gh" "opencode"]] (p/shell tool "--version"))
-    (p/shell "clojure" "-Sdescribe")
-    (spit file edit :append true)
-    (p/shell "git" "add" "--" file)
+    (assert-private!)
+    (assert (fs/regular-file? (ops/signing-key job)))
     (let [socket (ops/configure! ["--source" source "--worker"])]
-      (assert-private! job)
+      (assert-private!)
+      (assert (not (fs/exists? (ops/signing-key job))))
+      (doseq [tool ["gh" "opencode"]] (p/shell tool "--version"))
+      (p/shell "clojure" "-Sdescribe")
+      (spit file edit :append true)
+      (p/shell "git" "add" "--" file)
       (p/shell {:extra-env {"SSH_AUTH_SOCK" socket}}
                "git" "-c" "core.hooksPath=.githooks" "commit" "-S" "-m" message))
     (assert (= before (capture "git" "rev-parse" "HEAD^")))
     (p/shell "git" "bundle" "create" bundle "HEAD" (str "^" before))
     (p/shell "git" "bundle" "verify" bundle)
-    (spit receipt (json/generate-string (result (capture "git" "rev-parse" "HEAD"))))))
+    (spit receipt (json/generate-string (result (capture "git" "rev-parse" "HEAD"))))
+    ;; Host verification must succeed even when no worker task or worker trust store survives.
+    (fs/move "bb.edn" (fs/path job "retired.edn"))
+    (spit (str (ops/signing-key job) ".allowed") "")))

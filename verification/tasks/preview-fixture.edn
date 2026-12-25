@@ -3,5 +3,4 @@
  :edit "\n;; Disposable signing preview.\n"
  :message "test(catalog): exercise the signing fixture"
  :forbidden-env ["GITHUB_TOKEN" "MINIFORGE_CI_BOT_KEY" "GH_TOKEN" "OPENROUTER_API_KEY"]
- :unmounted ["/lint" "/var/run/docker.sock"]
- :private-key "catalog-worker"}
+ :unmounted ["/lint" "/var/run/docker.sock"]}
