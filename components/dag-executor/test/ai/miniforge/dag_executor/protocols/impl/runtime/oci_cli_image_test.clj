@@ -18,20 +18,23 @@
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-image-test
   "OCI-CLI task-runner image functions with the runtime CLI stubbed: digest
    reads, pulls, the Dockerfile lookup and build, and ensure. Task images
-   are never pulled."
+   are never pulled; each process builds the task images it runs, and runs
+   them by the id it built."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -55,24 +58,49 @@
 (defn- ^{:stratum 0} runtime-stub
   "A stand-in for `run-runtime` over one local image store. `present` is an
    atom of the image references present and `calls` an atom of each argv.
-   Inspect of a present image prints `id`; a pull makes its image present;
-   a build makes its image present when `build-ok?`, and fails otherwise."
+   Inspect of a present image prints `id`, or the reference itself when it
+   is an image id; a pull makes its image present; a build, when
+   `build-ok?`, writes the id `sha256:bb…` to its --iidfile and makes the
+   image and that id present, and fails otherwise. Tests read that id from
+   what they build."
   [present calls id build-ok?]
   (fn [_d & args]
     (let [args (vec args)]
       (swap! calls conj args)
       (case (first args)
-        "image" {:exit (if (contains? @present (nth args 2)) 0 1) :out (str id "\n")}
+        "image" (let [ref (nth args 2)]
+                  {:exit (if (contains? @present ref) 0 1)
+                   :out  (str (if (str/starts-with? ref "sha256:") ref id) "\n")})
         "pull"  (do (swap! present conj (second args)) {:exit 0 :out ""})
         "build" (if build-ok?
-                  (do (swap! present conj (nth args 2)) {:exit 0 :out ""})
+                  (let [built (str "sha256:" (apply str (repeat 64 "b")))]
+                    (spit (nth args 2) built)
+                    (swap! present conj (nth args 4) built)
+                    {:exit 0 :out ""})
                   {:exit 1 :out "" :err "build failed"})
         {:exit 0 :out ""}))))
+
+(defn- ^{:stratum 0} builds
+  "The images built among `calls`."
+  [calls]
+  (keep #(when (= "build" (first %)) (nth % 4)) calls))
 
 (defn- ^{:stratum 0} pulls
   "The pull argvs among `calls`."
   [calls]
   (filterv #(= "pull" (first %)) calls))
+
+(defn- ^{:stratum 0} start-waiting!
+  "Run `f` on a new thread, delivering its value to the promise returned,
+   once the thread waits (on another caller's run) or within 5 s."
+  [f]
+  (let [value  (promise)
+        thread (Thread. ^Runnable (fn [] (deliver value (f))))
+        until  (+ (System/currentTimeMillis) 5000)]
+    (.start thread)
+    (while (and (not= Thread$State/WAITING (.getState thread)) (< (System/currentTimeMillis) until))
+      (Thread/sleep 1))
+    value))
 
 (deftest ^{:stratum 0} buildable-catalog-entries-are-tagged-test
   (testing "every images.edn entry with a :dockerfile names its image by tag,
@@ -81,6 +109,24 @@
             :when dockerfile]
       (is (not (str/includes? image "@")) k)
       (is (re-find #":[^/:]+$" image) k))))
+
+(deftest ^{:stratum 0} test-the-context-hash-follows-every-file-of-the-context
+  (testing "given a change to any file of the Dockerfile's directory → another
+            hash; given a missing Dockerfile → no context and no hash"
+    (let [dir (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          df  (io/file dir "Dockerfile.t")
+          sib (io/file dir "other")]
+      (spit df "FROM scratch\n")
+      (spit sib "one")
+      (let [hash   #(oci-img/context-sha256 (oci-img/build-context (.getAbsolutePath df)))
+            before (hash)]
+        (is (re-matches #"[a-f0-9]{64}" before))
+        (is (= before (hash)))
+        (spit sib "two")
+        (is (not= before (hash))))
+      (run! #(.delete ^java.io.File %) [df sib dir]))
+    (is (nil? (oci-img/build-context "no/such/Dockerfile")))
+    (is (nil? (oci-img/context-sha256 nil)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -276,16 +322,35 @@
   (is (nil? (oci-img/find-dockerfile-path "no/such/Dockerfile"))))
 
 (deftest ^{:stratum 1} build-image-builds-from-the-dockerfile-directory-test
-  (testing "build-image! tags the image, names the Dockerfile and sends its
-            directory as the context; a failed build and a missing Dockerfile
-            are errors"
+  (testing "given a build that writes its --iidfile → build-image! tags the
+            image, names the Dockerfile, sends its directory as the context
+            and returns the id; given a failed build, a build that reports no
+            id or a missing Dockerfile → an error"
     (let [f    (java.io.File/createTempFile "Dockerfile" ".t")
-          args (atom nil)]
+          args (atom nil)
+          dir-perms (atom nil)
+          iid  (str "sha256:" (apply str (repeat 64 "c")))]
       (.deleteOnExit f)
-      (with-redefs [oci-run/run-runtime (fn [_d & a] (reset! args (vec a)) {:exit 0 :out ""})]
-        (is (= {:image "img:1" :dockerfile (.getAbsolutePath f) :built? true}
+      (with-redefs [oci-run/run-runtime (fn [_d & a]
+                                          (reset! args (vec a))
+                                          (reset! dir-perms (java.nio.file.attribute.PosixFilePermissions/toString
+                                                             (java.nio.file.Files/getPosixFilePermissions
+                                                              (.toPath (.getParentFile (io/file (nth a 2))))
+                                                              (make-array java.nio.file.LinkOption 0))))
+                                          (spit (nth a 2) iid)
+                                          {:exit 0 :out ""})]
+        (is (= {:image "img:1" :image-id iid :dockerfile (.getAbsolutePath f) :built? true}
                (:data (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f)))))
-        (is (= ["build" "-t" "img:1" "-f" (.getAbsolutePath f) (.getParent f)] @args)))
+        (is (= ["build" "--iidfile"] (take 2 @args)))
+        (is (= ["-t" "img:1" "-f" (.getAbsolutePath f) (.getParent f)] (drop 3 @args)))
+        (is (not (.exists (io/file (nth @args 2)))) "the iidfile is removed")
+        (is (= "rwx------" @dir-perms) "the iidfile's directory is this user's alone")
+        (is (not= (.getCanonicalPath (io/file (System/getProperty "java.io.tmpdir")))
+                  (.getCanonicalPath (.getParentFile (io/file (nth @args 2)))))
+            "not the shared temp directory")
+        (is (not (.exists (.getParentFile (io/file (nth @args 2))))) "and is removed too"))
+      (with-redefs [oci-run/run-runtime (fn [& _] {:exit 0 :out ""})]
+        (is (= :build-failed (:code (:error (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f)))))))
       (with-redefs [oci-run/run-runtime (fn [& _] {:exit 1 :out "" :err "bad"})]
         (is (= :build-failed (:code (:error (oci-img/build-image! (docker) "img:1" (.getAbsolutePath f))))))))
     (is (= :dockerfile-not-found
@@ -319,19 +384,57 @@
         (is (= [image] (map first @built))))
       (is (= :unknown-image-key (:code (:error (oci-img/ensure-image! (docker) :no-such-key))))))))
 
-(deftest ^{:stratum 1} ensure-task-image-builds-and-never-pulls-test
-  (testing "a missing task image is built and never pulled; a present one is
-            not rebuilt; an image that is not a task image is left to
+(deftest ^{:stratum 1} test-a-task-image-is-built-once-per-process-and-never-pulled
+  (testing "given a task image present under its name → built once per process,
+            its ref the built id, a second ensure reusing that id, nothing
+            pulled; given an image that is not a task image → left to
             resolve-image-digest!"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)]
-      (doseq [[ref present built] [[image #{}      [image]]
-                                   [image #{image} []]
-                                   ["docker.io/library/alpine:latest" #{} []]]]
+      (doseq [present [#{} #{image}]]
         (let [calls (atom [])]
-          (with-redefs [oci-run/run-runtime (runtime-stub (atom present) calls digest true)]
-            (is (result/ok? (oci-img/ensure-task-image! (docker) ref)) ref)
-            (is (= built (keep #(when (= "build" (first %)) (nth % 2)) @calls)) ref)
-            (is (= [] (pulls @calls)) ref)))))))
+          (with-redefs [oci-img/built-task-images (atom {})
+                        oci-run/run-runtime       (runtime-stub (atom present) calls digest true)]
+            (let [built (:data (oci-img/ensure-task-image! (docker) image))]
+              (is (:built? built))
+              (is (oci-img/image-id? (:image built)))
+              (is (not= digest (:image built)) "not the id of the image present under the name")
+              (is (= {:image (:image built)} (:data (oci-img/ensure-task-image! (docker) image)))))
+            (is (= [image] (builds @calls)) (pr-str present))
+            (is (= [] (pulls @calls)))))))
+    (let [calls (atom [])]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (runtime-stub (atom #{}) calls digest true)]
+        (is (= {:image "docker.io/library/alpine:latest"}
+               (:data (oci-img/ensure-task-image! (docker) "docker.io/library/alpine:latest"))))
+        (is (= [] (builds @calls)))))))
+
+(deftest ^{:stratum 1} test-a-task-image-is-built-again-when-its-key-or-image-changes
+  (testing "given another build context, another runtime, or a built image
+            that is gone → built again"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          podman (descriptor/make-descriptor {:runtime-kind :podman})]
+      (let [calls    (atom [])
+            contexts (atom ["context-a" "context-b"])]
+        (with-redefs [oci-img/built-task-images    (atom {})
+                      oci-img/context-sha256       (fn [_] (ffirst (swap-vals! contexts rest)))
+                      oci-run/run-runtime          (runtime-stub (atom #{}) calls digest true)]
+          (oci-img/ensure-task-image! (docker) image)
+          (oci-img/ensure-task-image! (docker) image)
+          (is (= [image image] (builds @calls)))))
+      (let [calls (atom [])]
+        (with-redefs [oci-img/built-task-images (atom {})
+                      oci-run/run-runtime       (runtime-stub (atom #{}) calls digest true)]
+          (oci-img/ensure-task-image! (docker) image)
+          (oci-img/ensure-task-image! podman image)
+          (is (= [image image] (builds @calls)))))
+      (let [calls   (atom [])
+            present (atom #{})]
+        (with-redefs [oci-img/built-task-images (atom {})
+                      oci-run/run-runtime       (runtime-stub present calls digest true)]
+          (let [built (:image (:data (oci-img/ensure-task-image! (docker) image)))]
+            (swap! present disj built)
+            (is (= {:image built :built? true} (:data (oci-img/ensure-task-image! (docker) image)))))
+          (is (= [image image] (builds @calls))))))))
 
 (deftest ^{:stratum 1} ensure-task-image-failed-build-is-image-not-built-test
   (testing "a task image whose build fails is err :image-not-built, whose
@@ -339,7 +442,8 @@
             not pulled"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
           calls (atom [])]
-      (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest false)]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (runtime-stub (atom #{}) calls digest false)]
         (let [r       (oci-img/ensure-task-image! (docker) image)
               message (get-in r [:error :message])]
           (is (= :image-not-built (get-in r [:error :code])))
@@ -350,6 +454,164 @@
           (is (= :build-failed (get-in r [:error :data :cause :code])))
           (is (= [] (pulls @calls))))))))
 
+(deftest ^{:stratum 1} test-a-task-image-is-built-from-the-context-its-key-was-hashed-from
+  (testing "given a bundled Dockerfile that changes after its key was hashed →
+            the build runs from a copy of the context read for the key, the
+            copy is removed after it, and the context's next version builds
+            again"
+    (let [dir   (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          live  (io/file dir "Dockerfile.t")
+          image "docker.io/example/task:latest"
+          sent  (atom [])
+          stub  (runtime-stub (atom #{}) (atom []) digest true)
+          real-run-once oci-img/run-once-per-key!]
+      (spit live "FROM a\n")
+      (with-redefs [oci-img/task-runner-images {:t {:image image :dockerfile (.getAbsolutePath live)}}
+                    oci-img/built-task-images  (atom {})
+                    oci-img/run-once-per-key!  (fn [in-flight k f]
+                                                 ;; The bundled file changes after the key was hashed.
+                                                 (spit live "FROM b\n")
+                                                 (real-run-once in-flight k f))
+                    oci-run/run-runtime        (fn [d & args]
+                                                 (when (= "build" (first args))
+                                                   (swap! sent conj [(slurp (nth args 6)) (nth args 7)]))
+                                                 (apply stub d args))]
+        (oci-img/ensure-task-image! (docker) image)
+        (oci-img/ensure-task-image! (docker) image))
+      (is (= ["FROM a\n" "FROM b\n"] (map first @sent)) "the first build sent A, the context its key was hashed from")
+      (is (not-any? #(.exists (io/file (second %))) @sent) "each copy is removed")
+      (run! #(.delete ^java.io.File %) [live dir]))))
+
+(deftest ^{:stratum 1} test-a-task-image-with-no-context-to-hash-is-not-built
+  (testing "given a bundled Dockerfile missing when the context is read, which
+            appears before a build would run → err :image-not-built, with no
+            build and no id kept; given it missing again later → the same, not
+            an id kept from before"
+    (let [dir       (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
+          live      (io/file dir "Dockerfile.t")
+          image     "docker.io/example/task:latest"
+          calls     (atom [])
+          kept      (atom {})
+          appeared? (atom false)
+          real-run-once oci-img/run-once-per-key!]
+      (with-redefs [oci-img/task-runner-images {:t {:image image :dockerfile (.getAbsolutePath live)}}
+                    oci-img/built-task-images  kept
+                    oci-img/run-once-per-key!  (fn [in-flight k f]
+                                                 ;; The Dockerfile appears once, after the context was read.
+                                                 (when (compare-and-set! appeared? false true)
+                                                   (spit live "FROM a\n"))
+                                                 (real-run-once in-flight k f))
+                    oci-run/run-runtime        (runtime-stub (atom #{}) calls digest true)]
+        (let [first-r (oci-img/ensure-task-image! (docker) image)
+              _       (io/delete-file live true)
+              later   (oci-img/ensure-task-image! (docker) image)]
+          (doseq [r [first-r later]]
+            (is (= :image-not-built (get-in r [:error :code])))
+            (is (= (messages/t :oci/image-not-built {:image image}) (get-in r [:error :message])))
+            (is (= {:code :dockerfile-not-found :data {:path (.getAbsolutePath live)}}
+                   (get-in r [:error :data :cause]))))))
+      (is (= [] (builds @calls)))
+      (is (= {} @kept))
+      (run! #(.delete ^java.io.File %) [live dir]))))
+
+(deftest ^{:stratum 1} test-a-failed-build-that-removes-its-iidfile-is-image-not-built
+  (testing "given a failed build that removes its --iidfile, as Docker Buildx
+            does → err :build-failed with the build's error, so a task image
+            stays :image-not-built rather than throwing"
+    (let [[_ {:keys [image dockerfile]}] (first oci-img/task-runner-images)
+          stub (fn [_d & args]
+                 (when (= "build" (first args)) (io/delete-file (nth args 2)))
+                 {:exit 1 :out "" :err "buildx: failed"})]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       stub]
+        (is (= :build-failed (:code (:error (oci-img/build-image! (docker) image dockerfile)))))
+        (let [r (oci-img/ensure-task-image! (docker) image)]
+          (is (= :image-not-built (get-in r [:error :code])))
+          (is (str/includes? (pr-str (get-in r [:error :data :cause])) "buildx: failed"))
+          (is (= dockerfile (get-in r [:error :data :dockerfile])) "the bundled Dockerfile, not its copy"))))))
+
+(deftest ^{:stratum 1} test-a-task-image-by-another-spelling-is-built
+  (testing "given a tag reference to a task image in another spelling → that
+            task image: the catalog reference is built and the built id run,
+            never the image present under the name"
+    (let [[k {:keys [image]}] (first oci-img/task-runner-images)
+          repository (oci-img/image-repository image)
+          short-name (str/replace-first repository #"^docker\.io/" "")]
+      (doseq [alias [repository short-name (str "index.docker.io/" short-name ":latest")]]
+        (is (= k (oci-img/task-image-key alias)) alias)
+        (let [calls (atom [])]
+          (with-redefs [oci-img/built-task-images (atom {})
+                        oci-run/run-runtime       (runtime-stub (atom #{alias}) calls digest true)]
+            (is (oci-img/image-id? (:image (:data (oci-img/ensure-task-image! (docker) alias)))))
+            (is (= [image] (builds @calls)) alias))))
+      (doseq [other [(str repository ":other") (str "localhost/" short-name ":latest") (str repository "@" digest)]]
+        (is (nil? (oci-img/task-image-key other)) other)))))
+
+(deftest ^{:stratum 1} test-overlapping-ensures-of-a-task-image-build-it-once
+  (testing "given an ensure that overlaps one building the same task image →
+            it waits for that build and takes its id instead of building again"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          calls   (atom [])
+          stub    (runtime-stub (atom #{}) calls digest true)
+          started (promise)
+          release (promise)]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (fn [d & args]
+                                                (when (= "build" (first args)) (deliver started true) @release)
+                                                (apply stub d args))]
+        (let [first-ensure  (future (oci-img/ensure-task-image! (docker) image))
+              _             (deref started 5000 nil)
+              second-ensure (start-waiting! #(oci-img/ensure-task-image! (docker) image))]
+          (deliver release true)
+          (is (= (:image (:data @first-ensure)) (:image (:data (deref second-ensure 5000 nil)))))
+          (is (= [image] (builds @calls))))))))
+
+(deftest ^{:stratum 1} test-a-waiter-runs-itself-when-the-run-it-waits-on-is-interrupted
+  (testing "given a waiter on a run → run-once-per-key! gives it that run's
+            value, unless the run's thread was interrupted: then the waiter
+            runs its own"
+    (let [in-flight (atom {})
+          release   (promise)
+          leader    (start-waiting! #(oci-img/run-once-per-key! in-flight :k
+                                                                (fn [] @release (.interrupt (Thread/currentThread)) :leader)))
+          waiter    (start-waiting! #(oci-img/run-once-per-key! in-flight :k (constantly :waiter)))]
+      (deliver release true)
+      (is (= :leader (deref leader 5000 nil)))
+      (is (= :waiter (deref waiter 5000 nil)))
+      (is (= {} @in-flight)))))
+
+(deftest ^{:stratum 1} test-a-waiter-on-a-run-that-throws-runs-once-more
+  (testing "given a run that throws while a waiter waits on it → the throw stays
+            with that run's caller and the waiter runs f once more; the
+            abandoned entry is gone before the waiter wakes, so it does not
+            try again in a loop"
+    (let [in-flight (atom {})
+          calls     (atom 0)
+          checks    (atom 0)
+          counting? (atom false)
+          held?     (atom false)
+          release   (promise)
+          f         (fn [] (if (= 1 (swap! calls inc)) (do @release (throw (ex-info "leader failed" {}))) :ran))]
+      ;; Every change to in-flight is checked once. The first removal is held
+      ;; for 20 ms: a waiter told of the abandonment before it would find the
+      ;; entry still there, and try again on each check. set-validator! checks
+      ;; the current value too, so counting starts after it.
+      (set-validator! in-flight (fn [runs]
+                                  (when @counting?
+                                    (swap! checks inc)
+                                    (when (and (empty? runs) (compare-and-set! held? false true)) (Thread/sleep 20)))
+                                  true))
+      (reset! counting? true)
+      (let [leader (start-waiting! #(try+ (oci-img/run-once-per-key! in-flight :k f)
+                                          (catch Object _ (ex-message (:throwable &throw-context)))))
+            waiter (start-waiting! #(oci-img/run-once-per-key! in-flight :k f))]
+        (deliver release true)
+        (is (= "leader failed" (deref leader 5000 nil)))
+        (is (= :ran (deref waiter 5000 nil)))
+        (is (= 2 @calls))
+        (is (= 5 @checks) "the leader in, the waiter waiting, the leader out, the waiter in and out")
+        (is (= {} @in-flight))))))
+
 (deftest ^{:stratum 1} acquire-stops-on-a-task-image-that-is-not-built-test
   (testing "acquire-environment! on a task image whose build fails returns
             :image-not-built and creates no container; nothing is pulled"
@@ -358,12 +620,37 @@
           created  (atom 0)
           executor (oci-cli/map->OciCliExecutor
                     {:descriptor (docker) :image image :git-remotes (atom {})})]
-      (with-redefs [oci-run/run-runtime      (runtime-stub (atom #{}) calls digest false)
-                    oci-ctr/create-container (fn [& _] (swap! created inc) (result/ok {}))]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (runtime-stub (atom #{}) calls digest false)
+                    oci-ctr/create-container  (fn [& _] (swap! created inc) (result/ok {}))]
         (let [r (proto/acquire-environment! executor "abcd1234efgh" {:workdir "/workspace"})]
           (is (= :image-not-built (get-in r [:error :code])))
           (is (zero? @created))
           (is (= [] (pulls @calls))))))))
+
+(deftest ^{:stratum 1} test-acquire-runs-the-task-image-it-built
+  (testing "given a task image present under its name → acquire-environment!
+            builds it, gives the gate that build's id and runs the capsule
+            from it with no pull"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          calls    (atom [])
+          launched (atom nil)
+          built    (atom {})
+          executor (oci-cli/map->OciCliExecutor
+                    {:descriptor (docker) :image image :git-remotes (atom {})})]
+      (with-redefs [oci-img/built-task-images      built
+                    oci-run/run-runtime            (runtime-stub (atom #{image}) calls digest true)
+                    oci-img/image-env              (fn [_ _] {})
+                    oci-ctr/create-container       (fn [_d container-name run-image & _]
+                                                     (reset! launched run-image)
+                                                     (result/ok {:container-name container-name}))
+                    cap-git/bootstrap-workspace!   (fn [& _] (result/ok {}))
+                    oci-img/container-image-digest (fn [_ _] nil)]
+        (is (result/ok? (proto/acquire-environment! executor "abcd1234efgh" {:workdir "/workspace"})))
+        (is (= [@launched] (vals @built)) "the capsule runs the id this process built")
+        (is (not= digest @launched) "not the id of the image present under the name")
+        (is (= [image] (builds @calls)))
+        (is (= [] (pulls @calls)))))))
 
 (deftest ^{:stratum 1} ensure-all-images-covers-every-task-runner-image-test
   (testing "ensure-all-images! returns each task-runner image key's result,

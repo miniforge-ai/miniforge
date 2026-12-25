@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
   "Task-runner images for the OCI-CLI executor: digests, existence, pull and
-   build. Task images are built here and never pulled."
+   build. Task images are built here and never pulled: each process builds
+   each task image it runs, and runs it by the id it built."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -28,7 +29,12 @@
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   [java.io File]
+   [java.nio.file Files OpenOption]
+   [java.nio.file.attribute FileAttribute]
+   [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +59,97 @@
 ;; ============================================================================
 ;; Image Management
 ;; ============================================================================
+(defonce ^{:stratum 0} ^:private built-task-images
+  ;; [descriptor image-key context-sha256] -> the id of the image this
+  ;; process built for it (`ensure-task-image!`).
+  (atom {}))
+
+(defonce ^{:stratum 0} ^:private task-image-builds
+  ;; The same key -> a promise of the result of the check or build running
+  ;; for it now (`run-once-per-key!`).
+  (atom {}))
+
+(defn ^{:stratum 0} run-once-per-key!
+  "The value of `(f)`, run for `k` by one caller at a time: while one caller
+   runs it, others with the same key wait for its value (`in-flight` holds
+   a promise of it per key) instead of running `f`. The value is not kept
+   after the run, so a later caller runs `f` again. When `f` throws, or the
+   running caller's thread is interrupted, a waiter runs `f` itself rather
+   than return a value another caller's cancellation cut short. The run's
+   entry is removed before its waiters are told it was abandoned, so a
+   waiter that tries again finds no entry or another caller's."
+  [in-flight k f]
+  (let [mine     (promise)
+        [before] (swap-vals! in-flight (fn [runs] (if (contains? runs k) runs (assoc runs k mine))))]
+    (if-let [theirs (get before k)]
+      (let [value @theirs]
+        (if (= ::abandoned value) (recur in-flight k f) value))
+      (try
+        (let [value (f)]
+          (when-not (.isInterrupted (Thread/currentThread))
+            (deliver mine value))
+          value)
+        (finally
+          (swap! in-flight (fn [runs] (if (identical? (get runs k) mine) (dissoc runs k) runs)))
+          (deliver mine ::abandoned))))))
+
+(defn ^{:stratum 0} build-context
+  "The build context `build-image!` sends for Dockerfile resource
+   `resource-path`, read into memory once: {:dockerfile name :files
+   [[relative-path bytes] ...]}, each file under the Dockerfile's directory
+   in path order, and :dockerfile the Dockerfile's path among them. A
+   Dockerfile in a JAR is a context of that one file, named Dockerfile, as
+   `find-dockerfile-path` extracts it. nil when there is no such
+   Dockerfile."
+  [resource-path]
+  (let [resource (clojure.java.io/resource resource-path)
+        file     (if resource
+                   (when (= "file" (.getScheme (.toURI resource))) (clojure.java.io/file (.toURI resource)))
+                   (let [f (clojure.java.io/file resource-path)] (when (.exists f) f)))]
+    (cond
+      file     (let [dir (.toPath (.getParentFile (.getAbsoluteFile ^File file)))]
+                 {:dockerfile (.getName ^File file)
+                  :files      (->> (file-seq (.toFile dir))
+                                   (filter #(.isFile ^File %))
+                                   (map (fn [^File f] [(str (.relativize dir (.toPath f)))
+                                                       (Files/readAllBytes (.toPath f))]))
+                                   (sort-by first)
+                                   vec)})
+      resource {:dockerfile "Dockerfile"
+                :files      [["Dockerfile" (with-open [in (clojure.java.io/input-stream resource)]
+                                             (.readAllBytes in))]]}
+      :else    nil)))
+
+(defn ^{:stratum 0} context-sha256
+  "The sha256, as hex, of build context `context` (`build-context`): each
+   file by relative path, length and content, in path order. nil for no
+   context."
+  [context]
+  (when (seq (:files context))
+    (let [md (MessageDigest/getInstance "SHA-256")]
+      (doseq [[path ^bytes content] (:files context)]
+        (.update md (.getBytes (str path "\u0000" (alength content) "\u0000") "UTF-8"))
+        (.update md content))
+      (format "%064x" (BigInteger. 1 (.digest md))))))
+
+(defn ^{:stratum 0} write-context!
+  "Write build context `context` into a new temp directory, so a build
+   sends the bytes its key was hashed from even if the bundled files change
+   meanwhile. Returns the Dockerfile's path there."
+  [{:keys [dockerfile files]}]
+  (let [dir (Files/createTempDirectory "miniforge-build-context-" (make-array FileAttribute 0))]
+    (doseq [[path ^bytes content] files]
+      (let [target (.resolve dir ^String path)]
+        (Files/createDirectories (.getParent target) (make-array FileAttribute 0))
+        (Files/write target content ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0))))
+    (str (.resolve dir ^String dockerfile))))
+
+(defn ^{:stratum 0} delete-context!
+  "Delete the temp directory `write-context!` wrote Dockerfile `dockerfile`
+   into."
+  [dockerfile]
+  (run! #(.delete ^File %) (reverse (file-seq (.getParentFile (File. ^String dockerfile))))))
+
 (def ^{:stratum 0} task-runner-images
   "Pre-defined task runner images that can be built from bundled Dockerfiles.
    Sourced from `runtime/images.edn` so image references stay
@@ -150,6 +247,22 @@
                           (when (and hub? (= 1 (count path))) ["library"])
                           path))))
 
+(defn ^{:stratum 0} image-tag
+  "The tag that image reference `image` names, latest when it names none: the
+   text after a colon after the last slash, before any digest. A colon
+   before the last slash belongs to a registry port."
+  [image]
+  (let [named (first (str/split (str image) #"@" 2))
+        slash (str/last-index-of named "/")
+        colon (str/last-index-of named ":")]
+    (if (and colon (or (nil? slash) (> colon slash))) (subs named (inc colon)) "latest")))
+
+(defn ^{:stratum 0} image-id?
+  "True when `image` is a local image id (`sha256:<64hex>`), as
+   `ensure-task-image!` gives for a task image it built."
+  [image]
+  (boolean (re-matches #"sha256:[a-f0-9]{64}" (str image))))
+
 (def ^{:stratum 0} ^:private qualified-name-pattern
   ;; host[:port]/path, as a regex source: the host has a dot or a port, or
   ;; is localhost; a port has no leading zero, so each port has one
@@ -168,6 +281,15 @@
               (messages/t :oci/buildable-image-pinned {:image image})
               {:image image}))
 
+(defn ^{:stratum 0} image-not-built
+  "err :image-not-built for task image `catalog`, whose build from bundled
+   Dockerfile `dockerfile` did not make an image, with `cause` the error
+   that stopped it."
+  [catalog dockerfile cause]
+  (result/err :image-not-built
+              (messages/t :oci/image-not-built {:image catalog})
+              {:image catalog :dockerfile dockerfile :cause cause}))
+
 (defn ^{:stratum 0} pull-image!
   "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
    plain, fully qualified digest reference outside the task images'
@@ -181,10 +303,22 @@
 
 (defn ^{:stratum 1} task-image-key
   "The images.edn key of task image `image`, or nil when `image` is not a
-   task image. Task images are built here from their bundled Dockerfiles
-   (`ensure-image!`) and never pulled."
+   task image. A tag reference is an entry's image when it names the same
+   repository (`image-repository`) and tag (`image-tag`) in any spelling:
+   `miniforge/task-runner` is `docker.io/miniforge/task-runner:latest`. A
+   digest reference matches an entry only as written. Task images are built
+   here from their bundled Dockerfiles (`ensure-image!`) and never pulled."
   [image]
-  (some (fn [[k spec]] (when (= image (:image spec)) k)) task-runner-images))
+  (let [spelling (fn [ref] (if (str/includes? (str ref) "@") ref [(image-repository ref) (image-tag ref)]))]
+    (some (fn [[k spec]] (when (= (spelling image) (spelling (:image spec))) k)) task-runner-images)))
+
+(defn ^{:stratum 1} built-task-image
+  "The id of the image this process built for `built-key`
+   (`ensure-task-image!`), when that image is still present."
+  [descriptor built-key]
+  (when-let [built-id (get @built-task-images built-key)]
+    (when (image-exists? descriptor built-id)
+      built-id)))
 
 (defn ^{:stratum 1} task-repository-image
   "The images.edn reference of the task image whose repository `image`
@@ -245,17 +379,32 @@
    - image-name: Name:tag for the image
    - dockerfile-path: Resource path to Dockerfile
 
-   Returns result monad with build info or error."
+   Returns result monad with build info, :image-id the id of the image this
+   build made (`--iidfile`), or error. A build that reports no id failed.
+   The id is read only after the build succeeds: Docker Buildx removes the
+   --iidfile before it builds, so a failed build can leave none. Since the
+   runtime removes and recreates the file by name, it sits in a temp
+   directory of its own, which only this user can enter, not in the shared
+   temp directory."
   [descriptor image-name dockerfile-path]
   (if-let [abs-path (find-dockerfile-path dockerfile-path)]
     (let [context-dir (.getParent (clojure.java.io/file abs-path))
-          _dockerfile-name (.getName (clojure.java.io/file abs-path))
-          result (run-runtime descriptor "build"
-                              "-t" image-name
-                              "-f" abs-path
-                              context-dir)]
-      (if (zero? (:exit result))
+          iid-dir (Files/createTempDirectory "miniforge-image-id-" (make-array FileAttribute 0))
+          ;; Made empty, as File/createTempFile did, so each runtime finds
+          ;; the file it was given.
+          iidfile (.toFile (Files/createFile (.resolve iid-dir "iid") (make-array FileAttribute 0)))
+          [result image-id] (try
+                              (let [result (run-runtime descriptor "build"
+                                                        "--iidfile" (str iidfile)
+                                                        "-t" image-name
+                                                        "-f" abs-path
+                                                        context-dir)]
+                                [result (when (and (zero? (:exit result)) (.exists iidfile))
+                                          (normalize-image-id (slurp iidfile)))])
+                              (finally (.delete iidfile) (.delete (.toFile iid-dir))))]
+      (if (and (zero? (:exit result)) image-id)
         (result/ok {:image image-name
+                    :image-id image-id
                     :dockerfile dockerfile-path
                     :built? true})
         (result/err :build-failed {:image image-name
@@ -280,24 +429,51 @@
   (image-config-digest descriptor image))
 
 (defn ^{:stratum 2} ensure-task-image!
-  "Build task image `image` from its bundled Dockerfile when it is not
-   present locally. A task image is never pulled, so a build that fails is
-   err :image-not-built, whose message says the image must be built
-   locally. A task image given by digest is refused unbuilt
-   (`build-by-digest-refusal`). ok when the image is present, or when it is
-   not a task image, which `resolve-image-digest!` resolves."
+  "The image to run for `image`, as ok {:image ref}. For a task image, ref is
+   the id of a build from its bundled Dockerfile that this process made, even
+   when an image is present under the name: that image may have been pulled.
+   Each process builds a task image once for each runtime and build context
+   (`context-sha256`), and again if the image it built is gone. The build
+   runs from a copy of the context read when the key was hashed
+   (`write-context!`), so the id is kept under the hash of what it was built
+   from. A task image whose bundled Dockerfile is missing, so that there is
+   no context to hash, is err :image-not-built with no build. One
+   caller at a time checks for or builds it, and callers that overlap it
+   take its result (`run-once-per-key!`). The capsule runs by that id, so
+   neither a pulled image nor a re-tag of the name can take its place. A
+   failed build is err :image-not-built, whose message says the image must
+   be built locally; a task image given by digest is refused unbuilt
+   (`build-by-digest-refusal`). ref is `image` itself when it is not a task
+   image, which `resolve-image-digest!` resolves."
   [descriptor image]
   (let [image-key (task-image-key image)]
     (cond
-      (nil? image-key)                 (result/ok {:image image})
-      (str/includes? image "@")        (build-by-digest-refusal image)
-      (image-exists? descriptor image) (result/ok {:image image :existed? true})
+      (nil? image-key)          (result/ok {:image image})
+      (str/includes? image "@") (build-by-digest-refusal image)
       :else
-      (result/or-else (build-image! descriptor image (get-in task-runner-images [image-key :dockerfile]))
-                      (fn [error]
-                        (result/err :image-not-built
-                                    (messages/t :oci/image-not-built {:image image})
-                                    {:image image :cause error}))))))
+      (let [{catalog :image dockerfile :dockerfile} (get task-runner-images image-key)
+            context      (build-context dockerfile)
+            context-hash (context-sha256 context)]
+        (if (nil? context-hash)
+          ;; No Dockerfile, so no context to key the build by: a build now
+          ;; could read one that appeared since, and keep its id under a
+          ;; key that names no content.
+          (image-not-built catalog dockerfile {:code :dockerfile-not-found :data {:path dockerfile}})
+          (let [built-key [descriptor image-key context-hash]]
+            (run-once-per-key!
+             task-image-builds built-key
+             (fn []
+               (if-let [built-id (built-task-image descriptor built-key)]
+                 (result/ok {:image built-id})
+                 (let [snapshot (write-context! context)]
+                   (try
+                     (-> (build-image! descriptor catalog snapshot)
+                         (result/and-then (fn [{:keys [image-id]}]
+                                            (swap! built-task-images assoc built-key image-id)
+                                            (result/ok {:image image-id :built? true})))
+                         ;; The cause names the copy's path; :dockerfile the bundled one.
+                         (result/or-else (partial image-not-built catalog dockerfile)))
+                     (finally (delete-context! snapshot)))))))))))))
 
 (defn ^{:stratum 2} ensure-image!
   "Ensure a container image exists, building if necessary.

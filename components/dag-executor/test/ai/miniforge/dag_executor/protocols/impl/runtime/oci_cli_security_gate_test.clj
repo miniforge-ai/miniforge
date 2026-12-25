@@ -143,6 +143,15 @@
       (is (str/includes? message image))
       (is (str/includes? message "registry"))
       (is (not (str/includes? message "Pull it yourself")))))
+  (testing "given a local image id, the ref of a task image this process
+            built → the message says it is never pulled and is built again,
+            not to pull it"
+    (let [message (get-in (gate-check-without-image-env rootless-descriptor valid-digest base-env (fn [_ _] nil))
+                          [:error :message])]
+      (is (= (messages/t :oci/image-id-not-local {:image valid-digest}) message))
+      (is (str/includes? message valid-digest))
+      (is (str/includes? message "never pulled"))
+      (is (not (str/includes? message "Pull it yourself")))))
   (testing "for a task image's catalog reference the message says it is built
             locally and never pulled, and to rebuild it, not to pull it"
     (let [catalog (:image (val (first oci-img/task-runner-images)))
