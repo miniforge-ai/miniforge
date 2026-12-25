@@ -19,6 +19,7 @@
   "Event bus and event constructors for workflow observability."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.event-stream.boundary.critical :as critical]
    [ai.miniforge.event-stream.boundary.current-query :as current-query]
    [ai.miniforge.event-stream.messages :as messages]
    [ai.miniforge.event-stream.envelope-draft :as draft]
@@ -27,12 +28,12 @@
    [ai.miniforge.event-stream.workflow-terminal-fields :as terminal]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.redaction.interface :as redaction]
-   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.event-stream.retention :as retention]
    [ai.miniforge.event-stream.sink-durability :as durability]
    [ai.miniforge.event-stream.sinks.factory :as factory]
-   [ai.miniforge.event-stream.sinks.file :as file]))
+   [ai.miniforge.event-stream.sinks.file :as file]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -150,42 +151,42 @@
   "Invoke `sink` with `event`, swallowing exceptions and logging them.
    A failing sink must not break others or the publish path. Returns the
    sink's outcome, {:sink/durable? :sink/persisted?}: a durable sink
-   persisted the event when it returned without throwing. Throwing an
-   InterruptedException clears the thread's interrupt, so when one is the
-   exception or a cause of it the interrupt is set again."
+   persisted the event when it returned without throwing. After the log
+   call, an InterruptedException among the failure's causes sets the
+   thread's interrupt (`critical/restore-interrupt!`)."
   [sink event logger]
   (let [durable? (durability/durable-sink? sink)]
-    (try
+    (try+
       (sink event)
       {:sink/durable? durable? :sink/persisted? durable?}
-      (catch Exception e
-        (when (resource-cleanup/find-cause (partial instance? InterruptedException) e)
-          (.interrupt (Thread/currentThread)))
-        (when logger
-          (log/warn logger :event-stream :sink-error
-                    {:message "Event sink failed"
-                     :data    {:event-type (:event/type event)
-                               :anomaly    (response/from-exception e)}}))
-        {:sink/durable? durable? :sink/persisted? false}))))
+      (catch critical/nonfatal? _
+        (let [e (:throwable &throw-context)]
+          (when logger
+            (log/warn logger :event-stream :sink-error
+                      {:message "Event sink failed"
+                       :data    {:event-type (:event/type event)
+                                 :anomaly    (response/from-exception e)}}))
+          (critical/restore-interrupt! e)
+          {:sink/durable? durable? :sink/persisted? false})))))
 
 (defn- ^{:stratum 0} deliver-to-subscriber!
   "Invoke `callback` for `event` when `filter-fn` accepts it,
-   swallowing exceptions and logging them. An InterruptedException, thrown
-   or a cause of what was thrown, sets the thread's interrupt again, as in
-   `deliver-to-sink!`."
+   swallowing exceptions and logging them. After the log call, an
+   InterruptedException among the failure's causes sets the thread's
+   interrupt, as in `deliver-to-sink!`."
   [sub-id callback filter-fn event logger]
   (when (filter-fn event)
-    (try
+    (try+
       (callback event)
-      (catch Exception e
-        (when (resource-cleanup/find-cause (partial instance? InterruptedException) e)
-          (.interrupt (Thread/currentThread)))
-        (when logger
-          (log/error logger :event-stream :event/callback-error
-                     {:message "Event callback failed"
-                      :data    {:subscriber-id sub-id
-                                :event-type    (:event/type event)
-                                :anomaly       (response/from-exception e)}}))))))
+      (catch critical/nonfatal? _
+        (let [e (:throwable &throw-context)]
+          (when logger
+            (log/error logger :event-stream :event/callback-error
+                       {:message "Event callback failed"
+                        :data    {:subscriber-id sub-id
+                                  :event-type    (:event/type event)
+                                  :anomaly       (response/from-exception e)}}))
+          (critical/restore-interrupt! e))))))
 
 (defn- ^{:stratum 0} log-published!
   "Debug-log that `event` reached the subscribers."

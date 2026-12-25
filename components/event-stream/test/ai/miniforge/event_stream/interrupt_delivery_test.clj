@@ -23,7 +23,7 @@
        (finally (Thread/interrupted))))
 
 (defn- ^{:stratum 0} wrapped-interrupt []
-  (ex-info "subscriber gave up" {} (InterruptedException.)))
+  (ex-info "delivery gave up" {} (InterruptedException.)))
 
 (defn- ^{:stratum 0} sink-stream
   "A stream whose one sink is `sink`."
@@ -38,9 +38,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} an-interrupted-delivery-sets-the-interrupt-again
+(deftest ^{:stratum 1} an-interrupted-delivery-sets-the-interrupt
   (testing "a sink"
     (is (true? (flag-after-publish (sink-stream (partial throwing (InterruptedException.)))))))
+  (testing "a sink that wraps the InterruptedException"
+    (is (true? (flag-after-publish (sink-stream (partial throwing (wrapped-interrupt)))))))
   (testing "a subscriber"
     (is (true? (flag-after-publish (subscribed-stream (partial throwing (InterruptedException.)))))))
   (testing "a subscriber that wraps the InterruptedException"
