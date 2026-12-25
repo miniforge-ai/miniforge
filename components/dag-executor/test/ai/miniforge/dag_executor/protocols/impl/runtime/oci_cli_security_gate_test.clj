@@ -143,9 +143,9 @@
       (is (str/includes? message image))
       (is (str/includes? message "registry"))
       (is (not (str/includes? message "Pull it yourself")))))
-  (testing "for a local image id, the ref of a task image this process built,
-            the message says it is never pulled and is built again, not to
-            pull it"
+  (testing "given a local image id, the ref of a task image this process
+            built → the message says it is never pulled and is built again,
+            not to pull it"
     (let [message (get-in (gate-check-without-image-env rootless-descriptor valid-digest base-env (fn [_ _] nil))
                           [:error :message])]
       (is (= (messages/t :oci/image-id-not-local {:image valid-digest}) message))

@@ -110,10 +110,9 @@
       (is (not (str/includes? image "@")) k)
       (is (re-find #":[^/:]+$" image) k))))
 
-(deftest ^{:stratum 0} context-sha256-follows-the-context-test
-  (testing "the hash covers each file of the Dockerfile's directory, so a
-            change to any of them changes it; a missing Dockerfile has no
-            context and no hash"
+(deftest ^{:stratum 0} test-the-context-hash-follows-every-file-of-the-context
+  (testing "given a change to any file of the Dockerfile's directory → another
+            hash; given a missing Dockerfile → no context and no hash"
     (let [dir (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
           df  (io/file dir "Dockerfile.t")
           sib (io/file dir "other")]
@@ -323,10 +322,10 @@
   (is (nil? (oci-img/find-dockerfile-path "no/such/Dockerfile"))))
 
 (deftest ^{:stratum 1} build-image-builds-from-the-dockerfile-directory-test
-  (testing "build-image! tags the image, names the Dockerfile, sends its
-            directory as the context and returns the id it wrote to its
-            --iidfile; a failed build, a build that reports no id and a
-            missing Dockerfile are errors"
+  (testing "given a build that writes its --iidfile → build-image! tags the
+            image, names the Dockerfile, sends its directory as the context
+            and returns the id; given a failed build, a build that reports no
+            id or a missing Dockerfile → an error"
     (let [f    (java.io.File/createTempFile "Dockerfile" ".t")
           args (atom nil)
           dir-perms (atom nil)
@@ -385,11 +384,11 @@
         (is (= [image] (map first @built))))
       (is (= :unknown-image-key (:code (:error (oci-img/ensure-image! (docker) :no-such-key))))))))
 
-(deftest ^{:stratum 1} ensure-task-image-builds-once-per-process-and-never-pulls-test
-  (testing "a task image is built once per process, even when an image is
-            present under its name, and its ref is the built id; a second
-            ensure reuses that id; nothing is pulled; an image that is not a
-            task image is left to resolve-image-digest!"
+(deftest ^{:stratum 1} test-a-task-image-is-built-once-per-process-and-never-pulled
+  (testing "given a task image present under its name → built once per process,
+            its ref the built id, a second ensure reusing that id, nothing
+            pulled; given an image that is not a task image → left to
+            resolve-image-digest!"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)]
       (doseq [present [#{} #{image}]]
         (let [calls (atom [])]
@@ -409,9 +408,9 @@
                (:data (oci-img/ensure-task-image! (docker) "docker.io/library/alpine:latest"))))
         (is (= [] (builds @calls)))))))
 
-(deftest ^{:stratum 1} ensure-task-image-builds-again-when-its-key-or-image-changes-test
-  (testing "another build context, another runtime, or a built image that is
-            gone builds again"
+(deftest ^{:stratum 1} test-a-task-image-is-built-again-when-its-key-or-image-changes
+  (testing "given another build context, another runtime, or a built image
+            that is gone → built again"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
           podman (descriptor/make-descriptor {:runtime-kind :podman})]
       (let [calls    (atom [])
@@ -455,11 +454,11 @@
           (is (= :build-failed (get-in r [:error :data :cause :code])))
           (is (= [] (pulls @calls))))))))
 
-(deftest ^{:stratum 1} a-task-image-is-built-from-the-context-its-key-was-hashed-from-test
-  (testing "a bundled Dockerfile that changes after its key was hashed does
-            not change what that build sends: the build runs from a copy of
-            the context read for the key, the copy is removed after it, and
-            the context's next version builds again"
+(deftest ^{:stratum 1} test-a-task-image-is-built-from-the-context-its-key-was-hashed-from
+  (testing "given a bundled Dockerfile that changes after its key was hashed →
+            the build runs from a copy of the context read for the key, the
+            copy is removed after it, and the context's next version builds
+            again"
     (let [dir   (.toFile (java.nio.file.Files/createTempDirectory "miniforge-ctx-" (make-array java.nio.file.attribute.FileAttribute 0)))
           live  (io/file dir "Dockerfile.t")
           image "docker.io/example/task:latest"
@@ -515,9 +514,9 @@
       (is (= {} @kept))
       (run! #(.delete ^java.io.File %) [live dir]))))
 
-(deftest ^{:stratum 1} a-failed-build-that-removes-its-iidfile-is-image-not-built-test
-  (testing "a failed build that removes its --iidfile, as Docker Buildx does,
-            is err :build-failed with the build's error, so a task image
+(deftest ^{:stratum 1} test-a-failed-build-that-removes-its-iidfile-is-image-not-built
+  (testing "given a failed build that removes its --iidfile, as Docker Buildx
+            does → err :build-failed with the build's error, so a task image
             stays :image-not-built rather than throwing"
     (let [[_ {:keys [image dockerfile]}] (first oci-img/task-runner-images)
           stub (fn [_d & args]
@@ -531,9 +530,9 @@
           (is (str/includes? (pr-str (get-in r [:error :data :cause])) "buildx: failed"))
           (is (= dockerfile (get-in r [:error :data :dockerfile])) "the bundled Dockerfile, not its copy"))))))
 
-(deftest ^{:stratum 1} a-task-image-by-another-spelling-is-built-test
-  (testing "a tag reference to a task image in another spelling is that task
-            image: it builds the catalog reference and runs the built id,
+(deftest ^{:stratum 1} test-a-task-image-by-another-spelling-is-built
+  (testing "given a tag reference to a task image in another spelling → that
+            task image: the catalog reference is built and the built id run,
             never the image present under the name"
     (let [[k {:keys [image]}] (first oci-img/task-runner-images)
           repository (oci-img/image-repository image)
@@ -548,9 +547,9 @@
       (doseq [other [(str repository ":other") (str "localhost/" short-name ":latest") (str repository "@" digest)]]
         (is (nil? (oci-img/task-image-key other)) other)))))
 
-(deftest ^{:stratum 1} overlapping-ensures-of-a-task-image-build-it-once-test
-  (testing "an ensure that overlaps one building the same task image waits
-            for that build and takes its id instead of building again"
+(deftest ^{:stratum 1} test-overlapping-ensures-of-a-task-image-build-it-once
+  (testing "given an ensure that overlaps one building the same task image →
+            it waits for that build and takes its id instead of building again"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
           calls   (atom [])
           stub    (runtime-stub (atom #{}) calls digest true)
@@ -567,9 +566,9 @@
           (is (= (:image (:data @first-ensure)) (:image (:data (deref second-ensure 5000 nil)))))
           (is (= [image] (builds @calls))))))))
 
-(deftest ^{:stratum 1} a-waiter-runs-itself-when-the-run-it-waits-on-is-interrupted-test
-  (testing "run-once-per-key! gives a waiter the value of the run it waited
-            on, unless that run's thread was interrupted: then the waiter
+(deftest ^{:stratum 1} test-a-waiter-runs-itself-when-the-run-it-waits-on-is-interrupted
+  (testing "given a waiter on a run → run-once-per-key! gives it that run's
+            value, unless the run's thread was interrupted: then the waiter
             runs its own"
     (let [in-flight (atom {})
           release   (promise)
@@ -581,10 +580,11 @@
       (is (= :waiter (deref waiter 5000 nil)))
       (is (= {} @in-flight)))))
 
-(deftest ^{:stratum 1} a-waiter-on-a-run-that-throws-runs-once-more-test
-  (testing "when the run a waiter waits on throws, the throw stays with that
-            run's caller and the waiter runs f once more: the abandoned entry
-            is gone before the waiter wakes, so it does not try again in a loop"
+(deftest ^{:stratum 1} test-a-waiter-on-a-run-that-throws-runs-once-more
+  (testing "given a run that throws while a waiter waits on it → the throw stays
+            with that run's caller and the waiter runs f once more; the
+            abandoned entry is gone before the waiter wakes, so it does not
+            try again in a loop"
     (let [in-flight (atom {})
           calls     (atom 0)
           checks    (atom 0)
@@ -628,8 +628,8 @@
           (is (zero? @created))
           (is (= [] (pulls @calls))))))))
 
-(deftest ^{:stratum 1} acquire-runs-the-task-image-it-built-test
-  (testing "acquire-environment! on a task image present under its name
+(deftest ^{:stratum 1} test-acquire-runs-the-task-image-it-built
+  (testing "given a task image present under its name → acquire-environment!
             builds it, gives the gate that build's id and runs the capsule
             from it with no pull"
     (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
