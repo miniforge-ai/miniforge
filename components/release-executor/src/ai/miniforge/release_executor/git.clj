@@ -27,9 +27,11 @@
    Calls that reach a remote (git fetch, git push, gh) go through
    `shell/run-bounded`: a deadline, empty stdin, and prompts disabled, so a
    stalled connection or a credential prompt fails the call instead of
-   blocking the release phase. So does the push's config listing
-   (`config-hooks-failure`), which a FIFO in the config can block. Other
-   local git calls use process/shell directly."
+   blocking the release phase. So do the local calls that read config,
+   which a FIFO in the config can block: the push's config listing
+   (`config-hooks-failure`) and `remote-branch-sha!`'s `git remote
+   get-url` calls (`bounded-exec!`). Other local git calls use
+   process/shell directly."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
@@ -169,10 +171,11 @@
 
 (def ^{:stratum 0} config-list-timeout-ms
   "Deadline for `config-hooks-failure`'s listing of the repository's
-   config. The listing is local, but the config, or a file it includes,
-   can be a FIFO no process writes, and git waits on it with no end. A
-   listing takes milliseconds; 30 seconds leaves room for a loaded
-   machine and still ends a blocked read."
+   config and for `remote-branch-sha!`'s `git remote get-url` calls. Each
+   is local, but the config, or a file it includes, can be a FIFO no
+   process writes, and git waits on it with no end. Such a call takes
+   milliseconds; 30 seconds leaves room for a loaded machine and still
+   ends a blocked read."
   (* 30 1000))
 
 (defn- ^{:stratum 0} timeout-data
@@ -201,6 +204,26 @@
         (result/shell-success {:output (str/trim (get r :out ""))})
         (result/shell-failure (str/trim (get r :err ""))
                               {:output (str/trim (get r :out ""))})))
+    (catch InterruptedException e
+      (.interrupt (Thread/currentThread))
+      (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
+    (catch Exception e
+      (result/shell-failure (.getMessage e) {:output ""}))))
+
+(defn ^{:stratum 0} bounded-exec!
+  "`exec!` under `timeout-ms` (`shell/run-bounded`), for a local git call
+   that reads config, which a FIFO can hold with no end: a call past the
+   deadline is killed and fails with :timed-out? and its anomaly. An
+   interrupt kills it too and fails with :interrupted?, the thread's
+   interrupt flag set again."
+  [worktree-path args timeout-ms]
+  (try
+    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms})
+          out (str/trim (get r :out ""))]
+      (if (zero? (:exit r))
+        (result/shell-success {:output out})
+        (result/shell-failure (str/trim (get r :err ""))
+                              (merge {:output out} (select-keys r [:timed-out? :anomaly])))))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
@@ -678,23 +701,41 @@
   "The commit origin's `branch` points at, via `git <git-args> ls-remote`
    on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
    or a failure when the remote did not answer. Only the exact ref is read
-   (`dag/ls-remote-sha`)."
+   (`dag/ls-remote-sha`). The two `git remote get-url` calls that check where
+   the push goes run under `config-list-timeout-ms` (`bounded-exec!`); the
+   first one that times out or is interrupted is the result, and the
+   second does not run after the first stopped. An interrupt fails the
+   call with the thread's interrupt flag set again."
   [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
-   (let [fetch  (exec! worktree-path ["git" "remote" "get-url" "origin"])
-         pushes (exec! worktree-path ["git" "remote" "get-url" "--push" "--all" "origin"])]
+   (let [get-url  #(bounded-exec! worktree-path (into ["git" "remote" "get-url"] %) config-list-timeout-ms)
+         stopped? #(or (:timed-out? %) (:interrupted? %))
+         fetch    (get-url ["origin"])
+         ;; Both calls read the same config: after a stop the second would
+         ;; only wait out its deadline too.
+         pushes   (when-not (stopped? fetch) (get-url ["--push" "--all" "origin"]))
+         stopped  (first (filter stopped? [fetch pushes]))]
      ;; ls-remote asks origin's fetch URL; it speaks for the push only when
      ;; the push goes there and nowhere else.
-     (if-not (and (result/succeeded? fetch) (result/succeeded? pushes)
-                  (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes)))))
+     (cond
+       stopped
+       stopped
+
+       (not (and (result/succeeded? fetch) (result/succeeded? pushes)
+                 (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes))))))
        (result/shell-failure (msg/t :push/probe-destination-differs))
+
+       :else
        (try
          (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
                r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
            (if (zero? (:exit r))
              (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
              (result/shell-failure (get r :err "") (timeout-data r))))
+         (catch InterruptedException e
+           (.interrupt (Thread/currentThread))
+           (result/shell-failure (.getMessage e)))
          (catch Exception e
            (result/shell-failure (.getMessage e))))))))
 
@@ -719,9 +760,9 @@
    (`repository-hook-keys`), else a shell-failure naming the keys. A
    failure too when `git <git-args> config --list` fails, cannot start,
    runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
-   or is interrupted, so a hook cannot be ruled out. An interrupt sets the
-   thread's interrupt flag again and leaves the listing's git running, as
-   run-bounded does. No failure carries :timed-out? or :interrupted?: on a
+   or is interrupted, so a hook cannot be ruled out. An interrupt kills
+   the listing's git (`shell/run-bounded`) and sets the thread's interrupt
+   flag again. No failure carries :timed-out? or :interrupted?: on a
    push result those keys say the push may have reached origin, and this
    refusal comes before any push. A hook the config defines can run
    whatever core.hooksPath says, during a push as well

@@ -18,9 +18,12 @@
 (ns ai.miniforge.release-executor.interrupt-integration-test
   "An interrupt on the release path: shell/run-bounded interrupted while
    it waits kills the process it started and that process's descendants,
-   then throws. A project test: it waits for real processes to start and
-   end."
+   then throws; remote-branch-sha! interrupted fails and keeps the
+   thread's interrupt flag set. Project tests: they wait for real
+   processes to start and end, and build a repository."
   (:require
+   [ai.miniforge.git-repo-fixtures :refer [git!]]
+   [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -52,6 +55,30 @@
       (not (.isAlive handle)) true
       (neg? left)             false
       :else                   (do (Thread/sleep 50) (recur (- left 50))))))
+
+(deftest ^{:stratum 0} remote-branch-sha-keeps-an-interrupt-test
+  (testing "an interrupt during a get-url call or the ls-remote fails the lookup with its message and leaves the thread's interrupt flag set"
+    (let [base     (fs/create-temp-dir {:prefix "release-remote-interrupt-"})
+          worktree (str (fs/path base "worktree"))
+          run      shell/run-bounded]
+      (try
+        (fs/create-dirs worktree)
+        (git! worktree "init" "-q")
+        (git! worktree "remote" "add" "origin" (str (fs/path base "remote.git")))
+        (doseq [step ["get-url" "ls-remote"]]
+          (with-redefs [shell/run-bounded (fn [args opts]
+                                            (if (some #{step} args)
+                                              (throw (InterruptedException. "fake interrupt"))
+                                              (run args opts)))]
+            ;; Read the flag before any assertion: `is` clears a pending interrupt.
+            (let [r     (git/remote-branch-sha! worktree "fix/x" nil)
+                  flag? (Thread/interrupted)]
+              (is (not (:success? r)) step)
+              (is (str/includes? (str (:error r)) "fake interrupt") step)
+              (is flag? step))))
+        (finally
+          (Thread/interrupted)
+          (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

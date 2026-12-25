@@ -389,6 +389,16 @@
         (is (not (:success? pushed)))
         (is (not (str/blank? (:error pushed))))))))
 
+(deftest ^{:stratum 0} remote-branch-sha-stops-at-a-stopped-get-url-test
+  (testing "a get-url call stopped at its deadline is the lookup's result: the second get-url and the ls-remote do not run"
+    (let [calls (atom [])]
+      (with-redefs [shell/run-bounded (fn [args _]
+                                        (swap! calls conj args)
+                                        {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true})]
+        (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
+          (is (:timed-out? r))
+          (is (= [["git" "remote" "get-url" "origin"]] @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} init-repo!
