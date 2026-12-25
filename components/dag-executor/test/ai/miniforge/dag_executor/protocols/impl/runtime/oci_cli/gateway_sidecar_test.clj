@@ -346,6 +346,8 @@
                                        (apply f ms d args)))))
             r   (with-runtime rt2 #(sidecar/release! podman record))]
         (is (not (result/ok? r)))
+        (is (= [evidence-line] (get-in r [:error :data :evidence/model-gateway]))
+            "the failure keeps the evidence, which no later release can read")
         (is (empty? @(:sidecars rt)))
         (is (not (.exists (io/file (:program-dir record)))))))))
 
@@ -366,6 +368,17 @@
                                         (apply f ms d args)))))
           r      (with-runtime rt2 #(sidecar/release! podman record))]
       (is (= {:released? true :evidence/model-gateway-unavailable why} (:data r)) (pr-str why))
+      (let [rt3 (fake-runtime {})
+            rec (:data (with-runtime rt3 #(sidecar/start! podman (launch))))
+            r   (with-runtime (assoc rt3 :timed (let [f (:timed rt3)]
+                                                  (fn [ms d & args]
+                                                    (cond (= "logs" (first args))         {:exit exit :out "" :err ""}
+                                                          (= ["network" "rm"] (take 2 args)) {:exit 1 :out "" :err "FAKE in use"}
+                                                          :else                           (apply f ms d args)))))
+                  #(sidecar/release! podman rec))]
+        (is (= why (get-in r [:error :data :evidence/model-gateway-unavailable]))
+            (str (pr-str why) ": a failed release keeps the reason too"))
+        (is (not (.exists (io/file (:program-dir rec)))) (pr-str why)))
       (is (not (str/includes? (pr-str r) token)) "the runtime's stderr is not copied")
       (is (empty? @(:sidecars rt)) (pr-str why))
       (is (empty? @(:networks rt)) (pr-str why))

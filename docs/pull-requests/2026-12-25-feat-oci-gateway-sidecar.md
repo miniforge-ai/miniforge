@@ -15,10 +15,10 @@ networks and the program directory, each only when it carries the acquisition's 
 `network/create-network!` now takes the registry option keys the topology names. Stacked on #3342. Nothing calls
 `start!` or `release!` yet: the next PR wires them into acquire and release.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 659 reportable lines, 59 over, all from review fixes to this PR's own start and
+MINIFORGE_PR_BUDGET_OVERRIDE: 676 reportable lines, 76 over, all from review fixes to this PR's own start and
 release: rollback on a throw or an interrupt, release out of reach of an interrupt, evidence read only from the
-owned sidecar, and the evidence-unavailable marker. `start!`'s rollback is `release!`, so the two cannot land in
-separate PRs. About 360 of the lines are tests.
+owned sidecar, the evidence-unavailable marker, and evidence kept on a failed release. `start!`'s rollback is
+`release!`, so the two cannot land in separate PRs. About 380 of the lines are tests.
 
 ## Motivation
 
@@ -60,10 +60,12 @@ same name from another acquisition stays.
       and drops the output, so evidence is whole or marked missing, never cut short. The reason holds none of
       the runtime's stderr, which can carry the sidecar's own. A network still in use fails with
       `:egress/network-in-use`, and a program directory that cannot be deleted with
-      `:egress/gateway-release-failed`, returned rather than thrown. `release!` runs out of reach of an interrupt
-      (`acquisition/without-interrupt`): an interrupted runtime command fails and leaves the flag set, and every
-      later command would then fail too and leave the sidecar that holds the credential. An interrupt pending
-      before it, or arriving during it, is set again afterwards. #3359 specifies the evidence marker.
+      `:egress/gateway-release-failed`, returned rather than thrown. A failure carries the evidence entry in its
+      data too: once the sidecar is gone, a second release can only find `:no-sidecar`. `release!` runs out of
+      reach of an interrupt (`acquisition/without-interrupt`): an interrupted runtime command fails and leaves
+      the flag set, and every later command would then fail too and leave the sidecar that holds the
+      credential. An interrupt pending before it, or arriving during it, is set again afterwards. #3359
+      specifies the evidence marker.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
       argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
       sidecar stopped; its output is not put in the message, which must hold no part of the credential. Each read
@@ -98,7 +100,8 @@ same name from another acquisition stays.
    7. A `logs` that fails during release with exit 1, the timeout's exit code or the capture limit's gives the
       matching reason under `:evidence/model-gateway-unavailable`, still removes the sidecar, the network and
       the directory, and copies none of the runtime's stderr. A record with no owned sidecar gives
-      `:no-sidecar`. Readable logs give the lines as before.
+      `:no-sidecar`. Readable logs give the lines as before. When a network removal then fails too, the failure
+      holds the same reason, and a release whose network removal fails after readable logs holds the lines.
    8. A ready wait of 20 ms whose reads each take 30 ms fails as not ready, though the read returned the ready
       line, and passes no read a bound above 20 ms.
    9. A release with an interrupt pending before it, and one interrupted while it reads the logs, both return
@@ -107,9 +110,10 @@ same name from another acquisition stays.
       kept with it under `:cleanup`. A delivery that throws, followed by a network that cannot be removed,
       propagates with the failed release suppressed on it, holding the cleanup code and the record and no
       secret.
-2. `network-test`: the options follow the keys, in order. 23 tests, 203 assertions with `gateway-sidecar-test`,
+2. `network-test`: the options follow the keys, in order. 23 tests, 210 assertions with `gateway-sidecar-test`,
    on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within reach of an
-   interrupt, a failed release after a throw dropped, a directory failure thrown or dropped,
+   interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed release
+   without the evidence,
    the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
    without the owner, the directory deleted without the owner or matched by prefix, the configuration printed
    with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty

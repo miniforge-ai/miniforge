@@ -231,7 +231,9 @@
    Ok `{:released? true}` with `read-evidence`'s entry, else the first
    failure: a network still in use (`:egress/network-in-use`), the
    sidecar, or the program directory, whose removal failure is returned,
-   not thrown, unless it is an Error or an interrupt."
+   not thrown, unless it is an Error or an interrupt. A failure carries
+   the same entry in its data: once the sidecar is gone, a second release
+   can only find `:no-sidecar`."
   [descriptor {:keys [attempt sidecar networks program-dir]}]
   (without-interrupt
    (fn []
@@ -250,13 +252,15 @@
                             (if (cleanup/fatal-cause t)
                               (cleanup/propagate! t)
                               (or (ex-message t) (.getName (class t))))))))]
-       (cond
-         (some (complement result/ok?) nets) (first (remove result/ok? nets))
-         (not removed)
-         (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
-         dir-err
-         (failed :egress/gateway-release-failed :gateway/program-dir-remove-failed {:dir program-dir :err dir-err})
-         :else (result/ok (assoc evidence :released? true)))))))
+       (if-let [failure (cond
+                          (some (complement result/ok?) nets) (first (remove result/ok? nets))
+                          (not removed)
+                          (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
+                          dir-err
+                          (failed :egress/gateway-release-failed :gateway/program-dir-remove-failed
+                                  {:dir program-dir :err dir-err}))]
+         (result/map-err failure #(update % :data merge evidence))
+         (result/ok (assoc evidence :released? true)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
