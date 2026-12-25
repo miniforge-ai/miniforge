@@ -94,9 +94,10 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
       written and before `publish-persisted!` returns. On a legacy stream that is after the file sink's last force,
       while the event is recorded and delivered to subscribers; on a current-profile stream, after the journal
       commit. No production code creates current-profile streams (Known Limits 5).
-   4. `interrupted-publication-refuses-and-restores-the-interrupt`, an existing test, now reads the flag through the
-      new `step-and-flag` helper, so a step that throws cannot leave the flag set for later tests, which the first
-      check would refuse.
+   4. `interrupted-publication-refuses-and-restores-the-interrupt`, an existing test, now reads the flag through
+      `step-and-flag`, so a step that throws cannot leave the flag set for later tests, which the first check would
+      refuse. `step-and-flag`, `interrupt-then` and `refusal-data` (new) and `assert-refused` (moved from the brick
+      test) are in `workflow.gate-decision-test-support`, which the brick test and test 9 share.
 4. `event-stream.core`'s `deliver-to-sink!` and `deliver-to-subscriber!` catch what a sink or subscriber throws and
    log it, so a failing one does not break the publication. Both run for `publish!`, and `deliver-to-subscriber!` for
    `replay!` too. They now:
@@ -105,14 +106,18 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
       resource-cleanup's `find-cause`). A blocking JDK call clears the flag when it throws one. Without this, a
       subscriber that blocked interruptibly on the decision (a sleep, a queue put, a timed deref) would clear an
       interrupt the file sink had held off, the second check would not see it, and the step would go on; on main the
-      sink's write failed and the gate refused. A later sink or subscriber of the same publication, and a later event
-      of the same `replay!`, now sees the interrupt, where on main the first one that blocked consumed it.
-   2. Use slingshot's `try+` (rule 211: event-stream already uses slingshot, and a catch site being edited moves to
-      it), with `boundary.critical/nonfatal?` (new) as the selector. It takes what main's `(catch Exception e)` took:
-      an `Exception`, or the value of an `ex-info` or a `throw+`, which `try+` unwraps. An `Error` still propagates.
-      What is logged and checked is the caught `Throwable` (`&throw-context`'s `:throwable`), as before. After a
-      failure `deliver-to-subscriber!` returns nil, where it returned the log call's result; its one caller,
-      `deliver-to-subscribers!`, ignores it.
+      sink's write failed and the gate refused. A later sink or subscriber of the same publication, and a later
+      `replay!` call on the same thread (such as the dashboard watcher's next event), now sees the interrupt, where on
+      main the first one that blocked consumed it. After a failure `deliver-to-subscriber!` returns nil, where it
+      returned the log call's result; its one caller, `deliver-to-subscribers!`, ignores it.
+   2. Keep main's plain `try` and `(catch Exception e)`, and a code comment says why. Rule 211's migration item 1
+      moves a catch site being edited to `try+` when the component uses slingshot, as event-stream does, but a `try+`
+      here would not catch what these catches must. Slingshot builds a `try+` context before any selector runs, with
+      `support/unwrap-all`: it hands the selector the ex-data of the first `ex-info` among the causes, so a selector
+      that takes anything but an `Error` swallows an `Error` caused by an `ex-info`, and `(catch Exception e)` lets an
+      `ex-info` escape. It also follows `getCause` with no cycle check, so an exception whose causes form a cycle
+      would never return. Two tests in `publish-helpers-test` pin the first two of these (Testing Plan 10); the
+      cycle has no test.
    3. The causes do not say which thread was interrupted, so an `InterruptedException` from another thread sets the
       publishing thread's flag too (Known Limits 8).
 5. What runs with the flag cleared: the publication only, which is `publish-bytes!`'s channel writes and forces, the
@@ -154,7 +159,7 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
    assertions, and the effect ends `:failed`.
 5. `workflow.gate-decision-acknowledgment-test/pending-interrupt-refuses-before-publication` (brick, new): a gated
    phase on a legacy stream whose durable sink always writes, on an interrupted thread. The step refuses the boundary
-   (the file's `assert-refused`: failed, neither the DAG handoff nor the transition ran, recorded failed with its
+   (`assert-refused`: failed, neither the DAG handoff nor the transition ran, recorded failed with its
    output kept), no decision is published, the refusal's reason is `:interrupted`, and the thread is still
    interrupted.
 6. `workflow.gate-decision-acknowledgment-test/interrupt-during-publication-refuses` (brick, new): the same, with a
@@ -168,23 +173,26 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
 8. `workflow.gate-decision-acknowledgment-test/interrupt-cleared-by-a-subscriber-still-refuses` (brick, new): the
    stand-in sink of test 6, plus a subscriber that awaits an open latch on the decision, which on the interrupted
    thread throws and clears the flag. The step refuses with reason `:interrupted` and keeps the flag.
-9. `workflow.gate-decision-acknowledgment-test/pending-interrupt-refuses-before-a-current-journal` (brick, new): test
-   5 on a current-profile stream, through the file's existing journal fixture. Nothing reaches the journal, and the
-   step refuses with reason `:interrupted`.
+9. `workflow.gate-decision-journal-integration-test/pending-interrupt-refuses-before-a-current-journal-test`
+   (projects/miniforge, new): test 5 on a current-profile stream, through workflow's existing journal fixture
+   (`phase-event-test-support/with-stream`). Nothing reaches the journal, and the step refuses with reason
+   `:interrupted`.
 10. `event-stream.interrupt-delivery-test` (brick, new): a sink and a subscriber that throw an
     `InterruptedException`, and a sink and a subscriber that throw one wrapped in `ex-info`, each leave the publishing
-    thread interrupted, though it was not interrupted before; a sink or subscriber that throws anything else leaves it
-    clear. Two new tests in `event-stream.publish-helpers-test` check the `try+` selector: `deliver-to-sink!` and
-    `deliver-to-subscriber!` still catch an `ex-info`, and an `AssertionError` still propagates. Tests 5 to 9 clear
-    the flag even when the step throws, and tests 5 to 8 and 10 use stand-in sinks or none.
-11. Placement (polylith.mdc): tests 2 to 4 write real files and force them to disk, and they stay in
-    projects/miniforge/test, beside the other real-file publication tests. On the JVM their first runs took 158, 58
-    and 156 ms, and later runs 42 to 152 ms. Tests 1, 5 to 8 and 10 use no files and stay in their components; under
-    babashka each took 9 ms or less, and on the JVM test 8 took 42 ms on its first run and 2 to 3 ms after. Test 9
-    writes a journal in a temporary directory, as the existing current-journal test beside it does. On the JVM it took
-    65 ms on its first run and 5 to 16 ms after. Under babashka it took 41 to 43 ms here, and 36 to 116 ms in a
-    reviewer's 12 runs on a host with a load average near 33. It stays in the brick with that existing test, which
-    took 206 ms on its first JVM run and predates this PR.
+    thread interrupted, though it was not interrupted before; a sink or subscriber that throws an `ex-info` with no
+    `InterruptedException` among its causes leaves it clear. Two new tests in `event-stream.publish-helpers-test`
+    keep the catches plain: `deliver-to-sink!` and `deliver-to-subscriber!` still catch an `ex-info`, and an
+    `AssertionError` caused by one still propagates. Tests 5 to 9 clear the flag even when the step throws, and
+    tests 5 to 8 and 10 use stand-in sinks or none.
+11. Placement (polylith.mdc): tests 2 to 4 and 9 write real files, and they are in projects/miniforge/test, beside
+    the other real-file publication tests. In the last JVM run, tests 2 to 4 took 149, 121 and 259 ms on their first
+    runs and 63 to 153 ms after. Test 9 writes a current-profile journal in a temporary directory. It was first in
+    the brick, beside the existing current-journal test there, and moved because its first JVM run took 119 ms in one
+    of three runs of the suite (65 and 87 ms in the others) and up to 116 ms under babashka on a loaded host; in the
+    last run it took 58 ms first and 6 to 14 ms after. Tests 1, 5 to 8 and 10 use no files and stay in their
+    components; under babashka each took 9 ms or less, and on the JVM test 8 took 36 to 55 ms on its first run and 2
+    to 11 ms after. The existing brick test `durable-decision-advances-through-a-current-journal` took 206 to 269 ms
+    on its first JVM run; it predates this PR and stays where it is.
 12. Mutants, run under babashka by putting a changed source file first on the classpath:
     1. M1 to M4 and M6 change `holding-interrupt` in resource-cleanup's `operations.clj`. M1: the flag is read with
        `isInterrupted` instead of being cleared. M2: the `finally` does not set the flag again. M3: the `finally` sets
@@ -194,10 +202,11 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
     3. M7 to M11 change `emit-phase-decision!`. M7: neither check (main's `execution_events.clj`). M8: both checks read
        the flag with `Thread/interrupted`, which clears it. M9: no check after publication. M10: no check before it.
        M11: the second check replaces a refusal too.
-    4. M12 to M18 change event-stream's core. M12: `deliver-to-subscriber!` does not call `restore-interrupt!`. M13:
-       `deliver-to-sink!` does not. M14: `restore-interrupt!` checks only the exception itself, not its causes. M15:
-       `restore-interrupt!` does nothing. M16: it always sets the flag. M17: `nonfatal?` takes only an `Exception`, so
-       the value `try+` unwraps from an `ex-info` escapes. M18: `nonfatal?` takes anything, so an `Error` is caught.
+    4. M12 to M18 change event-stream: M12, M13, M17 and M18 its `core.clj`, M14 to M16 its `boundary/critical.clj`.
+       M12: `deliver-to-subscriber!` does not call `restore-interrupt!`. M13: `deliver-to-sink!` does not. M14:
+       `restore-interrupt!` checks only the exception itself, not its causes. M15: `restore-interrupt!` does nothing.
+       M16: it always sets the flag. M17: both catches are `try+` with `(catch Exception e)`. M18: both are `try+`
+       with a selector that takes an `Exception` or any value that is not a `Throwable`, as in commit 553ae80f4.
 
     All eighteen are killed. Test 2 kills M1 to M5, and test 3 kills M1, M2, M4 and M5. resource-cleanup's
     `interrupt-cleanup-test`, which holds test 1, kills M1 to M4 and M6. Only it kills M6: the sink's publication
@@ -214,8 +223,8 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
     real file sink behind a sink that interrupts the thread on the decision, refuse at head, with and without a
     subscriber that sleeps; with M9 the step goes on to the DAG handoff and the transition, and with main's core it goes
     on when the sleeping subscriber is there.
-13. Under babashka, 134 test namespaces: resource-cleanup's, file-durability's, event-stream's (test 10 included) and
-    phase's, workflow's gate, step, transition, checkpoint, operator-control and trigger tests, tests 2 to 4, and
+13. Under babashka, 135 test namespaces: resource-cleanup's, file-durability's, event-stream's (test 10 included) and
+    phase's, workflow's gate, step, transition, checkpoint, operator-control and trigger tests, tests 2 to 4 and 9, and
     `workflow.cancel-reaches-llm-test`, the project test of a cancelled run. Two event-stream namespaces do not load
     under babashka (`java.lang.management`). The rest give 826 tests, 6218 passing, 1 failure and 5 errors. With
     main's files for this PR's six source files, the same six tests fail (`acquire-worker-lease!-skips-locked-slot`
@@ -223,8 +232,8 @@ sink or subscriber throws an `InterruptedException`, directly or as a cause (Cha
     tests, all in event-stream), as do tests 2, 3, 5, 6 and 8 to 10, and test 1's namespace does not load. Tests 4
     and 7 pass, since main leaves the record proposed and keeps the write's reason too, and so do test 10's selector
     tests, which check what main did. The six pass on the JVM.
-14. On the JVM: `poly check` OK. The same 130 brick namespaces give 854 tests, 6309 assertions, 0 failures and 0
-    errors. Tests 2 to 4 give 3 tests, 23 assertions, 0 failures and 0 errors.
+14. On the JVM: `poly check` OK. The same 130 brick namespaces give 853 tests, 6297 assertions, 0 failures and 0
+    errors. Tests 2 to 4 and 9 give 4 tests, 35 assertions, 0 failures and 0 errors.
 
 ## Deployment Plan
 
@@ -267,7 +276,8 @@ file-durability caller behaves on an interrupted thread as on main.
    `InterruptedException` that a sink or subscriber throws, directly or as a cause. A sink or subscriber that catches
    one itself without setting the flag again would still hide it, as from any later check, and so would event-stream's
    `sinks.factory/multi-sink`, which catches each member's exception; no sink in the tree throws one into it. This PR
-   does not audit every sink and subscriber for that. The fleet sink sets the flag again itself.
+   does not audit every sink and subscriber for that. The fleet sink sets the flag again itself. If the log call in
+   either catch throws, that exception propagates, as on main, and the interrupt is not set.
 8. Core cannot tell whose interrupt an `InterruptedException` cause records. A subscriber that derefs a future whose
    task was interrupted gets an `ExecutionException` with an `InterruptedException` cause, and core then interrupts
    the publishing thread, though nothing cancelled it. A gate decision on that thread is refused, and a `replay!` on
