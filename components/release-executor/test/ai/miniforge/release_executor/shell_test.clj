@@ -55,6 +55,9 @@
     (let [r (shell/run-bounded ["sh" "-c" "cat; echo \"${ONLY-unset} ${HOME-unset}\""]
                                {:env {"ONLY" "x" "PATH" (System/getenv "PATH")} :in "in\n"})]
       (is (= "in\nx unset\n" (:out r))))
+    (is (= "x\n" (:out (shell/run-bounded ["sh" "-c" "echo \"$ONLY\""]
+                                          {:env (java.util.HashMap. {"ONLY" "x" "PATH" (System/getenv "PATH")})})))
+        "a java.util.Map works as :env")
     (is (= [-1 10] (vec (:out (shell/run-bounded ["printf" "\\377\\n"] {:out :bytes})))))))
 
 (deftest ^{:stratum 0} signalable-test

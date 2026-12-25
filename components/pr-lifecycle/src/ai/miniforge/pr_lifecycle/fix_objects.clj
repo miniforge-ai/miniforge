@@ -53,9 +53,10 @@
    interrupt flag still set (`bounded-git/run`), so the next read starts
    no git."
   [worktree-path git-env oid]
-  (let [env  (merge git-env release/pinned-object-env)
-        args (concat release/pinned-object-args git-dir/hooks-disabled-args ["cat-file" "--batch"])]
-    (try+ (bounded-git/run worktree-path env args {:in (str oid "\n") :out :bytes})
+  (let [env   (merge git-env release/pinned-object-env)
+        args  (concat release/pinned-object-args git-dir/hooks-disabled-args ["cat-file" "--batch"])
+        input (str oid "\n")]
+    (try+ (bounded-git/run worktree-path env args {:in input :out :bytes})
           (catch Exception _ nil))))
 
 (defn ^{:stratum 0} write-object!

@@ -27,7 +27,7 @@
    interactive terminal, then blocks the release phase for good; nothing
    above it enforces a phase deadline. `run-bounded` instead:
 
-   - gives the child empty stdin and GIT_TERMINAL_PROMPT=0 /
+   - gives the child empty stdin by default and GIT_TERMINAL_PROMPT=0 /
      GH_PROMPT_DISABLED=1, so git and gh fail rather than prompt;
    - waits at most `timeout-ms`, then kills the child, its descendants, and
      any process seen as a descendant while it ran (git forks ssh and
@@ -263,7 +263,8 @@
     (apply process/shell opts args)))
 
 (defn ^{:stratum 2} run-bounded
-  "Run argv `args` with empty stdin, `non-interactive-env`, and a deadline.
+  "Run argv `args` with `non-interactive-env`, a deadline, and empty stdin
+   unless :in gives it.
 
    opts: :dir, :env (the environment the child starts from; default
    `parent-env` without `repository-env-vars`), :extra-env (merged over
@@ -289,14 +290,16 @@
    callers already catch that."
   [args {:keys [dir env extra-env in out timeout-ms no-trace?]}]
   (let [timeout-ms (or timeout-ms default-timeout-ms)
-        label      (command-label args)]
+        label      (command-label args)
+        stdin      (or in "")
+        stdout     (or out :string)]
     (if (.isInterrupted (Thread/currentThread))
       (interrupted-result :shell/interrupted-before-start label)
-      (let [base-env (cond->> (or env (without-repository-env (parent-env)))
+      (let [base-env (cond->> (into {} (or env (without-repository-env (parent-env))))
                        no-trace? (into {} (remove #(trace-env-var? (key %)))))
             proc     (apply process/process
-                            (cond-> {:in  (or in "")
-                                     :out (or out :string)
+                            (cond-> {:in  stdin
+                                     :out stdout
                                      :err :string
                                      :env (merge base-env non-interactive-env extra-env)}
                               dir (assoc :dir (str dir)))

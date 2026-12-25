@@ -132,7 +132,8 @@
 
 (defn ^{:stratum 1} git-exit
   "Exit code of `git <fix-git-args> <args>` in `worktree-path`, with
-   GIT_INDEX_FILE set to `index`."
+   GIT_INDEX_FILE set to `index`; 124 at the deadline and
+   `release/interrupted-exit-code` on an interrupt (`bounded-git/run`)."
   [worktree-path environment index args]
   (:exit (bounded-git/run worktree-path (git-env environment index) (concat fix-git-args args))))
 
