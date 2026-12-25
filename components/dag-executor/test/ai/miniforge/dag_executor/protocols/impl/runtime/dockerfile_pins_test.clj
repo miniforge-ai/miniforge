@@ -119,9 +119,10 @@
            steps)))
 
 (defn- ^{:stratum 0} dockerfiles
-  "Each bundled Dockerfile's image key and text."
+  "Each bundled Dockerfile's image key and text, the gateway sidecar's
+   included."
   []
-  (for [[image-key {:keys [dockerfile]}] (images/task-runner-images)]
+  (for [[image-key {:keys [dockerfile]}] (assoc (images/task-runner-images) :gateway (images/entry :gateway))]
     [image-key (slurp (io/resource dockerfile))]))
 
 (defn- ^{:stratum 0} unchecked?
@@ -163,8 +164,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-every-task-image-pins-its-downloads
-  (testing "given the image catalog → both bundled Dockerfiles are read"
-    (is (= #{:minimal :clojure} (set (map first (dockerfiles))))))
+  (testing "given the image catalog → every bundled Dockerfile is read"
+    (is (= #{:minimal :clojure :gateway} (set (map first (dockerfiles))))))
   (doseq [[image-key text] (dockerfiles)]
     (testing (str "given " (name image-key) " → no unpinned image, download or piped install")
       (is (some #(str/starts-with? % "FROM ") (instructions text)) "the text read is a Dockerfile")

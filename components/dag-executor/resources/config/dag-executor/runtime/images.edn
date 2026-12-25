@@ -28,4 +28,11 @@
 
  :clojure {:image       "docker.io/miniforge/task-runner-clojure:latest"
            :dockerfile  "executor/docker/Dockerfile.task-runner-clojure"
-           :description "Full Clojure image with clj, bb, clj-kondo, node."}}
+           :description "Full Clojure image with clj, bb, clj-kondo, node."}
+
+ ;; The model gateway sidecar (N11-delta-2 §5.8, §8.3). The executor runs
+ ;; it only from the id its own build of this Dockerfile wrote, never by
+ ;; this name.
+ :gateway {:image       "docker.io/miniforge/task-gateway:latest"
+           :dockerfile  "executor/docker/Dockerfile.task-gateway"
+           :description "JDK and babashka for the model gateway sidecar."}}
