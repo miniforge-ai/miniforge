@@ -271,3 +271,8 @@
            (when-let [message (:dependency/message dependency)]
              [:div.workflow-dependency-message message])])]
        [:div.workflow-dependency-empty (msg/t :workflow/dependency-none)])]))
+
+(comment
+  (event-message {:event/type :workflow/started :message "Workflow started"})
+  (format-duration-ms 1500)
+  (dependency-summary {:dependency/id :anthropic :dependency/status :degraded}))
