@@ -23,6 +23,7 @@
    fall back to a detached HEAD, and its result says so."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
@@ -31,7 +32,8 @@
    [ai.miniforge.dag-executor.protocols.impl.worktree.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as paths]
    [ai.miniforge.dag-executor.result :as result]
-   [ai.miniforge.dag-executor.protocols.impl.worktree.submodules :as submodules])
+   [ai.miniforge.dag-executor.protocols.impl.worktree.submodules :as submodules]
+   [ai.miniforge.resource-cleanup.interface :as cleanup])
   (:import
    (java.util.concurrent.locks ReentrantLock)))
 
@@ -126,6 +128,13 @@
                               {:task-branch worktree-name :branch branch :error (str/trim (str git-error))})
                   data))))
 
+(defn- ^{:stratum 0} interrupted?
+  "True when the `git worktree add` that returned ADDED was interrupted:
+   the timed runner returns exit 130 with the thread's flag set again."
+  [added]
+  (or (= process/interrupted-exit-code (:exit added))
+      (.isInterrupted (Thread/currentThread))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} create-empty-worktree
@@ -150,8 +159,13 @@
 
    DEADLINE-MS bounds resolving the base and each `git worktree add`
    (`deadline/git-by`). Once it has passed no attempt starts, and the error
-   is :timeout. What an attempt the deadline cut short left is removed
-   first.
+   is :timeout, whose :cause is the last failed add's error, when an add
+   failed. What an attempt the deadline cut short left is removed first.
+
+   An interrupted add ends the attempts: what it left is removed with the
+   thread's interrupt flag clear (`cleanup/after-failure!`), then its
+   InterruptedException is thrown with the flag set, as the submodules'
+   is.
 
    `archive-bundle!` makes a branch at HEAD before bundling a detached
    worktree."
@@ -167,7 +181,9 @@
       (cond
         (deadline/past? deadline-ms)
         (do (when (pos? tried) (remove-attempt! repo-path worktree-path worktree-name))
-            (deadline/passed))
+            (if git-error
+              (deadline/passed (:error (result/err :worktree-create-failed git-error)))
+              (deadline/passed)))
 
         (and (nil? attempt) detached-fallback?)
         (result/err :worktree-create-failed git-error)
@@ -179,9 +195,16 @@
 
         :else
         (let [added (apply deadline/git-by deadline-ms "-C" repo-path "worktree" "add" attempt)]
-          (if (zero? (:exit added))
+          (cond
+            (zero? (:exit added))
             (made worktree-path branch base attempt
                   (or git-error (base/missing-text branch repo-path (:remotes base))))
+
+            (interrupted? added)
+            (cleanup/after-failure! (InterruptedException. (str (:err added)))
+                                    #(remove-attempt! repo-path worktree-path worktree-name))
+
+            :else
             (do (when (zero? tried) (remove-attempt! repo-path worktree-path worktree-name))
                 (recur more (inc tried) (:err added)))))))))
 
@@ -209,9 +232,9 @@
    deadline is checked again before the submodules start and after they
    finish. Past it the error is :timeout, whose :cause is the error of a
    step it ended. An interrupt while waiting for the lock is
-   :exec-interrupted, and one during the submodules is thrown. OPTS'
-   :detached-fallback? lets a governed run's placeholder fall back to a
-   detached HEAD (`create-empty-worktree`)."
+   :exec-interrupted, and one during `git worktree add` or the submodules
+   is thrown. OPTS' :detached-fallback? lets a governed run's placeholder
+   fall back to a detached HEAD (`create-empty-worktree`)."
   [base-path repo-path worktree-name branch {:keys [deadline-ms] :as opts}]
   (if-not (deadline/lock-by! worktree-lock deadline-ms)
     (if (.isInterrupted (Thread/currentThread))
