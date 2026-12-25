@@ -98,7 +98,17 @@ git's built-in drivers. The merge also turns hooks off.
 
 ### Results
 
-To be filled in from the run before push.
+1. `capsule_merge_test`, `kubernetes_job_creation_test`, `oci_cli_test`, `oci_cli_security_gate_test`,
+   `oci_cli_fake_runtime_test` and `oci_cli_container_test`: 133 tests, 661 assertions, no failure. The slowest
+   test in these namespaces is an existing Kubernetes one at 24.4 ms, warm; each new test is under 15 ms.
+2. Mutants, each run against `capsule_merge_test` and `kubernetes_job_creation_test` (20 tests), and each fails
+   tests:
+   1. The stale check removed: 6 failures and 2 errors.
+   2. Octopus with no unmerged entries not treated as a conflict: 2 failures.
+   3. The merge run before the identity commands: 1 failure.
+   4. The Kubernetes refusal removed: 1 error.
+   5. A `--single-branch` clone: 1 failure.
+3. stratum-lint and clj-kondo: as in item 4 above. The pre-commit hook passed on each of the three commits.
 
 ## Deployment Plan
 
