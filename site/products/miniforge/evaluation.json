@@ -20,17 +20,17 @@
     "rate": null
   },
   "lifetime": {
-    "attempts": 3,
+    "attempts": 4,
     "distinct_cards": 2,
     "statuses": {
-      "failed": 3
+      "failed": 4
     },
     "reviewed_pr_per_attempt": {
       "count": 0,
-      "total": 3,
+      "total": 4,
       "rate": 0.0
     },
-    "unmeasured_attempts": 3,
+    "unmeasured_attempts": 4,
     "improved_per_comparison": {
       "count": 0,
       "total": 0,
@@ -38,7 +38,7 @@
     },
     "adopted_per_attempt": {
       "count": 0,
-      "total": 3,
+      "total": 4,
       "rate": 0.0
     }
   }
