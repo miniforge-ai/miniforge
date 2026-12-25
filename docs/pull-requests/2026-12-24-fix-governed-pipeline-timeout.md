@@ -40,7 +40,10 @@ it is given.
    same way: `run-pipeline` returns it `:failed` with the
    `:pipeline-timeout` error and the response-chain entry, and no phase
    starts. An acquisition that failed after the deadline is named in the
-   error's `:timeout/cause`. Acquisition cleanup is unchanged.
+   error's `:timeout/cause`. The run's output and checkpoint record its
+   execution mode and limit, as for any other run. Acquisition cleanup
+   is unchanged. With #3332, an OCI acquisition still running at the
+   deadline is cancelled then.
 
 Local runs are unchanged.
 
@@ -82,6 +85,18 @@ version of this PR. Fixed here:
    capsule's workspace bootstrap, was reported as an acquisition failure.
    The run now fails with its timeout (Overview, step 4).
 
+Copilot's second review found two more:
+
+1. The run in step 4 was failed on a context without `:execution/mode`
+   or `:execution/time-limit`, so its checkpoint lost the mode and its
+   output reported `:evidence/execution-mode :local` for a governed run
+   (thread 5053763388). That context now carries both, as
+   `build-initial-context` sets them (`runner-session/initial-context`).
+2. Acquisition kept its own 120 s timeout, so a deadline that fell
+   inside it was recorded only when acquisition ended, and the run held
+   its owner lock until then (thread 5053763364). #3332 now ends an OCI
+   acquisition at the deadline, and this branch merges it.
+
 Fixed in the stacked PRs:
 
 1. #3338: a DAG task's run did not inherit its parent's deadline, and
@@ -100,7 +115,7 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 | `workflow/runner_time_limit.clj` (new) | `with-run-time-limit` adds `:run-time-limit {:time-limit-ms :deadline-ms}` to a governed run's opts, keeping an earlier deadline already there. `expired?`, `deadline-passed?` and `limit-seconds` read it. |
 | `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 3600`. |
 | `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`. The context gets `:execution/time-limit`. |
-| `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. |
+| `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. That context carries the requested `:execution/mode` and the `:execution/time-limit`, the keys `build-initial-context` sets. |
 | `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:deadline-ms` in a governed run's env-config. A worktree gets none. |
 | `workflow/runner_iteration.clj` | `execute-single-iteration` starts no phase once the deadline has passed. After a phase it fails the run on a passed deadline, unless the phase completed the run or a stop was recorded. A stop wins over a timeout. The cancel check for the phase's LLM calls is also true once the deadline passes. `await-resume!` ends on a passed deadline. |
 | `workflow/runner_outcome.clj` | `handle-pipeline-timeout`; `timeout-anomaly`; `capsule-deadline-ms`, which throws the timeout when the deadline has passed; `call-before-deadline`, which returns `[result nil]`, or `[nil timeout]` when the deadline passed before or during the call, with an acquisition failure's category as `:timeout/cause`. `pipeline-failure` gains an arity that adds keys to the execution error. |
@@ -178,13 +193,15 @@ Run with a temporary `MINIFORGE_HOME`:
 2. `ai.miniforge.workflow.acquisition-deadline-test` (new, under
    `projects/miniforge/test`, because it runs `run-pipeline` and took
    195 and 264 ms in two runs): the run ends `:failed` with the timeout, no phase
-   starts, and a second run of the same id takes the owner lock.
+   starts, its output says `:governed` and its context carries the
+   limit, and a second run of the same id takes the owner lock.
 3. Existing `runner-iteration-control-test`, `runner-preparation-test`,
    `runner-environment-*` and CLI run tests pass.
 4. Mutants, each a replaced function, run against the new tests:
    `capsule-deadline-ms` without the refusal, `call-before-deadline`
    without the conversion, `runner-session` ignoring the timeout in
-   opts, and `await-resume!` ignoring the deadline. Each must be caught.
+   opts, `runner-session` failing it without the mode and limit, and
+   `await-resume!` ignoring the deadline. Each must be caught.
 5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 

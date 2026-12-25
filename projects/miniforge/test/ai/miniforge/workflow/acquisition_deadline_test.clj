@@ -70,6 +70,8 @@
       (is (= (messages/t :status/pipeline-timeout {:seconds (get-in workflow [:workflow/config :max-total-time-seconds])}) (:message error)))
       (is (= :anomalies.executor/acquisition-failed (get-in error [:data :timeout/cause])))
       (is (= :anomalies.executor/timeout (response/last-anomaly (:execution/response-chain result))))
+      (is (= :governed (get-in result [:execution/output :evidence/execution-mode])))
+      (is (= {:time-limit-ms 90000 :deadline-ms (+ start-ms 90000)} (:execution/time-limit result)))
       (is (= :failed (:execution/status (run-past-the-deadline run-id ran)))
           "a second run of the id took the lock"))))
 

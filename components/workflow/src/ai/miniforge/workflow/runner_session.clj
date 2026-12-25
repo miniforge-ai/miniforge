@@ -24,8 +24,12 @@
 (defn- ^{:stratum 0} initial-context [workflow pipeline input opts recurse]
   (if-let [timeout (get opts :execution/timed-out-before-start)]
     ;; The deadline passed in or before acquisition: the run fails with its
-    ;; timeout, as one that passes later does, and starts no phase.
-    (outcome/handle-pipeline-timeout (ctx/create-context workflow input opts)
+    ;; timeout, as one that passes later does, and starts no phase. Its
+    ;; context carries the mode and limit `preparation/build-initial-context`
+    ;; would set, so its checkpoint and output name a governed run as one.
+    (outcome/handle-pipeline-timeout (assoc (ctx/create-context workflow input opts)
+                                            :execution/mode (get opts :execution-mode :local)
+                                            :execution/time-limit (get opts :run-time-limit))
                                      (get opts :run-time-limit)
                                      (select-keys timeout [:timeout/cause]))
     (let [result (or (preparation/input-refusal pipeline input opts)
