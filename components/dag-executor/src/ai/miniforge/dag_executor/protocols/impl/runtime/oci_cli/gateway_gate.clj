@@ -38,12 +38,19 @@
   "`run` flags whose value is the next token when no `=` joins it."
   #{"--name" "--label" "--network" "--tmpfs" "-v" "--volume" "--mount" "--user" "-u"
     "--memory" "--cpus" "--pids-limit" "-e" "--env" "--env-file" "-p" "--publish"
-    "--security-opt" "--cap-add" "--cap-drop" "--device" "--pull" "--read-only-tmpfs"
-    "--http-proxy"})
+    "--security-opt" "--cap-add" "--cap-drop" "--device" "--pull"})
 
 (def ^{:stratum 0} switch-flags
-  "`run` flags that take no value."
-  #{"-d" "--detach" "--read-only" "--privileged" "-P" "--publish-all" "--env-host"})
+  "`run` flags that take no separate value: Podman's boolean flags. Given
+   alone a switch is on; `--flag=false` turns it off. In `--flag false`
+   the runtime reads `false` as the image, and so does the gate."
+  #{"-d" "--detach" "--read-only" "--privileged" "-P" "--publish-all" "--env-host"
+    "--read-only-tmpfs" "--http-proxy"})
+
+(def ^{:stratum 0} limit-flags
+  "Each resource-limit flag and its registry default, which §5.8.4 item 6
+   requires once in the sidecar's argv."
+  [["--memory" :memory] ["--cpus" :cpu] ["--pids-limit" :pids-limit]])
 
 (def ^{:stratum 0} window
   "The length of the secret substrings no argv element may hold, as Test
@@ -123,6 +130,8 @@
         users  (values parsed #{"--user" "-u"})
         uid    (when (= 1 (count users))
                  (some->> (first users) (re-matches #"(\d+)(?::\d+)?") second parse-long))
+        limit? (fn [[flag k]]
+                 (when-some [d (registry/default kind k)] (= [(str d)] (values parsed #{flag}))))
         rules  (cond-> []
                  (seq (:unknown parsed)) (conj :gateway-gate/unknown-flag)
 
@@ -133,7 +142,8 @@
                  (not (and (= ["ALL"] (values parsed #{"--cap-drop"}))
                            (contains? #{[true] ["true"]} (vec (values parsed #{"--read-only"})))
                            (seq (values parsed #{"--security-opt"}))
-                           uid (pos? uid)))
+                           uid (pos? uid)
+                           (every? limit? limit-flags)))
                  (conj :gateway-gate/hardening)
 
                  (not (and (= [(str program-dir ":" mount-path ":ro")] (values parsed #{"-v" "--volume" "--mount"}))

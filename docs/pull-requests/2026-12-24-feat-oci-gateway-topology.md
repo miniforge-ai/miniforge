@@ -36,10 +36,13 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    refuses, naming each rule and never a value or token. Every flag is read by name in both its `--flag value`
    and `--flag=value` forms, and a registry flag such as `--read-only-tmpfs=false` must be parsed exactly once
    with its value, so a token displaced into another flag's value or the command, or a later override, fails.
+   Podman's boolean flags, `--http-proxy` and `--read-only-tmpfs` among them, take no separate value: in
+   `--http-proxy false` the gate reads `false` as the image, as Podman does.
    1. a flag the gate does not know, in either form;
    2. `--privileged`, `--cap-add`, `--device`, or a `--security-opt` other than `no-new-privileges`;
    3. a missing `--cap-drop=ALL`, a `--read-only` that is absent or not enabled, a missing `no-new-privileges`,
-      or anything but one numeric non-root user across `--user` and `-u`;
+      anything but one numeric non-root user across `--user` and `-u`, or a `--memory`, `--cpus` or
+      `--pids-limit` that is not given exactly once with the registry's default;
    4. any mount but the program directory read-only and the secret tmpfs with its options, or a
       `--read-only-tmpfs=false` that is missing, displaced or overridden;
    5. networks other than the topology's sidecar networks;
@@ -61,14 +64,15 @@ so a later change to how the argv is built cannot weaken the sidecar without the
 1. `gateway-topology-test`: the `:standard` topology, the `:none` and `:full` refusals with their text, every
    option the topology names present in Podman's registry flags, `:restricted` refused for lacking
    `:network-modes/internal`, a missing `:network-attach` refused, and the expected names.
-2. `gateway-gate-test`: the executor's own argv passes; each rule refuses an argv that breaks it, an added flag or
-   a dropped one; `--pid=host`, a second user under either alias, `--read-only=false` added or in place of
+2. `gateway-gate-test`: the executor's own argv passes; each rule refuses an argv that breaks it, an added flag or a
+   dropped one; `--pid=host`, a second user under either alias, `--read-only=false` added or in place of
    `--read-only`, `--read-only-tmpfs=true` or `--http-proxy true` added, and either registry flag moved into a
-   label's value or the command each refuse; root and an image by name refuse; a refusal names its rules and holds
-   no part of the token or value; a host path outside the allowlist and a runtime without `:rootless` refuse
-   through the capsule gate. These tests build the argv with Podman's registry flags only. Podman is the only
-   runtime that advertises `:network-modes/isolated`, so it is the only one that can launch a gateway. Another
-   runtime needs its own argv test before it gains that capability, since its flag overrides change the argv
+   label's value or the command each refuse, as does either registry flag split from its value; a dropped limit, or
+   a second `--memory`, `--cpus` or `--pids-limit`, refuses; root and an image by name refuse; a refusal names its
+   rules and holds no part of the token or value; a host path outside the allowlist and a runtime without
+   `:rootless` refuse through the capsule gate. These tests build the argv with Podman's registry flags only. Podman
+   is the only runtime that advertises `:network-modes/isolated`, so it is the only one that can launch a gateway.
+   Another runtime needs its own argv test before it gains that capability, since its flag overrides change the argv
    the gate reads.
 3. `gateway-test`, `registry-test` and `network-test` pass unchanged apart from the network list.
 4. By hand on Podman 5.8.3, with alpine:3.19 containers removed afterwards: a container on the default network and
