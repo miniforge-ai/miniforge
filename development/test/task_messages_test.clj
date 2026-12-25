@@ -33,7 +33,7 @@
 (def ^{:stratum 0} ^:private migrated-tasks
   "Task files that route all their prose through the catalog. A migration
    adds its file here, and the test then holds it to that."
-  #{"release_notes.clj" "storage_guard_check.clj" "stratum.clj"})
+  #{"fmt.clj" "release_notes.clj" "storage_guard_check.clj" "stratum.clj"})
 
 (def ^{:stratum 0} ^:private catalogs
   "Each translator a task calls, with the catalog file it reads."

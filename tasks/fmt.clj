@@ -16,10 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns fmt
+  "`bb fmt:md`: wrap and `markdownlint --fix` the staged Markdown files,
+   then re-stage them. Both rewrite the working-tree file, so re-staging
+   it whole would commit changes left unstaged. A staged file with
+   unstaged changes stops the commit instead."
   (:require
    [babashka.process :as p]
    [clojure.string :as str]
-   [fmt-wrap]))
+   [fmt-wrap]
+   [task-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,6 +33,39 @@
       :out
       str/split-lines
       (->> (remove str/blank?))))
+
+(defn ^{:stratum 0} unstaged-files
+  "Files with working-tree changes beyond what is staged, as after
+   `git add -p`."
+  []
+  (-> (p/sh "git" "diff" "--name-only")
+      :out
+      str/split-lines
+      (->> (remove str/blank?))
+      set))
+
+(defn ^{:stratum 0} format-and-restage!
+  "Wrap long prose lines in FILES, `markdownlint --fix` them, and stage
+   the result. Exits with markdownlint's code when it fails."
+  [files]
+  (println (msg/t :fmt/formatting {:count (count files)}))
+  (doseq [f files]
+    (when (fmt-wrap/wrap-md-file! f)
+      (println (msg/t :fmt/wrapped {:file f}))))
+  (let [{:keys [exit]} (apply p/sh "markdownlint" "--fix" files)]
+    (when-not (zero? exit)
+      (System/exit exit)))
+  (doseq [f files]
+    (p/sh "git" "add" f)))
+
+(defn ^{:stratum 0} refuse-partially-staged!
+  "Stop the commit, naming FILES: staged Markdown files with unstaged
+   changes, which formatting would stage whole."
+  [files]
+  (println (msg/t :severity/error)
+           (msg/t :fmt/partially-staged)
+           (str/join (msg/t :list/separator) files))
+  (System/exit 1))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -47,16 +85,9 @@
                       ;; for prose.
                       (remove #(re-find #"(?i)(^|/)(test-resources|fixtures?)/" %)))]
     (if (seq md-files)
-      (do
-        (println "📝 Formatting" (count md-files) "Markdown file(s)...")
-        ;; Wrap long prose lines before linting
-        (doseq [f md-files]
-          (when (fmt-wrap/wrap-md-file! f)
-            (println "  ↳ wrapped long lines in" f)))
-        (let [{:keys [exit]} (apply p/sh "markdownlint" "--fix" md-files)]
-          (when-not (zero? exit)
-            (System/exit exit)))
-        ;; Re-add the fixed files to staging
-        (doseq [f md-files]
-          (p/sh "git" "add" f)))
-      (println "✓ No Markdown files to format"))))
+      (let [dirty  (unstaged-files)
+            unsafe (filter dirty md-files)]
+        (if (seq unsafe)
+          (refuse-partially-staged! unsafe)
+          (format-and-restage! md-files)))
+      (println (msg/t :fmt/no-files)))))
