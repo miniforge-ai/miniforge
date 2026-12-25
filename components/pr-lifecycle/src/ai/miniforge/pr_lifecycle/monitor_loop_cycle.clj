@@ -32,18 +32,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; CycleResult documents the shape returned by run-cycle; not used for runtime
-;; validation (data is valid by construction).
-(def ^{:stratum 0} CycleResult
-  [:map
-   [:processed nat-int?]
-   [:results [:vector any?]]
-   [:new-comments nat-int?]
-   [:stopped? {:optional true} :boolean]
-   [:stop-reason {:optional true} keyword?]
-   [:error {:optional true} any?]
-   [:classified-stats {:optional true} map?]])
-
 (defn- ^{:stratum 0} emit-time-budget-stop!
   [monitor pr-number pr-budget]
   (let [summary (budget/budget-summary pr-budget)]

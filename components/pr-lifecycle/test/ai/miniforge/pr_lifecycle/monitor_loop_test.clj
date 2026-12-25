@@ -30,10 +30,9 @@
 ;; Pure data, constants, simple-unit tests, and stubs whose implementations
 ;; call nothing internal to this namespace (computed stratum 0).
 ;;
-;; Note: stubs return inline success/failure maps rather than delegating
-;; through a local `ok` helper.  That keeps every stub at computed stratum 0
-;; (no internal calls) so the layer count stays at {0, 1, 2} — three distinct
-;; computed strata — which satisfies the SL003 max-3-layer constraint.
+;; Note: stubs use dag/ok and dag/err (the same constructors as production
+;; code) to build result maps.  dag/* are external namespace calls and do
+;; not add an internal layer, so every stub stays at computed stratum 0.
 (deftest ^{:stratum 0} actionable-comments-test
   (testing "change requests and questions are routed, approvals are not"
     (let [classified {:change-requests [{:comment {:id 1}}]
@@ -90,23 +89,24 @@
                   :questions-answered []}})))
 
 ;; Stubs for the poll-open-prs (author) path.
-;; All return inline maps — no call to an internal helper —
-;; keeping computed stratum at 0.
+;; All use dag/ok / dag/err — the same constructors production code uses —
+;; so the shape stays stable across refactors.  dag/* are external calls;
+;; computed stratum stays at 0.
 (defn- ^{:stratum 0} no-prs
   "poll-open-prs stub that always returns an empty PR list."
   [_worktree-path _author]
-  {:ok? true :data {:prs []}})
+  (dag/ok {:prs []}))
 
 (defn- ^{:stratum 0} no-new-comments
   "poll-pr-for-new-comments stub: no new comments, empty watermarks."
   [_worktree-path _pr-number _watermarks _logger]
-  {:ok? true :data {:new-comments [] :watermarks {}}})
+  (dag/ok {:new-comments [] :watermarks {}}))
 
 ;; Stubs for the poll-prs (pr-numbers) path
 (defn- ^{:stratum 0} poll-prs-no-prs
   "poll-prs stub that always returns an empty PR list."
   [_worktree-path _pr-numbers]
-  {:ok? true :data {:prs []}})
+  (dag/ok {:prs []}))
 
 (defn- ^{:stratum 0} poll-prs-error-then-empty
   "Returns a poll-prs stub that fails once then returns empty on subsequent calls.
@@ -118,7 +118,7 @@
       (if (zero? @call-count)
         (do (swap! call-count inc)
             (dag/err :gh-command-failed "network error"))
-        {:ok? true :data {:prs []}}))))
+        (dag/ok {:prs []})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -129,8 +129,8 @@
     (fn [_worktree-path _author]
       (if (< @call-count n-iters)
         (do (swap! call-count inc)
-            {:ok? true :data {:prs [fake-pr]}})
-        {:ok? true :data {:prs []}}))))
+            (dag/ok {:prs [fake-pr]}))
+        (dag/ok {:prs []})))))
 
 ;; Unit tests that call layer-0 helpers, and run-with-stubs orchestration
 ;; helpers (themselves calling layer-0 stubs). Computed stratum 1.
@@ -161,7 +161,7 @@
                   (mk 2 "alice" "MEMBER" "Please fix the null check")
                   (mk 3 "carol" "COLLABORATOR" "Why is this function public?")]]
     (with-redefs [poller/poll-pr-for-new-comments
-                  (fn [& _] {:ok? true :data {:new-comments comments :watermarks {}}})
+                  (fn [& _] (dag/ok {:new-comments comments :watermarks {}}))
                   poller/save-watermarks! (constantly nil)
                   handlers/route-comment
                   (fn [_ _ classified]
@@ -211,10 +211,10 @@
           monitor          (make-test-monitor {})]   ; no :pr-numbers key
       (with-redefs [poller/poll-open-prs            (fn [& _]
                                                       (reset! poll-open-called true)
-                                                      {:ok? true :data {:prs []}})
+                                                      (dag/ok {:prs []}))
                     poller/poll-prs                  (fn [& _]
                                                       (reset! poll-prs-called true)
-                                                      {:ok? true :data {:prs []}})
+                                                      (dag/ok {:prs []}))
                     poller/poll-pr-for-new-comments  no-new-comments
                     poller/save-watermarks!          (constantly nil)]
         (sut/run-monitor-loop monitor "bot"))
@@ -321,9 +321,9 @@
          (swap! poll-prs-calls inc)
          (if (= 1 @poll-prs-calls)
            ;; First call: return fake-pr so at least one cycle runs.
-           {:ok? true :data {:prs [fake-pr]}}
+           (dag/ok {:prs [fake-pr]})
            ;; Subsequent calls: empty to let the loop stop cleanly.
-           {:ok? true :data {:prs []}})))
+           (dag/ok {:prs []}))))
       (is (pos? @poll-prs-calls)
           "poll-prs must be called at least once"))))
 
