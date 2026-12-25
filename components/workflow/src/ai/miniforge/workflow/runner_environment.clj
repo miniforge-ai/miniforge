@@ -299,8 +299,10 @@
        (:throwable &throw-context)
        #(boundary/release! (:executor environment) (:environment-id environment))))))
 
-(defn- ^{:stratum 0} release-acquired!
-  "Release ENVIRONMENT, and the host worktree a governed capsule holds."
+(defn ^{:stratum 0} release-acquired!
+  "Release ENVIRONMENT, and the host worktree a governed capsule holds.
+   For a caller that fails after acquisition returns and before the
+   runner installs its cleanup."
   [environment]
   (cleanup/finish!
    #(boundary/release! (:executor environment) (:environment-id environment))

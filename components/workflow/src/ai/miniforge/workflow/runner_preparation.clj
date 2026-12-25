@@ -7,6 +7,7 @@
             [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.llm.interface :as llm-impl]
             [ai.miniforge.phase.interface :as phase]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [ai.miniforge.tenancy.interface :as tenancy]
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.default-branch :as default-branch]
@@ -14,7 +15,8 @@
             [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as defaults]
-            [ai.miniforge.workflow.runner-environment :as env]))
+            [ai.miniforge.workflow.runner-environment :as env]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,14 +50,18 @@
    (`refuse-skipped-environment-conflict!`). A governed capsule acquired
    before the run is warned about for its egress here
    (`env/warn-pre-acquired-egress!`), since its acquisition did not.
-   The run starts from the branch OPTS or INPUT names. Else a local run
-   starts from the host repository's default
-   (`default-branch/resolve-default`), whose refs its worktree is cut
-   from, and a governed run acquires with no branch, so its capsule
-   clones the remote's default, and starts from the branch the clone
-   reports as its :base-branch (:remote-default). A capsule that cloned
-   nothing, with no repo-url, reports none, and the run takes the host's
-   default. The opts returned record which as :branch-source."
+   A resume starts from its workspace's branch (:resume), which
+   acquisition uses before any other. Else the run starts from the branch
+   OPTS or INPUT names. Else a local run starts from the host
+   repository's default (`default-branch/resolve-default`), whose refs
+   its worktree is cut from, and a governed run acquires with no branch,
+   so its capsule clones the remote's default, and starts from the branch
+   the clone reports as its :base-branch (:remote-default). A capsule
+   that cloned nothing, with no repo-url, reports none, and the run takes
+   the host's default. The opts returned record which as :branch-source.
+   That last lookup runs after acquisition and before the runner installs
+   its cleanup, so a lookup that throws, as on an interrupt, releases the
+   environment and its host worktree first (`env/release-acquired!`)."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
@@ -68,11 +74,13 @@
         [nil opts])
     (let [repo-url (get opts :repo-url (get input :repo-url))
           repo-path (get opts :repo-path (get input :repo-path "."))
+          resumed  (get-in opts [:resume-workspace :branch])
           named    (get opts :branch (get input :branch))
           governed? (= :governed (:execution-mode opts))
           ;; No branch named: the repository's default, not "main". A
           ;; governed run's is known once its capsule has cloned.
           given    (cond
+                     resumed   {:branch resumed :source :resume}
                      named     {:branch named :source :named}
                      governed? nil
                      :else     (default-branch/resolve-default repo-path :local))
@@ -91,7 +99,10 @@
           resolved (cond
                      (or given (not governed?)) given
                      cloned  {:branch cloned :source :remote-default}
-                     :else   (default-branch/resolve-default repo-path :governed))
+                     :else   (try+ (default-branch/resolve-default repo-path :governed)
+                               (catch Object _
+                                 (cleanup/after-failure! (:throwable &throw-context)
+                                                         (partial env/release-acquired! acquired)))))
           branch   (:branch resolved)
           _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
