@@ -62,15 +62,16 @@
 
 (defn ^{:stratum 1} relayed-headers
   "`headers` less `removed-headers` and the names the `Connection` header
-   lists. Each remaining name and value is redacted, and the name is then
-   lower-cased: redacting first matches a value echoed in mixed case."
+   lists. Each remaining name is redacted without regard to case, since
+   HTTP/2 lowercases names, and then lower-cased; each value is redacted
+   exactly."
   [redactor headers]
   (let [listed (set (map (comp str/lower-case str/trim)
                          (str/split (or (header headers "connection") "") #",")))
         drop?  (into removed-headers listed)]
     (into {}
           (comp (remove (fn [[k _]] (drop? (str/lower-case k))))
-                (map (fn [[k vs]] [(str/lower-case (redact/redact redactor k))
+                (map (fn [[k vs]] [(str/lower-case (redact/redact-name redactor k))
                                    (mapv #(redact/redact redactor %) vs)])))
           headers)))
 
