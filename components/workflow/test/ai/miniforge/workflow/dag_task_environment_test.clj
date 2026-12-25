@@ -69,35 +69,37 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-governed-run-s-task-acquires-a-governed-environment-test
-  (testing "the task's executor registry is the run's governed one: its
-            image and runtime kind, and no host worktree slot"
+(deftest ^{:stratum 1} test-a-governed-run-s-task-acquires-a-governed-environment
+  (testing "given a governed run → its task's executor registry is the
+            run's governed one: its image and runtime kind, and no host
+            worktree slot"
     (let [{:keys [sub-opts registry repo-url refused]} (acquire-task-environment governed-run-opts false)]
       (is (nil? refused))
       (is (= {:docker {:image "docker.io/example/task:latest" :runtime-kind :podman}} registry))
       (is (= :governed (:execution-mode sub-opts)))
-      (testing "and the run's repository, which the capsule's workspace is cloned from"
+      (testing "given the same → the run's repository, which the capsule's workspace is cloned from"
         (is (= (:repo-url governed-run-opts) repo-url)))
-      (testing "and not the run's own capsule"
+      (testing "given the same → not the run's own capsule"
         (is (not-any? #(contains? sub-opts %) [:executor :environment-id :worktree-path]))))
-    (testing "a run given its repository only in its input: the task's capsule
-              clones that one, as the run's did; the run's opts still win"
+    (testing "given a run with its repository only in its input → the task's
+              capsule clones that one, as the run's did; given one in both →
+              the run's opts win"
       (let [url      "https://github.com/example/input-only.git"
             in-input (acquire-task-environment (dissoc governed-run-opts :repo-url) false {:repo-url url})
             in-both  (acquire-task-environment governed-run-opts false {:repo-url url})]
         (is (= url (:repo-url in-input)))
         (is (= (:repo-url governed-run-opts) (:repo-url in-both)))))))
 
-(deftest ^{:stratum 1} a-local-run-s-task-stays-local-test
-  (testing "a run that is not governed gives its task a host worktree registry"
+(deftest ^{:stratum 1} test-a-local-run-s-task-stays-local
+  (testing "given a run that is not governed → its task gets a host worktree registry"
     (doseq [run-opts [{:repo-path "."} {:execution-mode :local :repo-path "."}]]
       (let [{:keys [registry refused]} (acquire-task-environment run-opts false)]
         (is (nil? refused) (pr-str run-opts))
         (is (= {:worktree {}} registry) (pr-str run-opts))))))
 
-(deftest ^{:stratum 1} a-governed-run-s-task-is-not-refused-when-governed-is-required-test
-  (testing "with governed execution required, a governed run's task goes on
-            to acquire; a local run's task is refused as before"
+(deftest ^{:stratum 1} test-a-governed-run-s-task-is-not-refused-when-governed-is-required
+  (testing "given governed execution required → a governed run's task goes
+            on to acquire, and a local run's task is refused as before"
     (let [governed (acquire-task-environment governed-run-opts true)
           local    (acquire-task-environment {:repo-path "."} true)]
       (is (nil? (:refused governed)))
