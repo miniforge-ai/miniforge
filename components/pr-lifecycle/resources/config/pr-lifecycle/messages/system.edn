@@ -81,9 +81,9 @@
   :review/no-reviews-list
   "gh pr view returned no list of reviews"
 
-  ;; pr-reviews — `gh api .../comments` printed no list of comments
+  ;; pr-reviews — `gh api --paginate --slurp .../comments` printed no list of pages of comments
   :review/no-comments-list
-  "gh api returned no list of comments"
+  "gh api returned no list of pages of comments"
 
   ;; review-monitor — reviews, comments or the signed-in login unreadable
   :review/poll-failed

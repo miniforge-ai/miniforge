@@ -34,7 +34,7 @@
    :reactionGroups [] :commit {:oid "abc"}})
 
 (def ^{:stratum 0} gh-comment
-  "One comment as `gh api repos/{owner}/{repo}/pulls/42/comments` prints it."
+  "One comment as `gh api repos/{owner}/{repo}/pulls/42/comments` lists it."
   {:id 7 :user {:login "ann"} :author_association "MEMBER" :body "Please fix this bug"
    :created_at "2026-12-13T00:00:00Z" :path "src/a.clj" :line nil :original_line 7})
 
@@ -109,19 +109,24 @@
       (is (= ["Please fix it"] (answered [(comment-by "dana" "NONE" "Please fix it")] []))))))
 
 (deftest ^{:stratum 1} fetch-comments-test
-  (let [listed [0 (json/generate-string [gh-comment])]
-        read-as (fn [comment-type]
-                  {:comment/id 7 :comment/type comment-type :comment/body "Please fix this bug"
+  (let [paged (fn [& pages] (json/generate-string pages))
+        listed [0 (paged [gh-comment])]
+        read-as (fn [comment-type id]
+                  {:comment/id id :comment/type comment-type :comment/body "Please fix this bug"
                    :comment/author "ann" :comment/author-association "MEMBER"
                    :comment/created-at "2026-12-13T00:00:00Z" :comment/path "src/a.clj" :comment/line 7})]
-    (testing "given both lists → inline, then conversation comments, each typed by its list"
-      (let [[result & calls] (comments-with {"pulls" listed "issues" listed})]
-        (is (= [["gh" "api" "repos/{owner}/{repo}/pulls/42/comments?per_page=100"]
-                ["gh" "api" "repos/{owner}/{repo}/issues/42/comments?per_page=100"]]
+    (testing "given both lists → every page of inline, then of conversation comments, each typed by its list"
+      (let [[result & calls] (comments-with {"pulls" [0 (paged [gh-comment] [(assoc gh-comment :id 8)])]
+                                             "issues" listed})]
+        (is (= [["gh" "api" "--paginate" "--slurp" "repos/{owner}/{repo}/pulls/42/comments?per_page=100"]
+                ["gh" "api" "--paginate" "--slurp" "repos/{owner}/{repo}/issues/42/comments?per_page=100"]]
                calls))
-        (is (= [(read-as :review-comment) (read-as :issue-comment)] (:comments (:data result))))))
-    (testing "given either list failing, not JSON, or not a list of comments → an error result"
-      (doseq [broken [[1 ""] [0 "<html>"] [0 "{}"] [0 "[1]"] [0 "[{\"id\": \"x\"}]"]]
+        (is (= [(read-as :review-comment 7) (read-as :review-comment 8) (read-as :issue-comment 7)]
+               (:comments (:data result))))))
+    (testing "given either list failing on any page, not JSON, or not pages of comments → an error result"
+      (doseq [broken [[1 ""] [1 (paged [gh-comment])] [0 "<html>"] [0 "{}"] [0 "[1]"]
+                      [0 "[[1"] [0 (json/generate-string [gh-comment])] [0 (paged [1])]
+                      [0 (paged [{:id "x"}])]]
               answers [{"pulls" broken "issues" listed} {"pulls" listed "issues" broken}]]
         (is (dag/err? (first (comments-with answers))) (pr-str answers))))))
 
@@ -138,5 +143,5 @@
               :decision "CHANGES_REQUESTED"}
              (:data result)))))
   (testing "given gh failing, or output that is not JSON or holds no list of reviews → an error result"
-    (doseq [[exit out] [[1 ""] [0 "<html>"] [0 "{}"] [0 "[1]"] [0 "{\"reviews\": {}}"]]]
+    (doseq [[exit out] [[1 ""] [0 "<html>"] [0 "{}"] [0 "[1]"] [0 "[1"] [0 "{\"reviews\": {}}"]]]
       (is (dag/err? (first (fetch-with exit out))) out))))

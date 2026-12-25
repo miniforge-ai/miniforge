@@ -48,7 +48,8 @@
 
 (defn ^{:stratum 0} fake-gh
   "gh over `pr`, an atom of {:decision :reviews :inline :issue :login}. A value
-   that is a string is printed as it is; a nil one makes the call fail.
+   that is a string is printed as it is; a nil one makes the call fail. A
+   comment list is printed as one page.
    `gh pr view` fails, as gh does, when asked for a field it does not offer."
   [pr]
   (let [pr-view-fields #{"comments" "latestReviews" "reviewDecision" "reviewRequests" "reviews"}]
@@ -59,8 +60,8 @@
             view (if (coll? reviews) {:reviews reviews :reviewDecision decision} reviews)
             out (cond
                   (str/starts-with? command "gh pr view") (when offered? view)
-                  (str/includes? command "/pulls/") inline
-                  (str/includes? command "/issues/") issue
+                  (str/includes? command "/pulls/") (if (coll? inline) [inline] inline)
+                  (str/includes? command "/issues/") (if (coll? issue) [issue] issue)
                   (str/starts-with? command "gh api user") gh-login)]
         (if (nil? out)
           {:exit 1 :out "" :err "gh failed"}
@@ -167,6 +168,7 @@
                            "inline comments gh cannot read" {:inline nil}
                            "conversation comments gh cannot read" {:issue nil}
                            "inline comments that are not JSON" {:inline "<html>"}
+                           "inline comments cut short" {:inline "[[{\"id\": 1"}
                            "no login to ignore" {:login nil}}]
       (testing (str "given " what " → unknown, with no event, and the next poll returns the comment")
         (let [[failed read] (polls [(merge state broken) state])]

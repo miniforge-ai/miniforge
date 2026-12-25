@@ -56,8 +56,16 @@ From #2750's first comment:
    `pr-reviews/fetch-comments`. It reads the same two REST lists as
    `pr-poller/fetch-pr-comments`, the reader `mf pr monitor` uses, into the
    same comment shape. Unlike that reader, which returns whatever it could
-   read, it fails unless both lists are read and every comment fits
-   `pr-poller/PrComment`. A poll so never decides on part of the feedback.
+   read from the first page of each, it reads every page through
+   `gh api --paginate --slurp`, and fails unless every page of both lists is
+   read and every comment fits `pr-poller/PrComment`. A poll so never
+   decides on part of the feedback. A `gh` without `--slurp` rejects the
+   call, and the poll is then `:unknown`; the task-runner image pins gh
+   2.107.0, and `opsv-provider-github` already passes the flag.
+   `pr-reviews` now parses `gh` output with `parse-string-strict`. Cheshire's
+   `parse-string` reads a top-level list lazily, so output cut short threw
+   when the list was walked, outside the parse's handler, and stopped the
+   poll instead of making it `:unknown`.
    The text of each review is added as a comment of type `:review`.
 3. The login whose comments are ignored: the monitor's new `:self-author`
    option, else `pr-poller/current-github-login`. It is read once and kept.
@@ -118,12 +126,13 @@ From #2750's first comment:
    `gh`, rejects a `--json` field it does not offer. It covers GitHub's
    decision, a base branch that requires no review, a request for changes
    reaching the fix once, who is trusted, and unreadable reviews, login or
-   either comment list.
+   either comment list, including inline comments cut short.
 2. `review_monitor_test.clj` covers the status rules, tracking and options.
-   `pr_reviews_test.clj` covers `fetch-comments`: the commands it runs, both
-   lists read and typed, and an error when either list fails, is not JSON
-   or is not a list of comments.
-3. Mutation testing: 45 changes to the code of this PR and
+   `pr_reviews_test.clj` covers `fetch-comments`: the commands it runs, two
+   pages of one list and both lists read and typed, and an error when
+   either list fails on any page, is cut short, is not JSON or is not pages
+   of comments.
+3. Mutation testing: 49 changes to the code of this PR and
    `feat/pr-reviews`, each breaking one rule. Each fails a test.
 4. The `classifier`, `triage`, `controller`, `integration`, `ci-fix-prompt`,
    `pr-poller` and `fix-loop` tests pass: 116 tests, 375 assertions.
@@ -175,8 +184,13 @@ straight after. No shipped path changes (see Reachability).
       reply on and resolve its conversation after the fix. The classifier's
       comments, like triage's before them, keep the id under `:comment`, so
       the fix loop skips that step with the reason "no comment-id".
-2. `pr-reviews/fetch-comments`, like `pr-poller/fetch-pr-comments`, reads
-   the first 100 comments of each kind.
+2. `pr-poller/fetch-pr-comments` reads one page of 100 of each kind and
+   returns ok when either list reads. This is on main, outside this PR.
+   `mf pr monitor` reaches it through `pr_monitor.clj`,
+   `run-pr-monitor-loop`, `monitor-loop/run-cycle` and
+   `pr-poller/poll-pr-for-new-comments`. `responder-comments` and
+   `pr_policy_respond.clj` call it too. On a PR past 100 comments of a kind,
+   those callers miss the rest.
 3. Under a GitHub App token, `gh api user` may fail. Every poll would then
    be `:unknown` unless `:self-author` is passed. This is not verified.
 4. The classifier treats Copilot as an untrusted contributor, so its review
