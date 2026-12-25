@@ -347,7 +347,7 @@
     (let [calls (atom 0)]
       (with-redefs [shell/run-bounded (fn [& _] (swap! calls inc) {:exit 0 :out "" :err ""})]
         (doseq [store [nil {:objects (str (fs/path (fs/temp-dir) (str "absent-" (random-uuid))))}]]
-          (let [refused (git/push-commit! "/tmp/wt" (apply str (repeat 40 "a")) "fix/x" nil nil store)]
+          (let [refused (git/push-commit! "/tmp/wt" (apply str (repeat 40 "a")) "fix/x" nil nil store (apply str (repeat 40 "b")))]
             (is (not (:success? refused)))
             (is (str/includes? (str (:error refused)) "is not a directory"))))
         (is (zero? @calls))))))

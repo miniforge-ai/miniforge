@@ -156,6 +156,12 @@
   [sha branch]
   (str sha "^{commit}:refs/heads/" branch))
 
+(defn- ^{:stratum 0} lease-arg
+  "The push option that makes git refuse a push to the remote branch
+   `branch` unless the remote reports it at commit `expected`."
+  [branch expected]
+  (str "--force-with-lease=refs/heads/" branch ":" expected))
+
 (def ^{:stratum 0} full-commit-id
   "A full commit id as git prints it: 40 lowercase hex digits (SHA-1) or
    64 (SHA-256)."
@@ -776,46 +782,52 @@
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
    <pinned-object-args> <store-args> push --no-verify --no-signed
-   --no-follow-tags --recurse-submodules=no origin
+   --no-follow-tags --recurse-submodules=no
+   --force-with-lease=refs/heads/<branch>:<expected> origin
    <sha>^{commit}:refs/heads/<branch>`, with `pinned-object-env` and
    `store-env`): the remote gets that commit and the history its objects
    name, whatever a local ref names by then. `store` is {:objects
    :shallow}. Git reads objects only from the :objects directory, and a
    push that needs one it lacks fails: nothing is read from the
-   repository's own store unless :objects is that store. A remote branch
-   at a commit the directory lacks is refused as not known here (\"fetch
-   first\"). Refused when :objects is not a directory. No replace ref,
-   graft, commit-graph file or pack bitmap can turn the id into another
-   object or add objects the commit does not reach. No tag is sent, even
-   with push.followTags set: a tag the gates did not read, its annotation
-   included. Submodule recursion is off, so push.recurseSubmodules=only
-   cannot skip this push and still succeed. Refused while the
-   repository's own config sets a hook key, or when git cannot list that
-   config: the listing fails, takes over `config-list-timeout-ms` or is
-   interrupted (`config-hooks-failure`). A hook the config defines can
-   run whatever core.hooksPath says.
+   repository's own store unless :objects is that store. Refused when
+   :objects is not a directory. No replace ref, graft, commit-graph file
+   or pack bitmap can turn the id into another object or add objects the
+   commit does not reach. No tag is sent, even with push.followTags set:
+   a tag the gates did not read, its annotation included. Submodule
+   recursion is off, so push.recurseSubmodules=only cannot skip this push
+   and still succeed. Refused while the repository's own config sets a
+   hook key, or when git cannot list that config: the listing fails,
+   takes over `config-list-timeout-ms` or is interrupted
+   (`config-hooks-failure`). A hook the config defines can run whatever
+   core.hooksPath says.
    `--no-verify` keeps a pre-push hook from running even when `git-args`
    leave the hooks directory on; it also skips a pre-push hook the user's
    global or system config defines.
    `--no-signed` keeps push.gpgSign from running the signing program.
-   A plain push, never forced: git refuses it unless it fast-forwards the
-   remote branch, reading parents only down to the commits :shallow
-   lists. One deleted meanwhile is created again only when origin can
-   take the push from the directory's objects alone, as when another of
-   its branches is at base. `sha` must be a full commit id. Token
-   handling as push-branch!.
+   The push carries a lease on `expected` (`lease-arg`): git refuses it
+   (\"stale info\") unless origin reports the branch at that commit, so a
+   branch moved or deleted meanwhile is refused; a branch already at
+   `sha` is reported up to date and left alone. At `expected` the lease
+   turns off git's own fast-forward checks: git replaces the branch even
+   when `sha` does not descend from `expected`, or when the store lacks
+   `expected` (a plain push's \"fetch first\"). The caller pushes only a
+   commit whose one parent is `expected`. Git reads parents only down to
+   the commits :shallow lists. `sha` and `expected` must be full commit
+   ids. Token handling as push-branch!.
    Returns {:success? bool :error string}"
-  [worktree-path sha branch-name github-token git-args store]
+  [worktree-path sha branch-name github-token git-args store expected]
   (let [push-git-args (into (vec git-args) (concat pinned-object-args store-args))]
     (or
      (validate-safe-branch-name branch-name)
      (validate-commit-sha sha)
+     (validate-commit-sha expected)
      (validate-store store)
      (config-hooks-failure worktree-path push-git-args)
      (with-https-token-fallback!
       worktree-path github-token
       #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
-                                 "--recurse-submodules=no" "origin" (commit-refspec sha branch-name)]
+                                 "--recurse-submodules=no" (lease-arg branch-name expected)
+                                 "origin" (commit-refspec sha branch-name)]
                   github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
