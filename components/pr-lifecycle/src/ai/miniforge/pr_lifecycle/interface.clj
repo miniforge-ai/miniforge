@@ -22,7 +22,6 @@
    - Branch/PR creation
    - CI status monitoring
    - Review monitoring
-   - Comment triage (actionable vs non-actionable)
    - Comment classification (change-request/question/bot/noise)
    - PR monitor loop (autonomous comment resolution)
    - Automated fix generation for CI failures and review feedback
@@ -171,24 +170,7 @@
    :task/id :pr/id :pr/sha :fix/type`. Pure constructor."
   events/fix-pushed)
 
-;; Comment triage
-(def ^{:stratum 0} classify-comment
-  "Classify a comment as actionable or non-actionable.
-
-   Arguments:
-   - comment: Comment string or map with :body :author :path :line
-
-   Options:
-   - :threshold - Actionable score threshold (default 1)
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable? bool :reason keyword :scores {...}}
-
-   Example:
-     (classify-comment \"Please fix the null pointer exception\")
-     ; => {:actionable? true :reason :actionable-indicators ...}"
-  triage/classify-comment)
-
+;; CI failure and requested-change triage
 (def ^{:stratum 0} parse-ci-failure
   "Parse CI failure logs into structured actionable items.
 
