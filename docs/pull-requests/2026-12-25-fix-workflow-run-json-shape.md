@@ -73,7 +73,10 @@ specs and docs mention `--output json` but define no keys.
    4. `main_parse_errors_test`: `workflow run wf --json` reaches the runner as `:output :json`; `-o edn` and no
       flag are as before.
    5. `help_test`: `workflow run --help` ends with the notes.
-   6. Results: COUNTS
+   6. Results: those namespaces with `display_test`, `display_cost_test`, `execution_test`,
+      `store_lifecycle_test`, `thrown_run_spec_test`, `help/registry_test`, `main_exit_code_test` and `main_test`
+      (13 namespaces): 157 tests, 519 assertions, no failure. The new and changed tests take under 26 ms each,
+      warm.
 2. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
 
