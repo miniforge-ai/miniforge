@@ -33,7 +33,9 @@
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as worktree-paths]
    [ai.miniforge.dag-executor.protocols.impl.worktree.provision :as worktree-provision]
    [ai.miniforge.dag-executor.result :as result]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -207,6 +209,105 @@
   (testing "worktree-lock is an Object used to serialize concurrent git add calls"
     (is (some? @#'worktree-provision/worktree-lock))
     (is (instance? Object @#'worktree-provision/worktree-lock))))
+
+;; ============================================================================
+;; create-worktree: a governed run's deadline (N11 §2.2)
+;; ============================================================================
+(deftest ^{:stratum 0} create-worktree-past-the-deadline-runs-no-git-test
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj args) {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                  (System/currentTimeMillis))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (empty? @calls))))))
+
+(deftest ^{:stratum 0} create-worktree-waits-for-the-lock-only-until-the-deadline-test
+  (testing "another worktree holds the lock; a deadline 50 ms ahead ends the
+            wait with :timeout, and no git command runs"
+    (let [lock @#'worktree-provision/worktree-lock
+          held (promise)
+          release (promise)
+          calls (atom [])
+          holder (future (.lock ^ReentrantLock lock)
+                         (deliver held true)
+                         (deref release 5000 nil)
+                         (.unlock ^ReentrantLock lock))]
+      (with-redefs [worktree/run-git (fn [& args] (swap! calls conj args) {:exit 0 :out "" :err ""})
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        @held
+        (try
+          (let [started (System/currentTimeMillis)
+                r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                      (+ started 50))]
+            (is (= :timeout (get-in r [:error :code])))
+            (is (< (- (System/currentTimeMillis) started) 1000))
+            (is (empty? @calls)))
+          (finally
+            (deliver release true)
+            @holder))))))
+
+(deftest ^{:stratum 0} create-worktree-serializes-git-worktree-add-across-threads-test
+  (testing "two worktrees at once, one with a deadline and one without: their
+            `git worktree add` commands never overlap"
+    (let [inside (atom 0)
+          overlapped? (atom false)
+          adds (atom 0)
+          start (promise)]
+      (with-redefs [worktree/run-git (fn [& args]
+                                       (when (= ["worktree" "add"] (take 2 (git-mock/subcommand args)))
+                                         (when (< 1 (swap! inside inc)) (reset! overlapped? true))
+                                         (swap! adds inc)
+                                         (Thread/sleep 20)
+                                         (swap! inside dec))
+                                       {:exit 0 :out "" :err ""})
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [runs (mapv (fn [[task deadline]]
+                           (future @start
+                                   (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" task "main" deadline)))
+                         [["task-a" (+ (System/currentTimeMillis) 60000)] ["task-b" nil]])]
+          (deliver start true)
+          (is (every? result/ok? (map deref runs)))
+          (is (= 2 @adds))
+          (is (false? @overlapped?)))))))
+
+(deftest ^{:stratum 0} create-worktree-under-a-held-lock-is-reentrant-test
+  (let [lock ^ReentrantLock @#'worktree-provision/worktree-lock]
+    (with-redefs [worktree/run-git (fn [& _] {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (.lock lock)
+      (try
+        (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                            (+ (System/currentTimeMillis) 60000))))
+        (is (= 1 (.getHoldCount lock)) "it released its own hold and no other")
+        (finally
+          (.unlock lock))))
+    (is (not (.isLocked lock)))))
+
+(deftest ^{:stratum 0} create-worktree-bounds-git-by-the-deadline-test
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main"
+                                                          (+ (System/currentTimeMillis) 60000))))
+      (let [timeout-of (fn [sub] (some #(when (= sub (take 2 (git-mock/subcommand %))) (get-in % [0 :timeout-ms]))
+                                       @calls))]
+        (is (<= 1 (timeout-of ["worktree" "add"]) 60000) "the add ends by the deadline")
+        (is (<= 1 (timeout-of ["submodule" "update"]) 60000)
+            "the submodules get the time left, not the configured 120 s")))))
+
+(deftest ^{:stratum 0} acquire-gives-the-worktree-the-runs-deadline-test
+  (let [seen (atom nil)]
+    (with-redefs [worktree-provision/create-worktree (fn [& args] (reset! seen (last args))
+                                                       (result/err :worktree-create-failed "stub"))]
+      (proto/acquire-environment! (worktree-executor/create-worktree-executor {:base-path "/tmp/base"})
+                                  (random-uuid) {:deadline-ms 42})
+      (is (= 42 @seen)))))
 
 ;; ============================================================================
 ;; persist-workspace! / restore-workspace! (no-op for worktree)
