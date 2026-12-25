@@ -40,7 +40,7 @@ a number from `profile.edn` becomes the token.
 | `oci_cli/git_credentials.clj` | `git-auth` returns `{:user :token}` for a string token, nil for none, or the `:git-token-invalid` error. `git-credential-env` builds no env without a string token. |
 | `oci_cli/capsule_git.clj` | `bootstrap-workspace!` returns a refused token's error before running `git --version` or the clone. `remote-credential-env`, for persist, restore and release's in-capsule fetch and push, gives a refused token no credential. |
 | `runtime/messages/en-US.edn` | `:oci/git-token-invalid`. |
-| `oci_cli_test.clj` | `git-auth-test` gains the refusal cases. Two new tests: the bootstrap refusal, and persist with a refused token. |
+| `oci_cli_test.clj` | `git-auth-test`, renamed `test-a-remote-credential-is-a-string-token-for-its-host-or-none`, gains the refusal cases. Two new tests: the bootstrap refusal, and persist with a refused token. |
 
 ### Known limits
 
@@ -62,14 +62,15 @@ header is built.
 Run with a temporary `MINIFORGE_HOME`, and with git configured as CI's
 is: no system config and no `init.defaultBranch`.
 
-1. `git-auth-test`: a number and an anomaly from `resolve-git-token`
+1. `test-a-remote-credential-is-a-string-token-for-its-host-or-none`,
+   formerly `git-auth-test`: a number and an anomaly from `resolve-git-token`
    each give `:git-token-invalid` with the catalog text, the value
    nowhere in the result, and config's anomaly as `:anomaly` when there
    is one. `git-credential-env` with a number token gives `{}`.
-2. `bootstrap-workspace-refuses-a-token-that-is-not-a-string-test`
-   (new): the bootstrap returns `:git-token-invalid` and runs no
+2. `test-a-bootstrap-refuses-a-token-that-is-not-a-string` (new): the
+   bootstrap returns `:git-token-invalid` and runs no
    command.
-3. `a-refused-token-gives-later-remote-calls-no-credential-test` (new):
+3. `test-a-refused-token-gives-later-remote-calls-no-credential` (new):
    persist with a refused token sends no `Authorization` header on any
    call.
 4. The namespaces that touch git credentials: `oci-cli-test`,
@@ -86,6 +87,11 @@ Results: the 5 namespaces ran 123 tests, 546 assertions, 0 failures.
 The three new tests take under 1 ms each, so they stay component tests.
 The three var mutants were caught with 9, 4 and 1 failures, and the
 source mutant with 2.
+
+The new and changed tests follow `testing/standards.mdc`:
+`test-<behavior>` names and `given … → …` strings. `git-auth-test`,
+which this PR changes, is renamed, and its earlier cases' strings are
+reworded to the same form; their assertions are unchanged.
 
 ## Deployment Plan
 

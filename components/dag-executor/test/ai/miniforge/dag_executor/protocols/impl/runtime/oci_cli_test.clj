@@ -463,22 +463,23 @@
       (is (= :gitlab (:host-kind ((private-fn 'git-remote)
                                   {:repo-url "https://git.example.com/g/r.git" :host-kind :gitlab})))))))
 
-(deftest ^{:stratum 0} git-auth-test
+(deftest ^{:stratum 0} test-a-remote-credential-is-a-string-token-for-its-host-or-none
   (let [git-auth (private-fn 'git-auth)]
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] "tok")]
-      (testing "GitLab pairs a resolved token with oauth2, others with x-access-token"
+      (testing "given a resolved token → oauth2 as the user for GitLab, x-access-token for the others"
         (is (= {:user "oauth2" :token "tok"} (git-auth {:host-kind :gitlab})))
         (is (= {:user "x-access-token" :token "tok"} (git-auth {:host-kind :github}))))
-      (testing "a credential from the URL wins over the resolved token"
+      (testing "given a credential in the URL → it wins over the resolved token"
         (is (= {:user "bob" :token "pw"}
                (git-auth {:host-kind :github :url-auth {:user "bob" :token "pw"}})))))
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] "tok")]
-      (testing "a resolved token is not sent over plain http"
+      (testing "given a plain http remote → no credential, so the token is not sent"
         (is (nil? (git-auth {:host-kind :generic :https-url "http://git.example.com/r.git"})))))
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)]
-      (is (nil? (git-auth {:host-kind :github}))))
-    (testing "only a string is a token: anything else is :git-token-invalid,
-              naming the host kind and never the value"
+      (testing "given no token → no credential"
+        (is (nil? (git-auth {:host-kind :github})))))
+    (testing "given a resolved token that is a number or an anomaly →
+              :git-token-invalid, naming the host kind and never the value"
       (let [refused (anomaly/anomaly :invalid-input "profile.edn: :tokens :github must be a non-blank string" {})]
         (doseq [token [4242 refused]]
           (with-redefs [oci-git/resolve-git-token (fn [_url _opts] token)]
@@ -488,7 +489,7 @@
                      (get-in r [:error :message])))
               (is (not (clojure.string/includes? (pr-str r) "4242")))
               (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
-    (testing "a credential env is built from a string token only"
+    (testing "given a credential whose token is not a string → no credential env"
       (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
                                                  {:user "x-access-token" :token 4242}))))))
 
@@ -863,8 +864,9 @@
             (is (not-any? (fn [[cmd _]] (some #{unexpected} cmd)) network) clone-url)
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
-(deftest ^{:stratum 0} a-refused-token-gives-later-remote-calls-no-credential-test
-  (testing "persist after the token turned invalid: no Authorization header on any call"
+(deftest ^{:stratum 0} test-a-refused-token-gives-later-remote-calls-no-credential
+  (testing "given a resolved token that is not a string → persist sends no
+            Authorization header on any call"
     (let [calls (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] 4242)
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
@@ -1234,8 +1236,9 @@
           (is (some #{"http://git.example.com/r.git"} cmd))
           (is (some #{(str "Authorization: Basic " (basic-auth "bob" "pw"))} (vals env))))))))
 
-(deftest ^{:stratum 1} bootstrap-workspace-refuses-a-token-that-is-not-a-string-test
-  (testing "the bootstrap fails with :git-token-invalid and runs no command"
+(deftest ^{:stratum 1} test-a-bootstrap-refuses-a-token-that-is-not-a-string
+  (testing "given a resolved token that is not a string → the bootstrap fails
+            with :git-token-invalid and runs no command"
     (let [cmds (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] 4242)
                     oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
