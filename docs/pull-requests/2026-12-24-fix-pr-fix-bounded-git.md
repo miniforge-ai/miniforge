@@ -199,6 +199,8 @@ that changes the user's global or system git config, credentials or the remote.
 13. An interrupt during a step is reported as that step's failure: during the apply step's path checks as a path
     refusal (`:fix-path-traversal`), and the loop then ends as `:fix-head-unreadable` or `:fix-head-moved`. No result
     field says the loop was interrupted; the thread's flag does.
+14. An interrupt that arrives while one of a take-back's path checks runs git stops that check, so that path is left
+    as the fix wrote it, uncommitted. The checks of the other paths still run.
 
 ## Related Issues/PRs
 

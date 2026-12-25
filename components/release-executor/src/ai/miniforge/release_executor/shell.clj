@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.shell
   "Deadline-bounded runner for the host-mode release calls that talk to a
-   remote: git fetch, git push, and gh; for two local git calls that read
+   remote: git fetch, git push, and gh; for some local git calls that read
    config (the push's config listing, `git remote get-url`), which a FIFO
    in the config can block; and, through the interface, for the fix path's
    local git calls (pr-lifecycle's `bounded-git`).
