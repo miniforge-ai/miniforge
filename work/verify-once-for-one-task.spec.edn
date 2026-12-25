@@ -1,0 +1,68 @@
+{:spec/title "A run does not verify the same tree a second time after a one-task DAG"
+
+ :spec/description
+ "When a plan has tasks, each task runs its own pipeline, verify included,
+  and opens its own pull request. The run then lands the tasks' combined
+  changes in its own checkout (`dag-combined-output/land!`, called from
+  `execution-dag/apply-dag-success`) and runs verify on them, so the tasks'
+  work is checked as a whole.
+
+  When one task's branch already holds all of that work, the run's checkout
+  is the tree the task's own verify just passed on, and the second verify
+  can find nothing new. In the run for issue #3058, a plan of one task, both
+  trees were 837ee842aa05, and the second verify took 25.9 of the run's 56.8
+  minutes.
+
+  `land!` can tell when this holds: COMBINED has one entry in
+  `:combined/leaves` (its commit is then that task's own, and the task's
+  branch holds the work of every task it depends on), and the commit's merge
+  base with the checkout is the checkout's HEAD, so no other change is
+  underneath. `land!` says so in its result as `:combined/one-task? true`.
+  `apply-dag-success` keeps that on the context as
+  `:execution/dag-one-task? true`.
+
+  A pipeline entry asks for the skip with `:skip-after-dag? :one-task`.
+  `execution-lifecycle/skipped-after-dag?` reads it: the phase is skipped
+  when the run's tasks opened pull requests, as for `true`, and the context
+  has the mark. canonical-sdlc's verify entry sets it. The skip is recorded
+  as review's and release's are."
+
+ :spec/intent
+ {:type :performance
+  :scope ["components/workflow/src/ai/miniforge/workflow/dag_combined_output.clj"
+          "components/workflow/src/ai/miniforge/workflow/execution_dag.clj"
+          "components/workflow/src/ai/miniforge/workflow/execution_lifecycle.clj"
+          "components/workflow-software-factory/resources/workflows/canonical-sdlc-v2.0.0.edn"
+          "components/workflow/test/ai/miniforge/workflow/dag_combined_output_test.clj"
+          "components/workflow/test/ai/miniforge/workflow/dag_delivered_run_test.clj"
+          "docs/user-guide/phases.md"]}
+
+ :spec/constraints
+ ["`:skip-after-dag? true` keeps its meaning for review and release"
+  "Without the mark, verify runs. A resumed run whose checkpoint lacks the mark therefore verifies again, and the checkpoint's key list stays as it is"
+  "`land!` decides from COMBINED, the merge base it already computes, and the id of the checkout's HEAD, the one git command this adds. When that command fails, the result has no mark and the landing goes on"
+  "The docstrings of `land!`, `apply-dag-success` and `skipped-after-dag?`, and the DAG section of docs/user-guide/phases.md, describe the new case"
+  "Tests extend the two existing test files and their helpers; no test runs a real verify"]
+
+ :spec/acceptance-criteria
+ ["A combined output with one leaf, landed in a checkout whose HEAD is the commit's merge base, returns :combined/one-task? true with its :combined/files"
+  "A combined output with two leaves lands without :combined/one-task?"
+  "A combined output with one leaf, landed in a checkout whose HEAD has a commit the task's branch lacks, lands without :combined/one-task?"
+  "A run with the mark and a pipeline whose verify entry is `:skip-after-dag? :one-task` records verify as skipped and does not enter it"
+  "The same pipeline without the mark enters verify"
+  "The same pipeline with the mark but no pull requests from its tasks enters verify"
+  "canonical-sdlc-v2.0.0.edn's verify entry has `:skip-after-dag? :one-task`"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:performance :cost}
+  :theme :dogfood-resilience
+  :rationale "Every one-task run pays for its full test suite twice, on hosts that queue for test slots."
+  :blocks []
+  :blocked-by []}
+
+ :normative-refs
+ {:primary "specs/normative/N2-workflows.md §3.2"
+  :secondary []}
+
+ :spec/workflow-type :canonical-sdlc}
