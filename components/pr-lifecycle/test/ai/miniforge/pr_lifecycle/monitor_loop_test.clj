@@ -26,7 +26,7 @@
    [ai.miniforge.pr-lifecycle.monitor-loop-cycle :as mlc]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [clojure.test :refer [deftest is testing]]
-   [slingshot.slingshot :refer [throw+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -295,7 +295,7 @@
                     (fn [& _] (dag/ok {:new-comments [(change-request 1)] :watermarks {}}))
                     poller/save-watermarks! identity
                     handlers/route-comment (fn [& _] (throw (ex-info "handler" {} fatal)))]
-        (let [left (try (sut/run-monitor-loop (make-test-monitor) "bot") (catch Throwable t t))]
+        (let [left (try+ (sut/run-monitor-loop (make-test-monitor) "bot") (catch Throwable t t))]
           (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
