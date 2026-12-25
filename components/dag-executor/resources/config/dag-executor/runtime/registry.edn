@@ -35,7 +35,7 @@
 ;;                                  template whose space-separated output
 ;;                                  gives :fields, the accepted values of
 ;;                                  :rootless and :network-backend, and the
-;;                                  least :version
+;;                                  least version, :min-version
 {:docker  {:executable   "docker"
            :supported?   true
            :capabilities #{:oci-images
