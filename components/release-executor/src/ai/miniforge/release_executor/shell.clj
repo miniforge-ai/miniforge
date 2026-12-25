@@ -17,8 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.shell
   "Deadline-bounded runner for the host-mode release calls that talk to a
-   remote: git fetch, git push, and gh; and for the push's config listing,
-   which a FIFO in the config can block.
+   remote: git fetch, git push, and gh; for the local git calls that read
+   config (the push's config listing, `git remote get-url`), which a FIFO
+   in the config can block; and, through the interface, for the fix path's
+   local git calls (pr-lifecycle's `bounded-git`).
 
    `babashka.process/shell` waits for the child with no deadline and
    inherits stdin. A stalled connection, or a credential prompt in an
@@ -32,7 +34,10 @@
      git-remote-https; killing git alone orphans them), and closes the
      output pipes so no reader thread is left blocked;
    - reports a timeout as data: a non-zero :exit, :timed-out? true, the
-     message in :err, and a :timeout anomaly in :anomaly."
+     message in :err, and a :timeout anomaly in :anomaly;
+   - kills the child the same way when the calling thread is interrupted,
+     then throws InterruptedException, and starts no child on a thread
+     already interrupted."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.release-executor.messages :as msg]
@@ -108,11 +113,29 @@
   [^Process proc]
   (vec (.. proc descendants (toArray))))
 
+(defn- ^{:stratum 0} signalable?
+  "True when `handle` may be killed: a pid above 1 that is not this JVM's.
+   Checked before every kill here, so no handle can reach init or the JVM
+   itself."
+  [^java.lang.ProcessHandle handle]
+  (let [pid (.pid handle)]
+    (and (> pid 1) (not= pid (.pid (java.lang.ProcessHandle/current))))))
+
 (defn- ^{:stratum 0} command-label
-  "First three argv words (\"git push -u\", \"gh pr create\"), for messages.
-   Later words can carry a PR body, so they are left out."
-  [args]
-  (str/join " " (take 3 args)))
+  "The program and its next two argv words (\"git push -u\", \"gh pr
+   create\"), for messages. For git the two words follow its global
+   options (-c and -C with their values, and any other word starting with
+   -), so the label names the subcommand (\"git cat-file --batch\"). Later
+   words can carry a PR body, so they are left out."
+  [[program & more]]
+  (let [words (if (= "git" program)
+                (loop [[word & others :as all] more]
+                  (cond
+                    (#{"-c" "-C"} word)                    (recur (rest others))
+                    (and word (str/starts-with? word "-")) (recur others)
+                    :else                                  all))
+                more)]
+    (str/join " " (cons program (take 2 words)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -124,27 +147,33 @@
 (defn- ^{:stratum 1} wait-recording-descendants
   "Wait up to `timeout-ms` for `done`, recording `proc`'s descendants every
    `poll-ms`. Returns [result observed-handles], with result ::timeout when
-   the deadline passed first."
+   the deadline passed first and ::interrupted when the calling thread was
+   interrupted while waiting."
   [^Process proc done timeout-ms]
   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
     (loop [observed #{}]
       (let [observed (into observed (descendants-of proc))
             left     (- deadline (System/currentTimeMillis))
-            result   (if (pos? left) (deref done (min poll-ms left) ::pending) ::timeout)]
+            result   (if (pos? left)
+                       (try (deref done (min poll-ms left) ::pending)
+                            (catch InterruptedException _ ::interrupted))
+                       ::timeout)]
         (if (= ::pending result)
           (recur observed)
           [result observed])))))
 
 (defn- ^{:stratum 1} destroy-all!
   "Forcibly kill every recorded descendant still alive, `proc`'s current
-   descendants, then `proc`. ProcessHandle checks the start time, so a
-   recorded pid reused by an unrelated process is not killed. Same approach
-   as phase-software-factory verify's helper; dag-executor's version is not
-   on its public interface."
+   descendants, then `proc`, each only when `signalable?`. ProcessHandle
+   checks the start time, so a recorded pid reused by an unrelated process
+   is not killed. Same approach as phase-software-factory verify's helper;
+   dag-executor's version is not on its public interface."
   [^Process proc observed]
-  (doseq [^java.lang.ProcessHandle h (into (set observed) (descendants-of proc))]
+  (doseq [^java.lang.ProcessHandle h (into (set observed) (descendants-of proc))
+          :when (signalable? h)]
     (.destroyForcibly h))
-  (.destroyForcibly proc))
+  (when (signalable? (.toHandle proc))
+    (.destroyForcibly proc)))
 
 (defn- ^{:stratum 1} release-readers!
   "Close `proc`'s stdout/stderr pipes so the futures copying them end even
@@ -174,27 +203,36 @@
 (defn ^{:stratum 2} run-bounded
   "Run argv `args` with empty stdin, `non-interactive-env`, and a deadline.
 
-   opts: :dir, :extra-env (merged over `non-interactive-env`), :timeout-ms
-   (default `default-timeout-ms`), :no-trace? (drop `trace-env-var?`
-   variables from the child's environment; set it for any call that
-   carries a credential). The child starts from `parent-env` without
-   `repository-env-vars`.
+   opts: :dir, :env (the environment the child starts from; default
+   `parent-env` without `repository-env-vars`), :extra-env (merged over
+   `non-interactive-env`), :in (stdin text or bytes; default empty), :out
+   (:string, the default, or :bytes for stdout as bytes; at the deadline
+   :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
+   :no-trace? (drop `trace-env-var?` variables from the child's
+   environment; set it for any call that carries a credential).
 
    Returns {:exit :out :err} when the process finishes. At the deadline it
    kills the process, its descendants, and any process recorded as a
    descendant while it ran; closes the output pipes; and returns
    {:exit `timeout-exit-code` :out \"\" :err <message> :timed-out? true
    :anomaly <:timeout anomaly> :readers-done? <bool>}. :readers-done? is
-   false when an output reader had to be cancelled. A process that cannot
-   be started throws, as `process/shell` does; callers already catch that."
-  [args {:keys [dir extra-env timeout-ms no-trace?]}]
+   false when an output reader had to be cancelled. An interrupt of the
+   calling thread while it waits kills the same processes and closes the
+   pipes, then throws InterruptedException; a thread already interrupted
+   gets it before anything starts (`:shell/interrupted-before-start`).
+   Either way the thread's interrupt flag is clear, as the JDK's own
+   blocking calls leave it. A process that cannot be started throws, as
+   `process/shell` does; callers already catch that."
+  [args {:keys [dir env extra-env in out timeout-ms no-trace?]}]
   (let [timeout-ms (or timeout-ms default-timeout-ms)
         label      (command-label args)
-        base-env   (cond->> (without-repository-env (parent-env))
+        interrupted #(InterruptedException. (msg/t % {:command label}))
+        _          (when (Thread/interrupted) (throw (interrupted :shell/interrupted-before-start)))
+        base-env   (cond->> (or env (without-repository-env (parent-env)))
                      no-trace? (into {} (remove #(trace-env-var? (key %)))))
         proc       (apply process/process
-                          (cond-> {:in  ""
-                                   :out :string
+                          (cond-> {:in  (or in "")
+                                   :out (or out :string)
                                    :err :string
                                    :env (merge base-env non-interactive-env extra-env)}
                             dir (assoc :dir (str dir)))
@@ -202,8 +240,13 @@
         ;; bb's process record has no timed deref, so wait on a future.
         done       (future @proc)
         [finished observed] (wait-recording-descendants (:proc proc) done timeout-ms)]
-    (if (not= ::timeout finished)
-      (select-keys finished [:exit :out :err])
+    (case finished
+      ::interrupted
+      (do (destroy-all! (:proc proc) observed)
+          (release-readers! proc done)
+          (throw (interrupted :shell/interrupted)))
+
+      ::timeout
       (let [message       (msg/t :shell/timed-out {:command label :timeout-ms timeout-ms})
             _             (destroy-all! (:proc proc) observed)
             readers-done? (release-readers! proc done)]
@@ -213,4 +256,6 @@
          :timed-out?    true
          :readers-done? readers-done?
          :anomaly       (anomaly/anomaly :timeout message
-                                         {:command label :timeout-ms timeout-ms})}))))
+                                         {:command label :timeout-ms timeout-ms})})
+
+      (select-keys finished [:exit :out :err]))))

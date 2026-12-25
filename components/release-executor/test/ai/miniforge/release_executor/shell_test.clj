@@ -31,13 +31,6 @@
   (let [h (java.lang.ProcessHandle/of (long pid))]
     (and (.isPresent h) (.isAlive ^java.lang.ProcessHandle (.get h)))))
 
-(defn- ^{:stratum 0} kill-if-alive
-  "Test cleanup: forcibly kill `pid` if it is still running."
-  [pid]
-  (let [h (java.lang.ProcessHandle/of (long pid))]
-    (when (.isPresent h)
-      (.destroyForcibly ^java.lang.ProcessHandle (.get h)))))
-
 (deftest ^{:stratum 0} finished-command-test
   (testing "a command that exits returns its exit code and output"
     (let [r (shell/run-bounded ["sh" "-c" "echo out; echo err >&2; exit 3"] {})]
@@ -56,6 +49,48 @@
         (is (= (str (fs/canonicalize dir))
                (str/trim (:out (shell/run-bounded ["pwd" "-P"] {:dir dir})))))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} options-test
+  (testing ":env is the environment the child starts from, :in its stdin, and :out :bytes keeps stdout as bytes"
+    (let [r (shell/run-bounded ["sh" "-c" "cat; echo \"${ONLY-unset} ${HOME-unset}\""]
+                               {:env {"ONLY" "x" "PATH" (System/getenv "PATH")} :in "in\n"})]
+      (is (= "in\nx unset\n" (:out r))))
+    (is (= [-1 10] (vec (:out (shell/run-bounded ["printf" "\\377\\n"] {:out :bytes})))))))
+
+(deftest ^{:stratum 0} signalable-test
+  (testing "this JVM and pid 1 are never signalled; a child it started may be"
+    (let [signalable? #'shell/signalable?
+          init  (.orElse (java.lang.ProcessHandle/of 1) nil)
+          child (.start (ProcessBuilder. ^java.util.List ["true"]))]
+      (.waitFor child)
+      (is (not (signalable? (java.lang.ProcessHandle/current))))
+      ;; A pid namespace or hidepid can hide pid 1; then there is nothing to check.
+      (when init
+        (is (not (signalable? init))))
+      (is (signalable? (.toHandle child))))))
+
+(deftest ^{:stratum 0} interrupted-thread-starts-nothing-test
+  (testing "a thread already interrupted gets InterruptedException naming the command before any start: a program that does not exist is never tried, and the flag is clear"
+    (let [dir     (fs/create-temp-dir {:prefix "shell-interrupted-"})
+          program (str (fs/path dir "no-such-program"))]
+      (try
+        (.interrupt (Thread/currentThread))
+        ;; Read the flag before any assertion: `is` clears a pending interrupt.
+        (let [thrown (try (shell/run-bounded [program "-x"] {}) nil
+                          (catch Exception e e))
+              flag?  (Thread/interrupted)]
+          (is (instance? InterruptedException thrown) "a start would have thrown IOException")
+          (is (str/includes? (str (ex-message thrown)) (str program " -x was not started")))
+          (is (not flag?)))
+        (finally (fs/delete-tree dir)))))
+  (testing "a git command is named by its subcommand, past git's global options"
+    (.interrupt (Thread/currentThread))
+    (let [thrown (try (shell/run-bounded ["git" "--no-replace-objects" "-c" "core.commitGraph=false"
+                                          "-C" "/nonexistent" "cat-file" "--batch" "--buffer"] {})
+                      nil
+                      (catch InterruptedException e e))]
+      (Thread/interrupted)
+      (is (str/starts-with? (str (ex-message thrown)) "git cat-file --batch was not started")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -104,9 +139,9 @@
                       ["sh" "-c" (str "sh -c 'sleep 30 & echo $! > " pid "; sleep 0.5'; sleep 30")]
                       {:timeout-ms 2000})
               helper (parse-long (str/trim (slurp pid)))]
-          (try
-            (is (:timed-out? r))
-            (is (true? (:readers-done? r)) "the stdout/stderr readers ended")
-            (is (wait-until-dead helper 3000) "the reparented helper is killed")
-            (finally (kill-if-alive helper))))
+          ;; No cleanup signal: the pid read from the file may name another
+          ;; process by now. A helper that survived ends with its sleep.
+          (is (:timed-out? r))
+          (is (true? (:readers-done? r)) "the stdout/stderr readers ended")
+          (is (wait-until-dead helper 3000) "the reparented helper is killed"))
         (finally (fs/delete-tree dir))))))

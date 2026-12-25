@@ -100,6 +100,16 @@
    child process. Args: []."
   shell/local-git-env)
 
+(def ^{:stratum 0} run-bounded
+  "Run argv `args` with a deadline, prompts off and empty stdin by default
+   (`ai.miniforge.release-executor.shell/run-bounded`): {:exit :out :err},
+   or, once the deadline killed the process and its descendants, exit 124
+   with :timed-out? true. An interrupt kills them too, then throws
+   InterruptedException with the thread's interrupt flag clear, as the
+   JDK's blocking calls do. Args: [args opts]; opts :dir :env :extra-env
+   :in :out :timeout-ms :no-trace?."
+  shell/run-bounded)
+
 (def ^{:stratum 0} pinned-object-args
   "Global git options that pin what an object id names and what a walk
    from it reaches: replace refs, the commit-graph file and pack bitmaps
@@ -140,7 +150,10 @@
   "The commit origin's branch names, via `git <git-args> ls-remote`.
    Args: [worktree-path branch github-token & [git-args]].
    Returns {:success? true :sha sha-or-nil} (nil: no such branch), or a
-   failure when origin cannot be asked or its fetch and push URLs differ."
+   failure when origin cannot be asked or its fetch and push URLs differ.
+   Reading those URLs is local and has a deadline: a read past it fails
+   with :timed-out?, an interrupted one with :interrupted? and the
+   thread's interrupt flag set again."
   git/remote-branch-sha!)
 
 (def ^{:stratum 0} create-pr!
