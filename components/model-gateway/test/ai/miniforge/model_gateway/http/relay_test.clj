@@ -24,6 +24,7 @@
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.io ByteArrayOutputStream IOException InputStream)
+   (java.util Arrays)
    (java.util.zip GZIPOutputStream)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -128,6 +129,23 @@
         (is (= ["data: one" "event: error\ndata: {\"type\":\"error\"}"] (events body))
             "the whole events before it are sent, and nothing of it or after it")))))
 
+(deftest ^{:stratum 2} test-an-unterminated-event-past-the-bound-stops-the-reads
+  ;; The held bytes stay within the bound: an event with no end is cut
+  ;; once it passes it, not read on until the body ends.
+  (let [reads (atom 0)
+        body  (proxy [InputStream] []
+                (read
+                  ([] (int \x))
+                  ([b] (.read ^InputStream this b 0 (alength ^bytes b)))
+                  ([b off len]
+                   (if (< (swap! reads inc) 10000)
+                     (let [n (min len 100)] (Arrays/fill ^bytes b (int off) (int (+ off n)) (byte 120)) n)
+                     -1)))
+                (close [] nil))
+        [out] (relay (ctx {:status 200 :headers sse :body body}))]
+    (is (= :upstream-interrupted (:reason out)))
+    (is (<= @reads 12) "1024 bytes at 100 a read")))
+
 (deftest ^{:stratum 2} test-a-closed-capsule-ends-the-relay-before-any-read
   (let [reads (atom 0)
         body  (proxy [InputStream] []
@@ -157,7 +175,7 @@
       (is (= (str/join chunks) body) (pr-str chunks)))))
 
 (deftest ^{:stratum 2} test-an-lf-completing-a-sent-cr-is-not-counted-against-the-next-event
-  (let [small #(assoc (ctx %) :max-event 9)]
+  (let [small #(assoc (ctx %) :max-event 7)]
     (doseq [chunks [["data:a\r\r\ndata:bb\r\r"] ["data:a\r\r" "\ndata:bb\r\r"] ["data:a\r\r" "\nda" "ta:bb\r\r"]]]
       (let [[out body] (streamed-text small chunks false)]
         (is (nil? (:reason out)) (pr-str chunks))
@@ -167,7 +185,7 @@
              (:reason (first (streamed-text small ["data:a\r\r" "\ndata:bbb\r\r"] false))))))))
 
 (deftest ^{:stratum 2} test-blank-lines-between-events-are-not-counted-against-the-next-event
-  (let [small #(assoc (ctx %) :max-event 9)]
+  (let [small #(assoc (ctx %) :max-event 7)]
     (doseq [chunks [["data:a\n\n\n" "data:bb\n\n"]
                     ["data:a\n\n\n\ndata:bb\n\n"]
                     ["data:\r\n\r\n\r\n" "\r\ndata:bb\n\n"]
@@ -179,6 +197,20 @@
     (testing "the bound still holds for the event after them"
       (is (= :upstream-interrupted
              (:reason (first (streamed-text small ["data:a\n\n\n" "data:bbb\n\n"] false))))))))
+
+(deftest ^{:stratum 2} test-one-event-has-one-outcome-wherever-it-is-split
+  ;; The bound counts an event's bytes without its line ends (N11-delta-2
+  ;; §5.8.7 item 4): 12 here, so `event:a` and `data:` (12) fit and
+  ;; `event:a` and `data:x` (13) do not, with any terminator, in two reads
+  ;; split at every point.
+  (let [small #(assoc (ctx %) :max-event 12)]
+    (doseq [eol                  ["\n" "\r\n" "\r"]
+            [lines reason]       [[["event:a" "data:"] nil] [["event:a" "data:x"] :upstream-interrupted]]
+            :let [whole (str "data:0" eol eol (str/join eol lines) eol eol)]
+            cut                  (range 1 (count whole))]
+      (let [[out body] (streamed-text small [(subs whole 0 cut) (subs whole cut)] false)]
+        (is (= reason (:reason out)) (pr-str whole cut))
+        (when-not reason (is (= whole body) (pr-str whole cut)))))))
 
 (deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
   (let [r (redact/redactor value fixture/token)]

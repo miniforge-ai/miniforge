@@ -27,9 +27,11 @@ never looks complete, and a refused or failed response carries none of the upstr
    2. `streamed!`: a `text/event-stream` response goes out in whole events. The relay holds the current
       event's bytes until the blank line that ends it (CRLF, LF or CR line ends), up to the context's
       `:max-event`, then redacts the event and sends it as one chunk. A CR at the end of a read ends its line at
-      once, as an SSE parser reads it, so an event ending in CR is sent without waiting for the next read. Line
-      ends that open an event, such as an extra blank line between events or the LF completing a CR already
-      sent, are sent with that event but not counted against its bound. Events
+      once, as an SSE parser reads it, so an event ending in CR is sent without waiting for the next read. An
+      event's size is its bytes without CR or LF (`event-size`), as #3359 defines it, so one
+      event has one outcome whatever its line ends and wherever the upstream split its reads. Line ends that
+      open an event, such as an extra blank line between events or the LF completing a CR already sent, are sent
+      with that event. Events
       are measured in order: the whole events before one past the bound are sent, and then the stream is
       interrupted. A cut upstream, an event past the bound, or a body that ends cleanly inside an event drops
       the partial event and ends the response with the context's interrupted event. A stream that ends after a
@@ -65,10 +67,13 @@ never looks complete, and a refused or failed response carries none of the upstr
    unfinished event after whole ones in the same read, are not sent while the whole events before them are;
    each line ending ends an event; every redaction form split across two chunks reaches the client as the
    token's form; an event reaches the client before the relay reads the next chunk, ending in LF, CR, or a CR
-   whose LF comes in the next read; that LF, in its own read or with the next event's start, is not counted
-   against a 9-byte bound that the next 9-byte event fits, and a 10-byte event after it still interrupts; the
-   same holds for extra blank lines between events, a blank line at the stream's start, and a CRLF that opens
-   an event split across reads; a capsule gone before the head is sent ends the relay with no body read.
+   whose LF comes in the next read; that LF, in its own read or with the next event's start, leaves a 7-byte
+   bound that the next 7-byte event fits, and an 8-byte event after it still interrupts; the same holds for
+   extra blank lines between events, a blank line at the stream's start, and a CRLF that opens an event split
+   across reads; an event at a 12-byte bound and one a byte over, with LF, CRLF and CR line ends and split in
+   two reads at every point, each get one outcome; an event with no end stops the reads once it passes the
+   bound; a capsule gone before the head is sent ends the relay with no body read. Counting the line ends, or
+   no bound on an unfinished event, fails the tests.
 3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt gzip
    body refused. The decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
    `206` get the gateway's own `502`. The upstream request carries the capsule's path, query and body; a query
@@ -88,8 +93,9 @@ No runtime change: nothing loads the component yet.
 ## Related Issues/PRs
 
 1. #3315 — N11-delta-2 §5.8 spec.
-2. #3325 — the gateway's request and response rules; this PR is stacked on it.
-3. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+2. #3359 — defines an event's size without line terminators; it merges before this PR.
+3. #3325 — the gateway's request and response rules; this PR is stacked on it.
+4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
 
 ## Checklist
 
