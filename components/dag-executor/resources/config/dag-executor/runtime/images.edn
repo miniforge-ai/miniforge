@@ -28,4 +28,10 @@
 
  :clojure {:image       "docker.io/miniforge/task-runner-clojure:latest"
            :dockerfile  "executor/docker/Dockerfile.task-runner-clojure"
-           :description "Full Clojure image with clj, bb, clj-kondo, node."}}
+           :description "Full Clojure image with clj, bb, clj-kondo, node."}
+
+ ;; Not a task image: the per-capsule model gateway sidecar runs from it
+ ;; (N11-delta-2 §5.8.4), whatever image the capsule uses.
+ :gateway {:image       "docker.io/miniforge/task-gateway:latest"
+           :dockerfile  "executor/docker/Dockerfile.task-gateway"
+           :description "Model gateway sidecar: the JDK base and bb, nothing else."}}
