@@ -69,6 +69,9 @@
           env-result
           (dag/ok {:executor executor
                    :environment-id (:environment-id (dag/unwrap env-result))
+                   ;; The capsule's own record, :egress/open? included, for
+                   ;; the run's governed egress warning (N11-delta-2 EG.41).
+                   :environment-metadata (:metadata (dag/unwrap env-result))
                    :sandbox-workdir "/workspace"}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -83,11 +86,12 @@
       (let [result (prepare-sandbox spec enriched-spec)]
         (if-not (dag/ok? result)
           [(assoc base-context :sandbox-error result) nil]
-          (let [{:keys [executor environment-id sandbox-workdir]} (dag/unwrap result)]
+          (let [{:keys [executor environment-id environment-metadata sandbox-workdir]} (dag/unwrap result)]
             (when-not quiet
               (println (display/colorize :green "  ✓ Sandbox container ready")))
             [(assoc base-context
                     :executor executor
                     :environment-id environment-id
+                    :environment-metadata environment-metadata
                     :sandbox-workdir sandbox-workdir)
              (sandbox-release-fn executor environment-id)]))))))
