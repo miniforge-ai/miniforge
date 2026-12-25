@@ -707,6 +707,12 @@
    as :oci/duration-ms."
   events/container-completed)
 
+;; Capsule egress events (N11-delta-2 §5.8.2)
+(def ^{:stratum 0} capsule-open-egress
+  "Build and return a :capsule/open-egress event envelope map naming, as
+   :capsule/id, a governed capsule whose egress is open."
+  events/capsule-open-egress)
+
 ;; Tool supervision events
 (def ^{:stratum 0} tool-use-evaluated
   "Build and return a :supervision/tool-use-evaluated event envelope map

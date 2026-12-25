@@ -524,10 +524,14 @@
    commit. A worktree that does not start at the pinned commit
    (`start-mismatch`) is released and throws the same anomaly.
 
+   A governed capsule whose egress is open is warned about once it is
+   acquired (`notifications/warn-open-egress!`): on the environment log,
+   and as an event for run `run-id` on `event-stream`.
+
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace]}]
+                       runtime-config resume-workspace event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
@@ -578,6 +582,8 @@
       (response/throw-anomaly! :anomalies.executor/acquisition-failed
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
+    (when (= :governed mode)
+      (notifications/warn-open-egress! env-logger event-stream run-id acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)

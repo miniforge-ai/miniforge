@@ -103,6 +103,8 @@
                                                              :bundle-path (or (:workspace/bundle-path event)
                                                                               (:workspace/commit-sha event)
                                                                               "(no archive path)")}))
+      :capsule/open-egress (ansi/colorize :yellow (messages/t :workflow-runner/capsule-open-egress
+                                                              {:capsule (:capsule/id event)}))
       :agent/started (ansi/colorize :cyan (messages/t :workflow-runner/agent-started
                                                       {:agent agent}))
       :agent/completed (ansi/colorize :green (messages/t :workflow-runner/agent-completed

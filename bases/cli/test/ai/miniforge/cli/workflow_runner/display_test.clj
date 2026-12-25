@@ -56,6 +56,15 @@
                                          :phase/outcome :completed})]
         (is (.contains line "PHASE:extract:completed"))))))
 
+(deftest ^{:stratum 0} open-egress-event-line-names-the-capsule-test
+  (testing "a :capsule/open-egress event prints the catalog warning naming
+            the capsule (N11-delta-2 EG.41)"
+    (let [line (sut/format-event-line {:event/type :capsule/open-egress
+                                       :capsule/id "miniforge-task-abcd1234"})]
+      (is (.contains line (messages/t :workflow-runner/capsule-open-egress
+                                      {:capsule "miniforge-task-abcd1234"})))
+      (is (.contains line "miniforge-task-abcd1234")))))
+
 (deftest ^{:stratum 0} workflow-runner-error-help-uses-message-catalog-test
   (testing "error help output is assembled from message resources"
     (with-redefs [messages/t (fn

@@ -6,6 +6,7 @@
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.logging.interface :as log]
+            [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-environment :as environment]
             [clojure.string :as str]
@@ -36,10 +37,38 @@
 (defn- ^{:stratum 0} persisted [reference]
   (dag/ok {:persisted? true :bundle-path reference :branch "fixture-branch"}))
 
+(defn- ^{:stratum 0} acquire-reporting-egress
+  "dag/acquire-environment! for an executor that reports `open?` as its
+   capsule's :egress/open? (nil: reports none)."
+  [open? executor _task-id _config]
+  (dag/ok {:environment-id (name executor) :workdir (name executor)
+           :metadata (if (some? open?) {:egress/open? open?} {})}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} capturing-logger [sink]
   (log/create-logger {:min-level :debug :output (partial capture! sink)}))
+
+(defn- ^{:stratum 1} acquisition-notices
+  "Acquire a `mode` environment whose executor reports `open?` as its
+   egress, the runtime stubbed. Returns the run id and the open-egress log
+   entries and events of that one acquisition."
+  [mode open?]
+  (let [sink (atom []) published (atom []) run-id (random-uuid)]
+    (with-redefs [environment/env-logger (log/create-logger {:min-level :debug :output (partial capture! sink)})
+                  dag/create-executor-registry identity
+                  dag/select-executor (fn [registry & _] (if (contains? registry :worktree) :worktree :capsule))
+                  dag/executor-type identity
+                  dag/acquire-environment! (partial acquire-reporting-egress open?)
+                  boundary/head-sha (constantly nil)
+                  events/publish! (fn [_stream event] (swap! published conj event))]
+      (environment/acquire-execution-environment! :fixture-workflow
+                                                  {:execution-mode mode
+                                                   :event-stream (events/create-event-stream)
+                                                   :run-id run-id}))
+    {:run-id run-id
+     :logs (filterv #(= :workflow/capsule-open-egress (:log/event %)) @sink)
+     :events (filterv #(= :capsule/open-egress (:event/type %)) @published)}))
 
 (deftest ^{:stratum 1} public-persistence-preserves-publication-interruption
   (let [failure (InterruptedException. "fixture publication interruption")]
@@ -85,5 +114,24 @@
         (is (= tier (get-in entry [:data :persist-tier])))
         (is (= (messages/system :env/persisted {:reference reference}) message))
         (is (str/includes? message reference))))))
+
+(deftest ^{:stratum 2} governed-open-egress-warns-once-naming-the-capsule
+  ;; N11-delta-2 EG.41 / TO 43. The executor reports open egress for no
+  ;; profile, :standard and :full (oci-cli-security-gate-test).
+  (let [{:keys [run-id logs events]} (acquisition-notices :governed true)
+        entry (first logs)]
+    (is (= 1 (count logs)))
+    (is (= :warn (:log/level entry)))
+    (is (= (messages/t :env/open-egress {:capsule "capsule"}) (:log/message entry)))
+    (is (str/includes? (:log/message entry) "capsule"))
+    (is (= [[:capsule/open-egress "capsule" run-id]]
+           (mapv (juxt :event/type :capsule/id :workflow/id) events)))))
+
+(deftest ^{:stratum 2} closed-or-unreported-egress-and-local-runs-do-not-warn
+  ;; :restricted and :none report closed egress (oci-cli-security-gate-test).
+  (doseq [[mode open?] [[:governed false] [:governed nil] [:local true]]]
+    (let [{:keys [logs events]} (acquisition-notices mode open?)]
+      (is (= [] logs) (str mode " " open?))
+      (is (= [] events) (str mode " " open?)))))
 
 (comment ::packaged-persistence-diagnostics)
