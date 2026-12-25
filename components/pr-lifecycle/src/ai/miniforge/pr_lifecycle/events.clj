@@ -24,8 +24,7 @@
   (:require
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.messages :as msg]
-   [ai.miniforge.resource-cleanup.interface :as cleanup]
-   [slingshot.slingshot :refer [try+]]))
+   [ai.miniforge.resource-cleanup.interface :as cleanup]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -84,22 +83,25 @@
          :subscribers {}
          :filters {}}))
 
+;; Plain `try`, a deliberate exception to rule 211, as in the event stream's
+;; `deliver-to-subscriber!`: a subscriber can throw anything, and `try+`
+;; never returns from an exception whose causes form a cycle.
 (defn- ^{:stratum 0} notify!
   "Call CALLBACK with EVENT when FILTER-FN accepts it. Anything either of
    them throws is logged, so a broken subscriber fails neither the publisher
    nor the other subscribers. An interrupt or a JVM Error is thrown on."
   [sub-id callback filter-fn event logger]
-  (try+
+  (try
     (when (filter-fn event)
       (callback event))
-    (catch Object _
-      (some-> (cleanup/fatal-cause (:throwable &throw-context)) cleanup/propagate!)
+    (catch Throwable e
+      (some-> (cleanup/fatal-cause e) cleanup/propagate!)
       (when logger
         (log/error logger :pr-lifecycle :event/callback-error
                    {:message (msg/system-t :event/subscriber-failed {})
                     :data {:subscriber-id sub-id
                            :event-type (:event/type event)
-                           :error (ex-message (:throwable &throw-context))}})))))
+                           :error (ex-message e)}})))))
 
 (defn ^{:stratum 0} subscribe!
   "Subscribe to events on the event bus.

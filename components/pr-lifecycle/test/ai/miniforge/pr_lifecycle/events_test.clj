@@ -252,6 +252,15 @@
         (is (= [{:subscriber-id :broken :event-type :pr/ci-passed :error "boom"}]
                (map :data (filter #(= :event/callback-error (:log/event %)) @logs)))))))
 
+  (testing "given a callback that throws an exception whose causes form a cycle → publish! still returns"
+    (let [bus   (events/create-event-bus)
+          event (events/ci-passed dag-id run-id task-id 1 "a")
+          inner (Exception. "inner")
+          outer (Exception. "outer" inner)]
+      (.initCause inner outer)
+      (events/subscribe! bus :broken (fn [_] (throw outer)))
+      (is (= event (deref (future (events/publish! bus event nil)) 5000 :never-returned)))))
+
   (doseq [fatal [(InterruptedException. "stop") (AssertionError. "broken")]]
     (testing (str "given a callback that fails with " fatal " → it is thrown on, and an
                    interrupt is set on the thread again")

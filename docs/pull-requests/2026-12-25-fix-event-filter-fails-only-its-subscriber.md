@@ -31,9 +31,11 @@ and the filters given to the event stream only compare values.
 ## Changes in Detail
 
 1. Both buses run the filter inside the same `try` as the callback.
-2. The PR lifecycle's bus does it in a new function, `notify!`, which uses `try+`. An
-   interrupt or a JVM error behind a subscriber's exception is thrown on, as the
-   monitor loop does since #3355. The bus used to log it and lose the interrupt.
+2. The PR lifecycle's bus does it in a new function, `notify!`. An interrupt or a JVM
+   error behind a subscriber's exception is thrown on, as the monitor loop does since
+   #3355. The bus used to log it and lose the interrupt. `notify!` keeps a plain `try`,
+   as the event stream does: `try+` never returns from an exception whose causes form
+   a cycle.
 3. Its log message moves to `system.edn`, and says "subscriber" because either
    function may have thrown.
 4. The event stream keeps its own rule for interrupts: log, then set the thread's
@@ -47,9 +49,10 @@ and the filters given to the event stream only compare values.
 1. `events_test.clj`: given a subscriber whose callback or filter throws, the error is
    logged with its subscriber, the other subscriber gets the event, and `publish!`
    returns it. Given one that fails with an interrupt or a JVM error, that is thrown on.
+   Given an exception whose causes form a cycle, `publish!` still returns.
 2. `publish_helpers_test.clj`: a filter that throws does not leave
    `deliver-to-subscriber!`, and the callback does not run.
-3. Eight deliberate breakages each fail a test.
+3. Nine deliberate breakages each fail a test.
 4. These tests pass under Babashka. CI runs them on the JVM.
 
 ## Deployment Plan
