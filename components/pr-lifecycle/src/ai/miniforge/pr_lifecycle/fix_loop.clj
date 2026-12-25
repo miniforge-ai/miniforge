@@ -23,7 +23,6 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
-   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
@@ -220,14 +219,11 @@
    refused fix was applied, deletes first: a regular file it created is
    deleted, and one it rewrote or deleted gets its bytes, permissions and
    directory back. Each path resolves again, as in `fix-file-bytes`; one
-   that cannot be put back is left as the fix wrote it, uncommitted. The
-   checks run even when an interrupt stopped the fix
-   (`bounded-git/uninterrupted`)."
+   that cannot be put back is left as the fix wrote it, uncommitted."
   [worktree-path before]
   (doseq [[path [content perms]] (sort-by (comp some? first val) before)
-          :let [full (bounded-git/uninterrupted
-                      #(or (policy-fs/safe-worktree-path worktree-path path)
-                           (policy-fs/safe-worktree-entry-path worktree-path path)))]
+          :let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                         (policy-fs/safe-worktree-entry-path worktree-path path))]
           :when full
           :let [p (.toPath (io/file full))]]
     (try+
@@ -385,8 +381,8 @@
    or deleted meanwhile is refused. The store is deleted afterwards.
    Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
    is true when the push hit its deadline or was interrupted (:timed-out?
-   or :interrupted?): it may have reached origin. Either way git and its
-   descendants were killed before the store is deleted."
+   or :interrupted?): it may have reached origin, and after an interrupt
+   git may still be running."
   [worktree-path git-env sha base branch objects]
   (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
                   (catch Exception _ nil))]

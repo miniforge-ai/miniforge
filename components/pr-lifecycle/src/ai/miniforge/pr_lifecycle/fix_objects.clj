@@ -22,11 +22,11 @@
    compares them here (`git-object`), not through git; `copy-object!`
    copies them, checked, into the store the fix's push reads."
   (:require
-   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.git-object :as git-object]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
@@ -45,17 +45,17 @@
 
 (defn ^{:stratum 0} batch-output
   "The result of `git cat-file --batch` asked for `oid` in
-   `worktree-path`, from `git-env`, objects pinned as for the fix's push
-   (`release/pinned-object-args`) and hooks off
-   (`git-dir/hooks-disabled-args`), its output as bytes, under
-   `bounded-git/timeout-ms`. Nil when git cannot start; exit 124 once the
-   deadline killed it; :interrupted? true when interrupted, the thread's
-   interrupt flag set again (`bounded-git/run`), so the next read starts
-   no git."
+   `worktree-path`, with `git-env` as its whole environment, objects
+   pinned as for the fix's push (`release/pinned-object-args`) and hooks
+   off (`git-dir/hooks-disabled-args`), its output as bytes. Nil when git
+   cannot start."
   [worktree-path git-env oid]
-  (let [env  (merge git-env release/pinned-object-env)
+  (let [dir  (str worktree-path)
+        env  (merge git-env release/pinned-object-env)
+        in   (str oid "\n")
+        opts {:dir dir :env env :in in :out :bytes}
         args (concat release/pinned-object-args git-dir/hooks-disabled-args ["cat-file" "--batch"])]
-    (try+ (bounded-git/run worktree-path env args {:in (str oid "\n") :out :bytes})
+    (try+ (apply process/sh opts "git" args)
           (catch Exception _ nil))))
 
 (defn ^{:stratum 0} write-object!

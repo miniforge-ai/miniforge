@@ -52,16 +52,14 @@
    can run post-index-change) and with objects pinned as the push reads them
    (`release/pinned-object-args`), so HEAD's tree is the one the push
    sends; staging uses literal pathspecs, so a name with glob
-   characters stages only itself. Every git command runs under
-   `bounded-git/timeout-ms` (`bounded-git/run`): one past it, as on a FIFO,
-   is killed and its step fails. The commit steps return dag results."
+   characters stages only itself. The commit steps return dag results."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.process :as process]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -124,7 +122,8 @@
    `worktree-path` and of its lock file, from `git rev-parse
    --absolute-git-dir`; nil when git cannot say."
   [worktree-path environment]
-  (let [r (bounded-git/run worktree-path (git-env environment nil) ["rev-parse" "--absolute-git-dir"])]
+  (let [r (process/sh {:dir (str worktree-path) :env (git-env environment nil)}
+                      "git" "rev-parse" "--absolute-git-dir")]
     (when (zero? (:exit r))
       (let [git-dir (str/trim-newline (str (:out r)))]
         {:index (str (io/file git-dir "index"))
@@ -134,14 +133,20 @@
   "Exit code of `git <fix-git-args> <args>` in `worktree-path`, with
    GIT_INDEX_FILE set to `index`."
   [worktree-path environment index args]
-  (:exit (bounded-git/run worktree-path (git-env environment index) (concat fix-git-args args))))
+  (:exit (apply process/shell
+                {:dir (str worktree-path) :continue true :out :string :err :string
+                 :env (git-env environment index)}
+                "git" (concat fix-git-args args))))
 
 (defn ^{:stratum 1} git-result
   "`git <fix-git-args> <args>` in `worktree-path`, with GIT_INDEX_FILE
    set to `index` when given: dag/ok of its trimmed stdout, or dag/err
    :git-failed with its trimmed stderr, redacted."
   [worktree-path environment index & args]
-  (let [r (bounded-git/run worktree-path (git-env environment index) (concat fix-git-args args))]
+  (let [r (apply process/shell
+                 {:dir (str worktree-path) :continue true :out :string :err :string
+                  :env (git-env environment index)}
+                 "git" (concat fix-git-args args))]
     (if (zero? (:exit r))
       (dag/ok (str/trim (str (:out r))))
       (dag/err :git-failed (redaction/redact (str/trim (str (:err r))))))))
@@ -154,8 +159,10 @@
   (let [args (if (= :delete action)
                ["rm" "--cached" "--quiet" "--ignore-unmatch" "--" path]
                ["add" "--" path])
-        r    (bounded-git/run worktree-path (git-env environment index)
-                             (concat fix-git-args ["--literal-pathspecs"] args))]
+        r    (apply process/shell
+                    {:dir (str worktree-path) :continue true :out :string :err :string
+                     :env (git-env environment index)}
+                    "git" (concat fix-git-args ["--literal-pathspecs"] args))]
     (when-not (zero? (:exit r))
       (str path ": " (str/trim (str (:err r)))))))
 
