@@ -165,6 +165,15 @@ No configuration change by operators. They should know of these behavior changes
 3. A launch that names no `:image` now runs Alpine 3.25 pinned by digest, pulled when missing, instead of
    `alpine:latest`.
 
+### Known Limits
+
+1. A registry that mirrors Docker Hub, named as the host of a digest reference or set as a mirror in the runtime's
+   registries configuration, can still serve a pull of a non-task repository. Such a pull is content-addressed, so
+   it gets exactly the image the digest names. Only the operator's own configuration can name such a mirror.
+2. An acquisition still runs whatever image is present under a task image's name, whether it was built here or
+   pulled by something else. The stacked follow-up builds each task image once per process and runs it by the id of
+   that build.
+
 ## Related Issues/PRs
 
 1. #3316 also edits `runtime/registry.edn` (Podman's `:flags`). Whichever merges second has a one-line conflict.
