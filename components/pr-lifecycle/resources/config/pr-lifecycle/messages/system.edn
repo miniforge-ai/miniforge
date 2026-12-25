@@ -33,7 +33,7 @@
   :poller/new-comments
   "{count} new comment(s) on PR #{pr-number}"
 
-  ;; monitor-loop — the loop finished and exited (all paths: no-open-prs, manual stop, completed)
+  ;; monitor-loop — the loop ended without a throw (no open PRs, or a manual stop)
   :loop/stopped
   "PR monitor loop stopped"
 

@@ -107,16 +107,6 @@
   [_worktree-path _pr-numbers]
   (dag/ok {:prs []}))
 
-(defn- ^{:stratum 0} poll-prs-error-then-empty
-  "Returns a poll-prs stub that fails once then returns empty on subsequent calls."
-  []
-  (let [call-count (atom 0)]
-    (fn [_worktree-path _pr-numbers]
-      (if (zero? @call-count)
-        (do (swap! call-count inc)
-            (dag/err :gh-command-failed "network error"))
-        (dag/ok {:prs []})))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} one-pr-then-empty
@@ -288,15 +278,18 @@
 (deftest ^{:stratum 1} an-interrupt-or-a-jvm-error-ends-the-loop-test
   (doseq [fatal [(InterruptedException. "stop") (AssertionError. "broken")]]
     (testing (str "given a handler's exception caused by " fatal " → it leaves
-                   the loop, and an interrupt is set on the thread again")
+                   the loop, which ends as failed, and an interrupt is set again")
       (with-redefs [poller/poll-open-prs (let [polls (atom [[fake-pr]])]
                                            (fn [& _] (dag/ok {:prs (ffirst (swap-vals! polls rest))})))
                     poller/poll-pr-for-new-comments
                     (fn [& _] (dag/ok {:new-comments [(change-request 1)] :watermarks {}}))
                     poller/save-watermarks! identity
                     handlers/route-comment (fn [& _] (throw (ex-info "handler" {} fatal)))]
-        (let [left (try+ (sut/run-monitor-loop (make-test-monitor) "bot") (catch Throwable t t))]
-          (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left])))))))
+        (let [bus     (events/create-event-bus)
+              monitor (make-test-monitor {:event-bus bus})
+              left    (try+ (sut/run-monitor-loop monitor "bot") (catch Throwable t t))]
+          (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left]))
+          (is (= [:failed false] [(:stop/reason (last (:events @bus))) (sut/monitor-running? monitor)])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -420,19 +413,14 @@
 ;; ---------------------------------------------------------------------------
 ;; (8) pr-numbers dispatch: poll error triggers retry
 (deftest ^{:stratum 2} pr-numbers-poll-error-retries-test
-  (testing "with :pr-numbers and a poll error, the loop retries before stopping"
-    (let [monitor          (make-test-monitor {:pr-numbers #{55}})
-          stub             (poll-prs-error-then-empty)
-          poll-prs-calls   (atom 0)]
+  (testing "given a poll that fails, then one that finds no PR → the loop polled twice"
+    (let [monitor (make-test-monitor {:pr-numbers #{55}})
+          polls   (atom 0)]
       (run-with-stubs-pr-numbers
        monitor
-       (fn [wp nums]
-         (swap! poll-prs-calls inc)
-         (stub wp nums)))
-      ;; The stub errors on call 1 (triggering retry-after-poll-error!) and
-      ;; returns empty on call 2 (stopping the loop).  At least 2 calls are
-      ;; required to exercise the retry path.
-      (is (>= @poll-prs-calls 2)
-          "poll-prs must be called at least twice — once failing, once succeeding")
-      (is (= :no-open-prs (:stop-reason @monitor))
-          "loop stops with :no-open-prs after the empty-poll following the error"))))
+       (fn [& _]
+         (if (= 1 (swap! polls inc))
+           (dag/err :gh-command-failed "network error")
+           (dag/ok {:prs []}))))
+      (is (= 2 @polls))
+      (is (= :no-open-prs (:stop-reason @monitor))))))

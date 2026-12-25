@@ -169,20 +169,21 @@
   "Run the PR monitor loop continuously until stopped.
 
    Emits loop-started on entry and loop-stopped on exit (covering all exit
-   paths — no-open-prs, manual stop, or normal completion). The stop reason
-   is written to the monitor atom by whichever path triggers the exit."
+   paths — no-open-prs, manual stop, or a throw). The stop reason is
+   written to the monitor atom by whichever path triggers the exit; a throw
+   writes none and is reported as :failed."
   [monitor author]
   (let [{:keys [logger]} (:config @monitor)]
     ;; Clear any :stop-reason from a prior run on this atom so loop-stopped
-    ;; reports THIS run's reason (nil → :completed at exit), not a stale one.
+    ;; reports THIS run's reason (nil → :failed at exit), not a stale one.
     (swap! monitor assoc :running? true :started-at (java.util.Date.) :stop-reason nil)
     (state/log-loop-start! monitor author)
     (state/emit! monitor (mevents/loop-started nil (:config @monitor)))
     ;; `recur`, so a monitor that polls for days does not grow the stack.
-    (loop []
-      (when (step-monitor-loop! monitor author)
-        (recur)))
-    (state/emit! monitor (mevents/loop-stopped nil (get @monitor :stop-reason :completed)))
+    (cleanup/finish!
+     #(loop [] (when (step-monitor-loop! monitor author) (recur)))
+     #(let [{:keys [stop-reason]} (swap! monitor assoc :running? false)]
+        (state/emit! monitor (mevents/loop-stopped nil (or stop-reason :failed)))))
     (when logger
       (log/info logger :pr-monitor :loop/stopped
                 {:message (msg/system-t :loop/stopped {})

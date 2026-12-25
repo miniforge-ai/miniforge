@@ -41,7 +41,9 @@ loop needs a way to be told which PRs are its own.
 4. A comment handler that throws no longer costs the PR its other new comments. The
    error is logged with its PR and comment, counts as a failed attempt, and the next
    comment is handled. Items 3 and 4 do not hold for an interrupt or a JVM error:
-   those end the loop. An interrupt used to be logged as one PR's failure.
+   those end the loop. An interrupt used to be logged as one PR's failure. A loop
+   that ends by a throw is no longer marked as running, and it emits `loop-stopped`
+   with the reason `:failed`; on main it does neither.
 5. The cycle saves how far it has read a PR's comments after classifying the new
    ones; it used to do so before. Comments that could not be classified are read
    again at the next poll. It still saves before any comment is handled, because a
@@ -86,7 +88,8 @@ Two limits, which main has too:
    7. Given two monitors of one repository, the one that saved last does not see the
       other's handled comments as new.
    8. Given a handler's exception caused by an interrupt or a JVM error, that cause
-      leaves the loop, and an interrupt is set on the thread again.
+      leaves the loop, an interrupt is set on the thread again, and the monitor
+      reports that it stopped as `:failed`.
 2. The tests for the monitor loop, its handlers and the poller pass under Babashka.
    CI runs them on the JVM.
 3. Twenty-two deliberate breakages of the loop and the cycle each fail a test.
