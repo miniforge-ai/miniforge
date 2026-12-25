@@ -131,8 +131,8 @@ No configuration change. Every governed run now prints the warning for its capsu
 Where it shows: the run's environment step comes before the run publishes `:workflow/started`, so after the run's
 header and any preflight output, the warning is the first line of the run, ahead of "workflow started" and every
 phase. With `--sandbox` it follows the sandbox setup lines. The CLI line is on stderr. The environment log is a
-stdout logger, so its warn line prints just before it. A DAG run warns once for each task's capsule, since each
-task's sub-workflow acquires its own; a sub-workflow is not given its parent's capsule.
+stdout logger, so its warn line prints just before it. The warning covers the capsule a run acquires for itself and
+the capsule `--sandbox` acquires.
 
 Output modes: a governed run comes only from `mf run <spec>`, which runs with neither `--quiet` nor `--json`
 (`run-spec-workflow` passes `:quiet false`). The named-workflow path that has `--json` runs local only, and chain,
