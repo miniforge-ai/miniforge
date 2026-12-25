@@ -212,6 +212,21 @@
         (is (= reason (:reason out)) (pr-str whole cut))
         (when-not reason (is (= whole body) (pr-str whole cut)))))))
 
+(deftest ^{:stratum 2} test-a-blank-line-split-across-a-later-read-ends-its-event-once
+  ;; Each read is scanned with the 3 bytes before it, and the unfinished
+  ;; event's size is carried from read to read (`sse/split-events`).
+  ;; `event:a` and `data:x` (13) fit a 13-byte bound and `event:a` and
+  ;; `data:xy` (14) do not, wherever the CRLFCRLF after them falls.
+  (let [small #(assoc (ctx %) :max-event 13)
+        blank "\r\n\r\n"]
+    (doseq [[data reason] [["data:x" nil] ["data:xy" :upstream-interrupted]]
+            k             (range (inc (count blank)))
+            :let [chunks ["event:a\r\nda" (str (subs data 2) (subs blank 0 k)) (str (subs blank k) "data:y\r\n\r\n")]]]
+      (testing (str "given " (pr-str chunks) " → " (or reason "relayed whole"))
+        (let [[out body] (streamed-text small chunks false)]
+          (is (= reason (:reason out)))
+          (when-not reason (is (= (str/join chunks) body))))))))
+
 (deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
   (let [r (redact/redactor value fixture/token)]
     (doseq [v (remove nil? (redact/forms (.getBytes ^String value "UTF-8")))

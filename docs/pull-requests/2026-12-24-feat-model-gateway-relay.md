@@ -28,7 +28,7 @@ never looks complete, and a refused or failed response carries none of the upstr
       event's bytes until the blank line that ends it (CRLF, LF or CR line ends), up to the context's
       `:max-event`, then redacts the event and sends it as one chunk. A CR at the end of a read ends its line at
       once, as an SSE parser reads it, so an event ending in CR is sent without waiting for the next read. An
-      event's size is its bytes without CR or LF (`event-size`), as #3359 defines it, so one
+      event's size is its bytes without CR or LF (`sse/event-size`), as #3359 defines it, so one
       event has one outcome whatever its line ends and wherever the upstream split its reads. Line ends that
       open an event, such as an extra blank line between events or the LF completing a CR already sent, are sent
       with that event. Events
@@ -36,7 +36,10 @@ never looks complete, and a refused or failed response carries none of the upstr
       interrupted. A cut upstream, an event past the bound, or a body that ends cleanly inside an event drops
       the partial event and ends the response with the context's interrupted event. A stream that ends after a
       whole event ends cleanly. If the response head cannot be sent, the capsule has gone and the relay stops
-      before reading the body.
+      before reading the body. The unsent text is kept in one buffer that each read appends to, and
+      `sse/split-events` scans only the new read and the 3 bytes before it, since a blank line is at most 4
+      bytes, and carries the unfinished event's size from read to read. Each read therefore costs its own
+      length, and an event that arrives in many small reads is not copied and rescanned on each one.
    3. `buffered`: any other response is read to its end, up to `:max-body`, decoded from gzip or deflate, and
       redacted, then sent whole. The decoding stream is closed when the read ends, the cap included. A body cut
       short, too large or undecodable gets the gateway's own `502` and none of the body, because http-kit cannot
@@ -51,12 +54,15 @@ never looks complete, and a refused or failed response carries none of the upstr
       with `502`, and returns the status and reason for the request's evidence line.
    6. `gateway-response`: the gateway's own response, with the reason in `X-Miniforge-Egress-Refused` and
       catalog text that quotes nothing from the upstream.
-2. `messages` and `config/model-gateway/messages/en-US.edn`: the gateway's catalog, loaded through the shared
+2. `sse`, new: the event framing `streamed!` uses, in its own namespace so `http/relay` keeps three layers.
+   `event-ends` finds blank lines from a given index, `event-size` measures an event, and `split-events`
+   combines them for one read. `program-files` lists it.
+3. `messages` and `config/model-gateway/messages/en-US.edn`: the gateway's catalog, loaded through the shared
    `messages` component. `program-files` lists the catalog and the two `messages` component files, so the
    sidecar has them; the interface test now reads `ns` forms from `.clj` entries only.
-3. `deps.edn` files: the component gains `resources` and the `messages` dependency. `bb.edn`'s `miniforge` task
+4. `deps.edn` files: the component gains `resources` and the `messages` dependency. `bb.edn`'s `miniforge` task
    lists `components/model-gateway/resources` beside its `src`.
-4. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the relay tests under babashka.
+5. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the relay tests under babashka.
 
 ## Testing Plan
 
@@ -72,8 +78,14 @@ never looks complete, and a refused or failed response carries none of the upstr
    extra blank lines between events, a blank line at the stream's start, and a CRLF that opens an event split
    across reads; an event at a 12-byte bound and one a byte over, with LF, CRLF and CR line ends and split in
    two reads at every point, each get one outcome; an event with no end stops the reads once it passes the
-   bound; a capsule gone before the head is sent ends the relay with no body read. Counting the line ends, or
-   no bound on an unfinished event, fails the tests.
+   bound; a capsule gone before the head is sent ends the relay with no body read; an event at a 13-byte bound
+   and one a byte over, read in three parts with its CRLFCRLF split 0 to 4 bytes into the second, each get one
+   outcome. Counting the line ends, or no bound on an unfinished event, fails the tests. Nine mutants of
+   `split-events` and `streamed!` were run under babashka: no lookback, no carried size, a clean end with an
+   unfinished event, no removal of sent text, a size not reset after an end, the rest measured to the wrong
+   index, no bound on the rest, and a strict bound are each killed. A 1-byte lookback survives and is
+   equivalent: the last byte of a line end is a line end itself. The cost itself has no test; Test Obligation
+   48's split tests cover the correctness across reads.
 3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt gzip
    body refused. The decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
    `206` get the gateway's own `502`. The upstream request carries the capsule's path, query and body; a query
