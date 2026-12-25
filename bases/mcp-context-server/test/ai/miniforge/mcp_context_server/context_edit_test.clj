@@ -91,6 +91,36 @@
     (edit "a.clj" "(ns a)" "(ns b)")
     (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "a.clj"}))))))
 
+(deftest ^{:stratum 1} every-spelling-of-a-path-is-one-cached-file-test
+  (let [source (io/file (.getParentFile ^java.io.File *worktree*) "source")
+        file   (io/file *worktree* "src/a.clj")]
+    (swap! cache/cache-state assoc :source-root (str source))
+    (io/make-parents (io/file source "src/a.clj"))
+    (spit (io/file source "src/a.clj") "(ns a)")
+    (.mkdirs (io/file *worktree* "src"))
+    (Files/createSymbolicLink (.toPath (io/file *worktree* "link.clj")) (.toPath file) no-attributes)
+    (doseq [spelling ["src/a.clj" "./src/a.clj" "src/../src/a.clj" "link.clj" (str file)]]
+      (testing (str "given a file read as src/a.clj and changed as " spelling " → a read and a search return the change")
+        (spit file "(ns a)")
+        (swap! cache/cache-state assoc :files {} :mtimes {})
+        (cache/handle-context-read {"path" "src/a.clj"})
+        (let [response (edit spelling "(ns a)" "(ns b)")]
+          (is (not (:isError response)) (response-text response)))
+        (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "src/a.clj"}))))
+        (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "./src/a.clj"}))))
+        (is (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns b" "path" "./src/a.clj"})) "(ns b)"))))
+    (testing "given a search by absolute path in a file nobody has read → it is found, and cached under that one name"
+      (swap! cache/cache-state assoc :files {} :mtimes {})
+      (let [text (response-text (cache/handle-context-grep {"pattern" "ns a" "path" (str (io/file source "src/a.clj"))}))]
+        (is (str/ends-with? text "src/a.clj:1:(ns a)")))
+      (is (= {"src/a.clj" "(ns a)"} (:files @cache/cache-state))))
+    (testing "given a cache an earlier phase wrote with another spelling → it is that file's entry"
+      (let [artifacts (io/file (.getParentFile ^java.io.File *worktree*) "artifacts")]
+        (.mkdirs artifacts)
+        (spit (io/file artifacts "context-cache.edn") (pr-str {:files {"./src/a.clj" "(ns loaded)"}}))
+        (cache/load-cache! (str artifacts) (str source))
+        (is (= {"src/a.clj" "(ns loaded)"} (:files @cache/cache-state)))))))
+
 (deftest ^{:stratum 1} an-edit-of-something-other-than-a-text-file-is-refused-test
   (testing "given no file at the path → refused, and none is created"
     (let [response (edit "missing.clj" "a" "b")]

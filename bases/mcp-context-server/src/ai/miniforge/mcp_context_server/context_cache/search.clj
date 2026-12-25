@@ -52,11 +52,12 @@
    (`--pre=<cmd>` would run a program on every file); a path outside
    source-root is refused. With no path, `.` is passed explicitly: rg
    given no path searches stdin when it is a pipe, which it is under
-   shell/sh. Returns vector of {:path :line-number :text} or nil."
+   shell/sh. `-H` prints the file's name for a search of one file, which rg
+   otherwise leaves out. Returns vector of {:path :line-number :text} or nil."
   [pattern-str target-path glob-filter]
   (try
     (when (or (nil? target-path) (state/confined-path (state/source-root) target-path))
-      (let [args (cond-> ["rg" "--no-heading" "-n" "-e" pattern-str]
+      (let [args (cond-> ["rg" "--no-heading" "-H" "-n" "-e" pattern-str]
                    glob-filter (into ["--glob" glob-filter])
                    true        (conj "--" (or target-path ".")))
             {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]))]
@@ -103,10 +104,11 @@
    Records a miss for each newly cached file."
   [results pattern-str known-files]
   (doseq [path (distinct (map :path results))
-          :when (not (contains? known-files path))]
+          :let [key (state/source-key path)]
+          :when (not (contains? known-files key))]
     (try
       (let [content (slurp (state/resolve-source-path path))]
-        (read-write/cache-put! path content)
+        (read-write/cache-put! key content)
         (state/record-miss! "context_grep" {:path path :pattern pattern-str}
                       (text/estimate-tokens content)))
       (catch Exception _ nil))))
@@ -134,10 +136,11 @@
    cache any newly discovered files, and record misses."
   [pattern-str target-path glob-filter]
   (let [files         (state/cached-files)
-        searchable    (filter-cached-files files target-path glob-filter)
+        target-key    (some-> target-path state/source-key)
+        searchable    (filter-cached-files files target-key glob-filter)
         cache-results (search-cached-files searchable pattern-str)]
     (cond
-      (and target-path (nil? (state/resolve-source-path target-path)))
+      (and target-path (nil? target-key))
       []
 
       (seq cache-results)

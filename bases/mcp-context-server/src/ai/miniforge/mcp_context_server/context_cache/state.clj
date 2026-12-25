@@ -28,8 +28,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Stateful cache operations
-;; Cache atom holding :files (path → content), :mtimes (path → epoch-ms of the
-;; file when its content was cached, for write-invalidation), :misses
+;; Cache atom holding :files (`cache-key` → content), :mtimes (`cache-key` →
+;; epoch-ms of the file when its content was cached, for write-invalidation), :misses
 ;; (recorded cache misses), and :reads (every context_read resolution, hit or
 ;; miss — the recorded-flows half of the Codex SPEC §7.4 blackboard contract:
 ;; whether an agent consulted a pinned artifact must be an answerable
@@ -40,19 +40,11 @@
 
 (def ^{:stratum 0} ^:private persistent-cache-relpath ".miniforge/context-cache.edn")
 
-(defn ^{:stratum 0} confined-path
-  "Resolve `path` against `root` (an absolute path is taken as is) and
-   return it when it canonicalizes to `root` or somewhere beneath it, else
-   nil. Canonicalizing resolves `..` and symlinks, so neither steps out."
-  [root path]
-  (when path
-    (let [f        (io/file path)
-          resolved (if (.isAbsolute f) f (io/file root path))
-          root-c   (.getCanonicalPath (io/file root))
-          target-c (.getCanonicalPath resolved)]
-      (when (or (= target-c root-c)
-                (str/starts-with? target-c (str root-c java.io.File/separator)))
-        (.getPath resolved)))))
+(defn- ^{:stratum 0} from-root
+  "The file `path` names: `path` itself when absolute, else beneath `root`."
+  ^java.io.File [root path]
+  (let [f (io/file path)]
+    (if (.isAbsolute f) f (io/file root path))))
 
 (defn- ^{:stratum 0} linked-entry
   "The first entry on the way from `root` down to `relpath` (`root` itself
@@ -88,6 +80,28 @@
            (catch Exception _ nil)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} confined-path
+  "Resolve `path` against `root` (an absolute path is taken as is) and
+   return it when it canonicalizes to `root` or somewhere beneath it, else
+   nil. Canonicalizing resolves `..` and symlinks, so neither steps out."
+  [root path]
+  (when path
+    (let [resolved (from-root root path)
+          root-c   (.getCanonicalPath (io/file root))
+          target-c (.getCanonicalPath resolved)]
+      (when (or (= target-c root-c)
+                (str/starts-with? target-c (str root-c java.io.File/separator)))
+        (.getPath resolved)))))
+
+(defn ^{:stratum 1} cache-key
+  "The cache's name for the file `path` names from `root`: its path beneath
+   `root` with `.`, `..` and symlinks resolved, and `/` between the parts.
+   All spellings of a file have this one name, so a write under one of them
+   replaces what a read under another cached."
+  [root path]
+  (let [canonical #(.toPath (.getCanonicalFile ^java.io.File %))]
+    (str/join "/" (.relativize (canonical (io/file root)) (canonical (from-root root path))))))
 
 (defn ^{:stratum 1} reset-state!
   "Reset cache state. Intended for test isolation."
@@ -181,9 +195,9 @@
            (some? basis) (assoc :basis basis))))
 
 (defn ^{:stratum 1} cache-get
-  "Get cached content for a path, or nil if not cached."
-  [path]
-  (get-in @cache-state [:files path]))
+  "Get the content cached under `key` (`cache-key`), or nil if not cached."
+  [key]
+  (get-in @cache-state [:files key]))
 
 (defn ^{:stratum 1} cached-files
   "Return the current files map from the cache."
@@ -205,6 +219,14 @@
    repository the agent works on."
   [path]
   (confined-path (source-root) path))
+
+(defn ^{:stratum 2} source-key
+  "The cache's name for a path the agent reads, or nil when the path would
+   land outside source-root (`resolve-source-path`)."
+  [path]
+  (let [root (source-root)]
+    (when (confined-path root path)
+      (cache-key root path))))
 
 (defn ^{:stratum 2} save-cache!
   "Persist the accumulated in-memory cache (pre-populated + read-through

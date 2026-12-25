@@ -71,8 +71,9 @@ Required delivery sequence:
    - **Existing file: `mcp__context__context_edit`.** Pass the path, the exact
      text to replace and the text to put there; the rest of the file stays as
      it is. Make one call for each place you change. The text to replace must
-     occur once in the file: copy it from `mcp__context__context_read` and
-     include enough of the lines around it. Do not send an existing file whole
+     occur once in the file, so include enough of the lines around it. Copy it
+     from the 'Existing Files' section when it is there and you have not changed
+     the file yet, else from `mcp__context__context_read`. Do not send an existing file whole
      to change a few lines of it: code you retype by hand comes back altered in
      places you did not mean to touch.
    - **New file, or one you are rewriting from top to bottom:
@@ -177,13 +178,13 @@ If `Write` is unavailable, the same EDN map in your final message is an
 acceptable fallback. The runtime normalizes both paths.
 
 Only use this when ALL acceptance criteria are already met by existing code.
-If even partial changes are needed, proceed with normal file delivery (step 1:
-`Write` for new files, `Bash` for existing ones).
+If even partial changes are needed, proceed with normal file delivery (step 1).
 
 ## CRITICAL: Do NOT Re-Read Files Already In This Prompt
 
 The 'Existing Files' section below contains the FULL SOURCE CODE of every file you need.
-**Do NOT use Read, mcp__context__context_read, or any tool to re-read files whose content is already here.**
+**Do NOT use Read, mcp__context__context_read, or any tool to re-read files whose content is already here,
+unless you have changed them since.**
 Start writing code IMMEDIATELY based on what is provided. If you need one additional file
 not listed, read it — but your FIRST tool call should be writing code,
 not reading files you already have.

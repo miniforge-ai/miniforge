@@ -35,7 +35,8 @@ moved in a function it was not asked to change:
 ```
 
 The file still parses, so the syntax and lint gates passed. Verify then failed
-with 76 test failures, after 8.8 minutes, and the implementer started again.
+with 76 test failures, after 8.8 minutes, and the implementer started again. It
+found the parenthesis, retyped the file, and left out a closing one elsewhere.
 
 ## Changes in Detail
 
@@ -43,6 +44,8 @@ with 76 test failures, after 8.8 minutes, and the implementer started again.
 |------|--------|
 | `mcp_context_server/context_cache.clj` | `handle-context-edit`. `with-write-target` holds the path check and the error response that `handle-context-write` had, and both use it. |
 | `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, and `utf-8-content`. |
+| `context_cache/state.clj` | `cache-key`: the one name the cache has for a file, whatever spelling of its path a call uses. Reads, writes, searches and the loaded cache go through it. |
+| `context_cache/search.clj` | A search of one file that was not cached names that file (`rg -H`). |
 | `context_cache/text.clj` | `count-occurrences`. |
 | `tool-registry.edn`, `messages/en-US.edn`, `server.clj` | The tool's definition, its answers and its registration. |
 | `agent/tool-policy.edn` | Each role that has `context_write` has `context_edit`. The hook checks its path the same way, and OpenCode maps it to the same permission. |
@@ -59,6 +62,15 @@ The edit writes nothing, and says why, when:
 3. The path leads out of the worktree.
 4. The new text is the same as the old.
 
+The cache kept text under the path as the caller wrote it. When the server reads
+one checkout and writes another, a change made as `./a.clj`, or by absolute
+path, left the text cached for `a.clj` as it was, and the next edit would copy
+from it (found by Copilot).
+
+A search of one file printed its line number as the path and dropped the text,
+because ripgrep names no file when it is given only one. The test for the cache
+name found this.
+
 ## Known limits
 
 1. `context_read` returns lines without carriage returns, so a multi-line text
@@ -73,14 +85,15 @@ The edit writes nothing, and says why, when:
 ## Testing Plan
 
 1. `context_edit_test`: an edit changes only its place, in a file with CRLF
-   lines, text outside ASCII and no final newline. A read after it returns the
-   new text. Each refusal above leaves the file as it was.
+   lines, text outside ASCII and no final newline. A read or a search after it
+   returns the new text, for five spellings of the path. Each refusal above
+   leaves the file as it was.
 2. `tool_policy_test`, `artifact_session_test`, `claude_hook_settings_test`,
    `hook_eval_test` and `codex_session_integration_test`: the reviewer and
    Codex sessions do not get the tool, and the hook refuses a protected path.
-3. These and the context server's other tests pass under Babashka: 160 tests,
-   848 assertions. CI runs them on the JVM.
-4. Twenty-one breakages: 19 fail a test. One, accepting an empty
+3. These, the implementer's tests and the context server's other tests pass
+   under Babashka: 202 tests, 1171 assertions. CI runs them on the JVM.
+4. Twenty-nine breakages: 27 fail a test. One, accepting an empty
    `old_string`, makes the test run loop without end. One, removing the
    OpenCode mapping, changes nothing, because `context_write` grants the same
    permission.
