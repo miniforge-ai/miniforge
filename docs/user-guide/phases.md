@@ -187,10 +187,14 @@ implement:
   when the tasks opened pull requests and one task's branch holds all of
   their work: the plan had one task, or its tasks form a chain that ends in
   one. That task's verify already ran on the tree the run's verify would
-  check. When the tasks end in two or more branches, or the run's checkout has
-  uncommitted changes or a commit that the task's branch lacks, verify runs on
-  the combined changes. It also runs in governed mode, and when another phase
-  ran between the tasks and verify.
+  check. In every other case verify runs on the combined changes:
+  1. Two or more of the tasks' branches had to be merged.
+  2. A task's phase after implement changed files, so the task's verify may
+     not have seen them.
+  3. The run's checkout has uncommitted changes, a file git is told not to
+     report changes of (`assume-unchanged` or `skip-worktree`), or a commit
+     that the task's branch lacks.
+  4. The run is governed, or another phase ran between the tasks and verify.
 - Once the tasks have opened pull requests, a failed phase ends the run
   instead of taking its `:on-fail` redirect. Nothing the run does later
   changes what those pull requests hold.

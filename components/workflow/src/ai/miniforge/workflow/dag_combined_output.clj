@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.dag-one-task :as one-task]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.string :as str]))
 
@@ -99,32 +100,6 @@
                      (messages/t :dag/combined-submodule-change {:paths (str/join ", " paths)})
                      {:combined/submodules (vec paths)})))
 
-(def ^{:stratum 0} status-args
-  "The `git status` whose output `clean-commit` reads. The last two keep
-   config from hiding a change. fsmonitor is off because `status` starts the
-   program `core.fsmonitor` names, and a task's worktree shares the config
-   that sets it with the host."
-  ["-c" "core.fsmonitor=false" "status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
-
-(defn ^{:stratum 0} clean-commit
-  "The commit a checkout is at, read from STATUS, the output of
-   `status-args`. Nil when STATUS lists a change: every line that is not a
-   `# ` header is one."
-  [status]
-  (let [lines (str/split-lines status)]
-    (when (every? #(str/starts-with? % "# ") lines)
-      (some #(second (re-matches #"# branch\.oid (\S+)" %)) lines))))
-
-(defn ^{:stratum 0} one-task?
-  "True when landing COMBINED gives the tree one task's own verify ran on:
-   it has one leaf, whose branch holds the work of every task that leaf
-   depends on, and BASE, the merge base of its commit and the checkout, is
-   COMMIT, the one the checkout is at. COMMIT is nil when the checkout has
-   changes of its own or git could not say."
-  [combined base commit]
-  (and (= 1 (count (:combined/leaves combined)))
-       (= base commit)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} combine!
@@ -166,16 +141,15 @@
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
    changes do not apply, or change a submodule's revision, the checkout is
    left as it was. Returns `{:combined/files paths}`, with
-   `:combined/one-task? true` when `one-task?` holds, or an anomaly."
+   `:combined/one-task? true` when `one-task/verified-tree?` holds, or an
+   anomaly."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
       (let [from    (str/trim (:out base))
-            status  (apply merge-git/run-git worktree status-args)
-            commit  (when (zero? (:exit status)) (clean-commit (:out status)))
-            mark    (when (one-task? combined from commit) {:combined/one-task? true})
+            mark    (when (one-task/verified-tree? worktree sha from) {:combined/one-task? true})
             raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
                            (conj config-proof-diff-args from sha))
             entries (raw-entries (:out raw))
