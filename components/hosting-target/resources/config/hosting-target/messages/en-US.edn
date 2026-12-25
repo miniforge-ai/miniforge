@@ -1,0 +1,28 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+
+{:hosting-target/messages
+ {:gate/title          "Hosting target {target}"
+
+  ;; What each check is about, by need
+  :need/cluster              "Where agent environments run"
+  :need/image-registry       "Where a run's images are pushed and pulled"
+  :need/ledger-store         "Miniforge's own records"
+  :need/artifact-store       "Artifacts, with their links"
+  :need/artifact-publication "Published artifacts, which never change"
+  :need/key-custody          "The key that signs runtime authority"
+  :need/audit-sink           "Events kept outside miniforge's process"
+
+  ;; Why a check did not pass (suite.clj)
+  :result/no-fixture   "The suite has no checks for this need yet"
+  :result/no-adapter   "The target names no adapter for this need"
+  :result/failed       "The check failed; its detail says what it saw"
+  :result/unrun        "The adapter does not supply what this check needs"
+
+  ;; A target file that cannot be used (target.clj)
+  :target/unreadable   "The target file {file} could not be read: {type}"
+  :target/invalid      "The target file {file} is not a hosting target: {problems}"
+  :target/no-adapter   "The target's adapter {adapter} does not exist"
+  :target/not-loaded   "The target's adapter {adapter} could not be loaded: {type}"
+  :target/not-a-function "The target's adapter {adapter} is not a function"}}

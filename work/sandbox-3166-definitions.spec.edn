@@ -1,0 +1,30 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3166
+{:spec/id #uuid "1b5e5494-263b-5b70-a9a8-329dc12f04f8"
+ :spec/title "Resolve reproducible Sandbox definitions and data plans"
+ :spec/description "Parent #3162. N16 §§4–5. Build on agent-environment and readiness, including N11 isolation. Admission needs an immutable plan to reject drift before allocating resources."
+ :spec/intent {:type :feature :scope ["components/sandbox-definition/**" "components/sandbox-data/**" "components/agent-environment-readiness/**" "projects/agent-environments/deps.edn" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["The closed EDN reader rejects duplicate keys, executable tags, unknown fields and inputs above the configured size and depth limits."
+  "Each data kind rejects fields belonging to a different kind, unknown nested keys and missing pins."
+  "Static fixture tampering fails before seeding."
+  "Omitted network and preview settings normalize to explicit denials before hashing."
+  "Cycle, missing dependency and unsupported isolation cases allocate nothing."
+  "The plan pins service order, artifact digests, data recipe, provider requirements and readiness deadlines."
+  "Readers reject widened egress and undeclared preview ports and agree on policy digests."
+  "Golden vectors reproduce the plan digest and detect changes to pinned inputs."
+  "The fictional orders stack supports empty, static and seeded profiles without production data."
+  "Two runs with the same seed, clock, generator and schema reproduce the overdue order and dataset fingerprint."
+  "An independent application read verifies the relationships before readiness."
+  "Partial seeding or a failed reset exposes no partial dataset."
+  "Mutating a baseline clone leaves the original dataset unchanged."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :blocker
+                 :axes #{:correctness}
+                 :theme :sandbox
+                 :rationale "Admission needs an immutable plan to reject drift before allocating resources."
+                 :blocks ["sandbox-3167-service.spec.edn"]
+                 :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}

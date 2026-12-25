@@ -41,10 +41,12 @@
     (keyword gate-ns gate-name)))
 
 (defn ^{:stratum 0} entry?
-  "True when a registry entry names a namespace symbol and a non-empty
-   vector of deps.edn alias keywords."
-  [{:keys [ns aliases]}]
-  (boolean (and (simple-symbol? ns) (vector? aliases) (seq aliases) (every? simple-keyword? aliases))))
+  "True when a registry entry names a namespace symbol, a non-empty vector
+   of deps.edn alias keywords and, when its gate takes arguments, a vector
+   of their names."
+  [{:keys [ns aliases args] :or {args []}}]
+  (boolean (and (simple-symbol? ns) (vector? aliases) (seq aliases) (every? simple-keyword? aliases)
+                (vector? args) (every? string? args))))
 
 (defn ^{:stratum 0} gate-list
   "The registry's gate ids, sorted and comma-separated."
@@ -55,20 +57,22 @@
 
 (defn ^{:stratum 0} launch-argv
   "The clojure argv that runs `entry`'s `-main` with the repeat command
-   `bb qualify <gate>` as its arguments, so the report records it."
-  [{:keys [ns aliases]} gate]
-  ["clojure" (apply str "-M" aliases) "-m" (str ns) "bb" "qualify" (str (symbol gate))])
+   `bb qualify <gate> <gate-args>` as its arguments, so the report records
+   it."
+  [{:keys [ns aliases]} gate gate-args]
+  (into ["clojure" (apply str "-M" aliases) "-m" (str ns) "bb" "qualify" (str (symbol gate))] gate-args))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} launch-plan
-  "{:argv :env} that runs the gate `args` names, or an anomaly: not exactly
-   one qualified gate id (`:invalid-input`), a gate `registry` lacks
-   (`:not-found`), or a malformed entry (`:invalid-input`). `env` loses
+  "{:argv :env} that runs the gate `args` names, or an anomaly: no
+   qualified gate id first (`:invalid-input`), a gate `registry` lacks
+   (`:not-found`), a malformed entry, or not the arguments its `:args`
+   name (`:invalid-input`). `env` loses
    git's repository-binding variables, so the build the report records is
    this checkout's, not that of a repository a hook bound."
-  [registry args env]
-  (let [gate  (when (= 1 (count args)) (gate-id (first args)))
+  [registry [id & gate-args :as args] env]
+  (let [gate  (gate-id id)
         entry (get registry gate)
         gates (gate-list registry)]
     (cond
@@ -81,8 +85,14 @@
       (not (entry? entry))
       (anomaly/anomaly :invalid-input (msg/t :launch/bad-entry {:gate (str (symbol gate))}) {:gate gate :entry entry})
 
+      (not= (count gate-args) (count (:args entry)))
+      (anomaly/anomaly :invalid-input
+                       (msg/t :launch/wrong-args {:command (str/join " " (into ["bb" "qualify" (str (symbol gate))]
+                                                                               (map #(str "<" % ">")) (:args entry)))})
+                       {:gate gate :args (vec args)})
+
       :else
-      {:argv (launch-argv entry gate)
+      {:argv (launch-argv entry gate gate-args)
        :env  (test-runner/sanitize-git-worktree-env env)})))
 
 ;------------------------------------------------------------------------------ Layer 2

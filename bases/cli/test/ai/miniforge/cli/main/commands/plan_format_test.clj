@@ -53,7 +53,7 @@
 
 (defn- ^{:stratum 0} normalized-task
   [task]
-  (-> {:dag-id "plan-format-test" :tasks [task]}
+  (-> {:dag-id "plan-executor-test" :tasks [task]}
       sut/normalize-dag-to-plan
       :plan/tasks
       first))

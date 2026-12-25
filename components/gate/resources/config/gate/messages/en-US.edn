@@ -107,6 +107,14 @@
   :lint/uncovered
   "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
 
+  ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
+  :lint/base-findings
+  "The repository's {linter} check reports findings on files this change touches, but the task's base commit reports each of them at least as often, so they do not block this change:\n{output}"
+
+  ;; Lint gate — the base's own findings, after the ones it lacks
+  :lint/base-had
+  "The task's base commit already reports these on the same files. They do not block; only the findings above, which the base lacks, do:\n{output}"
+
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
   "Review not approved (decision={decision})"
@@ -179,6 +187,14 @@
   ;; {message} is the rule's message; {sites} lists file:line per finding.
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
+
+  ;; Policy-pack gate — judge findings on code the change left as the base had it
+  :policy-pack/pre-existing
+  "Already in the base, on lines this change leaves alone, so not blocking: {message} ({sites})"
+
+  ;; Policy-pack gate — a finding scope setting it does not know
+  :policy-pack/unknown-finding-scope
+  "Unknown policy judge finding scope {value} at [:governance :policy-judge :policy-judge/finding-scope]; use :edited-lines or :edited-forms."
 
   ;; Policy-pack gate — judge findings the judge graded :minor
   :policy-pack/graded-minor

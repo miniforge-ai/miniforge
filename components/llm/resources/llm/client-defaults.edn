@@ -31,6 +31,11 @@
   :openrouter {:provider {:data_collection "deny"
                           :zdr true}}}
 
+ ;; A buffered CLI call's limit: the host process (`default-exec-fn`) and a
+ ;; task capsule call (`capsule-exec-fn`, passed to the executor's `execute!`)
+ ;; both stop at it.
+ :exec {:default-timeout-ms 600000}
+
  ;; Framework defaults for a monitored streaming run. A role overrides
  ;; them per turn through its prompt config's :prompt/progress-monitor
  ;; block (components/agent/resources/prompts/{planner,reviewer,implementer}.edn);

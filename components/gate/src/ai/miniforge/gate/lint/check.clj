@@ -23,11 +23,13 @@
    `:lint/required? true`: then it denies, as does a changed file whose
    extension no declared linter covers. A declaration that does not read
    or does not match its schema denies, since the repo asked for a check
-   that cannot run. With no worktree or executor to run in, or no base
-   commit to read the declaration from, the check is skipped with a
-   warning: the gate never guesses, and never reads the declaration from
-   the worktree."
+   that cannot run. A failing linter's findings that the base commit
+   already reports on the same files are warnings, not denials (see
+   lint.base). With no worktree or executor to run in, or no base commit
+   to read the declaration from, the check is skipped with a warning: the
+   gate never guesses, and never reads the declaration from the worktree."
   (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.lint.base :as lint-base]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
             [ai.miniforge.gate.lint.finding :as finding]
@@ -69,13 +71,15 @@
                 :message (messages/t message-key {:path   declaration/config-path
                                                   :errors (pr-str errors)})}]}))
 
-(defn- ^{:stratum 0} linter-error
-  "LINTER run over the changed PATHS it names: its gate error, or nil when
-   it names none of them or passed."
-  [ctx paths linter]
-  (let [files (declaration/linter-paths linter paths)]
-    (when (seq files)
-      (finding/run-error linter files (command/run-linter ctx linter files)))))
+(defn- ^{:stratum 0} linter-entry
+  "LINTER run over the changed PATHS it names: nil when it names none of
+   them or passed, else its gate error, or a warning when the base tree
+   (EXPORT, a delay) already reports all its findings."
+  [ctx base export paths linter]
+  (let [files (declaration/linter-paths linter paths)
+        run   (when (seq files) (command/run-linter ctx linter files))]
+    (when (and run (not (finding/passed? run)))
+      (lint-base/outcome ctx base export linter files run))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -83,20 +87,22 @@
   "Every linter DECL declares, run over the files changed against BASE
    (only NAMED among them, when given). All of them run, so one denial
    carries every failing linter's findings, and, when DECL is required,
-   the files no linter covers. When git cannot list the changed files,
-   the declared check cannot run: denied."
+   the files no linter covers. Findings the base already reports are
+   warnings. When git cannot list the changed files, the declared check
+   cannot run: denied."
   [ctx base {:keys [linters] :as decl} named]
   (let [changed     (declaration/changed-paths ctx base)
         paths       (if (and changed named) (filterv #{named} changed) changed)
-        lint-errors (into [] (keep #(linter-error ctx paths %)) linters)
+        entries     (lint-base/with-base-tree ctx base #(into [] (keep (partial linter-entry ctx base % paths)) linters))
+        lint-errors (into [] (remove lint-base/base-finding?) entries)
+        warnings    (filterv lint-base/base-finding? entries)
         uncovered   (uncovered-error decl paths)
         errors      (if paths
                       (cond-> lint-errors uncovered (conj uncovered))
                       [{:type    :lint-unlisted-changes
                         :message (messages/t :lint/no-changes)}])]
-    (if (seq errors)
-      {:passed? false :errors errors}
-      {:passed? true})))
+    (cond-> (if (seq errors) {:passed? false :errors errors} {:passed? true})
+      (seq warnings) (assoc :warnings warnings))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

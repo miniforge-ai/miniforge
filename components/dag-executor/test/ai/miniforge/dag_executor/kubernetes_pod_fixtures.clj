@@ -11,6 +11,11 @@
 
 (def ^{:stratum 0} pod-name "mock-capsule-pod")
 
+(defn ^{:stratum 0} token-volume []
+  {"name" "injected"
+   "projected" {"sources" [{"configMap" {"name" "public"}}
+                            {"serviceAccountToken" {"path" "token"}}]}})
+
 (defn- ^{:stratum 0} controller [{:keys [job-name job-uid]}]
   {"apiVersion" "batch/v1"
    "kind" "Job"
@@ -30,8 +35,15 @@
 (defn- ^{:stratum 0} list-pod [observed]
   (creation/provider-reply 0 (get-in observed ["metadata" "name"])))
 
-(defn- ^{:stratum 0} pod-phase [observed]
-  (creation/provider-reply 0 (get-in observed ["status" "phase"])))
+(defn- ^{:stratum 0} pod-phase
+  "What `kubectl get pod -o jsonpath=...` prints for `observed` with the
+   readiness probe's path: the phase, then ` name=ready:exit` per container."
+  [observed]
+  (let [status (get observed "status")]
+    (creation/provider-reply 0 (apply str (get status "phase")
+                                      (for [c (get status "containerStatuses")]
+                                        (str " " (get c "name") "=" (get c "ready") ":"
+                                             (get-in c ["state" "terminated" "exitCode"])))))))
 
 (defn- ^{:stratum 0} refuse-query! [& _] (throw (AssertionError.)))
 
@@ -58,7 +70,10 @@
                  "uid" "observed-pod-uid"
                  "resourceVersion" "observed-pod-version"
                  "ownerReferences" [owner]}
-     "status" {"phase" "Running"}}))
+     "spec" {"automountServiceAccountToken" false}
+     "status" {"phase" "Running"
+               "containerStatuses" [{"name" "task" "ready" true "state" {"running" {}}}
+                                    {"name" "session-writer" "ready" true "state" {"running" {}}}]}}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

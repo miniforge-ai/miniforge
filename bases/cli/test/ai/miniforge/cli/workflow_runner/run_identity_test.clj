@@ -23,72 +23,24 @@
    and its checkpoints and phase events sat under an id that a cancel
    could not reach: the request stayed `proposed` while the run went on."
   (:require
-   [ai.miniforge.automation-edge-correlator.interface :as correlator]
-   [ai.miniforge.cli.workflow-runner :as sut]
    [ai.miniforge.cli.workflow-runner.context :as context]
-   [ai.miniforge.cli.workflow-runner.control :as control]
-   [ai.miniforge.cli.workflow-runner.dashboard :as dashboard]
-   [ai.miniforge.cli.workflow-runner.display :as display]
-   [ai.miniforge.cli.workflow-runner.execution :as execution]
-   [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
-   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]
-   [ai.miniforge.cli.workflow-runner.paths :as paths]
-   [ai.miniforge.cli.workflow-runner.preflight :as preflight]
-   [ai.miniforge.cli.workflow-runner.provenance :as provenance]
-   [ai.miniforge.cli.workflow-runner.sandbox :as sandbox]
-   [ai.miniforge.cli.workflow-runner.setup :as setup]
-   [ai.miniforge.cli.workflow-runner.spec-kanban :as spec-kanban]
+   [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
    [ai.miniforge.event-stream.interface :as es]
-   [ai.miniforge.supervisory-state.interface :as supervisory]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} run-spec-capturing
-  "Run `run-workflow-from-spec!` with its collaborators stubbed and the real
-   `create-workflow-context`. Returns {:registered <id registered with the
+  "Run a spec through `harness/run-spec!` with a pipeline that records the
+   options it ran with. Returns {:registered <id registered with the
    operator channel> :pipeline-opts <options the pipeline was run with>}."
   []
-  (let [registered (atom nil)
-        pipeline-opts (atom nil)
-        stream (es/create-event-stream {:sinks []})
-        run-pipeline (fn [_workflow _input opts]
-                       (reset! pipeline-opts opts)
-                       {:execution/status :completed})]
-    (with-redefs-fn
-      {#'gc-hooks/run-gc-pass-best-effort! (fn [_repo-fn _gc-fn] nil)
-       #'gc-hooks/enqueue-workflow-gc-best-effort! (fn [_enqueue-fn _wid] nil)
-       #'execution-mode/allowed-mode! (constantly :local)
-       #'setup/resolve-workflow-interface (fn [] {:load-workflow (fn [& _] {})
-                                                  :run-pipeline run-pipeline})
-       #'setup/load-or-create-workflow (fn [_load _type _version] {:workflow/id :quick-fix})
-       #'context/create-llm-client (constantly :llm-client)
-       #'context/decorate-spec-with-runtime-context (fn [spec _opts] spec)
-       #'context/spec->workflow-input (constantly {})
-       #'sandbox/infer-repo-url (constantly nil)
-       #'sandbox/infer-branch (constantly nil)
-       #'execution/create-artifact-store (constantly nil)
-       #'es/create-event-stream (fn [& _] stream)
-       #'supervisory/attach! (constantly nil)
-       #'correlator/attach! (constantly nil)
-       #'display/start-progress! (constantly (fn [] nil))
-       #'control/register-workflow-control! (fn [workflow-id _control-state _stream]
-                                              (reset! registered workflow-id))
-       #'control/release-workflow-control! (constantly nil)
-       #'dashboard/print-dashboard-status! (constantly nil)
-       #'paths/assert-valid-source-root! (constantly nil)
-       #'paths/assert-execution-worktree! (constantly nil)
-       #'paths/assert-source-dir-alignment! (constantly nil)
-       #'provenance/print-runtime-provenance! (constantly nil)
-       #'preflight/run-backend-preflight! (constantly nil)
-       #'spec-kanban/start-spec! (fn [input _provenance] [nil input])
-       #'spec-kanban/finish-spec! (constantly nil)
-       #'sut/trigger-meta-loop-after-workflow! (constantly nil)}
-      (fn []
-        (with-out-str
-          (sut/run-workflow-from-spec! {:spec/title "t" :spec/workflow-type :quick-fix}
-                                       {:quiet true}))))
-    {:registered @registered :pipeline-opts @pipeline-opts}))
+  (let [pipeline-opts (atom nil)
+        {:keys [registered]} (harness/run-spec! (fn [_workflow _input opts]
+                                                  (reset! pipeline-opts opts)
+                                                  {:execution/status :completed})
+                                                {})]
+    {:registered registered :pipeline-opts @pipeline-opts}))
 
 (deftest ^{:stratum 0} the-workflow-context-carries-the-run-id-test
   (testing "the context handed to the pipeline names the run it was built for"

@@ -19,29 +19,14 @@
   "The single-stage executor: run one bound stage on its inputs and say how
    it ended as a typed outcome, so a local scheduler or a durable activity
    can call it on its own."
-  (:require [ai.miniforge.pipeline-runner.connector-stage
-             :refer [execute-ingest-stage execute-publish-stage]]
-            [ai.miniforge.pipeline-runner.messages :as msg]
-            [ai.miniforge.pipeline-runner.processing-stage
-             :refer [execute-transform-stage execute-validate-stage]]
+  (:require [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.spawn :refer [with-spawns]]
+            [ai.miniforge.pipeline-runner.stage-dispatch :refer [run-stage]]
             [ai.miniforge.pipeline-runner.stage-result :refer [stage-result]]
             [ai.miniforge.pipeline.interface :as pipeline]
             [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} run-stage
-  "Dispatch to the executor for the stage's :stage/family."
-  [stage-def connectors context {:keys [datasets records]}]
-  (case (:stage/family stage-def)
-    :ingest   (execute-ingest-stage stage-def connectors context)
-    :publish  (execute-publish-stage stage-def
-                                     connectors
-                                     (assoc context :publish/datasets datasets)
-                                     records)
-    :validate (execute-validate-stage stage-def records)
-    (execute-transform-stage stage-def context records)))
 
 (defn- ^{:stratum 0} cancelled?
   "True when the context's :cancelled? fn returns true: the stage must not
@@ -62,22 +47,22 @@
 
 (defn- ^{:stratum 0} outcome-kind
   "How a stage ended. A failure is transient only when its anomaly category
-   says a retry may succeed; any other failure is permanent, so a stage with
-   effects is not retried on a guess."
+   says a retry may succeed and no record went to a sink; any other failure
+   is permanent, so a stage with effects is not retried on a guess."
   [result]
-  (case (:status result)
-    :completed :succeeded
-    :cancelled :cancelled
-    (if (response/retryable? (:anomaly/category result)) :transient-failure :permanent-failure)))
+  (let [retryable? (and (response/retryable? (:anomaly/category result))
+                        (empty? (:publish/deliveries result)))]
+    (case (:status result)
+      :completed :succeeded
+      :cancelled :cancelled
+      (if retryable? :transient-failure :permanent-failure))))
 
 (defn- ^{:stratum 0} rejected-count
   "Records the stage's quality pack filtered out because an error-severity
    rule rejected them. A warning violation keeps its record, so the report's
-   :report/failed overcounts; the records kept are the measure."
+   :report/failed overcounts."
   [result]
-  (let [report (:quality-report result)
-        kept   (count (:records result))]
-    (if report (- (:report/total report) kept) 0)))
+  (count (:quality/rejections result)))
 
 (defn- ^{:stratum 0} record-artifacts
   "A reference to the records a stage produced, by stage id and count."
@@ -104,12 +89,11 @@
       :else                (run-stage stage-def connectors context inputs))))
 
 (defn- ^{:stratum 1} outcome
-  "The typed outcome of a stage result. Records a domain rule rejected are
-   counted under :stage.outcome/rejected; a rejection is a record's outcome,
-   not a stage failure."
-  [result]
+  "The typed outcome of a stage result. The number of records a domain rule
+   rejected is kept under :stage.outcome/rejected; a rejection is a record's
+   outcome, not a stage failure."
+  [result rejected]
   (let [kind      (outcome-kind result)
-        rejected  (rejected-count result)
         artifacts (record-artifacts result)]
     {:stage.outcome/kind      kind
      :stage.outcome/rejected  rejected
@@ -131,9 +115,10 @@
    missing, throws or returns a malformed answer fails the stage; the
    requests must be plain data, as a plan's stages are."
   [stage-def connectors context inputs]
-  (let [result (->> (attempt-stage stage-def connectors context inputs)
-                    (with-spawns stage-def context))]
-    (assoc result :stage/outcome (outcome result))))
+  (let [ran    (attempt-stage stage-def connectors context inputs)
+        result (with-spawns stage-def context ran)]
+    ;; Counted before the spawn: one that fails takes the records away.
+    (assoc result :stage/outcome (outcome result (rejected-count ran)))))
 
 (comment
   (execute-stage {:stage/id (random-uuid) :stage/name "N" :stage/family :normalize

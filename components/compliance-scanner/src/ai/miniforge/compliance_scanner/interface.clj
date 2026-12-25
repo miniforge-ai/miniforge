@@ -210,7 +210,10 @@
    - delta-report - DeltaReport map
    - repo-path    - string path to repo root
 
-   Returns the path written."
+   Returns the path written, or an anomaly when nothing was written: the
+   `:invalid-input` one with `{:reason :symlink}` when the path goes
+   through a symbolic link, which can point outside the repo; a `:fault`
+   for any other I/O error."
   [delta-report repo-path]
   (report/write-report! delta-report repo-path))
 
@@ -221,7 +224,8 @@
    - work-spec - markdown string
    - repo-path - string path to repo root
 
-   Returns the path written."
+   Returns the path written, or an anomaly when nothing was written, as
+   `write-report!` does."
   [work-spec repo-path]
   (report/write-work-spec! work-spec repo-path))
 
@@ -232,9 +236,18 @@
    - plan      - Plan map with :dag-tasks (from the plan phase)
    - repo-path - string path to the repo/worktree root
 
-   Returns map with :prs (vector of per-rule results), :violations-fixed, :files-changed."
+   Returns map with :prs (vector of per-rule results), :violations-fixed,
+   :files-changed and :files-refused, the anomaly of each file not fixed. It
+   ends with one that `return-failed?` knows when the repo was left on the
+   last rule's branch."
   [plan repo-path]
   (execute/execute! plan repo-path))
+
+(defn ^{:stratum 0} return-failed?
+  "True when `refusal`, one of an `execute!` result's `:files-refused`,
+   says the repo could not be switched back to where the run started."
+  [refusal]
+  (execute/return-failed? refusal))
 
 ;; PR-scoped review entry point (N13 §2.2)
 (def ^{:stratum 0} violation->comment
@@ -264,7 +277,8 @@
    - classified     - vector of classified Violation maps (from classify phase)
    - plan           - Plan map (for :summary)
 
-   Returns the path written."
+   Returns the path written, or the anomaly `write-report!` returns when
+   nothing was written."
   [repo-path standards-path classified plan]
   (let [timestamp    (.toString (java.time.Instant/now))
         delta-report (factory/->delta-report repo-path standards-path timestamp
@@ -350,7 +364,9 @@
 
    Returns Plan map (also writes reports to disk). When the scan refused
    any rule, returns the `:invalid-input` anomaly `pr-review` returns and
-   writes nothing, so no report presents a partial scan as complete."
+   writes nothing, so no report presents a partial scan as complete. When
+   a report is not written, as for a path through a symbolic link, returns
+   the first writer's anomaly in place of the plan."
   [repo-path standards-path opts]
   (let [scan-result (scan repo-path standards-path opts)]
     (or (incomplete-scan-anomaly scan-result)
@@ -363,9 +379,10 @@
                             timestamp
                             (:summary the-plan)
                             classified)]
-          (write-report! delta-report repo-path)
-          (write-work-spec! (:work-spec the-plan) repo-path)
-          the-plan))))
+          (or (some #(when (anomaly/anomaly? %) %)
+                    [(write-report! delta-report repo-path)
+                     (write-work-spec! (:work-spec the-plan) repo-path)])
+              the-plan)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

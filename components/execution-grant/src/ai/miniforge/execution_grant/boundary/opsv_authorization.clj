@@ -6,16 +6,18 @@
             [ai.miniforge.execution-grant.constraints :as constraints]
             [ai.miniforge.execution-grant.opsv-profile :as profile]
             [ai.miniforge.execution-grant.opsv-scope-schema :as schema]
+            [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private valid-scope? (m/validator schema/Scope))
 
-(defn- ^{:stratum 0} profile-selected? [grant actual]
-  (let [class (:grant/effect-class grant)]
-    (or (schema/experiment-effect? class (:grant/scope grant))
-        (schema/experiment-effect? class actual))))
+(defn- ^{:stratum 0} profile-selected? [selected? grant actual]
+  (when (some? grant)
+    (let [class (:grant/effect-class grant)]
+      (or (selected? class (:grant/scope grant))
+          (selected? class actual)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -34,7 +36,9 @@
   ([grant usage now] (authorize grant usage now nil))
   ([grant usage now lookup]
    (let [actual (:effect/scope usage)]
-     (if (and (some? grant) (profile-selected? grant actual) (not (admitted? grant actual)))
+     (if (or (profile-selected? apply-reservation/required? grant actual)
+             (and (profile-selected? schema/experiment-effect? grant actual)
+                  (not (admitted? grant actual))))
        (result/scope-mismatch grant actual)
        (constraints/authorize grant usage now lookup)))))
 

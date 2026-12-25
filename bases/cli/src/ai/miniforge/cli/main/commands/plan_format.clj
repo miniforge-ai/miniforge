@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.plan-format
-  "The two file formats `mf run` executes directly: a plan file, and a DAG
-   file normalized into a plan."
+  "The two pre-planned file formats `mf run` accepts, a plan file
+   ({:plan/id ...}) and a DAG file ({:dag-id ...}), and a DAG file's
+   conversion to a plan."
   (:import
    [java.util UUID]))
 
@@ -76,8 +77,3 @@
   {:plan/id (:dag-id dag)
    :plan/title (or (:description dag) (:dag-id dag))
    :plan/tasks (mapv normalize-dag-task (:tasks dag))})
-
-(comment
-  (normalize-dag-to-plan {:dag-id "example"
-                          :tasks [{:task/id "a" :description "First"}
-                                  {:task/id "b" :description "Second" :task/deps #{"a"}}]}))

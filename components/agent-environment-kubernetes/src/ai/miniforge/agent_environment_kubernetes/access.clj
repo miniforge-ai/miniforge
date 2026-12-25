@@ -28,6 +28,7 @@
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as content-hash]
    [cheshire.core :as json]
@@ -37,6 +38,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} rbac-resource "config/agent-environment-kubernetes/provider-rbac.yaml")
+
+(def ^{:stratum 0} max-lease-entry
+  "The parameter entry naming the longest deadline a keyed workload may carry."
+  "room.max-lease-seconds")
 
 (def ^{:stratum 0} parameter-name
   "The ConfigMap the pod policy's binding names as its parameter."
@@ -48,6 +53,7 @@
   "The admission policies in `provider-rbac.yaml`, each bound by a binding of the same name."
   ["miniforge-agent-environment-provider"
    "miniforge-agent-environment-provider-pods"
+   "miniforge-agent-environment-worker-egress"
    "miniforge-agent-environment-provider-rolebindings"
    "miniforge-agent-environment-check-pods"
    "miniforge-agent-environment-room-pods"
@@ -193,15 +199,19 @@
 (defn ^{:stratum 1} parameter
   "The placement parameter for `settings`: a ConfigMap holding each offered
    isolation level's entries, `by-class` giving each RuntimeClass's own
-   scheduling by name, and under `digest` the content hash of those
+   scheduling by name, hosted worker destinations, the room's longest lease, empty when none is set,
+   and under `digest` the content hash of those
    entries. The pod policy names that digest when it refuses the
    enforcement check's parameter probe, so the check can tell whether the
    API server reads this parameter or an older one."
   [settings by-class]
-  (let [entries (into (sorted-map)
+  (let [entries (into (sorted-map max-lease-entry (str (get-in settings [:kubernetes/room-limits :room/max-lease-seconds])))
                       (mapcat (fn [[isolation runtime]]
                                 (level-data isolation runtime (get by-class (:runtime/class runtime)))))
-                      (:kubernetes/runtimes settings))]
+                      (:kubernetes/runtimes settings))
+        destinations (policy/destinations (:kubernetes/worker-egress settings))
+        lines (for [[ip port protocol] destinations] (str ip "/32|" protocol "|" port))
+        entries (cond-> entries (seq lines) (assoc "worker.egress" (str/join "\n" lines)))]
     {:apiVersion "v1"
      :kind "ConfigMap"
      :metadata {:name parameter-name

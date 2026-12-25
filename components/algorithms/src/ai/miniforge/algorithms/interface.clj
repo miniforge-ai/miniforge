@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.algorithms.interface
   "Public API for miniforge algorithms component.
 
@@ -24,33 +23,34 @@
   (:require
    [ai.miniforge.algorithms.graph :as graph]))
 
-;------------------------------------------------------------------------------ Graph Algorithms
+;------------------------------------------------------------------------------ Layer 0
 
-(def dfs
+;------------------------------------------------------------------------------ Graph Algorithms
+(def ^{:stratum 0} dfs
   "Simple canonical depth-first search traversal.
 
    See ai.miniforge.algorithms.graph/dfs for full documentation."
   graph/dfs)
 
-(def dfs-find
+(def ^{:stratum 0} dfs-find
   "Find first node matching a predicate using DFS.
 
    See ai.miniforge.algorithms.graph/dfs-find for full documentation."
   graph/dfs-find)
 
-(def dfs-validate-graph
+(def ^{:stratum 0} dfs-validate-graph
   "Validate graph structure (cycles, missing nodes) using DFS.
 
    See ai.miniforge.algorithms.graph/dfs-validate-graph for full documentation."
   graph/dfs-validate-graph)
 
-(def dfs-collect
+(def ^{:stratum 0} dfs-collect
   "Collect all values from DFS traversal.
 
    See ai.miniforge.algorithms.graph/dfs-collect for full documentation."
   graph/dfs-collect)
 
-(def reachable-count
+(def ^{:stratum 0} reachable-count
   "Count distinct nodes reachable from start in an adjacency map.
 
    See ai.miniforge.algorithms.graph/reachable-count for full documentation."

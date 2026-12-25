@@ -21,11 +21,14 @@
    share.
 
    Every git call is built by `git-argv` (--literal-pathspecs, unquoted
-   paths, and for diff --no-textconv --no-ext-diff --text --no-color
+   paths, no hooks, and for diff --no-textconv --no-ext-diff --text --no-color
    --inter-hunk-context=0) and run by `run`, where a nonzero exit or an
    executor error reads as nil. Git runs where the checkout is: through
    :execution/execute-fn in :execution/capsule-workdir for governed runs,
-   else on the host in :execution/worktree-path.
+   else on the host in :execution/worktree-path, with :execution/git-env
+   as its whole environment when the context gives one (otherwise it
+   inherits this process's, where a GIT_DIR or GIT_WORK_TREE would point
+   it at another checkout).
 
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
@@ -62,7 +65,8 @@
    cannot be run or exits outside OK-EXITS (default 0). Through
    :execution/execute-fn in :execution/capsule-workdir (the executor's
    default when absent) for governed runs; otherwise on the host, in
-   :execution/worktree-path when present."
+   :execution/worktree-path when present, with :execution/git-env (a map)
+   as the environment when present."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
    (let [r (try+
@@ -72,8 +76,9 @@
                                   (shell-quote/command-line argv) (cond-> {} wd (assoc :workdir wd)))]
                  {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
                   :out  (str (get-in r [:data :stdout] ""))})
-               (let [dir (get ctx :execution/worktree-path)]
-                 (apply shell/sh (concat argv (when dir [:dir (str dir)])))))
+               (let [dir (get ctx :execution/worktree-path)
+                     env (get ctx :execution/git-env)]
+                 (apply shell/sh (concat argv (when dir [:dir (str dir)]) (when env [:env env])))))
              (catch Exception _ nil))]
      (when (contains? ok-exits (:exit r))
        (str (:out r))))))
@@ -83,7 +88,13 @@
   [sub & args]
   ;; --no-replace-objects: a push sends the original objects, so the scan
   ;; must not read through a local refs/replace substitute.
-  (concat ["git" "--no-replace-objects" "--literal-pathspecs" "-c" "core.quotePath=false" sub]
+  ;; core.hooksPath=/dev/null: the checkout's config can name hooks, and
+  ;; `git add` runs post-index-change; no hook exists below /dev/null.
+  ;; core.fsmonitor=false: the config can also name an fsmonitor hook.
+  ;; protocol.ext.allow=never: an ext:: remote runs a shell command.
+  (concat ["git" "--no-replace-objects" "--literal-pathspecs" "-c" "core.quotePath=false"
+           "-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false"
+           "-c" "protocol.ext.allow=never" sub]
           (when (= "diff" sub)
             ["--no-textconv" "--no-ext-diff" "--text" "--no-color" "--inter-hunk-context=0"])
           args))
@@ -100,6 +111,25 @@
       ;; A context line still occupies a line of the new version.
       (and n (str/starts-with? line " ")) (recur more (inc n) acc)
       :else (recur more n acc))))
+
+(def ^{:stratum 0} ^:private hunk-header
+  "A unified diff's hunk header, `@@ -a[,r] +s[,n] @@`. Its groups are r,
+   the lines the hunk removes; s, where it starts in the new version; and
+   n, the lines it adds. Git leaves out a count of one."
+  #"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+(defn- ^{:stratum 0} hunk-touched-lines
+  "The new version's lines one hunk touches, from its `hunk-header`
+   groups: the lines it adds and, when it removes lines, the lines on
+   either side of them. A hunk that adds nothing names the line just
+   before its removal, so that line and the next are its sides."
+  [[_ removed start added]]
+  (let [start   (parse-long start)
+        added   (if added (parse-long added) 1)
+        removed (if removed (parse-long removed) 1)
+        sides   (if (zero? added) [start (inc start)] [(dec start) (+ start added)])]
+    (cond-> (range start (+ start added))
+      (pos? removed) (concat sides))))
 
 (defn ^{:stratum 0} scratch-dir
   "A fresh temp directory named from PREFIX that only its owner can enter,
@@ -119,6 +149,15 @@
           (some-> (get-in ctx [:execution/environment-metadata :base-sha]) vector)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} touched-lines
+  "The set of the new version's line numbers a zero-context unified DIFF
+   touches (see `hunk-touched-lines`). A line of the new version not in
+   the set stands in the old version too, with the same lines around it."
+  [diff]
+  (into #{}
+        (comp (keep (partial re-find hunk-header)) (mapcat hunk-touched-lines) (filter pos?))
+        (str/split-lines (str diff))))
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range
@@ -154,10 +193,15 @@
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
-   cannot read it."
+   cannot read it. A CTX holding :execution/base-texts (path -> text),
+   the base contents its caller read and checked itself, is answered
+   from that map alone, nil for a path it does not hold: git shows
+   whatever is stored under an id, which need not be what the id names."
   [ctx base path]
   (when (and base path)
-    (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))
+    (if (contains? ctx :execution/base-texts)
+      (get-in ctx [:execution/base-texts path])
+      (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -169,13 +213,27 @@
   [artifact ctx]
   (resolve-base ctx (concat (base-candidates artifact ctx) ["HEAD"])))
 
+(defn ^{:stratum 2} base-diff
+  "CTX's checkout's diff of PATHS against the change's base, the first
+   resolvable of `base-candidates`, for the files that base already had:
+   `--diff-filter=M` leaves out a file the change created, which is all
+   the change's. Run where the checkout is. Nil when CTX names no
+   checkout, no base resolves, git cannot diff, or no such file changed."
+  [artifact ctx paths]
+  (when-let [base (and (seq paths) (checkout? ctx) (resolve-base ctx (base-candidates artifact ctx)))]
+    (some-> (run ctx (apply git-argv "diff" "--diff-filter=M" base "--" paths))
+            str/trim-newline
+            not-empty)))
+
 (defn ^{:stratum 2} version-diff
   "The zero-context diff of TEXT, the artifact's version of PATH, against
    PATH's blob at BASE (against nothing when there is no base blob), or
    nil when git cannot diff them. Both versions are written under DIR as
-   NAME and NAME-base and diffed on the host."
+   NAME and NAME-base and diffed on the host, with CTX's
+   :execution/git-env when it has one."
   [ctx base path text dir name]
   (let [shown (base-text ctx base path)
         old   (if shown (doto (io/file dir (str name "-base")) (spit shown)) (io/file "/dev/null"))
         new   (doto (io/file dir name) (spit text))]
-    (run {} (git-argv "diff" "--no-index" "-U0" "--" (str old) (str new)) #{0 1})))
+    (run (select-keys ctx [:execution/git-env])
+         (git-argv "diff" "--no-index" "-U0" "--" (str old) (str new)) #{0 1})))

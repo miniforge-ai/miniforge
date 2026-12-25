@@ -29,7 +29,7 @@
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 0} run-statuses-test
   (testing "N3 §2.4 run statuses"
-    (is (= #{:pending :executing :completed :failed :cancelled}
+    (is (= #{:pending :executing :completed :partial :failed :cancelled}
            runner/run-statuses))))
 
 ;; ---------------------------------------------------------------------------
@@ -71,9 +71,7 @@
 
   conn/SinkConnector
   (publish [_ handle schema-name records opts]
-    (or publish-result
-        {:publish/records-written (count records)
-         :publish/records-failed 0})))
+    (or publish-result (conn/acknowledge-all (:publish/record-ids opts)))))
 
 (defrecord ^{:stratum 0} FailingSourceConnector []
   conn/Connector
@@ -990,10 +988,9 @@
                          (close [_ _] {:connector/status :closed
                                        :connection/closed-at (java.time.Instant/now)})
                          conn/SinkConnector
-                         (publish [_ _ _ records _]
+                         (publish [_ _ _ records opts]
                            (reset! published-records records)
-                           {:publish/records-written (count records)
-                            :publish/records-failed 0}))
+                           (conn/acknowledge-all (:publish/record-ids opts))))
           spawn-fn     (fn [records _config]
                          (map issue->notes-spawn-short records))
           result (runner/execute-pipeline

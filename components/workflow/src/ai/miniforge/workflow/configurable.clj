@@ -137,36 +137,38 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-configurable-workflow
-  "Execute a complete configurable workflow with the compiled execution machine."
+  "Execute a complete configurable workflow with the compiled execution
+   machine. Returns the final context as `context/returned-context` gives it."
   [workflow input execution-context]
   (let [workflow' (execution-workflow workflow)
         max-phases (workflow-max-phases execution-context)
         callbacks {:on-phase-start (:on-phase-start execution-context)
                    :on-phase-complete (:on-phase-complete execution-context)}]
-    (loop [ctx (context/create-context workflow' input execution-context)
-           phase-count 0]
-      (cond
-        (terminal? ctx)
-        ctx
+    (context/returned-context
+     (loop [ctx (context/create-context workflow' input execution-context)
+            phase-count 0]
+       (cond
+         (terminal? ctx)
+         ctx
 
-        (>= phase-count max-phases)
-        (fail-execution ctx
-                        (results/execution-error :max-phases-exceeded
-                                                 (max-phases-message max-phases)))
+         (>= phase-count max-phases)
+         (fail-execution ctx
+                         (results/execution-error :max-phases-exceeded
+                                                  (max-phases-message max-phases)))
 
-        :else
-        (let [phase-id (:execution/current-phase ctx)
-              phase-config (find-phase workflow' phase-id)]
-          (if-not phase-config
-            (fail-execution ctx
-                            (results/execution-error :phase-not-found
-                                                     (phase-not-found-message phase-id)
-                                                     {:phase phase-id}))
-            (let [step-result (execute-phase-step ctx phase-config
-                                                  execution-context callbacks)]
-              (if (vector? step-result)
-                (recur (second step-result) (inc phase-count))
-                step-result))))))))
+         :else
+         (let [phase-id (:execution/current-phase ctx)
+               phase-config (find-phase workflow' phase-id)]
+           (if-not phase-config
+             (fail-execution ctx
+                             (results/execution-error :phase-not-found
+                                                      (phase-not-found-message phase-id)
+                                                      {:phase phase-id}))
+             (let [step-result (execute-phase-step ctx phase-config
+                                                   execution-context callbacks)]
+               (if (vector? step-result)
+                 (recur (second step-result) (inc phase-count))
+                 step-result)))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

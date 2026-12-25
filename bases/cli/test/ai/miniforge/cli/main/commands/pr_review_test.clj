@@ -35,6 +35,7 @@
    [ai.miniforge.cli.main.commands.pr-review :as sut]
    [ai.miniforge.cli.main.commands.pr-review.render :as render]
    [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
+   [ai.miniforge.cli.main.commands.rule-source-fixtures :as fx]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.dag-executor.interface :as dag]
@@ -61,15 +62,6 @@
       (finally
         (doseq [file (reverse (file-seq dir))] (.delete file))))))
 
-(defn- ^{:stratum 0} empty-repo
-  "A new empty temp directory to pass as a review's repo, deleted when the
-   JVM exits. Not the system temp directory: it holds the default
-   standards of `with-one-rule-default`, and rules inside the repo are
-   checked against the PR's changes, which git cannot list there."
-  []
-  (str (doto (.toFile (Files/createTempDirectory "review-repo" (make-array FileAttribute 0)))
-         .deleteOnExit)))
-
 (deftest ^{:stratum 0} run-pr-review-reports-refused-rule-test
   (testing "a review whose scan refused a rule prints the rule, its reason and the
             failure, prints no summary, posts nothing, and returns the anomaly"
@@ -85,10 +77,10 @@
                     (binding [*err* *out*]
                       (with-redefs [scanner/pr-review         (fn [& _] failed)
                                     pr-lifecycle/post-review! (fn [& _] (swap! posts inc))]
-                        (reset! result (sut/run-pr-review! "/repo" {:base-ref  "origin/main"
-                                                                    :post?     true
-                                                                    :pr-number 1
-                                                                    :commit-id "abc"})))))]
+                        (reset! result (sut/run-pr-review! fx/*repo* {:base-ref  "origin/main"
+                                                                       :post?     true
+                                                                       :pr-number 1
+                                                                       :commit-id "abc"})))))]
       (is (= failed @result))
       (is (re-find #"x: refused — rule :std/x has :exclude-globs pattern 'vendor/\{a,b'" output))
       (is (re-find #"pr-review failed: Scan incomplete: 1 rule\(s\) refused" output))
@@ -104,7 +96,7 @@
           output (with-out-str
                    (binding [*err* *out*]
                      (with-redefs [scanner/pr-review (fn [& _] result)]
-                       (sut/run-pr-review! "/repo" {:base-ref "origin/main"}))))]
+                       (sut/run-pr-review! fx/*repo* {:base-ref "origin/main"}))))]
       (is (re-find #"policy-review: 0 violations" output))
       (is (re-find #"Not scanned \(symlink\): linked\.clj" output)))))
 
@@ -142,7 +134,7 @@
                                                    {:pr-review/comments []
                                                     :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
                                                                          :files-affected 0 :rules-violated 0}})]
-                                     (reset! result (sut/run-pr-review! "/repo" (assoc opts :base-ref "origin/main"))))))]
+                                     (reset! result (sut/run-pr-review! fx/*repo* (assoc opts :base-ref "origin/main"))))))]
                     {:result @result :output output}))
         file    (fn [content]
                   (let [f (doto (java.io.File/createTempFile "review-pack" ".edn") (.deleteOnExit))]
@@ -168,6 +160,8 @@
       (is (= 1 @scanned)))))
 
 (deftest ^{:stratum 0} pr-review-exits-1-on-a-refusal-from-the-review-test
+  ;; The repo is a git worktree: the rule-source check runs before the
+  ;; pack is read, and refuses a repo git cannot place.
   (testing "by path, a pack file that does not parse exits 1, and nothing is scanned"
     (let [f       (doto (java.io.File/createTempFile "path-pack" ".edn") (.deleteOnExit))
           scanned (atom 0)
@@ -177,40 +171,38 @@
                      (binding [*err* *out*]
                        (with-redefs [shared/exit!      #(swap! exits conj %)
                                      scanner/pr-review (fn [& _] (swap! scanned inc) {})]
-                         (pr/pr-review-cmd {:repo (System/getProperty "java.io.tmpdir")
+                         (pr/pr-review-cmd {:repo fx/*repo*
                                             :base "origin/main"
                                             :pack (.getPath f)}))))]
         (is (= [1] @exits))
         (is (re-find #"Failed to parse EDN from " output))
         (is (zero? @scanned)))))
-  (testing "the URL flow checks the pack before checkout and again after: a PR that replaces it
-            with nil exits 1 and nothing is scanned"
+  (testing "the URL flow checks the pack before the worktree is made and again in the review: a
+            pack replaced with nil in between exits 1 and nothing is scanned"
     (let [f       (doto (java.io.File/createTempFile "url-pack" ".edn") (.deleteOnExit))
           scanned (atom 0)
           exits   (atom [])]
       (spit f (pr-str {:pack/rules []}))
       (let [output (with-out-str
                      (binding [*err* *out*]
-                       (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
-                                        #'pr-lifecycle/parse-pr-url (fn [_] {:number 7})
-                                        #'pr/gh-pr-base-ref         (fn [_] "origin/main")
-                                        #'pr/checkout-pr!           (fn [_] (spit f "nil") "pr-7")
-                                        #'scanner/pr-review         (fn [& _] (swap! scanned inc) {})}
+                       (with-redefs-fn (merge (fx/url-flow "origin/main" "abc" :before #(spit f "nil"))
+                                              {#'shared/exit!      #(swap! exits conj %)
+                                               #'scanner/pr-review (fn [& _] (swap! scanned inc) {})})
                          #(pr/pr-review-cmd {:url "https://github.com/o/r/pull/7" :pack (.getPath f)}))))]
         (is (= [1] @exits))
         (is (re-find #"is not a map with a :pack/rules list" output))
         (is (zero? @scanned))))))
 
 (deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-start-a-review-test
-  (let [run (fn [opts & {:keys [parsed base branch]}]
+  (let [run (fn [opts & {:keys [parsed base sha worktree]}]
               (let [exits (atom []) reviews (atom 0)
                     output (with-out-str
                              (binding [*err* *out*]
-                               (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
-                                                #'sut/run-pr-review!        (fn [& _] (swap! reviews inc) {})
-                                                #'pr-lifecycle/parse-pr-url (fn [_] parsed)
-                                                #'pr/gh-pr-base-ref         (fn [_] base)
-                                                #'pr/checkout-pr!           (fn [_] branch)}
+                               (with-redefs-fn (cond-> (merge (fx/url-flow base sha)
+                                                              {#'shared/exit!              #(swap! exits conj %)
+                                                               #'sut/run-pr-review!        (fn [& _] (swap! reviews inc) {})
+                                                               #'pr-lifecycle/parse-pr-url (fn [_] parsed)})
+                                                 worktree (assoc #'pr-lifecycle/with-pr-worktree (constantly worktree)))
                                  #(pr/pr-review-cmd opts))))]
                 {:exits @exits :reviews @reviews :output output}))
         url "https://github.com/o/r/pull/7"]
@@ -220,36 +212,25 @@
           (is (= [1] exits) (pr-str opts))
           (is (re-find #"Usage: " output) (pr-str opts))
           (is (zero? reviews) (pr-str opts)))))
-    (testing "a URL that does not parse, a failed checkout, and a failed base-ref lookup each exit 1"
+    (testing "a URL that does not parse, a failed head or base-ref lookup, and a worktree that
+              cannot be made each exit 1"
       (doseq [[stubs pattern] [[{:parsed {}} #"Could not parse PR number"]
-                               [{:parsed {:number 7} :base "origin/main"} #"Failed to checkout PR branch"]
-                               [{:parsed {:number 7} :branch "pr-7"} #"failed to resolve base ref"]]]
+                               [{:parsed {:number 7} :base "origin/main"} #"failed to resolve the head commit of PR #7"]
+                               [{:parsed {:number 7} :sha "abc"} #"failed to resolve base ref"]
+                               [{:parsed {:number 7} :base "origin/main" :sha "abc"
+                                 :worktree (dag/err :git-command-failed "no such ref")}
+                                #"could not check out PR #7 in a worktree — \[:git-command-failed\] no such ref"]]]
         (let [{:keys [exits reviews output]} (apply run {:url url} (mapcat identity stubs))]
           (is (= [1] exits) (pr-str stubs))
           (is (re-find pattern output) (pr-str stubs))
           (is (zero? reviews) (pr-str stubs)))))
-    (testing "a URL whose checkout and base ref resolve runs the review and exits 0"
+    (testing "a URL whose head and base ref resolve runs the review and exits 0"
       (is (= {:exits [] :reviews 1}
-             (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :branch "pr-7")
+             (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :sha "abc")
                           [:exits :reviews]))))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} run-pr-review-defaults-standards-test
-  (testing "with no :standards, the review compiles its default, standards/miniforge"
-    (let [seen (atom nil)]
-      (with-out-str
-        (with-redefs [scanner/pr-review (fn [_ standards _]
-                                          (reset! seen standards)
-                                          {:pr-review/comments []
-                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
-                                                                :files-affected 0 :rules-violated 0}})]
-          (sut/run-pr-review! "/repo" {:base-ref "origin/main"})))
-      (is (= "standards/miniforge" shipped-default))
-      (is (= @#'sut/default-standards-path @seen)))))
-
-(deftest ^{:stratum 1} pr-review-by-path-exits-1-on-every-failure-test
-  (let [tmp     (empty-repo)
+(deftest ^{:stratum 0} pr-review-by-path-exits-1-on-every-failure-test
+  (let [tmp     fx/*repo*
         scanned (atom 0)
         run     (fn [scan opts]
                   (let [exits (atom []) result (atom nil)
@@ -279,7 +260,7 @@
           (is (re-find pattern output) (pr-str opts))))
       (is (zero? @scanned)))))
 
-(deftest ^{:stratum 1} pr-review-exits-1-when-it-cannot-post-the-review-test
+(deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-post-the-review-test
   (let [result {:pr-review/comments [{:comment/body "x"}]
                 :pr-review/summary  {:total 1 :auto-fixable 0 :needs-review 1
                                      :files-affected 1 :rules-violated 1}}
@@ -295,7 +276,7 @@
                                                    #'pr-lifecycle/post-review!    (fn [& _] (post))}
                                     #(pr/pr-review-cmd opts))))]
                    {:exits @exits :output output}))
-        opts   {:repo (empty-repo) :base "origin/main" :post true
+        opts   {:repo fx/*repo* :base "origin/main" :post true
                 :pr-number "7" :commit-id "abc"}]
     (testing "a post that fails prints the error and exits 1"
       (let [{:keys [exits output]} (run #(dag/err :gh-failed "rate limited" {}) opts)]
@@ -306,6 +287,21 @@
       (is (= [1] (:exits (run #(dag/ok {}) (assoc opts :commit-id ""))))))
     (testing "a post that succeeds exits 0"
       (is (= [] (:exits (run #(dag/ok {:comment-count 1 :url "u"}) opts)))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} run-pr-review-defaults-standards-test
+  (testing "with no :standards, the review compiles its default, standards/miniforge"
+    (let [seen (atom nil)]
+      (with-out-str
+        (with-redefs [scanner/pr-review (fn [_ standards _]
+                                          (reset! seen standards)
+                                          {:pr-review/comments []
+                                           :pr-review/summary  {:total 0 :auto-fixable 0 :needs-review 0
+                                                                :files-affected 0 :rules-violated 0}})]
+          (sut/run-pr-review! fx/*repo* {:base-ref "origin/main"})))
+      (is (= "standards/miniforge" shipped-default))
+      (is (= @#'sut/default-standards-path @seen)))))
 
 (deftest ^{:stratum 1} review-commands-refuse-a-named-standards-path-that-is-not-a-directory-test
   (let [missing (str (System/getProperty "java.io.tmpdir") "/no-such-standards-" (random-uuid))
@@ -370,15 +366,13 @@
                   (let [exits (atom []) posts (atom 0)]
                     (with-out-str
                       (binding [*err* *out*]
-                        (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
-                                         #'scanner/pr-review         (fn [& _] result)
-                                         #'pr-lifecycle/post-review! (fn [& _] (swap! posts inc))
-                                         #'pr-lifecycle/parse-pr-url (fn [_] {:number 7})
-                                         #'pr/gh-pr-base-ref         (fn [_] "origin/main")
-                                         #'pr/checkout-pr!           (fn [_] "pr-7")}
+                        (with-redefs-fn (merge (fx/url-flow "origin/main" "abc")
+                                               {#'shared/exit!              #(swap! exits conj %)
+                                                #'scanner/pr-review         (fn [& _] result)
+                                                #'pr-lifecycle/post-review! (fn [& _] (swap! posts inc))})
                           #(pr/pr-review-cmd opts))))
                     {:exits @exits :posts @posts}))
-        by-path {:repo (empty-repo) :base "origin/main"
+        by-path {:repo fx/*repo* :base "origin/main"
                  :post true :pr-number "7" :commit-id "abc"}
         by-url  {:url "https://github.com/o/r/pull/7" :post true}]
     (testing "a review whose scan refused a rule exits 1 and posts nothing, by path and by URL"
@@ -393,4 +387,4 @@
                (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main" :pack dir})
                             [:calls :exits])))))))
 
-(use-fixtures :once with-one-rule-default)
+(use-fixtures :once with-one-rule-default fx/with-empty-repo)

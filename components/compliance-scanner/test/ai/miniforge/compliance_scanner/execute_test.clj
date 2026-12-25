@@ -23,6 +23,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [ai.miniforge.compliance-scanner.execute :as execute]
+            [ai.miniforge.compliance-scanner.execute-git :as git]
             [ai.miniforge.compliance-scanner.execute-patch :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc])
   (:import [java.nio.file Files]
@@ -103,10 +104,12 @@
     (spit (io/file repo "a.txt") "foo bar\n")
     (spit (io/file repo "b.txt") "foo bar\n")
     (try
-      (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that applied"
-        (is (= {:patched [{:file "b.txt" :violations [fresh]}] :refused []}
-               (#'execute/patch-tasks! repo [{:task/file "a.txt" :task/violations [stale]}
-                                             {:task/file "b.txt" :task/violations [stale fresh]}])))
+      (testing "a file whose only patch is skipped is left out; a patched file lists only the patches that
+                applied, and its text from before the patch"
+        (is (= {:patched [{:file "b.txt" :violations [fresh] :original "foo bar\n"}] :refused [] :unrestored []}
+               (with-redefs [git/in-head? (constantly true)]
+                 (#'execute/patch-tasks! repo [{:task/file "a.txt" :task/violations [stale]}
+                                               {:task/file "b.txt" :task/violations [stale fresh]}]))))
         (is (= ["foo bar\n" "baz bar\n"] (mapv #(slurp (io/file repo %)) ["a.txt" "b.txt"]))))
       (finally
         (run! io/delete-file (reverse (file-seq (io/file repo))))))))

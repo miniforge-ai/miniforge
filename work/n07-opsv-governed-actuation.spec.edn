@@ -35,8 +35,8 @@
   rollback is left unresolved, never executed or claimed (N7 §7.3).
 
   Use the distinct :effect/policy-apply class and separate exact rollback
-  authority from N10 §1.6. N6 §2.8's :rollback :status still needs a value for
-  the unresolved disposition N7 §7.3 and N8 §3.4.2 require."
+  authority from N10 §1.6. Use the existing N6 §2.8 :unresolved rollback
+  status and link its disposition artifact when required rollback cannot run."
 
  :spec/intent
  {:type :feature

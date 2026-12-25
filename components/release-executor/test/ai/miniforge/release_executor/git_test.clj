@@ -337,6 +337,21 @@
                                             args))]
       (f))))
 
+(deftest ^{:stratum 0} full-commit-ids-are-sha-1-or-sha-256-test
+  (is (re-matches git/full-commit-id (apply str (repeat 40 "a"))))
+  (is (re-matches git/full-commit-id (apply str (repeat 64 "a"))))
+  (is (not (re-matches git/full-commit-id (apply str (repeat 12 "a"))))))
+
+(deftest ^{:stratum 0} push-commit-needs-an-object-directory-test
+  (testing "a push of a commit with no object directory to read from is refused before git runs"
+    (let [calls (atom 0)]
+      (with-redefs [shell/run-bounded (fn [& _] (swap! calls inc) {:exit 0 :out "" :err ""})]
+        (doseq [store [nil {:objects (str (fs/path (fs/temp-dir) (str "absent-" (random-uuid))))}]]
+          (let [refused (git/push-commit! "/tmp/wt" (apply str (repeat 40 "a")) "fix/x" nil nil store (apply str (repeat 40 "b")))]
+            (is (not (:success? refused)))
+            (is (str/includes? (str (:error refused)) "is not a directory"))))
+        (is (zero? @calls))))))
+
 (deftest ^{:stratum 0} interrupted-host-calls-are-unknown-outcomes-test
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"
@@ -360,7 +375,19 @@
               flag    (Thread/interrupted)]
           (is (:interrupted? created))
           (is (zero? @gh-calls) "gh never starts")
-          (is flag))))))
+          (is flag)))))
+  (testing "an interrupt with no message still gives the push an error text"
+    (with-redefs [shell/run-bounded (fn [& _] (throw (InterruptedException.)))]
+      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)
+            flag   (Thread/interrupted)]
+        (is (:interrupted? pushed))
+        (is flag)
+        (is (not (str/blank? (:error pushed)))))))
+  (testing "another exception with no message gives the push an error text too"
+    (with-redefs [shell/run-bounded (fn [& _] (throw (RuntimeException.)))]
+      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)]
+        (is (not (:success? pushed)))
+        (is (not (str/blank? (:error pushed))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -612,6 +639,28 @@
         (is (= "refs/heads/release/x"
                (:output (git/exec! remote ["git" "for-each-ref" "--format=%(refname)"])))
             "nothing was pushed to review/release/x")
+        (finally (fs/delete-tree dir))))))
+
+;;------------------------------------------- origin's branch by its exact ref
+(deftest ^{:stratum 2} remote-branch-sha-reads-the-exact-ref-test
+  (testing "ls-remote also prints a ref whose tail is refs/heads/fix/x; only refs/heads/fix/x is read"
+    (let [dir    (fs/create-temp-dir {:prefix "git-host-mode-ls-remote-"})
+          wt     (fs/path dir "wt")
+          remote (str (fs/path dir "remote.git"))]
+      (try
+        (fs/create-dirs wt)
+        (init-repo! wt)
+        (sh! dir "git" "init" "-q" "--bare" "remote.git")
+        (sh! wt "git" "remote" "add" "origin" remote)
+        (sh! wt "git" "push" "-q" "origin" "HEAD:refs/heads/a/refs/heads/fix/x")
+        (is (str/includes? (:out (sh! wt "git" "ls-remote" "origin")) "refs/heads/a/refs/heads/fix/x"))
+        (let [r (git/remote-branch-sha! wt "fix/x" nil)]
+          (is (:success? r))
+          (is (nil? (:sha r)) "a branch whose name only ends in fix/x is not fix/x"))
+        (sh! wt "git" "commit" "-q" "--allow-empty" "-m" "tip")
+        (sh! wt "git" "push" "-q" "origin" "HEAD:refs/heads/fix/x")
+        (is (= (:output (git/exec! wt ["git" "rev-parse" "HEAD"]))
+               (:sha (git/remote-branch-sha! wt "fix/x" nil))))
         (finally (fs/delete-tree dir))))))
 
 ;;------------------------------------------- no git tracing with a credential

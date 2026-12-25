@@ -55,10 +55,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} hooks-disabled-args
-  "Global git options that stop every hook from running, for the git
-   commands the fix loop issues after writing LLM-proposed files. No hook
-   can exist below /dev/null."
-  ["-c" "core.hooksPath=/dev/null"])
+  "Global git options for the git commands the fix loop issues after
+   writing LLM-proposed files. core.hooksPath=/dev/null stops the hooks
+   directory's hooks (none can exist below /dev/null), core.fsmonitor=false
+   keeps git from running the fsmonitor hook the config can name, and
+   protocol.ext.allow=never keeps a remote or insteadOf rule on the ext::
+   transport from running its command. A hook the config defines
+   (hook.<name>.command, git 2.54 and later) still runs: no option turns
+   every one off, so `release/push-commit!` refuses to push while the
+   repository's config defines one."
+  ["-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false" "-c" "protocol.ext.allow=never"])
 
 (defn ^{:stratum 0} git-env
   "This process's environment without the variables that bind git to one
@@ -151,14 +157,15 @@
 (defn ^{:stratum 1} tracked-exactly?
   "True when git's index holds exactly canonical `path` of the worktree at
    canonical `root`; a tracked path below it does not count. False when
-   git cannot answer."
+   git cannot answer. ls-files reads the index, so it runs with
+   `hooks-disabled-args`: no fsmonitor runs."
   [root path]
   (try+
    (let [rel (.relativize (java.nio.file.Paths/get (str root) (make-array String 0))
                           (java.nio.file.Paths/get (str path) (make-array String 0)))
-         {:keys [exit out]} (process/sh {:dir root :env (git-env)}
-                                        "git" "--literal-pathspecs" "ls-files" "-z" "--"
-                                        (str rel))]
+         {:keys [exit out]} (apply process/sh {:dir root :env (git-env)}
+                                   "git" (concat hooks-disabled-args
+                                                 ["--literal-pathspecs" "ls-files" "-z" "--" (str rel)]))]
      (boolean (and (zero? exit)
                    (some #(= rel (java.nio.file.Paths/get (str %) (make-array String 0)))
                          (remove str/blank? (str/split (str out) #"\u0000"))))))

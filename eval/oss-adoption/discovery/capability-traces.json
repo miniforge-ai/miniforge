@@ -1,0 +1,39 @@
+[
+  {
+    "terms": [
+      [
+        "lint",
+        "linter"
+      ],
+      [
+        "diagnostic",
+        "feedback",
+        "repair"
+      ]
+    ],
+    "definitions": {
+      "components/gate/src/ai/miniforge/gate/lint/finding.clj": "run-error",
+      "components/agent/src/ai/miniforge/agent/implementer/prompt.clj": "format-gate-results-section",
+      "components/agent/src/ai/miniforge/agent/gate_findings.clj": "results->text"
+    }
+  },
+  {
+    "terms": [
+      [
+        "repository",
+        "repo"
+      ],
+      [
+        "symbol",
+        "pagerank"
+      ],
+      [
+        "map",
+        "context"
+      ]
+    ],
+    "definitions": {
+      "components/repo-index/src/ai/miniforge/repo_index/repo_map.clj": "generate"
+    }
+  }
+]

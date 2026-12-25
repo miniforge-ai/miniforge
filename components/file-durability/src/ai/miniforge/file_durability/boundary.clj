@@ -36,6 +36,14 @@
     (anomaly/anomaly :fault (t :file/unverified-publication {:path location})
                      {:durability/path location})))
 
+(defn ^{:stratum 1} launch-failure [id outcome]
+  (anomaly/sub-anomaly :unavailable :anomalies.file-durability/launch-failure
+                       (t (case outcome
+                            :uncertain :file/launch-uncertain
+                            :busy :file/launch-busy
+                            :withdrawn :file/launch-withdrawn))
+                       {:record/id id :launch/outcome outcome}))
+
 (defn ^{:stratum 1} unverified-locks [path]
   (anomaly/sub-anomaly :unavailable :anomalies.file-durability/unverified-locks
                        (t :file/unverified-locks)
@@ -72,8 +80,8 @@
    (try+
      (completed-value (action))
      (catch anomaly/anomaly? result result)
-     (catch Exception failure
-       (let [critical (cleanup/fatal-cause failure)]
+     (catch Object _
+       (let [critical (cleanup/fatal-cause (:throwable &throw-context))]
          (when (instance? Error critical) (throw critical))
          (when (instance? InterruptedException critical)
            (.interrupt (Thread/currentThread)))

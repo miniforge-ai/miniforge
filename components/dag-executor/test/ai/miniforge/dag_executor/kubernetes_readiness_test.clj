@@ -41,13 +41,22 @@
   42)
 
 (def ^{:stratum 0 :private true} readiness-settings
-  "Mocked commands return immediately; keep this packet away from incidental expiry."
-  {:kubernetes/pod-ready-timeout-ms 1000
+  "Mocked commands return immediately and every case ends on a read, so
+   the deadline only bounds a regression that never ends; no case depends
+   on a pause staying under it."
+  {:kubernetes/pod-ready-timeout-ms 60000
    :kubernetes/pod-ready-poll-interval-ms 20})
 
 (def ^{:stratum 0 :private true} phase-cases
-  "A completed or failed Pod is not the interactive Running outcome."
-  [["Running" true] ["Failed" false] ["Succeeded" false]])
+  "A completed or failed Pod is not the interactive Running outcome. Each
+   case is what `kubectl` prints with the readiness jsonpath, its phase and
+   whether it is admitted. The terminal ones mostly print no container
+   states, so only the phase refuses them; one with terminated containers
+   is still reported by its phase."
+  [["Running task=true: session-writer=true:" "Running" true]
+   ["Failed" "Failed" false]
+   ["Succeeded" "Succeeded" false]
+   ["Failed task=false:1 session-writer=false:0" "Failed" false]])
 
 (def ^{:stratum 0 :private true} shipped-readiness-settings
   "Keep the existing fixed 120-second deadline and two-second polling defaults."
@@ -170,12 +179,38 @@
                (defaults/data)
                (catch map? error (:config/resource error))))))))
 
+(deftest ^{:stratum 2} test-a-running-pod-is-ready-only-with-both-containers-ready
+  (let [states (atom ["Running task=true:"
+                      "Running task=true: session-writer=false:"
+                      "Running task=false: session-writer=true:"
+                      "Pending task=true: session-writer=true:"
+                      "Running task=true: session-writer=true:"])
+        reads (atom [])]
+    (with-redefs [command/run! (fn [_ argv]
+                                 (if (= "pods" (nth argv 2))
+                                   (command-reply "mock-capsule-pod")
+                                   (do (swap! reads conj (last argv))
+                                       (command-reply (ffirst (swap-vals! states rest))))))]
+      (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)]
+        (is (result/ok? observed) (pr-str observed))
+        (is (= 5 (count @reads)) "polled until the Pod was Running with both containers ready")
+        (is (every? #(re-find #"\{range \.status\.containerStatuses\[\*\]\} \{\.name\}=\{\.ready\}:\{\.state\.terminated\.exitCode\}\{end\}" %)
+                    @reads)))))
+  (doseq [state ["Running task=true: session-writer=false:137" "Running task=false:0 session-writer=true:"]]
+    (with-redefs [command/run! (partial observed-phase state)]
+      (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)
+            [_ container exit] (re-find #"(\S+)=false:(\d+)" state)]
+        (is (= :pod-failed (get-in observed [:error :code])) state)
+        (is (= (messages/t :kubernetes/container-ended {:container container :exit (parse-long exit)})
+               (get-in observed [:error :message])))))))
+
 (deftest ^{:stratum 2} test-running-and-terminal-outcomes-stay-distinct
-  (doseq [[phase success?] phase-cases]
-    (with-redefs [command/run! (partial observed-phase phase)]
+  (doseq [[printed phase success?] phase-cases]
+    (with-redefs [command/run! (partial observed-phase printed)]
       (let [observed (client/wait-for-pod-ready nil "capsules" "job" readiness-settings)]
         (is (= success? (result/ok? observed)))
         (when-not success?
-          (is (= :pod-failed (get-in observed [:error :code]))))))))
+          (is (= :pod-failed (get-in observed [:error :code])))
+          (is (= (messages/t :kubernetes/pod-ended {:phase phase}) (get-in observed [:error :message]))))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.dag-executor.kubernetes-readiness-test))
