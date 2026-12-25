@@ -41,7 +41,7 @@ for and the run left out.
 
 ## Testing Plan
 
-1. `oci-cli-test` passes under babashka. The new test ran 100 times in a row there
+1. `oci-cli-test` passes under babashka. The new test ran 200 times in a row there
    without a failure.
 2. Five deliberate breakages of `without-interrupt`, the old code among them, each
    fail a test under babashka.

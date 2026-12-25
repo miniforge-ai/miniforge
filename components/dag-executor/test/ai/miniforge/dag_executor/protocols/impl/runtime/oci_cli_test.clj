@@ -54,14 +54,9 @@
    (if (string? cmd) cmd (clojure.string/join " " cmd))
    s))
 
-(defn- ^{:stratum 0} await-true
-  "Whether PRED became true within two seconds."
-  [pred]
-  (let [deadline (+ (System/nanoTime) 2000000000)]
-    (loop []
-      (cond (pred) true
-            (< (System/nanoTime) deadline) (do (Thread/sleep 1) (recur))
-            :else false))))
+(def ^{:stratum 0 :private true} signal-wait-ms
+  "Longest a test waits for another thread's signal before it fails."
+  2000)
 
 ;; Default descriptor used by tests that exercise CLI argument shaping
 ;; rather than runtime selection. `make-descriptor` defaults to :docker.
@@ -865,16 +860,29 @@
             without seeing it, its value is returned, and the interrupt is
             set again after"
     (let [^Thread waiter (Thread/currentThread)
-          run  (oci-acq/without-interrupt
-                (fn []
-                  (let [waiting? (await-true #(= "WAITING" (str (.getState waiter))))]
-                    (.interrupt waiter)
-                    ;; The wait clears the flag as it ends with the interrupt.
-                    {:waiting? waiting?
-                     :taken?   (await-true #(not (.isInterrupted waiter)))
-                     :seen?    (.isInterrupted (Thread/currentThread))})))
+          waiting (promise)
+          taken   (promise)
+          start   future-call
+          ;; A future that signals when it is waited on, and when that wait
+          ;; ends with an interrupt.
+          watched (fn [task]
+                    (reify clojure.lang.IDeref
+                      (deref [_]
+                        (deliver waiting true)
+                        (try @task
+                             (catch InterruptedException e
+                               (deliver taken true)
+                               (throw e))))))
+          run     (with-redefs [future-call #(watched (start %))]
+                    (oci-acq/without-interrupt
+                     (fn []
+                       (let [waiting? (deref waiting signal-wait-ms false)]
+                         (.interrupt waiter)
+                         {:waiting? waiting?
+                          :taken?   (deref taken signal-wait-ms false)
+                          :seen?    (.isInterrupted (Thread/currentThread))}))))
           ;; Read before `is`, which clears a pending interrupt.
-          flag (Thread/interrupted)]
+          flag    (Thread/interrupted)]
       (is (= {:waiting? true :taken? true :seen? false} run))
       (is (true? flag)))))
 
