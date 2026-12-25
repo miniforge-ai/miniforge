@@ -32,11 +32,29 @@ does on each path:
    logged and skipped. An Error or an interrupt among the causes is thrown
    on.
 3. `create-envelope` returns an anomaly when the id generator fails, and
-   `publish!` returns that anomaly.
+   `publish!` returns that anomaly. Its other steps (the sequence number,
+   a random or snowflake id) do not throw.
+4. `msg/t` does not throw for a key missing from the catalog (it gives
+   the key's name and one warning on stderr) or for a parameter left out
+   (the token stays as written; a nil value gives ""). The agent catalog
+   is read on the process's first lookup, and an agent catalog file that
+   does not parse as EDN throws there.
+5. One throw is left inside `publish!` on the legacy path. The first event
+   a process redacts loads the redaction policy, and that load throws at
+   config's resource boundary when the shipped policy file is missing or
+   lacks a required key. Every event on a legacy stream goes through the
+   same redaction, so the same throw comes from the first event the stream
+   publishes, whichever it is. On a current-profile stream, preparation
+   turns it into an anomaly.
+6. So the old catch covered two throws, both from a broken shipped
+   resource: an agent catalog that does not parse, and a missing or
+   incomplete redaction policy. Each is read through a `delay`, so it
+   fails the process's first lookup or publish, wherever that happens, and
+   every one after it. Neither is specific to this event.
 
 So a failed delivery reaches `emit-prompt-size!` as data. The catch took
-only an Exception thrown by the stream's own code, which is a bug to
-surface, not hide.
+only an Exception thrown by the stream's own code, such as the redaction
+policy failing to load, which is a bug to surface, not hide.
 
 ## Changes in Detail
 
@@ -70,7 +88,10 @@ surface, not hide.
 
 No migration. A sink or subscriber failure behaves as before: the stream
 logs it and the role goes on. An exception thrown by the stream itself,
-which the catch used to hide, now reaches the role's caller.
+which the catch used to hide, now reaches the role's caller. The two
+found (Motivation, item 6) come from a broken shipped resource and fail
+every catalog lookup or legacy publish in the process, not only this
+event's.
 
 ## Related Issues/PRs
 
