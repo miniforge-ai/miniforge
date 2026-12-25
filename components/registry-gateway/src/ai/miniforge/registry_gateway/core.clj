@@ -17,6 +17,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.io IOException InputStream]
+   [java.net HttpURLConnection]
    [java.net.http HttpClient HttpRequest$BodyPublishers]
    [java.util.concurrent ExecutorService]))
 
@@ -54,7 +55,7 @@
   [client registry]
   (when-let [answer (forward/ask! client (version-request registry))]
     (.close ^InputStream (.body answer))
-    (= 200 (.statusCode answer))))
+    (= HttpURLConnection/HTTP_OK (.statusCode answer))))
 
 (defrecord ^{:stratum 1} Gateway [host clock issued serving? ready? stop-server!]
   protocol/RegistryScope
@@ -77,7 +78,7 @@
    time, an Instant."
   [options clock]
   (let [resolved (options/resolved options)
-        {:gateway/keys [address port host] :or {address "127.0.0.1" port 0}} resolved]
+        {:gateway/keys [address port host]} resolved]
     (if (anomaly/anomaly? resolved)
       resolved
       (let [issued (atom {})

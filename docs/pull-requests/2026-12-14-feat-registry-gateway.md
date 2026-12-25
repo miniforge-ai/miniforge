@@ -67,9 +67,10 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    can carry, with no line break. The
    registry's URL must be the HTTP(S) URL of its root: a host, any port a number in range,
    and no path, query or login. A slash at its end is dropped. The host given to clients
-   must be such a host too, with any port and no slash. The connect,
-   head and answer timeouts and the request limit come from
-   `config/registry-gateway/gateway.edn`, and the options may replace them.
+   must be such a host too, with any port and no slash. `address.clj` checks both. The
+   connect, head and answer timeouts, the request limit, and the address and port to
+   listen on come from `config/registry-gateway/gateway.edn`, and the options may replace
+   them.
 5. `hosting-target-contract.md`: need 2 names the adapter, and says why it is not a token
    service.
 
@@ -90,7 +91,8 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
    nothing, among them options that are not a map, a host with a space, a port that is
    not a number or out of range, a path and a login, a registry login that ends in a
    line break, no time for a head, a request limit of 0 or past a thread pool's, an empty
-   address, and a host for clients that is empty or has a path. A valid host is kept.
+   address, and a host for clients that is empty or has a path. A valid host is kept. With
+   no address or port given it listens on the local machine alone, on any free port.
    A registry URL ending in a slash is asked at `/v2/`. The shipped timeout and one the
    options give are used. An IPv6 address is advertised in brackets, and a `Link` to the
    registry's own address becomes the gateway's.
@@ -135,7 +137,7 @@ Infrastructure: an adapter behind the `RegistryScope` protocol. Only the
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1042 of 600 reportable lines. The PR was at 599 when
+MINIFORGE_PR_BUDGET_OVERRIDE: 1068 of 600 reportable lines. The PR was at 599 when
 Copilot's reviews asked for twenty-one fixes: configurable timeouts (dewey 007), options
 checked at the boundary, a registry URL ending in a slash, `Link` headers, the stub's
 empty answers, the test clock's expiry, IPv6 hosts, malformed registry URLs, registry
@@ -143,7 +145,9 @@ URLs with a path, bodies that stall, clients that stop taking a body, options th
 not a map, a timer and aborts that such clients can starve, logins no header carries,
 answers sent outside the timeout, request bodies that never come, uploads that stall,
 heads that never end, hosts no client can name, no limit on requests served at once, and
-two catches with plain `try`.
+two catches with plain `try`. The rules review moved the default address and port to the
+config file and named the highest port and the tests' registry URL, which gave the address
+checks a file of their own.
 The component is new, so a split would ship a gateway with these faults.
 
 ## Deployment Plan
