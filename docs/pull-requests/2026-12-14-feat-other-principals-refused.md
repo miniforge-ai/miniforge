@@ -210,7 +210,7 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1529 of 600 reportable lines. The lines past 600 are a fix
+MINIFORGE_PR_BUDGET_OVERRIDE: 1548 of 600 reportable lines. The lines past 600 are a fix
 the cluster run asked for, in how a missing Role is read, and the last twenty-six review
 fixes: emptied roles, bindings across the cluster, pods under the
 default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,

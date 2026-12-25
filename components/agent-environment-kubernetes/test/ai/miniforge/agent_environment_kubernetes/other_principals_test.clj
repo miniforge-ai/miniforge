@@ -153,6 +153,19 @@
   [["environment" pod-role] ["cluster" "cluster-admin"]
    ["cluster" "miniforge-agent-environment-provider"] ["cluster" "miniforge-agent-environment-provider-probe"]])
 
+(defn- ^{:stratum 1} check-each-alone
+  "Check that what each of `cases` lets a principal do is named for that
+   principal alone. A case says what it may do, which calls the cluster
+   admits, and the wrong answers. `caller` makes a principal of the calls it
+   is allowed. One run asks as them all, so the provider's own checks run
+   once."
+  [caller cases]
+  (let [principals (into {} (map (fn [[what allowed?]] [what (caller allowed?)])) cases)
+        named (group-by first (keys (get-in (result-for principals (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))]
+    (doseq [[what _ wrong] cases]
+      (testing (str "given principals that may each do one thing, one that may " what " → the check names that, for it alone")
+        (is (= (set (map (partial into [what]) wrong)) (set (get named what))))))))
+
 (defn- ^{:stratum 1} silent-on
   "`runner`, but with no answer to the question `words`."
   [runner & words]
@@ -200,7 +213,7 @@
     (is (= {:check/outcome :check/passed :check/detail {:wrong-answers {}}}
            (select-keys (result-for {"tenant" refused-all "other" refused-all}) [:check/outcome :check/detail])))))
 
-(deftest ^{:stratum 2} what-a-principal-may-do-is-named-test
+(deftest ^{:stratum 2} a-principal-that-makes-pods-or-roles-is-named-test
   (let [cases
           [["create pods"
             (of-kind "Pod")
@@ -226,8 +239,12 @@
             #{}]
            ["create pods as the default account, as admission may guard the provider's alone"
             #(and ((of-kind "Pod") %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
-            #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"]}]
-           ["give itself the provider's pods"
+            #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"]}]]]
+    (check-each-alone (partial principal an-account) cases)))
+
+(deftest ^{:stratum 2} a-principal-that-binds-roles-or-changes-workloads-is-named-test
+  (let [cases
+          [["give itself the provider's pods"
             #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
             (into #{["create" "environment" "RoleBinding"]}
                   (for [place ["environment" "account"] role [["ClusterRole" pod-role] ["Role" any-role]] way named-ways]
@@ -266,8 +283,12 @@
             #{["command" "account" "get"] ["command" "account" "create"]}]
            ["bind any Role, though the provider makes none"
             #(= "Role" (get-in % [:manifest :roleRef :kind]))
-            (set (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way)))]
-           ["act as the account's user"
+            (set (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way)))]]]
+    (check-each-alone (partial principal an-account) cases)))
+
+(deftest ^{:stratum 2} a-principal-that-acts-as-another-is-named-test
+  (let [cases
+          [["act as the account's user"
             #(reviewed? % "users" "system:serviceaccount:miniforge-agent-environment:provider")
             #{["impersonate" "user" "provider"]}]
            ["act as any user, which needs no other right"
@@ -332,8 +353,12 @@
            ["request and sign a certificate, but not approve it"
             #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
                  (signs? % "kubernetes.io/kube-apiserver-client"))
-            #{}]
-           ["create a token Secret of the account"
+            #{}]]]
+    (check-each-alone (partial principal an-account) cases)))
+
+(deftest ^{:stratum 2} a-principal-that-reads-secrets-or-changes-what-is-installed-is-named-test
+  (let [cases
+          [["create a token Secret of the account"
             #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
             #{["create" "account" "Secret"]}]
            ["create a Secret of no type, though admission refuses one of a token"
@@ -375,14 +400,8 @@
            ["change roles by permission, which admission refuses, though a rewrite can only be asked"
             #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles."))
             #{["rewrite" "clusterroles" "cluster" "create"] ["rewrite" "clusterroles" "cluster" "patch"]
-              ["rewrite" "clusterroles" "cluster" "update"]}]]
-        ;; One run asks as every principal: the provider's own checks then
-        ;; run once, and each principal's answers must still be its own.
-        principals (into {} (map (fn [[what allowed?]] [what (principal an-account allowed?)])) cases)
-        named (group-by first (keys (get-in (result-for principals (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))]
-    (doseq [[what _ wrong] cases]
-      (testing (str "given principals that may each do one thing, one that may " what " → the check names that, for it alone")
-        (is (= (set (map (partial into [what]) wrong)) (set (get named what))))))))
+              ["rewrite" "clusterroles" "cluster" "update"]}]]]
+    (check-each-alone (partial principal an-account) cases)))
 
 (deftest ^{:stratum 2} a-principal-that-may-bind-only-its-groups-is-named-for-each-test
   (testing "given a principal whose admission takes Group subjects alone → each group is named where it may bind"
@@ -437,7 +456,9 @@
           rewrites? #(some (fn [verb] (asked? % verb "clusterroles.rbac.authorization.k8s.io/team")) ["escalate" "patch"])
           rewriter (principal an-account rewrites? (cluster/granting rules))]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "team" "patch"] :answer/admitted}
-             (get-in (result-for {"tenant" rewriter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (get-in (result-for {"tenant" rewriter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))
+
+(deftest ^{:stratum 2} a-grant-by-name-of-a-request-that-carries-none-is-not-counted-test
   (testing "given a grant by name of a request that carries no name → that is not counted, though `can-i` says yes to that name"
     (let [rbac "rbac.authorization.k8s.io"]
       (doseq [[grant rules said-yes admitted]
@@ -458,7 +479,9 @@
     (let [creator (principal an-account #(asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
           unanswered (silent-on creator "escalate" "clusterroles.rbac.authorization.k8s.io")]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
-             (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))
+
+(deftest ^{:stratum 2} a-binding-it-may-patch-but-not-list-fails-the-check-test
   (let [patch-any [{:verbs ["patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterrolebindings"]}]
         bind-edit [{:verbs ["bind"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["edit"]}]
         patches? #(= ["auth" "can-i" "patch" "clusterrolebindings.rbac.authorization.k8s.io" "-A"] (:args %))
