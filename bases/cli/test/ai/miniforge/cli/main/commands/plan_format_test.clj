@@ -15,11 +15,11 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.cli.main.commands.plan-executor-test
+(ns ai.miniforge.cli.main.commands.plan-format-test
   "A DAG file's tasks normalize to plan tasks that keep the keys the DAG
    orchestrator schedules and scopes by."
   (:require
-   [ai.miniforge.cli.main.commands.plan-executor :as sut]
+   [ai.miniforge.cli.main.commands.plan-format :as sut]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
