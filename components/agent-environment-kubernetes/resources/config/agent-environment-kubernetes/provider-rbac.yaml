@@ -267,13 +267,15 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["networkpolicies"]
-  matchConditions:
+  variables:
+    # A variable: a match condition that reads namespaceObject errs, which refuses.
     - name: worker
       expression: >-
         object.metadata.name == 'miniforge-worker' ||
         (has(namespaceObject.metadata.annotations) && 'miniforge.ai/placement-id' in namespaceObject.metadata.annotations)
   validations:
     - expression: >-
+        !variables.worker ||
         request.operation == 'CREATE' &&
         request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider' &&
         object.metadata.name == 'miniforge-worker' &&
@@ -287,6 +289,7 @@ spec:
         object.metadata.ownerReferences[0].uid == dyn(namespaceObject.metadata)['uid']
       message: "the provider may create worker policy only for its dedicated placement"
     - expression: >-
+        !variables.worker ||
         object.spec.policyTypes == ['Egress'] &&
         !has(object.spec.podSelector.matchLabels) && !has(object.spec.podSelector.matchExpressions) &&
         has(object.spec.egress) && size(object.spec.egress) > 0 &&
