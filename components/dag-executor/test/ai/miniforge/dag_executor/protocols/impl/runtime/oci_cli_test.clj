@@ -1139,6 +1139,14 @@
           (is (some #(cmd-contains? % "git fetch") @commands))
           (is (some #(cmd-contains? % "git checkout") @commands)))))))
 
+(deftest ^{:stratum 1} create-container-never-pulls-test
+  (testing "the run argv of every runtime in the registry carries that
+            runtime's :no-pull flag, so a missing image fails the run instead
+            of being pulled"
+    (doseq [kind (registry/known-kinds)]
+      (let [args (capture-create-container-args {:runtime/kind kind})]
+        (is (= ["run" "-d" "--pull=never"] (take 3 args)) (str kind))))))
+
 (deftest ^{:stratum 1} create-container-stop-timeout-test
   (doseq [kind supported-kinds-under-test]
     (testing (str "runtime " kind)

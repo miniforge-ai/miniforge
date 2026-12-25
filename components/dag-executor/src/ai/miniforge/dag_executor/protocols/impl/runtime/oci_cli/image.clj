@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
   "Task-runner images for the OCI-CLI executor: digests, existence, pull and
-   build."
+   build. Task images are built here and never pulled."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [env-inspect-format parse-inspected-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
@@ -121,14 +122,27 @@
     (catch Exception _e
       nil)))
 
+(defn ^{:stratum 0} digest-pinned?
+  "True when image reference `image` names its content by digest
+   (`<repo>@sha256:<64hex>`)."
+  [image]
+  (boolean (re-find #"@sha256:[a-f0-9]{64}$" (str image))))
+
 (defn ^{:stratum 0} pull-image!
-  "Pull `image` via the runtime. Best-effort: a failed pull (e.g. a
-   locally-built image with no registry) leaves the image absent, which the
-   caller surfaces as a nil digest."
+  "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
+   digest-pinned reference that is not a task image. Best-effort: a failed
+   pull leaves the image absent, which the caller surfaces as a nil digest."
   [descriptor image]
   (try (run-runtime descriptor "pull" image) (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} task-image-key
+  "The images.edn key of task image `image`, or nil when `image` is not a
+   task image. Task images are built here from their bundled Dockerfiles
+   (`ensure-image!`) and never pulled."
+  [image]
+  (some (fn [[k spec]] (when (= image (:image spec)) k)) task-runner-images))
 
 (defn ^{:stratum 1} container-image-digest
   "Return the SHA256 image digest for a container, or nil on failure."
@@ -185,15 +199,36 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} resolve-image-digest!
-  "Resolve the pinned `sha256:<64hex>` digest for `image`, pulling it first when
-   it is not present locally so `image inspect` can read it (inspect does not
-   pull). Returns nil only when the image cannot be resolved even after a pull —
-   a genuinely unpinnable image, which the security gate then blocks. This is
-   the production digest resolver injected into `security-gate-check`."
+  "Resolve the pinned `sha256:<64hex>` digest of local image `image`: the
+   production digest resolver injected into `security-gate-check`. Inspect
+   does not pull, so a missing image is pulled first only when it is a
+   digest-pinned reference (`digest-pinned?`) and not a task image
+   (`task-image-key`). nil when the image is not local, which the security
+   gate blocks."
   [descriptor image]
-  (when-not (image-exists? descriptor image)
+  (when (and (digest-pinned? image)
+             (nil? (task-image-key image))
+             (not (image-exists? descriptor image)))
     (pull-image! descriptor image))
   (image-config-digest descriptor image))
+
+(defn ^{:stratum 2} ensure-task-image!
+  "Build task image `image` from its bundled Dockerfile when it is not
+   present locally. A task image is never pulled, so a build that fails is
+   err :image-not-built, whose message says the image must be built
+   locally. ok when the image is present, or when it is not a task image,
+   which `resolve-image-digest!` resolves."
+  [descriptor image]
+  (let [image-key (task-image-key image)]
+    (cond
+      (nil? image-key)                 (result/ok {:image image})
+      (image-exists? descriptor image) (result/ok {:image image :existed? true})
+      :else
+      (result/or-else (build-image! descriptor image (get-in task-runner-images [image-key :dockerfile]))
+                      (fn [error]
+                        (result/err :image-not-built
+                                    (messages/t :oci/image-not-built {:image image})
+                                    {:image image :cause error}))))))
 
 (defn ^{:stratum 2} ensure-image!
   "Ensure a container image exists, building if necessary.
