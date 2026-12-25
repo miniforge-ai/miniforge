@@ -31,7 +31,8 @@ error's code and message.
    token the parser refused. For `[[{"body": X}]]` it begins
    `Unrecognized token 'X'`, so the message can carry review text too.
 3. The same parser message was the whole message of five `:json-parse-error`
-   errors, two of which reach a log.
+   errors, two of which reach a log, and of the lookup error of
+   `pr-poller/poll-prs`, which #3341 added on main.
 
 ## Changes in Detail
 
@@ -66,20 +67,38 @@ error's code and message.
       message. It reaches `monitor-loop`'s `:loop/poll-prs-failed` warn,
       which logs the error whole, and the stderr line of
       `mf pr review-monitor`, which prints the code and message.
-   7. `github/graphql-query`, `github/reply-to-comment`,
+   7. `pr-poller/poll-prs`, from #3341 on main, merged into this branch: a
+      PR lookup whose reply could not be read gave `:gh-output-unparseable`
+      with the thrown exception's message and `{:pr-number}`. It has no
+      caller yet. Three changes:
+      1. The reply is parsed whole (`parse-string-strict`). The lazy parse
+         let a top-level list fail later, inside the PR check, so a reply
+         that was not JSON could be reported as some other failure.
+      2. A reply that is not JSON carries the catalog message and
+         `{:pr-number :bytes :line :column}`. A reply that is empty, or JSON
+         without a PR's fields, carries `:poller/unusable-pr-reply` and
+         `{:pr-number :bytes}`. It said "Schema validation failed" before.
+         A parser error is told apart as an `IOException`, which Jackson's
+         exceptions are, because Babashka cannot resolve Jackson's own
+         class by name and pr-poller loads in the CLI.
+      3. Its catch also took Errors and interrupts. They are now thrown on
+         through resource-cleanup's `fatal-cause` and `propagate!`, which
+         sets the interrupt flag again, so pr-lifecycle now depends on
+         resource-cleanup.
+   8. `github/graphql-query`, `github/reply-to-comment`,
       `github/post-review!` and
       `github-review-threads/parse-review-comment-root-id`, a
       `:json-parse-error` with the parser's message.
       `reply-to-comment`'s error reaches `github-conversation`'s
       `:github/reply-failed` warn, which logs it whole. I did not trace
       every caller of the other three.
-   8. Sites 6 and 7 keep the `:json-parse-error` code and now carry the
+   9. Sites 6 and 8 keep the `:json-parse-error` code and now carry the
       catalog message and `{:bytes :line :column}`.
-   9. Left as they are: `merge/check-review-status` and
+   10. Left as they are: `merge/check-review-status` and
       `merge/check-branch-status` return `:raw output` in ok results.
       `merge-orchestration` reads the branch status's `:raw` to resolve
       conflicts, and neither result is logged.
-   10. `ci-checks/get-pr-status` also returns `{:raw output}` in an ok
+   11. `ci-checks/get-pr-status` also returns `{:raw output}` in an ok
       result. It has no caller outside its tests, so under no-dead-code
       (008) it should go. Its removal is a separate PR after this one.
 3. Logs. `pr-poller`'s `:poller/fetch-failed`, `ci-monitor`'s
@@ -106,16 +125,21 @@ error's code and message.
       two resolution warns): the code, and GitHub's error list as the
       message and as data.
 5. `ci_monitor_test`'s unparseable-output test asserted `:raw` in the error
-   data. It now asserts the data is `{:bytes 25 :line 1 :column 5}`.
+   data. It now asserts the data is `{:bytes 25 :line 1 :column 1}`.
 
 ## Testing Plan
 
-1. New `gh_output_test.clj`, five tests. Each uses a marker string,
+1. New `gh_output_test.clj`, six tests. Each uses a marker string,
    `SecretReviewText7f3a`, in place of review text:
    1. Comments the parser refuses give `:gh-output-unparseable` with the
       catalog message and `{:bytes 34 :line 1 :column 12}`. Checks output
       gives the same from ci-checks. A PR list gives `:json-parse-error`
-      with `:bytes`. None of the three errors contains the marker.
+      with `:bytes`. A PR lookup through `poll-prs` gives
+      `:gh-output-unparseable` with
+      `{:pr-number 7 :bytes 34 :line 1 :column 12}`, and one whose JSON
+      holds the marker as a title but is not a PR gives
+      `:poller/unusable-pr-reply` with `{:pr-number 7 :bytes}`. None of the
+      five errors contains the marker.
    2. JSON of the wrong shape names where and what: a page that is an
       object (`{:page 1 :found "object"}`), a page item that is a string
       (`{:page 0 :item 0 :found "string"}`), reviews that are a string
@@ -128,14 +152,19 @@ error's code and message.
       ci-monitor's warns log the code and message only, without the marker.
    5. The helpers: UTF-8 byte length, no position from a message without
       one, and the JSON type names.
+   6. `poll-prs` throws on an Error raised while reading a reply, and an
+      interrupt with the thread's flag set.
 2. `ci_monitor_test`'s unparseable-output test now expects
-   `{:bytes 25 :line 1 :column 1}`.
+   `{:bytes 25 :line 1 :column 1}`. `pr_poller_test`'s poll-prs test, from
+   #3341, now checks that an unreadable reply's data names PR 2 and holds
+   nothing but the PR number, the byte count and the position.
 3. Run through the shared JVM lock: the new namespace and 11 neighbours
    (pr-reviews, review-poll, review-monitor, ci-monitor, ci-checks-gh,
    pr-poller, monitor-state-persistence, fetch-actionable-comments-result,
-   responder, merge, and the CLI's pr-policy-respond). 168 tests, 521
-   assertions, 0 failures. The new tests take under 4 ms each.
-4. Mutants, each written to disk, run, and restored. All 10 were killed:
+   responder, merge, and the CLI's pr-policy-respond), on this branch
+   with main merged. 170 tests, 553 assertions, 0 failures.
+   The new tests take under 1 ms each.
+4. Mutants, each written to disk, run, and restored. All 16 were killed:
    1. `:raw output` and the parser's message put back in pr-reviews'
       parse failure.
    2. The parser's message alone put back there.
@@ -147,13 +176,17 @@ error's code and message.
    8. ci-monitor logging the whole error.
    9. The page index dropped from a page fault.
    10. The position dropped from a parse failure.
+   11. The parser's message put back in `poll-prs`.
+   12. The PR number dropped from `poll-prs`' error.
+   13. `poll-prs` turning an Error or interrupt into an error result.
+   14. `poll-prs` throwing an interrupt without setting the flag again.
+   15. A reply that is not a PR described as one that is not JSON.
+   16. The lazy parse put back in `poll-prs`.
 5. After the mutants were restored, the same run had 0 failures.
 6. The runner replaced `babashka.process` `sh`, `shell` and `process`
    with a stand-in that answers any `gh` call with exit 1 and records it.
-   The new tests made no such call. The 72 recorded calls were the
-   responder tests' `gh pr diff` on the branch's first base (7597449ee),
-   before #3360 stubbed them. The branch now starts from main with #3360.
-7. clj-kondo: 0 errors and 0 warnings on the 10 changed Clojure files.
+   The tests made 0 such calls.
+7. clj-kondo: 0 errors and 0 warnings on the 11 changed Clojure files.
    stratum-lint passes on them.
 
 ## Deployment Plan
@@ -168,7 +201,9 @@ an error.
    poller's log.
 2. #3360 (merged) and the fetch-pr-diff fix touch the same component but
    none of these files.
-3. A separate PR removes `ci-checks/get-pr-status` (item 10 above).
+3. A separate PR removes `ci-checks/get-pr-status` (item 11 above).
+4. #3341 added `pr-poller/poll-prs` (site 7) on main; main is merged into
+   this branch.
 
 ## Checklist
 

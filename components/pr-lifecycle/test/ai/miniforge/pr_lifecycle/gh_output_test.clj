@@ -30,6 +30,7 @@
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.review-monitor :as review-monitor]
    [babashka.process :as process]
+   [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -54,6 +55,19 @@
   (testing "given parsed values → their JSON type names"
     (is (= ["object" "array" "string" "number" "boolean" "null"]
            (map sut/json-type [{} [] "s" 1 true nil])))))
+
+(deftest ^{:stratum 0} test-an-error-or-interrupt-reading-a-pr-lookup-is-thrown-on
+  (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out "{}" :err ""})]
+    (testing "given a reply whose reading throws an Error → poll-prs throws it"
+      (with-redefs [json/parse-string-strict (fn [& _] (throw (StackOverflowError. "deep")))]
+        (is (thrown? StackOverflowError (poller/poll-prs "/wt" [7])))))
+    (testing "given a reply whose reading is interrupted → poll-prs throws it with the flag set"
+      (with-redefs [json/parse-string-strict (fn [& _] (throw (InterruptedException. "stop")))]
+        (let [thrown (try (poller/poll-prs "/wt" [7]) nil
+                          (catch InterruptedException e e))
+              flagged? (Thread/interrupted)]
+          (is (instance? InterruptedException thrown))
+          (is (true? flagged?)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -84,7 +98,23 @@
       (let [result (poller/poll-open-prs "/wt" "me")]
         (is (= :json-parse-error (get-in result [:error :code])))
         (is (= (count not-json) (get-in result [:error :data :bytes])))
-        (is (not (mentions-marker? result)))))))
+        (is (not (mentions-marker? result))))))
+  (testing "given a PR lookup the parser refuses → an error naming the PR, size and position, without the text"
+    (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json :err ""})]
+      (let [result (poller/poll-prs "/wt" [7])]
+        (is (= :gh-output-unparseable (get-in result [:error :code])))
+        (is (= {:pr-number 7 :bytes (count not-json) :line 1 :column 12}
+               (get-in result [:error :data])))
+        (is (not (mentions-marker? result))))))
+  (testing "given a PR lookup whose JSON is not a PR → an error naming the PR and size, without the text"
+    (let [reply (str "{\"title\": \"" marker "\"}")]
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out reply :err ""})]
+        (let [result (poller/poll-prs "/wt" [7])]
+          (is (= :gh-output-unparseable (get-in result [:error :code])))
+          (is (= (messages/system-t :poller/unusable-pr-reply {:pr-number 7})
+                 (get-in result [:error :message])))
+          (is (= {:pr-number 7 :bytes (count reply)} (get-in result [:error :data])))
+          (is (not (mentions-marker? result))))))))
 
 (deftest ^{:stratum 2} test-json-of-the-wrong-shape-names-where-and-what
   (testing "given an object where a page should be → that page's index and type"

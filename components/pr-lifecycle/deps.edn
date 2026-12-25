@@ -8,6 +8,7 @@
         ai.miniforge/fsm {:local/root "../fsm"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/redaction {:local/root "../redaction"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/release-executor {:local/root "../release-executor"}
         ai.miniforge/response {:local/root "../response"}
         ai.miniforge/loop {:local/root "../loop"}

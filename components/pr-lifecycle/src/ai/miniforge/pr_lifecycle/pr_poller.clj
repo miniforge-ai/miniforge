@@ -34,11 +34,13 @@
    [ai.miniforge.pr-lifecycle.monitor-store :as store]
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.schema :as pr-schema]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import (java.io IOException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -69,6 +71,20 @@
   "The error for a lookup of PR `pr-number` whose reply cannot be used."
   [pr-number message]
   (dag/err :gh-output-unparseable message {:pr-number pr-number}))
+
+(defn- ^{:stratum 0} unreadable-reply
+  "The error for PR `pr-number`'s reply `output`, which reading threw
+   `thrown` on: the parser's position when it is not JSON, else a reply
+   that is not a PR. It describes the reply without quoting it. The JSON
+   parser's errors are IOExceptions; Babashka cannot resolve Jackson's own
+   exception class by name."
+  [pr-number output thrown]
+  (assoc-in (if (instance? IOException thrown)
+              (gh-output/parse-failure output thrown)
+              (gh-output/unreadable output
+                                    (msg/system-t :poller/unusable-pr-reply {:pr-number pr-number})
+                                    {}))
+            [:error :data :pr-number] pr-number))
 
 ;; GitHub CLI helpers
 (defn- ^{:stratum 0} run-gh
@@ -274,7 +290,8 @@
    Returns DAG result with :prs, the ones still open, in the shape
    `poll-open-prs` returns. The first lookup that fails, or whose reply
    cannot be read, is the result of the whole poll: a PR nobody could look
-   up is not a closed one."
+   up is not a closed one. An Error or an interrupt while reading a reply
+   is thrown on, with the thread's interrupt flag set again."
   [worktree-path pr-numbers]
   (reduce
    (fn [polled pr-number]
@@ -284,7 +301,7 @@
        (if (dag/err? result)
          (reduced result)
          (try+
-           (let [reply (json/parse-string (:output (:data result)) true)
+           (let [reply (json/parse-string-strict (:output (:data result)) true)
                  pr    (normalize-pr reply)
                  state (:state reply)]
              (case state
@@ -294,7 +311,9 @@
                                        (msg/system-t :poller/unknown-pr-state
                                                      {:pr-number pr-number :state (pr-str state)})))))
            (catch Object _
-             (reduced (unreadable-pr pr-number (ex-message (:throwable &throw-context)))))))))
+             (let [thrown (:throwable &throw-context)]
+               (when-let [fatal (cleanup/fatal-cause thrown)] (cleanup/propagate! fatal))
+               (reduced (unreadable-reply pr-number (:output (:data result)) thrown))))))))
    (dag/ok {:prs []})
    pr-numbers))
 

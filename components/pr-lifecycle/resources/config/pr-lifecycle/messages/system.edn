@@ -29,6 +29,10 @@
   :poller/unknown-pr-state
   "gh reported state {state} for PR #{pr-number}; expected OPEN, CLOSED or MERGED"
 
+  ;; pr-poller — gh's reply for a PR is empty, or JSON without the fields a PR has
+  :poller/unusable-pr-reply
+  "gh's reply for PR #{pr-number} does not describe a PR"
+
   ;; pr-poller — new comments found on a PR during a monitor poll
   :poller/new-comments
   "{count} new comment(s) on PR #{pr-number}"
