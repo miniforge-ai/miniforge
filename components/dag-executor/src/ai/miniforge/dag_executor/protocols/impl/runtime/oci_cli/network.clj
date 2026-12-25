@@ -20,12 +20,13 @@
    credential the model gateway serves (N11-delta-2 §5.8.2, §5.8.9).
 
    The network is created labeled with the acquisition's ownership id,
-   its launch attempt. Removal finds it by that label, never by name
-   alone, and never detaches or removes a container: a network another
-   container still uses stays, and release reports it. The create options
-   that make a network isolated are registry data
-   (`:isolated-network-create`); the rest of the argv is the same for
-   every runtime."
+   its launch attempt. Removal finds it by that label and then acts on
+   its immutable id, never on its name, so a network that replaced it
+   under the same name stays. Removal never detaches or removes a
+   container: a network another container still uses stays, and release
+   reports it. The create options that make a network isolated are
+   registry data (`:isolated-network-create`); the rest of the argv is the
+   same for every runtime."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -55,14 +56,22 @@
   (str container-name "-net"))
 
 (defn- ^{:stratum 0} owned-networks
-  "The names of the networks labeled with `attempt`, or nil when the
-   runtime cannot list them."
+  "The networks labeled with `attempt`, as a map of name to immutable id,
+   or nil when the runtime cannot list them."
   [descriptor attempt]
   (let [r (run-runtime-timed default-release-timeout-ms descriptor
-                             "network" "ls" "--format" "{{.Name}}"
+                             "network" "ls" "--no-trunc" "--format" "{{.Name}} {{.ID}}"
                              "--filter" (str "label=" attempt-label "=" attempt))]
     (when (zero? (:exit r))
-      (set (remove str/blank? (str/split-lines (:out r)))))))
+      (into {} (keep #(let [[n id] (str/split (str/trim %) #"\s+")] (when id [n id])))
+            (str/split-lines (:out r))))))
+
+(defn- ^{:stratum 0} list-failed
+  "The refusal when the runtime cannot list the attempt's networks."
+  [network]
+  (result/err :egress/network-remove-failed
+              (messages/t :network/list-failed {:network network})
+              {:network network}))
 
 (defn ^{:stratum 0} create-network!
   "Creates isolated `network` labeled with `attempt`."
@@ -80,10 +89,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} attached-containers
-  "The names of the containers attached to `network`."
-  [descriptor network]
+  "The names of the containers attached to the network with `id`."
+  [descriptor id]
   (let [r (run-runtime-timed default-release-timeout-ms descriptor
-                             "network" "inspect" "--format" attached-format network)]
+                             "network" "inspect" "--format" attached-format id)]
     (vec (remove str/blank? (str/split (get r :out "") #"\s+")))))
 
 (defn ^{:stratum 1} check-isolated
@@ -100,23 +109,33 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} remove-network!
-  "Removes `network` when it carries `attempt`'s label. One that does not
-   is another acquisition's or already gone, and stays. Fails with
-   `:egress/network-in-use`, naming the attached containers, when one
-   still uses it, and with `:egress/network-remove-failed` when the runtime
-   cannot list or remove it."
+  "Removes `network` when it carries `attempt`'s label, by the id the
+   labeled listing gave, never by name: a network created under the same
+   name after the listing is another acquisition's and stays. A network
+   that does not carry the label, or is gone by the time it is removed,
+   stays or counts as released. Ok data: `:released?`, and `:removed`, the
+   id this call removed or nil. Fails with `:egress/network-in-use`,
+   naming the attached containers, when one still uses it, and with
+   `:egress/network-remove-failed` when the runtime cannot list or remove
+   it."
   [descriptor network attempt]
-  (let [owned (owned-networks descriptor attempt)]
+  (let [owned (owned-networks descriptor attempt)
+        id    (get owned network)]
     (cond
-      (nil? owned)                    (result/err :egress/network-remove-failed
-                                                  (messages/t :network/list-failed {:network network})
-                                                  {:network network})
-      (not (contains? owned network)) (result/ok {:released? true})
+      (nil? owned) (list-failed network)
+      (nil? id)    (result/ok {:released? true :removed nil})
       :else
-      (let [r (run-runtime-timed default-release-timeout-ms descriptor "network" "rm" network)]
-        (if (zero? (:exit r))
-          (result/ok {:released? true})
-          (let [containers (attached-containers descriptor network)]
+      ;; `network rm` and `network inspect` take an id as well as a name
+      ;; (checked on Podman 5.8.3); an id names this network and no later
+      ;; one of the same name.
+      (let [r     (run-runtime-timed default-release-timeout-ms descriptor "network" "rm" id)
+            still (when-not (zero? (:exit r)) (owned-networks descriptor attempt))]
+        (cond
+          (zero? (:exit r))              (result/ok {:released? true :removed id})
+          (nil? still)                   (list-failed network)
+          (not (some #{id} (vals still))) (result/ok {:released? true :removed nil})
+          :else
+          (let [containers (attached-containers descriptor id)]
             (if (seq containers)
               (result/err :egress/network-in-use
                           (messages/t :network/in-use {:network   network
