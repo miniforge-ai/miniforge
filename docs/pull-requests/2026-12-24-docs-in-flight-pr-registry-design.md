@@ -111,6 +111,13 @@ the code it rested on has changed since May. The rewrite:
    dependencies proceed once its 5 min claim expires? Both are now open
    questions in the design, each with its options. Neither is decided
    here.
+10. After the fifth review: Copilot's overview said the design may
+    conflate GitHub lookups main already makes with the missing
+    cross-run, intent-aware discovery. The problem statement said
+    nothing at run time asks GitHub, which the design's own account of
+    release contradicts. It now says what does ask: release's `find-pr!`
+    for the run's own head branch, and the CLI's `pr` commands for a PR
+    by number. What is missing is a lookup by intent across runs.
 
 The rest of the design is unchanged: the `pr-registry` component, the
 L1, L2 and L3 cache layers, the claim states other than `:suspect`, and
@@ -168,7 +175,14 @@ Documentation only. Each code reference was checked on `github/main`:
 13. `resolve-base-branch` returns the default branch for a one-parent
     task whose parent registered no branch, and `skip-dependent-tasks`
     skips every task that depends, directly or not, on a failed task.
-14. `markdownlint` passes on the design doc.
+14. Every `gh pr view` and `gh pr list` in `components/*/src` and
+    `bases/*/src` selects a PR by number (`pr-lifecycle`, the CLI's
+    `pr` commands), by head branch (release's `pr-lookup`, the CLI
+    catalog's `find-pr`), or by the checked-out branch (release's
+    `git.clj`), or lists open PRs by repo or author (`pr-sync`,
+    `pr-lifecycle`'s poller, the dashboard's trains). None selects by
+    intent.
+15. `markdownlint` passes on the design doc.
 
 ## Deployment Plan
 
