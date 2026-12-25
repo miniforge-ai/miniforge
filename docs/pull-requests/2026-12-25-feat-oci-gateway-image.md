@@ -36,15 +36,19 @@ from the id its own build wrote, as §8.3 requires.
       the runtime can reach another store, such as rootless and rootful Podman or another connection, which the
       descriptor does not name. A miss drops the id and builds again. A failed build is not kept, so the next
       acquisition builds again.
-   2. One build runs per key at a time, on its own thread, which turns an exception the build throws into
-      `:egress/gateway-image-failed`. An Error or an interrupt in the cause chain (`resource-cleanup`'s
+   2. `claim!` starts or joins the build under one lock, so one build runs per key at a time, on its own
+      thread. It starts one only when the key's entry is still the one the caller found missing; when another
+      build stored an entry after the caller's lookup, the caller checks that entry instead. Each build stores a
+      new map, so this holds when a rebuild writes the same id. The build's thread turns an exception the
+      build throws into `:egress/gateway-image-failed`. An Error or an interrupt in the cause chain (`resource-cleanup`'s
       `fatal-cause`) propagates instead, out of the caller's deref. A call that finds one running waits on it, at most
       `wait-ms`. Past that it fails with `:egress/gateway-image-building`, and the build goes on and keeps its
       id for a later acquisition in the process. The message says so, says that the layers fetched so far stay
       cached, and says to retry the run.
    3. `build!`: copies the Dockerfile into a new directory, the build context and nothing else, and runs
       `build --iidfile <file> -t <name> -f <Dockerfile> <context>`, for at most 15 minutes. It reads the id from
-      the iidfile and removes the directory.
+      the iidfile and removes the directory through `resource-cleanup`'s `finish!`, so a failure to remove it
+      does not replace the build's own failure.
    4. `image-id`: the `sha256:<64 hex>` id in iidfile text. Podman 5.8.3 writes the prefixed form, and a bare
       id is prefixed.
    5. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
@@ -69,13 +73,16 @@ from the id its own build wrote, as §8.3 requires.
    5. A build that fails, writes no id or writes something that is not an id is refused, and the next call
       builds again. So is a build whose runtime command throws: the waiting caller gets
       `:egress/gateway-image-failed` with the exception's message, not an `ExecutionException`. An
-      `AssertionError` from the runtime command propagates, and `builds` is left empty.
-   6. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
+      `AssertionError` from the runtime command propagates, and `builds` is left empty. It still propagates
+      when removing the directory also fails, with that failure suppressed on it.
+   6. A caller paused after its lookup, while another caller's build runs to its end, uses that build's id
+      and starts no second build. A caller holding an entry another build has replaced with the same id gets
+      `::changed` from `claim!`, which leaves the new entry and starts nothing.
+   7. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
       and its user is 1000:1000.
 2. `dockerfile-pins-test` reads the gateway Dockerfile as well and finds its download pinned and checked.
    `images-test`: `:gateway` is fully qualified and is not a task runner.
-3. `oci-cli-image-test`, `executor-test` and `interface-test` pass unchanged. 79 tests, 434 assertions on the
-   JVM.
+3. `oci-cli-image-test`, `executor-test` and `interface-test` pass unchanged, with the tests above, on the JVM.
 4. By hand on Podman 5.8.3: the bundled Dockerfile, copied alone into a new context and built with `--iidfile`,
    writes `sha256:<id>`. `run --pull=never <id> bb --version` prints babashka v1.13.231, and the default user is
    uid 1000.
@@ -84,7 +91,9 @@ from the id its own build wrote, as §8.3 requires.
    download. The default acquisition timeout is 120 s. A slower network can still outlast it, and the
    `:egress/gateway-image-building` refusal covers that case.
 6. Each of these mutants failed the tests: reusing a kept id without `image inspect`, starting a second build
-   beside a running one, keying without the executable, and letting a throwing build's exception escape.
+   beside a running one, keying without the executable, letting a throwing build's exception escape, starting
+   a build without checking for a newer entry, comparing entries by value, and removing the directory outside
+   `finish!`.
 
 ## Deployment Plan
 
