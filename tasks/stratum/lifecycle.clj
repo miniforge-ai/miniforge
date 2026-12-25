@@ -16,57 +16,33 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns stratum.lifecycle
-  "Bound each connection and reap tool descendants before the next accept."
-  (:require [babashka.process :as p]
-            [stratum.policy :as policy])
-  (:import [java.lang ProcessHandle]
-           [java.util.concurrent TimeUnit]))
+  "Interrupt overdue socket operations. Retire the listener if a parser ignores cancellation."
+  (:require [stratum.policy :as policy]
+            [stratum.wire :as wire]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} reap-descendants! [^Process proc]
-  (with-open [stream (.descendants proc)]
-    (let [children (vec (iterator-seq (.iterator stream)))
-          {:stratum/keys [reap-grace-ms reap-timeout-ms]} @policy/settings]
-      (doseq [^ProcessHandle handle (rseq children)] (.destroyForcibly handle))
-      ;; Give the parent time to collect children before killing it.
-      (when (seq children) (.waitFor proc reap-grace-ms TimeUnit/MILLISECONDS))
-      (doseq [^ProcessHandle handle children :when (.isAlive handle)]
-        (.get (.onExit handle) reap-timeout-ms TimeUnit/MILLISECONDS)))))
-
-(defn- ^{:stratum 0} join! [^Thread worker]
-  ;; The connection deadline can race server shutdown.
-  (let [interrupted (volatile! (Thread/interrupted))]
-    (while (.isAlive worker)
-      (try (.join worker) (catch InterruptedException _ (vreset! interrupted true))))
-    (when @interrupted (.interrupt (Thread/currentThread)))))
+(defn- ^{:stratum 0} stop! [^Thread worker]
+  (let [interrupted (Thread/interrupted)
+        timeout (:stratum/shutdown-ms @policy/settings)]
+    (try
+      (.interrupt worker)
+      (.join worker (long timeout))
+      (wire/check! (not (.isAlive worker)) :stratum/shutdown-timeout)
+      (finally (when interrupted (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} stop! [^Process proc]
-  (let [interrupted (Thread/interrupted)]
-    (try
-      (reap-descendants! proc)
-      (finally
-        (.destroyForcibly proc)
-        (.waitFor proc)
-        (when interrupted (.interrupt (Thread/currentThread)))))))
-
 (defn ^{:stratum 1} with-worker! [task wait!]
+  ;; No reply means a tool error. Never forward parser exceptions across the socket.
   (let [worker (Thread. ^Runnable (bound-fn [] (try (task) (catch Exception _ nil))))]
+    (.setDaemon worker true)
     (.start worker)
     (try
       (wait! worker)
-      (finally
-        (.interrupt worker)
-        (join! worker)))))
+      (finally (stop! worker)))))
 
 ;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} execute! [opts command]
-  (let [child (apply p/process opts command)
-        ^Process proc (:proc child)]
-    (try @child (finally (when (.isAlive proc) (stop! proc))))))
 
 (defn ^{:stratum 2} within! [timeout-ms task]
   (with-worker! task #(.join ^Thread % (long timeout-ms))))

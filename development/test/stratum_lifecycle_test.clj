@@ -16,46 +16,53 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns stratum-lifecycle-test
-  (:require [babashka.fs :as fs]
-            [babashka.process :as p]
-            [clojure.java.io :as io]
-            [clojure.test :refer [deftest is testing]]
-            [stratum.lifecycle :as lifecycle])
-  (:import [java.lang ProcessHandle]))
+  (:require [clojure.test :refer [deftest is testing]]
+            [stratum.lifecycle :as lifecycle]
+            [stratum.policy :as policy])
+  (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} fixture
-  "The parent task starts a second Babashka instance so shutdown must reap both."
-  "development/test/fixtures/stratum")
-
 (def ^{:stratum 0} startup-ms
-  "Bound the native process handshake even on busy CI machines."
+  "Give the worker time to signal readiness even on busy CI machines."
   10000)
 
-(defn- ^{:stratum 0} child-id [process]
-  (with-open [reader (io/reader (:out process))]
-    (parse-long (.readLine ^java.io.BufferedReader reader))))
-
-(defn- ^{:stratum 0} stop-processes! [mode process]
-  (let [minimum-ms 1
-        wait-for-exit #(lifecycle/execute! {} [:fixture])]
-    (with-redefs [p/process (constantly process)]
-      (case mode
-        :deadline (lifecycle/within! minimum-ms wait-for-exit)
-        :shutdown (lifecycle/with-worker! wait-for-exit (constantly nil))))))
+(defn- ^{:stratum 0} signal-and-wait! [started done]
+  (try
+    (deliver started (Thread/currentThread))
+    @(promise)
+    (finally (deliver done true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1 :integration true} test-deadline-and-shutdown-reap-a-running-tool
+(deftest ^{:stratum 1 :integration true} test-normal-exit-deadline-and-shutdown
+  (testing "given a successful parser → its thread exits before returning"
+    (let [finished (promise)]
+      (lifecycle/within! startup-ms #(deliver finished (Thread/currentThread)))
+      (is (realized? finished))
+      (is (false? (some-> (deref finished 0 nil) .isAlive)))))
   (doseq [mode [:deadline :shutdown]]
-    (testing (str "given an active parser → " mode " reaps its whole process tree")
-      (let [process (p/process {:dir fixture} (str (fs/which "bb")) "parent")
-            parent (.pid ^Process (:proc process))]
-        (try
-          (let [child (deref (future (child-id process)) startup-ms nil)]
-            (is (some? child))
-            (stop-processes! mode process)
-            (doseq [pid [parent child]]
-              (is (not (.isPresent (ProcessHandle/of pid))))))
-          (finally (p/destroy-tree process)))))))
+    (testing (str "given an active parser → " mode " waits for cleanup")
+      (let [started (promise)
+            done (promise)
+            shortest-deadline-ms 1
+            task (partial signal-and-wait! started done)]
+        (lifecycle/with-worker! task
+          (fn [worker]
+            (is (= worker (deref started startup-ms nil)))
+            (when (= mode :deadline) (.join ^Thread worker shortest-deadline-ms))))
+        (is (realized? done))
+        (is (false? (some-> (deref started 0 nil) .isAlive)))))))
+
+(deftest ^{:stratum 1 :integration true} test-unresponsive-parser-retires-the-listener
+  (let [started (promise)
+        release (CompletableFuture.)
+        shortest-grace-ms 1
+        settings (assoc @policy/settings :stratum/shutdown-ms shortest-grace-ms)]
+    (try
+      (with-redefs [policy/settings (delay settings)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"shutdown-timeout"
+              (lifecycle/with-worker!
+                #(do (deliver started true) (.join release))
+                (fn [_] (is (true? (deref started startup-ms false))))))))
+      (finally (.complete release true)))))

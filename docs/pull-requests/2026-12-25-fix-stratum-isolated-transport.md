@@ -20,7 +20,7 @@ unrelated tasks depend on a generated launcher.
 ## Changes in detail
 
 Use one versioned lint policy. Send only the operation and file contents.
-Run the tool in fresh scratch space and return coordinates and optional fixes.
+Call the pinned parser interface in the offline service and return coordinates and optional fixes.
 Treat incomplete responses and unavailable sockets as tool errors.
 
 ## Boundaries
@@ -31,9 +31,11 @@ deadlines. The service drives the server. No dependency points from policy,
 framing or cleanup back to a caller.
 
 The path setting is optional. Setting it commits the invocation to the
-socket even when the connection fails. A single request owns the parser
-until its process tree has finished. The sender checks the status and all
-coordinates before applying edits. A changed input blocks its replacement.
+socket even when the connection fails. The listener loads the public parser
+functions before binding. Each request runs on a daemon thread with a deadline.
+A stuck parser terminates the listener after the configured shutdown grace.
+There are no tool subprocesses. The client checks sources before each rewrite
+and verifies every expected file after the last batch.
 
 ## Testing plan
 

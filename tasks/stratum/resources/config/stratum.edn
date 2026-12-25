@@ -4,5 +4,4 @@
  :stratum/batch-files 64
  :stratum/tool-timeout-ms 30000
  :stratum/client-timeout-ms 90000
- :stratum/reap-grace-ms 500
- :stratum/reap-timeout-ms 1000}
+ :stratum/shutdown-ms 1000}

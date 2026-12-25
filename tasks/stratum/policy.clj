@@ -50,10 +50,6 @@
   "POSIX shells encode a fatal signal by adding its number to this offset."
   128)
 
-(def ^{:stratum 0} max-exit
-  "A process exit is one unsigned byte. Larger values can wrap to success."
-  255)
-
 (defn- ^{:stratum 0} revision? [value]
   (and (string? value) (re-matches #"[0-9a-f]{40}" value)))
 
@@ -94,8 +90,7 @@
    :stratum/batch-files pos-int?
    :stratum/tool-timeout-ms pos-int?
    :stratum/client-timeout-ms pos-int?
-   :stratum/reap-grace-ms pos-int?
-   :stratum/reap-timeout-ms pos-int?})
+   :stratum/shutdown-ms pos-int?})
 
 ;------------------------------------------------------------------------------ Layer 2
 
