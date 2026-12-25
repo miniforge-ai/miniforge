@@ -6,8 +6,9 @@
    enforce its task's timeout and stop itself when it expires. The runner
    computes the limit and its deadline before it acquires the capsule,
    gives the limit to the capsule, which stops itself once the limit has
-   passed, and fails the run when the deadline passes. A local run has
-   no limit."
+   passed, and fails the run when the deadline passes. Runs it starts,
+   such as DAG tasks, inherit the deadline. A local run has no limit of
+   its own."
   (:require [ai.miniforge.clock.interface :as clock]
             [ai.miniforge.workflow.runner-defaults :as defaults]))
 
@@ -28,29 +29,38 @@
 
 (defn ^{:stratum 1} with-run-time-limit
   "OPTS with :run-time-limit {:time-limit-ms limit :deadline-ms deadline}
-   for a governed run started at NOW-MS. The limit is WORKFLOW's
-   [:workflow/config :max-total-time-seconds], else the runner default
-   (`defaults/governed-time-limit-seconds`); the deadline is NOW-MS plus
-   the limit. OPTS that do not mark the run :governed are returned
-   unchanged."
+   for a run started at NOW-MS. A governed run's own deadline is NOW-MS
+   plus WORKFLOW's [:workflow/config :max-total-time-seconds], else the
+   runner default (`defaults/governed-time-limit-seconds`). A
+   :run-time-limit already in OPTS, a parent run's or the one the CLI set
+   before it acquired the capsule, is kept when its deadline is earlier,
+   so a run never outlives the run that started it. The limit is the time
+   from NOW-MS to the deadline; it is 0 or less for a run started after
+   its parent's deadline. OPTS with neither are returned unchanged: a
+   local run has no limit of its own. A capsule is given the deadline
+   (`runner-outcome/capsule-deadline-ms`), and its executor the time left
+   when it launches."
   [workflow opts now-ms]
-  (if (= :governed (get opts :execution-mode))
-    (let [limit-ms (* ms-per-second
-                      (get-in workflow [:workflow/config :max-total-time-seconds]
-                              (defaults/governed-time-limit-seconds)))]
-      (assoc opts :run-time-limit {:time-limit-ms limit-ms
-                                   :deadline-ms   (+ now-ms limit-ms)}))
-    opts))
+  (let [own       (when (= :governed (get opts :execution-mode))
+                    (+ now-ms (* ms-per-second
+                                 (get-in workflow [:workflow/config :max-total-time-seconds]
+                                         (defaults/governed-time-limit-seconds)))))
+        deadlines (keep identity [own (get-in opts [:run-time-limit :deadline-ms])])]
+    (if (seq deadlines)
+      (let [deadline (apply min deadlines)]
+        (assoc opts :run-time-limit {:time-limit-ms (- deadline now-ms)
+                                     :deadline-ms   deadline}))
+      opts)))
 
 (defn ^{:stratum 1} deadline-passed?
-  "True when CONTEXT's run has a time limit (a governed run) and its
-   deadline has passed."
+  "True when CONTEXT's run has a time limit (a governed run, or a run one
+   started) and its deadline has passed."
   [context]
   (expired? (:execution/time-limit context) (clock/now-ms)))
 
 (defn ^{:stratum 1} limit-seconds
   "TIME-LIMIT's limit in whole seconds, for the timeout message."
   [time-limit]
-  (quot (get time-limit :time-limit-ms 0) ms-per-second))
+  (max 0 (quot (get time-limit :time-limit-ms 0) ms-per-second)))
 
 (comment ::governed-time-limit)

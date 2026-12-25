@@ -527,7 +527,7 @@
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace time-limit-ms]}]
+                       runtime-config resume-workspace deadline-ms]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
@@ -541,9 +541,12 @@
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
                              repo-path (assoc :repo-path repo-path)
-                             ;; A governed run's limit: its capsule stops
-                             ;; itself once the limit has passed (N11 §2.2).
-                             time-limit-ms (assoc :time-limit-ms time-limit-ms))]
+                             ;; A governed run's deadline: the capsule's
+                             ;; executor gives it the time left at launch,
+                             ;; so it stops itself by then (N11 §2.2). A
+                             ;; worktree has no keep-alive to bound.
+                             (and deadline-ms (= :governed mode))
+                             (assoc :deadline-ms deadline-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode
                           (when-not executor (runtime-selection-failure registry fns)))]

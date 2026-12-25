@@ -15,6 +15,7 @@
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-environment :as env]
+            [ai.miniforge.workflow.runner-outcome :as outcome]
             [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,9 +50,11 @@
    (`refuse-skipped-environment-conflict!`).
 
    A governed run's opts' carry its :run-time-limit, from now
-   (`time-limit/with-run-time-limit`), and the capsule it acquires is given
-   that limit. The deadline is computed before acquisition, so it is never
-   later than the time the capsule stops itself (N11 §2.2)."
+   (`time-limit/with-run-time-limit`), or the earlier one opts already
+   carry. The capsule it acquires is given the deadline, and its executor
+   the time left at launch, so it stops itself by then (N11 §2.2). With
+   the deadline already passed nothing is acquired, and the run's timeout
+   is thrown (`outcome/capsule-deadline-ms`)."
   [workflow input opts]
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
@@ -73,7 +76,7 @@
                      :executor-config (:executor-config opts)
                      :runtime-config  (:runtime-config opts)
                      :resume-workspace (:resume-workspace opts)
-                     :time-limit-ms   (get-in opts [:run-time-limit :time-limit-ms])})
+                     :deadline-ms     (outcome/capsule-deadline-ms (get opts :run-time-limit))})
           _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
                   (merge opts {:branch branch} acquired)

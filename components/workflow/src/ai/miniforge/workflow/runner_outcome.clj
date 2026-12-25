@@ -4,12 +4,14 @@
 (ns ai.miniforge.workflow.runner-outcome
   "Project pipeline failures, completion warnings, and output evidence."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.clock.interface :as clock]
             [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.messages :as messages]
-            [ai.miniforge.workflow.runner-time-limit :as time-limit]))
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]
+            [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,7 +33,25 @@
   (when (satisfies? dag-exec/TaskExecutor executor)
     (dag-exec/executor-type executor)))
 
+(defn- ^{:stratum 0} timeout-details
+  "The message and data of the timeout of a run with RUN-LIMIT, its
+   :run-time-limit."
+  [run-limit]
+  {:message (messages/t :status/pipeline-timeout {:seconds (time-limit/limit-seconds run-limit)})
+   :data    (select-keys run-limit [:time-limit-ms :deadline-ms])})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} timeout-anomaly
+  "The timeout of a run with RUN-LIMIT as an :anomalies.executor/timeout
+   anomaly, for a deadline that passed before the run had a context to
+   fail: before or during capsule acquisition. EXTRA adds data."
+  [run-limit extra]
+  (let [{:keys [message data]} (timeout-details run-limit)]
+    (response/make-anomaly :anomalies.executor/timeout message
+                           (merge {:execution/error-type :pipeline-timeout
+                                   :timeout/run-limit data}
+                                  extra))))
 
 (defn- ^{:stratum 1} pipeline-failure
   "CONTEXT failed: an execution error of ERROR-TYPE with MESSAGE, plus
@@ -118,15 +138,25 @@
                     {:phase phase :retries retries}))
 
 (defn ^{:stratum 2} handle-pipeline-timeout
-  "A governed run passed the deadline of RUN-LIMIT, its :run-time-limit
-   (`time-limit/with-run-time-limit`). Its capsule stops itself at the
-   same limit (N11 §2.2), so the run fails with a :timeout anomaly instead
-   of starting another phase."
+  "A run passed the deadline of RUN-LIMIT, its :run-time-limit
+   (`time-limit/with-run-time-limit`). Its capsule stops itself by the
+   same deadline (N11 §2.2), so the run fails with a :timeout anomaly
+   instead of starting another phase."
   [context run-limit]
-  (let [seconds (time-limit/limit-seconds run-limit)
-        message (messages/t :status/pipeline-timeout {:seconds seconds})
-        data    (select-keys run-limit [:time-limit-ms :deadline-ms])]
+  (let [{:keys [message data]} (timeout-details run-limit)]
     (pipeline-failure context :pipeline-timeout :anomalies.executor/timeout message data
                       {:data data :anomaly (anomaly/anomaly :timeout message data)})))
+
+(defn ^{:stratum 2} capsule-deadline-ms
+  "The :deadline-ms to give a capsule acquired now for a run with
+   RUN-LIMIT: the run's deadline. The capsule's executor turns it into the
+   time left as the capsule launches, so the capsule stops itself by then
+   (N11 §2.2). nil without a limit. When the deadline has already passed
+   it throws the run's timeout (`timeout-anomaly`), and nothing launches."
+  [run-limit]
+  (when-let [deadline (get run-limit :deadline-ms)]
+    (if (time-limit/expired? run-limit (clock/now-ms))
+      (throw+ (timeout-anomaly run-limit {}))
+      deadline)))
 
 (comment ::runner-outcome)

@@ -18,10 +18,12 @@
    [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
    [ai.miniforge.workflow.runner-defaults :as defaults]
    [ai.miniforge.workflow.runner-environment :as environment]
+   [ai.miniforge.workflow.runner-outcome :as outcome]
    [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [ai.miniforge.workflow.runner-preparation :as preparation]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [slingshot.slingshot :refer [try+]]))
 
 (use-fixtures :each
   phase-test-support/with-workflow-phase-test-support
@@ -116,7 +118,7 @@
   (is (= limit-seconds (time-limit/limit-seconds run-limit))))
 
 (deftest ^{:stratum 2} governed-env-config-carries-the-limit-test
-  (testing "the env-config the capsule executor receives has :time-limit-ms"
+  (testing "the env-config the capsule executor receives has the deadline"
     (let [seen (atom nil)
           fns  {:create-registry (constantly :registry)
                 :select-exec     (constantly ::capsule)
@@ -124,8 +126,8 @@
       (with-redefs [environment/dag-executor-fns (constantly fns)
                     governed/acquire! (fn [_ _ _ env-config _] (reset! seen env-config) {:executor ::capsule})]
         (environment/acquire-execution-environment! :wf {:execution-mode :governed
-                                                         :time-limit-ms  configured-limit-ms}))
-      (is (= configured-limit-ms (:time-limit-ms @seen))))))
+                                                         :deadline-ms    (+ start-ms configured-limit-ms)}))
+      (is (= (+ start-ms configured-limit-ms) (:deadline-ms @seen))))))
 
 (deftest ^{:stratum 2} the-context-carries-the-run-limit-test
   (let [built (preparation/build-initial-context
@@ -184,6 +186,28 @@
       (is (= :cancelled (:execution/status result)))
       (is (nil? (timeout-error result))))))
 
+(deftest ^{:stratum 2} a-capsule-gets-the-runs-deadline-test
+  (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
+    (is (= (:deadline-ms run-limit) (outcome/capsule-deadline-ms run-limit))))
+  (is (nil? (outcome/capsule-deadline-ms nil)) "no limit, no deadline")
+  (testing "with the deadline passed nothing launches: the run's timeout is thrown"
+    (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))]
+      (let [thrown (try+ (outcome/capsule-deadline-ms run-limit) (catch map? t t))]
+        (is (= :anomalies.executor/timeout (:anomaly/category thrown)))
+        (is (= :pipeline-timeout (:execution/error-type thrown)))))))
+
+(deftest ^{:stratum 2} a-worktree-gets-no-deadline-test
+  (let [seen (atom nil)
+        fns  {:create-registry (constantly :registry)
+              :select-exec     (constantly ::worktree)
+              :executor-type   (constantly :worktree)}]
+    (with-redefs [environment/dag-executor-fns (constantly fns)
+                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
+      (environment/acquire-execution-environment! :wf {:execution-mode :local
+                                                       :deadline-ms    (:deadline-ms run-limit)}))
+    (is (some? @seen))
+    (is (not (contains? @seen :deadline-ms)))))
+
 (deftest ^{:stratum 2} a-local-run-has-no-deadline-test
   (with-redefs [clock/now-ms (constantly Long/MAX_VALUE)
                 phase-step/execute-phase (fn [_ context _ _] context)]
@@ -192,10 +216,10 @@
       (is (not= :failed (:execution/status result))))))
 
 (deftest ^{:stratum 2} preparation-gives-the-capsule-the-limit-test
-  (testing "a governed acquisition asks for the run's limit, and opts' carry
-            the deadline computed before it"
+  (testing "a governed acquisition passes the run's deadline, and opts' carry
+            the limit computed before it"
     (let [[env-opts opts'] (capture-acquisition configured-workflow {:execution-mode :governed})]
-      (is (= configured-limit-ms (:time-limit-ms env-opts)))
+      (is (= (+ start-ms configured-limit-ms) (:deadline-ms env-opts)))
       (is (= {:time-limit-ms configured-limit-ms :deadline-ms (+ start-ms configured-limit-ms)}
              (:run-time-limit opts')))))
   (testing "a pre-acquired governed capsule still bounds the run"
@@ -208,7 +232,7 @@
   (testing "a local acquisition asks for no limit"
     (let [[env-opts opts'] (capture-acquisition configured-workflow {:execution-mode :local})]
       (is (some? env-opts))
-      (is (nil? (:time-limit-ms env-opts)))
+      (is (nil? (:deadline-ms env-opts)))
       (is (not (contains? opts' :run-time-limit))))))
 
 (comment
