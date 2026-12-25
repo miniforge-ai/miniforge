@@ -52,16 +52,22 @@
 
 (defn- ^{:stratum 0} started
   "Start `argv` in `dir` (nil: this process's directory), or nil when it
-   cannot start (no such program, no such directory). Its stdin is closed
-   at once: a command that reads input sees end-of-file instead of waiting
-   out the deadline."
-  ^Process [argv dir]
+   cannot start (no such program, no such directory). With `env`, a map,
+   the process's environment is that map alone, each key by `name` and
+   each value by `str`, as clojure.java.shell's :env gives it; with nil,
+   this process's. Its stdin is closed at once: a command that reads input
+   sees end-of-file instead of waiting out the deadline."
+  ^Process [argv dir env]
   (try
-    (let [process (-> (ProcessBuilder. ^List (mapv str argv))
-                      (cond-> dir (.directory (File. (str dir))))
-                      (.start))]
-      (.close (.getOutputStream process))
-      process)
+    (let [^ProcessBuilder builder (cond-> (ProcessBuilder. ^List (mapv str argv))
+                                    dir (.directory (File. (str dir))))]
+      (when env
+        (doto (.environment builder)
+          (.clear)
+          (.putAll (update-vals (update-keys env name) str))))
+      (let [process (.start builder)]
+        (.close (.getOutputStream process))
+        process))
     (catch IOException _ nil)))
 
 (defn- ^{:stratum 0} texts
@@ -115,7 +121,8 @@
 (defn ^{:stratum 2} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end
    within `:timeout-ms` (required), keeping at most `:max-bytes` of each
-   stream (default: the capture limit).
+   stream (default: the capture limit), with `:env` (a map) as its whole
+   environment (default: this process's).
 
    Returns `{:outcome :exited :exit n :out s :err s}`, or `{:outcome o
    :out s :err s}` with what was read before `o` — `:timed-out`,
@@ -128,12 +135,12 @@
    stream the JDK still holds at the deadline ends the call as
    `:timed-out`. A command that cannot start returns
    `{:outcome :not-started}`."
-  [argv {:keys [dir timeout-ms max-bytes grace-ms]}]
+  [argv {:keys [dir env timeout-ms max-bytes grace-ms]}]
   ;; The deadline comes first: a call without :timeout-ms throws before
   ;; there is a process to leave running.
   (let [deadline (+ (System/nanoTime) (* nanos-per-ms timeout-ms))
         grace-ms (or grace-ms default-grace-ms)]
-    (if-let [process (started argv dir)]
+    (if-let [process (started argv dir env)]
       (let [stop    (delay (termination/stop-tree! process grace-ms))
             limits  (cond-> {:on-overflow #(force stop)}
                       max-bytes (assoc :max-bytes max-bytes))
