@@ -19,8 +19,9 @@
   "git-change/run under its deadline, with the process runner and the
    executor stubbed: every call, on the host or in the capsule, gets the
    configured deadline; a call that does not exit reads as nil; and an
-   interrupted thread starts nothing and keeps its flag. stale-references'
-   repo/git runs through it. The miniforge project's
+   interrupted thread starts nothing and keeps its flag. A check wrapped by
+   `failing-closed` is denied when one of its calls did not exit.
+   stale-references' repo/git runs through it. The miniforge project's
    git-change-interrupt-integration-test runs gates over real
    repositories."
   (:require [ai.miniforge.gate.git-change :as git-change]
@@ -28,6 +29,7 @@
             [ai.miniforge.gate.git-fixtures :refer [on-thread]]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [ai.miniforge.subprocess.interface :as subprocess]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -65,6 +67,20 @@
   "An executor that throws what an interrupted wait throws."
   [& _]
   (throw (InterruptedException.)))
+
+(defn- ^{:stratum 0} reading
+  "A gate check that makes one git call and passes."
+  [_artifact ctx]
+  (git-change/run ctx ["git" "status"])
+  {:passed? true})
+
+(defn- ^{:stratum 0} denied-unfinished?
+  "True when RESULT denies with one :test-unfinished error marked
+   :check/unfinished."
+  [result]
+  (and (false? (:passed? result))
+       (= [:test-unfinished] (mapv :type (:errors result)))
+       (every? (comp string? :check/unfinished) (:errors result))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -108,6 +124,31 @@
                     subprocess/run-bounded (recording seen exited)]
         (is (= "host" (repo/git "/w" "rev-parse" "--git-dir"))))
       (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
+
+(deftest ^{:stratum 1} a-check-whose-call-did-not-exit-is-denied-test
+  (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
+    (testing "given every call exited, even nonzero, or could not start → the check's own result"
+      (doseq [result [exited {:outcome :exited :exit 128 :out ""} {:outcome :not-started}]]
+        (with-redefs [subprocess/run-bounded (constantly result)]
+          (is (= {:passed? true} (closed {} host)) (pr-str result)))))
+    (testing "given a host call ended by the deadline, the capture limit or an interrupt → denied, marked unfinished"
+      (doseq [outcome [:timed-out :overflowed :interrupted]]
+        (with-redefs [subprocess/run-bounded (constantly {:outcome outcome})]
+          (is (denied-unfinished? (closed {} host)) (name outcome)))))
+    (testing "given the deadline → the reason names it"
+      (with-redefs [git-config/timeout-ms  configured-ms
+                    subprocess/run-bounded (constantly {:outcome :timed-out})]
+        (is (str/includes? (-> (closed {} host) :errors first :message) "4321 ms"))))
+    (testing "given a capsule call the executor marks timed out → denied"
+      (is (denied-unfinished? (closed {} (capsule (atom []) {:ok? true :timed-out? true :data {:exit-code 124}})))))
+    (testing "given an interrupted thread, or an executor's InterruptedException → denied, the flag still set"
+      (with-redefs [subprocess/run-bounded (constantly exited)]
+        (let [[result flag] (on-thread true #(closed {} host))]
+          (is (denied-unfinished? result))
+          (is (true? flag))))
+      (let [[result flag] (on-thread false #(closed {} {:execution/execute-fn throw-interrupted}))]
+        (is (denied-unfinished? result))
+        (is (true? flag))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -33,9 +33,15 @@
 
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
-   resume-aware candidates), then the environment's base SHA."
+   resume-aware candidates), then the environment's base SHA.
+
+   A gate check wrapped by `failing-closed` denies when one of its calls
+   ended without exiting (the deadline, the capture limit, an interrupt),
+   with an error marked :check/unfinished."
   (:require [ai.miniforge.gate.git-change-config :as git-config]
             [ai.miniforge.gate.git-change-runner :as runner]
+            [ai.miniforge.gate.git-change-watch :as watch]
+            [ai.miniforge.gate.messages :as messages]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.string :as str]))
@@ -72,13 +78,29 @@
    starts nothing and returns nil. An interrupt while the call waits ends
    it and returns nil too, unless the command had already exited, when
    its output can still come back. Either way the thread's interrupt flag
-   stays set, so the next call starts nothing."
+   stays set, so the next call starts nothing. A call that ends without
+   exiting is noted in a context `failing-closed` gives."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
-   (when-not (.isInterrupted (Thread/currentThread))
-     (let [r (runner/attempt ctx argv git-config/timeout-ms)]
-       (when (contains? ok-exits (:exit r))
-         (str (:out r)))))))
+   (let [r (watch/noted ctx (runner/attempt ctx argv git-config/timeout-ms))]
+     (when (contains? ok-exits (:exit r))
+       (str (:out r))))))
+
+(defn ^{:stratum 0} watch-only
+  "CTX with only what `failing-closed` added to it: the context for a call
+   that runs in this process's directory but still counts for the check."
+  [ctx]
+  (watch/watch-of ctx))
+
+(defn ^{:stratum 0} unfinished-denial
+  "The denial of a check whose calls ended with OUTCOMES without exiting:
+   one error of TYPE whose MESSAGE-KEY text names the reasons. The text is
+   also its :check/unfinished, so no phase asks the implementer to fix it."
+  [type message-key outcomes]
+  (let [reasons (map (partial watch/reason git-config/timeout-ms) (sort outcomes))
+        text    (messages/t message-key {:reasons (str/join "; " reasons)})]
+    {:passed? false
+     :errors  [{:type type :message text :check/unfinished text}]}))
 
 (defn ^{:stratum 0} git-argv
   "The argv for `git SUB ARGS` with the safe defaults every call gets."
@@ -200,7 +222,22 @@
       (get-in ctx [:execution/base-texts path])
       (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
 
+(defn ^{:stratum 1} checked
+  "CHECK's result for ARTIFACT on CTX, or `unfinished-denial` of TYPE and
+   MESSAGE-KEY when a call `run` made for it ended without exiting."
+  [check type message-key artifact ctx]
+  (let [[result outcomes] (watch/watched ctx (partial check artifact))]
+    (if (seq outcomes)
+      (unfinished-denial type message-key outcomes)
+      result)))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} failing-closed
+  "CHECK as a gate check (fn [artifact ctx]) that is `checked`: a check
+   that could not read what it checks has not passed."
+  [check type message-key]
+  (partial checked check type message-key))
 
 (defn ^{:stratum 2} base-or-head
   "The commit a gate that reads CTX's checkout measures it from: the first

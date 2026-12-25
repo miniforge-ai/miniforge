@@ -18,8 +18,9 @@
 (ns ai.miniforge.gate.git-change-runner
   "Where one of `git-change`'s commands runs, under a deadline its caller
    gives: through the governed run's executor in the capsule, or on the
-   host under `subprocess/run-bounded`. `git-change/run` reads the result.
-   A namespace of its own because stratum lint allows three layers per
+   host under `subprocess/run-bounded`, with the call's ending as
+   run-bounded's :outcome either way. `git-change/run` reads the result. A
+   namespace of its own because stratum lint allows three layers per
    file."
   (:require [ai.miniforge.gate.shell-quote :as shell-quote]
             [ai.miniforge.subprocess.interface :as subprocess]
@@ -57,15 +58,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} in-capsule
-  "ARGV's {:exit :out} through CTX's :execution/execute-fn under
-   TIMEOUT-MS, or nil when the executor marks the result timed out."
+  "ARGV's result through CTX's :execution/execute-fn under TIMEOUT-MS, in
+   `subprocess/run-bounded`'s terms: {:outcome :exited :exit :out}, or
+   {:outcome :timed-out} when the executor marks the result timed out."
   [ctx argv timeout-ms]
   (let [execute! (get ctx :execution/execute-fn)
         r        (execute! (get ctx :execution/executor) (get ctx :execution/environment-id)
                            (shell-quote/command-line argv) (capsule-opts ctx timeout-ms))]
-    (when-not (timed-out? r)
-      {:exit (capsule-exit r)
-       :out  (str (get-in r [:data :stdout] ""))})))
+    (if (timed-out? r)
+      {:outcome :timed-out}
+      {:outcome :exited
+       :exit    (capsule-exit r)
+       :out     (str (get-in r [:data :stdout] ""))})))
 
 (defn- ^{:stratum 1} on-host
   "`subprocess/run-bounded`'s result for ARGV under `host-opts`. It has an
@@ -76,20 +80,23 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} attempt
-  "ARGV's result where CTX's checkout is (`in-capsule` or `on-host`), or
-   nil when running it throws an Exception. slingshot's try+ matches an
-   ex-info by its data, not its class, so an ex-info is not caught here
-   (the host path throws none). An InterruptedException sets the thread's
-   interrupt flag again."
+  "ARGV's result where CTX's checkout is (`in-capsule` or `on-host`). On an
+   interrupted thread it starts nothing and gives {:outcome :interrupted},
+   as it does when an InterruptedException ends the call, which sets the
+   thread's interrupt flag again. Nil when running it throws another
+   Exception. slingshot's try+ matches an ex-info by its data, not its
+   class, so an ex-info is not caught here (the host path throws none)."
   [ctx argv timeout-ms]
-  (try+
-    (if (get ctx :execution/execute-fn)
-      (in-capsule ctx argv timeout-ms)
-      (on-host ctx argv timeout-ms))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      nil)
-    (catch Exception _ nil)))
+  (if (.isInterrupted (Thread/currentThread))
+    {:outcome :interrupted}
+    (try+
+      (if (get ctx :execution/execute-fn)
+        (in-capsule ctx argv timeout-ms)
+        (on-host ctx argv timeout-ms))
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        {:outcome :interrupted})
+      (catch Exception _ nil))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
