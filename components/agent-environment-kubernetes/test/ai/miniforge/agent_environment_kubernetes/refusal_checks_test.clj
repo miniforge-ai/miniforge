@@ -735,7 +735,10 @@
                       (if (= "Role" (get-in call [:manifest :roleRef :kind]))
                         (assoc (fx/refusal "NotFound") :kubectl/err err)
                         answer)))]
-    (is (= {} (wrong-answers (first (checked (answering "Error from server (NotFound): roles.rbac.authorization.k8s.io \"other\" not found"))))))
+    (doseq [resource ["rolebindings" "roles"]]
+      (testing (str "given a missing Role reported as one of " resource " → refused")
+        (is (= {} (wrong-answers (first (checked (answering (str "Error from server (NotFound): error when creating \"STDIN\": " resource
+                                                                 ".rbac.authorization.k8s.io \"other\" not found")))))))))
     (is (= #{:answer/unknown}
            (set (vals (:check/foreign-bindings-refused
                        (wrong-answers (first (checked (answering "Error from server (NotFound): namespaces \"other\" not found")))))))))))

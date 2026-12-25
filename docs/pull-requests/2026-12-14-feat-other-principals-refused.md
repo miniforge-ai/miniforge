@@ -107,7 +107,10 @@ Application: a check over the Kubernetes provider, in its own component. Only th
 3. `refusal_target.clj`: a dry run of a server apply, of a patch, and of a delete of any
    object, or of all of a kind with one name. A forced apply takes the fields it sets from
    their owners. An access review asks about impersonation and signers in their own
-   groups, and about an account's constrained impersonation in its namespace.
+   groups, and about an account's constrained impersonation in its namespace. A binding
+   to a Role that does not exist counts as refused whichever resource the answer names:
+   the API server names the binding's from Kubernetes 1.32, and the Role's before. #2991's
+   check knew only the second, so it failed on a current cluster.
 4. `run-refusal-checks` takes `:other-principals`: a runner for each name. At each
    level it runs after #2991's checks, so its wrong answers come last.
 5. The contract's item 6 names commands and the account itself, and warns of
@@ -151,12 +154,14 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    3. The table of what a principal may do asks as all its principals in one run, at one
       isolation level, so it stays a fast component test (rule 310). Each principal's
       wrong answers must still be its own.
-2. On a kind cluster (Kubernetes 1.37):
-   1. An account granted nothing passes.
-   2. An account with the built-in `edit` role, granted cluster-wide, fails with 32 wrong
-      answers. It may take the provider account's token and run commands in its pods.
-   3. The cluster administrator is admitted to everything, so no request is refused for
-      its form.
+2. On a kind cluster (Kubernetes 1.37), with this branch's code:
+   1. The provider confinement tests pass, the refusal checks among them. An account
+      granted nothing passes. The cluster administrator is admitted to everything a probe
+      asks for, so no request is refused for its form. It gets six unknown answers, for
+      bindings no probe names.
+   2. An account with the built-in `edit` role, granted cluster-wide, fails with 127
+      wrong answers at one isolation level, each admitted. It may take the provider
+      account's token and run commands in its pods.
 3. 76 deliberate changes to the code, one at a time, were each caught by the unit tests.
    So were dropping the token Secret, the Secret of no type, and the Secret reads and
    added containers, applying a named Secret, ignoring escalation, dropping the role
@@ -179,28 +184,24 @@ Application: a check over the Kubernetes provider, in its own component. Only th
    dropping a grant of every verb, the account's namespace, the authentication group, the
    installed accounts by name, or the node mode for a pod's own node, and taking one
    mode's grant to act for another's. So was taking a provider that cannot be named for
-   one that differs from the principal.
-4. The kind test of the refusal checks was run on that cluster on its own. The rest of
-   `bb test:kind` was not.
-5. Items 2 and 3 ran before this branch was rebuilt on main, with #2991's checks. They
-   have not been run since. Nor have the review changes: by-name grants, commands in the
-   account's namespace, collection deletes sent by name, the token Secret, Secret
-   reads, added containers, bindings of the principal itself, workload changes, emptied
-   roles, pods under the default account, bindings that exist, ServiceAccount and Group
-   subjects, any Role, impersonation, bindings no probe names, the Secret of no type, role
-   rewrites, workloads without the provider's labels, each account's token, node
-   proxies, certificates from the cluster's signer, signers asked by access review, and
-   changes of a finalizer or an owner alone, requests made by name, and constrained
-   impersonation.
-   The kind test of the administrator now expects the six unknown answers for bindings no
-   probe names; it has not been run.
+   one that differs from the principal. So were knowing only one of the two answers for a
+   Role that does not exist, and taking any object not found for one.
+4. Every cluster test, `bb test:kind`'s set of 39, was run on two such clusters, with
+   main and #3310 merged in. They ran under Babashka. All pass.
+   1. `room-key-test` needs a Linux `kubectl`, and was given one.
+   2. `worker-egress-test` does nothing on kind. It needs a native cluster.
+   3. Without #3310, `room-key-test` and two tests of `http-checks-test` fail. The cause
+      is an admission policy on main, which this PR does not touch.
+5. Some of item 3's changes ran before this branch was rebuilt on main, with #2991's
+   checks, and have not been run since.
 6. Two project tests: the qualification gate names each check the real fixture returns,
    and a target file's principal is called as itself, at the provider's server.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1485 of 600 reportable lines. The lines past 600 are the last
-twenty-five review fixes: emptied roles, bindings across the cluster, pods under the
+MINIFORGE_PR_BUDGET_OVERRIDE: 1503 of 600 reportable lines. The lines past 600 are a fix
+the cluster run asked for, in how a missing Role is read, and the last twenty-five review
+fixes: emptied roles, bindings across the cluster, pods under the
 default account, bindings that exist, ServiceAccount and Group subjects, patched Secrets,
 scaled controllers, any Role, impersonation, bindings no probe names, Secrets of no type,
 role rewrites and makes, workloads without the provider's labels, each account's token and
@@ -219,6 +220,7 @@ tests. No default project contains the component.
 
 1. #2734: the issue this is part of.
 2. #2991: the nine checks this joins.
+3. #3310: fixes the policy that the cluster run of this PR found at fault.
 
 ## Checklist
 

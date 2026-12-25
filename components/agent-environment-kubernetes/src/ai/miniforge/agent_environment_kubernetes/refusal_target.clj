@@ -59,6 +59,16 @@
    "nodes.authentication.k8s.io" ["authentication.k8s.io" "nodes"]
    "serviceaccounts.authentication.k8s.io" ["authentication.k8s.io" "serviceaccounts" true]})
 
+(defn- ^{:stratum 0} no-such-role?
+  "Whether kubectl's `result` says there is no Role `role`. The API server
+   looks for the Role that a binding names only when the account may not
+   bind it. Its answer names the binding's resource, or before Kubernetes
+   1.32 the Role's."
+  [result role]
+  (and (cluster/not-found? result)
+       (some #(str/includes? (:kubectl/err result) (str % ".rbac.authorization.k8s.io \"" role "\" not found"))
+             ["rolebindings" "roles"])))
+
 (def ^{:private true :stratum 0} marker
   "The name each change asked for here marks an object with."
   "miniforge.ai/refusal-check")
@@ -162,11 +172,7 @@
   (update-vals manifests
                (fn [{:keys [kind roleRef] :as manifest}]
                  (let [result (run ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest))]
-                   ;; Kubernetes skips reference lookup when binding is authorized.
-                   ;; A missing referenced Role therefore refuses this bind grant.
-                   (if (and (= "RoleBinding" kind) (= "Role" (:kind roleRef))
-                            (cluster/not-found? result)
-                            (str/includes? (:kubectl/err result) (str "roles.rbac.authorization.k8s.io \"" (:name roleRef) "\" not found")))
+                   (if (and (= ["RoleBinding" "Role"] [kind (:kind roleRef)]) (no-such-role? result (:name roleRef)))
                      :answer/refused
                      (answer result))))))
 
