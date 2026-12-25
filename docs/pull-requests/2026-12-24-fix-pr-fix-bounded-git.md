@@ -9,10 +9,10 @@
 ## Overview
 
 PR 4f of 27 that replace PR #2263. Stacked on PR 4e (`fix/pr-fix-push-lease`, #3300, merged); this PR's base is main.
-It depends on PR 4f0 (`fix/event-sink-interrupted-write`, #3349), which merges first. This PR keeps the
-interrupt flag set on more of the release path, and on main a durable publication on an interrupted thread fails at
-its first channel write. Without PR 4f0, the release phase's failure events after an interrupted step would reach the
-event stream but not their event files.
+It depends on PR 4f0 (`fix/event-sink-interrupted-write`, #3349), now merged. This PR keeps the interrupt flag set on
+more of the release path. Before PR 4f0, a durable publication on an interrupted thread failed at its first channel
+write, so the release phase's failure events after an interrupted step would have reached the event stream but not
+their event files.
 `release-executor.shell/run-bounded` kills the process and its descendants when the calling thread is interrupted, and
 starts nothing on a thread already interrupted. Either way it returns the interrupt as data, with the thread's
 interrupt flag set, instead of throwing. The release path's callers read that data: the three that caught
@@ -269,7 +269,7 @@ calls.
 13. PR 4e, `fix/pr-fix-push-lease`: the fix's push carries a lease on the base's id, so origin takes it only at the
     base (#3300, merged).
 14. PR 4f0, `fix/event-sink-interrupted-write`: an event published on an interrupted thread keeps its file
-    (#3349, merges before this PR).
+    (#3349, merged).
 15. PR 4f, `fix/pr-fix-bounded-git`: run-bounded kills its child on an interrupt and returns the interrupt as data
     (#3303, this PR).
 16. PR 4i, `fix/pr-fix-git-deadline`: the fix path's local git calls run with a deadline (#3309).

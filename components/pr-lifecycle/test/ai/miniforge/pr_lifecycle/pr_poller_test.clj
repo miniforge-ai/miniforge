@@ -19,6 +19,8 @@
   (:require
    [ai.miniforge.pr-lifecycle.pr-poller :as sut]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-comment-fixtures :refer [gh-answering]]
+   [babashka.process :as process]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,16 +36,9 @@
     (with-redefs [sut/run-gh (fn [_args _wt] (dag/ok {:output "   "}))]
       (is (nil? (sut/current-github-login "/tmp/repo"))))))
 
-(deftest ^{:stratum 0} parse-gh-comments-test
-  (testing "normalizes review comments with file context"
-    (let [comments (#'sut/parse-gh-comments
-                    "[{\"id\":1,\"body\":\"Please fix\",\"created_at\":\"2026-04-01T12:00:00Z\",\"path\":\"src/core.clj\",\"line\":42,\"user\":{\"login\":\"reviewer\"},\"author_association\":\"MEMBER\"}]"
-                    :review-comment)]
-      (is (= 1 (count comments)))
-      (is (= :review-comment (:comment/type (first comments))))
-      (is (= "src/core.clj" (:comment/path (first comments))))
-      (is (= 42 (:comment/line (first comments))))
-      (is (= "MEMBER" (:comment/author-association (first comments)))))))
+(def ^{:stratum 0} gh-comment
+  {:id 1 :body "Please fix" :created_at "2026-04-01T12:00:00Z" :path "src/core.clj"
+   :line 42 :user {:login "reviewer"} :author_association "MEMBER"})
 
 (deftest ^{:stratum 0} comments-since-test
   (testing "returns comments strictly newer than the watermark"
@@ -52,3 +47,21 @@
       (is (= [2]
              (mapv :comment/id
                    (sut/comments-since comments "2026-04-01T12:00:00Z")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-poll-reads-both-comment-lists-or-fails
+  (let [watermarks (sut/empty-watermarks "acme/app")
+        poll (fn [lists]
+               (with-redefs [process/shell (gh-answering lists)]
+                 (sut/poll-pr-for-new-comments "/tmp/repo" 7 watermarks nil)))]
+    (testing "given both lists → each new comment, typed by its list, and the watermark at the latest"
+      (let [{:keys [new-comments watermarks]} (:data (poll {"pulls" [gh-comment] "issues" []}))]
+        (is (= [[1 :review-comment "src/core.clj" 42 "reviewer" "MEMBER"]]
+               (mapv (juxt :comment/id :comment/type :comment/path :comment/line
+                           :comment/author :comment/author-association)
+                     new-comments)))
+        (is (= "2026-04-01T12:00:00Z" (get-in watermarks [:prs 7 :last-seen-at])))))
+    (testing "given either list unreadable → an error, not a PR with no new comments"
+      (doseq [lists [{"issues" [gh-comment]} {"pulls" [gh-comment]}]]
+        (is (dag/err? (poll lists)) (pr-str (keys lists)))))))
