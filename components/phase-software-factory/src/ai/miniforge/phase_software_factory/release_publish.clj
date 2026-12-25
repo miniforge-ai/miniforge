@@ -44,7 +44,8 @@
    Returns a non-blank string, nil when no source gives one, or an
    anomaly: the one `config/resolve-token` returned, or a
    :release/invalid-token one naming the source of a token that is not a
-   non-blank string. Its text never includes the value."
+   non-blank string, or holds a NUL or a line break, which no process
+   environment takes. Its text never includes the value."
   [ctx]
   (when-let [[source token] (if-some [token (get-in ctx [:execution/opts :github-token])]
                               [:execution/opts token]
@@ -52,7 +53,8 @@
                                 [:execution/github-token token]
                                 (when-some [token (config/resolve-token :github)]
                                   [:config/resolve-token token])))]
-    (if (or (anomaly/anomaly? token) (and (string? token) (not (str/blank? token))))
+    (if (or (anomaly/anomaly? token)
+            (and (string? token) (not (str/blank? token)) (not (re-find #"[\x00\r\n]" token))))
       token
       (anomaly/anomaly :invalid-input
                        (messages/t :release/invalid-token {:source source})

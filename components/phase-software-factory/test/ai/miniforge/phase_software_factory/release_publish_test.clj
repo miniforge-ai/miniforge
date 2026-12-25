@@ -122,10 +122,14 @@
         (is (= (:anomaly/message refused) (get-in r [:error :message])))
         (is (= refused (get-in r [:error :data :anomaly])))
         (is (= {:release/prepared {}} (:output r)) "the prepared output is kept")))
-    (testing "given a token that is not a non-blank string, false included → :release/invalid-token
-              naming its source, not its value, and no later source is tried"
+    (testing "given a token that is not a non-blank string, false included, or one
+              with a NUL or a line break → :release/invalid-token naming its
+              source, not its value, and no later source is tried"
       (doseq [[ctx resolved source] [[{} 4242 :config/resolve-token]
                                      [{} "  " :config/resolve-token]
+                                     [{} "tok-4242\u0000x" :config/resolve-token]
+                                     [{} "tok-4242\nx" :config/resolve-token]
+                                     [{:execution/opts {:github-token "tok-4242\rx"}} nil :execution/opts]
                                      [{:execution/github-token 4242} nil :execution/github-token]
                                      [{:execution/opts {:github-token ""}} nil :execution/opts]
                                      [{:execution/opts {:github-token false}} "chain-token" :execution/opts]
