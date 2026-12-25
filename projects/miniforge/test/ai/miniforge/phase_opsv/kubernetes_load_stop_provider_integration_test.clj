@@ -7,7 +7,9 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.phase-opsv.kubernetes-load-ownership-fixtures :as ownership]
+            [ai.miniforge.phase-opsv.kubernetes-load-recovery-provider-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-load-stop-provider-fixtures :as fixtures]
+            [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [cheshire.core :as json]
             [clojure.test :refer [deftest is]]))
 
@@ -38,6 +40,12 @@
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? calls))))
+
+(defn- ^{:stratum 0} check-handoff [fixture]
+  (let [pending (wire/completed (wire/response (json/generate-string (fixtures/response (:pod fixture)))))
+        [result calls] (recovery/execute-handoff! fixtures/execute-response fixture pending)]
+    (is (= :succeeded (:effect/state result)))
+    (is (= 1 (count (fixtures/mutations calls))))))
 
 (defn- ^{:stratum 0} check-invalid-runtime [transform fixture]
   (let [[result calls] (fixtures/execute (update fixture :recovery/runtime transform))]
@@ -94,6 +102,9 @@
 
 (deftest ^{:stratum 1} separate-root-grant-and-pinned-commit-execute-only-one-confirmed-deadline-patch-test
   (fixtures/with-proposed check-confirmed))
+
+(deftest ^{:stratum 1} recovery-deadline-patch-observes-after-admission-returns
+  (fixtures/with-proposed check-handoff))
 
 (deftest ^{:stratum 1} current-retained-approval-is-reread-before-provider-dispatch-test
   (fixtures/with-proposed check-current-retention))

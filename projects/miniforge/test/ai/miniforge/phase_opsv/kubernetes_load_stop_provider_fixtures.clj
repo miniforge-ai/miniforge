@@ -26,8 +26,6 @@
   "Execute a separately pinned durable stop through the real native provider."
   (partial recovery/execute-response phase/stop-kubernetes-load-pod!))
 
-(def ^{:stratum 0} timeout-dispatch! "Timeout only the mutation after current ownership." recovery/timeout-dispatch!)
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} response [pod]
