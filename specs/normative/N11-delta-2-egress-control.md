@@ -446,9 +446,11 @@ gateway program and the executor contain no backend-specific code.
 | `:auth-headers` | `["authorization" "x-api-key"]` | Every request header the upstream reads a credential from (§5.2) |
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
+| `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
 
-`:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry gives a status the gateway
-answers itself, without contacting the upstream:
+`:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
+answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
+server library adds `Content-Length: 0` to any other response to `HEAD` (§5.8.7 item 7):
 
 ```clojure
 :routes [{:method "POST" :path "/v1/messages"}
@@ -477,6 +479,16 @@ matches at every position; a short one matches ordinary text, so redaction would
 floor to the value it receives and does not start below it. The `:escaped-credentials` list does not apply to
 a gateway credential. Each refusal message names the backend and the variable, never a
 value. `CLAUDE_CODE_OAUTH_TOKEN` and the Codex CLI can be added later by their own declarations.
+
+`:provider-env` lists the variables that take the CLI off the path §5.8.3 sets up. For `:claude` they are read
+from the provider selection and provider variable list of Claude Code 2.1.332, the version the task image pins.
+`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_ANTHROPIC_AWS`,
+`CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD` and `CLAUDE_CODE_USE_MANTLE` each make it call a cloud provider and
+ignore `:base-url-env`; `CLAUDE_CODE_USE_GATEWAY` puts it in a cloud-gateway mode with its own sign-in. The
+capsule holds no credential for either, so nothing leaks, but the run fails with an error that does not name the
+gateway. A launch whose capsule env would hold one non-blank, from the launch env, a variable `:env-passthrough`
+names or the image's ENV, therefore fails with `:egress/provider-mode-unsupported`, naming the variable, before
+it creates anything.
 
 #### 5.8.2 Topology
 
@@ -712,6 +724,11 @@ events and reads every other response to its end before sending any of it.
    out, such a failure gets `502` with `gateway-error`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
+7. **Bodyless responses.** A `204`, a `304` and a response to `HEAD` get no body and no `Content-Length`
+   (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers. Measured: the server
+   library in babashka 1.13.231, the image's (§8.3), sends neither for a `204` or `304` whose body is nil, but
+   adds `Content-Length: 0` to any other response to `HEAD`; §5.8.1 keeps `HEAD` routes `:local`. The one in
+   babashka 1.12.217 also adds it to every `304` and to a `204` whose body is empty.
 
 The upstream client reports a body cut short, under a `Content-Length` or chunked framing or an HTTP/2 reset, as
 an I/O error, not as its end. A body whose end is the closing of an HTTP/1.1 connection has no such signal: there
@@ -793,6 +810,10 @@ declares, such as `GET`.
 7. The server library reads a request's whole body before the handler sees it, and queues streamed chunks without
    backpressure. A client that stops reading grows the queue until the sidecar's memory limit ends it, which
    fails the run.
+8. The server library adds `Content-Type: text/html; charset=utf-8` to a relayed response other than a `304`
+   that has none, such as an upstream `204` without one.
+9. The provider check (§5.8.1) reads the capsule's env only. A settings file the agent writes inside the capsule
+   can still set a `:provider-env` variable, and its run then fails with the provider's error.
 
 ---
 
@@ -1306,7 +1327,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
 | N11D2.EG.35 | MUST | At the gateway, answer a declared `:local` route itself without a credential and send it nowhere; on every other route accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
-| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
+| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a `204`, a `304` or a response to `HEAD` with no body and no `Content-Length`; end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
 | N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the networks §5.8.2 gives the launch's profile, each network the executor creates labeled with the ownership id and given a bridge name it chose; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 | N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
 | N11D2.EG.39 | MUST | Run a governed gateway launch with no profile under `:standard`; refuse one under `:none` with `:egress/gateway-needs-network` and one under `:full` with `:egress/profile-forbidden`, before any network or container exists (§5.8.2). |
@@ -1318,6 +1339,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when every live fact the runtime's registry qualification lists holds a measured value and the version is a release at least its least version; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
 | N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
 | N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
+| N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
 
 ### Test Obligations
 
@@ -1471,7 +1493,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     upstream error body arrives unchanged. An upstream with an untrusted certificate gets `502` with only the
     gateway's text. A `302` arrives as `302` and is not followed. A failure inside the gateway after a streamed
     response's headers are out ends the stream with the parsed `:stream-interrupted` event and records
-    `gateway-error`; one before the headers gives `502` with `gateway-error`.
+    `gateway-error`; one before the headers gives `502` with `gateway-error`. A `204`, and a `304` with `ETag` and
+    `Cache-Control`, arrive with no body and no `Content-Length`, the `304` keeping both headers.
 31. On each runtime that advertises `:network-modes/isolated`, for a `:standard` gateway capsule: a container on
     the default network and one on another isolated network each fail to connect to the gateway's port, while a
     control connection from the capsule succeeds. The capsule resolves the sidecar's name and an outside name,
@@ -1497,7 +1520,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     start. A launch whose configuration explicitly selects a runtime kind without
     `:network-modes/isolated` (§2.4) fails the same way with `:egress/capability-missing` naming the
     capability, and one whose live facts do not match the kind's qualification (§8.1) with
-    `:egress/runtime-unqualified` naming the fact.
+    `:egress/runtime-unqualified` naming the fact. A launch whose launch env, `:env-passthrough` variables or image
+    ENV sets `CLAUDE_CODE_USE_BEDROCK` to `1` fails the same way with `:egress/provider-mode-unsupported` naming it;
+    with the variable blank, the launch proceeds.
 36. Claude Code in the capsule, given only the gateway's URL and token, sends a request with a visibly fake value
     behind the gateway and reports the upstream's authentication error, which shows the request reached the
     upstream with the fake value. A run with a real value is an operator step.
@@ -1526,7 +1551,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     one does not.
 44. `HEAD /api/hello` with no auth header gets `204` with no body, and the upstream receives no request.
     `POST /v1/messages` with no auth header gets `403` with `credential-not-issued`. With a declaration whose
-    `HEAD /api/hello` route has no `:local`, that request needs the token too.
+    `POST /api/hello` route has no `:local`, that request needs the token. In every backend declaration, each
+    `HEAD` route is `:local` and each `:local` response is `204`.
 45. With `HTTP_PROXY` and `HTTPS_PROXY` set in the capsule's env to an address that accepts nothing, and
     `NO_PROXY` and `no_proxy` preset to another host, the CLI's request reaches the gateway directly, and both
     variables hold the preset host and the gateway's name.

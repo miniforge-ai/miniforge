@@ -26,8 +26,9 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
    1. §0 points to §5.8, and the header records the 2026-12-24 decision.
    2. §5.8.1: the `:gateway` declaration in `backends.edn`, with credential, token and base-URL variables,
       upstream, client and credential headers, auth headers and routes. `HEAD /api/hello` is a local route
-      answered with `204`. OAuth, Codex, a missing value, a value under 16 bytes and an `http` upstream fail
-      closed.
+      answered with `204`; every `HEAD` route is local and every local response is `204`. OAuth, Codex, a missing
+      value, a value under 16 bytes and an `http` upstream fail closed. So does a capsule env that sets one of
+      the backend's `:provider-env` variables, which make the CLI ignore the base URL and call another provider.
    3. §5.8.2: the topology per network profile, with a table comparing each profile's reach on `main` today
       with its reach behind the gateway. A governed launch with no profile runs under `:standard`. `:standard`
       keeps today's egress: the capsule stays on the default network and also joins a per-capsule
@@ -59,7 +60,8 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       stream is forwarded in whole events of up to 1 MiB; a cut stream, or one that ends cleanly inside an event,
       drops the partial event and ends with the backend's `:stream-interrupted` event, declared as data, which the
       gateway serializes as JSON with its message, so no message can break the frame. A failure inside the gateway
-      ends an open stream the same way, and gets `502` before the headers.
+      ends an open stream the same way, and gets `502` before the headers. A `204`, a `304` and a response to
+      `HEAD` get no body and no `Content-Length`, and a `304` keeps its validators (RFC 9110 §8.6).
    6. §5.8.9–§5.8.11: lifecycle and label-checked reverse removal with the attempt UUID as ownership id, taken
       only from the acquisition's record (with none, release removes nothing and names what it found); evidence
       lines that name only the matched route or a fixed placeholder, with requests the HTTP decoder refuses
@@ -77,7 +79,7 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       eclipse-temurin 21 JDK digest plus babashka 1.13.231 checked against pinned sha256 values. The sidecar
       runs only the id the executor's own `--iidfile` build produced, never an image found by name. Records the
       Java source, JVM Clojure, Node and capsule-image babashka alternatives with their measurements.
-   9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.47 and Test Obligations 27–46.
+   9. §9: proposed `:evidence/model-gateway`. Conformance N11D2.EG.32–EG.48 and Test Obligations 27–46.
       Annex A and Open Questions updated.
 2. `specs/SPEC_INDEX.md`: 0.34.0-draft, summary bullet and version history.
 
@@ -98,6 +100,11 @@ swapped for an opaque token, and the value stays outside. The hosted worker alre
       alpine.
    6. Release asset names and sha256 values from babashka's release metadata.
    7. The gateway's ready time and memory, measured with the gateway program on the gateway image.
+   8. http-kit's headers for `204`, `304` and `HEAD` responses, as Ring maps and through a channel, read with
+      curl on babashka 1.12.217 on the host and 1.13.231 in the gateway image.
+   9. The `:provider-env` list, read from the provider function and the provider variable list in the
+      sha256-verified Claude Code 2.1.332 linux-arm64-musl build, the task image's pin; 2.1.318 and 2.1.336 have
+      the same seven variables.
 
 ## Deployment Plan
 
