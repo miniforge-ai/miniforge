@@ -10,7 +10,8 @@
 
 PR 4f of 25 that replace PR #2263. Stacked on PR 4e (`fix/pr-fix-push-lease`, #3300), which leases the fix's push on
 base; until PR 4e merges, this PR's base is PR 4e's branch, so its diff shows only its own part. Each local git call
-on the fix path now runs under a 60-second deadline (`bounded-git/run`, through `release/run-bounded`). A FIFO in
+on the fix path now runs under a deadline: 60 seconds (`bounded-git/run`, through `release/run-bounded`), or 30 for
+the remote tip's `get-url` calls. A FIFO in
 place of the repository's config, a file it includes, the index or an object file then ends the step that reads it,
 instead of holding the fix loop with no end. `release-executor.shell/run-bounded` kills the process and its
 descendants when the calling thread is interrupted, and starts nothing on a thread already interrupted. The fix path
@@ -42,8 +43,10 @@ gets an interrupt back as a failed call with the thread's flag set, so its next 
    4. New options: `:env`, the environment the child starts from, used as given (default: this process's without the
       repository-binding variables); `:in`, stdin text or bytes (default: empty); `:out :bytes`.
    5. The interface exposes it as `release/run-bounded`.
-   6. Messages name a git command by its subcommand, past git's global options (`command-label`): `git cat-file
-      --batch`, where the first three words gave `git --no-replace-objects -c` on the fix path.
+   6. Messages name a git command by its subcommand, past git's global options and the values of those that take
+      one, such as `-c`, `-C` and `--git-dir` (`command-label`): `git cat-file --batch`, where the first three words
+      gave `git --no-replace-objects -c` on the fix path. A `-c` value, which can hold a credential, no longer
+      appears. A word that is not a string no longer makes it throw.
 2. `release-executor.git`:
    1. `bounded-exec!`: `exec!` under a deadline, through `shell/run-bounded`.
    2. `remote-branch-sha!` runs its two `git remote get-url` calls with it, under `config-list-timeout-ms` (30
@@ -55,14 +58,19 @@ gets an interrupt back as a failed call with the thread's flag set, so its next 
 3. `pr-lifecycle`:
    1. `bounded-git` (new namespace): `timeout-ms` (60 seconds) and `run`, which runs git through
       `release/run-bounded` from the caller's environment. On an interrupt it returns `{:exit -1 :out "" :err
-      <message> :interrupted? true}` (`interrupted-exit`) with the flag set again, so no exception leaves it, the
-      caller's step fails as on any other non-zero exit, and the next call starts no git.
+      <message> :interrupted? true}` (`interrupted-exit`) with the flag set again, so no InterruptedException leaves
+      it, the caller's step fails as on any other non-zero exit, and the next call starts no git. It still throws
+      when git cannot start. `uninterrupted` calls a function with the flag clear and sets it again afterwards.
    2. Through `bounded-git/run`: `fix-head/git-out`; `fix-objects/batch-output`, with the id on stdin and stdout as
       bytes; `fix-stage`'s `index-paths`, `git-exit`, `git-result` and `stage-file!`; and `policy-eval.git-dir`'s
       `metadata` and `tracked-exactly?`. A timeout reads as the failure each already handled.
    3. These calls' environments now also carry `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`, and their stdin is
       empty: `fix-stage`'s `process/shell` calls inherited this process's stdin.
-   4. `fix-loop/push-fix`'s docstring: git and its descendants are killed before the store is deleted, after a
+   4. `fix-loop/take-back-fix!` runs each path check through `bounded-git/uninterrupted`, which clears the
+      interrupt flag for the call and sets it again afterwards. With the flag left set, an interrupt during the
+      apply step would make every check start no git, so each path would be refused and the files the fix had
+      written would stay.
+   5. `fix-loop/push-fix`'s docstring: git and its descendants are killed before the store is deleted, after a
       deadline or an interrupt. That settles PR 4g's Known Limits 7, the store deleted while an interrupted push's git
       might still run.
 
@@ -96,10 +104,16 @@ gets an interrupt back as a failed call with the thread's flag set, so its next 
       started, not the IOException a start there throws, so no `cat-file` was tried; the flag is still set.
 4. `git-test/remote-branch-sha-stops-at-a-stopped-get-url-test` (brick): a `get-url` call stopped at its deadline is
    the lookup's result, and neither the second `get-url` nor the `ls-remote` runs.
-5. `bounded-git-integration-test` (project), `a-fifo-config-ends-each-step-at-its-deadline-test`: the worktree's
-   `.git/config` replaced by a FIFO no process writes, with both deadlines at 500 ms. `git-dir/metadata`,
-   `fix-head/git-out`, `fix-head/remote-tip` (its error names the `get-url` call), `fix-objects/read-commit` and
-   `fix-stage/stage-files!` each fail, all within 20 seconds.
+5. `bounded-git-integration-test` (project):
+   1. `a-fifo-config-ends-each-step-at-its-deadline-test`: the worktree's `.git/config` replaced by a FIFO no process
+      writes, with both deadlines at 500 ms. `git-dir/metadata`, `fix-head/git-out`, `fix-head/remote-tip` (its error
+      names the `get-url` call), `fix-objects/read-commit` and `fix-stage/stage-files!` each fail, all within 20
+      seconds. Each step fails at its first git call, so the later calls of staging and the commit are not reached.
+   2. `staging-and-the-commit-run-no-git-outside-bounded-git-test`: with `process/shell` and `process/sh` made to throw,
+      `stage-files!`, `commit-tree!`, `move-head!` and `git-dir/tracked-exactly?` still succeed, and HEAD holds the
+      change. That covers the calls the FIFO test does not reach (mutants F19 to F22).
+   3. `a-take-back-on-an-interrupted-thread-puts-files-back-test`: a file the fix wrote is put back by
+      `take-back-fix!` on an interrupted thread, and the flag is set afterwards (F17, F18).
 6. Under babashka, 129 namespaces from the components this stack touches: nearly all of `pr-lifecycle`'s, `gate`'s and
    `release-executor`'s test namespaces, and a selection from `dag-executor`, `cli`, `phase-software-factory` and
    `workflow`; 4 of them are test support namespaces. 1687 tests, 7348 passing. The 3 failures and 3 errors fail the
@@ -108,21 +122,24 @@ gets an interrupt back as a failed call with the thread's flag set, so its next 
    On the JVM, the 9 brick test namespaces of the changed code and its callers (release-executor's `shell-test`,
    `git-test` and `git-env-test`, and pr-lifecycle's `bounded-git-test`, `fix-head-test`, `fix-loop-test`,
    `fix-loop-head-test`, `fix-loop-stage-test` and `policy-eval-responder-test`): 140 tests, 687 assertions; and
-   through `-M:test:integration`, the two new project namespaces and the five that push or read a fix's objects: 30
-   tests, 166 assertions. No failures or errors.
+   through `-M:test:integration`, the two new project namespaces and the five that push or read a fix's objects: 32
+   tests, 172 assertions. No failures or errors.
 7. Mutation check, each mutant loaded over the real namespace, then the test that should catch it run, under
-   babashka: all 79 killed. PR 4e's 63 run again, and 16 are new: `bounded-git/run` returning an interrupt without
+   babashka: all 86 killed. PR 4e's 63 run again, and 23 are new: `bounded-git/run` returning an interrupt without
    setting the flag (F1, and F2 against the object-read test) or rethrowing it (F12); `batch-output` sending no id
    (F3) or reading text (F4); `run-bounded` ignoring `:env` (F5), `:in` (F6) or `:out` (F7), starting a process on an
    interrupted thread (F8), or reporting that as a kill (F16); `remote-branch-sha!` reporting a timed-out `get-url` as
    a destination mismatch (F9), or running the second `get-url` after the first stopped (F15); `bounded-exec!` (F10)
-   or the `ls-remote` (F11) not setting the flag again; and a git command labelled by its global options (F13) or by
-   a `-c` value (F14).
-8. Not run, because they change code that sends signals, and mutants of such code do not run on the development
+   or the `ls-remote` (F11) not setting the flag again; a git command labelled by its global options (F13), by a `-c`
+   value (F14) or by `--git-dir`'s value (F23); `uninterrupted` leaving the flag set (F17) or not setting it
+   again (F18); and `git-result` (F19), `git-exit` (F20), `stage-file!` (F21) or `tracked-exactly?` (F22) put back on
+   `process/shell`.
+8. Not run, because they change code that guards or sends signals, and such mutants do not run on the development
    host: `signalable?` always true, or taking pid 1; `destroy-all!` without either guard; the interrupt branch without
-   `destroy-all!` or `release-readers!`; `wait-recording-descendants` without its InterruptedException catch. Also
-   not run: `bounded-git/run` without its deadline, and a fix-path call put back on `process/sh`. Under either, the
-   FIFO test waits the 5-minute default per call, or with no end.
+   `destroy-all!` or `release-readers!`; `wait-recording-descendants` without its InterruptedException catch. No test
+   would catch the interrupt branch without `release-readers!`: no helper holds the pipes after the interrupt test's
+   kill. Also not run: `bounded-git/run` without its deadline, and the first git call of a step put back on
+   `process/shell`. Under either, the FIFO test waits the 5-minute default per call, or with no end.
 
 ## Deployment Plan
 
@@ -152,7 +169,8 @@ that changes the user's global or system git config, credentials or the remote.
 4. `release/exec!` and the token fallback's config reads in `with-https-token-fallback!` are unchanged. The fix loop
    passes no token, so the fallback does not run on the fix path.
 5. A process that left the child's tree before it was first recorded (every 100 ms) is not killed on an interrupt,
-   as at the deadline.
+   as at the deadline. One that was recorded and then left, such as a gpg-agent or credential-cache daemon started
+   during the call, is killed with the tree.
 6. A timed-out local call's message (`:shell/timed-out`) names a stalled connection or a credential prompt as likely
    causes; those fit the remote calls it was written for.
 7. Seven release-path callers of `shell/run-bounded` turn an interrupt into a failure without setting the flag again:
@@ -172,10 +190,15 @@ that changes the user's global or system git config, credentials or the remote.
    passphrase or a key touch now fails the commit.
 10. A FIFO at a path the fix writes holds `apply-fix-to-worktree`'s write (`spit`), which is the JVM's and has no
     deadline. That is so on main.
-11. A second interrupt while the kill waits for the output readers (`release-readers!`, at most 2 seconds) throws
-    from that wait, after the kill.
+11. An interrupt while `run-bounded` waits for the output readers after a kill (`release-readers!`, at most 2
+    seconds), at the deadline or after a first interrupt, throws from that wait, after the kill; a timeout's result
+    is then lost.
 12. `git-dir/metadata` and `policy-eval.fs/safe-worktree-path` also run outside the fix loop (`workflow/release.clj`,
     `responder-fix`, and the CLI's `hook-eval`). Those callers get the deadline and the interrupt handling too.
+
+13. An interrupt during a step is reported as that step's failure: during the apply step's path checks as a path
+    refusal (`:fix-path-traversal`), and the loop then ends as `:fix-head-unreadable` or `:fix-head-moved`. No result
+    field says the loop was interrupted; the thread's flag does.
 
 ## Related Issues/PRs
 
