@@ -28,13 +28,16 @@
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-scan :as release-scan]
+   [ai.miniforge.phase-software-factory.release-test-support :refer [with-no-host-token]]
    [ai.miniforge.phase-software-factory.release-worktree :as release-worktree]
    [ai.miniforge.release-executor.interface :as release-executor]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+(use-fixtures :each with-no-host-token)
 
 ;------------------------------------------------------------------------------ Layer 0
 

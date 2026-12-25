@@ -33,7 +33,7 @@
    [ai.miniforge.phase-software-factory.release :as release]
    [ai.miniforge.phase-software-factory.release-state :as release-state]
    [ai.miniforge.phase-software-factory.release-test-support
-    :refer [with-unconfigured-codex phase-test-config-resource
+    :refer [with-unconfigured-codex with-no-host-token phase-test-config-resource
             mock-code-artifact mock-implement-result capturing-logger
             entry-events readiness-ctx verify-passed review-decided
             with-test-worktree create-empty-context create-base-context
@@ -830,6 +830,7 @@
 
 (use-fixtures :each
   with-unconfigured-codex
+  with-no-host-token
   (fn [f]
     (phase/reset-phase-loader!)
     (try

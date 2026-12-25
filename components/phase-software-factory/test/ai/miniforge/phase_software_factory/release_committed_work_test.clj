@@ -22,7 +22,7 @@
    as nothing to release, skip, and drop the committed work. A resumed run
    measures from the task base its first implement attempt recorded."
   (:require
-   [clojure.test :refer [deftest testing is]]
+   [clojure.test :refer [deftest testing is use-fixtures]]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -31,7 +31,10 @@
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-committed-work-support :refer [git! with-task-branch]]
    [ai.miniforge.phase-software-factory.release-scan :as release-scan]
+   [ai.miniforge.phase-software-factory.release-test-support :refer [with-no-host-token]]
    [ai.miniforge.release-executor.interface :as release-executor]))
+
+(use-fixtures :each with-no-host-token)
 
 ;------------------------------------------------------------------------------ Layer 0
 
