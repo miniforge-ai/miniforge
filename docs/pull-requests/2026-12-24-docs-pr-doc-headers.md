@@ -61,6 +61,10 @@ Documentation only.
 
 1. `fix/clojure-source-headers`: the same header rule for the Clojure
    sources that lack it, which 810's globs do not cover today.
+2. Left as they are: two other PR docs on main fail markdownlint,
+   `2026-08-12-claude-miniforge-ci-test-break.md` (MD018, line 40) and
+   `2026-08-18-refactor-split-cli-worktree-top.md` (MD013, line 37).
+   They are not among the 26 and this PR does not change them.
 
 ## Checklist
 
