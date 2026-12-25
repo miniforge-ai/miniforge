@@ -15,13 +15,13 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.descriptor
   "Runtime descriptor for the OCI-CLI executor.
 
    A descriptor fully specifies the local container runtime used by the
    executor. Per-kind data lives in `runtime/registry.edn`; this namespace
-   owns construction, the boundary schema, and the runtime probe.
+   owns construction and the runtime probe. The boundary schema is in
+   `descriptor-schema`.
 
    Per N11-delta §2:
      {:runtime/kind         keyword     ; :docker | :podman | :nerdctl
@@ -30,33 +30,18 @@
       :runtime/rootless?    boolean
       :runtime/capabilities #{keyword}}"
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor-schema :as descriptor-schema]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
-   [clojure.string :as str]
-   [malli.core :as m])
+   [clojure.string :as str])
   (:import
    [java.util.concurrent TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Boundary schema
 
-(def DescriptorSchema
-  "Schema for a runtime descriptor — the parameterization of the OCI-CLI
-   executor. Validated at the descriptor-construction boundary; consumers
-   inside the component trust the shape."
-  [:map
-   [:runtime/kind         :keyword]
-   [:runtime/executable   :string]
-   [:runtime/version      [:maybe :string]]
-   [:runtime/rootless?    :boolean]
-   [:runtime/capabilities [:set :keyword]]])
-
-;------------------------------------------------------------------------------ Layer 1
 ;; Error factories
-
-(defn- format-kind-set
+(defn- ^{:stratum 0} format-kind-set
   "Render a set of runtime-kind keywords as a stable, human-readable string
    for embedding in error messages — `:docker, :podman` rather than the raw
    `#{:docker :podman}` printed form."
@@ -66,32 +51,8 @@
        sort
        (str/join ", ")))
 
-(defn- unknown-kind-error
-  "Return an ex-info anomaly for an unrecognized runtime kind."
-  [kind]
-  (let [known     (registry/known-kinds)
-        known-str (format-kind-set known)]
-    (ex-info (messages/t :descriptor/unknown-kind
-                         {:kind  kind
-                          :known known-str})
-             {:runtime/unknown-kind kind
-              :runtime/known-kinds  known})))
-
-(defn- unsupported-kind-error
-  "Return an ex-info anomaly for a known-but-not-yet-supported runtime kind."
-  [kind]
-  (let [supported     (registry/supported-kinds)
-        supported-str (format-kind-set supported)]
-    (ex-info (messages/t :descriptor/unsupported-kind
-                         {:kind      kind
-                          :supported supported-str})
-             {:runtime/unsupported     kind
-              :runtime/supported-kinds supported})))
-
-;------------------------------------------------------------------------------ Layer 2
 ;; Resolvers
-
-(defn- resolve-executable
+(defn- ^{:stratum 0} resolve-executable
   "Pick the CLI binary path for a descriptor.
 
    Priority:
@@ -103,33 +64,86 @@
       (when (= kind :docker) (:docker-path config))
       (registry/executable kind)))
 
-;------------------------------------------------------------------------------ Layer 3
+;; Accessors
+(def ^{:stratum 0} ^:private default-executable-fallback
+  "Used only when callers pass a nil descriptor (legacy nil-path back-compat).
+   Real descriptors always carry an explicit executable."
+  "docker")
+
+(defn ^{:stratum 0} kind
+  "Return the runtime kind keyword (:docker, :podman, ...)."
+  [descriptor]
+  (:runtime/kind descriptor))
+
+(defn ^{:stratum 0} capabilities
+  "Return the descriptor's capability set."
+  [descriptor]
+  (get descriptor :runtime/capabilities #{}))
+
+;; Probe
+(def ^{:stratum 0} ^:private probe-timeout-ms 5000)
+
+(defn- ^{:stratum 0} run-probe
+  "Invoke `<exe> info --format <template>` and return the shell result,
+   killing the probe after TIMEOUT-MS. Wrapped so the executor can mock
+   this in tests."
+  [exe template timeout-ms]
+  (try
+    (let [process (.start (ProcessBuilder. (into-array String [exe "info" "--format" template])))
+          stdout-fut (runtime-process/read-stream-future (.getInputStream process))
+          stderr-fut (runtime-process/read-stream-future (.getErrorStream process))]
+      (if (.waitFor process timeout-ms TimeUnit/MILLISECONDS)
+        {:exit (.exitValue process)
+         :out  (String. ^bytes @stdout-fut "UTF-8")
+         :err  (String. ^bytes @stderr-fut "UTF-8")}
+        (do
+          (runtime-process/destroy-process-tree! process)
+          (future-cancel stdout-fut)
+          (future-cancel stderr-fut)
+          {:exit 124
+           :out  ""
+           :err  (messages/t :descriptor/probe-timeout {:ms timeout-ms})})))
+    (catch Exception e
+      {:exit 1 :err (.getMessage e) :out ""})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} unknown-kind-error
+  "Return an ex-info anomaly for an unrecognized runtime kind."
+  [kind]
+  (let [known     (registry/known-kinds)
+        known-str (format-kind-set known)]
+    (ex-info (messages/t :descriptor/unknown-kind
+                         {:kind  kind
+                          :known known-str})
+             {:runtime/unknown-kind kind
+              :runtime/known-kinds  known})))
+
+(defn- ^{:stratum 1} unsupported-kind-error
+  "Return an ex-info anomaly for a known-but-not-yet-supported runtime kind."
+  [kind]
+  (let [supported     (registry/supported-kinds)
+        supported-str (format-kind-set supported)]
+    (ex-info (messages/t :descriptor/unsupported-kind
+                         {:kind      kind
+                          :supported supported-str})
+             {:runtime/unsupported     kind
+              :runtime/supported-kinds supported})))
+
+(defn ^{:stratum 1} executable
+  "Return the resolved CLI binary path/name for a descriptor."
+  [descriptor]
+  (get descriptor :runtime/executable default-executable-fallback))
+
+(defn ^{:stratum 1} capable?
+  "True when the descriptor advertises capability `cap`."
+  [descriptor cap]
+  (contains? (capabilities descriptor) cap))
+
+;------------------------------------------------------------------------------ Layer 2
+
 ;; Construction
-
-(defn- validate-descriptor-result
-  "Validate a constructed descriptor. Returns descriptor on success or a
-   canonical invalid-input anomaly on schema drift."
-  [descriptor]
-  (if (m/validate DescriptorSchema descriptor)
-    descriptor
-    (anomaly/validation-anomaly
-     "Constructed descriptor failed schema validation"
-     :runtime/descriptor
-     descriptor
-     (m/explain DescriptorSchema descriptor))))
-
-(defn- validate-descriptor!
-  "Boundary wrapper around the canonical anomaly-returning
-   `validate-descriptor-result`. This preserves fail-fast descriptor
-   construction for callers while keeping schema drift representable as data."
-  [descriptor]
-  (let [result (validate-descriptor-result descriptor)]
-    (if (anomaly/anomaly? result)
-      (throw (ex-info (:anomaly/message result)
-                      {:runtime/invalid-descriptor descriptor}))
-      result)))
-
-(defn make-descriptor
+(defn ^{:stratum 2} make-descriptor
   "Build a runtime descriptor from a config map.
 
    Config keys (all optional):
@@ -155,64 +169,10 @@
                         :runtime/version      nil
                         :runtime/rootless?    false
                         :runtime/capabilities capabilities}]
-      (validate-descriptor! descriptor))))
+      (descriptor-schema/validate-descriptor! descriptor))))
 
-;------------------------------------------------------------------------------ Layer 4
-;; Accessors
-
-(def ^:private default-executable-fallback
-  "Used only when callers pass a nil descriptor (legacy nil-path back-compat).
-   Real descriptors always carry an explicit executable."
-  "docker")
-
-(defn kind
-  "Return the runtime kind keyword (:docker, :podman, ...)."
-  [descriptor]
-  (:runtime/kind descriptor))
-
-(defn executable
-  "Return the resolved CLI binary path/name for a descriptor."
-  [descriptor]
-  (get descriptor :runtime/executable default-executable-fallback))
-
-(defn capabilities
-  "Return the descriptor's capability set."
-  [descriptor]
-  (get descriptor :runtime/capabilities #{}))
-
-(defn capable?
-  "True when the descriptor advertises capability `cap`."
-  [descriptor cap]
-  (contains? (capabilities descriptor) cap))
-
-;------------------------------------------------------------------------------ Layer 5
 ;; Probe
-
-(def ^:private probe-timeout-ms 5000)
-
-(defn- run-probe
-  "Invoke `<exe> info --format <template>` and return the shell result.
-   Wrapped so the executor can mock this in tests."
-  [exe template]
-  (try
-    (let [process (.start (ProcessBuilder. (into-array String [exe "info" "--format" template])))
-          stdout-fut (runtime-process/read-stream-future (.getInputStream process))
-          stderr-fut (runtime-process/read-stream-future (.getErrorStream process))]
-      (if (.waitFor process probe-timeout-ms TimeUnit/MILLISECONDS)
-        {:exit (.exitValue process)
-         :out  (String. ^bytes @stdout-fut "UTF-8")
-         :err  (String. ^bytes @stderr-fut "UTF-8")}
-        (do
-          (runtime-process/destroy-process-tree! process)
-          (future-cancel stdout-fut)
-          (future-cancel stderr-fut)
-          {:exit 124
-           :out  ""
-           :err  (str "Runtime probe timed out after " probe-timeout-ms "ms")})))
-    (catch Exception e
-      {:exit 1 :err (.getMessage e) :out ""})))
-
-(defn runtime-info
+(defn ^{:stratum 2} runtime-info
   "Probe the runtime for availability and version.
 
    Returns {:available? true :runtime-version <string>} on success,
@@ -224,7 +184,7 @@
   (let [runtime-kind (kind descriptor)
         exe          (executable descriptor)
         template     (registry/flag runtime-kind :info-format-template)
-        result       (run-probe exe template)]
+        result       (run-probe exe template probe-timeout-ms)]
     (if (zero? (:exit result))
       {:available?      true
        :runtime-version (str/trim (:out result))}

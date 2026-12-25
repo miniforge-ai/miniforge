@@ -6,6 +6,7 @@
   "Runtime kind {kind} is not yet supported. Supported runtimes: {supported}."
 
   :descriptor/invalid-schema "Constructed descriptor failed schema validation"
+  :descriptor/probe-timeout  "Runtime probe timed out after {ms}ms"
 
   ;; Runtime selection (N11-delta §3)
   :selector/explicit-unsupported      "Runtime kind {kind} is not supported."
