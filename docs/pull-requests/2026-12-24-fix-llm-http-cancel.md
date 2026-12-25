@@ -1,0 +1,105 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(llm): the HTTP backend stops waiting at a cancel or the deadline
+
+## Overview
+
+A direct HTTP backend call (an API-key provider) now stops waiting for
+its reply when the run's cancel check says so. It returns a `:timeout`
+anomaly with catalog text, `:http.system/run-cancelled`, and
+`:reason :cancelled`.
+
+The check is `cancellation/*cancel-requested?*`, which the llm
+component already exposes. On main, `runner-iteration` binds it to the
+run's stop flag. With PR #3328, a governed run's deadline sets it too,
+so on its own this PR ends the wait at a stop, and with PR #3328 also
+at the deadline.
+
+## Motivation
+
+`http-backend/http-post-request` dereffed http-kit's response with no
+bound but the 600 s idle timeout, and read no cancel. A stopped run, or
+one past its deadline, waited for the provider's reply, up to 600 s
+after its last byte. N11 §2.2 requires a run to end by its deadline.
+
+This change was first part of PR #3338. It is llm component code, a
+lower stratum than the workflow, and needs nothing from that PR or
+PR #3328, so it is its own PR off main. That also keeps PR #3338 under
+the 600-line budget.
+
+### The JDK 21 behaviour
+
+A JDK 21 behaviour shaped the fix. A `java.net.http.HttpClient`
+request timeout does not end a `send` while a body read it waits on is
+blocked: `send` returns only when the read does. On JDK 21.0.6 a send
+with a 1 s timeout was still waiting at 3 s, blocked on a request body
+read from an `InputStream`. A client timeout alone is therefore not a
+bound.
+
+This backend uses http-kit's client, not `java.net.http`, and the
+blocked read it faces is the server's reply. The fix does not rely on
+any client timeout. `await-response` derefs the response one poll
+interval at a time, `[:stream :poll-interval-ms]`, and reads the cancel
+check between derefs. The test in the Testing Plan has the server send
+the status line, the headers and 5 bytes of a 100-byte body, then hold
+the connection for 30 s. The call must return at the cancel, about
+300 ms in, while the body read is still blocked, not when the read
+returns.
+
+## Changes in Detail
+
+| File | Change |
+|------|--------|
+| `llm/.../llm_client/http_backend.clj` | `await-response` waits for the response one poll interval at a time and returns `::cancelled` once the cancel check is true. `http-post-request` returns `cancelled-anomaly` then. |
+| `llm/resources/config/llm/messages/en-US.edn` | `:http.system/run-cancelled`. |
+| `projects/miniforge/test/.../llm/http_backend_cancel_integration_test.clj` (new) | The held-body test. |
+
+What is left on purpose: a request the run stopped waiting for is not
+aborted, since http-kit has no abort for a request in flight. It holds
+no thread, and ends at the server's reply or the 600 s idle timeout.
+
+## Testing Plan
+
+Run with a temporary `MINIFORGE_HOME`:
+
+1. `http-backend-cancel-integration-test` (new, under
+   `projects/miniforge/test`, since it serves HTTP on a socket and waits
+   for the cancel): the server holds its reply mid-body, and the run's
+   cancel turns true 300 ms in. The call must return the `:timeout`
+   anomaly with the catalog text and `:reason :cancelled` in under 3 s,
+   and the server must have sent its partial reply first.
+2. The llm component's tests, unchanged.
+3. A source mutant: `http-post-request` dereffing the response directly,
+   as before. The new test must fail.
+4. clj-kondo reports nothing on the changed files, and
+   `bb lint:stratum-files` passes on them.
+5. The project test requires only llm src namespaces, so CI's project
+   classpath has everything it loads.
+
+Results: the llm component's 34 test namespaces and the new project
+test, 364 tests and 2151 assertions, with 0 failures and 0 errors. The
+new test takes 514 ms. The source mutant fails it with 5 failed
+assertions. The other tests over 100 ms are on main and unchanged.
+
+## Deployment Plan
+
+None. Without a stop or a deadline, the call waits as before.
+
+## Related Issues/PRs
+
+1. PR #3338: the nested-run deadlines, where this change started.
+2. PR #3328: the governed run's deadline, which sets the cancel check at
+   the deadline.
+3. N11 §2.2: a run ends by its deadline.
+
+## Checklist
+
+1. [x] Apache header on the new Clojure file.
+2. [x] User-facing text in the message catalog.
+3. [x] Failure returned as an anomaly, not thrown.
+4. [x] Slow test under `projects/miniforge/test`.
+5. [ ] Results recorded above.

@@ -7,6 +7,9 @@
   :stream.system/run-cancelled
   "Run cancelled; agent process stopped"
 
+  :http.system/run-cancelled
+  "Run cancelled or past its deadline; the HTTP request was abandoned"
+
   ;; An agent CLI start refused because miniforge's exit stop has begun.
   :agent-process.system/exit-in-progress
   "miniforge is exiting; agent process not started"
