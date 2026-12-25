@@ -134,4 +134,23 @@
       (is (= [] logs) (str mode " " open?))
       (is (= [] events) (str mode " " open?)))))
 
+(deftest ^{:stratum 2} an-interrupted-egress-warning-releases-the-capsule-and-its-worktree
+  ;; The runner installs its own cleanup only after acquisition returns.
+  (let [failure (InterruptedException. "fixture egress warning interruption")
+        released (atom #{})]
+    (with-redefs [environment/env-logger (capturing-logger (atom []))
+                  dag/create-executor-registry identity
+                  dag/select-executor (fn [registry & _] (if (contains? registry :worktree) :worktree :capsule))
+                  dag/executor-type identity
+                  dag/acquire-environment! (partial acquire-reporting-egress true)
+                  dag/release-environment! (fn [executor env-id] (swap! released conj [executor env-id]) (dag/ok {}))
+                  boundary/head-sha (constantly nil)
+                  events/publish! (partial fail! failure)]
+      (verify-interruption! failure
+                            #(environment/acquire-execution-environment!
+                              :fixture-workflow {:execution-mode :governed
+                                                 :event-stream (events/create-event-stream)
+                                                 :run-id (random-uuid)})))
+    (is (= #{[:capsule "capsule"] [:worktree "worktree"]} @released))))
+
 (comment ::packaged-persistence-diagnostics)

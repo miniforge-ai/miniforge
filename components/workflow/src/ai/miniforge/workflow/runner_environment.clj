@@ -299,7 +299,25 @@
        (:throwable &throw-context)
        #(boundary/release! (:executor environment) (:environment-id environment))))))
 
+(defn- ^{:stratum 0} release-acquired!
+  "Release ENVIRONMENT, and the host worktree a governed capsule holds."
+  [environment]
+  (cleanup/finish!
+   #(boundary/release! (:executor environment) (:environment-id environment))
+   #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} warn-acquired-egress!
+  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`).
+   When the warning throws, as its publication does on an interrupt,
+   ENVIRONMENT and its host worktree are released before the cause
+   propagates: the runner installs its own cleanup only after acquisition
+   returns."
+  [event-stream run-id environment]
+  (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
+    (catch Object _
+      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
@@ -526,7 +544,9 @@
 
    A governed capsule whose egress is open is warned about once it is
    acquired (`notifications/warn-open-egress!`): on the environment log,
-   and as an event for run `run-id` on `event-stream`.
+   and as an event for run `run-id` on `event-stream`. A warning that
+   throws releases the capsule and its host worktree first
+   (`warn-acquired-egress!`).
 
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
@@ -583,7 +603,7 @@
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
     (when (= :governed mode)
-      (notifications/warn-open-egress! env-logger event-stream run-id acquired))
+      (warn-acquired-egress! event-stream run-id acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)
