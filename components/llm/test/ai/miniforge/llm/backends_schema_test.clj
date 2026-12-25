@@ -51,7 +51,7 @@
            ["a provider selector that is no variable name" #(assoc-in % [:gateway :provider-env 0] "use bedrock")
             [:claude :gateway :provider-env 0]]]]
     (is (= path (backend-schema/invalid-path (update shipped :claude f))) label))
-  (testing "a backend key that is not a keyword"
+  (testing "given a backend key that is not a keyword → the path names the key"
     (is (= ["claude"] (backend-schema/invalid-path {"claude" {}})))))
 
 (deftest ^{:stratum 1} test-a-refused-file-fails-the-load-with-the-path
