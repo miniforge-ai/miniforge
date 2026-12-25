@@ -233,3 +233,21 @@
                              (get-in (sidecar/start! podman (assoc (launch) :token (subs image-id 7 50))) [:error :code]))
                           "a token the gate finds in the argv"))
     (is (empty? @(:calls rt)) "no runtime command ran")))
+
+(deftest ^{:stratum 2} test-release-removes-only-what-carries-its-label-and-reports-a-network-in-use
+  (let [rt     (fake-runtime {})
+        record (:data (with-runtime rt #(sidecar/start! podman (launch))))]
+    (testing "another acquisition's record removes nothing"
+      (with-runtime rt #(sidecar/release! podman (assoc record :attempt "another-attempt" :program-dir nil)))
+      (is (= 1 (count @(:sidecars rt))))
+      (is (= 1 (count @(:networks rt)))))
+    (testing "a network that cannot be removed fails release; the sidecar and the directory still go"
+      (let [rt2 (assoc rt :timed (let [f (:timed rt)]
+                                   (fn [ms d & args]
+                                     (if (= ["network" "rm"] (take 2 args))
+                                       {:exit 1 :out "" :err "FAKE in use"}
+                                       (apply f ms d args)))))
+            r   (with-runtime rt2 #(sidecar/release! podman record))]
+        (is (not (result/ok? r)))
+        (is (empty? @(:sidecars rt)))
+        (is (not (.exists (io/file (:program-dir record)))))))))
