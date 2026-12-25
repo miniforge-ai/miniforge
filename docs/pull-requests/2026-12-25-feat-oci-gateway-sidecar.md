@@ -15,6 +15,11 @@ networks and the program directory, each only when it carries the acquisition's 
 `network/create-network!` now takes the registry option keys the topology names. Stacked on #3342. Nothing calls
 `start!` or `release!` yet: the next PR wires them into acquire and release.
 
+MINIFORGE_PR_BUDGET_OVERRIDE: 659 reportable lines, 59 over, all from review fixes to this PR's own start and
+release: rollback on a throw or an interrupt, release out of reach of an interrupt, evidence read only from the
+owned sidecar, and the evidence-unavailable marker. `start!`'s rollback is `release!`, so the two cannot land in
+separate PRs. About 360 of the lines are tests.
+
 ## Motivation
 
 The sidecar holds the provider key, so the executor must start it from what was checked, and a start that fails
