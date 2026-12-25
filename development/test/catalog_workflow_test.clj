@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns catalog-workflow-test
   (:require [oss-operations :as operations]
-            [catalog-lint :as lint]
+            [stratum.policy :as lint]
             [babashka.fs :as fs]
             [babashka.process :as process]
             [clj-yaml.core :as yaml]
+            [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
@@ -37,7 +38,7 @@
     (is (= "${{ inputs.retry_id }}" (get-in turn [:env :OSS_RETRY_ID])))
     (is (str/includes? (:run turn) "--retry-id \"$OSS_RETRY_ID\""))))
 
-(deftest ^{:stratum 0} implementation-has-no-catalog-or-write-token-and-publishers-never-execute-it
+(deftest ^{:stratum 0 :integration true} test-implementation-has-no-catalog-or-write-token-and-publishers-never-execute-it
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         jobs (:jobs workflow)
         worker (:implementation jobs)
@@ -51,32 +52,20 @@
     (is (seq checkouts))
     (is (every? #(false? (get-in % [:with :persist-credentials])) checkouts))
     (is (not (str/includes? worker-text "HOMEBREW_APP")))
-    (let [[reader tool revoke & factory] (:steps worker)
+    (let [contract (edn/read-string (slurp "development/test/fixtures/catalog/reader.edn"))
+          [reader tool revoke & factory] (:steps worker)
+          revision (:stratum/revision @lint/settings)
+          skip-probe (:skip-probe contract)
           after (pr-str (assoc worker :steps factory))]
-      (is (= {:uses "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
-              :id "reader"
-              :with {:client-id "Iv23liQUf79NZq0mGIr1" :private-key "${{ secrets.MINIFORGE_CI_BOT_KEY }}"
-                     :owner "miniforge-ai" :repositories "stratum-lint"
-                     :permission-contents "read" :skip-token-revoke true}} reader))
-      (is (= {:uses "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
-              :with {:repository "miniforge-ai/stratum-lint" :ref lint/pin
-                     :token "${{ steps.reader.outputs.token }}" :path "lint"
-                     :sparse-checkout "clojure/src" :persist-credentials false}} tool))
-      (is (= {:if "always() && steps.reader.outcome == 'success'"
-              :env {:GH_TOKEN "${{ steps.reader.outputs.token }}"}
-              :run "gh api --method DELETE installation/token"} (dissoc revoke :name)))
+      (is (= (:reader contract) reader))
+      (is (= (assoc-in (:tool contract) [:with :ref] revision) tool))
+      (is (= (:revoke contract) (dissoc revoke :name)))
       (is (not (str/includes? after "steps.reader")))
-      (is (every? #{"OSS_DISCOVERY_OPENROUTER_API_KEY" "OPENROUTER_API_KEY"}
-                  (map second (re-seq #"secrets\.([A-Z_]+)" after))))
-      (is (= ["bb catalog:isolated prepare"
-              "bb catalog:isolated execute catalog:worker --source /job/source --worker"
-              "bb catalog:isolated verify catalog:verify-worker /job/result.json"]
-             (keep :run factory)))
-      (is (str/includes? (get-in jobs [:cycle :if]) "inputs.lint_probe != true"))
-      (is (every? #(= "inputs.lint_probe != true" (:if %)) (drop 3 factory))))
+      (is (every? (:allowed-secrets contract) (map second (re-seq #"secrets\.([A-Z_]+)" after))))
+      (is (= (:factory contract) (keep :run factory)))
+      (is (str/includes? (get-in jobs [:cycle :if]) skip-probe))
+      (is (every? #(= skip-probe (:if %)) (rest (drop-while #(not= (first (:factory contract)) (:run %)) factory)))))
     (is (not (str/includes? worker-text "oss-catalog-state")))
-    (is (str/includes? worker-text "--worker"))
-    (is (str/includes? worker-text "catalog:isolated verify catalog:verify-worker"))
     (is (= "cycle" (:needs worker)))
     (is (= #{"cycle" "implementation"} (set (get-in jobs [:open-pr :needs]))))
     (doseq [job [:cycle :open-pr :publish]
@@ -84,12 +73,12 @@
       (is (not= "true" (get-in step [:with :factory])))
       (is (not (re-find #"catalog\s+execute|catalog:experiment" (get step :run "")))))))
 
-(deftest ^{:stratum 0} disposable-worker-signs-after-key-deletion-and-cleans-up-on-load-failure
+(deftest ^{:stratum 0 :integration true} test-disposable-worker-signs-after-key-deletion-and-cleans-up-on-load-failure
   (doseq [fail? [false true]]
     (fs/with-temp-dir [root {:prefix "mf-key-"}]
       (let [dir (str root)
             key (str (fs/path root "catalog-worker"))
-            env (str (fs/path root "runner-env"))
+            issued (atom nil)
             pid (atom nil)
             shell process/shell
             run (fn [& args]
@@ -105,12 +94,12 @@
           (operations/configure-repository! dir "Fixture" "factory@miniforge.ai")
           (with-redefs [process/shell run]
             (if fail?
-              (is (thrown-with-msg? Exception #"Simulated ssh-add" (operations/worker-signing! dir dir env)))
-              (operations/worker-signing! dir dir env)))
+              (is (thrown-with-msg? Exception #"Simulated ssh-add" (operations/worker-signing! dir dir)))
+              (reset! issued (operations/worker-signing! dir dir))))
           (is (not (fs/exists? key)))
           (if fail?
-            (is (not (fs/exists? env)))
-            (let [socket (str/trim (str/replace-first (slurp env) "SSH_AUTH_SOCK=" ""))
+            (is (nil? @issued))
+            (let [socket @issued
                   opts {:dir dir :out :string :err :string
                         :extra-env {"SSH_AUTH_SOCK" socket "GIT_CONFIG_GLOBAL" (str (fs/path root "isolated"))}}]
               (is (= (str key ".sock") socket))
