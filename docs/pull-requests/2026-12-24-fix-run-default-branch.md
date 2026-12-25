@@ -80,19 +80,14 @@ Found with `git grep '"main"'` over `components/*/src` and
    resolved branch; other callers keep "main", which fails closed after
    the dag-executor PR when the repository has no "main".
 3. `dag-executor` `capsule-git/bootstrap-workspace!`: the env-config's
-   `:branch`, else "main", for `git clone --branch`. The workflow now
-   puts the resolved branch in the governed env-config's `:branch`, so a
-   capsule reaches "main" only when the run names no branch and its
-   `:repo-path` is not a git repository, where `resolve-default` gives
-   nil. There the clone fails when the remote has no "main", and clones
-   "main" when the remote's default is another branch. A governed run
-   of a detached checkout with no `origin/HEAD` resolves to "HEAD",
-   which `git clone --branch` refuses ("Remote branch HEAD not found in
-   upstream origin"), so it fails rather than clone the wrong branch.
-   A follow-up dag-executor PR, `fix/capsule-clone-remote-default`,
-   removes this literal: with no `:branch`, the capsule clones without
-   `--branch`, so the remote's HEAD decides, and reads `:base-branch`
-   from the clone.
+   `:branch`, else "main", for `git clone --branch`, reported back as
+   `:base-branch`. A governed run that names no branch now passes none,
+   so until `fix/capsule-clone-remote-default` merges, its capsule
+   clones "main" and the run takes "main", as on main: the clone fails
+   when the remote has no "main", and clones "main" when the remote's
+   default is another branch. The clone PR removes this literal: with
+   no `:branch`, the capsule clones without `--branch`, so the remote's
+   HEAD decides, and reports the branch it checked out.
 4. `dag-executor` `archive/default-base-ref`: "main", for direct callers
    of `archive-bundle!` only.
 5. `cli` `workflow-runner` (governed spec runs):
