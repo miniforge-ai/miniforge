@@ -50,6 +50,33 @@
       ["sleep" (str (quot (+ time-limit-ms (dec ms-per-second)) ms-per-second))]
       ["sleep" "infinity"])))
 
+(defn ^{:stratum 0} deadline-passed?
+  "True when ENV-CONFIG's :deadline-ms, the epoch millisecond the
+   capsule's run must end by, is at or before NOW-MS: no capsule may
+   launch. False without a deadline."
+  [env-config now-ms]
+  (boolean (some-> (get env-config :deadline-ms) (<= now-ms))))
+
+(defn ^{:stratum 0} with-launch-time-limit
+  "ENV-CONFIG for a capsule launched at NOW-MS: its :deadline-ms becomes
+   the :time-limit-ms left until then, or the given :time-limit-ms when
+   that is earlier. Computed at launch, it keeps the capsule within the
+   deadline however long acquisition took to get there (N11 §2.2).
+   ENV-CONFIG without a deadline is returned unchanged."
+  [env-config now-ms]
+  (if-let [deadline (get env-config :deadline-ms)]
+    (let [left (- deadline now-ms)]
+      (assoc env-config :time-limit-ms (min left (get env-config :time-limit-ms left))))
+    env-config))
+
+(defn ^{:stratum 0} deadline-passed-result
+  "The result of a launch refused because ENV-CONFIG's :deadline-ms had
+   passed (`deadline-passed?`): the standard :timeout code, as for an
+   acquisition that ran out of time."
+  [env-config]
+  (result/err :timeout (messages/t :oci/deadline-passed)
+              {:surface :acquire-environment! :deadline-ms (get env-config :deadline-ms)}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} build-launch-plan
