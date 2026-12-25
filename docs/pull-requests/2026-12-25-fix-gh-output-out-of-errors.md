@@ -125,7 +125,9 @@ error's code and message.
       two resolution warns): the code, and GitHub's error list as the
       message and as data.
 5. `ci_monitor_test`'s unparseable-output test asserted `:raw` in the error
-   data. It now asserts the data is `{:bytes 25 :line 1 :column 1}`.
+   data. It now asserts the data is `{:bytes 25 :line 1 :column 1}`, and is
+   renamed `test-unparseable-checks-output-is-an-error-not-no-checks`, with
+   a "given … → …" description (testing/standards.mdc).
 6. Known limits. In `poll-prs`, a `throw+` of a value that is not a
    Throwable reaches the catch inside slingshot's wrapper, which has no
    fatal cause and is not an `IOException`. So it is reported as

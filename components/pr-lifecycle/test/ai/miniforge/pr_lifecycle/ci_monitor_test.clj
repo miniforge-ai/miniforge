@@ -227,8 +227,9 @@
         (is (dag/ok? result))
         (is (vector? (:checks (:data result))))))))
 
-(deftest ^{:stratum 0} get-pr-checks-unparseable-output-test
-  (testing "get-pr-checks reports unparseable output as an error, not as no checks"
+(deftest ^{:stratum 0} test-unparseable-checks-output-is-an-error-not-no-checks
+  (testing "given gh checks output that is not JSON → an unparseable-output error
+            with only its size and the parser's position, not an empty list"
     (with-redefs [checks/run-gh-command
                   (fn [_args _path]
                     (dag/ok {:output "not valid json at all {{{"}))]
