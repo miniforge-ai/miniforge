@@ -445,6 +445,7 @@ gateway program and the executor contain no backend-specific code.
 | `:credential-header` | `"x-api-key"` | The header in which the gateway sends the value |
 | `:auth-headers` | `["authorization" "x-api-key"]` | Every request header the upstream reads a credential from (§5.2) |
 | `:routes` | see below | The requests the gateway accepts |
+| `:stream-interrupted` | an SSE `event: error` template | The event that ends a stream the upstream cut (§5.8.7) |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry gives a status the gateway
 answers itself, without contacting the upstream:
@@ -531,7 +532,7 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port) reaches it as a read-only mounted EDN file.
-5. The gateway program is a babashka script mounted read-only (§8.3).
+5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3).
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
 
@@ -575,6 +576,91 @@ larger body is refused with `413`.
 4. When the gateway cannot reach the upstream or verify its certificate, it answers `502` with its own text
    only (§7.1).
 
+#### 5.8.7 Responses
+
+The server library cannot abort a response once its headers are out: closing the channel always writes the final
+chunk, so a cut body would reach the client framed as complete. The gateway therefore streams only server-sent
+events and reads every other response to its end before sending any of it.
+
+1. **Status line.** The gateway writes each status line itself. The reason phrase is the server library's own
+   text for the code. It never carries upstream text, which is §5.4 item 1's purpose, but it is not always the
+   IANA name: the library writes `429 Client Error (429)`, for example. Interim `1xx` responses are not
+   forwarded.
+2. **Headers.** The gateway removes the hop-by-hop headers, `Content-Length`, `Content-Encoding`, `Set-Cookie`,
+   and §5.4's digest fields. It redacts every other header name and value (§5.8.8).
+3. **Buffered responses.** A response that is not `text/event-stream`, or that carries a content coding, is read
+   to its end, up to 32 MiB, whatever its framing. A `gzip` or `deflate` body is then decoded, up to the same
+   limit. The body is redacted and sent with the gateway's own `Content-Length`. A body that ends early or
+   cannot be read gets `502` with `upstream-interrupted`, a larger one `502` with `response-too-large`, and one
+   that fails to decode or uses another coding `502` with `response-undecodable`. No part of such a body is
+   sent. Error bodies are forwarded unchanged apart from redaction.
+4. **Streamed responses.** A `text/event-stream` response with no content coding is framed with chunked transfer
+   coding. Each chunk is written as soon as redaction releases it, holding back at most §5.4's length: the
+   longest form of the value, minus one byte. Server-sent events are therefore not buffered. When the upstream
+   connection fails before the body ends, the gateway drops any held-back text, sends the backend's
+   `:stream-interrupted` event, and closes the response. The event uses the backend's own streaming error form,
+   and its message, from the gateway's catalog, says that the gateway lost the upstream. The request's
+   evidence line records `upstream-interrupted`.
+5. **Partial content.** A `206` gets `502` with `response-partial`.
+6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
+
+The upstream client reports a body cut short, under a `Content-Length` or chunked framing or an HTTP/2 reset, as
+an I/O error, not as its end. A body whose end is the closing of an HTTP/1.1 connection has no such signal: there
+the close is the end.
+
+#### 5.8.8 Redaction Scope
+
+The gateway replaces the value with the token in each form §5.4 lists. The value is limited to §5.4's character
+set, so its JSON-escaped and percent-encoded forms are the value itself. The gateway matches:
+
+1. the value as raw bytes;
+2. its base64 encodings, standard and URL-safe, each with and without padding, at each of the three byte
+   offsets;
+3. its hex encoding, in upper and lower case.
+
+A `Basic` envelope is never built, because the gateway sends the value in its own header.
+
+#### 5.8.9 Lifecycle
+
+`acquire-environment!` performs these steps in order when the launch carries a gateway credential:
+
+1. Check `:network-modes/isolated`, resolve and check the declaration and the value (§5.8.1), and draw the
+   token. Nothing exists yet, so a failure here removes nothing.
+2. Create the network, labeled with the ownership id.
+3. Create and start the sidecar on it, labeled with the ownership id. Deliver the value (§5.8.4). Wait until the
+   gateway reports ready on stdout.
+4. Create the capsule on the network, with §5.8.3's env and the ownership label.
+5. Bootstrap the workspace (N11 §4.2).
+
+The ownership id is the acquisition's attempt UUID, which the executor already sets on the capsule as label
+`ai.miniforge.launch-attempt`. Removal follows §2.3: the capsule, then the sidecar, then the network, each only
+when its label holds this id, the network without detaching or removing a container. A network still in use
+fails release with `:egress/network-in-use`.
+
+Release learns the ownership id from the executor's record of the acquisition, and otherwise from the capsule's
+label. When it has neither, it removes nothing by name. If no resource with an expected name exists, release
+succeeds (N11 §10.2). Otherwise it fails, naming the resources it found, and the operator removes them.
+
+#### 5.8.10 Evidence
+
+The gateway writes one line to stdout per request: method, path without query, status, refusal reason if any,
+and duration. It never writes a header, body, query, token or value. Release reads these lines before it removes
+the sidecar and records them under `:evidence/model-gateway` (§9).
+
+#### 5.8.11 Known Limits
+
+1. Any process in the capsule can read the token and make model calls through the gateway, limited only by
+   `:routes`.
+2. There is no per-run spend or rate limit yet.
+3. Each capsule gets one more container. Measured on an arm64 Mac (Podman 5.8, rootful) with babashka 1.13.231
+   on the eclipse-temurin base (§8.3), a hardened bb HTTP server reports ready about 1.2 s after `run`, including
+   one verified TLS call, with about 30 MB resident and 7 threads.
+4. The capsule's egress stays open until §2.1's proxy exists (§5.8.2).
+5. Redaction covers §5.8.8's forms only. A reversed, re-encoded or encrypted echo is not caught, as under §5.4.
+6. The server library reads a request's whole body before the handler sees it, and queues streamed chunks without
+   backpressure. A client that stops reading grows the queue until the sidecar's memory limit ends it, which
+   fails the run.
+
 ---
 
 ## 6. Proxy CA Trust
@@ -609,6 +695,9 @@ no such declaration MUST NOT run in a capsule whose credentials are substituted.
 The Codex CLI's trust mechanism is not settled. Before Codex runs under this delta, a conformance test MUST show
 it completing one call through the intercepting proxy. Only §6.2's variables are set (Test Obligation 6).
 
+A credential served by the model gateway (§5.8) needs no CA: the capsule speaks plain HTTP to the gateway, and the
+gateway verifies the upstream against its own system roots.
+
 ---
 
 ## 7. Refusals
@@ -639,12 +728,15 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `host-mismatch` | A `Host`, absolute-URI host or port that differs from the CONNECT target or the SNI (§3.3, §5.3) |
 | `sni-refused` | A plain tunnel with no SNI, another SNI, or Encrypted Client Hello (§3.3); recorded, not sent |
 | `token-misplaced` | An issued token outside its credential's auth headers (§5.3) |
-| `credential-not-issued` | A credential host's auth header holding a value the proxy did not issue for it, or any of its auth parameters (§5.2, §5.3) |
+| `credential-not-issued` | A credential host's auth header holding a value the proxy did not issue for it, or any of its auth parameters (§5.2, §5.3); at the model gateway, a client header without the exact token, or another auth header with a value (§5.8.5) |
 | `param-body-too-large` | A form or JSON body larger than `:max-param-body`, on a credential host that declares auth parameters (§5.3) |
 | `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
 | `response-partial` | A `206` response on an intercepted connection, refused with `502` (§5.4) |
 | `upgrade-refused` | A request carrying `Upgrade` on an intercepted connection; a `101` that arrives anyway gets `502` (§5.4) |
 | `inner-connect` | A request with method `CONNECT` inside an intercepted connection (§5.4) |
+| `path-not-allowed` | A model gateway request whose method and path match no declared route (§5.8.5) |
+| `upstream-interrupted` | A model gateway response whose upstream body ended early: `502` when buffered, else the `:stream-interrupted` event (§5.8.7) |
+| `response-too-large` | A buffered model gateway response larger than 32 MiB, raw or decoded, refused with `502` (§5.8.7) |
 
 ### 7.2 Agent Context
 
@@ -672,17 +764,21 @@ difference between runtimes lives in `runtime/registry.edn`.
 
 ### 8.1 Capabilities
 
-This delta adds two capabilities to N11-delta §4:
+This delta adds three capabilities to N11-delta §4:
 
 | Capability | Meaning |
 |------------|---------|
 | `:network-modes/internal` | Creates and removes a user network with no outbound route (`network create --internal`), from which a container reaches neither the host nor an outside resolver |
 | `:network-attach` | Attaches a container to more than one network |
+| `:network-modes/isolated` | Creates and removes a routed user network that no container outside it can reach (§5.8.2) |
 
-`:restricted` and `:standard` require both. The executor MUST check them before step 1 of §2.3. A runtime
+`:restricted` and `:standard` require the first two, and a launch with a model gateway credential (§5.8)
+requires `:network-modes/isolated`. The executor MUST check them before step 1 of §2.3. A runtime
 missing either cannot provide those profiles (§2.4). When no substrate can, the acquisition fails with
 `:egress/capability-missing`, naming the capability. A runtime advertises
-`:network-modes/internal` only for `(runtime, version, OS)` triples where Test Obligation 1 passes.
+`:network-modes/internal` only for `(runtime, version, OS)` triples where Test Obligation 1 passes, and
+`:network-modes/isolated` only where Test Obligation 31 passes. Podman advertises it with
+`network create --opt isolate=strict`. Docker does not advertise it until the obligation is run there.
 
 ### 8.2 Flag Dialect
 
@@ -699,6 +795,44 @@ The proxy image is an `images.edn` entry with a fully qualified reference (N11-d
 digest before launch, as `:runtime/require-image-digest-pin` (N11-delta §6) requires of the capsule's image. The
 security gate checks the sidecar's launch plan as it checks the capsule's.
 
+The model gateway (§5.8) runs from its own image, `:gateway` in `images.edn`
+(`docker.io/miniforge/task-gateway:latest`), whichever image the capsule uses. The task image build makes it
+locally, with the same build path and checks as the clojure task image:
+
+1. `FROM` the eclipse-temurin 21 JDK digest that `Dockerfile.task-runner-clojure` already pins:
+   `docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d`.
+2. Babashka 1.13.231 for the build architecture, fetched from its GitHub release as
+   `babashka-1.13.231-linux-amd64-static.tar.gz` or `babashka-1.13.231-linux-aarch64-static.tar.gz`, and checked
+   against the sha256 pinned in the Dockerfile (the values the release's `.sha256` files publish). The binaries
+   are never committed.
+3. Nothing else: no Node, Clojure CLI or agent CLI.
+
+The gateway program is the `model-gateway` component. Its interface lists the classpath files that make up the
+program: its own namespaces and catalog, and the `messages` component it reads the catalog with. The executor
+copies those files from its classpath, in every launch mode, and mounts them read-only into the sidecar, which
+runs them with the image's babashka. The program uses only libraries bundled in babashka: http-kit's server for
+the listener, `java.net.http` for the upstream, and `java.util.zip` for decoding. It runs under every babashka the
+repo's CI runs, down to bb.edn's `:min-bb-version`, and its tests run under bb in `bb test:graalvm` as well as on
+the JVM. One JVM test drives it against an HTTPS stub upstream, which babashka cannot serve.
+
+Alternatives considered:
+
+1. **A Java source program** run by `java Gateway.java` in the eclipse-temurin image. It needs no download
+   beyond the approved base. Measured with `-XX:+DisableAttachMechanism -XX:+UseSerialGC -Xmx64m`: ready 1.8 to
+   1.9 s after `run` with one verified TLS call, 110 to 123 MB resident, 17 threads. It adds a second language
+   to the repo for security code, and the JDK's `HttpServer` cannot send trailers either.
+2. **A Clojure program on the JVM** in the eclipse-temurin image. The miniforge CLI runs under babashka from a
+   jar stripped of `.class` files, so no launch mode has the Clojure runtime jars to mount. They would be a new
+   download: `org.clojure:clojure:1.12.0`, `spec.alpha:0.5.238` and `core.specs.alpha:0.4.74`. Measured ready
+   time was 1.8 to 3.6 s.
+3. **A Node program.** The minimal task image has no Node, and the program's tests would run outside the repo's
+   Clojure and bb suites.
+4. **Babashka from the capsule's image.** The aarch64 babashka build is linked against glibc and does not run on
+   the alpine minimal image; musl compatibility packages would change every capsule's image.
+
+A smaller glibc base, such as a slim Debian or distroless image, could shrink the gateway image later. It needs
+a new download, so it is not used now.
+
 ---
 
 ## 9. Events and Evidence
@@ -710,7 +844,8 @@ emitting them (SPEC_INDEX: wire contracts stay in N3 and N6), as for N11 §9.1.
 
 - Event `capsule/egress-refused`: run, task, host, port, reason. Throttled per N3 §4.2.
 - Evidence keys: `:evidence/network-profile`, `:evidence/egress-allowlist` (hosts and their source per §3.1),
-  `:evidence/egress-refused-hosts`, `:evidence/in-capsule-credentials` (names only, §5.5).
+  `:evidence/egress-refused-hosts`, `:evidence/in-capsule-credentials` (names only, §5.5),
+  `:evidence/model-gateway` (the gateway's request lines, §5.8.10).
 
 Credential values and tokens MUST NOT appear in either (N3 §8).
 
@@ -996,6 +1131,12 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.29 | MUST | On Kubernetes, allow only item 9's principals to delete the task's Namespace, and the executor only once no pod in it remains; give the acquisition's own policy objects no owner reference, and refuse a node or protocol control that carries one; refuse acquisition when RBAC grants the deletion, or a path to it, to anyone else (§10). |
 | N11D2.EG.30 | MUST | On Kubernetes, allow only item 9's principals any verb on `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy`, `pods/ephemeralcontainers` and `services/proxy` in the task's namespace, and on any node, on a node subresource that returns pod objects or container output, runs a command or saves a container's state (`nodes/proxy`, `nodes/log`, `nodes/pods`, `nodes/checkpoint`, and any later one of that kind), counting the API server's named kubelet client identity as control plane, and any verb but `create` on pods, `pods/binding` and `pods/eviction` on pods or any pod subresource in the task's namespace, since reads and writes alike return the pod and its status, counting the kubelets of the sentinel's, the task pod's and the proxy pod's nodes as item 9's principals for the access the Node authorizer grants them; declare no `exec` probe or lifecycle hook in the sentinel or the task pod; require the configuration to state that every kubelet uses `Webhook` authorization and `readOnlyPort: 0`, and that the API server authorizes kubelets through the Node authorizer with `AuthorizeNodeWithSelectors` on and the `NodeRestriction` admission plugin; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
 | N11D2.EG.31 | MUST | On Kubernetes, allow only item 9's principals to run a pod that the Baseline Pod Security level forbids on a node that runs the sentinel, the task pod or the proxy pod; require the configuration to state how the substrate enforces this, and refuse acquisition when it does not; when it relies on Pod Security Admission labels, refuse acquisition when RBAC lets anyone else create, update or patch a Namespace, or create pods in a namespace the configuration leaves out, or gain those rights; refuse acquisition when RBAC lets anyone but item 9's principals and the named provisioners write PersistentVolumes, or when the configuration does not state that each named provisioner chooses its volumes' host paths and that no other storage lets a pod choose one; before creating the proxy pod, bind it and the sentinel to chosen nodes, read every pod in one list at a single resourceVersion, and refuse acquisition when a pod on those nodes, or a pod with no assigned node, has a field Baseline forbids outside a namespace the configuration leaves out, or when a `hostPath` or `local` PersistentVolume that no named provisioner created is unclaimed or claimed outside those namespaces (§10). |
+| N11D2.EG.32 | MUST | Serve a `:gateway` backend's credential only through the model gateway: the capsule gets the gateway's URL and a token, never the value; fail a launch whose credential the gateway cannot serve, never copying the value (§5.8.1, §5.8.3). |
+| N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
+| N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
+| N11D2.EG.35 | MUST | At the gateway, accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
+| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; end a cut stream with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
+| N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to a per-capsule isolated network labeled with the ownership id; listen on one port; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 
 ### Test Obligations
 
@@ -1125,6 +1266,43 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     configuration does not leave out, fails it the same way, as does a binding that grants an ordinary service account
     `create` on PersistentVolumes. A `hostPath` volume that a named provisioner created for a claim does not fail it.
 
+27. The model gateway refuses with `credential-not-issued`, and without contacting the upstream: a request with no
+    client header, a wrong token, a token in another scheme or case, a token with extra text, and two client
+    headers. It refuses a valid token beside a non-empty `x-api-key`. A valid token beside an empty `x-api-key`
+    is forwarded.
+28. The gateway refuses with `path-not-allowed` a method or path outside `:routes`, `CONNECT` included, and with
+    `upgrade-refused` a request carrying `Upgrade`. It answers `HEAD /api/hello` with `204` and contacts no
+    upstream.
+29. A forwarded request reaches the stub upstream with the value in `x-api-key` and without `authorization`,
+    `Cookie`, `Accept-Encoding`, `Range` or `If-Range`. Its method, path, query, body, `anthropic-version` and
+    `anthropic-beta` arrive unchanged.
+30. A stub upstream that sends one server-sent event, waits, and sends a second: the first reaches the client
+    before the second is sent. A complete event stream reaches the client byte for byte apart from redaction. A
+    stream cut mid-event ends with the `:stream-interrupted` event and no further bytes. Each §5.8.8 form of the
+    value, split across two upstream chunks, reaches the client as the token. The value in a header name and value
+    is redacted. A streamed response is chunked; a buffered one carries the gateway's own `Content-Length`; neither
+    has a digest field. A buffered body cut short, under a `Content-Length` and chunked, gets `502` and no part of
+    the body; so does one over 32 MiB. A gzip body arrives decoded; an unknown coding and a `206` get `502`. An
+    upstream error body arrives unchanged. An upstream with an untrusted certificate gets `502` with only the
+    gateway's text. A `302` arrives as `302` and is not followed.
+31. On each runtime that advertises `:network-modes/isolated`: a container on the default network and one on
+    another isolated network each fail to connect to the gateway's port, while a control connection from the
+    capsule succeeds. The capsule resolves the sidecar's name and an outside name.
+32. After a gateway acquisition with a visibly fake value, `inspect` of the sidecar and of the capsule, the
+    sidecar's `/proc/1/cmdline` and `/proc/1/environ`, and the capsule's env contain no 8-byte substring of the
+    value. The tmpfs delivery file is gone once the gateway reports ready.
+33. While idle, the sidecar has exactly one TCP listener, on the gateway's port, and no UDP socket, in
+    `/proc/net/tcp`, `tcp6`, `udp` and `udp6`.
+34. A failure at each step of §5.8.9 removes what earlier steps created and fails the acquisition. Release
+    removes the capsule, the sidecar and the network in that order. A sidecar or network with the expected name
+    and another ownership id stays. With no ownership id known, release removes nothing and fails.
+35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, an
+    `http` upstream override, and a runtime without `:network-modes/isolated` each fail before any network or
+    container exists, with §5.8.1's anomaly, and no container receives the value.
+36. Claude Code in the capsule, given only the gateway's URL and token, sends a request with a visibly fake value
+    behind the gateway and reports the upstream's authentication error, which shows the request reached the
+    upstream with the fake value. A run with a real value is an operator step.
+
 ---
 
 ## Annex A — Current Implementation (informative)
@@ -1154,6 +1332,8 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to
   the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
   can read it. The governed workflow path above passes no `:env`.
+- **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
+  declares no `:gateway` map, and `images.edn` has no gateway image.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
@@ -1195,7 +1375,12 @@ N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and 
   redaction. Whether it is a miniforge program (bb or JVM) in its own image, or an existing proxy configured
   per capsule, is open. §2–§7 bind its behavior either way.
 - **Rootless Podman.** Internal networks and multi-network attach under rootless Podman with netavark need
-  confirming per `(runtime, OS, arch)` triple before Podman advertises §8.1's capabilities.
+  confirming per `(runtime, OS, arch)` triple before Podman advertises §8.1's capabilities. Rootful Podman 5.8
+  on macOS (libkrun, netavark) passed the checks §5.8.2 records: multi-network attach, container-name DNS, and
+  `isolate=strict`.
+- **Gateway for other credentials.** `CLAUDE_CODE_OAUTH_TOKEN` is a bearer token the Anthropic API reads from
+  `authorization`, the same header the gateway's client token uses, and the Codex CLI's base-URL handling is
+  not yet checked. Each needs its own `:gateway` declaration and a run of Test Obligation 36.
 - **Baseline contents.** §3.1's baseline list is to be agreed with the operator before `:standard` becomes the
   governed default.
 - **CLI side traffic.** Agent CLIs contact hosts besides their API (telemetry, update checks). Those are refused
