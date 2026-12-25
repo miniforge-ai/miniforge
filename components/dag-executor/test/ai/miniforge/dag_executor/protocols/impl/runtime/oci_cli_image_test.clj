@@ -89,6 +89,18 @@
   [calls]
   (filterv #(= "pull" (first %)) calls))
 
+(defn- ^{:stratum 0} start-waiting!
+  "Run `f` on a new thread, delivering its value to the promise returned,
+   once the thread waits (on another caller's run) or within 5 s."
+  [f]
+  (let [value  (promise)
+        thread (Thread. ^Runnable (fn [] (deliver value (f))))
+        until  (+ (System/currentTimeMillis) 5000)]
+    (.start thread)
+    (while (and (not= Thread$State/WAITING (.getState thread)) (< (System/currentTimeMillis) until))
+      (Thread/sleep 1))
+    value))
+
 (deftest ^{:stratum 0} buildable-catalog-entries-are-tagged-test
   (testing "every images.edn entry with a :dockerfile names its image by tag,
             since a build names the image it makes by tag"
@@ -425,6 +437,71 @@
           (is (str/includes? message "never pulled"))
           (is (= :build-failed (get-in r [:error :data :cause :code])))
           (is (= [] (pulls @calls))))))))
+
+(deftest ^{:stratum 1} a-failed-build-that-removes-its-iidfile-is-image-not-built-test
+  (testing "a failed build that removes its --iidfile, as Docker Buildx does,
+            is err :build-failed with the build's error, so a task image
+            stays :image-not-built rather than throwing"
+    (let [[_ {:keys [image dockerfile]}] (first oci-img/task-runner-images)
+          stub (fn [_d & args]
+                 (when (= "build" (first args)) (io/delete-file (nth args 2)))
+                 {:exit 1 :out "" :err "buildx: failed"})]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       stub]
+        (is (= :build-failed (:code (:error (oci-img/build-image! (docker) image dockerfile)))))
+        (let [r (oci-img/ensure-task-image! (docker) image)]
+          (is (= :image-not-built (get-in r [:error :code])))
+          (is (str/includes? (pr-str (get-in r [:error :data :cause])) "buildx: failed")))))))
+
+(deftest ^{:stratum 1} a-task-image-by-another-spelling-is-built-test
+  (testing "a tag reference to a task image in another spelling is that task
+            image: it builds the catalog reference and runs the built id,
+            never the image present under the name"
+    (let [[k {:keys [image]}] (first oci-img/task-runner-images)
+          repository (oci-img/image-repository image)
+          short-name (str/replace-first repository #"^docker\.io/" "")]
+      (doseq [alias [repository short-name (str "index.docker.io/" short-name ":latest")]]
+        (is (= k (oci-img/task-image-key alias)) alias)
+        (let [calls (atom [])]
+          (with-redefs [oci-img/built-task-images (atom {})
+                        oci-run/run-runtime       (runtime-stub (atom #{alias}) calls digest true)]
+            (is (oci-img/image-id? (:image (:data (oci-img/ensure-task-image! (docker) alias)))))
+            (is (= [image] (builds @calls)) alias))))
+      (doseq [other [(str repository ":other") (str "localhost/" short-name ":latest") (str repository "@" digest)]]
+        (is (nil? (oci-img/task-image-key other)) other)))))
+
+(deftest ^{:stratum 1} overlapping-ensures-of-a-task-image-build-it-once-test
+  (testing "an ensure that overlaps one building the same task image waits
+            for that build and takes its id instead of building again"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          calls   (atom [])
+          stub    (runtime-stub (atom #{}) calls digest true)
+          started (promise)
+          release (promise)]
+      (with-redefs [oci-img/built-task-images (atom {})
+                    oci-run/run-runtime       (fn [d & args]
+                                                (when (= "build" (first args)) (deliver started true) @release)
+                                                (apply stub d args))]
+        (let [first-ensure  (future (oci-img/ensure-task-image! (docker) image))
+              _             (deref started 5000 nil)
+              second-ensure (start-waiting! #(oci-img/ensure-task-image! (docker) image))]
+          (deliver release true)
+          (is (= (:image (:data @first-ensure)) (:image (:data (deref second-ensure 5000 nil)))))
+          (is (= [image] (builds @calls))))))))
+
+(deftest ^{:stratum 1} a-waiter-runs-itself-when-the-run-it-waits-on-is-interrupted-test
+  (testing "run-once-per-key! gives a waiter the value of the run it waited
+            on, unless that run's thread was interrupted: then the waiter
+            runs its own"
+    (let [in-flight (atom {})
+          release   (promise)
+          leader    (start-waiting! #(oci-img/run-once-per-key! in-flight :k
+                                                                (fn [] @release (.interrupt (Thread/currentThread)) :leader)))
+          waiter    (start-waiting! #(oci-img/run-once-per-key! in-flight :k (constantly :waiter)))]
+      (deliver release true)
+      (is (= :leader (deref leader 5000 nil)))
+      (is (= :waiter (deref waiter 5000 nil)))
+      (is (= {} @in-flight)))))
 
 (deftest ^{:stratum 1} acquire-stops-on-a-task-image-that-is-not-built-test
   (testing "acquire-environment! on a task image whose build fails returns

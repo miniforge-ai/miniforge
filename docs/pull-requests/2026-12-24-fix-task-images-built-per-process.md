@@ -49,6 +49,19 @@ and an upgrade with a changed Dockerfile builds the new image.
       if it is gone. A failed build is `:image-not-built`, as before. A task image given by digest is still
       refused unbuilt, and an image that is not a task image is returned as given.
    5. `image-id?` (layer 0): true for `sha256:<64 hex>`.
+   6. After the review of 5e651c50b:
+      1. `build-image!` reads the `--iidfile` only after the build exits 0 and the file exists. Docker Buildx
+         removes the file before it builds, so a failed build left none. The read then threw, and the acquire
+         failed as `:acquire-failed` with a temp file name instead of `:image-not-built` with the build's error.
+      2. `task-image-key` compares a tag reference by repository (`image-repository`) and tag (`image-tag`, new in
+         layer 0, `latest` when none). So `docker.io/miniforge/task-runner`, `miniforge/task-runner` and
+         `index.docker.io/miniforge/task-runner:latest` are the catalog's `docker.io/miniforge/task-runner:latest`.
+         Each is built, never run from an image present under that name. A digest reference still matches only as
+         written, and the build tags the catalog reference, not the spelling given.
+      3. `run-once-per-key!` (layer 0) runs `ensure-task-image!`'s check and build for one key at a time. Callers
+         that overlap it wait for its result instead of building again. A failed result is not kept, so the next
+         call builds again. When the running caller's thread is interrupted, as an acquisition timeout does, or
+         its run throws, a waiter runs the check and build itself.
 2. `oci_cli.clj`: `acquire-environment!` gives the security gate the image `ensure-task-image!` returned. The gate
    resolves that id's digest, and the capsule is created from that digest, as before.
 3. `oci_cli/launch.clj`: a no-digest refusal for an image id uses `:oci/image-id-not-local`, which says an image id
@@ -66,12 +79,18 @@ and an upgrade with a changed Dockerfile builds the new image.
       6. `acquire-environment!` on a task image present under its name runs the capsule from the id this process
          built.
       7. Every test that ensures a task image binds its own `built-task-images`.
+      8. A failed build that removes its `--iidfile` is `:build-failed`, and `ensure-task-image!` returns
+         `:image-not-built` carrying the build's error.
+      9. Other spellings of a task image build the catalog reference and run the built id. Another tag, a
+         `localhost/` name and a digest reference are not task images.
+      10. An ensure that overlaps a build of the same task image takes that build's id, and one build runs.
+      11. `run-once-per-key!`: a waiter on a run whose thread was interrupted runs its own.
    2. `oci_cli_security_gate_test`: the image-id refusal carries `:oci/image-id-not-local`.
 
 ## Testing Plan
 
-1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 631
-   tests, 3194 assertions, no failure.
+1. JVM, with the runtime CLI stubbed: every test namespace of the dag-executor component (48 namespaces): 635
+   tests, 3214 assertions, no failure. The four tests added after the review take under 7 ms each, warm.
 2. On Podman 5.8.2, through the real executor in one process, with both runtime entry points (`run-runtime` and
    `run-runtime-process`) recording each `build`, `pull` and `run`: two acquisitions from the local `task-runner`.
    Both were ok, in 1383 ms and 1193 ms on a loaded host, and each ran `echo` in its capsule. One build and no pull
