@@ -54,6 +54,44 @@
        "ai/miniforge/tech_version_predicates/interface.clj or "
        "ai/miniforge/tech_version_predicates/interface.cljc on classpath.\n"))
 
+(def ^{:stratum 0} missing-resource-path
+  "The classpath path, without an extension, of the namespace
+   missing-namespace-error names."
+  "ai/miniforge/tech_version_predicates/interface")
+
+(def ^{:stratum 0} holding-src
+  "The src directory of the brick that holds the missing namespace: the
+   first :extra-paths entry the remedy names."
+  "components/tech-version-predicates/src")
+
+(def ^{:stratum 0} holding-resources
+  "The resources directory of that brick: the second entry the remedy
+   names, when the brick has one."
+  "components/tech-version-predicates/resources")
+
+(def ^{:stratum 0} cli-main-file
+  "A source file of a base, to show bases are searched and to stand in
+   for a file Babashka names in its output."
+  "bases/cli/src/ai/miniforge/cli/main.clj")
+
+(def ^{:stratum 0} failed-task
+  "The task whose failed check the failure-lines tests report."
+  'miniforge)
+
+(def ^{:stratum 0} bb-edn-file
+  "The bb.edn path the failure-lines tests pass, which the remedy line
+   names."
+  "bb.edn")
+
+(def ^{:stratum 0} failed-header
+  "The header failure-lines prints for failed-task's check exiting 1."
+  "✗ miniforge — entry namespaces failed to load (exit 1)")
+
+(def ^{:stratum 0} remedy-prefix
+  "The start of the remedy line for failed-task in bb-edn-file, before
+   the entries it names."
+  "Add to the :extra-paths of task miniforge in bb.edn: ")
+
 (defn ^{:stratum 0} brick-tree!
   "A new temporary repository root holding FILES and DIRS, both given
    relative to it."
@@ -108,20 +146,21 @@
 
 (deftest ^{:stratum 1} missing-resource-test
   (testing "the namespace path without its extension"
-    (is (= "ai/miniforge/tech_version_predicates/interface"
+    (is (= missing-resource-path
            (remedy/missing-resource missing-namespace-error))))
   (testing "nil when the output names no missing namespace"
     (is (nil? (remedy/missing-resource "Syntax error compiling at (core.clj:1:1).")))
     (is (nil? (remedy/missing-resource nil)))))
 
 (deftest ^{:stratum 1} extra-paths-for-test
-  (let [root (brick-tree! ["components/tech-version-predicates/src/ai/miniforge/tech_version_predicates/interface.clj"
-                           "components/plain/src/ai/miniforge/plain/core.cljc"
-                           "bases/cli/src/ai/miniforge/cli/main.clj"]
-                          ["components/tech-version-predicates/resources"])]
+  (let [holding-file (str holding-src "/" missing-resource-path ".clj")
+        root         (brick-tree! [holding-file
+                                   "components/plain/src/ai/miniforge/plain/core.cljc"
+                                   cli-main-file]
+                                  [holding-resources])]
     (testing "a component's src directory, then its resources directory"
-      (is (= ["components/tech-version-predicates/src" "components/tech-version-predicates/resources"]
-             (remedy/extra-paths-for root "ai/miniforge/tech_version_predicates/interface"))))
+      (is (= [holding-src holding-resources]
+             (remedy/extra-paths-for root missing-resource-path))))
     (testing "src alone for a brick without resources, whatever the extension"
       (is (= ["components/plain/src"] (remedy/extra-paths-for root "ai/miniforge/plain/core"))))
     (testing "bases are searched too"
@@ -131,28 +170,25 @@
     (delete-tree! root)))
 
 (deftest ^{:stratum 1} failure-lines-test
-  (let [root (brick-tree! ["components/tech-version-predicates/src/ai/miniforge/tech_version_predicates/interface.clj"]
-                          ["components/tech-version-predicates/resources"])]
+  (let [root (brick-tree! [(str holding-src "/" missing-resource-path ".clj")]
+                          [holding-resources])]
     (testing "names the :extra-paths entries that hold the missing namespace"
-      (is (= ["✗ miniforge — entry namespaces failed to load (exit 1)"
-              missing-namespace-error
-              (str "Add to the :extra-paths of task miniforge in bb.edn: "
-                   "\"components/tech-version-predicates/src\" "
-                   "\"components/tech-version-predicates/resources\"")]
-             (sut/failure-lines root "bb.edn" {:task 'miniforge :exit 1 :out "" :err missing-namespace-error}))))
+      (let [remedy-line (str remedy-prefix (pr-str holding-src) " " (pr-str holding-resources))]
+        (is (= [failed-header missing-namespace-error remedy-line]
+               (sut/failure-lines root bb-edn-file
+                                  {:task failed-task :exit 1 :out "" :err missing-namespace-error})))))
     (testing "leaves out an entry the task already lists"
-      (is (= (str "Add to the :extra-paths of task miniforge in bb.edn: "
-                  "\"components/tech-version-predicates/src\"")
-             (last (sut/failure-lines root "bb.edn"
-                                      {:task 'miniforge :exit 1 :out "" :err missing-namespace-error
-                                       :paths ["tasks" "components/tech-version-predicates/resources"]})))))
+      (is (= (str remedy-prefix (pr-str holding-src))
+             (last (sut/failure-lines root bb-edn-file
+                                      {:task failed-task :exit 1 :out "" :err missing-namespace-error
+                                       :paths ["tasks" holding-resources]})))))
     (testing "the header and output alone when no brick holds the namespace"
-      (is (= ["✗ miniforge — entry namespaces failed to load (exit 1)" "Syntax error"]
-             (sut/failure-lines root "bb.edn" {:task 'miniforge :exit 1 :out "Syntax error" :err ""}))))
+      (is (= [failed-header "Syntax error"]
+             (sut/failure-lines root bb-edn-file {:task failed-task :exit 1 :out "Syntax error" :err ""}))))
     (testing "paths in the output are relative to the repository root"
-      (let [err (str "Location: " (.getCanonicalPath (io/file root)) java.io.File/separator
-                     "bases/cli/src/ai/miniforge/cli/main.clj:41:3")]
-        (is (= "Location: bases/cli/src/ai/miniforge/cli/main.clj:41:3"
-               (second (sut/failure-lines root "bb.edn"
-                                          {:task 'miniforge :exit 1 :out "" :err err}))))))
+      (let [location (str cli-main-file ":41:3")
+            err      (str "Location: " (.getCanonicalPath (io/file root)) java.io.File/separator location)]
+        (is (= (str "Location: " location)
+               (second (sut/failure-lines root bb-edn-file
+                                          {:task failed-task :exit 1 :out "" :err err}))))))
     (delete-tree! root)))
