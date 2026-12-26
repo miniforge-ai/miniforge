@@ -20,9 +20,14 @@
    edits only the capsule's checkout (N11 §6.1), and nothing copies it
    back to the host worktree, so a phase that read implement's files from
    the host would read the base, without the files the agent created."
-  (:require [ai.miniforge.context-pack.interface :as context-pack]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.context-pack.interface :as context-pack]
             [ai.miniforge.gate.interface :as gate]
-            [ai.miniforge.phase.interface :as phase]))
+            [ai.miniforge.phase.interface :as phase]
+            [ai.miniforge.phase-software-factory.capsule-reads-config :as capsule-reads]
+            [ai.miniforge.phase-software-factory.messages :as messages]
+            [clojure.string :as str])
+  (:import [java.nio.charset StandardCharsets]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -67,6 +72,16 @@
                            :execution/capsule-workdir workdir}
                           path max-bytes))
 
+(defn- ^{:stratum 0} byte-count
+  "The number of bytes `text` takes in UTF-8."
+  [^String text]
+  (alength (.getBytes text StandardCharsets/UTF_8)))
+
+(defn- ^{:stratum 0} quoted-paths
+  "`paths` as a message names them: each printed, comma-separated."
+  [paths]
+  (str/join ", " (map pr-str paths)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} load-files-in-scope
@@ -80,6 +95,42 @@
   [capsule files-in-scope opts]
   (let [opts (merge {:max-bytes-per-file (max-bytes-per-file)} opts)]
     (phase/load-files-with #(read-file-head capsule % (:max-bytes-per-file opts)) files-in-scope opts)))
+
+(defn ^{:stratum 1} rehydrate-files
+  "`agent/rehydrate-files` for a governed run: the `:code/files` entries for
+   `paths`, read from the `capsule` checkout with `read-file-head`, each
+   with its action from `actions` (parallel to `paths`, default :modify). A
+   deletion carries empty content and is not read. A file is read whole or
+   the change is refused: an :unavailable anomaly, naming the paths under
+   :paths, when `read-file-head` cannot read one, and an :exhausted anomaly,
+   naming them under :paths and the cap under :max-bytes, when one is
+   larger than capsule-reads.edn's :capsule/max-file-bytes. The cap keeps a
+   large file planted in the capsule from reaching the host whole. A phase
+   that judged or released the rest, or part of a file, would pass a change
+   it has not seen whole."
+  [capsule paths actions]
+  (let [max-bytes      (:capsule/max-file-bytes capsule-reads/reads)
+        action-by-path (zipmap paths (or actions (repeat :modify)))
+        entries        (mapv (fn [path]
+                               (let [action (get action-by-path path :modify)]
+                                 {:path    path
+                                  :content (if (= :delete action) "" (read-file-head capsule path max-bytes))
+                                  :action  action}))
+                             paths)
+        unread         (into [] (comp (remove :content) (map :path)) entries)
+        over-cap       (into [] (comp (filter #(some->> (:content %) byte-count (< max-bytes))) (map :path)) entries)]
+    (cond
+      (seq unread)
+      (anomaly/anomaly :unavailable
+                       (messages/t :capsule/unreadable-files {:paths (quoted-paths unread)})
+                       {:paths unread})
+
+      (seq over-cap)
+      (anomaly/anomaly :exhausted
+                       (messages/t :capsule/files-over-cap {:paths (quoted-paths over-cap) :max-bytes max-bytes})
+                       {:paths over-cap :max-bytes max-bytes})
+
+      :else entries)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

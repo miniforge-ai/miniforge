@@ -25,7 +25,9 @@
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase-software-factory.capsule-checkout :as sut]
+   [ai.miniforge.phase-software-factory.capsule-reads-config :as capsule-reads]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -96,3 +98,38 @@
           (reset! caps [])
           (is (= [["src/a.clj" "pack" nil]] (existing (dissoc stubbed-ctx :execution/mode))))
           (is (empty? @caps)))))))
+
+(deftest ^{:stratum 1} test-a-governed-change-is-read-whole-or-refused
+  (let [target    (sut/capsule-target stubbed-ctx "/host/worktree")
+        files     {"src/a.clj" "abcd" "src/new.clj" "ab" "src/big.clj" "abcde" "src/wide.clj" "\u00e9\u00e9\u00e9"}
+        rehydrate (partial sut/rehydrate-files target)]
+    (with-capsule-files files
+      (fn [caps]
+        (testing "given the shipped config → each file is read with capsule-reads.edn's cap"
+          (rehydrate ["src/a.clj"] nil)
+          (is (= [(:capsule/max-file-bytes capsule-reads/reads)] @caps)))))
+    (with-redefs [capsule-reads/reads {:capsule/max-file-bytes 4}]
+      (with-capsule-files files
+        (fn [caps]
+          (testing "given files within the cap → read whole with their actions; a deletion is not read"
+            (is (= [{:path "src/a.clj" :content "abcd" :action :modify}
+                    {:path "src/new.clj" :content "ab" :action :create}
+                    {:path "gone.clj" :content "" :action :delete}]
+                   (rehydrate ["src/a.clj" "src/new.clj" "gone.clj"] [:modify :create :delete])))
+            (is (= [4 4] @caps)))
+          (testing "given no actions → :modify"
+            (is (= [:modify] (mapv :action (rehydrate ["src/a.clj"] nil)))))
+          (testing "given a file one byte over the cap → refused, naming the file and the cap"
+            (let [refusal (rehydrate ["src/a.clj" "src/big.clj"] nil)]
+              (is (= [:exhausted {:paths ["src/big.clj"] :max-bytes 4}]
+                     [(:anomaly/type refusal) (:anomaly/data refusal)]))
+              (is (= (messages/t :capsule/files-over-cap {:paths "\"src/big.clj\"" :max-bytes 4})
+                     (:anomaly/message refusal)))))
+          (testing "given a file within the cap in characters but over it in UTF-8 bytes → refused"
+            (is (= ["src/wide.clj"] (get-in (rehydrate ["src/wide.clj"] nil) [:anomaly/data :paths]))))
+          (testing "given a file it cannot read → refused, naming it"
+            (let [refusal (rehydrate ["src/a.clj" "missing.clj" "src/big.clj"] nil)]
+              (is (= [:unavailable {:paths ["missing.clj"]}]
+                     [(:anomaly/type refusal) (:anomaly/data refusal)]))
+              (is (= (messages/t :capsule/unreadable-files {:paths "\"missing.clj\""})
+                     (:anomaly/message refusal))))))))))
