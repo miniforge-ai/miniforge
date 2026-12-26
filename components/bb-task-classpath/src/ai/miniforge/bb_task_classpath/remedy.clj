@@ -22,8 +22,9 @@
 
    Layer 0: the names Babashka and the workspace use, and taking a
             checkout's path out of a report
-   Layer 1: the lines that name a failure's cause, the missing namespace,
-            and the bricks that hold it"
+   Layer 1: a failure's message, the file its location names, the
+            missing namespace, and the bricks that hold it
+   Layer 2: the lines that name a failure's cause"
   (:require [clojure.java.io :as io]
             [clojure.string :as str]))
 
@@ -41,6 +42,27 @@
    positions, the code around them and the stack, which an edit elsewhere
    in those files changes."
   #"^Message:\s")
+
+(def ^{:stratum 0} message-end-pattern
+  "How Babashka's error report starts the line after a failure's message:
+   the report's next field, or the rule of its next section. A message
+   that spans lines prints its other lines, unlabelled, before it."
+  #"^(?:Data|Location|Phase):\s|^-----")
+
+(def ^{:stratum 0} location-line-pattern
+  "How Babashka's error report starts the line that says where a failure
+   is (`Location: path/to/file.clj:41:3`)."
+  #"^Location:\s")
+
+(def ^{:stratum 0} position-pattern
+  "The line and column, or the line alone, after the file a location
+   names. An edit above the failure in that file moves them."
+  #":\d+(?::\d+)?$")
+
+(def ^{:stratum 0} line-break
+  "What joins the lines of one message into one cause line: the escape a
+   printed string shows for a newline."
+  "\\n")
 
 (def ^{:stratum 0} brick-kinds
   "Workspace directories whose subdirectories are bricks with their own
@@ -61,10 +83,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} cause-lines
-  "The lines of OUTPUT that name a failure's cause."
-  [output]
-  (filterv #(re-find cause-line-pattern %) (str/split-lines (str output))))
+(defn ^{:stratum 1} message-line
+  "The message LINES start with, as one line: its first line, then the
+   lines before the report's next field, joined by `line-break`, so a
+   change to any of them changes the line. Blank lines at its end are the
+   report's, not the message's."
+  [lines]
+  (->> (rest lines)
+       (take-while #(not (re-find message-end-pattern %)))
+       (cons (first lines))
+       reverse
+       (drop-while str/blank?)
+       reverse
+       (str/join line-break)))
+
+(defn ^{:stratum 1} location-file
+  "The location LINE without its position (`position-pattern`): the file
+   it names, which an edit elsewhere in that file leaves as it was."
+  [line]
+  (str/replace line position-pattern ""))
 
 (defn ^{:stratum 1} missing-resource
   "The classpath path, without its extension, of the namespace OUTPUT
@@ -86,6 +123,23 @@
              path  [(str dir "/src") (str dir "/resources")]
              :when (.isDirectory (io/file repo-root path))]
          path)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} cause-lines
+  "The lines of OUTPUT that name a failure's cause: one per message
+   (`message-line`), and the file each location line names
+   (`location-file`), so the same message in another file is another
+   cause."
+  [output]
+  (->> (str/split-lines (str output))
+       (iterate rest)
+       (take-while seq)
+       (keep (fn [[line :as lines]]
+               (cond
+                 (re-find cause-line-pattern line)    (message-line lines)
+                 (re-find location-line-pattern line) (location-file line))))
+       vec))
 
 (comment
   (missing-resource "Could not locate ai/miniforge/x/interface.bb, ai/miniforge/x/interface.clj")
