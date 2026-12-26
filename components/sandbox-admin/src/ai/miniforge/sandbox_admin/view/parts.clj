@@ -43,7 +43,8 @@
 
 (defn ^{:stratum 0} announced
   "Attributes that have the refresh module read `words` out when the status
-   named `id` changes."
+   named `id` changes. An `id` appears once on a page, so all but an
+   environment's own begin with what they name."
   [id & words]
   {:data-status (str id) :data-words (str/join ", " words)})
 

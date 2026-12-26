@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.samples :as samples]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -44,6 +45,15 @@
     (doseq [uri ["/environments" "/environments/" "/environments/env-1/reset" "/environments/a.b" "/operations"]]
       (is (= 404 (:status (browser/visit app uri))) uri))))
 
+(deftest ^{:stratum 0} each-status-has-its-own-name
+  (let [id (:operationId samples/operation)
+        env (assoc samples/environment :environmentId id :operations [samples/operation]
+                   :previews (mapv #(assoc % :previewId id) (:previews samples/environment)))
+        page (browser/visit (second (browser/opened env)) (str "/environments/" id))
+        names (map second (re-seq #"data-status=\"([^\"]*)\"" (:body page)))]
+    (is (= #{id (str "preview/" id) (str "operation/" id)} (set (filter #(str/ends-with? % id) names))))
+    (is (= names (distinct names)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-ready-environment-shows-what-was-observed
@@ -52,7 +62,7 @@
                   "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/" "Open preview pv-1"]]
       (is (browser/shows? page text) text))
     (doseq [[id words] [["env-1" "Ready, Access active"] ["env-1/service/web" "web, Healthy"] ["env-1/check" "Application check: Passed"]
-                        ["pv-1" "pv-1, Access active"]]]
+                        ["preview/pv-1" "pv-1, Access active"]]]
       (is (browser/shows? page (str "data-status=\"" id "\" data-words=\"" words "\"")) "the refresh module announces a change of this"))
     (is (browser/shows? page "data-refresh=\"60\"") "a settled page is reread slowly, so its ages stay true")
     (is (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh=\"60\""))

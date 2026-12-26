@@ -30,7 +30,7 @@
   [{:keys [scope refresh now]} {:keys [operationId action state reasonCode environmentId] :as op}]
   (parts/page
    {:scope scope :title (text/label :verb action) :refresh (when-not (parts/settled? state) refresh)}
-   [:p (parts/announced operationId (text/label :operation state) (text/label :operation-help state))
+   [:p (parts/announced (str "operation/" operationId) (text/label :operation state) (text/label :operation-help state))
     (parts/tag :operation state) " " (text/label :operation-help state)]
    (parts/panel (t :operation/title)
                 (parts/facts :column/requested [:time {:datetime (:requestedAt op)} (:requestedAt op)]

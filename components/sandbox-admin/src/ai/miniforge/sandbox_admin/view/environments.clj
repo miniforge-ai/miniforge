@@ -63,7 +63,7 @@
                (if (seq operations)
                  [:ul.rows
                   (for [{:keys [operationId action state changedAt]} operations]
-                    [:li (parts/announced operationId (text/label :verb action) (text/label :operation state))
+                    [:li (parts/announced (str "operation/" operationId) (text/label :verb action) (text/label :operation state))
                      [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
                           [:small [:time {:datetime changedAt} changedAt]]]
                      (parts/tag :operation state)])]
@@ -95,7 +95,7 @@
                  (if (seq previews)
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
-                      [:li (parts/announced previewId previewId (text/label :access status))
+                      [:li (parts/announced (str "preview/" previewId) previewId (text/label :access status))
                        [:span (if (and (= "active" status) (web-url url))
                                 [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
                                 previewId)
