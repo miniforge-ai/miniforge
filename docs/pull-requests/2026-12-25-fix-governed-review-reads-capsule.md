@@ -95,7 +95,8 @@ being cut: neither phase works on part of a change.
     total set the cap. `base64-head` writes the bytes `head -c` reads in base64, and the host decodes them, so each
     limit counts the bytes read. POSIX `sh` has no `pipefail`, so the script passes head's exit status out of the
     pipe and exits 0 only when head and base64 both did: a head that fails partway is a failed read, not a shorter
-    file. Output that does not decode as base64 is a failed read too. Base64 is a third longer than the bytes, so a
+    file. Output that is not strict base64 once its line breaks are removed is a failed read too: the decoder refuses
+    any character outside the alphabet instead of skipping it. Base64 is a third longer than the bytes, so a
     16 MiB file is under the 64 MiB capture limit; past that limit the exec fails and the read is refused. `base64`
     comes with coreutils, which every task image's Dockerfile installs. In an image without it the read fails, and
     the phase refuses the change.
@@ -135,7 +136,8 @@ merges main.
       bytes end inside a character and decode to 7 bytes, more than the file cap. With a 4-byte file cap and a
       6-byte total, two files of three 0xFF bytes are taken: each decodes to 9 bytes, but counts 3.
    10. `gate/git_change_test`, `test-a-capsule-byte-read-gives-the-bytes-base64-carried`, with a stubbed exec:
-       base64 wrapped over two lines gives the bytes it encodes, and output that is not base64 gives nil.
+       base64 wrapped over two lines gives the bytes it encodes. Output that is not base64, and base64 with a
+       character outside its alphabet ("!!!!", "Y!Q=="), give nil.
 2. `capsule_reads_config_test`: the shipped file has all three keys, each a positive whole number, and they are the
    ones loaded. For each key: missing, 0, -1, 1.5, a string and nil are refused, the other two keys set; a value of
    `Integer/MAX_VALUE` is taken, and one more and `Long/MAX_VALUE` are refused.
@@ -184,21 +186,22 @@ merges main.
    18. M16, the bytes read are counted as their decoded text's UTF-8 length.
    19. M17, head's exit status is not checked: only base64's counts.
    20. M18, output that is not base64 is taken as an empty file.
+   21. M19, the MIME decoder, which skips characters outside the alphabet, decodes the output.
 6. With the release, review, task-base and implement suites listed in the results.
 7. stratum-lint on the changed files (`bb lint:stratum-files`), whose autofix runs in place. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (16 namespaces): 202 tests, 869 assertions, 0 failures, 0 errors.
-2. Each test's fastest of three runs in one JVM: the new component tests take 0.0–1.8 ms. The five new
-   shell tests take 193–588 ms. Each spawns a shell per read, so they sit in `projects/miniforge/test`.
-   The changed release test, `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 84.5 ms in
+1. The listed suites with the new tests (16 namespaces): 202 tests, 871 assertions, 0 failures, 0 errors.
+2. Each test's fastest of three runs in one JVM: the new component tests take 0.1–1.3 ms. The five new
+   shell tests take 156–383 ms. Each spawns a shell per read, so they sit in `projects/miniforge/test`.
+   The changed release test, `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 80.6 ms in
    this run, 79–92 ms in earlier ones on a less loaded host; `governed-success-release-scans-the-capsule-checkout-test`
-   beside it, which this PR does not change, takes 82.9 ms. The change adds no shell to it: its capsule read
+   beside it, which this PR does not change, takes 85.3 ms. The change adds no shell to it: its capsule read
    is stubbed.
-3. Mutants: all 20 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
+3. Mutants: all 21 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
    M4 4, M5 6, M6 13, M7a 21, M7b 13, M7c 2, M8 3, M9 6, M10 4, M11 9, M12 1, M13 4, M14 3, M15 1, M16 2, M17 1,
-   M18 1.
+   M18 3, M19 2.
 4. stratum-lint: no finding. Its autofix put `past-limit` in Layer 1 and `rehydrate-files` in Layer 2 of
    `capsule_checkout.clj`, both new in this PR. clj-kondo: no error or warning.
 
@@ -224,7 +227,8 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix a Copilot r
 
 The PR was at 502 reportable lines before thread 5059102675. That thread found that the limits counted the decoded
 text, not the bytes read. Changes 10 and the tests in Testing Plan 1.9, 1.10, 4.1 and 4.5 fix it, which takes the PR
-past 600. They change this PR's own reader, so they stay in it.
+past 600. Thread 5059321894 then found that the decoder skipped characters outside the alphabet; the strict decoder
+in Changes 10 and its cases in Testing Plan 1.10 fix that. Both change this PR's own reader, so they stay in it.
 
 ## Related Issues/PRs
 
