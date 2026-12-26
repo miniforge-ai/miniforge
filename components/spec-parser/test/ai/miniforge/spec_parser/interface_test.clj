@@ -208,6 +208,18 @@
       (is (false? (:valid? result)))
       (is (some? (:errors result))))))
 
+(deftest ^{:stratum 0} a-time-limit-is-a-positive-whole-number-test
+  (doseq [limit [:spec/test-timeout-ms :test-timeout-ms :spec/load-timeout-ms]
+          :let [spec    #(assoc {:spec/title "T" :spec/description "D"} limit %)
+                checked #(spec-parser/validate-spec (spec-parser/normalize-spec (spec %)))]]
+    (testing (str "given a positive " limit " → the spec is valid")
+      (is (:valid? (checked 7200000)))
+      (is (spec-parser/valid-spec-input? (spec 7200000))))
+    (doseq [value [0 -1 1.5 "7200000" nil]]
+      (testing (str "given " limit " as " (pr-str value) " → the spec is refused, and the error names the key")
+        (is (= [limit] (keys (get-in (checked value) [:errors :spec/raw-data]))))
+        (is (false? (spec-parser/valid-spec-input? (spec value))))))))
+
 ;; Regression coverage for parse-markdown frontmatter key namespacing and body appending
 (deftest ^{:stratum 0} parse-markdown-key-namespacing-test
   (testing "title and description map to :spec/* namespace"

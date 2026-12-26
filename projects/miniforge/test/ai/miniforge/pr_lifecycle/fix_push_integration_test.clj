@@ -67,7 +67,7 @@
    cannot be copied."
   [base worktree head objects]
   (fix-head/write-store! (str (fs/create-dirs (fs/path base "store"))) worktree (release/local-git-env)
-                            head objects))
+                            [head] objects))
 
 (defn- ^{:stratum 0} dated-commit!
   "A commit in `worktree` of `tree` on `parents`, committed at `date`.

@@ -34,6 +34,8 @@
    the context's :execution/task-base-refs (both the implement phase's
    resume-aware candidates), then the environment's base SHA."
   (:require [ai.miniforge.gate.shell-quote :as shell-quote]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -47,6 +49,69 @@
    links; anything else exits nonzero unopened. A FIFO blocks its reader
    until a writer comes, and a device such as /dev/zero never ends."
   "test -f \"$1\" && exec cat -- \"$1\"")
+
+(defn ^{:stratum 0} checkout-file-script
+  "A POSIX sh script running READ, a command given the file as its last
+   argument, on $1, a path relative to the working directory, only when it
+   resolves (`realpath`, links followed) to a regular file under that
+   directory; anything else exits nonzero unopened. `./` keeps a name that
+   starts with `-` from being read as an option (busybox `realpath` takes
+   no `--`). `$(...)` drops trailing line breaks, which would cut a
+   resolved name ending in one down to another file's; the `x` sentinel
+   keeps them, `${f%?x}` drops only `realpath`'s own, and a resolved path
+   with a line break left is refused (exit 4). READ is a parameter, so a
+   script built with another read keeps every check."
+  [read]
+  (str "root=$(realpath .) && f=$(realpath \"./$1\" && printf x) && f=${f%?x} && "
+       "case \"$f\" in *\"\n\"*) exit 4 ;; \"$root\"/*) test -f \"$f\" && exec " read " \"$f\" ;; *) exit 3 ;; esac"))
+
+(def ^{:stratum 0} capsule-read-timeout-ms
+  "How long `capsule-file-head` lets one read run in the capsule, from
+   config/gate/timeouts.edn (`timeouts-config`). Without a deadline a FIFO
+   swapped in by a process the agent left running would hold the phase or
+   gate until the executor's own bound."
+  (:gate/capsule-read-timeout-ms timeouts-config/timeouts))
+
+(defn- ^{:stratum 0} capsule-exec
+  "The result of COMMAND run through a governed CTX's :execution/execute-fn
+   in :execution/capsule-workdir (the executor's default when absent),
+   within TIMEOUT-MS; nil when it throws. An Error or an interrupt
+   propagates, even one the exception carries as its cause, as the exec
+   fns wrap it (`cleanup/fatal-cause`); an interrupt with the thread's flag
+   set again. So does an interrupt the exec fn returns as a result with
+   the flag set, as the runtime's command transport does, rather than a
+   read that found nothing."
+  [ctx command timeout-ms]
+  (let [wd (get ctx :execution/capsule-workdir)
+        r  (try+
+             ((get ctx :execution/execute-fn) (get ctx :execution/executor) (get ctx :execution/environment-id)
+              command
+              (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))
+             ;; Object, not Exception: try+ hands a thrown ex-info's data map to
+             ;; the selectors, which an Exception selector does not match.
+             (catch Object _
+               (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+                 (cleanup/propagate! fatal))
+               nil))]
+    (when (.isInterrupted (Thread/currentThread))
+      (cleanup/propagate! (InterruptedException.)))
+    r))
+
+(defn- ^{:stratum 0} completed-stdout
+  "An executor result's stdout when the command ran and exited 0, else nil."
+  [result]
+  (when (and (:ok? result) (= 0 (get-in result [:data :exit-code])))
+    (get-in result [:data :stdout] "")))
+
+(defn ^{:stratum 0} checkout-relative-path?
+  "True when PATH is a non-blank string naming a file under the checkout:
+   not absolute, with no `..` segment and no line break."
+  [path]
+  (and (string? path)
+       (not (str/blank? path))
+       (not (str/starts-with? path "/"))
+       (not (re-find #"[\r\n]" path))
+       (not-any? #{".."} (str/split path #"/"))))
 
 (defn ^{:stratum 0} checkout?
   "True when CTX names a checkout to read: an executor (a governed run) or
@@ -193,6 +258,24 @@
    (following links) or cannot be read."
   [ctx path]
   (run ctx ["sh" "-c" regular-file-cat "sh" path]))
+
+(defn ^{:stratum 1} capsule-file-head
+  "At most MAX-BYTES plus one byte of PATH in a governed CTX's capsule
+   checkout: `checkout-file-script` with `head -c`, run through
+   :execution/execute-fn in :execution/capsule-workdir (the executor's
+   default when absent). Only a regular file that resolves inside the
+   checkout is read, and a large file never reaches the host whole; the
+   byte past the cap tells a caller a file it must cut from one that fits.
+   Nil, with nothing run, for a path that is not `checkout-relative-path?`;
+   nil when the read fails, exits nonzero, outlasts
+   `capsule-read-timeout-ms` or throws. Unlike `run`, an Error or an
+   interrupt propagates, even as an exception's cause (`capsule-exec`)."
+  [ctx path max-bytes]
+  (when (checkout-relative-path? path)
+    (let [script (checkout-file-script "head -c \"$2\"")]
+      (completed-stdout
+       (capsule-exec ctx (shell-quote/command-line ["sh" "-c" script "sh" path (str (inc max-bytes))])
+                     capsule-read-timeout-ms)))))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
