@@ -94,3 +94,12 @@
       (doseq [bad ["0x10" "010" "1e2" "5N"]]
         (is (anomaly/anomaly? (read-seed bad))))
       (is (= golden (:digest (read-seed "4281")))))))
+
+(deftest ^{:stratum 0} multibyte-definition-at-the-byte-limit
+  (let [description "Café 東京"
+        text (str/replace sample ":id" (str ":description " (pr-str description) " :id"))
+        size (alength (.getBytes text "UTF-8"))
+        parse #(definition/read-definition (assoc limits :bytes %) text)]
+    (is (< (count text) (dec size)))
+    (is (anomaly/anomaly? (parse (dec size))))
+    (is (= description (get-in (parse size) [:definition :description])))))
