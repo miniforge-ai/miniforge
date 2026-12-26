@@ -39,10 +39,11 @@
 (defn ^{:stratum 0} assertion [source claims]
   {:claims claims :signature (signing/sign source [:sandbox/assignment-v1 claims])})
 
-(defn ^{:stratum 0} confirmed [seen proof]
-  (let [source ((juxt :issuer :subject) (:claims proof))
-        hash (.digest (MessageDigest/getInstance "SHA-256") (signing/canonical-bytes proof))]
-    (assoc-in seen [:sources source :assertion-sha256] (apply str (map #(format "%02x" %) hash)))))
+(defn ^{:stratum 0} confirmed
+  ([seen proof] (confirmed seen ((juxt :issuer :subject) (:claims proof)) proof))
+  ([seen source proof]
+   (let [hash (.digest (MessageDigest/getInstance "SHA-256") (signing/canonical-bytes proof))]
+     (assoc-in seen [:sources source :assertion-sha256] (apply str (map #(format "%02x" %) hash))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

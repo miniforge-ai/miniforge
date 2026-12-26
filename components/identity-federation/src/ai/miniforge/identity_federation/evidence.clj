@@ -62,7 +62,8 @@
                (set/subset? groups allowed)
                custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature)
                (= assertion-sha256 (digest proof)))
-      {:revision revision :watermark watermark :issued issued :expires end
+      {:tenant tenant :audience audience
+       :revision revision :watermark watermark :issued issued :expires end
        :confirmed-at confirmed-at :confirmed-for confirmed-for :assertion-sha256 assertion-sha256
        :complete? true :groups groups})))
 

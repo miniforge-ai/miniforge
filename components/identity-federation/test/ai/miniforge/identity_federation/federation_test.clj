@@ -19,12 +19,14 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.identity-federation.interface :as federation]
+   [ai.miniforge.identity-federation.schema :as schema]
    [ai.miniforge.identity-federation.source :refer [assertion confirmed custody evaluation facts issuer
                                                    observation secondary subject tenant]]
    [ai.miniforge.relation-checker.interface :as checker]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -71,7 +73,9 @@
                    (assoc facts :resource project) (assoc facts :groups #{"unmapped"})
                    (assoc facts :elevated-until 109)]]
     (let [proof (assertion custody invalid)
-          seen (confirmed observation proof)]
+          seen (confirmed observation [issuer subject] proof)]
+      (when (not= [issuer subject] ((juxt :issuer :subject) invalid))
+        (is (m/validate schema/Input [evaluation enrollment seen [proof]])))
       (is (anomaly/anomaly? (federation/qualify evaluation enrollment seen [proof])) (pr-str invalid))))
   (doseq [config [(assoc enrollment :profile :server)
                   (assoc enrollment :profile :local)]]
@@ -86,6 +90,7 @@
       (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation invalid))))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment stale [asserted])))
     (is (= :allow (check-access (:snapshot verified) principal-record :sandbox/read environment)))
+    (is (= {:tenant tenant :audience "orders"} (select-keys (get-in verified [:basis [issuer subject]]) [:tenant :audience])))
     (is (= 7 (get-in verified [:basis [issuer subject] :watermark])))
     (is (= 120 (get-in verified [:basis [issuer subject] :expires])))
     (is (not (contains? verified :signature)))))
@@ -112,6 +117,7 @@
         actor (get-in both [:identity :identity/principal])]
     (is (= :allow (check-access (:snapshot before) actor :sandbox/read environment)))
     (is (anomaly/anomaly? (qualify next-id withdrawn refreshed)))
+    (is (= 4 (get-in removed [:snapshot :revision])))
     (is (= :deny (check-access (:snapshot removed) actor :sandbox/read environment)))
     (is (= #{[secondary "developers"]} (get-in removed [:snapshot :assignments [:tenant person]])))
     (is (anomaly/anomaly? (qualify evaluation facts (assoc-in live [:sources [issuer subject] :watermark] 8))))

@@ -55,12 +55,20 @@
                              :member/tenant-runs #{} :member/workflows #{}}}
      :directory/callers {caller #{id}} :directory/signing-keys {caller key}}))
 
+(defn- ^{:stratum 0} plain-map [value]
+  ;; A sorted map can reject keyword lookups or collapse distinct keys.
+  (when (and (map? value) (not (record? value)))
+    (let [copy (into {} value)]
+      (when (= (count value) (count copy)) copy))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} authenticate [owner path material]
   (when (and (instance? Path path)
              (= :operator (get-in owner [:identity/tenant :tenant/kind]))
              (= :human (get-in owner [:identity/principal :principal/kind])))
-    (when-let [key (private-key path)]
-      (anomaly/let-ok [adapter (caller/signed-reference-adapter (directory owner key))]
-        (caller/authenticate adapter material)))))
+    (when-let [fields (plain-map material)]
+      (when-let [request (plain-map (:material/request fields))]
+        (when-let [key (private-key path)]
+          (anomaly/let-ok [adapter (caller/signed-reference-adapter (directory owner key))]
+            (caller/authenticate adapter (assoc fields :material/request request))))))))

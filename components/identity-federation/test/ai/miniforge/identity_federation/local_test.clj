@@ -54,7 +54,8 @@
     (assoc material :material/signature (caller/request-signature key material))))
 
 (defn- ^{:stratum 1} reject-other-callers [path proof authenticate]
-  (doseq [bad [nil {:material/caller-id "operator"} (dissoc proof :material/signature)
+  (doseq [bad [nil (sorted-map "caller" "operator") (assoc proof :material/request (sorted-map "method" "POST"))
+               {:material/caller-id "operator"} (dissoc proof :material/signature)
                (assoc-in proof [:material/request :request/method] "POST")
                (assoc-in proof [:material/request :request/target] "/v1/environments")
                (assoc-in proof [:material/request :request/idempotency-key] "different")
@@ -99,6 +100,7 @@
       (is (anomaly/anomaly? (authenticate proof)))
       (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwx------"))
       (is (= owner (authenticate proof)))
+      (is (= owner (authenticate (into (sorted-map) proof))))
       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
       (is (anomaly/anomaly? (authenticate proof)))
       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))

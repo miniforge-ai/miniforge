@@ -28,7 +28,10 @@ meaning only within their enrolled source and the customer's reviewed policy.
   The service still has to authorize the actual object and prevent request replay.
 - For isolated qualification, pin issuer and subject, tenant, audience, key custody
   and allowed groups. Require a complete signed assertion per enrolled source,
-  including sources that could supply a denial. Keep the assignment basis private.
+  including sources that could supply a denial. Retain verified tenant and
+  audience in each private source record, keyed by issuer and subject.
+- Advance the aggregate observation revision whenever visibility or data changes.
+  A source watermark alone cannot invalidate an earlier page continuation.
 - Rebuild the snapshot at every check. The harness supplies the trusted clock,
   operation-specific freshness limits, live observations and revocation watermarks.
   The harness creates a fresh evaluation UUID before checking sources. Only a live
