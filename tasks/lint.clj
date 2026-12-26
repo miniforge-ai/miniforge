@@ -30,11 +30,7 @@
   "Files with working-tree changes beyond what's staged — a partially
    staged file (e.g. after `git add -p`) shows up here too."
   []
-  (-> (p/sh "git" "diff" "--name-only")
-      :out
-      str/split-lines
-      (->> (remove str/blank?))
-      set))
+  (staged/unstaged))
 
 (defn ^{:stratum 0} clj-all []
   (println "🔍 Linting all Clojure files...")

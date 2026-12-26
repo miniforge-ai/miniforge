@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns staged-test
   "Pins which staged paths the pre-commit hook's lint and format steps
-   check (`staged/files`), against a real index in a scratch repository
+   check (`staged/files`) and which have unstaged changes
+   (`staged/unstaged`), against a real index in a scratch repository
    under java.io.tmpdir, deleted afterwards."
   (:require [babashka.process :as p]
             [clojure.java.io :as io]
@@ -49,11 +50,13 @@
                  "GIT_COMMITTER_NAME"  "staged-test"
                  "GIT_COMMITTER_EMAIL" "staged-test@example.invalid"}))))
 
-(def ^{:stratum 0} ^:private files-probe
-  "A bb program that prints `staged/files` for its own working directory,
-   one path a line. `pr-str` keeps a Windows path's backslashes."
-  (format "(load-file %s) (run! println (staged/files))"
-          (pr-str (.getAbsolutePath (io/file "tasks/staged.clj")))))
+(defn ^{:stratum 0} ^:private probe
+  "A bb program that prints what `expr`, a call into `staged`, lists for
+   its own working directory, one path a line. `pr-str` keeps a Windows
+   path's backslashes."
+  [expr]
+  (format "(load-file %s) (run! println %s)"
+          (pr-str (.getAbsolutePath (io/file "tasks/staged.clj"))) expr))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -68,15 +71,16 @@
       (throw (ex-info "git fixture command failed" {:args args :exit exit :err err})))
     res))
 
-(defn ^{:stratum 1} ^:private staged-files-at
-  "The production zero-arity `staged/files` run in `dir`, in its own bb
-   process, since it answers for the repository its process runs in."
-  [dir empty-config]
+(defn ^{:stratum 1} ^:private listed-at
+  "The set `expr`, a production zero-arity call into `staged`, lists in
+   `dir`, run in its own bb process, since it answers for the repository
+   its process runs in."
+  [dir empty-config expr]
   (let [{:keys [out err exit]}
         (p/sh {:dir dir :out :string :err :string :env (hermetic-git-env empty-config)}
-              "bb" "-e" files-probe)]
+              "bb" "-e" (probe expr))]
     (when-not (zero? exit)
-      (throw (ex-info "staged-files probe failed" {:exit exit :err err})))
+      (throw (ex-info "staged probe failed" {:expr expr :exit exit :err err})))
     (set (remove str/blank? (str/split-lines out)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -105,7 +109,11 @@
         (spit (io/file repo "added.md") "added\n")
         (git! repo cfg "rm" "-q" "gone.txt")
         (git! repo cfg "add" "-A")
-        (is (= #{"new.clj" "caf\u00e9.clj" "kept.md" "added.md"} (staged-files-at repo cfg)))
+        (is (= #{"new.clj" "caf\u00e9.clj" "kept.md" "added.md"} (listed-at repo cfg "(staged/files)")))
+        (is (= #{} (listed-at repo cfg "(staged/unstaged)")))
+        (testing "and a further unstaged edit to the non-ASCII name → listed as unstaged by the same name"
+          (spit (io/file repo "caf\u00e9.clj") "(ns two)\n(def a 1)\n(def b 5)\n(def c 4)\n")
+          (is (= #{"caf\u00e9.clj"} (listed-at repo cfg "(staged/unstaged)"))))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
