@@ -57,10 +57,14 @@
 (defn- ^{:stratum 0} check-files
   "The files of commit `sha`, measured from its parent `base`, once
    `fix-loop/check-fix` passes them: dag/ok of `fix-head/commit-files`,
-   or dag/err :fix-rejected."
+   or dag/err :fix-rejected.
+   The gates measure those files from their texts at `base`, and the
+   checkout from `sha`. From `base` they would also compare each commit
+   since then with its first parent, so everything a merge brought in from
+   `base` would count as new."
   [worktree-path git-env base sha logger]
   (if-let [{:keys [files base-texts] :as changes} (fix-head/commit-files worktree-path git-env base sha)]
-    (dag/when-let-ok [_ (fix-loop/check-fix worktree-path base git-env {:code/files files} base-texts logger)]
+    (dag/when-let-ok [_ (fix-loop/check-fix worktree-path sha git-env {:code/files files} base-texts logger)]
       (dag/ok changes))
     (fix-loop/unreadable-commit sha)))
 
@@ -88,16 +92,16 @@
   (let [env    (release/local-git-env)
         pushed (dag/when-let-ok [_               (check-parents worktree-path env sha parents)
                                  {changes :data} (check-files worktree-path env base sha logger)]
-                 (store-push/push! {:worktree-path worktree-path
-                                    :git-env       env
-                                    :git-args      push-args
-                                    :sha           sha
-                                    :branch        branch
-                                    :expected      expected
-                                    :shallow       parents
-                                    :objects       (into (:objects changes)
-                                                         (map #(vector git-object/commit-type-name %))
-                                                         (remove #{base} parents))}))]
+                 (let [other-parents (map #(vector git-object/commit-type-name %) (remove #{base} parents))
+                       objects       (into (:objects changes) other-parents)]
+                   (store-push/push! {:worktree-path worktree-path
+                                      :git-env       env
+                                      :git-args      push-args
+                                      :sha           sha
+                                      :branch        branch
+                                      :expected      expected
+                                      :shallow       parents
+                                      :objects       objects})))]
     (if (dag/ok? pushed)
       pushed
       (left-in-place worktree-path sha pushed))))

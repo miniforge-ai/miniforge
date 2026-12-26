@@ -35,6 +35,10 @@
   "The branch the pull request merges into."
   "develop")
 
+(def ^{:private true :stratum 0} base-file
+  "The text of b.txt, a file only the base branch has."
+  "b\n")
+
 (def ^{:private true :stratum 0} resolved-text
   "a.txt with both sides' lines, as a resolver leaves it."
   "feature\nbase\n")
@@ -80,15 +84,15 @@
 (defn- ^{:stratum 1} with-conflict
   "Call `f` with a `pushed-repo!` whose worktree is in the middle of a
    merge of the base branch into the PR branch, with a conflict in a.txt
-   and b.txt taken from the base, and :pr, the PR as
-   `conflict-resolution/resolve-pr-conflicts!` takes it. The repositories
-   are deleted afterwards."
-  [f]
+   and b.txt, holding `base-text`, taken from the base, and :pr, the PR
+   as `conflict-resolution/resolve-pr-conflicts!` takes it. The
+   repositories are deleted afterwards."
+  [base-text f]
   (let [{:keys [base worktree] :as repo} (pushed-repo! "resolution-push-")]
     (try
       (git! worktree "checkout" "-q" "-b" base-branch)
       (commit-text! worktree "base\n")
-      (let [base-sha (commit-file! worktree "b.txt" "b\n")]
+      (let [base-sha (commit-file! worktree "b.txt" base-text)]
         (git! worktree "push" "-q" "origin" base-branch)
         (git! worktree "checkout" "-q" branch)
         (let [head-sha (commit-text! worktree "feature\n")]
@@ -110,7 +114,7 @@
   (doseq [[given arrange!] {"a base branch still at the commit merged" (constantly nil)
                             "a base branch that moved on meanwhile"    #(move-base! % (get-in % [:pr :pr/base-sha]))}]
     (testing (str "given " given " → origin's PR branch is the merge, with both sides' lines and the base's file")
-      (with-conflict
+      (with-conflict base-file
         (fn [{:keys [remote pr] :as repo}]
           (arrange! repo)
           (let [{:keys [ok? data]} (resolve! repo resolution!)
@@ -121,9 +125,17 @@
             (is (= (str/trim resolved-text) (git! remote "show" (str sha ":a.txt"))))
             (is (= "b" (git! remote "show" (str sha ":b.txt"))))))))))
 
+(deftest ^{:stratum 2} what-the-base-already-holds-is-not-the-resolution-s-test
+  (testing "given a base branch whose file holds a credential-shaped line → a resolution that leaves it alone is pushed"
+    (with-conflict (str base-file fake-credential "\n")
+      (fn [repo]
+        (let [{:keys [ok? data]} (resolve! repo resolution!)]
+          (is ok?)
+          (is (= (:pushed-sha data) (on-origin repo))))))))
+
 (deftest ^{:stratum 2} a-resolution-a-gate-refuses-stays-local-test
   (testing "given a resolution that adds a credential → it is refused, stays in the worktree, and origin keeps the PR's head"
-    (with-conflict
+    (with-conflict base-file
       (fn [{:keys [worktree pr] :as repo}]
         (let [result (resolve! repo #(commit-file! % "a.txt" (str resolved-text fake-credential "\n")))]
           (is (= :fix-rejected (refusal result (git! worktree "rev-parse" "HEAD"))))
@@ -138,14 +150,14 @@
                                                                      (git! % "rev-parse" "HEAD"))
                             "no commit named"                   (constantly nil)}]
     (testing (str "given " given " → it is refused, and origin keeps the PR's head")
-      (with-conflict
+      (with-conflict base-file
         (fn [{:keys [pr] :as repo}]
           (is (= :unexpected-parents (refusal (resolve! repo resolver) nil)))
           (is (= (:pr/head-sha pr) (on-origin repo))))))))
 
 (deftest ^{:stratum 2} a-pr-branch-that-moved-is-not-overwritten-test
   (testing "given origin's PR branch at a later commit → the push is refused, and that commit stays"
-    (with-conflict
+    (with-conflict base-file
       (fn [{:keys [worktree remote pr] :as repo}]
         (let [head  (:pr/head-sha pr)
               later (git! worktree "commit-tree" (str head "^{tree}") "-p" head "-m" "later")]
@@ -155,7 +167,7 @@
 
 (deftest ^{:stratum 2} no-hook-runs-for-the-push-test
   (testing "given a pre-push and a reference-transaction hook in the checkout → neither runs"
-    (with-conflict
+    (with-conflict base-file
       (fn [{:keys [base worktree] :as repo}]
         (let [marker (str (fs/path base "hook-ran"))]
           (doseq [hook ["pre-push" "reference-transaction"]]

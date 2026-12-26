@@ -30,7 +30,8 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
    `conflict_resolution/git.clj`. It pushes the commit the resolver returned, not HEAD.
    1. That commit must be the merge of the PR's base commit into the PR's head commit.
    2. The gates measure from the base commit. They read all of the PR's changes and
-      nothing the merge brought in.
+      nothing the merge brought in, so a credential-shaped line that the base branch
+      already holds does not stop a resolution.
 3. `store_push.clj` is new and holds the body of the fix loop's push, moved out of
    `fix_loop.clj`. Both pushes use it. It copies checked objects into a store made for the
    push, and git reads only that store.
@@ -43,18 +44,20 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
 ## Testing Plan
 
 1. `conflict_resolution_push_integration_test.clj`, new, in `projects/miniforge/test`:
-   5 tests on real repositories.
+   6 tests on real repositories.
    1. A resolution is pushed, both when the base is where it was and when it moved on.
-   2. A resolution that adds a credential is refused, and the error does not repeat it.
-   3. An extra commit, a merge of another commit, and no commit are each refused.
-   4. A PR branch that moved on origin is not overwritten.
-   5. No hook of the checkout runs.
+   2. A resolution is pushed when the base already holds a credential-shaped line.
+   3. A resolution that adds a credential is refused, and the error does not repeat it.
+   4. An extra commit, a merge of another commit, and no commit are each refused.
+   5. A PR branch that moved on origin is not overwritten.
+   6. No hook of the checkout runs.
 2. `conflict_resolution_test.clj`: the resolver's commit is the one handed to the push.
 3. The fix loop's own push tests pass unchanged, apart from the one call to
    `write-store!`.
-4. Seven changes to the code each made a new test fail: no negotiation, no parent check,
+4. Nine changes to the code each made a new test fail: no negotiation, no parent check,
    no gates, hooks left on, the head commit left out of the store, one parent marked
-   shallow, and a lease on whatever origin has.
+   shallow, a lease on whatever origin has, the checkout measured from the base, and the
+   base's texts not given to the gates.
 
 ## Deployment Plan
 
