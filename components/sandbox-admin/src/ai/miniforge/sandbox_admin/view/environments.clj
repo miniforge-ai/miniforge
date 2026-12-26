@@ -33,7 +33,7 @@
   [:tr
    [:th {:scope "row"} name
     [:small (:name project) " · " definition]]
-   [:td {:data-label (t :column/owner)} (:name owner)]
+   [:td.environments__owner {:data-label (t :column/owner)} (:name owner)]
    [:td {:data-label (t :column/lifetime)} (text/until now expiresAt)]
    [:td {:data-label (t :column/status)}
     (parts/tag :state state (text/stale? now observedAt))

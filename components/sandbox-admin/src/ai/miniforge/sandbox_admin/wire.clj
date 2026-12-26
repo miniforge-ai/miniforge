@@ -27,7 +27,7 @@
 
 (def ^{:private true :stratum 0} status->problem
   {400 :problem/invalid 401 :problem/signed-out 403 :problem/forbidden 404 :problem/not-found
-   409 :problem/conflict 422 :problem/unsatisfied 503 :problem/unavailable})
+   406 :problem/incompatible 409 :problem/conflict 422 :problem/unsatisfied 503 :problem/unavailable})
 
 (def ^{:private true :stratum 0} event-version "1.0")
 

@@ -53,7 +53,8 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 
 .environments { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); margin-bottom: var(--space-4); }
 .environments th, .environments td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
-.environments th { overflow-wrap: anywhere; }
+.environments th, .environments__owner { overflow-wrap: anywhere; }
+.environments__owner { min-width: 8rem; }
 .environments thead th { overflow-wrap: normal; color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
 
 @media (max-width: 40rem) {

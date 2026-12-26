@@ -116,7 +116,7 @@
     (is (browser/shows? (browser/visit app "/") "No environments"))
     (doseq [[change status text] [[{:outage true} 503 "Service unreachable"] [{:status 403} 403 "Not allowed"]
                                   [{:status 503} 503 "Service unavailable"] [{:status 500} 503 "Service unavailable"]
-                                  [{:status 401} 401 "Sign in required"] [{:capabilities {}} 502 "Incompatible service"]
+                                  [{:status 401} 401 "Sign in required"] [{:status 406} 502 "Incompatible service"] [{:capabilities {}} 502 "Incompatible service"]
                                   [{:environments {"env-1" (env-with :expiresAt "2026-13-45T00:00:00Z")}} 502 "Incompatible service"]]]
       (let [before @store]
         (swap! store merge change)
