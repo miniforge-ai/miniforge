@@ -26,7 +26,7 @@
 
 (deftest ^{:stratum 0} test-claude-declares-its-gateway
   (let [{:keys [credential-env token-env base-url-env upstream client-header
-                credential-header auth-headers routes stream-interrupted provider-env]}
+                credential-header auth-headers routes stream-interrupted drain-ms provider-env]}
         (get-in llm/backends [:claude :gateway])]
     (testing "the credential is one the backend reads, and the variables are its own"
       (is (contains? (llm/backend-credential-env :claude) credential-env))
@@ -46,6 +46,8 @@
              routes)))
     (testing "the interrupted-stream event is data, with room for the gateway's message"
       (is (= {:event "error" :data {:type "error" :error {:type "api_error"}}} stream-interrupted)))
+    (testing "given the claude declaration → a stopped gateway drains for 5000 ms"
+      (is (= 5000 drain-ms)))
     (testing "the provider selectors of Claude Code 2.1.332, none of them a credential or the base URL"
       (is (= #{"CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_VERTEX" "CLAUDE_CODE_USE_FOUNDRY"
                "CLAUDE_CODE_USE_ANTHROPIC_AWS" "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"

@@ -52,6 +52,9 @@ did not read as EDN.
 4. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet says `release!` stops the
    sidecar before it reads the evidence, gives the stop's grace and the drained-line and count checks, and names where
    the drain time comes from.
+5. `llm/backends.edn`: the `:claude` backend's `:gateway` map declares `:drain-ms 5000`, the value `drain-ms` reads,
+   and the map's comment says what it is. `default-drain-ms` stays the named fallback for a declaration without one.
+   Annex A says the map's `:drain-ms` is 5000.
 
 The order on release is the one §5.8.9 sets: the capsule is removed first, then the sidecar is stopped, read and
 removed. Removing the capsule is `release-environment!`'s step, which S2b-3 wires; this PR covers the sidecar's
@@ -92,18 +95,18 @@ part of that order.
    2. With a request held and the sidecar killed (`podman kill`) before `release!`, release returned
       `:not-drained` and still removed the sidecar and the network.
    3. Nothing carrying the probe's label was left after either case.
+4. `backend-gateway-test` (llm): the `:claude` declaration's `:drain-ms` is 5000.
 
 ## Deployment Plan
 
 No runtime change: nothing calls `start!` or `release!` yet.
 
-Merge order: this PR merges right after #3348, and S2b-3, the first caller of `start!` and `release!`, stacks on
-it. So no caller reaches main without this fix. When #3348 merges, this PR is retargeted to main. Before it merges,
-main is merged in, which brings #3311's `:gateway` map. `:drain-ms 5000` is then added to that map in backends.edn,
-with its llm test. If #3384, the backends.edn schema, has merged by then, the same commit adds
-`[:drain-ms {:optional true} pos-int?]` to `backend-schema/Gateway`: that map is closed, so backends.edn with the
-field and no schema entry fails to load. `default-drain-ms` is then deleted if the schema supplies the default;
-otherwise it stays as the only fallback.
+Merge order: this PR merges right after #3348, and S2b-3, the first caller of `start!` and `release!`, stacks on it.
+So no caller reaches main without this fix. When #3348 merges, this PR is retargeted to main. Main came in
+through #3342, with #3311's `:gateway` map, and that map now declares `:drain-ms 5000`, with its llm test. #3384, the
+backends.edn schema, closes the `Gateway` map, so it needs `[:drain-ms {:optional true} pos-int?]`, or backends.edn
+with the field fails to load. If #3384 merges first without the entry, this PR adds it when it takes main.
+`default-drain-ms` stays the named fallback for a declaration without `:drain-ms`.
 
 ## Related Issues/PRs
 

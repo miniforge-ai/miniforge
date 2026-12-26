@@ -1709,7 +1709,7 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   checks (`request.clj`), response rules
   (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code loads
-  it yet; `request.clj` and `resolve-gateway` take a map of its shape. The map has no `:drain-ms` field yet.
+  it yet; `request.clj` and `resolve-gateway` take a map of its shape. Its `:drain-ms` is 5000.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
