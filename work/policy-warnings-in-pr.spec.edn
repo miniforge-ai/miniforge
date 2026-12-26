@@ -23,7 +23,7 @@
  ["This is one task: plan exactly one"
   "Read `[:execution/phase-results <phase> :phase/gate-warnings]` for `:verify` and then `:review`. It is a vector of `{:gate <keyword> :warnings [...]}`. Take the `:message` of each warning of the gates `:policy-verify` and `:policy-review` that has a `:code`, the rule's id. The warning that a run had no policy pack has none"
   "Add them, each once, after the reviewer's own issues, to the `:review/warnings` of the `:review` artifact that `release_state.clj` builds. A plain string is a valid entry: `release-executor` renders it as it is"
-  "A review with no issue of its own still gets the artifact when a policy gate warned. With no warning from either, there is no `:review` artifact, as now"
+  "A review with no issue of its own still gets the artifact when a policy gate warned. The artifact also carries the reviewer's blocking findings on files outside the change, `:review/out-of-scope-observations`, and exists when there are only those: keep that. With no issue, no such finding and no policy warning, there is no `:review` artifact, as now"
   "GitHub refuses a PR body of more than 65536 characters. Keep the text of the added warnings under a limit set in `defaults.edn`, 20000 characters. When some are left out, a last entry says how many and that the run's checkpoint has them"
   "Do not change the release-executor component: `metadata.clj` is over the layer limit already"
   "Leave `implement_context/prior-gate-warnings` as it is: the implementer is not asked to fix these"
@@ -35,7 +35,8 @@
   "A warning that verify and review both raised is there once"
   "Warnings of other gates, and the one for a run without a policy pack, are not there"
   "Warnings over the character limit are left out, and the last entry gives their number"
-  "A run without warnings and without reviewer issues has no `:review` artifact"]
+  "A review with only out-of-scope findings, in a run without policy warnings, has the same `:review` artifact as today"
+  "A run without policy warnings, reviewer issues and out-of-scope findings has no `:review` artifact"]
 
  ;; The JVM queue on the development host counts towards both limits.
  :spec/test-timeout-ms 7200000

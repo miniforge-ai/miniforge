@@ -56,8 +56,9 @@ Release adds the policy gates' warnings to the PR's list of known issues.
 ### The ledger
 
 The ledger holds the judge's verdicts for a repository, on the operator's machine. A
-verdict belongs to one file content and one rule text. When either changes, the file is
-due again for that rule. This is how a changed rule reaches old code.
+verdict belongs to one file content and to what the judge was asked about one rule: the
+rule's text and the instructions around it. When either changes, the file is due again for
+that rule. This is how a changed rule reaches old code.
 
 Runs add their verdicts to the ledger. The gate never reads it: a local run's agent can
 write to the operator's home directory, and a stored verdict must not pass a change.
@@ -73,9 +74,10 @@ still due.
 
 `mf hygiene` runs the scan, picks the rule with the most findings, and prints the fix it
 would make for a few files. With `--fix` it starts a normal run for it, which goes through
-all gates and opens a PR. It starts none while an earlier hygiene PR is open, and it does
-not try a finding twice until the file or the rule changes. One call is one pass, so cron
-can drive it.
+all gates and opens a PR. It starts none while an earlier hygiene PR is open or another
+pass is fixing the same repository on that machine, and it does not try a finding twice
+until the file or the rule changes. The report works for any path, `--fix` only from the
+root of the repository it fixes. One call is one pass, so cron can drive it.
 
 ## Cost
 
@@ -83,7 +85,8 @@ A judge call sends the rules, 67 KB of text, and one file. At 4 bytes per token 
 prices in `llm/cost-table.edn` for `claude-sonnet-4-6`, that is about 0.06 USD per file
 with no prompt caching. The 5,269 Clojure files in this repository's components, bases and
 projects come to roughly 300 USD, once. After that a pass pays only for files and rules
-that changed.
+that changed. A change of the judge's own instructions makes every file due, and so costs a
+full pass again.
 
 The limits are settings with low defaults: 25 files per pass, 5 files per PR, 1 open PR.
 Fixing is off by default.
@@ -91,8 +94,9 @@ Fixing is off by default.
 ## Limits
 
 1. The judge misses some violations, so an empty report is not proof.
-2. The ledger is per machine. Two machines that scan the same repository both pay, and a CI
-   runner that starts clean each time must keep the ledger between passes.
+2. The ledger and the lock are per machine. Two machines that scan the same repository both
+   pay, and two that fix it at the same time can each open a PR. A CI runner that starts
+   clean each time must keep the ledger between passes.
 3. Files of 50 KB or more are not judged, by the gate or the scan. The scan counts them.
 
 ## Order of work
