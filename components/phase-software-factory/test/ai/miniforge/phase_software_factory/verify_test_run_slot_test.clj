@@ -128,6 +128,20 @@
              60001))
       (is (= verify/default-test-timeout-ms (timeout (verify-ctx nil)))))))
 
+(deftest ^{:stratum 1} test-the-test-command-gets-the-runs-deadline
+  (testing "given a run with a deadline → the test command gets it, so its waits after
+            the process exits end by then; with no deadline it gets none"
+    (let [deadline (fn [ctx]
+                     (let [seen (atom ::none)]
+                       (with-redefs [verify/run-tests! (fn [_ & {:keys [deadline-ms]}]
+                                                         (reset! seen deadline-ms)
+                                                         passing-run)]
+                         (verify/enter-verify ctx))
+                       @seen))
+          deadline-ms (+ (System/currentTimeMillis) 60000)]
+      (is (= deadline-ms (deadline (assoc (verify-ctx nil) :execution/time-limit {:deadline-ms deadline-ms}))))
+      (is (nil? (deadline (verify-ctx nil)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} enter-verify-runs-the-tests-holding-a-slot-test
