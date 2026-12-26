@@ -28,8 +28,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor-schema :as descriptor-schema]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
-    :refer [basic-auth env-file-path fake-token git-config-of inspect-env-result private-fn
-            recorded-remote-executor supported-kinds-under-test token-in?]]
+    :refer [after-clean-listing basic-auth env-file-path fake-token git-config-of inspect-env-result
+            private-fn recorded-remote-executor supported-kinds-under-test token-in?]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as oci-git]
@@ -566,8 +566,9 @@
     (let [seen (atom [])]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
-                                                (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container (after-clean-listing
+                                               (fn [_d _id _cmd opts _started] (swap! seen conj opts)
+                                                 (result/ok {:exit-code 0})))]
         (let [executor (recorded-remote-executor)]
           (proto/execute! executor "c1" ["git" "push"] {:git-credentials? true
                                                         :env {"GH_TOKEN" "t"}})
@@ -577,24 +578,27 @@
           (is (contains? (git-config-of (:env with-creds)) "http.https://github.com/.extraheader"))
           (is (= {"GH_TOKEN" "t"} (:env without))))))))
 
-(deftest ^{:stratum 0} execute-git-credentials-keeps-callers-git-config-test
-  (testing "a caller's own GIT_CONFIG_* block (release's push retry) is kept
-            alongside the recorded remote's, renumbered after it so the
-            caller's settings win, rather than overwritten"
+(deftest ^{:stratum 0} test-a-callers-git-config-follows-the-credential-and-precedes-the-locks
+  (testing "given a caller's own GIT_CONFIG_* block (release's push retry) → kept, numbered
+            after the recorded remote's so it wins over them, and before the locks, which win last"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
-                                                (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container (after-clean-listing
+                                               (fn [_d _id _cmd opts _started] (reset! seen opts)
+                                                 (result/ok {:exit-code 0})))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"]
                         {:git-credentials? true
                          :env {"GH_TOKEN"           "t"
                                "GIT_CONFIG_COUNT"   "1"
                                "GIT_CONFIG_KEY_0"   "url.https://github.com/.insteadOf"
                                "GIT_CONFIG_VALUE_0" "git@github.com:"}})
-        (let [entries ((private-fn 'git-config-entries) (:env @seen))]
-          (is (= ["url.https://github.com/.insteadOf" "git@github.com:"] (last entries)))
-          (is (some #{["core.hooksPath" "/dev/null"]} entries))
+        (let [entries ((private-fn 'git-config-entries) (:env @seen))
+              at      #(.indexOf ^java.util.List (vec entries) %)
+              last-at #(.lastIndexOf ^java.util.List (vec entries) %)
+              caller  ["url.https://github.com/.insteadOf" "git@github.com:"]]
+          (is (< (at ["core.hooksPath" "/dev/null"]) (at caller) (last-at ["protocol.allow" "never"])))
+          (is (= ["protocol.https.allow" "always"] (last entries)))
           (is (= "t" (get-in @seen [:env "GH_TOKEN"]))))))))
 
 (deftest ^{:stratum 0} execute-turns-git-tracing-off-for-a-callers-header-test
@@ -609,8 +613,9 @@
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
                     oci-ctr/container-git-count (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
-                                                (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container (after-clean-listing
+                                               (fn [_d _id _cmd opts _started] (swap! seen conj opts)
+                                                 (result/ok {:exit-code 0})))]
         (let [executor (recorded-remote-executor)]
           (proto/execute! executor "c1" ["git" "push"] {:git-credentials? true :env env})
           (proto/execute! executor "c1" ["git" "push"] {:env env})))
@@ -628,8 +633,9 @@
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token    (fn [_url _opts] fake-token)
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container    (fn [_d _id _cmd opts _started] (reset! seen opts)
-                                                   (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container    (after-clean-listing
+                                                  (fn [_d _id _cmd opts _started] (reset! seen opts)
+                                                    (result/ok {:exit-code 0})))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"] {:git-credentials? true})
         (is (= "1" (get-in @seen [:env "GIT_TRACE_REDACT"])))
         (is (= ["0" "0" "0"] (map #(get-in @seen [:env %]) ["GIT_TRACE" "GIT_TRACE_CURL" "GIT_TRACE2_EVENT"])))
@@ -643,8 +649,9 @@
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token    (fn [_url _opts] fake-token)
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container    (fn [_d _id _cmd opts _started] (reset! seen opts)
-                                                   (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container    (after-clean-listing
+                                                  (fn [_d _id _cmd opts _started] (reset! seen opts)
+                                                    (result/ok {:exit-code 0})))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"]
                         {:git-credentials? true
                          :env {:GIT_TRACE_CURL "/tmp/trace" :GIT_TRACE_REDACT "0"}})
@@ -652,11 +659,10 @@
         (is (= "0" (get-in @seen [:env "GIT_TRACE_CURL"])))
         (is (= "1" (get-in @seen [:env "GIT_TRACE_REDACT"])))))))
 
-(deftest ^{:stratum 0} execute-reads-a-numeric-git-config-count-test
-  (testing "a caller's GIT_CONFIG_COUNT given as a number, which the env file
-            writes as its text, is read as that text: with and without
-            :git-credentials? the command runs, gets \"1\" and the caller's
-            header, and runs with git tracing off"
+(deftest ^{:stratum 0} test-a-numeric-git-config-count-is-read-as-its-text
+  (testing "given a caller's GIT_CONFIG_COUNT as a number, which the env file writes as its
+            text → with and without :git-credentials? the command runs with the caller's
+            header first and git tracing off; without, the count is \"1\""
     (let [seen   (atom [])
           header "Authorization: Basic eC1hY2Nlc3MtdG9rZW46dA=="
           env    {"GIT_CONFIG_COUNT"   1
@@ -664,22 +670,22 @@
                   "GIT_CONFIG_VALUE_0" header}]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
                     oci-ctr/container-git-count (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (swap! seen conj opts)
-                                                (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container (after-clean-listing
+                                               (fn [_d _id _cmd opts _started] (swap! seen conj opts)
+                                                 (result/ok {:exit-code 0})))]
         (let [executor (recorded-remote-executor)]
           (doseq [opts [{:git-credentials? true :env env} {:env env}]]
             (is (result/ok? (proto/execute! executor "c1" ["git" "push"] opts))))))
       (is (= 2 (count @seen)))
       (doseq [{e :env} @seen]
-        (is (= "1" (get e "GIT_CONFIG_COUNT")))
-        (is (= header (get e "GIT_CONFIG_VALUE_0")))
-        (is (= "0" (get e "GIT_TRACE2_EVENT")))))))
+        (is (= ["http.https://github.com/.extraHeader" header] (first ((private-fn 'git-config-entries) e))))
+        (is (= "0" (get e "GIT_TRACE2_EVENT"))))
+      (is (= "1" (get-in (second @seen) [:env "GIT_CONFIG_COUNT"]))))))
 
-(deftest ^{:stratum 0} credential-env-follows-the-containers-git-config-test
-  (testing "the credential's GIT_CONFIG_* entries are numbered after the
-            tuple the container's own env sets (an image's http.proxy), so
-            the exec's GIT_CONFIG_COUNT keeps it rather than replacing it,
-            and that tuple is not sent again"
+(deftest ^{:stratum 0} test-the-credential-env-follows-the-containers-git-config
+  (testing "given a container env with its own GIT_CONFIG_* tuple (an image's http.proxy) →
+            the credential's entries are numbered after it, so the exec's GIT_CONFIG_COUNT
+            keeps it rather than replacing it, and that tuple is not sent again"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
                     oci-run/run-runtime-timed (fn [_ms _d & args]
@@ -687,16 +693,16 @@
                                                   (inspect-env-result "PATH=/bin" "GIT_CONFIG_COUNT=1"
                                                                       "GIT_CONFIG_KEY_0=http.proxy"
                                                                       "GIT_CONFIG_VALUE_0=http://proxy:3128")))
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
-                                                (result/ok {:exit-code 0}))]
+                    oci-ctr/exec-in-container (after-clean-listing
+                                               (fn [_d _id _cmd opts _started] (reset! seen opts)
+                                                 (result/ok {:exit-code 0})))]
         (proto/execute! (recorded-remote-executor) "c1" ["git" "push"] {:git-credentials? true})
-        (let [env (:env @seen)
-              n   (parse-long (get env "GIT_CONFIG_COUNT"))]
+        (let [env (:env @seen)]
           (is (not (contains? env "GIT_CONFIG_KEY_0"))
               "the container's own entry stays in its env, not sent again")
           (is (= "core.hooksPath" (get env "GIT_CONFIG_KEY_1")))
-          (is (= (str "Authorization: Basic " (basic-auth "x-access-token" fake-token))
-                 (get env (str "GIT_CONFIG_VALUE_" (dec n)))))
+          (is (some #{(str "Authorization: Basic " (basic-auth "x-access-token" fake-token))}
+                    (map second ((private-fn 'git-config-entries) env))))
           (is (not (contains? env "PATH"))))))))
 
 (deftest ^{:stratum 0} persist-without-push-resolves-no-token-test
@@ -813,21 +819,22 @@
       (is (= [["http.proxy" "http://proxy.example:3128"]]
              ((private-fn 'git-config-entries) plain))))))
 
-(deftest ^{:stratum 0} execute-git-credentials-keeps-keyword-keyed-git-config-test
-  (testing "with :git-credentials? and no recorded credential, a caller's
-            keyword-keyed GIT_CONFIG_* entries still reach the command"
+(deftest ^{:stratum 0} test-a-callers-keyword-keyed-git-config-reaches-a-credentialed-command
+  (testing "given :git-credentials? and no credential resolved → a caller's keyword-keyed
+            GIT_CONFIG_* entries still reach the command, first"
     (let [seen (atom nil)]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
                     oci-ctr/container-git-count (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd opts _started] (reset! seen opts)
-                                                (result/ok {:exit-code 0}))]
-        (proto/execute! (oci-cli/create-docker-executor {:image "test:latest"}) "c1" ["git" "push"]
+                    oci-ctr/exec-in-container (after-clean-listing
+                                               (fn [_d _id _cmd opts _started] (reset! seen opts)
+                                                 (result/ok {:exit-code 0})))]
+        (proto/execute! (recorded-remote-executor) "c1" ["git" "push"]
                         {:git-credentials? true
                          :env {:GIT_CONFIG_COUNT   "1"
                                :GIT_CONFIG_KEY_0   "url.https://github.com/.insteadOf"
                                :GIT_CONFIG_VALUE_0 "git@github.com:"}})
-        (is (= [["url.https://github.com/.insteadOf" "git@github.com:"]]
-               ((private-fn 'git-config-entries) (:env @seen))))))))
+        (is (= ["url.https://github.com/.insteadOf" "git@github.com:"]
+               (first ((private-fn 'git-config-entries) (:env @seen)))))))))
 
 (deftest ^{:stratum 0} persist-and-restore-use-the-clone-url-without-a-credential-test
   (testing "with no HTTP credential, persist and restore go to the URL bootstrap

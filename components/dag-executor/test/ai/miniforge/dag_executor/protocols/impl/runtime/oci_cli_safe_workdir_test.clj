@@ -8,7 +8,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :refer [recorded-remote-executor]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :refer [after-clean-listing recorded-remote-executor]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
@@ -78,30 +78,37 @@
   (let [push-retry {"GIT_CONFIG_COUNT" "2" "GIT_CONFIG_KEY_0" "url.https://github.com/.insteadOf"
                     "GIT_CONFIG_VALUE_0" "git@github.com:" "GIT_CONFIG_KEY_1" "http.https://github.com/.extraHeader"
                     "GIT_CONFIG_VALUE_1" ""}
+        retry-at-1 {"GIT_CONFIG_KEY_1" "url.https://github.com/.insteadOf" "GIT_CONFIG_VALUE_1" "git@github.com:"
+                    "GIT_CONFIG_KEY_2" "http.https://github.com/.extraHeader" "GIT_CONFIG_VALUE_2" ""}
+        first-lock "core.hooksPath"
         run!       (fn [executor opts]
                      (let [seen (atom nil) inspects (atom [])]
                        (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)
                                      oci-ctr/container-git-count (fn [_ id _] (swap! inspects conj id) 1)
-                                     oci-ctr/exec-in-container (fn [_d _id _cmd o _started] (reset! seen o)
-                                                                 (result/ok {:exit-code 0}))]
+                                     oci-ctr/exec-in-container (after-clean-listing
+                                                                (fn [_d _id _cmd o _started] (reset! seen o)
+                                                                  (result/ok {:exit-code 0})))]
                          (proto/execute! executor "c1" ["git" "push"] opts))
-                       [(git-config (:env @seen)) @inspects]))]
-    (testing "given no credential, with or without :git-credentials? → numbered after the container's one entry"
-      (doseq [executor [(oci-cli/create-docker-executor {:image "test:latest"}) (recorded-remote-executor)]
-              opts     [{:git-credentials? true :env push-retry} {:env push-retry}]]
-        (is (= [{"GIT_CONFIG_COUNT" "3"
-                 "GIT_CONFIG_KEY_1" "url.https://github.com/.insteadOf" "GIT_CONFIG_VALUE_1" "git@github.com:"
-                 "GIT_CONFIG_KEY_2" "http.https://github.com/.extraHeader" "GIT_CONFIG_VALUE_2" ""}
-                ["c1"]]
-               (run! executor opts))
-            (pr-str opts))))
+                       [(git-config (:env @seen)) @inspects]))
+        plain      (oci-cli/create-docker-executor {:image "test:latest"})]
+    (testing "given no credential and no :git-credentials? → numbered after the container's one entry"
+      (doseq [executor [plain (recorded-remote-executor)]]
+        (is (= [(merge {"GIT_CONFIG_COUNT" "3"} retry-at-1) ["c1"]] (run! executor {:env push-retry})))))
+    (testing "given :git-credentials? and no credential → the same entries, then the locks"
+      (let [[config inspects] (run! (recorded-remote-executor) {:git-credentials? true :env push-retry})]
+        (is (= retry-at-1 (select-keys config (keys retry-at-1))))
+        (is (= first-lock (get config "GIT_CONFIG_KEY_3")))
+        (is (= ["c1"] inspects))))
     (testing "given a count of its own and no entries → the container's count, so its entries stay"
-      (doseq [opts [{:git-credentials? true :env {"GIT_CONFIG_COUNT" "0"}} {:env {"GIT_CONFIG_COUNT" ""}}]]
-        (is (= [{"GIT_CONFIG_COUNT" "1"} ["c1"]] (run! (oci-cli/create-docker-executor {:image "test:latest"}) opts))
-            (pr-str opts))))
-    (testing "given a command with no git config of its own, with or without :git-credentials? → no inspect"
-      (doseq [opts [{:env {"A" "1"}} {:git-credentials? true :env {"A" "1"}}]]
-        (is (= [{} []] (run! (oci-cli/create-docker-executor {:image "test:latest"}) opts)) (pr-str opts))))))
+      (is (= [{"GIT_CONFIG_COUNT" "1"} ["c1"]] (run! plain {:env {"GIT_CONFIG_COUNT" ""}})))
+      (is (= first-lock (get-in (run! (recorded-remote-executor) {:git-credentials? true :env {"GIT_CONFIG_COUNT" "0"}})
+                                [0 "GIT_CONFIG_KEY_1"]))))
+    (testing "given a command with no git config of its own → no inspect without :git-credentials?;
+              with it, the locks after the container's entry"
+      (is (= [{} []] (run! plain {:env {"A" "1"}})))
+      (let [[config inspects] (run! (recorded-remote-executor) {:git-credentials? true :env {"A" "1"}})]
+        (is (= first-lock (get config "GIT_CONFIG_KEY_1")))
+        (is (= ["c1"] inspects))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
