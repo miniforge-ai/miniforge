@@ -22,23 +22,34 @@
 
    Every git call is built by `git-argv` (--literal-pathspecs, unquoted
    paths, no hooks, and for diff --no-textconv --no-ext-diff --text --no-color
-   --inter-hunk-context=0) and run by `run`, where a nonzero exit or an
-   executor error reads as nil. Git runs where the checkout is: through
-   :execution/execute-fn in :execution/capsule-workdir for governed runs,
-   else on the host in :execution/worktree-path, with :execution/git-env
-   as its whole environment when the context gives one (otherwise it
-   inherits this process's, where a GIT_DIR or GIT_WORK_TREE would point
-   it at another checkout).
+   --inter-hunk-context=0) and run by `run`, where a nonzero exit, an
+   executor error, the deadline, the capture limit or an interrupt reads
+   as nil. Git runs where the checkout is: through :execution/execute-fn in
+   :execution/capsule-workdir for governed runs, else on the host in
+   :execution/worktree-path under `subprocess/run-bounded`, with
+   :execution/git-env as its whole environment when the context gives one
+   (otherwise it inherits this process's, where a GIT_DIR or GIT_WORK_TREE
+   would point it at another checkout).
 
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
-   resume-aware candidates), then the environment's base SHA."
-  (:require [ai.miniforge.gate.shell-quote :as shell-quote]
+   resume-aware candidates), then the environment's base SHA. A candidate
+   whose read ends without exiting ends the search with no base.
+
+   A gate check wrapped by `failing-closed` denies when one of its calls
+   ended without exiting (the deadline, the capture limit, an interrupt),
+   with an error marked :check/unfinished. A cleanup command after the
+   reads runs through `cleanup!`, under its own bound and outside that
+   watch."
+  (:require [ai.miniforge.gate.git-change-runner :as runner]
+            [ai.miniforge.gate.git-change-watch :as watch]
+            [ai.miniforge.gate.messages :as messages]
+            [ai.miniforge.gate.shell-quote :as shell-quote]
             [ai.miniforge.gate.timeouts-config :as timeouts-config]
+            [ai.miniforge.logging.interface :as log]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
-            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [slingshot.slingshot :refer [try+]])
   (:import (java.util Base64)))
@@ -138,26 +149,60 @@
 
 (defn ^{:stratum 0} run
   "Run ARGV where CTX's checkout is and return its stdout, or nil when it
-   cannot be run or exits outside OK-EXITS (default 0). Through
-   :execution/execute-fn in :execution/capsule-workdir (the executor's
-   default when absent) for governed runs; otherwise on the host, in
+   cannot be run, is still running at :gate/git-timeout-ms
+   (config/gate/timeouts.edn), outgrows subprocess's capture limit, or
+   exits outside OK-EXITS (default 0). Through :execution/execute-fn in
+   :execution/capsule-workdir (the executor's default when absent) for
+   governed runs; otherwise on the host under `subprocess/run-bounded`, in
    :execution/worktree-path when present, with :execution/git-env (a map)
-   as the environment when present."
+   as the whole environment when present. On an interrupted thread it
+   starts nothing and returns nil. An interrupt while the call waits ends
+   it and returns nil too, unless the command had already exited, when
+   its output can still come back. Either way the thread's interrupt flag
+   stays set, so the next call starts nothing. A call that ends without
+   exiting is noted in a context `failing-closed` gives."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
-   (let [r (try+
-             (if-let [exec! (get ctx :execution/execute-fn)]
-               (let [wd    (get ctx :execution/capsule-workdir)
-                     r     (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
-                                  (shell-quote/command-line argv) (cond-> {} wd (assoc :workdir wd)))]
-                 {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
-                  :out  (str (get-in r [:data :stdout] ""))})
-               (let [dir (get ctx :execution/worktree-path)
-                     env (get ctx :execution/git-env)]
-                 (apply shell/sh (concat argv (when dir [:dir (str dir)]) (when env [:env env])))))
-             (catch Exception _ nil))]
+   (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))]
      (when (contains? ok-exits (:exit r))
        (str (:out r))))))
+
+(defn- ^{:stratum 0} cleanup-ending
+  "How R, a cleanup command's result from `runner/attempt`, ended, as the
+   cleanup-failed message names it. Nil R, an executor that threw, reads
+   as not started."
+  [r]
+  (let [outcome (get r :outcome :not-started)
+        bound   (:gate/cleanup-timeout-ms timeouts-config/timeouts)]
+    (cond
+      (= :exited outcome)                           (messages/t :git-change/exited {:exit (get r :exit)})
+      (contains? watch/unfinished-outcomes outcome) (watch/reason bound outcome)
+      :else                                         (messages/t :git-change/not-started))))
+
+(defn ^{:stratum 0} watch-only
+  "CTX with only what `failing-closed` added to it: the context for a call
+   that runs in this process's directory but still counts for the check."
+  [ctx]
+  (watch/watch-of ctx))
+
+(defn ^{:stratum 0} unfinished-denial
+  "The denial of a check whose calls ended with OUTCOMES without exiting:
+   one error of TYPE whose MESSAGE-KEY text names the reasons. The text is
+   also its :check/unfinished, so no phase asks the implementer to fix it."
+  [type message-key outcomes]
+  (let [reasons (map (partial watch/reason (:gate/git-timeout-ms timeouts-config/timeouts)) (sort outcomes))
+        text    (messages/t message-key {:reasons (str/join "; " reasons)})]
+    {:passed? false
+     :errors  [{:type type :message text :check/unfinished text}]}))
+
+(defn ^{:stratum 0} marked-per-run
+  "CHECK's result for ARTIFACT on CTX with every error marked
+   :check/from-failed-read when one of the run's watched calls ended
+   without exiting (`watch/unfinished?`): for a check that marks its
+   errors per run, not per read."
+  [check artifact ctx]
+  (cond-> (check artifact ctx)
+    (watch/unfinished? ctx) (update :errors (partial mapv #(assoc % :check/from-failed-read true)))))
 
 (defn ^{:stratum 0} git-argv
   "The argv for `git SUB ARGS` with the safe defaults every call gets."
@@ -240,16 +285,23 @@
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range
-   `A...B` (a resumed workspace) resolves to the merge base of A and B."
+   `A...B` (a resumed workspace) resolves to the merge base of A and B.
+   Each read runs and is noted as `run` runs it. One that ends without
+   exiting (`watch/unfinished-outcomes`) ends the search with nil, so no
+   later candidate, another commit, becomes the base."
   [ctx candidates]
-  (some (fn [ref]
-          (let [[a b] (str/split ref #"\.\.\." 2)]
-            (some-> (run ctx (if b
-                               (git-argv "merge-base" a b)
-                               (git-argv "rev-parse" "--verify" "--quiet" (str ref "^{commit}"))))
-                    str/trim
-                    not-empty)))
-        (filter #(and (string? %) (not (str/blank? %))) candidates)))
+  (reduce (fn [_ ref]
+            (let [[a b] (str/split ref #"\.\.\." 2)
+                  argv  (if b
+                          (git-argv "merge-base" a b)
+                          (git-argv "rev-parse" "--verify" "--quiet" (str ref "^{commit}")))
+                  r     (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))
+                  sha   (when (= 0 (:exit r)) (not-empty (str/trim (str (:out r)))))]
+              (cond
+                sha                                                (reduced sha)
+                (contains? watch/unfinished-outcomes (:outcome r)) (reduced nil))))
+          nil
+          (filter #(and (string? %) (not (str/blank? %))) candidates)))
 
 (defn ^{:stratum 1} changed-paths
   "The paths CTX's checkout changes against BASE and still holds: tracked
@@ -317,13 +369,47 @@
       (get-in ctx [:execution/base-texts path])
       (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
 
+(defn ^{:stratum 1} cleanup!
+  "Run ARGV, a cleanup command such as a removal, where CTX's checkout is,
+   as `run` does, but under :gate/cleanup-timeout-ms
+   (config/gate/timeouts.edn) and outside any `failing-closed` watch, so
+   how it ends never changes a gate's verdict. Any ending but exit 0 is
+   logged as a cleanup failure on CTX's :execution/logger. Returns nil."
+  [ctx argv]
+  (let [r (runner/attempt ctx argv (:gate/cleanup-timeout-ms timeouts-config/timeouts))]
+    (when-not (= 0 (get r :exit))
+      (log/warn (get ctx :execution/logger) :gate :gate/cleanup-failed
+                {:message (messages/t :git-change/cleanup-failed {:command (str/join " " argv)
+                                                                  :ending  (cleanup-ending r)})
+                 :data    {:argv argv :outcome (get r :outcome) :exit (get r :exit)}}))
+    nil))
+
+(defn ^{:stratum 1} checked
+  "CHECK's result for ARTIFACT on CTX, or, when a call `run` made for it
+   ended without exiting, `unfinished-denial` of TYPE and MESSAGE-KEY with
+   the result's errors that a completed read found: those without
+   :check/from-failed-read, which a check sets on an error a failed or
+   unfinished read made."
+  [check type message-key artifact ctx]
+  (let [[result outcomes] (watch/watched ctx (partial check artifact))]
+    (if (seq outcomes)
+      (update (unfinished-denial type message-key outcomes) :errors into
+              (remove :check/from-failed-read) (get result :errors))
+      result)))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} failing-closed
+  "CHECK as a gate check (fn [artifact ctx]) that is `checked`: a check
+   that could not read what it checks has not passed."
+  [check type message-key]
+  (partial checked check type message-key))
 
 (defn ^{:stratum 2} base-or-head
   "The commit a gate that reads CTX's checkout measures it from: the first
    resolvable of `base-candidates`, then HEAD, so a run with no resolvable
    base still has its uncommitted and untracked changes read. Nil when not
-   even HEAD resolves."
+   even HEAD resolves, or a candidate's read ends without exiting."
   [artifact ctx]
   (resolve-base ctx (concat (base-candidates artifact ctx) ["HEAD"])))
 
@@ -332,7 +418,8 @@
    resolvable of `base-candidates`, for the files that base already had:
    `--diff-filter=M` leaves out a file the change created, which is all
    the change's. Run where the checkout is. Nil when CTX names no
-   checkout, no base resolves, git cannot diff, or no such file changed."
+   checkout, no base resolves (`resolve-base`), git cannot diff, or no
+   such file changed."
   [artifact ctx paths]
   (when-let [base (and (seq paths) (checkout? ctx) (resolve-base ctx (base-candidates artifact ctx)))]
     (some-> (run ctx (apply git-argv "diff" "--diff-filter=M" base "--" paths))

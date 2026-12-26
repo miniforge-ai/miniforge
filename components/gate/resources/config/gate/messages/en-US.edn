@@ -51,6 +51,10 @@
   :stale-references/git-unavailable
   "git unavailable or the worktree is not a git repository — stale-references check skipped"
 
+  ;; Stale-references gate — a command it runs ended without exiting
+  :stale-references/git-unfinished
+  "A command the stale-references check runs did not finish ({reasons}), so whether this change leaves stale references is unknown."
+
   ;; Stale-references gate — changed files carried no readable content
   :stale-references/no-content
   "Changed files carried no readable after-content — stale-references check skipped"
@@ -86,6 +90,30 @@
   ;; Lint gate — :lint/linters at the base commit fails its schema
   :lint/invalid
   "{path} at the task's base commit declares :lint/linters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
+
+  ;; Lint gate — a command it runs ended without exiting
+  :lint/git-unfinished
+  "A command the lint check runs did not finish ({reasons}), so whether this change passes the repository's declared linters is unknown."
+
+  ;; Gate commands run through git-change — how one ended without exiting
+  :git-change/timed-out
+  "stopped at its {timeout-ms} ms deadline"
+
+  :git-change/overflowed
+  "stopped when its output passed the size limit"
+
+  :git-change/interrupted
+  "interrupted"
+
+  ;; Gate cleanup commands run through git-change/cleanup! — a log entry for one that did not succeed
+  :git-change/cleanup-failed
+  "A gate's cleanup command ({command}) did not succeed: {ending}. The gate's verdict stands; what it removes may be left behind."
+
+  :git-change/exited
+  "exited {exit}"
+
+  :git-change/not-started
+  "could not start"
 
   ;; Lint gate — git could not list the files the change touches
   :lint/no-changes

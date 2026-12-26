@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.timeouts-config-test
-  "The gates' read deadlines come only from config/gate/timeouts.edn: a
-   missing key or a bad value is refused."
+  "The gates' deadlines come only from config/gate/timeouts.edn: a missing
+   key or a bad value is refused."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.gate.timeouts-config :as sut]
@@ -25,14 +25,29 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} test-the-shipped-deadlines-are-the-ones-loaded
+(def ^{:stratum 0} ^:private valid
+  "A timeouts.edn every key of which `Timeouts` takes, each at its least."
+  {:gate/capsule-read-timeout-ms 1 :gate/git-timeout-ms 1 :gate/cleanup-timeout-ms 1})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-shipped-deadlines-are-the-ones-loaded
   (testing "given the shipped file → its values, checked, are the ones loaded"
     (is (= (config/load-config-resource sut/config-path) sut/timeouts))
-    (is (pos-int? (:gate/capsule-read-timeout-ms sut/timeouts)))))
+    (is (every? pos-int? (map sut/timeouts (keys valid))))))
 
-(deftest ^{:stratum 0} test-a-missing-key-or-a-bad-value-is-refused
-  (testing "given a missing key, or a deadline that is not a positive whole number of milliseconds → refused"
-    (doseq [timeouts [{} {:gate/capsule-read-timeout-ms 0} {:gate/capsule-read-timeout-ms -1}
-                      {:gate/capsule-read-timeout-ms 1.5} {:gate/capsule-read-timeout-ms "60000"}
-                      {:gate/capsule-read-timeout-ms nil}]]
-      (is (thrown? Exception (sut/configured-timeouts timeouts)) (pr-str timeouts)))))
+(deftest ^{:stratum 1} test-a-missing-key-or-a-bad-value-is-refused
+  (testing "given every key at its least, or one deadline at Integer/MAX_VALUE → taken"
+    (is (= valid (sut/configured-timeouts valid)))
+    (doseq [k (keys valid)]
+      (is (= Integer/MAX_VALUE (get (sut/configured-timeouts (assoc valid k Integer/MAX_VALUE)) k)) (str k))))
+  (testing "given one key left out → refused"
+    (doseq [k (keys valid)]
+      (is (thrown? Exception (sut/configured-timeouts (dissoc valid k))) (str k))))
+  (testing "given one deadline that is not a positive whole number of milliseconds → refused"
+    (doseq [k   (keys valid)
+            bad [0 -1 1.5 "60000" nil]]
+      (is (thrown? Exception (sut/configured-timeouts (assoc valid k bad))) (pr-str k bad))))
+  (testing "given one deadline past Integer/MAX_VALUE → refused"
+    (doseq [k (keys valid)]
+      (is (thrown? Exception (sut/configured-timeouts (assoc valid k (inc Integer/MAX_VALUE)))) (str k)))))
