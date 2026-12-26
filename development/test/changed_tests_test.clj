@@ -70,6 +70,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} commit!
+  "Commit a change to `path` in `dir`."
+  [dir path]
+  (write! dir path)
+  (git! dir "add" "-A")
+  (git! dir "commit" "-q" "-m" path))
+
 (deftest ^{:stratum 1} test-bb-test-runs-the-development-tests-when-they-are-needed
   (let [stable ["bb" "scripts/test-since-stable.bb"]
         skipped (msg/t :changed-tests/development-skipped)]
@@ -128,10 +135,30 @@
         (git! dir "commit" "-q" "-m" "unrelated")
         (is (nil? (changed-in dir)))))))
 
+(deftest ^{:stratum 2} test-the-stable-tag-is-the-one-polylith-takes
+  (with-repository
+    (fn [dir]
+      (git! dir "checkout" "-q" "-b" "side")
+      (run! #(commit! dir %) ["side.txt" "more.txt" "still-more.txt" "tasks/side.clj"])
+      (git! dir "tag" "stable-side")
+      ;; Without a stable tag outside HEAD's history, git describe takes the
+      ;; first one in the log too.
+      (commit! dir "unmerged.txt")
+      (git! dir "tag" "stable-unmerged")
+      (git! dir "checkout" "-q" "-")
+      (commit! dir "main.txt")
+      (git! dir "tag" "stable-main")
+      (git! dir "merge" "-q" "--no-edit" "stable-side")
+      (testing "given a merge of two branches with a stable tag each → the first in `git log` counts, not the one with the fewest commits since"
+        (is (= #{"side.txt" "more.txt" "still-more.txt" "tasks/side.clj"} (changed-in dir)))))))
+
 (deftest ^{:stratum 2} test-git-reads-the-repository-it-is-pointed-at
   (with-repository
     (fn [dir]
       (git! dir "tag" "stable-1")
       (testing "given a hook's variables → git gets the environment without them"
         (with-redefs [bb-test-runner/sanitize-git-worktree-env (constantly {"PATH" (System/getenv "PATH") "GIT_DIR" "/nowhere"})]
-          (is (nil? (changed-in dir))))))))
+          (is (nil? (changed-in dir)))))
+      (testing "given an index git cannot read → unknown, though the tag is found"
+        (spit (str (fs/path dir ".git" "index")) "damaged")
+        (is (nil? (changed-in dir)))))))

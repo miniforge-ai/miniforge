@@ -30,7 +30,8 @@ development tests and passed verify twice without running one of them.
    `.github/workflows/`, but the tests also read `.github/actions/` and
    `.github/tool-versions.json`.
 2. `tasks/changed_tests.clj` is new. It asks git for the files changed since the
-   nearest stable tag, runs `scripts/test-since-stable.bb`, and then runs
+   first stable tag in `git log`, the one Polylith compares with, runs
+   `scripts/test-since-stable.bb`, and then runs
    `test-runner/development` or prints that it skipped it. The second suite runs
    whether the first passed or not, and `bb test` fails when either fails. Without a
    stable tag, or when git fails, the development tests run.
@@ -52,14 +53,14 @@ Some development tests also read files inside bricks and projects, such as
 
 ## Testing Plan
 
-1. 5 new tests, 33 assertions, pass under Babashka. They run git in a temporary
+1. 6 new tests, 35 assertions, pass under Babashka. They run git in a temporary
    repository with committed, moved, staged, edited, new and ignored files, a tag
-   that is not a stable one, two stable tags, and a branch without one.
-2. Thirty-three deliberate breakages each fail a test: for example a tag of any
-   name, quoted file names, or a failed first suite that stops the second.
-3. In this checkout the task picks the same tag as Polylith's rule, the first stable
-   tag in `git log`.
-4. `task-messages-test` and the tests that read `bb.edn` and `ci.yml` pass under
+   that is not a stable one, two stable tags, a merge of two branches with a stable
+   tag each, a branch without one, and a damaged index.
+2. Thirty-four deliberate breakages each fail a test: for example a tag of any
+   name, the tag `git describe` picks, quoted file names, or a failed first suite
+   that stops the second.
+3. `task-messages-test` and the tests that read `bb.edn` and `ci.yml` pass under
    Babashka, except one that needs the JVM's class path. CI runs all of them.
 
 ## Deployment Plan

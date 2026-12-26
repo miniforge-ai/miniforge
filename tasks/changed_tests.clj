@@ -45,14 +45,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} changed-paths
-  "The files of the repository at `dir` that differ from the nearest stable
-   tag behind HEAD, the one Polylith compares with: committed, staged,
+  "The files of the repository at `dir` that differ from the stable tag
+   Polylith compares with, the first one in `git log`: committed, staged,
    unstaged and untracked. A renamed file counts under both names. Nil when
    there is no such tag or git fails."
   [dir]
-  (let [matches (map #(str "--match=" %) (bb-test-runner/stable-tag-globs))
-        tag (some-> (apply git dir "describe" "--tags" "--abbrev=0" matches) str/trim)
-        tracked (when tag (git dir "diff" "--name-only" "-z" "--no-renames" (str "refs/tags/" tag) "--"))
+  (let [stable (map #(str "--decorate-refs=refs/tags/" %) (bb-test-runner/stable-tag-globs))
+        log (apply git dir "log" "--format=%H %D" stable)
+        tagged (some->> log (re-find #"(?m)^(\p{XDigit}+) \S") second)
+        tracked (when tagged (git dir "diff" "--name-only" "-z" "--no-renames" tagged "--"))
         untracked (when tracked (git dir "ls-files" "-z" "--others" "--exclude-standard"))]
     (when untracked
       (remove str/blank? (str/split (str tracked untracked) #"\u0000")))))
