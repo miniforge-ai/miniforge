@@ -135,7 +135,14 @@
     (.mkdirs (file "repo" "shared"))
     (link! ".claude" "shared")
     (is (refused? (context-write "shared/settings.local.json")))
+    (is (refused? (context-write "shared/SETTINGS.json")) "by another letter case, before it exists")
     (is (not (:isError (context-write "shared/notes.md")))))
+  (testing "given a config directory by another letter case, or one that is a dangling link → its config file is refused"
+    (link! ".Cursor/cli.json" "../cfg/cursor-cli.json")
+    (is (refused? (context-write "cfg/cursor-cli.json")))
+    (link! ".codex" "made-later")
+    (is (refused? (context-write "made-later/config.toml")))
+    (is (not (:isError (context-write "made-later/notes.md")))))
   (testing "given a dangling link out of the worktree → refused, and nothing made there"
     (link! "out.txt" (str (file "outside.txt")))
     (is (refused? (context-write "out.txt")))
@@ -161,6 +168,18 @@
     (spit (file "broken" ".git") "gitdir: /nowhere\n")
     (serve! (file "broken"))
     (is (refused? (context-write "src/a.clj"))))
+  (testing "given a .git that is a link to nothing → every write is refused"
+    (.mkdirs (file "dangling"))
+    (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))
+    (serve! (file "dangling"))
+    (is (refused? (context-write "metadata/config")))
+    (is (refused? (context-write "src/a.clj"))))
+  (testing "given one in a directory of another repository, which git answers for → where it leads is refused"
+    (.mkdirs (file "repo" "nested"))
+    (link! "nested/.git" "metadata")
+    (serve! (file "repo" "nested"))
+    (is (refused? (context-write "metadata/config")))
+    (is (not (:isError (context-write "src/a.clj")))))
   (testing "given a linked worktree → its files are written, its .git is not"
     (git! (file "repo") "commit" "-q" "--allow-empty" "-m" "seed")
     (git! (file "repo") "worktree" "add" "-q" (str (file "linked")))

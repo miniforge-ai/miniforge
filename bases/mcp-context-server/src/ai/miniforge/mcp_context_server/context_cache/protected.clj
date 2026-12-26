@@ -96,9 +96,13 @@
         :else (.toPath (.getCanonicalFile (.toFile cur)))))))
 
 (defn- ^{:stratum 0} in-repository?
-  "True when `root` or a directory above it has a `.git` entry."
+  "True when `root` or a directory above it has a `.git` entry, a link to
+   nothing included."
   [^Path root]
-  (boolean (some #(.exists (io/file (str %) ".git")) (take-while some? (iterate #(.getParent ^Path %) root)))))
+  (let [entry? (fn [^Path dir]
+                 (let [git (.resolve dir ".git")]
+                   (or (Files/isSymbolicLink git) (.exists (io/file (str git))))))]
+    (boolean (some entry? (take-while some? (iterate #(.getParent ^Path %) root))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -115,27 +119,31 @@
 (defn- ^{:stratum 1} git-dirs
   "Where the git dir, common dir and hooks dir of the repository at `root`
    lead (`landing`), as git prints them, since a `.git` file, a linked
-   worktree and core.hooksPath each move one. [] outside a repository, nil
-   when git cannot answer inside one."
+   worktree and core.hooksPath each move one, and where the worktree's own
+   `.git` leads, which git passes over when it is a link to nothing. nil
+   when git cannot answer inside a repository."
   [^Path root]
   (let [lines (git-lines root)]
-    (cond
-      (= git-dir-count (count lines)) (mapv #(landing (.resolve root ^String %)) lines)
-      (in-repository? root)           nil
-      :else                           [])))
+    (when (or (= git-dir-count (count lines)) (not (in-repository? root)))
+      (mapv #(landing (.resolve root ^String %)) (cons ".git" lines)))))
 
-(defn- ^{:stratum 1} config-files
-  "Where the config files the policy protects lead under `root`
-   (`landing`): of its concrete paths, and the entries of the worktree and
-   of each of those that is a directory, the ones a protected pattern
-   matches. An entry can have a name the concrete paths do not, since the
-   patterns match in any letter case."
-  [root]
-  (let [{:keys [patterns paths]} @policy
-        entries (fn [dir] (map #(str dir (.getName ^File %)) (.listFiles (io/file (str root) dir))))]
-    (->> (concat paths (mapcat entries (cons "" (map #(str % "/") paths))))
-         (filter (fn [p] (some #(re-find % p) patterns)))
-         (mapv #(landing (io/file (str root) %))))))
+(defn- ^{:stratum 1} config-names
+  "The names `reached`, a canonical path, has under the policy's config
+   paths in `root`. Each of those paths, in any letter case, and each entry
+   of one that is a directory, is followed (`landing`): when it leads to
+   `reached`, its name is one, and when it leads to a directory above, its
+   name with the rest of `reached` after it is. With `.claude` a link to
+   `shared`, `shared/settings.json` is also `.claude/settings.json`, whether
+   or not the file exists."
+  [root reached]
+  (let [paths   (:paths @policy)
+        lower   #(.toLowerCase ^String % java.util.Locale/ROOT)
+        entries (fn [dir] (map #(.getName ^File %) (.listFiles (io/file (str root) dir))))
+        config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) (entries ""))))]
+    (for [p     (concat config (mapcat (fn [dir] (map #(str dir "/" %) (entries dir))) config))
+          :let  [tail (below (landing (io/file (str root) p)) reached)]
+          :when tail]
+      (if (= "" tail) p (str p "/" tail)))))
 
 (defn- ^{:stratum 1} protected-name?
   "True when `rel`, a path relative to the worktree, has a `.git` component
@@ -153,17 +161,17 @@
    the repository's metadata is, and when a dangling link on `target` leads
    out of the worktree, which a canonical path alone does not show."
   [root target]
-  (let [absolute #(.toAbsolutePath (.toPath (io/file (str %))))
-        root-c   (canonical root)
-        reached  (landing target)
-        inside   (below root-c reached)
-        dirs     (git-dirs root-c)]
+  (let [given   #(.normalize (.toAbsolutePath (.toPath (io/file (str %)))))
+        root-c  (canonical root)
+        reached (landing target)
+        inside  (below root-c reached)
+        dirs    (git-dirs root-c)]
     (boolean
      (or (nil? dirs)
          (nil? inside)
-         (some protected-name? (keep identity [(below (.normalize ^Path (absolute root)) (.normalize ^Path (absolute target)))
-                                               inside]))
-         (some #(.startsWith ^Path reached ^Path %) (into dirs (config-files root-c)))))))
+         (some protected-name? (concat (keep identity [(below (given root) (given target)) inside])
+                                       (config-names root-c reached)))
+         (some #(.startsWith ^Path reached ^Path %) dirs)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
