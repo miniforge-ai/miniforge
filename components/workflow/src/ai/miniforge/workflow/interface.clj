@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.interface
-  "Canonical public boundary for the workflow component.
+  "API surface class 1 (internal domain boundary): Clojure values and EDN,
+   called in-process. Canonical public boundary for the workflow component.
    Public API groups live under ai.miniforge.workflow.interface.* namespaces,
    while this namespace remains the Polylith entrypoint."
   (:require
@@ -265,6 +266,40 @@
      :executor, :environment-id, :worktree-path or :sandbox-workdir, a
      :resume-workspace or an :expected-start-commit) is refused."
   pipeline/run-pipeline)
+
+(def ^{:stratum 0} with-run-time-limit
+  "OPTS with a governed run's :run-time-limit, computed now. Args:
+   [workflow opts]. Call it before acquiring a run's capsule yourself, and
+   give the capsule `capsule-deadline-ms` of the limit (N11 §2.2)."
+  pipeline/with-run-time-limit)
+
+(def ^{:stratum 0} longest-limit-seconds
+  "The longest time limit, in seconds, a run starting now can have. No
+   args. `mf run --max-time` refuses a longer one."
+  pipeline/longest-limit-seconds)
+
+(def ^{:stratum 0} capsule-deadline-ms
+  "The :deadline-ms for a capsule acquired now under a :run-time-limit,
+   nil without one; its executor gives it the time left at launch. Args:
+   [run-limit]. Throws the run's :anomalies.executor/timeout when the
+   deadline has passed."
+  pipeline/capsule-deadline-ms)
+
+(def ^{:stratum 0} call-before-deadline
+  "[(f) nil] for F, a capsule acquisition a caller runs before the run
+   starts, or [result timeout] when the run's deadline passed before or
+   during it: result is what F returned after the deadline, for the
+   caller to release, else nil. Args: [run-limit f]. Pass a timeout to
+   `run-pipeline` as :execution/timed-out-before-start: the run then
+   fails with it and starts no phase."
+  pipeline/call-before-deadline)
+
+(def ^{:stratum 0} acquisition-timeout
+  "The run's timeout for a capsule acquisition that returned an error
+   result after the deadline of RUN-LIMIT, nil before it. Args: [run-limit
+   failure]. Passed to `run-pipeline` as :execution/timed-out-before-start
+   like `call-before-deadline`'s."
+  pipeline/acquisition-timeout)
 
 (def ^{:stratum 0} build-pipeline
   "Build the interceptor pipeline from a workflow config. Args: [workflow].

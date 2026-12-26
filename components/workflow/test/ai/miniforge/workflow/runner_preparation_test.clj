@@ -78,6 +78,35 @@
             (is (thrown? Exception (invoke))))
           (is (= (if (and acquired (not accepted?)) [[:fixture :fixture]] []) @released)))))))
 
+(deftest ^{:stratum 0} test-a-callers-timeout-acquires-nothing
+  (testing "given opts that carry a caller's timeout → no capsule is
+            acquired, and the run fails with that timeout"
+    (let [calls   (atom 0)
+          timeout {:anomaly/category :anomalies.executor/timeout}]
+      (with-redefs [environment/acquire-execution-environment! (fn [& _] (swap! calls inc) nil)]
+        (let [[acquired opts] (preparation/acquire-environment
+                               {:workflow/id :test} {}
+                               {:execution-mode :governed :execution/timed-out-before-start timeout})]
+          (is (nil? acquired))
+          (is (= timeout (:execution/timed-out-before-start opts)) "the run fails with the caller's timeout")
+          (is (zero? @calls) "a caller that timed out acquiring its capsule gets no other")))))
+  (doseq [[given run-limit] [["the deadline passed" {:time-limit-ms 1000 :deadline-ms 1}]
+                             ["no :run-time-limit, so a deadline in the future" nil]]]
+    (testing (str "given a caller's capsule and timeout with its cause, and " given " → that
+                   timeout is kept, and no egress warning is given for a run that starts no phase")
+      (let [warned  (atom 0)
+            timeout {:anomaly/category :anomalies.executor/timeout :timeout/cause :timeout}]
+        (with-redefs [environment/warn-pre-acquired-egress! (fn [_] (swap! warned inc))]
+          (let [[_ opts] (preparation/acquire-environment
+                          {:workflow/id :test} {}
+                          (cond-> {:execution-mode :governed
+                                   :executor (reify dag-exec/TaskExecutor (executor-type [_] :docker))
+                                   :environment-id "env-1"
+                                   :execution/timed-out-before-start timeout}
+                            run-limit (assoc :run-time-limit run-limit)))]
+            (is (= timeout (:execution/timed-out-before-start opts)))
+            (is (zero? @warned))))))))
+
 (defn- ^{:stratum 0} counting-client
   "A claude client whose exec functions count their calls in `calls` and
    start nothing."

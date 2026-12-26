@@ -34,11 +34,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} longest-limit-seconds
+  "The longest limit, in seconds, of a run started at NOW-MS: one whose
+   deadline in epoch milliseconds still fits in a long."
+  [now-ms]
+  (quot (- Long/MAX_VALUE now-ms) ms-per-second))
+
 (defn ^{:stratum 1} with-run-time-limit
   "OPTS with :run-time-limit {:time-limit-ms limit :deadline-ms deadline}
    for a run started at NOW-MS. A governed run's own deadline is NOW-MS
-   plus WORKFLOW's [:workflow/config :max-total-time-seconds], else the
-   runner default (`defaults/governed-time-limit-seconds`). A
+   plus OPTS' :max-time-seconds (`mf run --max-time`), else WORKFLOW's
+   [:workflow/config :max-total-time-seconds], else the runner default,
+   6 hours (`defaults/governed-time-limit-seconds`). A
    :run-time-limit already in OPTS, a parent run's or the one the CLI set
    before it acquired the capsule, is kept when its deadline is earlier,
    so a run never outlives the run that started it. The limit is the time
@@ -49,9 +56,13 @@
    when it launches."
   [workflow opts now-ms]
   (let [own       (when (= :governed (get opts :execution-mode))
-                    (+ now-ms (* ms-per-second
-                                 (get-in workflow [:workflow/config :max-total-time-seconds]
-                                         (defaults/governed-time-limit-seconds)))))
+                    (let [limit-ms (* ms-per-second
+                                      (get opts :max-time-seconds
+                                           (get-in workflow [:workflow/config :max-total-time-seconds]
+                                                   (defaults/governed-time-limit-seconds))))]
+                      ;; The longest --max-time, checked a moment earlier
+                      ;; (`longest-limit-seconds`), ends at the latest deadline a long holds.
+                      (+ now-ms (min limit-ms (- Long/MAX_VALUE now-ms)))))
         deadlines (keep identity [own (get-in opts [:run-time-limit :deadline-ms])])]
     (if (seq deadlines)
       (let [deadline (apply min deadlines)]

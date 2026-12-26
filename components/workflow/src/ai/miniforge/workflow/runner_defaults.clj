@@ -69,8 +69,9 @@
 (defn ^{:stratum 1} pause-poll-interval-ms [] (get @defaults :pause-poll-interval-ms 1000))
 
 (defn ^{:stratum 1} governed-time-limit-seconds
-  "Wall-clock limit of a governed run whose workflow sets no
-   [:workflow/config :max-total-time-seconds] (`runner-time-limit`):
+  "Wall-clock limit of a governed run given no `mf run --max-time`,
+   whose workflow sets no [:workflow/config :max-total-time-seconds]
+   (`runner-time-limit`):
    defaults.edn's :governed-time-limit-seconds, 6 hours, else
    `default-governed-time-limit-seconds`."
   [] (get @defaults :governed-time-limit-seconds default-governed-time-limit-seconds))

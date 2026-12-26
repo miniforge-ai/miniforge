@@ -86,7 +86,12 @@
   (testing "given a plan file run under a config that requires governed → refused the same way"
     (is (= [1 0] ((juxt :exit :plans) (run-plan-file true {})))))
   (testing "given a local plan file run → the plan runs"
-    (is (= [:no-exit 1] ((juxt :exit :plans) (run-plan-file false {}))))))
+    (is (= [:no-exit 1] ((juxt :exit :plans) (run-plan-file false {})))))
+  (testing "given a plan file run with --max-time → exit 1, the plan never runs, and the
+            refusal says a plan run has no time limit"
+    (let [{:keys [exit plans err]} (run-plan-file false {:max-time "90m"})]
+      (is (= [1 0] [exit plans]))
+      (is (str/includes? err (messages/t :run/max-time-plan {:value "90m"}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

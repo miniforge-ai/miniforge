@@ -50,7 +50,8 @@
    one that also needs an environment is refused
    (`refuse-skipped-environment-conflict!`). A governed capsule acquired
    before the run is warned about for its egress here
-   (`env/warn-pre-acquired-egress!`), since its acquisition did not.
+   (`env/warn-pre-acquired-egress!`), since its acquisition did not,
+   unless the run has timed out by then and starts no phase.
 
    A governed run's opts' carry its :run-time-limit, from now
    (`time-limit/with-run-time-limit`), or the earlier one opts already
@@ -61,7 +62,9 @@
    (`outcome/call-before-deadline`): the run then fails with it and starts
    no phase. An environment acquired by then is still returned, and merged
    into opts', so the run releases it. A run that acquires nothing, with
-   none left, carries the timeout the same way."
+   none left, carries the timeout the same way. A caller that acquired
+   the capsule itself (`mf run --sandbox`) passes its own timeout there,
+   which is kept, with its cause, and nothing is acquired."
   [workflow input opts]
   (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
@@ -69,12 +72,17 @@
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
-  (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
+  (if (or (:skip-environment? opts)
+          (and (:executor opts) (:environment-id opts))
+          (:execution/timed-out-before-start opts))
     (let [opts        (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           [_ timeout] (outcome/call-before-deadline (get opts :run-time-limit) (constantly nil))]
-      (when (and (:executor opts) (:environment-id opts))
+      ;; A run timed out by then, by the caller or here, starts no phase.
+      (when (and (:executor opts) (:environment-id opts)
+                 (not (or timeout (:execution/timed-out-before-start opts))))
         (env/warn-pre-acquired-egress! opts))
-      [nil (cond-> opts timeout (assoc :execution/timed-out-before-start timeout))])
+      ;; A caller's own timeout, with its cause, is kept.
+      [nil (cond-> opts timeout (update :execution/timed-out-before-start #(or % timeout)))])
     (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           run-limit (get opts :run-time-limit)
           repo-url (get opts :repo-url (get input :repo-url))

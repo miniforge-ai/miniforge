@@ -176,6 +176,13 @@ The limits that do apply live in shipped resources:
    block in `components/agent/resources/prompts/*.edn`.
 2. Phase retries: `:budget {:iterations N}` on a phase in the workflow
    definition.
+3. A governed run's time limit: 6 hours, `:governed-time-limit-seconds`
+   in `components/workflow/resources/config/workflow/runner/defaults.edn`.
+   The run, the DAG task runs it starts and its capsule stop at it.
+   `:max-total-time-seconds` in a workflow's `:workflow/config` sets it for
+   that workflow, and `mf run --max-time` for one run: seconds, or minutes
+   or hours with `m` or `h`, such as `90m`. The flag wins. A local run has
+   no time limit, so the flag is refused there.
 
 ## Concurrent test runs
 
