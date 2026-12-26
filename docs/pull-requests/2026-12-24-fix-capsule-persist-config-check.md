@@ -26,6 +26,11 @@ the same check also cover persist and restore.
    `:persist-pending-failed` and restore with `:restore-fetch-failed`,
    before the network command runs. A network command with no
    credential, and every local command, runs as before.
+4. A listing the call's deadline or an interrupt stopped returns its
+   exit code and `:timed-out?` as before, with catalog text naming the
+   stop as its stderr in place of an empty one. Persist and restore
+   report a step's stderr, so their error now says the listing timed
+   out or was interrupted. The text holds none of the listing's output.
 
 ## Motivation
 
@@ -40,7 +45,10 @@ locks.
 |------|--------|
 | `oci_cli/capsule_git.clj` | New `config-checked-exec`, with #3387's `selector-env-failure` first; `workspace-exec-fn` calls it for a network command with a credential. |
 | `runtime/oci_cli.clj` | `execute!`'s credentialed branch calls `config-checked-exec`. |
-| `runtime/oci_cli_test.clj` | Two new tests; two persist and restore tests get a clean listing in their fixture. |
+| `oci_cli/capsule_config.clj` | `stopped-listing` gives the stop catalog text as its stderr. |
+| `runtime/messages/en-US.edn` | Two messages: the listing timed out, the listing was interrupted. |
+| `runtime/oci_cli_test.clj` | Three new tests; two persist and restore tests get a clean listing in their fixture. |
+| `runtime/oci_cli_capsule_config_test.clj` | The stopped-listing test checks the stderr text. |
 
 ## Testing Plan
 
@@ -62,7 +70,17 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 4. The dag-executor namespaces this touches, and PR #3440's Podman
    project test, which runs the check on a real container.
 5. Mutant: `workspace-exec-fn` never calling `config-checked-exec`.
-6. clj-kondo reports nothing on the changed files, and
+6. `test-a-stopped-listing-fails-persist-and-restore-naming-the-stop`
+   (new): a listing stopped by the deadline, and one stopped by an
+   interrupt, each make persist fail with `:persist-pending-failed` and
+   restore with `:restore-fetch-failed`. The message is the catalog
+   text for that stop, it holds none of the listing's output, and no
+   network command ran. `test-a-stopped-listing-returns-the-stop-without-its-output`
+   also checks the stderr text for each stop.
+7. Mutants: the stop's stderr empty again; both stops given the
+   timeout's text; no `:timed-out?` on a timed-out listing; an
+   interrupted listing not treated as a stop.
+8. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 ### Results
@@ -100,6 +118,18 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    container. A mutant, `config-checked-exec` without
    `selector-env-failure`, was caught: 2 failures, in
    `test-a-selector-env-stops-the-command-before-the-listing`.
+5. With the stopped listing's text (thread 5061808696): `oci-cli-test`
+   83 tests, `sandbox-test` 47, `oci-cli-security-gate-test` 37,
+   `interface-test` 33, `workspace-test` 27, `executor-test` 26,
+   `core-sandbox-test` 25, `oci-cli-capsule-config-test` 19,
+   `capsule-merge-test` 14, `oci-cli-fake-runtime-test` 9,
+   `oci-cli-safe-workdir-test` 3 and `capsule-config-integration-test`
+   1: 324 tests, 1452 assertions, 0 failures, 0 errors. The new test
+   takes 2 ms; the Podman test 2749 ms, and it left no
+   `mf-capsule-config-` container. The four mutants were each caught
+   and restored: the stderr empty again, 11 failures and 1 error; both
+   stops given the timeout's text, 3 failures; no `:timed-out?`, 3; an
+   interrupted listing not treated as a stop, 6.
 
 ## Deployment Plan
 
@@ -116,7 +146,7 @@ refusal's text, as `execute!`'s credentialed commands do.
 ## Checklist
 
 1. [x] Apache header present on the changed Clojure files.
-2. [x] The refusal reuses #3387's catalog text; no new user-facing text.
+2. [x] The refusal reuses #3387's catalog text. The two new messages for a stopped listing are in the catalog.
 3. [x] stratum-lint passes on the changed files without warn mode.
 4. [x] The new tests take under 100 ms and stay in the component.
 5. [x] Results recorded above.

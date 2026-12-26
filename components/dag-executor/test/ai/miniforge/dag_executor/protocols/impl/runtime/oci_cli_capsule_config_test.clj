@@ -21,6 +21,7 @@
    locks the command runs with."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [fake-token recorded-clone-url recorded-remote-executor]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as cc]
@@ -261,16 +262,20 @@
       (is (= failed (cc/workspace-config-failure failed recorded-clone-url))))))
 
 (deftest ^{:stratum 2} test-a-stopped-listing-returns-the-stop-without-its-output
-  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, and none of its output"
+  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, the text
+            naming the stop as stderr, and none of its output"
     (let [r (cc/workspace-config-failure timed-out-listing recorded-clone-url)]
       (is (result/ok? r))
       (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
       (is (true? (:timed-out? r)))
+      (is (= (messages/t :oci/workspace-config-listing-timed-out) (get-in r [:data :stderr])))
       (is (not (str/includes? (pr-str r) planted)))))
-  (testing "given an interrupted listing → its exit code, not a refusal, and none of its output"
+  (testing "given an interrupted listing → its exit code, not a refusal, the text naming the
+            interrupt as stderr, and none of its output"
     (let [r (cc/workspace-config-failure interrupted-listing recorded-clone-url)]
       (is (result/ok? r))
       (is (= runtime-process/interrupted-exit-code (get-in r [:data :exit-code])))
+      (is (= (messages/t :oci/workspace-config-listing-interrupted) (get-in r [:data :stderr])))
       (is (not (str/includes? (pr-str r) planted)))))
   (testing "given a stopped listing and no recorded clone URL → the stop"
     (is (true? (:timed-out? (cc/workspace-config-failure timed-out-listing nil))))))
