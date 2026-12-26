@@ -92,17 +92,23 @@
 
 (defn- ^{:stratum 0} stopped-listing
   "When the call's deadline or an interrupt stopped LISTED, the listing's
-   execute! result, the stop to return as for any command: its exit code
-   with no output, and `:timed-out? true` when the deadline stopped it.
-   nil when neither did. The listing's output holds config values, so its
-   stdout, stderr and :captured are not kept."
+   execute! result, the stop to return as for any command: its exit code,
+   no stdout, catalog text naming the stop as its stderr, so a caller that
+   reports stderr, as persist and restore do, says why the command did not
+   run, and `:timed-out? true` when the deadline stopped it. nil when
+   neither did. The listing's output holds config values, so its stdout,
+   stderr and :captured are not kept."
   [listed]
   (let [exit-code (get-in listed [:data :exit-code])
-        stopped   (result/ok {:exit-code exit-code :stdout "" :stderr ""})]
+        stopped   #(result/ok {:exit-code exit-code :stdout "" :stderr (messages/t %)})]
     (cond
-      (:timed-out? listed)                                (assoc stopped :timed-out? true)
-      (= runtime-process/interrupted-exit-code exit-code) stopped
-      :else                                               nil)))
+      (:timed-out? listed)
+      (assoc (stopped :oci/workspace-config-listing-timed-out) :timed-out? true)
+
+      (= runtime-process/interrupted-exit-code exit-code)
+      (stopped :oci/workspace-config-listing-interrupted)
+
+      :else nil)))
 
 (defn ^{:stratum 0} listing-opts
   "execute! opts for `listing-argv` before a command with OPTS: the
