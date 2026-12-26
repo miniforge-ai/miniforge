@@ -243,21 +243,25 @@
                                      (:kubernetes/pod-observation-request-timeout-ms config))))))
 
   (execute! [_this environment-id command opts]
-    (try+
-      (let [started (System/nanoTime)]
-        (if-let [pod-name (get @pod-cache environment-id)]
-          (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started)
-          ;; Not cached: the lookup runs within the call's deadline, and the
-          ;; command gets what is left of it.
-          (let [until (env-deadline/call-deadline started (:timeout-ms opts))
-                pod-result (client/get-pod-for-job kubectl-path namespace environment-id until)]
-            (if (result/ok? pod-result)
-              (let [pod-name (:pod-name (:data pod-result))]
-                (swap! pod-cache assoc environment-id pod-name)
-                (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started))
-              pod-result))))
-      (catch Exception e
-        (result/err :exec-failed (.getMessage e)))))
+    ;; The pod's workspace git config can't be checked here, as the OCI
+    ;; executor checks it before a command with a credential: refuse.
+    (if (proto/credentialed? opts)
+      (result/err :credential-unsupported (messages/t :kubernetes/credential-unsupported))
+      (try+
+        (let [started (System/nanoTime)]
+          (if-let [pod-name (get @pod-cache environment-id)]
+            (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started)
+            ;; Not cached: the lookup runs within the call's deadline, and the
+            ;; command gets what is left of it.
+            (let [until (env-deadline/call-deadline started (:timeout-ms opts))
+                  pod-result (client/get-pod-for-job kubectl-path namespace environment-id until)]
+              (if (result/ok? pod-result)
+                (let [pod-name (:pod-name (:data pod-result))]
+                  (swap! pod-cache assoc environment-id pod-name)
+                  (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started))
+                pod-result))))
+        (catch Exception e
+          (result/err :exec-failed (.getMessage e))))))
 
   (exec-argv [_this environment-id command opts]
     (try+

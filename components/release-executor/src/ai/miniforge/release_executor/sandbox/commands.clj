@@ -46,11 +46,16 @@
    when it was interrupted (exit 130, or the executor's :exec-interrupted):
    either way it may have taken effect.
    Optional opts map is merged with {:capture-output? true} and
-   forwarded to the executor (supports :env, :timeout-ms, :workdir)."
+   forwarded to the executor (supports :env, :timeout-ms, :workdir,
+   :git-credentials?). Release gives a command an :env only to pass a
+   credential (GH_TOKEN, or a token's git config), so a command with one
+   also gets :credential-env?: the OCI executor then checks the
+   workspace's git config before it runs, and Kubernetes refuses it."
   ([executor env-id command] (exec! executor env-id command {}))
   ([executor env-id command opts]
    (let [r (dag/executor-execute! executor env-id command
-                                  (merge {:capture-output? true} opts))]
+                                  (cond-> (merge {:capture-output? true} opts)
+                                    (seq (:env opts)) (assoc :credential-env? true)))]
      (if (dag/ok? r)
        (let [{:keys [exit-code stdout stderr]} (:data r)]
          (if (zero? exit-code)
