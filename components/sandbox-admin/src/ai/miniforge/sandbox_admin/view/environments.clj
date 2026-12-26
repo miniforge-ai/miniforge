@@ -37,8 +37,8 @@
    [:td {:data-label (t :column/lifetime)} (text/until now expiresAt)]
    [:td {:data-label (t :column/status)}
     (parts/tag :state state (text/stale? now observedAt))
-    (when (not= "active" access) (parts/tag :access access))
-    (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup))
+    (when (not= "active" access) (parts/tag :access access (text/stale? now observedAt)))
+    (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup (text/stale? now observedAt)))
     [:small (text/age now observedAt)]]])
 
 ;------------------------------------------------------------------------------ Layer 2

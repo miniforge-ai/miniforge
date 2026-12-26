@@ -31,8 +31,11 @@
 
 (def ^{:private true :stratum 0} event-version "1.0")
 
-(defn- ^{:stratum 0} checked [shape body]
-  (let [value (m/decode shape body (mt/transformer mt/json-transformer))]
+(defn- ^{:stratum 0} checked
+  "`body` as `shape` types it. Fields `shape` does not list are dropped, so a
+   service field can never be taken for the portal's own `:problem`."
+  [shape body]
+  (let [value (m/decode shape body (mt/transformer mt/strip-extra-keys-transformer mt/json-transformer))]
     (if (m/validate shape value) value {:problem :problem/incompatible})))
 
 ;------------------------------------------------------------------------------ Layer 1

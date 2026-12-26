@@ -38,7 +38,8 @@
   (max 0 (.getSeconds (Duration/between start end))))
 
 (def ^{:stratum 0} stale-after
-  "An observation older than this is called stale beside its age."
+  "An observation older than this is called stale beside its age. One dated
+   further ahead than this is not believed: the clocks disagree."
   (Duration/ofMinutes 2))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -56,12 +57,18 @@
                        :else [(quot seconds 86400) :time/days])]
     (messages/t catalog unit {:n n})))
 
-(defn ^{:stratum 1} stale?
-  "True when `time` is too old to describe the present, or there is none."
-  [now time]
-  (or (nil? time) (pos? (compare (Duration/between (Instant/parse time) ^Instant now) stale-after))))
+(defn- ^{:stratum 1} later?
+  "True when `end` is more than `stale-after` past `start`."
+  [^Instant start ^Instant end]
+  (pos? (compare (Duration/between start end) stale-after)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} stale?
+  "True when `time` cannot describe the present: too old, ahead of the clock,
+   or missing."
+  [now time]
+  (or (nil? time) (later? (Instant/parse time) now) (later? now (Instant/parse time))))
 
 (defn ^{:stratum 2} label
   "The catalog's word for `value` in `group`, e.g. `(label :state \"ready\")`."
@@ -83,6 +90,7 @@
 (defn ^{:stratum 2} age
   "How old an observation is; says so when it is stale or there is none."
   [now time]
-  (if (nil? time)
-    (t :time/never-observed)
-    (t (if (stale? now time) :time/stale :time/observed) {:span (span (seconds-between (Instant/parse time) now))})))
+  (cond
+    (nil? time) (t :time/never-observed)
+    (later? now (Instant/parse time)) (t :time/ahead)
+    :else (t (if (later? (Instant/parse time) now) :time/stale :time/observed) {:span (span (seconds-between (Instant/parse time) now))})))

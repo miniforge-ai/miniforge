@@ -11,6 +11,7 @@
   :time/seconds "{n} s" :time/minutes "{n} min" :time/hours "{n} h" :time/days "{n} d"
   :time/left "{span} left" :time/expired "Expired"
   :time/observed "Observed {span} ago" :time/stale "Stale: last observed {span} ago" :time/never-observed "Not observed yet"
+  :time/ahead "Observation time is ahead of this clock, so its age is unknown"
 
   :mode/local "Local" :mode/deployed "Deployed"
   :state/admitted "Admitted" :state/provisioning "Provisioning" :state/seeding "Loading data" :state/verifying "Verifying"
