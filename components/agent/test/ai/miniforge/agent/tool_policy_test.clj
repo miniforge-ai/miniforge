@@ -353,6 +353,10 @@
                           ["Edit" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
                           ["mcp__context__context_write" {:path ".miniforge/context-cache.edn" :content "{}"}]]]
       (is (= "deny" (decision :implementer tool input)) tool)))
+  (testing "given a shell command that writes the context cache → refused, and other .miniforge files stay writable"
+    (is (= "deny" (decision :implementer "Bash" {:command "echo '{}' > .miniforge/context-cache.edn"})))
+    (is (= "deny" (decision :implementer "Bash" {:command "cp /tmp/x .miniforge/context-cache.edn"})))
+    (is (= "allow" (decision :implementer "Bash" {:command "echo x > .miniforge/implement.edn"}))))
   (testing "given OpenCode's edit rules → the context cache is denied"
     (is (= "deny" (get-in (policy/opencode-permission @sut/tool-policy :implementer)
                           ["edit" ".miniforge/context-cache.edn"])))))

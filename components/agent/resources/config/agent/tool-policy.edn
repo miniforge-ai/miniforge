@@ -167,7 +167,7 @@
   ;; Git metadata and agent config the file tools refuse, reached through
   ;; the shell instead.
   "(?i)(^|[\\s'\"=:/<>])\\.git(/|\\s|$|['\"])"
-  "(?i)(^|[\\s'\"=:/<>])(\\.claude/settings(\\.local)?\\.json|\\.mcp\\.json|\\.codex/config\\.toml|\\.cursor/(mcp|cli)\\.json|opencode\\.jsonc?|\\.miniforge-session/)"
+  "(?i)(^|[\\s'\"=:/<>])(\\.claude/settings(\\.local)?\\.json|\\.mcp\\.json|\\.codex/config\\.toml|\\.cursor/(mcp|cli)\\.json|opencode\\.jsonc?|\\.miniforge-session/|\\.miniforge/context-cache\\.edn)"
   ;; A capsule session's writable directory, the context server's artifact
   ;; dir: outside the checkout, so only the shell reaches it.
   "miniforge-artifacts-"
