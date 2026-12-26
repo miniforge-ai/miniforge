@@ -106,7 +106,8 @@
 (defn ^{:stratum 0} changes-outlive-the-store
   "Once `close` returns true, a store opened next has the last save of
    each artifact and every link, whether a save or `link` gave it, before
-   the last save or after, and its queries find them."
+   the last save or after, and its queries find them. It has no changes
+   to keep, so its own `close` returns true too."
   [{:keys [open]}]
   (let [[ancestor child-1 child-2] (repeatedly random-uuid)
         [parent child late] (map (comp t/artifact (partial merge {:artifact/type :spec}))
@@ -122,12 +123,12 @@
                             (t/saved-ids store [parent replaced child late])
                             (let [before (p/link store parent-id child-id)]
                               (t/saved-ids store [parent child])
-                              [before (p/link store child-id late-id)])))]
-    (t/using open
-      (fn [reopened]
-        (let [detail {:linked (mapv true? linked) :closed? (true? closed)
-                      :held (mapv (partial t/holds? reopened) kept) :found (t/found reopened {:artifact/type :spec} kept)}]
-          [(= {:linked [true true] :closed? true :held [true true true] :found [1 1 1]} detail) detail])))))
+                              [before (p/link store child-id late-id)])))
+        [seen closed-again] (t/closing (open)
+                              (fn [reopened] {:held (mapv (partial t/holds? reopened) kept)
+                                              :found (t/found reopened {:artifact/type :spec} kept)}))
+        detail (assoc seen :linked (mapv true? linked) :closed (mapv true? [closed closed-again]))]
+    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1]} detail) detail]))
 
 (defn ^{:stratum 0} lost-change-told
   "A store cut off from its storage does not say it kept a save: the save
@@ -149,13 +150,13 @@
       [(not confirmed?) {:confirmed? confirmed?}])))
 
 (defn ^{:stratum 0} others-refused
-  "Another identity can neither replace an artifact nor save one. Nil when
-   the target has no `save-as-other!`."
+  "Another identity can neither replace an artifact, nor add to its links,
+   nor save one. Nil when the target has no `save-as-other!`."
   [{:keys [open save-as-other!]}]
   (when save-as-other!
-    (let [[artifact unsaved] [(t/artifact {}) (t/artifact {})]
+    (let [[artifact unsaved others] (repeatedly #(t/artifact {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}))
           _ (t/using open #(p/save % artifact))
-          answers (mapv save-as-other! [(assoc artifact :artifact/content "other") unsaved])]
+          answers (mapv save-as-other! [(assoc others :artifact/id (:artifact/id artifact) :artifact/content "other") unsaved])]
       (t/using open
         (fn [store]
           (let [detail {:refused? (mapv #(= publication/refused %) answers)

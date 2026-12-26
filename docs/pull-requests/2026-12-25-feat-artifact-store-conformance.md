@@ -38,11 +38,11 @@ Domain, in the `artifact` component.
    6. A refused link changes nothing, and the links already there stay.
    7. A store opened next has every change that `close` confirmed: replacements, and the
       links that saves gave as well as those that `link` made, before the last save or
-      after it.
+      after it. Its own `close`, with no change to keep, returns true too.
    8. A store cut off from its storage does not say it kept a save. This needs the
       `:disconnect!` hook.
-   9. Another identity can neither replace an artifact nor save one. This needs the
-      `:save-as-other!` hook.
+   9. Another identity can neither replace an artifact, nor add to its links, nor save
+      one. This needs the `:save-as-other!` hook.
 2. `artifact` interface: `run-store-conformance` and `save-refused`.
 3. `artifact_store_conformance_test.clj` runs the fixture on both bundled stores over a real
    directory. Checks 2 to 7 cover the three tests of `store_promises_test.clj`, which the
@@ -58,7 +58,7 @@ Domain, in the `artifact` component.
 
 ## Testing Plan
 
-1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 41
+1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 43
    stores, each broken in one way, fail the checks of that fault and no others.
 2. The project test: each bundled store passes every check it has the hooks for.
 3. No result repeats an artifact's content, or what a store answered.
