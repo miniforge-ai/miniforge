@@ -28,7 +28,8 @@ Three more faults were in the same function:
 
 1. `branch_rebase.clj` is new and holds `rebase-pr!`, moved out of `merge.clj`.
    1. It refuses at the start while the checkout's git config defines a hook (git 2.54 and
-      later). The push refuses one too, but the rebase runs git before it.
+      later). The push refuses one too, but the rebase runs git before it. The config is
+      read again right before each later command in the checkout that can run a hook.
    2. It asks origin for the tips of the branch and of its base. The worktree must have
       the branch checked out at origin's tip. If not, the result is the error
       `:branch-not-at-origin`.
@@ -67,7 +68,8 @@ Three more faults were in the same function:
    4. After a conflict, no rebase is under way. After a refused push, the same call can
       succeed. After a push with no answer, the error names the commit.
    5. No hook or merge driver of the checkout runs, and no other local branch moves. A
-      hook that its git config defines is refused before it can run.
+      hook that its git config defines is refused before it can run, also one that is added
+      during the replay or after the push.
    6. A commit made in the worktree during the replay is not pushed, and neither is one
       written to FETCH_HEAD.
    7. After an interrupt, the worktree is as it was and the temporary repository is gone.
@@ -78,14 +80,14 @@ Three more faults were in the same function:
    10. The checkout's committer and signing settings hold in the replay, an empty one too.
        When signing fails, or git cannot list the settings, nothing is pushed.
 2. `merge_test.clj`: the base is read from GitHub's answer, and the merge path passes it on.
-3. Twenty-one changes to the code each made a test fail: the base read from FETCH_HEAD, no
+3. Twenty-two changes to the code each made a test fail: the base read from FETCH_HEAD, no
    check of the config for hooks, no check that the files fit, no index refresh, a failed
    branch move ignored, the branch moved from any commit, the files not moved, no shallow
    file, the default object format, no committer, the temporary repository left behind, the
    files moved whatever is checked out, an exception after the push passed on, a stopped
    push without its commit, `:outcome-unknown?` always false or always true, a symbolic
    ref followed, settings that git could not list ignored, no signing setting, an empty
-   setting taken as true, and no `committer.name`.
+   setting taken as true, no `committer.name`, and no check for hooks after the first.
 4. The suite passes with a global git config that has no identity and a signing program
    that fails.
 
@@ -99,9 +101,13 @@ Merge to main. No configuration changes.
    reaches yet (#2750). The improvement catalog merges with automatic rebase off.
 2. The replay reads objects from the checkout's own store. It does not check each one
    against its id, as the fix loop's push does.
-3. The worktree is checked for its branch just before its files move. A process that
-   switches it between the two git commands can still get the rebased files.
-4. The other pushes that #2944 lists are not changed here.
+3. The worktree is checked for its branch, and its config for hooks, right before each
+   command that depends on it. A process that changes one in the moment between can still
+   get the rebased files, or have its hook run.
+4. A signing program that the checkout's config names is not used, and a relative path to
+   an SSH key is not found. If signing then fails, the rebase stops with nothing pushed.
+   The next PR for this path fixes both. This one is at the size limit.
+5. The other pushes that #2944 lists are not changed here.
 
 ## Related Issues/PRs
 

@@ -236,12 +236,11 @@
         (is (= "sha-base" (:pr/base-sha (:data r))))))))
 
 (deftest ^{:stratum 0} fetch-pr-branch-reads-both-branches-test
-  (testing "given GitHub's answer with both names → the head branch and its base"
-    (with-redefs [merge/run-gh-command (constantly (dag/ok {:output "{\"headRefName\":\"feat/y\",\"baseRefName\":\"develop\"}"}))]
-      (is (= {:branch "feat/y" :base "develop"} (:data (merge/fetch-pr-branch "/tmp" 42))))))
-  (testing "given an answer with no base branch → an error, not a guess"
-    (with-redefs [merge/run-gh-command (constantly (dag/ok {:output "{\"headRefName\":\"feat/y\"}"}))]
-      (is (= :branch-not-found (get-in (merge/fetch-pr-branch "/tmp" 42) [:error :code]))))))
+  (testing "given GitHub's answer → the head branch and its base, or an error, not a guess, when it names no base"
+    (are [expected answer] (= expected (with-redefs [merge/run-gh-command (constantly (dag/ok {:output answer}))]
+                                         ((some-fn :data (comp :code :error)) (merge/fetch-pr-branch "/tmp" 42))))
+      {:branch "feat/y" :base "develop"} "{\"headRefName\":\"feat/y\",\"baseRefName\":\"develop\"}"
+      :branch-not-found "{\"headRefName\":\"feat/y\"}")))
 
 (deftest ^{:stratum 0} attempt-merge-rebases-a-stale-branch-onto-its-own-base-test
   (testing "given a PR behind a base that is not main → its branch is rebased onto that base"

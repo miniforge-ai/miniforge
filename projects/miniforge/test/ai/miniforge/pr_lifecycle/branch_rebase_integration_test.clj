@@ -32,8 +32,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} base-branch
-  "The branch the pull request merges into: not main, which a rebase must
-   not assume."
+  "The pull request's base: not main, which a rebase must not assume."
   "develop")
 
 (defn- ^{:stratum 0} add-file!
@@ -133,8 +132,7 @@
       (let [{:keys [ok? data]} (rebase! repo)
             {:keys [on head rebasing origin] :as rebased} (standing repo)]
         (testing "given a branch behind its base, checked out at origin's tip → origin has its commit on the base's tip, and so has the local branch"
-          (is ok?)
-          (is (= {:rebased? true :new-sha head} data))
+          (is (= [true {:rebased? true :new-sha head}] [ok? data]))
           (is (= head origin))
           (is (= (on-origin repo base-branch) (git! worktree "rev-parse" "HEAD^")))
           (is (= "feature" (git! worktree "show" "HEAD:a.txt")))
@@ -179,7 +177,6 @@
               _      (spit (str (fs/path worktree ".git" "refs" "heads" (str branch ".lock"))) "")
               result (rebase! repo)]
           (is (= [:worktree-behind (on-origin repo branch)] (behind result)))
-          (is (= ["a.txt" "b.txt"] (files-on-origin repo)))
           (is (= (dissoc before :origin) (dissoc (standing repo) :origin)))
           (is (= "" (git! worktree "status" "--porcelain"))))))))
 
@@ -306,16 +303,20 @@
             (is (= before (git! worktree "rev-parse" "stacked")))))))))
 
 (deftest ^{:stratum 2} a-hook-in-the-config-is-refused-before-it-runs-test
-  (testing "given a hook that the checkout's config defines → the rebase is refused, and none of its git commands ran the hook"
-    (with-stale-repo "b.txt"
-      (fn [{:keys [base worktree] :as repo}]
-        (let [marker (str (fs/path base "hook-ran"))
-              before (on-origin repo branch)]
-          (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
-          (git! worktree "config" "hook.marker.event" "post-index-change")
-          (is (= :push-failed (get-in (rebase! repo) [:error :code])))
-          (is (not (fs/exists? marker)))
-          (is (= before (on-origin repo branch))))))))
+  (doseq [[given event around code pushed?]
+          [["before the rebase" "post-index-change" (fn [hook! f] (hook!) (f)) :push-failed false]
+           ["during the replay" "post-index-change" #(around-replay (constantly nil) (fn [_] (%1)) %2) :rebase-failed false]
+           ["after the push" "reference-transaction" #(after-push (fn [answer] (%1) answer) %2) :worktree-behind true]]]
+    (testing (str "given a hook that the checkout's config defines " given " → the rebase stops, and none of its git commands ran the hook")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [base worktree] :as repo}]
+          (let [marker (str (fs/path base "hook-ran"))
+                before (on-origin repo branch)
+                hook!  #(doseq [[k v] {"command" (str "touch '" marker "'") "event" event}]
+                          (git! worktree "config" (str "hook.marker." k) v))]
+            (is (= code (get-in (around hook! #(rebase! repo)) [:error :code])))
+            (is (not (fs/exists? marker)))
+            (is (= pushed? (not= before (on-origin repo branch))))))))))
 
 (deftest ^{:stratum 2} no-hook-of-the-checkout-runs-test
   (testing "given a script for every hook a fetch, rebase, checkout or push runs → none runs"

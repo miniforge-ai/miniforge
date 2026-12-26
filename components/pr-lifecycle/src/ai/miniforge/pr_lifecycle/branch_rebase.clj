@@ -76,8 +76,8 @@
    local change or an untracked file is in the way."
   [worktree-path tip sha & options]
   ;; Without the refresh, a file with a new date reads as a changed one.
-  (replay/git worktree-path "update-index" "-q" "--refresh")
-  (apply replay/git worktree-path
+  (replay/checkout-git worktree-path "update-index" "-q" "--refresh")
+  (apply replay/checkout-git worktree-path
          (concat ["read-tree" "-m" "-u"] options [(replay/commit-of tip) (replay/commit-of sha)])))
 
 (defn- ^{:stratum 0} pushed
@@ -122,7 +122,8 @@
    move only while the worktree still has the branch checked out."
   [worktree-path branch tip sha]
   (let [moved (try+
-               (dag/when-let-ok [_branch (replay/git worktree-path "update-ref" "--no-deref" (replay/branch-ref branch) sha tip)
+               (dag/when-let-ok [_branch (replay/checkout-git worktree-path "update-ref" "--no-deref"
+                                                              (replay/branch-ref branch) sha tip)
                                  _still (at-origin worktree-path branch sha)]
                  (move-files! worktree-path tip sha))
                (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
@@ -158,6 +159,4 @@
      (dag/err :rebase-failed (fix-stage/error-text e)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
-(comment
-  (rebase-pr! "/path/to/worktree" "feat/my-feature" "main")
-  :leave-this-here)
+(comment (rebase-pr! "/path/to/worktree" "feat/my-feature" "main"))

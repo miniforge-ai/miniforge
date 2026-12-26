@@ -62,6 +62,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} checkout-git
+  "`git` of `args` in the checkout `worktree-path`, refused while its
+   config defines a hook: a process at work there can add one meanwhile."
+  [worktree-path & args]
+  (dag/when-let-ok [_no-hooks (fix-stage/check-hooks worktree-path)]
+    (apply git worktree-path args)))
+
 (defn- ^{:stratum 1} signature-args
   "dag/ok of the global git options that give the replay the
    `signature-settings` of `worktree-path`, or dag/err when git cannot
@@ -102,11 +109,9 @@
                        {signature :data} (signature-args worktree-path)
                        _replayed (apply git dir (concat replay-args signature ["rebase" "--merge" (commit-of base)]))
                        {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
-                       _kept (git worktree-path "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")]
+                       _kept (checkout-git worktree-path "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")]
        (dag/ok sha))
      (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
-(comment
-  (commits! "/path/to/worktree" "<base sha>" "<tip sha>")
-  :leave-this-here)
+(comment (commits! "/path/to/worktree" "<base sha>" "<tip sha>"))
