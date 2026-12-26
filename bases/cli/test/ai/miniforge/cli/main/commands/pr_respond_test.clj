@@ -23,6 +23,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.main.commands.pr :as pr]
+   [ai.miniforge.cli.main.commands.pr-checkout :as pr-checkout]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.config.interface :as config-interface]))
@@ -30,15 +31,19 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} respond
-  "Run `pr respond` on PR 7 with gh answering `cross-repository` (the
-   `gh pr view` result) and every other command failing. Returns
-   {:calls [argv ...] :errors [text ...] :exits [code ...]}; the first exit
-   ends the run."
+  "Run `pr respond` on PR 7 with `cross-repository` as the boolean/nil
+   value returned by `pr-checkout/gh-pr-cross-repository` for the PR
+   (true = fork, false = same-repo, nil = gh could not tell). Returns
+   {:checked-out? bool :errors [text ...] :exits [code ...]}; the first
+   exit ends the run."
   [cross-repository]
-  (let [calls (atom []) errors (atom []) exits (atom [])]
-    (with-redefs [pr/sh!                (fn [& argv]
-                                          (swap! calls conj (vec argv))
-                                          (if (some #{"isCrossRepository"} argv) cross-repository {:exit 1 :out ""}))
+  (let [checked-out (atom false)
+        errors      (atom [])
+        exits       (atom [])]
+    (with-redefs [pr-checkout/gh-pr-cross-repository (fn [_dir _n] cross-repository)
+                  pr-checkout/checkout-pr!            (fn [_dir _n _fn]
+                                                        (reset! checked-out true)
+                                                        nil)
                   shared/exit!           (fn [code] (swap! exits conj code) (throw (ex-info "exit" {::exit code})))
                   display/print-error    #(swap! errors conj %)
                   display/print-info     (constantly nil)
@@ -46,27 +51,22 @@
       (try (pr/pr-respond-cmd {:url "https://github.com/o/r/pull/7" :execution-mode :local})
            (catch clojure.lang.ExceptionInfo e
              (when-not (::exit (ex-data e)) (throw e)))))
-    {:calls @calls :errors @errors :exits @exits}))
-
-(defn- ^{:stratum 0} checked-out?
-  [calls]
-  (boolean (some #(= ["gh" "pr" "checkout" "7"] %) calls)))
+    {:checked-out? @checked-out :errors @errors :exits @exits}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-fork-pr-is-refused-before-checkout-test
   (testing "a PR whose branch is in a fork is refused and nothing is checked out"
-    (let [{:keys [calls errors exits]} (respond {:exit 0 :out "true\n"})]
-      (is (not (checked-out? calls)))
+    (let [{:keys [checked-out? errors exits]} (respond true)]
+      (is (not checked-out?))
       (is (= [1] exits))
       (is (str/includes? (first errors) "comes from a fork"))))
   (testing "when gh cannot tell, the PR is refused and nothing is checked out"
-    (doseq [answer [{:exit 1 :out ""} {:exit 0 :out "null\n"}]]
-      (let [{:keys [calls errors exits]} (respond answer)]
-        (is (not (checked-out? calls)) (pr-str answer))
-        (is (= [1] exits))
-        (is (str/includes? (first errors) "could not tell")))))
+    (let [{:keys [checked-out? errors exits]} (respond nil)]
+      (is (not checked-out?))
+      (is (= [1] exits))
+      (is (str/includes? (first errors) "could not tell"))))
   (testing "a PR from this repository goes on to the checkout"
-    (let [{:keys [calls errors]} (respond {:exit 0 :out "false\n"})]
-      (is (checked-out? calls))
+    (let [{:keys [checked-out? errors]} (respond false)]
+      (is checked-out?)
       (is (not-any? #(str/includes? % "fork") errors)))))
