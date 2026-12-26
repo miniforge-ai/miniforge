@@ -17,53 +17,16 @@
 ;; limitations under the License.
 (ns ai.miniforge.spec-parser.schema
   "Malli schemas for workflow spec payloads.
-   Layer 0: Enums and base types (intent-types, source-formats, PlanTask, CodeArtifact)
-   Layer 1: Composite schemas built on Layer 0 (SpecIntent, SpecProvenance)
-   Layer 2: SpecPayload / SpecInput, composing Layers 0-1
-   Layer 3: Validation helpers"
+   Layer 0: SpecPayload / SpecInput, built from the `schema.fields` namespace
+   Layer 1: Validation helpers"
   (:require
+   [ai.miniforge.spec-parser.schema.fields :as fields]
    [malli.core :as m]
    [malli.error :as me]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Enums and base types
-(def ^{:stratum 0} intent-types
-  [:refactor :feature :bugfix :general :chore :docs :test :performance])
-
-(def ^{:stratum 0} source-formats
-  [:yaml :edn :json :markdown])
-
-(def ^{:stratum 0} PlanTask
-  [:map
-   [:task/id [:or :keyword :uuid]]
-   [:task/description :string]
-   [:task/type {:optional true} :keyword]
-   [:task/dependencies {:optional true} [:vector [:or :keyword :uuid]]]])
-
-(def ^{:stratum 0} CodeArtifact
-  [:map
-   [:code/id [:or :string :uuid]]
-   [:code/files {:optional true} [:vector :string]]])
-
-;------------------------------------------------------------------------------ Layer 1
-
-;; Composite schemas
-(def ^{:stratum 1} SpecIntent
-  [:map
-   [:type (into [:enum] intent-types)]
-   [:scope {:optional true} [:vector :string]]])
-
-(def ^{:stratum 1} SpecProvenance
-  [:map
-   [:source-file :string]
-   [:source-format (into [:enum] source-formats)]
-   [:loaded-at inst?]
-   [:file-size :int]])
-
-;------------------------------------------------------------------------------ Layer 2
-
-(def ^{:stratum 2} SpecPayload
+(def ^{:stratum 0} SpecPayload
   "Schema for a normalized spec payload — the canonical format.
 
    All fields use the :spec/* namespace. Required: title, description.
@@ -74,71 +37,73 @@
    [:spec/description [:string {:min 1}]]
 
    ;; Defaults applied
-   [:spec/intent SpecIntent]
+   [:spec/intent fields/SpecIntent]
    [:spec/constraints [:vector :string]]
    [:spec/tags [:vector [:or :string :keyword]]]
    [:spec/workflow-type {:optional true} :keyword]
    [:spec/workflow-version :string]
-   [:spec/raw-data :map]
+   [:spec/raw-data (into [:map] fields/time-limits)]
 
    ;; Optional promoted keys
    [:spec/acceptance-criteria {:optional true} [:vector [:or :string :map]]]
-   [:spec/code-artifact {:optional true} [:or CodeArtifact :map]]
+   [:spec/code-artifact {:optional true} [:or fields/CodeArtifact :map]]
    [:spec/repo-url {:optional true} [:string {:min 1}]]
    [:spec/branch {:optional true} [:string {:min 1}]]
    [:spec/llm-backend {:optional true} :keyword]
    [:spec/sandbox {:optional true} :boolean]
-   [:spec/plan-tasks {:optional true} [:vector [:or PlanTask :map]]]
+   [:spec/plan-tasks {:optional true} [:vector [:or fields/PlanTask :map]]]
 
    ;; Added by parse-spec-file
-   [:spec/provenance {:optional true} SpecProvenance]])
+   [:spec/provenance {:optional true} fields/SpecProvenance]])
 
-(def ^{:stratum 2} SpecInput
+(def ^{:stratum 0} SpecInput
   "Schema for raw spec input — what the user writes in :spec/* format.
    This is the canonical input format before normalization."
-  [:map
-   ;; Required
-   [:spec/title [:string {:min 1}]]
-   [:spec/description [:string {:min 1}]]
+  (into
+   [:map
+    ;; Required
+    [:spec/title [:string {:min 1}]]
+    [:spec/description [:string {:min 1}]]
 
-   ;; Optional
-   [:spec/intent {:optional true} SpecIntent]
-   [:spec/constraints {:optional true} [:vector :string]]
-   [:spec/tags {:optional true} [:vector [:or :string :keyword]]]
-   [:spec/acceptance-criteria {:optional true} [:vector [:or :string :map]]]
-   [:spec/code-artifact {:optional true} [:or CodeArtifact :map]]
-   [:spec/repo-url {:optional true} [:string {:min 1}]]
-   [:spec/branch {:optional true} [:string {:min 1}]]
-   [:spec/llm-backend {:optional true} :keyword]
-   [:spec/sandbox {:optional true} :boolean]
-   [:spec/plan-tasks {:optional true} [:vector [:or PlanTask :map]]]
+    ;; Optional
+    [:spec/intent {:optional true} fields/SpecIntent]
+    [:spec/constraints {:optional true} [:vector :string]]
+    [:spec/tags {:optional true} [:vector [:or :string :keyword]]]
+    [:spec/acceptance-criteria {:optional true} [:vector [:or :string :map]]]
+    [:spec/code-artifact {:optional true} [:or fields/CodeArtifact :map]]
+    [:spec/repo-url {:optional true} [:string {:min 1}]]
+    [:spec/branch {:optional true} [:string {:min 1}]]
+    [:spec/llm-backend {:optional true} :keyword]
+    [:spec/sandbox {:optional true} :boolean]
+    [:spec/plan-tasks {:optional true} [:vector [:or fields/PlanTask :map]]]
 
-   ;; Workflow choice; :spec/* wins over the shorter :workflow/* keys
-   [:spec/workflow-type {:optional true} :keyword]
-   [:spec/workflow-version {:optional true} :string]
-   [:workflow/type {:optional true} :keyword]
-   [:workflow/version {:optional true} :string]])
+    ;; Workflow choice; :spec/* wins over the shorter :workflow/* keys
+    [:spec/workflow-type {:optional true} :keyword]
+    [:spec/workflow-version {:optional true} :string]
+    [:workflow/type {:optional true} :keyword]
+    [:workflow/version {:optional true} :string]]
+   fields/time-limits))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 1
 
 ;; Validation helpers
-(defn ^{:stratum 3} valid-spec-input?
+(defn ^{:stratum 1} valid-spec-input?
   "Returns true if value is a valid SpecInput."
   [value]
   (m/validate SpecInput value))
 
-(defn ^{:stratum 3} valid-spec-payload?
+(defn ^{:stratum 1} valid-spec-payload?
   "Returns true if value is a valid normalized SpecPayload."
   [value]
   (m/validate SpecPayload value))
 
-(defn ^{:stratum 3} explain-spec-input
+(defn ^{:stratum 1} explain-spec-input
   "Returns human-readable explanation of input validation errors, or nil if valid."
   [value]
   (when-let [explanation (m/explain SpecInput value)]
     (me/humanize explanation)))
 
-(defn ^{:stratum 3} explain-spec-payload
+(defn ^{:stratum 1} explain-spec-payload
   "Returns human-readable explanation of payload validation errors, or nil if valid."
   [value]
   (when-let [explanation (m/explain SpecPayload value)]

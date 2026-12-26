@@ -104,16 +104,16 @@
        vec))
 
 (defn ^{:stratum 0} write-store!
-  "Fill `dir`, a new directory, as the store a push of a commit on
-   `base` reads: checked copies of `objects` ([type id], `push-objects`)
-   in <dir>/objects (`fix-objects/copy-object!`), and <dir>/shallow
-   listing `base`, so that git reads no parent of base. Returns
-   {:objects :shallow}, the store `release/push-commit!` takes; nil when
-   a write or a copy fails."
-  [dir worktree-path git-env base objects]
+  "Fill `dir`, a new directory, as the store a push reads: checked
+   copies of `objects` ([type id], `push-objects`) in <dir>/objects
+   (`fix-objects/copy-object!`), and <dir>/shallow listing the commits
+   `shallow`, the pushed commit's parents, so that git reads no parent of
+   theirs. Returns {:objects :shallow}, the store
+   `release/push-commit!` takes; nil when a write or a copy fails."
+  [dir worktree-path git-env shallow objects]
   (let [store {:objects (str (fs/path dir "objects")) :shallow (str (fs/path dir "shallow"))}]
     (when (and (try+ (fs/create-dirs (:objects store))
-                     (spit (:shallow store) (str base "\n"))
+                     (spit (:shallow store) (str/join (map #(str % "\n") shallow)))
                      true
                      (catch Exception _ nil))
                (every? (partial fix-objects/copy-object! worktree-path git-env (:objects store)) objects))

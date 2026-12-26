@@ -41,6 +41,22 @@
   (testing "lines that are not a PR are ignored"
     (is (nil? (pr-lookup/parse-lookup "warning: something\nabc\tdef\tOPEN\n")))))
 
+(deftest ^{:stratum 0} open-url-test
+  (let [ours   "https://github.com/o/r/pull/7\to\tfalse"
+        forked "https://github.com/o/r/pull/8\tforker\ttrue"
+        lost   "https://github.com/o/r/pull/9\t\ttrue"
+        listed (str lost "\n" forked "\n" ours "\n")]
+    (testing "given PRs from forks with the same branch name → the one from the head's own owner"
+      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "o:mf/x" listed)))
+      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "O:mf/x" listed)) "GitHub ignores the case of a login")
+      (is (= "https://github.com/o/r/pull/8" (pr-lookup/open-url "forker:mf/x" listed))))
+    (testing "given a head that names no owner → the one from the base repository"
+      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "mf/x" listed))))
+    (testing "given only other forks' PRs, or none → nil"
+      (doseq [output [(str lost "\n" forked) "" nil]
+              head   ["o:mf/x" "mf/x"]]
+        (is (nil? (pr-lookup/open-url head output)) (pr-str head output))))))
+
 (deftest ^{:stratum 0} head-ref-test
   (testing "an owner/repo URL in any push form → <owner>:<branch>"
     (doseq [url ["git@github.com:o-1/r.git"

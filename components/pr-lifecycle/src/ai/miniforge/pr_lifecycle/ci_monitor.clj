@@ -126,9 +126,9 @@
       (do
         (when logger
           (log/warn logger :pr-lifecycle :ci/poll-failed
-                    {:message "Failed to poll CI status"
+                    {:message (messages/system-t :ci/poll-failed)
                      :data {:pr-number pr-number
-                            :error (:error checks-result)}}))
+                            :error (select-keys (:error checks-result) [:code :message])}}))
         {:status :unknown :error (:error checks-result)})
 
       (let [{:keys [checks pending?]} (:data checks-result)
