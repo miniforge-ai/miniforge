@@ -25,7 +25,7 @@
   (:import
    (java.io ByteArrayOutputStream IOException InputStream)
    (java.util Arrays)
-   (java.util.zip GZIPOutputStream)))
+   (java.util.zip DeflaterOutputStream GZIPOutputStream)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -59,6 +59,15 @@
     [out @sends]))
 
 (defn- ^{:stratum 0} text [data] (if (bytes? data) (String. ^bytes data "ISO-8859-1") data))
+
+(defn- ^{:stratum 0} encoded
+  "`s` in HTTP content coding `coding`, as ISO-8859-1 text for
+   `chunks-stream`. `deflate` is the zlib format (RFC 9110 §8.4.1.2)."
+  [coding ^String s]
+  (let [b (ByteArrayOutputStream.)]
+    (with-open [z (case coding "gzip" (GZIPOutputStream. b) "deflate" (DeflaterOutputStream. b))]
+      (.write z (.getBytes s "ISO-8859-1")))
+    (String. (.toByteArray b) "ISO-8859-1")))
 
 (def ^{:stratum 0} sse {"content-type" ["text/event-stream"]})
 
@@ -279,17 +288,26 @@
   (testing "a body over the limit"
     (is (= :response-too-large
            (:reason (first (relay (ctx {:status 200 :headers {}
-                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)})))))))
-  (testing "gzip is decoded; a corrupt gzip body is refused"
-    (let [gz (let [b (ByteArrayOutputStream.)]
-               (with-open [z (GZIPOutputStream. b)] (.write z (.getBytes "{\"ok\":true}")))
-               (String. (.toByteArray b) "ISO-8859-1"))]
-      (is (= "{\"ok\":true}"
-             (text (:body (ffirst (second (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
-                                                  :body (chunks-stream [gz] false)}))))))))
-      (is (= :response-undecodable
-             (:reason (first (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
-                                     :body (chunks-stream ["not gzip"] false)})))))))))
+                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)}))))))))
+
+(deftest ^{:stratum 2} test-each-content-coding-is-decoded-and-redacted-or-refused
+  (doseq [coding ["gzip" "deflate"]]
+    (let [sent  #(relay (ctx {:status 200 :headers {"content-encoding" [coding]} :body (chunks-stream [%] false)}))
+          whole (encoded coding (str "{\"echo\":\"" value "\"}"))]
+      (testing (str "given a " coding " body that echoes the value → decoded, the value redacted")
+        (let [[out [[r close?] :as sends]] (sent whole)]
+          (is (= {:status 200 :reason nil} out))
+          (is (= [(str "{\"echo\":\"" fixture/token "\"}") true 1] [(text (:body r)) close? (count sends)]))))
+      (testing (str "given a " coding " body cut short → 502 response-undecodable, none of it sent")
+        (let [[out [[r] :as sends]] (sent (subs whole 0 (quot (count whole) 2)))]
+          (is (= {:status 502 :reason :response-undecodable} out))
+          (is (= [502 1] [(:status r) (count sends)]))))
+      (testing (str "given a body that is not " coding " → 502 response-undecodable")
+        (is (= {:status 502 :reason :response-undecodable} (first (sent "not compressed")))))
+      (testing (str "given a " coding " body under the cap that decodes past it → 502 response-too-large")
+        (let [small (encoded coding (apply str (repeat 5000 "x")))]
+          (is (< (count small) 4096))
+          (is (= {:status 502 :reason :response-too-large} (first (sent small)))))))))
 
 (deftest ^{:stratum 2} test-a-decoded-body-closes-its-decoder
   (doseq [[label max-body reason] [["read whole" 4096 nil] ["over the cap" 2 :response-too-large]]]

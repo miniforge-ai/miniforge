@@ -86,8 +86,12 @@ never looks complete, and a refused or failed response carries none of the upstr
    index, no bound on the rest, and a strict bound are each killed. A 1-byte lookback survives and is
    equivalent: the last byte of a line end is a line end itself. The cost itself has no test; Test Obligation
    48's split tests cover the correctness across reads.
-3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt gzip
-   body refused. The decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
+3. Buffered bodies: cut short under `Content-Length` and chunked framing, and too large. For each of gzip and
+   deflate (the zlib format), from real compressed data: a body that echoes the value is decoded and redacted; one
+   cut short, and one that is not in that coding, get `502` `response-undecodable` with none of it sent; and one
+   under the cap that decodes past it gets `502` `response-too-large`. Under babashka 1.13.231, a deflate branch
+   that does not decode, and one that reads raw deflate without the zlib wrapper, each failed these tests. The
+   decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
    `206` get the gateway's own `502`. The upstream request carries the capsule's path, query and body; a query
    holding the token goes upstream unchanged. A `204` and a `304` with `ETag` and `Cache-Control` go out with a nil
    body, no `Content-Length` and both headers. A `304` naming `gzip` or the unsupported `br`, or
