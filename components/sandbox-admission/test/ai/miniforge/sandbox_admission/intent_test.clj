@@ -35,17 +35,18 @@
       (let [result (admission/record-create! (open) context request)
             {:ledger/keys [entry revision]} (first (store/entries (:ledger (open))))
             reader (assoc context :snapshot (snapshot ["status"]))
+            oversized (update-in context [:snapshot :controllers] into (map #(vector % fx/person) (range 40)))
             retry #(admission/record-create! (open) %1 %2)]
         (is (and (uuid? (:operation-id result)) (= #{:operation-id} (set (keys result)))))
         (is (= [:sandbox/standalone :queued fx/objects] ((juxt :domain :phase :objects) entry)))
         (is (not-any? #(contains? entry %) [:workflow :grant :signed-identity]))
         (is (= 4 (count (set (map entry [:operation-id :task-id :environment-run :environment-task])))))
         (is (= result (retry (dissoc reader :targets) (into (sorted-map) request))))
-        (let [changed (assoc request :plan-ref "different")
-              revoked (assoc reader :snapshot (snapshot []))]
+        (let [changed (assoc request :plan-ref "different") revoked (assoc reader :snapshot (snapshot []))]
           (is (= :conflict (:anomaly/type (retry reader changed))))
           (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open)) revoked request))))
-          (doseq [req [changed request]] (is (= :not-found (:anomaly/type (retry revoked req)))))
+          (doseq [ctx [revoked oversized (assoc-in context [:snapshot :controllers] {})] req [changed request (assoc request :key "unused")]]
+            (is (= :not-found (:anomaly/type (retry ctx req)))))
           (is (= (dissoc (retry revoked request) :anomaly/at)
                  (dissoc (retry revoked (assoc request :key "unused")) :anomaly/at))))
         (let [reconnected (assoc reader :session (random-uuid)) impostor (random-uuid)
@@ -141,8 +142,7 @@
 (deftest ^{:stratum 0} replay-checks-generated-identifiers
   (with-store
     (fn [open]
-      (let [db (open)
-            created (admission/record-create! db context request)
+      (let [db (open) created (admission/record-create! db context request)
             response #(dissoc (admission/record-create! (open) %1 %2) :anomaly/at)
             revoked (assoc context :snapshot (snapshot [])) other (assoc request :key "unused")
             {:ledger/keys [key revision entry] :as row} (first (store/entries (:ledger db)))

@@ -55,6 +55,7 @@
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
   (if (and (valid? [context request])
+           ((some-fn nil? uuid?) (get-in context [:snapshot :controllers (get-in context [:principal :principal/id])]))
            (= :human (get-in context [:principal :principal/kind])))
     (with-store! db #(registry/record-create! % context request))
     (registry/refusal :invalid-input :invalid)))

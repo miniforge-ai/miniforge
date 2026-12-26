@@ -36,8 +36,7 @@
     (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes)))))
 
 (defn ^{:stratum 0} actor [{:keys [principal session caller]}]
-  {:tenant (:principal/tenant-id principal) :principal (:principal/id principal)
-   :session session :caller caller})
+  {:tenant (:principal/tenant-id principal) :principal (:principal/id principal) :session session :caller caller})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -50,7 +49,8 @@
 (def ^{:stratum 1} Context
   [:map {:closed true}
    [:principal tenancy/Principal] [:caller Reference] [:session :uuid] [:checker fn?]
-   [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:map-of :uuid :uuid]]]]
+   ;; The relationship checker budgets the whole snapshot before walking bindings.
+   [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:fn #(and (map? %) (not (sorted? %)))]]]]
    [:targets {:optional true} [:map {:closed true} [:plan [:map [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
                                [:project :map] [:definition :map] [:dataset :map]]]])
 
