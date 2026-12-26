@@ -46,7 +46,7 @@
       {:patterns (mapv re-pattern protected-paths) :paths managed-config-paths})))
 
 (def ^{:stratum 0} ^:private max-links
-  "How many links `follow-links` follows on one path: the kernel's own limit,
+  "How many links `landing` follows on one path: the kernel's own limit,
    which stops a loop of links."
   40)
 
@@ -72,26 +72,28 @@
   (when (.startsWith path root)
     (str/replace (str (.relativize root path)) "\\" "/")))
 
-(defn- ^{:stratum 0} follow-links
-  "`rel` under `root` with each symbolic link on it followed, whether or
-   not its target exists. `getCanonicalFile` stops at a dangling link, so
-   it does not show the file a write to the link's target would create."
-  ^Path [root rel]
-  (loop [cur (.toPath (io/file (str root))), parts (str/split (str rel) #"/"), hops 0]
-    (cond
-      (and (Files/isSymbolicLink cur) (< hops max-links))
-      (let [target (Files/readSymbolicLink cur)]
-        (recur (if (.isAbsolute target) (.getRoot target) (.getParent cur))
-               (concat (map str target) parts)
-               (inc hops)))
-      (seq parts)
-      (recur (case (first parts)
-               ("" ".") cur
-               ".."     (or (.getParent cur) cur)
-               (.resolve cur ^String (first parts)))
-             (rest parts)
-             hops)
-      :else cur)))
+(defn- ^{:stratum 0} landing
+  "The canonical path a write to `path` reaches, with each symbolic link on
+   it followed whether or not its target exists. `getCanonicalFile` alone
+   stops at a dangling link, so it does not show the file a write to the
+   link's target would create."
+  ^Path [path]
+  (let [absolute (.toAbsolutePath (.toPath (io/file (str path))))]
+    (loop [cur (.getRoot absolute), parts (map str absolute), hops 0]
+      (cond
+        (and (Files/isSymbolicLink cur) (< hops max-links))
+        (let [target (Files/readSymbolicLink cur)]
+          (recur (if (.isAbsolute target) (.getRoot target) (.getParent cur))
+                 (concat (map str target) parts)
+                 (inc hops)))
+        (seq parts)
+        (recur (case (first parts)
+                 ("" ".") cur
+                 ".."     (or (.getParent cur) cur)
+                 (.resolve cur ^String (first parts)))
+               (rest parts)
+               hops)
+        :else (.toPath (.getCanonicalFile (.toFile cur)))))))
 
 (defn- ^{:stratum 0} in-repository?
   "True when `root` or a directory above it has a `.git` entry."
@@ -111,28 +113,29 @@
     (catch java.io.IOException _ nil)))
 
 (defn- ^{:stratum 1} git-dirs
-  "The canonical git dir, common dir and hooks dir of the repository at
-   `root`, as git prints them, since a `.git` file, a linked worktree and
-   core.hooksPath each move one. [] outside a repository, nil when git
-   cannot answer inside one."
+  "Where the git dir, common dir and hooks dir of the repository at `root`
+   lead (`landing`), as git prints them, since a `.git` file, a linked
+   worktree and core.hooksPath each move one. [] outside a repository, nil
+   when git cannot answer inside one."
   [^Path root]
   (let [lines (git-lines root)]
     (cond
-      (= git-dir-count (count lines)) (mapv #(canonical (.resolve root ^String %)) lines)
+      (= git-dir-count (count lines)) (mapv #(landing (.resolve root ^String %)) lines)
       (in-repository? root)           nil
       :else                           [])))
 
 (defn- ^{:stratum 1} config-files
-  "Where the policy's protected config paths lead under `root`, as
-   canonical paths: each one, and each direct entry of one that is a
-   directory, with links followed."
+  "Where the config files the policy protects lead under `root`
+   (`landing`): of its concrete paths, and the entries of the worktree and
+   of each of those that is a directory, the ones a protected pattern
+   matches. An entry can have a name the concrete paths do not, since the
+   patterns match in any letter case."
   [root]
   (let [{:keys [patterns paths]} @policy
-        protected? (fn [p] (some #(re-find % p) patterns))
-        entries    (fn [p] (map #(str p "/" (.getName ^File %)) (.listFiles (io/file (str root) p))))]
-    (->> (filter protected? paths)
-         (mapcat #(cons % (entries %)))
-         (mapv #(canonical (follow-links root %))))))
+        entries (fn [dir] (map #(str dir (.getName ^File %)) (.listFiles (io/file (str root) dir))))]
+    (->> (concat paths (mapcat entries (cons "" (map #(str % "/") paths))))
+         (filter (fn [p] (some #(re-find % p) patterns)))
+         (mapv #(landing (io/file (str root) %))))))
 
 (defn- ^{:stratum 1} protected-name?
   "True when `rel`, a path relative to the worktree, has a `.git` component
@@ -152,14 +155,13 @@
   [root target]
   (let [absolute #(.toAbsolutePath (.toPath (io/file (str %))))
         root-c   (canonical root)
-        written  (absolute target)
-        reached  (canonical (follow-links (.getRoot ^Path written) (str/join "/" (map str written))))
+        reached  (landing target)
         inside   (below root-c reached)
         dirs     (git-dirs root-c)]
     (boolean
      (or (nil? dirs)
          (nil? inside)
-         (some protected-name? (keep identity [(below (.normalize ^Path (absolute root)) (.normalize ^Path written))
+         (some protected-name? (keep identity [(below (.normalize ^Path (absolute root)) (.normalize ^Path (absolute target)))
                                                inside]))
          (some #(.startsWith ^Path reached ^Path %) (into dirs (config-files root-c)))))))
 

@@ -20,7 +20,7 @@ that a path stays inside the worktree.
 
 1. `context_cache/protected.clj`, new: `protected?`. It refuses a `.git` component in any letter case, git's dir,
    common dir and hooks dir as git names them, and the policy's protected paths, each by its own name or through a
-   link. A dangling link out of the worktree is refused too.
+   link, whether or not the link's target exists. A dangling link out of the worktree is refused too.
 2. `context_cache.clj`: `with-write-target` asks it before each write.
 3. `bases/mcp-context-server/bb.edn`: the agent component's resources, for config/agent/tool-policy.edn. It is a
    path, not a dependency, so nothing is resolved at start.

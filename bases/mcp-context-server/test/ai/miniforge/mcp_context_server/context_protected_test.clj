@@ -127,6 +127,10 @@
     (link! ".mcp.json" "cfg/mcp.json")
     (is (refused? (context-write "cfg/mcp.json")))
     (is (refused? (context-write ".mcp.json"))))
+  (testing "given a config file by another letter case that is a link → its target is refused"
+    (doseq [[alias target] [[".cursor/CLI.json" "cfg/cli.json"] ["OpenCode.json" "cfg/opencode.json"]]]
+      (link! alias (str (file "repo" target)))
+      (is (refused? (context-write target)) alias)))
   (testing "given a linked config directory → the config file in it is refused, the others are not"
     (.mkdirs (file "repo" "shared"))
     (link! ".claude" "shared")
@@ -141,6 +145,11 @@
   (testing "given core.hooksPath in the worktree → a hook there is refused"
     (git! (file "repo") "config" "core.hooksPath" "tools/hooks")
     (is (refused? (context-write "tools/hooks/pre-push"))))
+  (testing "given core.hooksPath naming a dangling link → a hook in the directory it leads to is refused, and not made"
+    (git! (file "repo") "config" "core.hooksPath" "tools/linked")
+    (link! "tools/linked" "../shared-hooks")
+    (is (refused? (context-write "shared-hooks/pre-commit")))
+    (is (not (.exists (file "repo" "shared-hooks")))))
   (testing "given a git dir by another name → refused"
     (.mkdirs (file "other"))
     (git! (file "other") "init" "-q" "--separate-git-dir" (str (file "other" "metadata")))
