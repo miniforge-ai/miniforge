@@ -48,6 +48,15 @@
         (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k}))))
   (entries [_]
     (mapv listed @state))
+  ledger/ReplaceEntry
+  (replace-entry! [_ k row entry]
+    (let [expected (when (map? row) (into {} row))
+          revision (:ledger/revision expected)
+          matches? #(and (pos-int? revision) (= expected (get % k)))
+          [before after] (swap-vals! state #(if (matches? %) (written % k revision entry) %))]
+      (if (matches? before)
+        {:ledger/revision (get-in after [k :ledger/revision])}
+        (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k}))))
   ledger/WriteProbe
   (probe-write! [this key] (probe/check! this key)))
 
