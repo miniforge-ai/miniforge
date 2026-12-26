@@ -62,7 +62,8 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    `:network-attach`, that `check-capabilities` joins `check-isolated` with no caller but tests, that
    `check-sidecar` reads the sidecar's flags as `sidecar-run-args` does, and that only `topology` names
    `:gateway-route-metric`; the model gateway bullet names `topology` and `check-sidecar`, whose namespaces nothing
-   but their tests requires.
+   but their tests requires, and that only the gateway's own namespaces and tests require `oci_cli/gateway.clj`, since
+   `gateway_topology.clj` does.
 
 ## Testing Plan
 
