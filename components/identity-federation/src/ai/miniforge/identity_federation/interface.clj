@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.identity-federation.core :as core]
    [ai.miniforge.identity-federation.schema :as schema]
-   [malli.core :as m]))
+   [malli.core :as m]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,24 +42,22 @@
   (locking local-credential-lock (core/authenticate-local owner path material)))
 
 (defn ^{:stratum 1} qualify
-  "Derive one private snapshot for a trusted isolated test target. The harness
-   uses ordinary unsorted maps for assertions, claims and signatures. It
-   generates a fresh evaluation UUID before querying sources. Only a live
-   source response for that evaluation may carry its :confirmed-for UUID.
-   If any assertion carries elevation, all enrolled sources must confirm
-   for that evaluation, including sources that ordinarily allow caching.
-   Every source observation pins :assertion-sha256 to the lowercase SHA-256
-   of the canonical bytes of the complete assertion, including its signature.
-   The harness advances observation :revision on every change to visibility
-   or data so a stale continuation cannot cross a withdrawal. Each source
-   has its own :watermark, independent of this aggregate revision.
-   The harness owns enrollment, clock and watermarks. Rebuild from all
-   sources at each check. Never publish the returned evidence or accept an
-   enrollment or observation from the requester."
+  "Private isolated qualification only. Trust the harness for enrollment,
+   observations, clock and watermarks. Require one unsorted assertion per
+   enrolled source with unsorted claims and signature maps. Pin each whole
+   signed assertion by its lowercase canonical SHA-256 in :assertion-sha256.
+   Generate a fresh evaluation UUID before each check. Only live sources
+   carry that :confirmed-for UUID. Elevation requires all sources live.
+   Advance observation :revision on any visibility or data change, separately
+   from each :watermark. Never publish evidence or reuse stale continuations."
   [evaluation enrollment observation assertions]
-  (if (valid? [evaluation enrollment observation assertions])
-    (core/qualify enrollment (assoc observation :evaluation evaluation) assertions)
-    (core/refused)))
+  (try+
+    (if (and (vector? assertions) (map? enrollment) (map? (:sources enrollment))
+             (= (count assertions) (count (:sources enrollment)))
+             (valid? [evaluation enrollment observation assertions]))
+      (core/qualify enrollment (assoc observation :evaluation evaluation) assertions)
+      (core/refused))
+    (catch ClassCastException _ (core/refused))))
 
 (comment
   (qualify (random-uuid) {} {} []))

@@ -157,8 +157,9 @@
 
 (deftest ^{:stratum 2} unavailable-or-untrusted-signatures
   (let [asserted (assertion custody facts)
+        calls (atom 0)
         unavailable (reify protocol/KeyCustody
-                      (key-id [_] (anomaly/anomaly :unavailable "offline" {}))
+                      (key-id [_] (swap! calls inc) (anomaly/anomaly :unavailable "offline" {}))
                       (sign [_ _] (anomaly/anomaly :unavailable "offline" {}))
                       (verify [_ _ _] (anomaly/anomaly :unavailable "offline" {})))
         offline (assoc-in enrollment [:sources [issuer subject] :verification-keys (protocol/key-id custody)] unavailable)]
@@ -167,7 +168,10 @@
                      (assoc asserted :signature nil)
                      (assoc asserted :signature (signing/sign custody facts))]]
       (is (anomaly/anomaly? (federation/qualify evaluation enrollment (confirmed observation invalid) [invalid]))))
+    (is (anomaly/anomaly? (federation/qualify evaluation offline observation [asserted asserted])))
+    (is (zero? @calls))
     (is (anomaly/anomaly? (federation/qualify evaluation offline observation [asserted])))
+    (is (pos? @calls))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment (assoc observation :sources {}) [asserted])))))
 
 (deftest ^{:stratum 2} elevation-requires-a-current-observation
@@ -238,17 +242,15 @@
     (is (anomaly/anomaly? (federation/qualify evaluation optional cached [withdrawn])))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [withdrawn])))))
 
-(deftest ^{:stratum 2} reject-records-before-canonicalization
+(deftest ^{:stratum 2} refuse-malformed-input-before-canonicalization
   (let [proof (assertion custody facts)
+        invalid (sorted-map "issuer" issuer)
         wrap #(into (->UntrustedMap) %)]
-    (doseq [bad [(wrap proof) (update proof :claims wrap) (update proof :signature wrap)]]
-      (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
-
-(deftest ^{:stratum 2} reject-incompatible-map-keys
-  (let [proof (assertion custody facts)
-        invalid (sorted-map "issuer" issuer)]
-    (doseq [bad [invalid (assoc proof :claims invalid) (assoc proof :signature invalid)]]
-      (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
+    (doseq [bad [(wrap proof) (update proof :claims wrap) (update proof :signature wrap)
+                 invalid (assoc proof :claims invalid) (assoc proof :signature invalid)]]
+      (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))
+    (doseq [[config seen] [[invalid observation] [enrollment invalid] [(assoc enrollment :identity invalid) observation]]]
+      (is (= :unauthorized (:anomaly/type (federation/qualify evaluation config seen [proof])))))))
 
 (deftest ^{:stratum 2} reject-unsafe-lookup-and-verifier-outages
   (let [proof (assertion custody facts)
