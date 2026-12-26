@@ -17,7 +17,7 @@ networks and the program directory, each only when it carries the acquisition's 
 
 ### Size
 
-This PR is 736 reportable lines against #3342, 136 over the 600-line budget. About 390 of them are tests. The
+This PR is 779 reportable lines against #3342, 179 over the 600-line budget. 446 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
@@ -26,6 +26,7 @@ excess comes from review fixes to `start!` and `release!` and from their record:
 3. Annex A and this doc's record of `start!` and `release!`, and the fifth argument that main's network
    integration test now passes to `create-network!`.
 4. A gate refusal whose program directory cannot be deleted, and the ready wait's clock.
+5. The sidecar named by its full id, and the program directory opened last, 43 lines with their tests.
 
 `start!`'s rollback is `release!`, so the two cannot land in separate PRs.
 
@@ -135,7 +136,7 @@ same name from another acquisition stays.
       kept with it under `:cleanup`. A delivery that throws, followed by a network that cannot be removed,
       propagates with the failed release suppressed on it, holding the cleanup code and the record and no
       secret.
-2. `network-test`: the options follow the keys, in order. 24 tests, 237 assertions with `gateway-sidecar-test`,
+2. `network-test`: the options follow the keys, in order. 26 tests, 242 assertions with `gateway-sidecar-test`,
    on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within reach of an
    interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed release
    without the evidence,
@@ -144,7 +145,8 @@ same name from another acquisition stays.
    with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty
    evidence list for unreadable logs or for no sidecar, the runtime's stderr copied into the reason, a gate refusal's
    deletion unguarded, its failed removal dropped or a release in its place, a release dropping a directory failure,
-   and the ready wait on the JVM's clock.
+   the ready wait on the JVM's clock, `ps` without `--no-trunc`, and the program directory's modes set from the
+   root down.
 3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
