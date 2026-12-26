@@ -62,8 +62,7 @@
          "SKIPPED [1] a.py:6: test result: ok. 2 passed; 0 failed\n4 skipped in 0.01s\n")]
    ["Jest skipped every test, beside a workspace with nothing to test" "docs:test: nothing to test\nTests:       2 skipped, 2 total\n"]
    ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
-   ["go test -v skipped every test in two workspaces at once"
-    (str "docs:test: nothing to test\na:test: --- SKIP: TestA (0.00s)\nb:test: --- SKIP: TestB (0.00s)\n"
+   ["go test -v skipped every test in two workspaces at once" (str "docs:test: nothing to test\na:test: --- SKIP: TestA (0.00s)\nb:test: --- SKIP: TestB (0.00s)\n"
          "a:test: ok  \tacme/a\t0.01s\nb:test: ok  \tacme/b\t0.01s\n")]
    ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
    ["go test in one directory matched no test" "setup testing: warning: no tests to run\nPASS\nok  \tacme/pay\t0.012s\n"]
@@ -117,8 +116,7 @@
    ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 1 3 0]
    ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 6 1 0]
    ["clojure.test, two namespaces, one with a split summary" (str failed-clojure-run (str/replace clojure-run "\n0" "\nlog\n1")) 1 4 3 0]
-   ["clojure.test, two summaries at once, then a log line after a count"
-    (str "Ran 2 tests containing 2 assertions.\n" clojure-run "1 failures, 1 errors.\nRan 1 tests containing 1 assertions.\n1 failures, 0 errors.INFO up\n") 0 5 2 1]
+   ["clojure.test, two summaries at once, then a log line after a count" (str "Ran 2 tests containing 2 assertions.\n" clojure-run "1 failures, 1 errors.\nRan 1 tests containing 1 assertions.\n1 failures, 0 errors.INFO up\n") 0 5 2 1]
    ["Jest in a workspace, inside clojure.test's summary" (str/replace clojure-run "\n0" "\na:test: Tests:       1 failed, 1 total\n0") 1 5 1 0]
    ["clojure.test, Cargo's form, then a Cargo test that prints a failure" (str failed-clojure-run "test result: ok. 7 passed; 0 failed\nrunning 1 test\n1 failed in 0.02s\ntest result: FAILED. 0 passed; 1 failed\n") 1 7 3 0]
    ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1 1]])
@@ -281,7 +279,9 @@
       (let [parsed (verify/parse-test-output output 1)]
         (is (= 1 (:fail-count parsed)))
         (is (= (dec (:test-count parsed)) (get-in (entered output 1) [:phase :result :metrics :pass-count])))
-        (is (not (:uncounted-error? parsed)))))))
+        (is (not (:uncounted-error? parsed))))))
+  (let [output (str (str/join (repeat 15 clojure-failure)) failed-clojure-run "test result: FAILED. 0 passed; 1 failed\n" (str/join (repeat 15 "web:test: FAIL in (t2) (b_test.clj:3)\n")))]
+    (is (= {"t1" 15 "t2" 5} (frequencies (map :test (:failures (verify/parse-test-output output 1))))) "every result names its tests, up to the cap")))
 
 ;------------------------------------------------------------------------------ Layer 2
 

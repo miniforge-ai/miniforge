@@ -29,17 +29,17 @@ package passed fails, unless its runner reported nothing to test.
    `BUILD FAILURE` or pytest's `INTERNALERROR>`. That line needs no summary, so
    it also catches a runner that stopped before it printed one.
 2. `verify/output.clj` uses the table in place of `parse-cargo`. The output can
-   hold several summaries. Any failure among them fails the run, and the tests
-   and failures they count are added up. A Clojure or Rust test can print
-   another runner's output as data, before its own runner's summary. So when
-   such a test ran, other runners' output counts only after the last whole
-   clojure.test or Cargo summary that counts a test. So does a clojure.test
-   failure that no clojure.test summary follows. A clojure.test summary does not
-   count between a Cargo binary's `running N tests` and its summary. Another
-   thread's lines can split a clojure.test summary in two. Verify joins it, if
-   there are at most 500 such lines, and reads those lines after it. A run that
-   failed outside any test lists the compile errors found anywhere in its
-   output.
+   hold several summaries. Any failure among them fails the run. The tests and
+   failures they count are added up, and up to 20 failing clojure.test tests
+   are named. A Clojure or Rust test can print another runner's output as data,
+   before its own runner's summary. So when such a test ran, other runners'
+   output counts only after the last whole clojure.test or Cargo summary that
+   counts a test. So does a clojure.test failure that no clojure.test summary
+   follows. A clojure.test summary does not count between a Cargo binary's
+   `running N tests` and its summary. Another thread's lines can split a
+   clojure.test summary in two. Verify joins it, if there are at most 500 such
+   lines, and reads those lines after it. A run that failed outside any test
+   lists the compile errors found anywhere in its output.
 3. `go test -v` names each test, and verify counts those. Go also names a test
    as passed when `-run` matched none of its subtests. If nothing in the package
    ran, that test does not count.
@@ -133,7 +133,8 @@ package passed fails, unless its runner reported nothing to test.
 10. pytest counts a test that passes and then fails in its teardown as one
     passed and one error. Verify counts it once, as failed. Under `--tb=no`
     pytest does not say where an error was, so there it counts as two tests, one
-    of them passed. The run fails either way.
+    of them passed. A file that pytest cannot collect counts as one test with an
+    error. The run fails in each case.
 11. A clojure.test summary does not count if another thread's text ends one of
     its lines, or more than 500 lines split it. Nor does it if a log line comes
     between it and another namespace's summary that is mixed with it. A passing run with no other

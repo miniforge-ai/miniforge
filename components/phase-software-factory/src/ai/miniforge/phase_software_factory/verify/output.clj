@@ -147,8 +147,8 @@
 (defn- ^{:stratum 1} combined-result
   "One result for a run, from those of each summary in its output. The first
    that counted a failure, or else that failed outside any test, decides its
-   verdict and details. What ran and the counted failures are added up. A
-   compile error counts anywhere in `output`, as it has no summary."
+   verdict. What ran and the counted failures are added up, with their details.
+   A compile error counts anywhere in `output`, as it has no summary."
   [results output exit-code]
   (let [failed  (remove :passed? results)
         counted (remove :uncounted-error? failed)
@@ -156,7 +156,7 @@
         result  (merge (first (concat counted failed results))
                        (add-up [:test-count :pass-count :assertion-count :package-count] results)
                        (add-up [:fail-count :error-count] counted)
-                       {:output output})]
+                       {:output output :failures (vec (take config/max-failure-blocks (mapcat :failures results)))})]
     (cond-> result
       (:uncounted-error? result) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
