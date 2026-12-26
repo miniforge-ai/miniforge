@@ -1,0 +1,69 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-lifecycle.interface.operation
+  "API surface class 1 (internal domain boundary). Trusted EDN service ports.
+   Decode versioned class 2 Sandbox observations before writing. Keep one
+   gate per file ledger for the trusted standalone service.
+   Use Semaphore(Integer/MAX_VALUE) and drain permanently before maintenance."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.interface :as lifecycle]
+   [ai.miniforge.sandbox-lifecycle.projection :as display]
+   [ai.miniforge.sandbox-lifecycle.recording :as audit]
+   [ai.miniforge.sandbox-lifecycle.service :as service]
+   [malli.core :as m])
+  (:import (java.time Instant)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} translate
+  (messages/create-translator "config/sandbox-lifecycle/messages/system.edn" :sandbox-lifecycle/messages))
+
+(def ^{:private true :stratum 0} Id
+  [:and :string [:re #"\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z"]])
+
+(defn ^{:stratum 0} read!
+  "Supply :snapshot or {:cursor token}, with nil for the initial page.
+   Hold the current authorization read lock through delivery. Rebuild the
+   context on every request. Authorize scope, items and complete response."
+  [ports context request allowed?]
+  (if (fn? allowed?)
+    (service/fetch! ports context request allowed?)
+    :forbidden))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} append!
+  "Record an authorized v1 observation at the position chosen by the service.
+   Match expected to independently supplied operation and lease facts. Keep
+   the authorization and transition lock through the entire write."
+  [ports expected limit data projection]
+  (anomaly/let-ok [event (lifecycle/decode-bound-event "1.0" limit expected data)
+                   stream (select-keys event ["version" "tenantId" "operationId"])]
+    (if (and (display/valid? projection) (:action projection))
+      (service/change! ports stream #(audit/save! %1 %2 stream %3 event projection))
+      (anomaly/anomaly :invalid-input (translate :invalid) {}))))
+
+(defn ^{:stratum 1} expire!
+  "Use trusted service time and hold state from the same protected update."
+  [ports stream now controls]
+  (if (and (instance? Instant now) (map? stream) (not (sorted? stream)) (not (record? stream))
+           (m/validate [:map {:closed true} ["version" [:= "1.0"]] ["tenantId" Id] ["operationId" Id]] stream))
+    (service/change! ports stream #(audit/expire! %1 %2 stream %3 now controls))
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
