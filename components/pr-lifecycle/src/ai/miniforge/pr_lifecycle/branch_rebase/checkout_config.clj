@@ -1,0 +1,113 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.branch-rebase.checkout-config
+  "What a rebase takes from the config of the checkout it runs in. The
+   repository's own config is git's local and worktree scopes, the files
+   they include counted. It may say who commits, whether a commit is
+   signed and with which key. A program comes from the operator's config
+   alone, global or system: a rebase is refused while the repository's own
+   names one that its git commands could run."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} repository-scopes
+  "The scopes git gives the settings of the repository's own config."
+  #{"local" "worktree"})
+
+(def ^{:private true :stratum 0} program-key
+  "Matches the keys, as `git config --list` gives them, that name a program
+   which a rebase's git commands could run: to reach origin, to ask for a
+   credential, to list or keep objects, to filter a file, or to sign. Git
+   LFS, as the operator's filter, runs those of its own keys here, and
+   reads them in any case."
+  (re-pattern
+   (str "(?is)"
+        (str/join "|" ["core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)"
+                       "remote\\..+\\.(uploadpack|receivepack|vcs)"
+                       "credential\\.(.+\\.)?helper"
+                       "gc\\.recentobjectshook"
+                       "filter\\..+\\.(clean|smudge|process)"
+                       "lfs\\.extension\\..+\\.(clean|smudge)"
+                       "lfs\\.customtransfer\\..+\\.path"
+                       "gpg\\.(.+\\.)?program"
+                       "gpg\\.ssh\\.defaultkeycommand"]))))
+
+(def ^{:private true :stratum 0} signature-key
+  "Matches the keys of the settings that say who commits, and whether and
+   with which program and key a commit is signed: all that a replay takes
+   from the checkout's config."
+  #"(?s)user\.(name|email|signingkey)|committer\.(name|email)|commit\.gpgsign|gpg\..+")
+
+(defn- ^{:stratum 0} settings
+  "The settings in `listed`, the output of `git config --null --show-scope
+   --list`: each its :scope, its :k, and its :v, nil for one with no value."
+  [listed]
+  (for [[scope setting] (partition 2 (str/split listed #"\u0000"))
+        :let [[k v] (str/split setting #"\n" 2)]]
+    {:scope scope :k k :v v}))
+
+(defn- ^{:stratum 0} option
+  "A setting as git's -c takes it: one with no value has no `=`, and is
+   true. Git looks for a key from the top of the checkout, so one that is a
+   file there gets its full path."
+  [worktree-path {:keys [k v]}]
+  (let [file  (when (and v (= "user.signingkey" k)) (fs/absolutize (fs/path worktree-path v)))
+        value (if (and file (fs/regular-file? file)) (str file) v)]
+    (cond-> k value (str "=" value))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} repository-program?
+  "Whether a setting is the repository's own and names a program. A blank
+   one names none: it takes back what other config names."
+  [{:keys [scope k v]}]
+  (boolean (and (repository-scopes scope) (re-matches program-key k) (not (str/blank? v)))))
+
+(defn ^{:stratum 1} signature-args
+  "The global git options that give a replay the settings of `checked` that
+   say who commits and how a commit is signed."
+  [worktree-path found]
+  (mapcat (fn [setting] ["-c" (option worktree-path setting)])
+          (filter (comp (partial re-matches signature-key) :k) found)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} checked
+  "dag/ok of the settings of the checkout `worktree-path` while its
+   repository's own config defines no hook (`fix-stage/check-hooks`) and
+   names no program, else dag/err. A process at work there can change that
+   config, so a caller checks right before each git command it runs."
+  [worktree-path]
+  (dag/when-let-ok [_no-hooks (fix-stage/check-hooks worktree-path)
+                    {listed :data} (fix-stage/git-result worktree-path (release/local-git-env) nil
+                                                         "config" "--null" "--show-scope" "--list")]
+    (let [found (settings listed)]
+      (if-let [programs (seq (distinct (map :k (filter repository-program? found))))]
+        (dag/err :rebase-failed (messages/system-t :rebase/repository-programs
+                                                   {:path worktree-path :keys (str/join ", " programs)}))
+        (dag/ok found)))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (checked "/path/to/worktree"))

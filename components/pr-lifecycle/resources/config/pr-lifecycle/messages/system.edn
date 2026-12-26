@@ -158,6 +158,8 @@
   "Not rebased: the tip of {branch} on origin cannot be read from {path}: {error}"
   :rebase/not-at-origin
   "{path} has {ref} at {head}, and not {branch} at {tip}, as origin has it. Its commits and files are left in place."
+  :rebase/repository-programs
+  "Not rebased: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
   :rebase/worktree-behind
   "Rebased: origin has {branch} at {sha}. {path} could not move to it and must be brought up to date by hand: {error}"
 

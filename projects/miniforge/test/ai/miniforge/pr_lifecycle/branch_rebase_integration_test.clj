@@ -24,6 +24,7 @@
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! repo! sha256-format]]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -49,6 +50,15 @@
    writes a stub signature next to its last one, the text to sign."
   (str "#!/bin/sh\ntest -f \"$6\" || exit 1\nfor last; do :; done\n"
        "printf -- '-----BEGIN SSH SIGNATURE-----\\nstub\\n-----END SSH SIGNATURE-----\\n' > \"$last.sig\"\n"))
+
+(defn- ^{:stratum 0} with-global-config
+  "The answer of `f` while `settings` are the global config of the git
+   commands that a rebase of `repo` runs."
+  [{:keys [base]} settings f]
+  (let [file (str (fs/path base "global-config"))
+        env  (assoc (release/local-git-env) "GIT_CONFIG_GLOBAL" file)]
+    (doseq [[k v] settings] (git! base "config" "--file" file k v))
+    (with-redefs [release/local-git-env (constantly env)] (f))))
 
 (defn- ^{:stratum 0} on-origin
   "The commit `ref` names on origin."
@@ -93,6 +103,13 @@
   [(:code error) (get-in error [:data :new-sha])])
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} signer!
+  "Write `ssh-signer` at `path`, executable: its path as a string."
+  [path]
+  (spit (str path) ssh-signer)
+  (fs/set-posix-file-permissions path "rwx------")
+  (str path))
 
 (defn- ^{:stratum 1} rebase!
   "Rebase the pull request of `repo`."
@@ -273,33 +290,29 @@
           (is (= pushed? (dag/ok? (rebase! repo))))
           (is (= (if pushed? "c" "t") (git! remote "log" "-1" "--format=%cn" branch))))))))
 
-(deftest ^{:stratum 2} the-checkout-s-program-signs-with-its-key-test
-  (doseq [[given program signing-key] [["paths from the top of the checkout" "tools/sign" "keys/id"]
-                                       ["a full path, and a file at the top" nil "id"]
-                                       ["a key written out" "tools/sign" "key::ssh-ed25519 AAAA/stub"]]]
-    (testing (str "given a signing program and a key that the checkout's config names by " given " → the replay is signed with them")
+(deftest ^{:stratum 2} the-operators-program-signs-with-the-checkouts-key-test
+  (doseq [[given signing-key] [["a path from the top of the checkout" "keys/id"]
+                               ["a file at its top" "id"]
+                               ["a key written out" "key::ssh-ed25519 AAAA/stub"]]]
+    (testing (str "given a signing program that the global config names, and a key that the checkout's names by " given " → the replay is signed with them")
       (with-stale-repo "b.txt"
-        (fn [{:keys [worktree remote] :as repo}]
-          (let [signer (fs/path worktree "tools" "sign")]
-            (run! fs/create-dirs [(fs/path worktree "tools") (fs/path worktree "keys")])
-            (run! #(spit (str (fs/path worktree %)) "stub") ["keys/id" "id"])
-            (spit (str signer) ssh-signer)
-            (fs/set-posix-file-permissions signer "rwx------")
-            (doseq [[k v] {"gpg.format" "ssh" "gpg.ssh.program" (or program (str signer))
-                           "user.signingkey" signing-key "commit.gpgsign" "true"}]
-              (git! worktree "config" k v))
-            (is (dag/ok? (rebase! repo)))
-            (is (str/includes? (git! remote "cat-file" "commit" branch) "\ngpgsig -----BEGIN SSH SIGNATURE-----"))))))))
+        (fn [{:keys [base worktree remote] :as repo}]
+          (fs/create-dirs (fs/path worktree "keys"))
+          (run! #(spit (str (fs/path worktree %)) "stub") ["keys/id" "id"])
+          (doseq [[k v] {"user.signingkey" signing-key "commit.gpgsign" "true"}]
+            (git! worktree "config" k v))
+          (is (dag/ok? (with-global-config repo {"gpg.format" "ssh" "gpg.ssh.program" (signer! (fs/path base "sign"))} #(rebase! repo))))
+          (is (str/includes? (git! remote "cat-file" "commit" branch) "\ngpgsig -----BEGIN SSH SIGNATURE-----")))))))
 
-(deftest ^{:stratum 2} settings-that-cannot-be-read-stop-the-replay-test
+(deftest ^{:stratum 2} settings-that-cannot-be-read-stop-the-rebase-test
   (testing "given a git that cannot list the checkout's settings → the rebase stops with that error, and origin is as it was"
     (with-stale-repo "b.txt"
       (fn [repo]
         (let [before (standing repo)
-              git    replay/git]
-          (with-redefs [replay/git (fn [dir & args]
-                                     (if (some #{"config"} args) (dag/err :git-failed "unreadable") (apply git dir args)))]
-            (is (= [:rebase-failed "unreadable"] ((juxt :code :message) (:error (rebase! repo))))))
+              git    fix-stage/git-result]
+          (with-redefs [fix-stage/git-result (fn [dir env index & args]
+                                               (if (some #{"config"} args) (dag/err :git-failed "unreadable") (apply git dir env index args)))]
+            (is (= "unreadable" (get-in (rebase! repo) [:error :message]))))
           (is (= before (standing repo))))))))
 
 (deftest ^{:stratum 2} a-push-that-failed-can-be-tried-again-test
