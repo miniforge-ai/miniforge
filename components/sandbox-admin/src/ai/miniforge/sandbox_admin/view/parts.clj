@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.view.parts
-  "Shared markup: the page frame, panels, notices and state tags."
+  "Shared markup: the page frame, labelled facts, and state tags."
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
    [hiccup2.core :as hiccup]))
@@ -35,11 +35,19 @@
   ([group value outdated?]
    [:span.tag {:data-tone (name (if outdated? :neutral (text/tone group value)))} (text/label group value)]))
 
+(defn ^{:stratum 0} facts
+  "Label and value pairs; a nil value is left out."
+  [& pairs]
+  [:dl.facts (for [[k v] (partition 2 pairs) :when (some? v)] [:div [:dt (t k)] [:dd v]])])
+
 (defn ^{:stratum 0} panel [title & body]
   [:section.panel [:h2 title] body])
 
 (defn ^{:stratum 0} notice [tone & body]
   [:div.notice {:data-tone (name tone) :role (if (= :bad tone) "alert" "status")} body])
+
+(defn ^{:stratum 0} data-summary [{:keys [kind profile seed]}]
+  (str (text/label :data kind) (when profile (str " · " profile)) (when seed (str " · " (t :data/seed {:seed seed})))))
 
 (defn- ^{:stratum 0} nav [current]
   [:nav.tabs {:aria-label (t :nav/label)}
@@ -59,8 +67,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} page
-  "One HTML page. `:scope` is what the service said this caller is using."
-  [{:keys [scope title current]} & body]
+  "One HTML page. `:refresh` seconds asks the browser module to reread a page
+   whose work is still pending; without the module the page stays usable."
+  [{:keys [scope title current refresh]} & body]
   (str
    (hiccup/html
     {:mode :html}
@@ -70,11 +79,14 @@
       [:meta {:charset "utf-8"}]
       [:meta {:name "viewport" :content "width=device-width,initial-scale=1"}]
       [:title (t :app/title {:page title})]
-      [:link {:rel "stylesheet" :href "/assets/portal.css"}]]
+      [:link {:rel "stylesheet" :href "/assets/portal.css"}]
+      [:script {:type "module" :src "/assets/portal.mjs"}]]
      [:body
       [:a.skip {:href "#main"} (t :nav/skip)]
       (masthead scope)
       (when scope (nav current))
-      [:main#main {:tabindex "-1"}
+      [:p#connection.notice {:data-tone "warn" :role "status" :hidden true} (t :refresh/lost)]
+      [:p#announcement.offscreen {:role "status"}]
+      [:main#main (cond-> {:tabindex "-1"} refresh (assoc :data-refresh refresh))
        [:h1 title]
        body]]])))

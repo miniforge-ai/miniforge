@@ -21,8 +21,8 @@
   (:require
    [ai.miniforge.sandbox-admin.answers :as answers]
    [ai.miniforge.sandbox-admin.client :as client]
-   [ai.miniforge.sandbox-admin.pages :as pages]
    [ai.miniforge.sandbox-admin.request :as request]
+   [ai.miniforge.sandbox-admin.routes :as routes]
    [clojure.java.io :as io]
    [clojure.string :as str]))
 
@@ -36,19 +36,22 @@
    "Content-Security-Policy" (str "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                   "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")})
 
-(def ^{:private true :stratum 0} assets
-  {"/assets/portal.css" "text/css; charset=utf-8"})
+(def ^{:private true :stratum 0} refresh-seconds 3)
 
-(defn- ^{:stratum 0} page [{:keys [clock]} session {:keys [request-method uri query-string]}]
-  (let [scope (client/capabilities session)
-        context {:session session :now (clock) :query (request/fields query-string)
-                 :scope (when-not (client/problem scope) scope)}]
-    (cond
-      (client/problem scope) (answers/problem context (client/problem scope))
-      (= [:get "/"] [request-method uri]) (pages/listing context)
-      :else (answers/problem context :problem/not-found))))
+(def ^{:private true :stratum 0} assets
+  {"/assets/portal.css" "text/css; charset=utf-8" "/assets/portal.mjs" "text/javascript; charset=utf-8"})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} page [{:keys [clock]} session {:keys [request-method uri query-string]}]
+  (let [scope (client/capabilities session)
+        context {:session session :now (clock) :query (request/fields query-string)
+                 :scope (when-not (client/problem scope) scope) :refresh refresh-seconds}
+        [respond params] (routes/route request-method uri)]
+    (cond
+      (client/problem scope) (answers/problem context (client/problem scope))
+      (nil? respond) (answers/problem context :problem/not-found)
+      :else (respond context params))))
 
 (defn- ^{:stratum 1} asset [uri]
   {:status 200 :headers {"Content-Type" (assets uri)} :body (slurp (io/resource (str "sandbox-admin/public" (subs uri 7))))})

@@ -16,10 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.view.environments
-  "The environment list."
+  "The environment list and one environment's detail."
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
-   [ai.miniforge.sandbox-admin.view.parts :as parts]))
+   [ai.miniforge.sandbox-admin.view.parts :as parts]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,11 +28,42 @@
 
 (defn- ^{:stratum 0} column [k] [:th {:scope "col"} (t k)])
 
+(defn- ^{:stratum 0} web-url [url]
+  (when (re-find #"\Ahttps?://" (str url)) url))
+
+(defn- ^{:stratum 0} isolation-value [{:keys [requested observed]}]
+  (list (t :isolation/requested {:level (text/label :isolation requested)}) [:br]
+        (if observed
+          (t :isolation/observed {:level (text/label :isolation observed)})
+          (t :isolation/unobserved))))
+
+(defn- ^{:stratum 0} services [now {:keys [services verification observedAt]}]
+  (parts/panel (t :services/title)
+               [:p.muted (text/age now observedAt)]
+               [:ul.rows (for [{:keys [name status]} services] [:li [:span name] (parts/tag :service status (text/stale? now observedAt))])]
+               [:p (t :services/verification) " " (parts/tag :verification verification (text/stale? now observedAt))]))
+
+(defn- ^{:stratum 0} activity [{:keys [operations]}]
+  (parts/panel (t :activity/title)
+               (if (seq operations)
+                 [:ul.rows
+                  (for [{:keys [operationId action state changedAt]} operations]
+                    [:li [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
+                          [:small [:time {:datetime changedAt} changedAt]]]
+                     (parts/tag :operation state)])]
+                 [:p.muted (t :activity/none)])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} row [now {:keys [name project definition owner state access cleanup expiresAt observedAt]}]
+(defn- ^{:stratum 1} cleanup-notice
+  "Resources that may still exist are named as such until confirmed gone."
+  [{:keys [cleanup]}]
+  (when-not (settled-cleanup cleanup)
+    (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup/debt))))
+
+(defn- ^{:stratum 1} row [now {:keys [environmentId name project definition owner state access cleanup expiresAt observedAt]}]
   [:tr
-   [:th {:scope "row"} name
+   [:th {:scope "row"} [:a {:href (str "/environments/" environmentId)} name]
     [:small (:name project) " · " definition]]
    [:td {:data-label (t :column/owner)} (:name owner)]
    [:td {:data-label (t :column/lifetime)} (text/until now expiresAt)]
@@ -40,6 +72,19 @@
     (when (not= "active" access) (parts/tag :access access))
     (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup))
     [:small (text/age now observedAt)]]])
+
+(defn- ^{:stratum 1} previews [now {:keys [previews actions]}]
+  (when (or (seq previews) (actions "preview"))
+    (parts/panel (t :preview/title)
+                 (if (seq previews)
+                   [:ul.rows
+                    (for [{:keys [previewId status url expiresAt]} previews]
+                      [:li [:span (if (and (= "active" status) (web-url url))
+                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open)]
+                                    previewId)
+                            [:small (text/until now expiresAt)]]
+                       (parts/tag :access status)])]
+                   [:p.muted (t :preview/none)]))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -55,3 +100,24 @@
      (nil? nextCursor)
      (parts/panel (t :empty/environments) [:p (t :empty/environments-help)]))
    (when nextCursor [:p [:a {:href (str "/?cursor=" nextCursor)} (t :list/more)]])))
+
+(defn ^{:stratum 2} detail
+  [{:keys [now scope refresh]} {:keys [state access expiresAt project owner definition isolation data cost cleanup observedAt] :as env}]
+  (parts/page
+   {:scope scope :title (:name env) :current :environments
+    :refresh (when (#{"admitted" "provisioning" "seeding" "verifying" "releasing"} state) refresh)}
+   [:p.cluster (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access)
+    [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
+   (cleanup-notice env)
+   (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))
+   (services now env)
+   (parts/panel (t :detail/title)
+                (parts/facts :column/definition definition
+                             :column/isolation (isolation-value isolation)
+                             :column/data (parts/data-summary data)
+                             :column/cost (text/cost cost)
+                             :column/cleanup (text/label :cleanup cleanup)
+                             :column/expires [:time {:datetime expiresAt} expiresAt]
+                             :column/id [:code (:environmentId env)]))
+   (previews now env)
+   (activity env)))

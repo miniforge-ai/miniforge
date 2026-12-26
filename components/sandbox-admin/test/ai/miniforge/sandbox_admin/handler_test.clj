@@ -77,7 +77,7 @@
         page (browser/visit app "/")]
     (is (= "no-store" (get-in page [:headers "Cache-Control"])))
     (is (str/includes? (get-in page [:headers "Content-Security-Policy"]) "default-src 'none'"))
-    (is (not (re-find #"(?i)<script|\son[a-z]+=|\sstyle=" (:body page))))
+    (is (not (re-find #"(?i)<script(?![^>]*src=)|\son[a-z]+=|\sstyle=" (:body page))))
     (is (= "text/css; charset=utf-8" (get-in (browser/visit app "/assets/portal.css") [:headers "Content-Type"])))
     (is (= 404 (:status (browser/visit app "/assets/../secret"))))))
 
