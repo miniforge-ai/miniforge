@@ -53,28 +53,39 @@
                       (catch Exception e e))]
       (is (instance? java.net.http.HttpTimeoutException thrown) (pr-str (some-> thrown class .getName))))))
 
+(defn- ^{:stratum 0} block-until-interrupted
+  "Blocks the calling thread until it is interrupted, then throws
+   `InterruptedException`, as a wait on an upstream that never answers does."
+  []
+  (.await (java.util.concurrent.CountDownLatch. 1)))
+
 (defn- ^{:stratum 0} accepted
   "Runs the handler on an accepted request whose relay is `relay-fn`, with
    the channel's callbacks driven by `drive` (given on-open and on-close).
    A closing send and a close call on-close, as http-kit's do. Returns the
-   evidence entries logged within a second, with metadata `:closes`, the
-   number of closing sends and closes."
+   evidence entries logged once the handler has returned and its relay
+   thread has ended, each thread waited on for up to a second, with
+   metadata `:closes`, the number of closing sends and closes. A
+   `start-relay!` the caller redefines still runs."
   [relay-fn drive]
   (let [logged    (atom [])
-        one       (promise)
         callbacks (atom nil)
-        closes    (atom 0)]
-    (with-redefs [hk/as-channel (fn [_req cbs] (reset! callbacks cbs) (drive cbs) {:status 200})
-                  hk/send!      (fn [ch _data close?]
-                                  (when close? (swap! closes inc) ((:on-close @callbacks) ch :server-close))
-                                  true)
-                  hk/close      (fn [ch] (swap! closes inc) ((:on-close @callbacks) ch :server-close) true)
-                  relay/relay!  relay-fn]
+        closes    (atom 0)
+        threads   (atom [])
+        start     @#'server/start-relay!]
+    (with-redefs [hk/as-channel       (fn [_req cbs] (reset! callbacks cbs) (drive cbs) {:status 200})
+                  hk/send!            (fn [ch _data close?]
+                                        (when close? (swap! closes inc) ((:on-close @callbacks) ch :server-close))
+                                        true)
+                  hk/close            (fn [ch] (swap! closes inc) ((:on-close @callbacks) ch :server-close) true)
+                  relay/relay!        relay-fn
+                  server/start-relay! (fn [state f] (start state f) (swap! threads conj (:thread @state)))]
       ((server/handler {:declaration fixture/declaration :token fixture/token}
-                       #(do (swap! logged conj %) (deliver one true)) (constantly nil))
+                       #(swap! logged conj %) (constantly nil))
        {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
-      (deref one 1000 nil)
-      (Thread/sleep 20) ; time for a second entry, which must not come
+      ;; Every entry is written by the handler or its relay thread, so none
+      ;; can come after the thread ends.
+      (doseq [^Thread t @threads] (.join t 1000))
       (with-meta @logged {:closes @closes}))))
 
 (deftest ^{:stratum 0} test-an-accepted-request-is-relayed-with-its-query-and-logged-without-it
@@ -116,15 +127,17 @@
     (let [logged (atom [])]
       (is (true? (server/drain! (atom {:started 2 :written 2}) #(swap! logged conj %) 1000)))
       (is (= [{:model-gateway/drained true :model-gateway/requests 2}] @logged))))
-  (testing "a request in flight: the drained line once its line is written"
+  (testing "given a request whose line is written during the first wait → the drained line counts it"
+    ;; The tally is unequal on its first read and equal after it.
     (let [logged (atom [])
-          tally  (atom {:started 1 :written 0})]
-      (future (Thread/sleep 20) (swap! tally update :written inc))
+          reads  (atom 0)
+          tally  (reify clojure.lang.IDeref
+                   (deref [_] {:started 1 :written (if (= 1 (swap! reads inc)) 0 1)}))]
       (is (true? (server/drain! tally #(swap! logged conj %) 1000)))
       (is (= [{:model-gateway/drained true :model-gateway/requests 1}] @logged))))
   (testing "a request still in flight at the deadline: no drained line"
     (let [logged (atom [])]
-      (is (false? (server/drain! (atom {:started 1 :written 0}) #(swap! logged conj %) 20)))
+      (is (false? (server/drain! (atom {:started 1 :written 0}) #(swap! logged conj %) 1)))
       (is (empty? @logged))))
   (testing "given a request that ends during the last wait, after the deadline → false, no drained line"
     ;; The tally is unequal on its first read and equal after it; the
@@ -214,7 +227,9 @@
       (is (= {:started 3 :written 3} @tally))
       (finally (stop)))))
 
-(deftest ^{:stratum 0} test-a-request-in-flight-at-stop-writes-its-line-before-the-drained-line
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-request-in-flight-at-stop-writes-its-line-before-the-drained-line
   ;; Stopping http-kit closes a pending channel without waiting for it; its
   ;; `:on-close` interrupts the relay, which still writes its line.
   (let [port    (with-open [s (ServerSocket. 0)] (.getLocalPort s))
@@ -224,7 +239,7 @@
         waiting (promise)
         ctx     {:declaration fixture/declaration :token fixture/token :upstream "http://127.0.0.1:9"
                  :value "FAKEvalueFAKEvalueFAKEvalue"
-                 :transport (fn [_] (deliver waiting true) (Thread/sleep 10000) (throw (ex-info "FAKE" {})))}
+                 :transport (fn [_] (deliver waiting true) (block-until-interrupted) (throw (ex-info "FAKE" {})))}
         stop    (server/start! ctx log! tally {:port port :max-body 1024} "127.0.0.1")]
     (try
       (http/request {:method :post :url (str "http://127.0.0.1:" port "/v1/messages")
@@ -236,8 +251,6 @@
               {:model-gateway/drained true :model-gateway/requests 1}]
              (map #(dissoc % :ms) @logged)))
       (finally (stop)))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refused-at-boundary
   "Starts the gateway with `log!`, sends a refused request whose path holds
@@ -295,7 +308,7 @@
   (let [waiting      (promise)
         interrupted? (promise)
         entries      (accepted (fn [_ctx _send! _req]
-                                 (try (deliver waiting true) (Thread/sleep 10000) {:status 200 :reason nil}
+                                 (try (deliver waiting true) (block-until-interrupted) {:status 200 :reason nil}
                                       (catch InterruptedException _
                                         (deliver interrupted? true)
                                         {:status 502 :reason :upstream-unavailable})))
@@ -309,7 +322,7 @@
 (deftest ^{:stratum 1} test-a-disconnect-before-the-relay-starts-still-interrupts-it
   (let [interrupted? (promise)
         entries      (accepted (fn [_ctx _send! _req]
-                                 (try (Thread/sleep 10000) {:status 200 :reason nil}
+                                 (try (block-until-interrupted) {:status 200 :reason nil}
                                       (catch InterruptedException _
                                         (deliver interrupted? true)
                                         {:status 502 :reason :upstream-unavailable})))

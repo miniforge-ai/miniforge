@@ -23,8 +23,8 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 
 ### Size
 
-This PR is 784 reportable lines against #3329, 184 over the 600-line budget. The reviewed server and entry point
-came to 476. Four later commits added the rest:
+This PR is 793 reportable lines against #3329, 193 over the 600-line budget. The reviewed server and entry point
+came to 476. Five later commits added the rest:
 
 1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
    `start!`, the `:drain-ms` check, and their tests.
@@ -36,13 +36,16 @@ came to 476. Four later commits added the rest:
 4. The boundary that keeps a request's failure from reaching http-kit, whose logger names the request's method and
    path (§5.8.10), 134 lines: `request-count`, the catch in `start!` and on the relay thread, http-kit's error and
    warning loggers, and their tests.
+5. The server tests wait on events, not on fixed sleeps, 9 lines net of 51 changed: `accepted` joins the relay
+   thread before it reads the evidence entries, the drain test's tally changes on its second read, and a stubbed
+   upstream that never answers waits on a latch until it is interrupted.
 
-Tests are 518 of the 961 lines added under `components`, before the budget's exclusions. All four commits
-change `server.clj`, which this PR adds, and the later three fix code the earlier ones added, so none can move
-to a PR of its own without the code it changes. Only the docstrings could have been cut to fit, and they say what
-each path guarantees.
+Tests are 531 of the 974 lines added under `components`, before the budget's exclusions. The first four commits
+change `server.clj`, which this PR adds, and the later three fix code the earlier ones added; the fifth changes
+only the tests of that code. None can move to a PR of its own without the code it changes. Only the docstrings
+could have been cut to fit, and they say what each path guarantees.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the drain and three later fixes to the server, each kept with the code it changes
+MINIFORGE_PR_BUDGET_OVERRIDE: the drain, three later fixes and a test change, each kept with the code it changes
 
 ## Changes in Detail
 
@@ -126,7 +129,9 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain and three later fixes to the server, eac
 ## Testing Plan
 
 1. The server and entry-point tests pass on the JVM and under babashka. The server and relay tests also pass under
-   babashka 1.13.231, the gateway image's, run in that image.
+   babashka 1.13.231, the gateway image's, run in that image. No server test sleeps for a set time: the test
+   thread waits on a promise or a thread's end, each bounded, and a stubbed upstream blocks its relay thread, a
+   daemon, until it is interrupted.
 2. Server: a refusal is answered at once and logged without headers; the `:local` route is answered without a
    credential; evidence never holds the client's path or method; an accepted request with a query holding the
    token is relayed with its query and logged as `POST /v1/messages` without it; a failure inside the gateway
