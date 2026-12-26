@@ -22,6 +22,7 @@ The operator must see what will change first, and a lost reply must never cause 
 - Confirm each action on its own page. Release also needs the environment's name typed.
 - Send the revision and lease the operator reviewed. Refuse a changed environment instead of adopting its new lease.
 - Keep one request key per confirmation, so a repeated release shows the first one's operation.
+- Set the default and longest preview in `portal.edn`.
 
 What each new control is for:
 

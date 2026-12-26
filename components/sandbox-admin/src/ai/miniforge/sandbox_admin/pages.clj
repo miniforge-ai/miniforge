@@ -71,8 +71,8 @@
 (defn ^{:stratum 1} act!
   "Send a confirmed verb. The environment is read only to show the form again:
    a repeated release must reach the service even when the first one worked."
-  [{:keys [session form] :as context} {:keys [id verb]}]
-  (if-let [error (actions/input-error verb form)]
+  [{:keys [session form preview-minutes] :as context} {:keys [id verb]}]
+  (if-let [error (actions/input-error verb form (:max preview-minutes))]
     (let [env (client/environment session id)]
       (if-let [kind (client/problem env)]
         (answers/problem context kind)

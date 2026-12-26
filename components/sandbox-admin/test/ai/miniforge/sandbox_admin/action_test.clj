@@ -75,7 +75,7 @@
     (swap! store assoc :lost-reply true)
     (let [lost (browser/send! app "/environments/env-1/reset" fields)]
       (is (= 503 (:status lost)))
-      (is (browser/shows? lost "may already have been accepted")))
+      (is (browser/shows? lost "may have been accepted")))
     (swap! store assoc :outage true)
     (is (= (dissoc fields :csrf) (dissoc (browser/hidden-fields (browser/send! app "/environments/env-1/reset" fields)) :csrf))
         "the request survives a second outage")

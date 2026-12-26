@@ -29,8 +29,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} max-form-bytes 16384)
-
 (defn- ^{:stratum 0} decoded [text]
   (try (URLDecoder/decode ^String text StandardCharsets/UTF_8)
        (catch IllegalArgumentException _ nil)))
@@ -45,14 +43,18 @@
   (let [value (m/decode shape form (mt/transformer mt/strip-extra-keys-transformer mt/string-transformer))]
     (when (m/validate shape value) value)))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn ^{:stratum 0} own-origin?
+  "True when a browser says one of this portal's pages sent the request."
+  [origin {:keys [headers]}]
+  (= origin (get headers "origin")))
 
-(defn- ^{:stratum 1} body-text [body]
-  (cond
-    (string? body) (when (<= (count body) max-form-bytes) body)
-    (instance? java.io.InputStream body)
-    (let [bytes (.readNBytes ^java.io.InputStream body (inc max-form-bytes))]
-      (when (<= (alength bytes) max-form-bytes) (String. bytes StandardCharsets/UTF_8)))))
+(defn- ^{:stratum 0} body-text [body limit]
+  (let [bytes (cond
+                (string? body) (.getBytes ^String body StandardCharsets/UTF_8)
+                (instance? java.io.InputStream body) (.readNBytes ^java.io.InputStream body (inc limit)))]
+    (when (and bytes (<= (alength ^bytes bytes) limit)) (String. ^bytes bytes StandardCharsets/UTF_8))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} fields
   "The `name=value` pairs of `text` by keyword; nil when one is malformed or a
@@ -68,12 +70,14 @@
 (defn ^{:stratum 1} own-page?
   "True when a change was sent by a page of this portal in this session: its
    Origin is the portal's and its form carries the session's token."
-  [origin session {:keys [headers]} form]
-  (and (= origin (get headers "origin"))
+  [origin session req form]
+  (and (own-origin? origin req)
        (seq (:csrf-token session))
        (same-text? (:csrf-token session) (:csrf form))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} form [{:keys [body]}]
-  (some-> (body-text body) fields))
+(defn ^{:stratum 2} form
+  "The fields of a form of at most `limit` bytes, else nil."
+  [{:keys [body]} limit]
+  (some-> (body-text body limit) fields))

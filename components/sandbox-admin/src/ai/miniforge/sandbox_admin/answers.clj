@@ -25,21 +25,24 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} problem->status
-  {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/not-found 404 :problem/conflict 409
+  {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/session-changed 403 :problem/not-found 404 :problem/conflict 409
    :problem/unsatisfied 422 :problem/incompatible 502})
 
 (defn- ^{:stratum 0} follow [{:keys [operationId]}] {:status 303 :headers {"Location" (str "/operations/" operationId)}})
 
-(def ^{:private true :stratum 0} unanswered
-  "Problems that leave it unknown whether a request was accepted."
-  #{:problem/offline :problem/unavailable :problem/incompatible})
+(def ^{:private true :stratum 0} unsettled
+  "Problems that leave it unknown whether a request was accepted, so that it
+   and its key are kept. A refusal is one: the service may refuse before it
+   looks the key up, and a reloaded page looks like a first send."
+  #{:problem/offline :problem/unavailable :problem/incompatible :problem/signed-out :problem/session-changed
+    :problem/forbidden :problem/not-found})
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} problem
   ([context kind] (problem context kind nil))
   ([context kind retry]
-   {:status (get problem->status kind 503) :body (view/problem context kind (when (unanswered kind) retry))}))
+   {:status (get problem->status kind 503) :body (view/problem context kind (when (unsettled kind) retry))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

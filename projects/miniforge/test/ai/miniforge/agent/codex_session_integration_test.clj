@@ -95,14 +95,14 @@
         (is (some #{["--disable" "shell_tool"]} (partition 2 1 args)))
         (is (= (get-in config ["mcpServers" "context"]) {"command" (setting args "command") "args" (setting args "args")}))
         (is (contains? (set (setting args "enabled_tools")) "context_read"))
-        (is (not (contains? (set (setting args "enabled_tools")) "context_write")))
+        (is (not-any? #{"context_write" "context_edit"} (setting args "enabled_tools")))
         (is (= ["MINIFORGE_CODEX_PATH" "MINIFORGE_HOME"] (setting args "env_vars")))))
     (testing (str where ": the implementer writes in its sandbox, not through the context server, and has a shell")
       (let [args (argv (first (open :implementer)))]
         (is (some #{"--sandbox=workspace-write"} args))
         (is (not-any? #{"shell_tool"} args))
         (is (contains? (set (setting args "enabled_tools")) "context_read"))
-        (is (not (contains? (set (setting args "enabled_tools")) "context_write")))))
+        (is (not-any? #{"context_write" "context_edit"} (setting args "enabled_tools")))))
     (testing (str where ": a session with no role gets no tool at all")
       (let [args (argv (first (open nil)))]
         (is (some #{"--sandbox=read-only"} args))

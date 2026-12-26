@@ -46,23 +46,31 @@
       (not-every? (comp parts/settled? :state) operations)))
 
 (defn- ^{:stratum 0} isolation-value [{:keys [requested observed]}]
-  (list (t :isolation/requested {:level (text/label :isolation requested)}) [:br]
+  (list (t :isolation-level/requested {:level (text/label :isolation requested)}) [:br]
         (if observed
-          (t :isolation/observed {:level (text/label :isolation observed)})
-          (t :isolation/unobserved))))
+          (t :isolation-level/observed {:level (text/label :isolation observed)})
+          (t :isolation-level/unobserved))))
 
-(defn- ^{:stratum 0} services [now {:keys [services verification observedAt]}]
+(defn- ^{:stratum 0} access-tag
+  "Access as last observed; its expiry outdates it, however new the observation."
+  [now access expiresAt observedAt]
+  (parts/tag :access access (or (text/stale? now observedAt) (text/past? now expiresAt))))
+
+(defn- ^{:stratum 0} services [now {:keys [environmentId services verification observedAt]}]
   (parts/panel (t :services/title)
                [:p.muted (text/age now observedAt)]
-               [:ul.rows (for [{:keys [name status]} services] [:li [:span name] (parts/tag :service status (text/stale? now observedAt))])]
-               [:p (t :services/verification) " " (parts/tag :verification verification (text/stale? now observedAt))]))
+               [:ul.rows (for [{:keys [name status]} services]
+                           [:li (parts/announced (str environmentId "/service/" name) name (text/label :service status))
+                            [:span name] (parts/tag :service status (text/stale? now observedAt))])]
+               [:p (parts/announced (str environmentId "/check") (str (t :services/verification) " " (text/label :verification verification)))
+                (t :services/verification) " " (parts/tag :verification verification (text/stale? now observedAt))]))
 
 (defn- ^{:stratum 0} activity [{:keys [operations]}]
   (parts/panel (t :activity/title)
                (if (seq operations)
                  [:ul.rows
                   (for [{:keys [operationId action state changedAt]} operations]
-                    [:li (parts/announced operationId (text/label :verb action) (text/label :operation state))
+                    [:li (parts/announced (str "operation/" operationId) (text/label :verb action) (text/label :operation state))
                      [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
                           [:small [:time {:datetime changedAt} changedAt]]]
                      (parts/tag :operation state)])]
@@ -86,7 +94,7 @@
   "Resources that may still exist are named as such until confirmed gone."
   [{:keys [cleanup]}]
   (when-not (settled-cleanup cleanup)
-    (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup/debt))))
+    (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup-help/debt))))
 
 (defn- ^{:stratum 1} row [now {:keys [environmentId name project definition owner state access cleanup expiresAt observedAt]}]
   [:tr (parts/announced environmentId name (text/label :state state) (text/label :access access) (text/label :cleanup cleanup))
@@ -106,11 +114,12 @@
                  (if (seq previews)
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
-                      [:li [:span (if (and (= "active" status) (web-url url))
-                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
-                                    previewId)
-                            [:small (text/until now expiresAt)]]
-                       (parts/tag :access status (text/stale? now observedAt))
+                      [:li (parts/announced (str "preview/" previewId) previewId (text/label :access status))
+                       [:span (if (and (= "active" status) (not (text/past? now expiresAt)) (web-url url))
+                                [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
+                                previewId)
+                        [:small (text/until now expiresAt)]]
+                       (access-tag now status expiresAt observedAt)
                        (when (and (= "active" status) (actions "revoke-preview"))
                          [:a.button {:href (str "/environments/" environmentId "/revoke-preview?preview=" previewId)
                                      :aria-label (t :preview/revoke-named {:id previewId})}
@@ -147,10 +156,10 @@
    {:scope scope :title (:name env) :current :environments
     :refresh (if (pending? env) refresh idle-refresh)}
    [:p.cluster [:span (parts/announced (:environmentId env) (text/label :state state) (text/label :access access))
-                 (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))]
+                 (parts/tag :state state (text/stale? now observedAt)) (access-tag now access expiresAt observedAt)]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
-   (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))
+   (when (= "seed-failed" state) (parts/notice :bad (t :dataset/partial)))
    (controls env)
    (services now env)
    (parts/panel (t :detail/title)

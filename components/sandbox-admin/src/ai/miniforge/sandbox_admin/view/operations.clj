@@ -35,17 +35,17 @@
   [{:keys [scope csrf new-key refresh now]} {:keys [operationId action state cancellable reasonCode environmentId] :as op}]
   (parts/page
    {:scope scope :title (text/label :verb action) :refresh (when-not (parts/settled? state) refresh)}
-   [:p (parts/announced operationId (text/label :operation state) (text/label :operation-help state))
+   [:p (parts/announced (str "operation/" operationId) (text/label :operation state) (text/label :operation-help state))
     (parts/tag :operation state) " " (text/label :operation-help state)]
-   (parts/panel (t :operation/title)
+   (parts/panel (t :operation-page/title)
                 (parts/facts :column/requested [:time {:datetime (:requestedAt op)} (:requestedAt op)]
                              :column/changed [:time {:datetime (:changedAt op)} (:changedAt op)]
                              :column/elapsed (text/elapsed (:requestedAt op)
-                                                           (if (parts/settled? state) (Instant/parse (:changedAt op)) now))
+                                                           (if (parts/settled? state) (Instant/parse (:changedAt op)) (:at now)))
                              :column/reason (when reasonCode [:code reasonCode])
                              :column/id [:code (str operationId)]))
    [:div.cluster
-    (when environmentId [:a.button {:href (str "/environments/" environmentId)} (t :operation/environment)])
+    (when environmentId [:a.button {:href (str "/environments/" environmentId)} (t :operation-page/environment)])
     (when cancellable
       (parts/form {:action (str "/operations/" operationId "/cancel") :csrf csrf
                    :hidden {:key (new-key) :operationRevision (:operationRevision op)}}
@@ -56,10 +56,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} input-for [verb {:keys [name lifetimes cloneDestinations]}]
+(defn- ^{:stratum 1} input-for [verb {:keys [name cloneDestinations]} {:keys [default max]}]
   (case verb
     "destroy" (field "confirmName" (t :confirm/type-name) {:spellcheck "false"} (t :confirm/type-name-help {:name name}))
-    "preview" (field "lifetimeMinutes" (t :preview/minutes) {:type "number" :min 1 :value lifetimes} (t :preview/minutes-help))
+    "preview" (field "lifetimeMinutes" (t :preview/minutes) {:type "number" :min 1 :max max :value default} (t :preview/minutes-help))
     "clone" [:div.stack [:label {:for "destinationProject"} (t :clone/destination)]
              [:select#destinationProject {:name "destinationProject"}
               (for [{:keys [id name]} cloneDestinations] [:option {:value id} name])]]
@@ -86,7 +86,7 @@
    (if (and (= "clone" verb) (empty? (:cloneDestinations env)))
      [:div.stack (parts/notice :warn (t :clone/no-destination)) [:div.cluster (keep-as-is env)]]
      (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :hidden hidden}
-                 (input-for verb (assoc env :lifetimes (:default-preview-minutes context)))
+                 (input-for verb env (:preview-minutes context))
                  [:div.cluster
                   [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]
                   (keep-as-is env)]))))

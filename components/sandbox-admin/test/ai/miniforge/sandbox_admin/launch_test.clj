@@ -56,10 +56,15 @@
     (is (every? (partial browser/shows? (review)) ["Fixed dataset" "Fixture billing/baseline" "Schema version 7" baseline]))
     (swap! store update-in [:plan :data] dissoc :sha256)
     (is (= 502 (:status (review))) "a baseline nobody can identify is not offered")
-    (swap! store assoc-in [:plan :data] {:kind "import" :source "elsewhere"})
-    (is (= 502 (:status (review))) "nor is a kind of data the portal cannot describe")
     (swap! store assoc-in [:plan :data] {:kind "empty"})
     (is (browser/shows? (review) "Empty dataset"))))
+
+(deftest ^{:stratum 0} a-plan-the-portal-cannot-describe-is-refused
+  (doseq [path [[:isolation :requested] [:egress] [:access] [:data :kind]]
+          :let [[store app] (browser/opened)
+                form (browser/hidden-fields (browser/visit app "/catalog"))]]
+    (swap! store assoc-in (into [:plan] path) "something-new")
+    (is (= 502 (:status (browser/send! app "/plans" form))) path)))
 
 (deftest ^{:stratum 0} unavailable-isolation-withholds-create
   (let [[store app] (browser/opened)]
@@ -103,7 +108,9 @@
                        "repeated field" (assoc request :body (str (browser/encoded fields) "&csrf=token-1"))
                        "oversized" (assoc request :body (browser/encoded (assoc fields :pad (apply str (repeat 20000 "x")))))
                        "no body" request}]
-      (is (= 403 (:status (app req))) why))
+      (let [refused (app req)]
+        (is (= 403 (:status refused)) why)
+        (is (= (contains? #{"wrong token" "no token"} why) (browser/shows? refused "Send again")) "only the portal's own form is offered again")))
     (is (empty? (:operations @store)))))
 
 (deftest ^{:stratum 1} a-lost-reply-is-retried-with-the-same-key
@@ -112,7 +119,7 @@
     (swap! store assoc :lost-reply true)
     (let [lost (browser/send! app "/environments" fields)]
       (is (= 503 (:status lost)))
-      (is (browser/shows? lost "may already have been accepted")))
+      (is (browser/shows? lost "may have been accepted")))
     (swap! store assoc :outage true)
     (is (= fields (browser/hidden-fields (browser/send! app "/environments" fields))) "the request survives a second outage")
     (swap! store dissoc :outage :lost-reply)
@@ -120,6 +127,37 @@
     (is (= 409 (:status (browser/send! app "/environments" (assoc fields :planRef "plan-2")))))
     (is (= 303 (:status (browser/send! app "/environments" fields))) "a conflicting retry leaves the first answer in place")
     (is (= 1 (count (:operations @store))))))
+
+(deftest ^{:stratum 1} a-lost-reply-survives-a-new-sign-in
+  (doseq [ended [{:signed-out true} {:status 401}]]
+    (let [[store app] (browser/opened)
+          fields (reviewed-plan app)
+          again! #(browser/send! app "/environments" (browser/hidden-fields %))]
+      (swap! store assoc :lost-reply true)
+      (browser/send! app "/environments" fields)
+      (swap! store #(merge (dissoc % :lost-reply) ended))
+      (let [signed-out (browser/send! app "/environments" fields)]
+        (is (= 401 (:status signed-out)))
+        (swap! store #(assoc (apply dissoc % (keys ended)) :csrf-token "token-2"))
+        (let [changed (again! signed-out)]
+          (is (= 403 (:status changed)))
+          (is (= (assoc fields :csrf "token-2") (browser/hidden-fields changed)))
+          (is (= 303 (:status (again! changed))))
+          (is (= 1 (count (:operations @store)))))))))
+
+(deftest ^{:stratum 1} a-lost-reply-survives-revoked-access
+  (doseq [status [403 404]]
+    (let [[store app] (browser/opened)
+          fields (reviewed-plan app)
+          again! #(browser/send! app "/environments" (browser/hidden-fields %))]
+      (swap! store assoc :lost-reply true)
+      (browser/send! app "/environments" fields)
+      (swap! store #(assoc (dissoc % :lost-reply) :refuse (rules/answer status {})))
+      (let [denied (again! (browser/send! app "/environments" fields))]
+        (is (= status (:status denied)) "also when the page was reloaded, which sends the first form again")
+        (swap! store dissoc :refuse)
+        (is (= 303 (:status (again! denied))))
+        (is (= 1 (count (:operations @store))))))))
 
 (deftest ^{:stratum 1} a-changed-or-malformed-plan-creates-nothing
   (let [[store app] (browser/opened)

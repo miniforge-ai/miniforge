@@ -45,7 +45,8 @@
 
 (defn ^{:stratum 0} announced
   "Attributes that have the refresh module read `words` out when the status
-   named `id` changes."
+   named `id` changes. An `id` appears once on a page, so all but an
+   environment's own begin with what they name."
   [id & words]
   {:data-status (str id) :data-words (str/join ", " words)})
 
@@ -69,7 +70,7 @@
    body])
 
 (defn ^{:stratum 0} data-summary [{:keys [kind profile seed]}]
-  (str (text/label :data kind) (when profile (str " · " profile)) (when seed (str " · " (t :data/seed {:seed seed})))))
+  (str (text/label :data kind) (when profile (str " · " profile)) (when seed (str " · " (t :dataset/seed {:seed seed})))))
 
 (defn- ^{:stratum 0} nav [current]
   [:nav.tabs {:aria-label (t :nav/label)}
@@ -89,9 +90,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} page
-  "One HTML page. `:refresh` seconds asks the browser module to reread a page
-   whose work is still pending; without the module the page stays usable."
-  [{:keys [scope title current refresh]} & body]
+  "One HTML page. `:refresh` asks the browser module to reread it `:every` so
+   many seconds, giving up after `:timeout-ms`; without the module the page
+   stays usable. `:problem` names, for that module, what the page explains."
+  [{:keys [scope title current refresh problem]} & body]
   (str
    (hiccup/html
     {:mode :html}
@@ -109,6 +111,8 @@
       (when scope (nav current))
       [:p#connection.notice {:data-tone "warn" :role "status" :hidden true} (t :refresh/lost)]
       [:p#announcement.offscreen {:role "status"}]
-      [:main#main (cond-> {:tabindex "-1"} refresh (assoc :data-refresh refresh))
+      [:main#main (cond-> {:tabindex "-1"}
+                    problem (assoc :data-problem problem)
+                    refresh (assoc :data-refresh (:every refresh) :data-timeout (:timeout-ms refresh)))
        [:h1 title]
        body]]])))
