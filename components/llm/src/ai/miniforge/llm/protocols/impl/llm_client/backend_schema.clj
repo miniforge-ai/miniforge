@@ -36,8 +36,9 @@
   [:re #"\A[A-Z_][A-Z0-9_]*\z"])
 
 (def ^{:stratum 0} HeaderName
-  "A header name in lower case, as the gateway's server reports it."
-  [:re #"\A[a-z0-9-]+\z"])
+  "A header name in lower case, as the gateway's server reports it: an
+   HTTP token (RFC 9110 §5.6.2) with no upper-case letter."
+  [:re #"\A[a-z0-9!#$%&'*+.^_`|~-]+\z"])
 
 (def ^{:stratum 0} EventName
   "A server-sent event name. The gateway writes it as one line of the

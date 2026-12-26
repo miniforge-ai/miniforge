@@ -24,6 +24,7 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.io File)))
@@ -102,6 +103,19 @@
 (deftest ^{:stratum 1} test-an-upstream-that-does-not-parse-is-not-an-origin
   (testing "given an upstream that does not parse → false, not a throw"
     (is (false? (#'backend-schema/https-origin? unparseable-upstream)))))
+
+(deftest ^{:stratum 1} test-a-header-name-is-a-lower-case-http-token
+  (testing "given lower-case HTTP tokens with `_`, `.` and the other token characters → they pass"
+    (doseq [h ["x_api_key" "x.api.key" "x-api-key" "a!#$%&'*+^`|~"]]
+      (is (m/validate backend-schema/HeaderName h) h)))
+  (testing "given an upper-case letter, a space, a separator, a line feed or nothing → refused"
+    (doseq [h ["X-Api-Key" "x api" "x:api" "x/api" "x\napi" ""]]
+      (is (not (m/validate backend-schema/HeaderName h)) h)))
+  (testing "given a credential header with `_` that the auth headers name → the file passes"
+    (is (nil? (backend-schema/invalid-path
+               (-> shipped
+                   (assoc-in [:claude :gateway :credential-header] "x_api_key")
+                   (update-in [:claude :gateway :auth-headers] conj "x_api_key")))))))
 
 (deftest ^{:stratum 1} test-the-shipped-file-is-valid
   (testing "given the shipped file → no path"

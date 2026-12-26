@@ -25,7 +25,8 @@ gateway refuses.
 
 1. `llm-client/backend-schema`, new:
    1. `EnvName` and `HeaderName`: a variable name in upper case, and a header name in lower case, as the gateway's
-      server reports it.
+      server reports it. A header name is any HTTP token (RFC 9110 §5.6.2) with no upper-case letter, so
+      `x_api_key` and `x.api.key` pass.
    2. `EventName`: an event name with no CR or LF. The gateway writes it as one line of the event that ends a
       cut stream (§5.8.7 item 4). A line end in it would add frames.
    3. `Route`: a closed map of `:method`, `:path` and an optional `:local {:status 204}`. Every HEAD route must
@@ -72,12 +73,15 @@ absent. The two PRs work in either merge order: the field is optional here, and 
    3. Each accepted value passes: an upstream with a port, `:data` with no `:error` or a nil one, and
       `:drain-ms 5000`.
    4. The upstream check returns false, and does not throw, for an upstream that does not parse.
-   5. Loading a file with an `http://` upstream throws `:anomalies/incorrect`. The anomaly holds
+   5. A header name passes when it is a lower-case HTTP token, `_`, `.` and the other token characters
+      included, and is refused with an upper-case letter, a space, a `:` or `/`, a line feed, or no
+      characters. A credential header `x_api_key` that `:auth-headers` names passes.
+   6. Loading a file with an `http://` upstream throws `:anomalies/incorrect`. The anomaly holds
       `[:claude :gateway :upstream]` under `:backends/path` and in its message. Loading a file whose `:gateway`
       map carries `:drain-ms 5000` returns it. The tests redefine `io/resource` for `llm/backends.edn` only. The
       llm message catalog, a delay that loads through `io/resource`, then loads its own file whichever test
       forces it first.
-   6. The existing gateway declaration tests and the llm interface tests pass.
+   7. The existing gateway declaration tests and the llm interface tests pass.
 2. Mutants, each failing the tests:
    1. no check at load, an open `:gateway` map, no HEAD check, and an upstream check that allows `http://`;
    2. each upstream URL check removed in turn, and a scheme compared without case;
@@ -85,7 +89,8 @@ absent. The two PRs work in either merge order: the field is optional here, and 
    4. an event name of any string, `:data` of any map, and an `:error` that may not be nil;
    5. the route path regex this PR first had;
    6. no `:auth-headers` check, a check of one header only, and the refusal without its own path;
-   7. no `:drain-ms` field, a `:drain-ms` of any integer, and a required `:drain-ms`.
+   7. no `:drain-ms` field, a `:drain-ms` of any integer, and a required `:drain-ms`;
+   8. the header name regex this PR first had, one that allows upper case, and one that allows any line.
 
 ## Deployment Plan
 
