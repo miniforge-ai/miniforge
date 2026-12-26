@@ -1,0 +1,72 @@
+{:spec/title "The hosted job runner passes on a readiness wait"
+
+ :spec/description
+ "`worker-model/hosted-authority` takes an optional `:readiness-wait-ms`: how
+  long its `:placement-ready?` probe waits for the authority's ledgers to take
+  a write, 1 to 60000, by default the 1000 in
+  `config/worker-model/readiness.edn`. The component
+  `job-runner-environment` cannot use it yet. Its `Options` schema is a closed
+  map without the key, and `environment-runner` and `resume-placement!` build
+  their authorities from three named options, so the wait is always 1000 ms
+  there.
+
+  `environment-runner` asks the probe once and returns an anomaly in place of
+  a runner when it is not ready. On a host with other test suites running, the
+  ledger writes take longer, the component's tests get an anomaly where they
+  expect a runner, and the rest of each test fails. On 2026-12-25 one Miniforge
+  run verified the same tree twice: the first pass was green, the second had 28
+  failures and 1 error, all in this component's placement and handoff tests. 21
+  of the 29 came from this wait. In 3 more the runner started and its work did
+  not finish within the 10000 ms the test waits. On 2026-12-26 another run's
+  verify failed because
+  `fence-prevents-a-new-successor-under-the-reservation-lock` waits only 5000 ms.
+
+  Let `environment-runner` and `resume-placement!` accept `:readiness-wait-ms`
+  and pass it to every authority they build. Have the component's tests set a
+  longer one, and give them one named, longer wait for work to finish."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/worker-model/src/ai/miniforge/worker_model/interface.clj"
+          "components/job-runner-environment/src/ai/miniforge/job_runner_environment/interface.clj"
+          "components/job-runner-environment/test/ai/miniforge/job_runner_environment/fixture.clj"
+          "components/job-runner-environment/test/ai/miniforge/job_runner_environment/placement_test.clj"
+          "components/job-runner-environment/test/ai/miniforge/job_runner_environment/handoff_test.clj"
+          "components/job-runner-environment/test/ai/miniforge/job_runner_environment/recovery_test.clj"
+          "components/job-runner-environment/test/ai/miniforge/job_runner_environment/successor_test.clj"
+          "components/job-runner-environment/test/ai/miniforge/job_runner_environment/successor_cancellation_fence_test.clj"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one, though it touches two components. Verify runs job-runner-environment's tests for a change to worker-model alone, and on a busy host they fail until this change makes them wait longer"
+  "A caller that does not pass `:readiness-wait-ms` sees no change"
+  "`Options` gets `:readiness-wait-ms` as an optional key. Its schema is worker-model's own, `schema/readiness-wait-ms`, which `worker-model/interface.clj` exports the way it exports `Profile`. Do not repeat the limits 1 and 60000"
+  "`environment-runner` and `resume-placement!` each build two authorities. All four come from one function that selects `:environment`, `:generate!`, `:credential-ttl-seconds` and `:readiness-wait-ms` from the options with `select-keys`. An absent key must stay absent: `hosted-authority` merges the options over its default, so a nil would replace the default and make the options invalid"
+  "`fixture/runtime` sets `:readiness-wait-ms 30000` in its `:options`"
+  "The tests build authority options with `(select-keys options [:environment :generate! :credential-ttl-seconds])` in many places, and twice with their own `:environment`. Replace all of them with one function in the tests' `fixture` namespace that also selects `:readiness-wait-ms`"
+  "In the component's tests, each `deref` that waits a literal 10000 ms or less (2000, 5000 and 10000 occur) waits one named 60000 ms from the `fixture` namespace instead, the ones that hold a lock until `release` is delivered included. A wait ends as soon as the work does, so a passing test takes no longer. Leave the waits of 15000 and 30000 ms. `:model/max-input-chars 10000` is not a wait: leave it"
+  "These are many small edits of the same kind in `recovery_test.clj`, `handoff_test.clj` and `placement_test.clj`. Make them with one search and replace per kind, not one edit per place"
+  "Leave the `(some true? (repeatedly 3 ...))` calls, the retry loop in `test-environment-runner-conforms` and every other line of these tests as they are"
+  "Do not change the job-runner component, and change nothing in worker-model but the export"
+  "Tests add no `Thread/sleep`"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth: a definition's layer is one more than the highest layer of the same-file definitions it uses. Put a new helper where it adds no layer"
+  "The docstrings of `environment-runner` and `resume-placement!` name the setting and the file its default is in"]
+
+ :spec/acceptance-criteria
+ ["`environment-runner` with `:readiness-wait-ms 30000` returns a runner, and with 0, 60001 or a string its invalid-options anomaly"
+  "Given `:readiness-wait-ms`, each authority that `environment-runner` and `resume-placement!` build gets that value. Given none, the options they pass have no such key"
+  "No test in job-runner-environment builds authority options with its own `select-keys`"
+  "No test in job-runner-environment has a `deref` with a literal wait of 10000 ms or less"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "A run's verify fails on a busy host for a reason that has nothing to do with its change."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
