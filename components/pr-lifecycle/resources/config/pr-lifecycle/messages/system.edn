@@ -159,7 +159,9 @@
   :rebase/not-at-origin
   "{path} has {ref} at {head}, and not {branch} at {tip}, as origin has it. Its commits and files are left in place."
   :rebase/repository-programs
-  "Not rebased: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
+  "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
+  :rebase/repository-transport
+  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{helper}. A rebase runs one only when the global or system config sets protocol.{helper}.allow to always."
   :rebase/worktree-behind
   "Rebased: origin has {branch} at {sha}. {path} could not move to it and must be brought up to date by hand: {error}"
 

@@ -24,10 +24,11 @@
    operator, and the rebase is refused. Git runs as the fix path runs it:
    no hook, objects read by the id they are stored under, and a deadline.
    It runs no program that the repository's own config names
-   (`branch-rebase.checkout-config`)."
+   (`branch-rebase.checkout-config`) or picks by a remote's address
+   (`branch-rebase.origin-config`)."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -42,23 +43,25 @@
 (defn- ^{:stratum 0} fetch!
   "Fetch `ref` from origin under a network call's deadline. No ref moves."
   [worktree-path ref]
-  (let [{:keys [exit err]} (release/run-bounded
-                            (into ["git"] (concat fix-stage/fix-git-args
-                                                  ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
-                            {:dir (str worktree-path)
-                             :env (fix-stage/git-env (release/local-git-env) nil)})]
-    (if (zero? exit)
-      (dag/ok ref)
-      (dag/err :fetch-failed (str err)))))
+  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
+    (let [{:keys [exit err]} (release/run-bounded
+                              (into ["git"] (concat fix-stage/fix-git-args
+                                                    ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
+                              {:dir (str worktree-path)
+                               :env (fix-stage/git-env (release/local-git-env) nil)})]
+      (if (zero? exit)
+        (dag/ok ref)
+        (dag/err :fetch-failed (str err))))))
 
 (defn- ^{:stratum 0} remote-tip
   "dag/ok of the commit `branch` names on origin, or dag/err."
   [worktree-path branch]
-  (let [{:keys [sha error]} (fix-head/remote-tip worktree-path branch)]
-    (if sha
-      (dag/ok sha)
-      (dag/err :remote-tip-unavailable
-               (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error})))))
+  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
+    (let [{:keys [sha error]} (fix-head/remote-tip worktree-path branch)]
+      (if sha
+        (dag/ok sha)
+        (dag/err :remote-tip-unavailable
+                 (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error}))))))
 
 (defn- ^{:stratum 0} at-origin
   "dag/ok while the worktree has `branch` checked out at commit `sha`,
@@ -87,7 +90,8 @@
    name (`release/push-commit!`), from the repository's own objects."
   [worktree-path branch sha tip]
   (dag/when-let-ok
-   [{objects :data} (replay/checkout-git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")]
+   [{objects :data} (replay/git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")
+    _checked (origin-config/checked worktree-path)]
    (let [push (release/push-commit! worktree-path sha branch nil git-dir/hooks-disabled-args
                                     {:objects objects} tip)]
      (if (schema/succeeded? push)
@@ -102,7 +106,6 @@
    not read from FETCH_HEAD, which any process in the worktree can write."
   [worktree-path base-branch]
   (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
-                    _checked (checkout-config/checked worktree-path)
                     _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
     (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
 
@@ -151,8 +154,7 @@
    too when :outcome-unknown? is true: origin may have it."
   [worktree-path branch base-branch]
   (try+
-   (dag/when-let-ok [_checked (checkout-config/checked worktree-path)
-                     {tip :data} (remote-tip worktree-path branch)
+   (dag/when-let-ok [{tip :data} (remote-tip worktree-path branch)
                      _checked-out (at-origin worktree-path branch tip)
                      {base :data} (base-tip worktree-path base-branch)
                      {sha :data} (replayed worktree-path base tip)

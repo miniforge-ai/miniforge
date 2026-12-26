@@ -25,6 +25,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -56,14 +57,22 @@
   [branch]
   (str "refs/heads/" branch))
 
+(defn- ^{:stratum 0} keep!
+  "Fetch HEAD of the replay's repository `dir` into `worktree-path`, as a
+   local path whatever address the config's url rewrites make of it."
+  [worktree-path dir]
+  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
+    (fix-stage/git-result worktree-path (assoc (release/local-git-env) "GIT_ALLOW_PROTOCOL" "file") nil
+                          "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checkout-git
   "`git` of `args` in the checkout `worktree-path`, refused while the
-   repository's own config defines a hook or names a program
-   (`checkout-config/checked`)."
+   repository's own config defines a hook or picks a program
+   (`origin-config/checked`)."
   [worktree-path & args]
-  (dag/when-let-ok [_checked (checkout-config/checked worktree-path)]
+  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
     (apply git worktree-path args)))
 
 (defn- ^{:stratum 1} repository!
@@ -94,11 +103,11 @@
   (let [dir (str (fs/create-temp-dir {:prefix "miniforge-rebase-"}))]
     (try+
      (dag/when-let-ok [_ready (repository! dir worktree-path tip)
-                       {settings :data} (checkout-config/checked worktree-path)
+                       {settings :data} (origin-config/checked worktree-path)
                        _replayed (apply git dir (concat replay-args (checkout-config/signature-args worktree-path settings)
                                                         ["rebase" "--merge" (commit-of base)]))
                        {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
-                       _kept (checkout-git worktree-path "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")]
+                       _kept (keep! worktree-path dir)]
        (dag/ok sha))
      (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
 

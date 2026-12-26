@@ -54,11 +54,13 @@
                        "gpg\\.(.+\\.)?program"
                        "gpg\\.ssh\\.defaultkeycommand"]))))
 
-(def ^{:private true :stratum 0} signature-key
-  "Matches the keys of the settings that say who commits, and whether and
-   with which program and key a commit is signed: all that a replay takes
-   from the checkout's config."
-  #"(?s)user\.(name|email|signingkey)|committer\.(name|email)|commit\.gpgsign|gpg\..+")
+(def ^{:private true :stratum 0} signature-keys
+  "The keys of the settings that say who commits, and whether and with
+   which program and key a commit is signed: all that a replay takes from
+   the checkout's config. Each is a whole key: git's -c ends a key at its
+   first `=`, which the middle part of one in a file can hold."
+  #{"user.name" "user.email" "user.signingkey" "committer.name" "committer.email" "commit.gpgsign"
+    "gpg.format" "gpg.program" "gpg.openpgp.program" "gpg.x509.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand"})
 
 (defn- ^{:stratum 0} settings
   "The settings in `listed`, the output of `git config --null --show-scope
@@ -67,6 +69,12 @@
   (for [[scope setting] (partition 2 (str/split listed #"\u0000"))
         :let [[k v] (str/split setting #"\n" 2)]]
     {:scope scope :k k :v v}))
+
+(defn- ^{:stratum 0} without-userinfo
+  "Config key `k` without the user and password that the address in one
+   like credential.<url>.helper can hold."
+  [k]
+  (str/replace k #"://[^/]*@" "://"))
 
 (defn- ^{:stratum 0} option
   "A setting as git's -c takes it: one with no value has no `=`, and is
@@ -85,12 +93,18 @@
   [{:keys [scope k v]}]
   (boolean (and (repository-scopes scope) (re-matches program-key k) (not (str/blank? v)))))
 
+(defn ^{:stratum 1} operator-value
+  "What the operator's config sets key `k` to, by its last setting, or
+   nil."
+  [found k]
+  (:v (last (filter #(and (= k (:k %)) (not (repository-scopes (:scope %)))) found))))
+
 (defn ^{:stratum 1} signature-args
   "The global git options that give a replay the settings of `checked` that
    say who commits and how a commit is signed."
   [worktree-path found]
   (mapcat (fn [setting] ["-c" (option worktree-path setting)])
-          (filter (comp (partial re-matches signature-key) :k) found)))
+          (filter (comp signature-keys :k) found)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -106,7 +120,8 @@
     (let [found (settings listed)]
       (if-let [programs (seq (distinct (map :k (filter repository-program? found))))]
         (dag/err :rebase-failed (messages/system-t :rebase/repository-programs
-                                                   {:path worktree-path :keys (str/join ", " programs)}))
+                                                   {:path worktree-path
+                                                    :keys (str/join ", " (map without-userinfo programs))}))
         (dag/ok found)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
