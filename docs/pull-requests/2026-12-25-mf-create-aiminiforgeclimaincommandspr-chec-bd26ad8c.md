@@ -32,14 +32,14 @@ hook.
 |------|--------|
 | `cli/main/commands/pr_checkout.clj` | `gh-pr-head`, `checkout-pr!` and `push!`. |
 | `cli/main/commands/pr_checkout/command.clj` | Runs git with hooks off, and gh, and prints their errors. |
-| `cli/messages/en-US.edn` | Five messages. |
+| `cli/messages/en-US.edn` | Six messages. |
 | `pr_checkout_fixture.clj`, `pr_checkout_integration_test.clj` | Tests against a real bare origin and a clone of it. |
 | `work/pr-checkout-hooks-off.spec.edn` | The spec. The last of the three PRs files it under `work/done/`. |
 
 `gh-pr-head` asks gh once for the PR's branch, its commit, and whether it is a
 fork's. `checkout-pr!` fetches origin's branch and checks that it is at that commit.
-It then makes or moves the local branch to the commit with one
-`git checkout`, and sets its upstream. `push!` pushes that branch to origin's
+It then makes the local branch there, or moves the one that exists with
+`git merge --ff-only`, and sets its upstream. `push!` pushes that branch to origin's
 branch of the same name, by full name.
 
 Both refuse, and say why, in these cases:
@@ -48,16 +48,17 @@ Both refuse, and say why, in these cases:
    with `core.hooksPath` off.
 2. A fetch or push URL of origin is not the PR's repository on github.com.
 
-`checkout-pr!` also refuses when origin's branch is not at the PR's head, as for a
-fork's PR or a branch made anew after a merge, and when the local branch has a
-commit the PR lacks.
+`checkout-pr!` also refuses a fork's PR, one whose head is not where origin's branch
+is, as for a branch made anew after a merge, and one when the local branch has a
+commit the PR lacks. `push!` also refuses when origin's config maps the PR's branch
+to a local one, which git moves after a push.
 
 The review changed these things in what Miniforge wrote:
 
 1. A local branch behind the PR was moved with `git update-ref`. When that branch
    was the one checked out, its files stayed old, and git showed the PR's changes
    as staged reversals, which the next commit would have taken in. Now git moves
-   the branch and the files together, or neither.
+   the branch and the files together, and never drops a commit from the branch.
 2. A failure said only that the checkout failed. It now prints git's or gh's own
    error.
 3. `git push` followed the user's defaults, so with `remote.pushDefault` it went to
@@ -84,14 +85,16 @@ The review changed these things in what Miniforge wrote:
 4. `git fetch` and `git push` use the operator's git credentials for origin, where
    `gh pr checkout` could use gh's.
 5. No test covers another fetch that runs during the checkout.
+6. When an edit is in the way of the move, git leaves it alone and the command
+   fails, but the PR's branch can by then be the one checked out.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test`: 10 tests, 78 assertions, pass under Babashka.
+1. `pr_checkout_integration_test`: 12 tests, 103 assertions, pass under Babashka.
    CI runs them on the JVM.
-2. Twenty-six breakages each fail a test. They include each refusal left out,
-   another host accepted, submodules entered, a plain push, the inherited
-   environment, and an error not printed.
+2. Thirty-four breakages each fail a test. They include each refusal left out,
+   another host accepted, submodules entered, a branch reset or merged, a plain
+   push, the inherited environment, and an error not printed.
 
 ## Deployment Plan
 
