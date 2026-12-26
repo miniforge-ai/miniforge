@@ -1,0 +1,9 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+
+;; How long the image registry's checks wait for an answer, its body included. The client
+;; waits longer than the gateways under test wait for their registry, so it still gets the
+;; answer that a gateway then gives itself.
+{:registry-client/deadline-ms 60000
+ :registry/answer-timeout-ms 30000}

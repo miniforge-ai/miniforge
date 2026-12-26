@@ -11,7 +11,6 @@
    [ai.miniforge.hosting-target.registry-http :as http]
    [ai.miniforge.hosting-target.registry-image :as image]
    [ai.miniforge.registry-gateway.interface :as gateway]
-   [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [clojure.string :as str])
   (:import
    [java.time Duration Instant]))
@@ -43,25 +42,35 @@
   [host scope]
   (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
-(defn- ^{:stratum 0} restarted!
-  "Two new gateways with `options`, in place of the two that `running`
-   holds, which stop."
+(defn- ^{:stratum 0} stop-all!
+  "Stop the gateways that `running` holds."
+  [running]
+  (run! gateway/stop! (first (reset-vals! running []))))
+
+(defn- ^{:stratum 0} started!
+  "A new gateway with `options`, added to those that `running` holds.
+   Throws when it does not start, which fails the check it is for."
   [running options]
-  (run! gateway/stop! (remove anomaly/anomaly? @running))
-  (reset! running (vec (repeatedly 2 #(gateway/start! options)))))
+  (let [{:anomaly/keys [message] :as new} (gateway/start! options)]
+    (when (anomaly/anomaly? new)
+      (throw (ex-info message {})))
+    (swap! running conj new)
+    new))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} target
   "A target for one check. The other host is a second gateway in front of
-   the same registry, which knows none of the first one's credentials."
+   the same registry, which knows none of the first one's credentials.
+   The gateways of the check before stop."
   [running options login]
-  (let [[registry other] (restarted! running options)
-        [host other-host] (map (comp :registry/host protocol/probe) [registry other])]
+  (stop-all! running)
+  (let [[registry other] (doall (repeatedly 2 #(started! running options)))
+        host (gateway/host registry)]
     {:registry registry
      :push! image/push!
      :pull image/pull
-     :other-host other-host
+     :other-host (gateway/host other)
      :seed! (partial seed! (:registry/url options) login)
      :await-expiry! await-expiry!
      :disconnect! (partial gateway/stop! registry)
@@ -73,12 +82,16 @@
   "A gateway in front of the registry at `:registry/url`, which only this
    machine should reach. `:registry/login-file` names the file that holds
    its `user:password`, when it has one. The checks leave their images in
-   that registry, so give it one of its own."
+   that registry, so give it one of its own. `:close!` stops the last
+   check's gateways."
   [{:registry/keys [url login-file]} _directory]
   (let [login (login-in login-file)
-        options (cond-> {:registry/url (str/replace (str url) #"/+$" "")}
+        running (atom [])
+        options (cond-> (assoc (select-keys @http/limits [:registry/answer-timeout-ms])
+                               :registry/url (str/replace (str url) #"/+$" ""))
                   login (assoc :registry/authorization (http/authorization login)))]
-    {:make-target (partial target (atom []) options login)}))
+    {:make-target (partial target running options login)
+     :close! (partial stop-all! running)}))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment (image-registry {:registry/url "http://127.0.0.1:5000"} nil))

@@ -68,13 +68,17 @@
 (defn- ^{:stratum 1} outcomes
   "What `need`'s fixture found of `adapter`, opened in a directory of its
    own, one result per check. Every check fails when the adapter does not
-   open, as when it fails an assertion, which is not an Exception."
+   open, as when it fails an assertion, which is not an Exception. Its
+   `:close!`, when it has one, is called after the checks, however they end."
   [{:need/keys [run checks] :as need} {:adapter/keys [open settings]} directory]
   ;; Plain try (dewey 211, exemption 1): this component has no slingshot
   ;; dependency, and the catch wants the Throwable, which try+ unwraps
   ;; for an ex-info.
   (try
-    (run (open settings (own-directory directory need)))
+    (let [{:keys [close!] :as opened} (open settings (own-directory directory need))]
+      (try
+        (run opened)
+        (finally (when close! (close!)))))
     (catch Exception e (failed-checks checks e))
     (catch AssertionError e (failed-checks checks e))))
 

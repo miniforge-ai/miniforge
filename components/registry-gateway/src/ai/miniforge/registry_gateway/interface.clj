@@ -39,6 +39,12 @@
   [options]
   (core/start! options #(Instant/now)))
 
+(defn ^{:stratum 0} host
+  "What clients call `gateway`: its `:gateway/host`, or the address and the
+   port it listens on. It asks the registry nothing, unlike `probe`."
+  [gateway]
+  (:host gateway))
+
 (defn ^{:stratum 0} stop!
   "Stop serving and end every credential."
   [gateway]
