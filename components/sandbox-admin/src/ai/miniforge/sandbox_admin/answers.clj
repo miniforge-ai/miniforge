@@ -50,5 +50,5 @@
   "Follow an accepted operation, or explain why there is none to follow."
   [context answer action form]
   (if-let [kind (client/problem answer)]
-    (problem context kind {:action action :fields (dissoc form :csrf)})
+    (problem (assoc context :recorded (:operationId answer)) kind {:action action :fields (dissoc form :csrf)})
     {:status 303 :headers {"Location" (str "/operations/" (:operationId answer))}}))

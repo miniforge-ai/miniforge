@@ -19,6 +19,7 @@
   "Launching an environment and refusing foreign changes, over the in-memory v1 service."
   (:require
    [ai.miniforge.sandbox-admin.browser :as browser]
+   [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
    [clojure.test :refer [deftest is]]))
 
@@ -33,7 +34,7 @@
   (let [[store app] (browser/opened)
         catalog (browser/visit app "/catalog")
         plan (browser/send! app "/plans" (browser/hidden-fields catalog))]
-    (doseq [text ["test-target" "Test tenant" "Apollo" "Dedicated kernel" "Synthetic dataset · small · seed 42" "4 h" "Unknown" samples/digest]]
+    (doseq [text ["test-target" "Test tenant" "Apollo" "Dedicated kernel" "Synthetic dataset · small · seed 42" "4 h" "Unknown" "4f2a9c1" "Private" samples/digest]]
       (is (browser/shows? plan text) text))
     (is (= ["/v1/plans"] (map :path (browser/changes store))) "nothing is created by reviewing")
     (let [created (browser/send! app "/environments" (browser/hidden-fields plan))
@@ -50,7 +51,25 @@
       (is (browser/shows? plan "cannot supply Dedicated kernel isolation"))
       (is (not (browser/shows? plan "Create environment"))))))
 
+(deftest ^{:stratum 0} reviewing-again-cannot-create-twice
+  (let [[store app] (browser/opened)
+        review (browser/hidden-fields (browser/visit app "/catalog"))
+        create! #(browser/send! app "/environments" (browser/hidden-fields (browser/send! app "/plans" review)))]
+    (is (= (create!) (create!)))
+    (is (= 1 (count (:operations @store))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-recorded-failure-links-its-operation
+  (let [id "00000000-0000-4000-8000-000000000009"
+        [_ app] (browser/opened)
+        fields (reviewed-plan app)]
+    (doseq [[body linked?] [[{:operationId id} true] [{:operationId "../x"} false] [nil false]]]
+      (let [failing (browser/portal-over (atom {:capabilities (:capabilities @(rules/store)) :refuse (rules/answer 422 body)}))
+            page (browser/send! failing "/environments" fields)]
+        (is (= 422 (:status page)))
+        (is (= linked? (browser/shows? page (str "href=\"/operations/" id))
+               (browser/shows? page "href=\"/operations/")))))))
 
 (deftest ^{:stratum 1} changes-come-only-from-the-portals-own-forms
   (let [[store app] (browser/opened)
@@ -79,12 +98,15 @@
     (is (= fields (browser/hidden-fields (browser/send! app "/environments" fields))) "the request survives a second outage")
     (swap! store dissoc :outage :lost-reply)
     (is (= 303 (:status (browser/send! app "/environments" fields))))
+    (is (= 409 (:status (browser/send! app "/environments" (assoc fields :planRef "plan-2")))))
+    (is (= 303 (:status (browser/send! app "/environments" fields))) "a conflicting retry leaves the first answer in place")
     (is (= 1 (count (:operations @store))))))
 
 (deftest ^{:stratum 1} a-changed-or-malformed-plan-creates-nothing
   (let [[store app] (browser/opened)
         fields (reviewed-plan app)
-        changed (browser/send! app "/environments" (assoc fields :planDigest (apply str (repeat 64 "b"))))]
+        _ (swap! store assoc-in [:plan :planDigest] (apply str (repeat 64 "b")))
+        changed (browser/send! app "/environments" fields)]
     (is (= 409 (:status changed)))
     (is (not (browser/shows? changed "Send again")))
     (doseq [bad [(dissoc fields :planRef) (assoc fields :key "bad key") (assoc fields :planDigest "x")]]

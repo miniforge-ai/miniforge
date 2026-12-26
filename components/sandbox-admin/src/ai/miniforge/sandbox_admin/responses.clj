@@ -50,6 +50,7 @@
   "POST /v1/plans"
   [:map
    [:planRef schema/Reference] [:planDigest schema/Digest] [:project schema/Named] [:definition :string] [:definitionVersion :string]
+   [:sourceRevision [:string {:min 1}]] [:access :string]
    [:services [:vector [:map [:name :string] [:artifact :string]]]]
    [:data schema/Data]
    [:isolation [:map [:requested :string] [:available :boolean]]]

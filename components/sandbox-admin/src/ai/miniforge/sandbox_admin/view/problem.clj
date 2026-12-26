@@ -25,11 +25,13 @@
 
 (defn ^{:stratum 0} problem
   "Why a page or request did not work. `retry` repeats a request whose reply
-   was lost, with its original key, so it cannot take effect twice."
-  [{:keys [scope csrf]} kind retry]
+   was lost, with its original key, so it cannot take effect twice. `:recorded`
+   is the operation the service kept for a request that failed."
+  [{:keys [scope csrf recorded]} kind retry]
   (parts/page
    {:scope scope :title (t kind)}
    (parts/notice :bad (t (keyword "problem-help" (name kind))))
+   (when recorded [:p [:a {:href (str "/operations/" recorded)} (t :problem/operation)]])
    (if retry
      (list [:p (t :retry/help)]
            (parts/form {:action (:action retry) :csrf csrf :hidden (:fields retry)}

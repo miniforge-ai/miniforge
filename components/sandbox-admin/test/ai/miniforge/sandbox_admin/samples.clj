@@ -41,7 +41,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} plan
-  {:planRef "plan-1" :planDigest digest :project apollo :definition "billing-app" :definitionVersion "1.4.0"
+  {:planRef "plan-1" :planDigest digest :project apollo :definition "billing-app" :definitionVersion "1.4.0" :sourceRevision "4f2a9c1" :access "private"
    :services [{:name "db" :artifact (str "sha256:" digest)} {:name "web" :artifact (str "sha256:" digest)}]
    :data (:data definition) :isolation {:requested "dedicated-kernel" :available true}
    :limits {:cpuMillicores 2000 :memoryMib 4096 :storageMib 10240} :lifetimeSeconds 14400

@@ -25,19 +25,23 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} Key [:map [:key [:re #"\A[A-Za-z0-9_-]{1,128}\z"]]])
+(def ^{:private true :stratum 0} RequestKey [:re #"\A[A-Za-z0-9_-]{1,128}\z"])
 
 (defn- ^{:stratum 0} invalid [] {:problem :problem/invalid})
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} plan! [session form]
-  (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:project schema/Reference] [:definition [:string {:min 1}]]
+(def ^{:private true :stratum 1} Key [:map [:key RequestKey]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} plan! [session form]
+  (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:createKey RequestKey] [:project schema/Reference] [:definition [:string {:min 1}]]
                                                                [:definitionVersion [:string {:min 1}]]]) form)]
-    (client/plan! session key (dissoc f :key))
+    (client/plan! session key (dissoc f :key :createKey))
     (invalid)))
 
-(defn ^{:stratum 1} create! [session form]
+(defn ^{:stratum 2} create! [session form]
   (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:planRef schema/Reference] [:planDigest schema/Digest]]) form)]
     (client/create! session key (dissoc f :key))
     (invalid)))

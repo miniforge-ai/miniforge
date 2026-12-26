@@ -29,7 +29,7 @@
     (when description [:small description])
     [:small (text/label :isolation isolation) " · " (parts/data-summary data) " · " (text/duration lifetimeSeconds)]]
    (parts/form {:action "/plans" :csrf csrf
-                :hidden {:key (new-key) :project (:id project) :definition id :definitionVersion version}}
+                :hidden {:key (new-key) :createKey (new-key) :project (:id project) :definition id :definitionVersion version}}
                [:button {:aria-label (t :catalog/review-named {:id id :project (:name project)})} (t :catalog/review)])])
 
 (defn- ^{:stratum 0} limits [{:keys [cpuMillicores memoryMib storageMib]}]
@@ -46,8 +46,9 @@
 
 (defn ^{:stratum 1} plan
   "Everything the plan commits to, then the one control that starts it. An
-   isolation level the target cannot supply withholds that control."
-  [{:keys [scope csrf new-key]} {:keys [planRef planDigest project isolation data egress cost services] :as plan}]
+   isolation level the target cannot supply withholds that control. The create
+   key comes from the reviewed form, so reviewing it again cannot create twice."
+  [{:keys [scope csrf form]} {:keys [planRef planDigest sourceRevision project isolation access data egress cost services] :as plan}]
   (parts/page
    {:scope scope :title (t :plan/title) :current :catalog}
    (when-not (:available isolation)
@@ -55,7 +56,9 @@
    (parts/panel (t :plan/heading {:id (:definition plan) :version (:definitionVersion plan)})
                 (parts/facts :column/target (str (get-in scope [:target :name]) " · " (get-in scope [:tenant :name]))
                              :column/project (:name project)
+                             :column/source [:code sourceRevision]
                              :column/isolation (text/label :isolation (:requested isolation))
+                             :column/access (text/label :reach access)
                              :column/data (parts/data-summary data)
                              :column/lifetime (text/duration (:lifetimeSeconds plan))
                              :column/limits (limits (:limits plan))
@@ -66,6 +69,6 @@
    (parts/panel (t :services/title)
                 [:ol.rows (for [{:keys [name artifact]} services] [:li [:span name] [:code artifact]])])
    (when (:available isolation)
-     (parts/form {:action "/environments" :csrf csrf :hidden {:key (new-key) :planRef planRef :planDigest planDigest}}
+     (parts/form {:action "/environments" :csrf csrf :hidden {:key (:createKey form) :planRef planRef :planDigest planDigest}}
                  [:button {:data-primary true} (t :verb/create)]))
    [:p [:a {:href "/catalog"} (t :plan/back)]]))

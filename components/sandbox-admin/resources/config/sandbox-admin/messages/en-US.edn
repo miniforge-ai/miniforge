@@ -27,6 +27,7 @@
   :verification/passed "Passed" :verification/failed "Failed" :verification/unrun "Not run"
   :isolation/shared-kernel "Shared kernel" :isolation/dedicated-kernel "Dedicated kernel"
   :isolation/requested "Requested: {level}" :isolation/observed "Observed: {level}" :isolation/unobserved "Observed: not verified yet"
+  :reach/private "Private"
   :egress/none "No outbound access" :egress/restricted "Restricted outbound access"
   :data/empty "Empty dataset" :data/static "Fixed dataset" :data/synthetic "Synthetic dataset" :data/seed "seed {seed}"
   :data/partial "The dataset is incomplete, so this environment is not ready."
@@ -35,7 +36,7 @@
   :column/definition "Definition" :column/isolation "Isolation" :column/data "Data" :column/cost "Cost"
   :column/cleanup "Cleanup" :column/expires "Expires" :column/id "ID" :column/target "Target" :column/project "Project"
   :column/limits "Limits" :column/network "Network" :column/preview "Preview"
-  :column/digest "Plan digest" :column/requested "Requested" :column/changed "Last change" :column/reason "Reason" :column/elapsed "Elapsed"
+  :column/digest "Plan digest" :column/source "Source revision" :column/access "Access" :column/requested "Requested" :column/changed "Last change" :column/reason "Reason" :column/elapsed "Elapsed"
 
   :services/title "Services" :services/verification "Application check:"
   :detail/title "Details" :activity/title "Activity" :activity/none "No operations recorded."
@@ -66,7 +67,7 @@
 
   :refresh/lost "Connection lost. This page may be out of date."
   :retry/help "The request may already have been accepted. Sending it again uses the same request key, so it cannot take effect twice."
-  :retry/send "Send again"
+  :retry/send "Send again" :problem/operation "Open the operation this request recorded"
 
   :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in, then open this page again."
   :problem/forbidden "Not allowed" :problem-help/forbidden "Your current access does not include this. Nothing was changed."
