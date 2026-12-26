@@ -45,6 +45,15 @@
   [open f]
   (first (closing (open) f)))
 
+(defn ^{:stratum 1} resaves
+  "Two saves over `artifact`, which a store holds as `kept`: without links,
+   and with a new one on each side. With each, how the store must hold the
+   artifact after it."
+  [artifact kept]
+  (let [unlinked (apply dissoc artifact link-fields)
+        links {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}]
+    [[unlinked kept] [(merge unlinked links) (merge-with into kept links)]]))
+
 (defn ^{:stratum 1} artifact
   "A new artifact with `fields` over the usual ones."
   [fields]

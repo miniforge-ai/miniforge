@@ -124,14 +124,19 @@
                 sut/save-refused)]
     (assoc made :save-as-other! link!)))
 
+(def ^{:private true :stratum 0} link-fields
+  "The fields that hold an artifact's links."
+  [:artifact/parents :artifact/children])
+
 (defn- ^{:stratum 0} joining-seen-links
-  "A target whose stores keep the links of what they replace only when they
-   saved or loaded it themselves."
-  []
+  "A target whose stores drop the links in `fields` of an artifact they
+   save over and have neither saved nor loaded before. `fields` is given
+   the artifact saved."
+  [fields]
   (let [held (atom {})
         read-in (fn [seen store id] (swap! seen conj id) (p/load-artifact store id))
         save-in (fn [seen store {:artifact/keys [id] :as artifact}]
-                  (when-not (@seen id) (swap! held update id dissoc :artifact/parents :artifact/children))
+                  (when-not (@seen id) (swap! held update id #(apply dissoc % (fields artifact))))
                   (swap! seen conj id)
                   (p/save store artifact))
         store-with (fn [seen] (tg/answering (tg/map-store held (atom false)) {:save (partial save-in seen) :load (partial read-in seen)}))]
@@ -215,9 +220,17 @@
    ["lists a link twice" #(listing :artifact/children (fn [ids] (into ids ids))) list-checks]
    ["lists a link twice that its first save gave twice" #(tg/saving-by (fn [stored a] (if stored (tg/joined-links stored a) a)))
     #{:check/artifacts-read-back}]
-   ["loses the links of an artifact it had not read when a save replaces it" joining-seen-links #{:check/changes-outlive-the-store}]
-   ["loses the links of an earlier artifact it saved when closed"
-    #(saving-over-earlier (fn [held saved] {:close (fn [_] (swap! held merge @saved) true)})) #{:check/changes-outlive-the-store}]
+   ["loses the parents of an artifact it had not read when a save replaces it" #(joining-seen-links (constantly [:artifact/parents]))
+    #{:check/changes-outlive-the-store}]
+   ["loses the children of an artifact it had not read when a save replaces it" #(joining-seen-links (constantly [:artifact/children]))
+    #{:check/changes-outlive-the-store}]
+   ["loses the links of an artifact it had not read when a save gives none"
+    #(joining-seen-links (fn [a] (remove (partial contains? a) link-fields))) #{:check/changes-outlive-the-store}]
+   ["puts the links a save names in place of those of an artifact it had not read"
+    #(joining-seen-links (fn [a] (filter (partial contains? a) link-fields))) #{:check/changes-outlive-the-store}]
+   ["loses the links of an earlier artifact when closed, if a save named others"
+    #(saving-over-earlier (fn [held saved] {:close (fn [_] (swap! held merge (into {} (filter (comp :artifact/parents val)) @saved)) true)}))
+    #{:check/changes-outlive-the-store}]
    ["shows an earlier artifact it saved without its links until it is closed"
     #(saving-over-earlier (fn [_ saved] {:load (fn [store id] (or (get @saved id) (p/load-artifact store id)))}))
     #{:check/changes-outlive-the-store}]
@@ -238,7 +251,7 @@
    ["lists one child of several" #(listing :artifact/children (partial into [] (take 1)))
     #{:check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["lists one parent of several" #(listing :artifact/parents (partial into [] (take 1)))
-    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides}]
+    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["links a missing child to its parent" #(linking (fn [store parent child] (relate! store parent :artifact/children child)))
     #{:check/refused-link-changes-nothing}]
    ["links a missing parent to its child" #(linking (fn [store parent child] (relate! store child :artifact/parents parent)))

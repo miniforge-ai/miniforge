@@ -108,11 +108,11 @@
 
 (defn- ^{:stratum 0} resaved
   "Save `artifact` first thing in a store opened over its target. Whether
-   that store then holds it as `kept`, closes, and leaves it so for the
-   next one."
-  [open artifact kept]
-  (let [[held closed] (t/closing (open) (fn [store] (t/saved-ids store [artifact]) (t/holds? store kept)))]
-    [held (true? closed) (t/using open #(t/holds? % kept))]))
+   that store then holds it as `expected`, closes, and leaves it so for
+   the next one."
+  [open [artifact expected]]
+  (let [[held closed] (t/closing (open) (fn [store] (t/saved-ids store [artifact]) (t/holds? store expected)))]
+    [held (true? closed) (t/using open #(t/holds? % expected))]))
 
 (defn ^{:stratum 0} lost-change-told
   "A store cut off from its storage does not say it kept a save: the save
@@ -176,8 +176,8 @@
                               (fn [reopened] {:held (mapv (partial t/holds? reopened) kept)
                                               :found (t/found reopened {:artifact/type :spec} kept)}))
         detail (assoc seen :linked (mapv true? linked) :closed (mapv true? [closed closed-again])
-                      :resaved (resaved open late (peek kept)))]
-    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1] :resaved [true true true]} detail) detail]))
+                      :resaved (mapv (partial resaved open) (t/resaves child (second kept))))]
+    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1] :resaved (repeat 2 [true true true])} detail) detail]))
 
 ;------------------------------------------------------------------------------ Layer 2
 

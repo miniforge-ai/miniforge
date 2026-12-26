@@ -35,7 +35,8 @@ contains. No shipped product changes.
 7. The artifact store fixture closes two gaps that a review of #3421 found. It fails a store
    that lists a link twice when one save gave it twice. It also fails a store that drops an
    artifact's links when the first thing it does after a reopen is save that artifact. The
-   links are read in that store and, once it says that it closed, in the next one.
+   links are read in that store and, once it says that it closed, in the next one. That
+   artifact has links on both sides. It is saved once without links and once with new ones.
 
 ### Decisions
 
@@ -54,10 +55,10 @@ contains. No shipped product changes.
 3. `interface_test.clj` already compares the checks each need declares with those its
    fixture reports. It now covers both needs.
 4. `store_conformance_test.clj`: a faulty store for the first gap, which passed the fixture
-   before this change. The second has four. They lose the links at the save or when they
-   close, show the artifact without them until then, or do not say that they closed. Each
-   part of the new check, when left out, fails this test. The two bundled stores still pass
-   every check they can run.
+   before this change. The second has seven. They lose the links of one side, or of both,
+   at the save or when they close, show the artifact without them until then, or do not say
+   that they closed. Each part of the new check, when left out, fails this test. The two
+   bundled stores still pass every check they can run.
 
 ## Deployment Plan
 
