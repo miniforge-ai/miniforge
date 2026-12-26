@@ -993,6 +993,7 @@
   :pr/checkout-other-directory "Stopped, since {path} now leads to {now}."
   :pr/checkout-other-remote   "The URLs of the remote {remote} do not all name github.com's {repository}, the PR's repository."
   :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
+  :pr/checkout-branch-name    "PR #{n}'s branch {branch} was not checked out, since git reads its name as an option."
   :pr/checkout-alias          "Local branch {branch} only points to another branch. It was left as it is."
   :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. It was left as it is."
   :pr/checkout-moved          "Another git command moved {branch}, or switched away from it, during the checkout."
