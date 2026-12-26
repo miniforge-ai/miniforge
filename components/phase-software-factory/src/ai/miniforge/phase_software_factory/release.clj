@@ -24,8 +24,7 @@
    capsule as GH_TOKEN for gh CLI authentication.
    Agent: :releaser
    Default gates: [:release-ready]"
-  (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.logging.interface :as log]
+  (:require [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
@@ -319,58 +318,54 @@
                             :artifact-count (count (:workflow/artifacts workflow-state))}})
 
         ;; Prepare only (branch and commit). The push and the PR wait for
-        ;; leave-release, which runs after the gates. A refused GitHub
-        ;; token stops here, before `gh auth status` is given it.
-        token (:github-token exec-context)
-        result (if (anomaly/anomaly? token)
-                 (release-publish/token-refused token logger)
-                 (try
-                   (let [exec-result (release-executor/prepare-release
-                                      workflow-state
-                                      exec-context
-                                      {:releaser releaser-agent})
-                         r (if (:success? exec-result)
-                       (let [release-artifact (first (:artifacts exec-result))]
-                         (response/success
-                          {:release/id (get release-artifact :artifact/id (random-uuid))
-                           :release/status :prepared
-                           :release/artifacts (:artifacts exec-result)
-                           :release/prepared (:prepared exec-result)
-                           ;; Read by the :release-ready gate.
-                           :release/readiness (release-state/release-readiness ctx)
-                           :release/metrics (:metrics exec-result)}))
-                       ;; Execution failed — surface the executor's :errors
-                       ;; so the next dogfood run can diagnose root cause from
-                       ;; the event log instead of staring at a generic
-                       ;; :anomalies.phase/agent-failed.
-                       (do
-                         (log/error logger :release :release/executor-failed
-                                    {:data {:errors (:errors exec-result)
-                                            :metrics (:metrics exec-result)}})
-                         (response/failure
-                          (messages/t :release/phase-failed)
-                          {:data {:errors (:errors exec-result)
-                                  :metrics (:metrics exec-result)}})))]
-                     ;; §7.7.2: the releaser session's recorded peg answers
-                     ;; (and the lost-vs-unanswered answer-log marker) ride
-                     ;; the executor result — thread them onto the phase
-                     ;; result so attach-consultation can hand them to the
-                     ;; consultation summary. Success and failure alike.
-                     (cond-> r
-                       (some? (:codex-answers exec-result))
-                       (assoc :codex-answers (:codex-answers exec-result))
-                       (some? (:codex-answer-log exec-result))
-                       (assoc :codex-answer-log (:codex-answer-log exec-result))))
-                   (catch Exception e
-                     ;; The 2026-05-03 dogfood lost the actual exception here —
-                     ;; the bare (response/failure e) wraps it but no log line
-                     ;; ever fired, leaving the phase-completed event with
-                     ;; :phase/duration-ms 0 and no actionable detail.
-                     (log/error logger :release :release/executor-threw
-                                {:message (ex-message e)
-                                 :data (cond-> {:exception/class (.getName (class e))}
-                                         (ex-data e) (assoc :exception/data (ex-data e)))})
-                     (response/failure e))))
+        ;; leave-release, which runs after the gates.
+        result (try
+                 (let [exec-result (release-executor/prepare-release
+                                    workflow-state
+                                    exec-context
+                                    {:releaser releaser-agent})
+                       r (if (:success? exec-result)
+                     (let [release-artifact (first (:artifacts exec-result))]
+                       (response/success
+                        {:release/id (get release-artifact :artifact/id (random-uuid))
+                         :release/status :prepared
+                         :release/artifacts (:artifacts exec-result)
+                         :release/prepared (:prepared exec-result)
+                         ;; Read by the :release-ready gate.
+                         :release/readiness (release-state/release-readiness ctx)
+                         :release/metrics (:metrics exec-result)}))
+                     ;; Execution failed — surface the executor's :errors
+                     ;; so the next dogfood run can diagnose root cause from
+                     ;; the event log instead of staring at a generic
+                     ;; :anomalies.phase/agent-failed.
+                     (do
+                       (log/error logger :release :release/executor-failed
+                                  {:data {:errors (:errors exec-result)
+                                          :metrics (:metrics exec-result)}})
+                       (response/failure
+                        (messages/t :release/phase-failed)
+                        {:data {:errors (:errors exec-result)
+                                :metrics (:metrics exec-result)}})))]
+                   ;; §7.7.2: the releaser session's recorded peg answers
+                   ;; (and the lost-vs-unanswered answer-log marker) ride
+                   ;; the executor result — thread them onto the phase
+                   ;; result so attach-consultation can hand them to the
+                   ;; consultation summary. Success and failure alike.
+                   (cond-> r
+                     (some? (:codex-answers exec-result))
+                     (assoc :codex-answers (:codex-answers exec-result))
+                     (some? (:codex-answer-log exec-result))
+                     (assoc :codex-answer-log (:codex-answer-log exec-result))))
+                 (catch Exception e
+                   ;; The 2026-05-03 dogfood lost the actual exception here —
+                   ;; the bare (response/failure e) wraps it but no log line
+                   ;; ever fired, leaving the phase-completed event with
+                   ;; :phase/duration-ms 0 and no actionable detail.
+                   (log/error logger :release :release/executor-threw
+                              {:message (ex-message e)
+                               :data (cond-> {:exception/class (.getName (class e))}
+                                       (ex-data e) (assoc :exception/data (ex-data e)))})
+                   (response/failure e)))
 
         ;; Emit agent-completed telemetry event for release executor
         _ (phase/emit-agent-completed! ctx :release :releaser result)

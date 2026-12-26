@@ -45,7 +45,10 @@
    anomaly: the one `config/resolve-token` returned, or a
    :release/invalid-token one naming the source of a token that is not a
    non-blank string, or holds a NUL or a line break, which no process
-   environment takes. Its text never includes the value."
+   environment takes. Its text never includes the value. The release
+   executor's `step-scope-github-token` fails the release with an anomaly
+   when origin is on github.com, where the token would be used, and drops
+   it for any other host."
   [ctx]
   (when-let [[source token] (if-some [token (get-in ctx [:execution/opts :github-token])]
                               [:execution/opts token]
@@ -59,15 +62,6 @@
       (anomaly/anomaly :invalid-input
                        (messages/t :release/invalid-token {:source source})
                        {:type :release/invalid-token :token/source source}))))
-
-(defn ^{:stratum 0} token-refused
-  "The failure of a release whose GitHub token is ANOMALY
-   (`resolve-github-token`), logged. It carries the anomaly. enter-release
-   returns it before preparing, and `publish-prepared` before pushing."
-  [anomaly logger]
-  (let [type (get-in anomaly [:anomaly/data :type] :release/token-unresolved)]
-    (log/error logger :release :release/token-refused {:data {:type type}})
-    (response/failure (:anomaly/message anomaly) {:data {:type type :anomaly anomaly}})))
 
 (defn- ^{:stratum 0} pr-missing
   "The failure of a publish asked to open a PR that reported none,
@@ -91,23 +85,12 @@
    release artifacts, the publish metrics and :workflow/pr-info. A failure
    keeps the prepared output (readiness, consultation) beside the error. A
    result with no :release/prepared fails rather than completing without a
-   push, and so does one whose :github-token is an anomaly
-   (`token-refused`): nothing is pushed."
+   push."
   [result publish-context logger]
-  (let [failed   (fn [failure]
-                   (cond-> failure
-                     (:output result) (assoc :output (:output result))))
-        prepared (get-in result [:output :release/prepared])
-        token    (:github-token publish-context)]
-    (cond
-      (not prepared)
-      (failed (response/failure (messages/t :release/not-prepared)
-                                {:data {:type :release/not-prepared}}))
-
-      (anomaly/anomaly? token)
-      (failed (token-refused token logger))
-
-      :else
+  (let [failed (fn [failure]
+                 (cond-> failure
+                   (:output result) (assoc :output (:output result))))]
+    (if-let [prepared (get-in result [:output :release/prepared])]
       (try
         (let [exec-result (release-executor/publish-release prepared publish-context)]
           (cond
@@ -139,7 +122,9 @@
                                                   :metrics (:metrics exec-result)}})))))
         (catch Exception e
           (log/error logger :release :release/publish-threw {:message (ex-message e)})
-          (failed (response/failure e)))))))
+          (failed (response/failure e))))
+      (failed (response/failure (messages/t :release/not-prepared)
+                                {:data {:type :release/not-prepared}})))))
 
 (defn ^{:stratum 1} build-publish-context
   "Build the release executor context from phase context: where the

@@ -101,27 +101,29 @@
     (testing "no PR asked for: the push alone completes"
       (is (= :completed (get-in (publish false no-pr) [:output :release/status]))))))
 
-(deftest ^{:stratum 0} test-a-release-uses-only-a-string-token
-  (let [published (atom 0)
+(deftest ^{:stratum 0} test-a-release-hands-the-executor-a-string-token-or-its-refusal
+  (let [published (atom [])
         with-pr   {:success? true :artifacts [{:artifact/content {:pr-url "https://example.com/pr/1"}}]
                    :metrics {}}
         publish   (fn [ctx resolved]
                     (with-redefs [config/resolve-token (fn [& _] resolved)
-                                  release-executor/publish-release (fn [& _] (swap! published inc) with-pr)]
+                                  release-executor/publish-release (fn [_prepared publish-context]
+                                                                     (swap! published conj
+                                                                            (:github-token publish-context))
+                                                                     with-pr)]
                       (get-in (release-publish/publish-when-allowed
                                (merge {:phase {:result {:status :success
                                                         :output {:release/prepared {}}}}
                                        :execution/id "run"
                                        :worktree-path "/wt"}
                                       ctx))
-                              [:phase :result])))
+                              [:phase :result])
+                      (last @published)))
         refused   (anomaly/anomaly :invalid-input "profile.edn: :tokens :github must be a non-blank string"
                                    {:profile/errors [:github]})]
-    (testing "given an anomaly from config's chain → the release fails with it, and nothing is pushed"
-      (let [r (publish {} refused)]
-        (is (= (:anomaly/message refused) (get-in r [:error :message])))
-        (is (= refused (get-in r [:error :data :anomaly])))
-        (is (= {:release/prepared {}} (:output r)) "the prepared output is kept")))
+    (testing "given an anomaly from config's chain → the executor gets it, to refuse
+              for a github.com origin"
+      (is (= refused (publish {} refused))))
     (testing "given a token that is not a non-blank string, false included, or one
               with a NUL or a line break → :release/invalid-token naming its
               source, not its value, and no later source is tried"
@@ -134,13 +136,11 @@
                                      [{:execution/opts {:github-token ""}} nil :execution/opts]
                                      [{:execution/opts {:github-token false}} "chain-token" :execution/opts]
                                      [{:execution/github-token false} "chain-token" :execution/github-token]]]
-        (let [r (publish ctx resolved)]
-          (is (= :release/invalid-token (get-in r [:error :data :type])))
-          (is (= source (get-in r [:error :data :anomaly :anomaly/data :token/source])))
-          (is (str/includes? (get-in r [:error :message]) (str source)))
-          (is (not (str/includes? (str r) "4242")) "the value appears nowhere"))))
-    (is (zero? @published) "no refused token reached the executor")
-    (testing "given a string token, or none → the release publishes as before"
-      (is (= :completed (get-in (publish {} "chain-token") [:output :release/status])))
-      (is (= :completed (get-in (publish {} nil) [:output :release/status])))
-      (is (= 2 @published)))))
+        (let [given (publish ctx resolved)]
+          (is (= :release/invalid-token (get-in given [:anomaly/data :type])))
+          (is (= source (get-in given [:anomaly/data :token/source])))
+          (is (str/includes? (:anomaly/message given) (str source)))
+          (is (not (str/includes? (str given) "4242")) "the value appears nowhere"))))
+    (testing "given a string token, or none → the executor gets it as it is"
+      (is (= "chain-token" (publish {} "chain-token")))
+      (is (nil? (publish {} nil))))))
