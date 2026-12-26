@@ -340,7 +340,7 @@
               result (around-replay (constantly nil) (fn [_] (deliver unread (add-file! worktree "unread.txt"))) #(rebase! repo))]
           (is (= [:worktree-behind (on-origin repo branch)] (behind result)))
           (is (= ["a.txt" "b.txt"] (files-on-origin repo)))
-          (is (= @unread (git! worktree "rev-parse" branch))))))))
+          (is (= (deref unread 0 nil) (git! worktree "rev-parse" branch))))))))
 
 (deftest ^{:stratum 2} the-base-is-the-one-origin-names-test
   (testing "given a process that writes a commit into FETCH_HEAD right after the fetch → that commit does not reach origin"
@@ -363,4 +363,4 @@
               interrupted? (Thread/interrupted)]
           (is (= [:rebase-failed true] [(get-in result [:error :code]) interrupted?]))
           (is (= before (standing repo)))
-          (is (not (fs/exists? @ran-in))))))))
+          (is (false? (some-> (deref ran-in 0 nil) fs/exists?))))))))
