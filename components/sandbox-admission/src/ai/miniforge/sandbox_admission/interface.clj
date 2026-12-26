@@ -23,6 +23,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.sandbox-admission.dispatch :as dispatch]
    [ai.miniforge.sandbox-admission.issuer :as issuer]
    [ai.miniforge.sandbox-admission.authority :as authority]
    [ai.miniforge.sandbox-admission.intent :as intent]
@@ -67,6 +68,27 @@
   [ports live]
   (if (authority/valid? [ports live])
     (with-store! ports #(issuer/prepare! (assoc ports :ledger %) live))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} commit-provision!
+  "Commit one prepared operation. Trusted inspect! must hold current service
+   authority stable through its callback. start! launches synchronously,
+   returning an owned handle or nil only on definite non-submission.
+   observe! must return the exact lease, correlation and target. Missing or
+   mismatched evidence requires reconciliation."
+  [ports prepared inspect! start! observe!]
+  (if (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn?]
+                  [ports prepared inspect! start! observe!])
+    (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! start! observe!))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} reconcile-provision!
+  "Ask a trusted independent observer for the original acquisition after a lost
+   response. Only observed creation can resolve the effect. Missing evidence
+   never permits another dispatch. This result confers no execution authority."
+  [ports prepared probe!]
+  (if (m/validate [:tuple authority/Ports authority/Prepared fn?] [ports prepared probe!])
+    (with-store! ports #(dispatch/reconcile! (assoc ports :ledger %) prepared probe!))
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2

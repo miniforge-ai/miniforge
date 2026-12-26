@@ -182,3 +182,106 @@
         (is (= {:ledger/revision 2} (store/write-entry! (:ledger db) key 1 entry)))
         (is (anomaly/anomaly? (prepare db)))
         (is (= store/absent (store/read-entry (:ledger db) [:sandbox/root op])))))))
+
+(deftest ^{:stratum 2} commit-rechecks-after-claim
+  (doseq [scenario [:foreign-basis :wrong-session :withdrawn :expired :changed-target :replaced-grant :revoked :lost :unbound :substitute :success]]
+    (isolated
+      (fn [open dir]
+        (let [db (open)
+              op (:operation-id (admission/record-create! db fx/context fx/request))
+              record (:ledger/entry (first (store/entries (:ledger db))))
+              sample (live record)
+              now (atom epoch)
+              ports (assoc db :directory dir :clock #(deref now))
+              prepared (admission/prepare-provision! ports sample)
+              reads (atom 0)
+              sent (atom [])
+              inspect! (fn [check!]
+                         (if (= 1 (swap! reads inc))
+                           (check! sample)
+                           (check! (case scenario
+                                     :replaced-grant
+                                     (let [key [:sandbox/root op]
+                                           ledger (:ledger db)
+                                           {:ledger/keys [entry revision]} (store/read-entry ledger key)]
+                                       (is (= {:ledger/revision 2}
+                                              (store/write-entry! ledger key revision (assoc entry :grant-id (random-uuid)))))
+                                       sample)
+                                     :wrong-session (assoc-in sample [:context :session] (random-uuid))
+                                     :withdrawn (assoc-in sample [:context :snapshot] (fx/snapshot ["status"]))
+                                     :changed-target (assoc sample :target (random-uuid))
+                                     :expired (do (reset! now (:expires-at sample)) sample)
+                                     sample))))
+              start! (fn [proposal]
+                       (swap! sent conj (get-in proposal [:sandbox/intent :correlation]))
+                       {:id op})
+              evidence {:correlation (:correlation record) :target (:target sample)
+                        :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
+                                :lease/task-id (:environment-task record)
+                                :lease/environment-uid "demo-uid" :lease/generation 1}}
+              observe! (fn [handle]
+                         (when (= op (:id handle))
+                           (case scenario
+                             :unbound {:effect/outcome :succeeded :effect/observed op}
+                             :substitute (assoc-in evidence [:lease :lease/task-id] (random-uuid))
+                             :success evidence
+                             nil)))
+              execute #(admission/commit-provision! ports prepared inspect! start! observe!)]
+          (is (uuid? (:grant-id prepared)))
+          (when (= scenario :foreign-basis)
+            (let [effects (str dir "/effects")
+                  tx (effect/read-record effects op)
+                  envelope (effect/sign-envelope {:envelope/id op :envelope/decision :allow :sandbox/basis {}})]
+              (is (= :proposed (:effect/state
+                                (effect/save-signed-proposal!
+                                 effects tx {:effect-id op :effect-class :effect/provision :grant-id (:grant-id prepared)
+                                             :envelope-id op :envelope envelope :proposal (:effect/proposal tx)} epoch))))
+              (is (anomaly/anomaly? (admission/prepare-provision! ports sample)))))
+          (when (= scenario :revoked)
+            (is (not (anomaly/anomaly? (grant/revoke-stored! dir (:grant-id prepared) :revocation/operator epoch)))))
+          (let [result (execute)]
+            (case scenario
+              (:revoked :foreign-basis) (is (anomaly/anomaly? result))
+              (:lost :unbound :substitute) (is (= :unknown-outcome (:effect/state result)))
+              :success (is (= :succeeded (:effect/state result)))
+              (is (= :failed (:effect/state result))))
+            (is (anomaly/anomaly? (execute)))
+            (is (= (if (#{:success :lost :unbound :substitute} scenario) [(:correlation record)] []) @sent))))))))
+
+(deftest ^{:stratum 2} reconcile-only-an-independent-matching-acquisition
+  (isolated
+    (fn [open dir]
+      (let [db (open)
+            op (:operation-id (admission/record-create! db fx/context fx/request))
+            record (:ledger/entry (first (store/entries (:ledger db))))
+            basis (live record)
+            ports #(assoc (open) :directory dir :clock (constantly epoch))
+            prepared (admission/prepare-provision! (ports) basis)
+            launches (atom 0)
+            run! #(admission/commit-provision! (ports) prepared (fn [check!] (check! basis))
+                                               (fn [_] (swap! launches inc)) (constantly nil))
+            evidence {:correlation (:correlation record) :target (:target basis)
+                      :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
+                              :lease/task-id (:environment-task record)
+                              :lease/environment-uid "demo-uid" :lease/generation 1}}
+            recover! #(admission/reconcile-provision! (ports) prepared (constantly %))]
+        (is (= :unknown-outcome (:effect/state (run!))))
+        (doseq [bad [nil {} (sorted-map "wrong" 1)
+                     (assoc evidence :lease (sorted-map "wrong" 1))
+                     (assoc evidence :correlation (random-uuid))
+                     (assoc evidence :target (random-uuid))
+                     (assoc-in evidence [:lease :lease/tenant-id] (random-uuid))
+                     (assoc-in evidence [:lease :lease/run-id] (random-uuid))
+                     (assoc-in evidence [:lease :lease/task-id] (random-uuid))
+                     (assoc-in evidence [:lease :lease/generation] 2)
+                     (assoc-in evidence [:lease :lease/environment-uid] "")
+                     (assoc evidence :token "private")]]
+          (is (anomaly/anomaly? (recover! bad))))
+        (is (anomaly/anomaly? (run!)))
+        (is (= :unknown-outcome (:effect/state (effect/read-record (str dir "/effects") op))))
+        (let [settled (recover! evidence)]
+          (is (= :reconciled (:effect/state settled)))
+          (is (= evidence (:effect/observed settled)))
+          (is (true? (:effect/matched? settled))))
+        (is (anomaly/anomaly? (run!)))
+        (is (= 1 @launches))))))
