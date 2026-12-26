@@ -195,8 +195,8 @@
         {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
     (cond
       (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning :lint/base-findings linter files lines)
-      (seq base-found) (base-noted :lint/base-had (finding/run-error linter files (kept-run run kept)) base-found)
-      :else (finding/run-error linter files run))))
+      (seq base-found) (base-noted :lint/base-had (finding/run-error finding/lint-kind linter files (kept-run run kept)) base-found)
+      :else (finding/run-error finding/lint-kind linter files run))))
 
 (defn ^{:stratum 2} repository-outcome
   "The gate entry for the failed RUN of a LINTER declared `:scope
@@ -214,8 +214,8 @@
         {:keys [kept excused]} (split-by-base identity (frequencies base-lines) lines)]
     (cond
       (and (seq excused) (empty? kept)) (base-warning :lint/repository-base-failed linter files lines)
-      (seq excused) (base-noted :lint/repository-base-shared (finding/run-error linter files (kept-run run kept)) excused)
-      :else (finding/run-error linter files run))))
+      (seq excused) (base-noted :lint/repository-base-shared (finding/run-error finding/lint-kind linter files (kept-run run kept)) excused)
+      :else (finding/run-error finding/lint-kind linter files run))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

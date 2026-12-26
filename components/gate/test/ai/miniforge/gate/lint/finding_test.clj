@@ -39,7 +39,7 @@
   "The gate error for a linter whose run ended with OUTCOME, exiting EXIT."
   ([outcome] (error-for outcome 1))
   ([outcome exit]
-   (sut/run-error {:id :x :command ["x"]} ["a.clj"]
+   (sut/run-error sut/lint-kind {:id :x :command ["x"]} ["a.clj"]
                   {:outcome outcome :exit exit :out printed :err "" :timeout-ms 1000})))
 
 ;------------------------------------------------------------------------------ Layer 2

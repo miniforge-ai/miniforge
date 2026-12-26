@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.lint.declaration
   "What a repository declares for the :lint gate, and which changed
-   files each declared linter is given.
+   files each declared linter is given. The :format gate reads its own
+   key through `config-at-base` and gives its formatters files the same way.
 
    The declaration is `:lint/linters` in the repo-local config,
    `.miniforge/config.edn` (N9 §4.1), read at the task's base commit and
@@ -96,6 +97,30 @@
    [:lint/linters {:optional true} [:vector Linter]]
    [:lint/required? {:optional true} :boolean]])
 
+(defn ^{:stratum 1} config-at-base
+  "The CONFIG-KEYS of the config at BASE, checked against SCHEMA:
+   `{:status :unlisted}` when git cannot list BASE, `{:status :absent}`
+   when there is no file, `{:status :unreadable}` when the file is there
+   but git cannot read it or it is not one EDN map
+   (`config-file/parse-config`), `{:status :invalid :errors e}` when those
+   keys fail SCHEMA, else `{:status :read :config m}`, M holding only the
+   CONFIG-KEYS the file sets (nil for a blank or comment-only file).
+   Listing first keeps a failed read from passing as no file."
+  [ctx base config-keys schema]
+  (let [listing (git-change/run ctx (git-change/git-argv "ls-tree" "--name-only" "--full-tree"
+                                                         base "--" config-path))
+        listed? (not (str/blank? listing))
+        text    (when listed? (git-change/base-text ctx base config-path))
+        data    (some->> text (config-file/parse-config config-path))
+        config  (when (map? data) (select-keys data config-keys))
+        errors  (when (some? config) (schema/explain schema config))]
+    (cond
+      (nil? listing)                           {:status :unlisted}
+      (not listed?)                            {:status :absent}
+      (or (nil? text) (anomaly/anomaly? data)) {:status :unreadable}
+      errors                                   {:status :invalid :errors errors}
+      :else                                    {:status :read :config config})))
+
 (defn ^{:stratum 1} changed-paths
   "Every path the checkout changed against BASE (see the ns doc), sorted,
    or nil when git cannot list them."
@@ -133,29 +158,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} declaration
-  "What the config at BASE declares: `{:status :unlisted}` when git cannot
-   list BASE, `{:status :unreadable}` when the file is there but git cannot
-   read it or it is not one EDN map (`config-file/parse-config`),
-   `{:status :invalid :errors e}` when its lint keys fail `Declaration`,
-   `{:status :absent}` when there is no file, the file is blank or
-   comment-only, or it declares no linters, else `{:status :declared
-   :linters [...]}`. Absent and declared both carry `:required?`, the
-   file's `:lint/required?` (false when unset). Listing first keeps a
-   failed read from passing as no file."
+  "What the config at BASE declares for the :lint gate: `config-at-base`'s
+   status for a config it cannot use, `{:status :absent}` when there is no
+   file, the file is blank or comment-only, or it declares no linters, else
+   `{:status :declared :linters [...]}`. Absent and declared both carry
+   `:required?`, the file's `:lint/required?` (false when unset)."
   [ctx base]
-  (let [listing (git-change/run ctx (git-change/git-argv "ls-tree" "--name-only" "--full-tree"
-                                                         base "--" config-path))
-        listed? (not (str/blank? listing))
-        text    (when listed? (git-change/base-text ctx base config-path))
-        data    (some->> text (config-file/parse-config config-path))
-        lint    (when (map? data) (select-keys data [:lint/linters :lint/required?]))
-        errors  (when (some? lint) (schema/explain Declaration lint))]
-    (cond
-      (nil? listing)                           {:status :unlisted}
-      (not listed?)                            {:status :absent :required? false}
-      (or (nil? text) (anomaly/anomaly? data)) {:status :unreadable}
-      errors                                   {:status :invalid :errors errors}
-      :else                                    (lint->declaration lint))))
+  (let [{:keys [status config] :as at-base} (config-at-base ctx base [:lint/linters :lint/required?]
+                                                            Declaration)]
+    (case status
+      :read   (lint->declaration config)
+      :absent {:status :absent :required? false}
+      at-base)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
