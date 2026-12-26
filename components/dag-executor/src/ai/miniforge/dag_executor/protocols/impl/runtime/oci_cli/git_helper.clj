@@ -1,0 +1,215 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper
+  "The git helper: a container launched next to each capsule that has a
+   repository, from its own image (the :git-helper entry of images.edn).
+   It runs as a user other than the capsule's, on a network of its own
+   (`network/create-network!`), with no mount and no pid or ipc namespace
+   shared with the capsule, a read-only root and only /tmp writable. It
+   carries the capsule's launch-attempt label and is removed by it
+   (`remove!`), so a container a failed `run` left goes too. Acquire
+   launches it before the clone and removes it with the capsule.
+
+   Its settings are `oci-cli.git-helper-settings`. At launch the helper's
+   git must be at least `git-version/floors` :bundle-fsck, or the helper
+   is removed and the acquire fails."
+  (:require
+   [ai.miniforge.dag-executor.plan-security :as plan-security]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acquisition]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as image]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
+   [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.response.interface :as response]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [throw+ try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} network-role
+  "The role letter in the helper network's bridge name
+   (`network/bridge-name-for`)."
+  "g")
+
+(defn ^{:stratum 0} helper-for
+  "The helper of capsule CAPSULE-NAME in launch attempt ATTEMPT: its
+   container's name and its network's (`network/network-name-for`)."
+  [capsule-name attempt]
+  (let [container-name (str capsule-name "-git")]
+    {:container container-name
+     :network   (network/network-name-for container-name)
+     :attempt   attempt}))
+
+(defn ^{:stratum 0} version-refusal
+  "nil when VERSION-RESULT, the exec result of the helper's
+   `git --version`, exited 0 and names a git at or above the :bundle-fsck
+   floor (`git-version/floors`); else an error. Output that names no
+   version is refused too."
+  [version-result]
+  (let [floor (:bundle-fsck git-version/floors)]
+    (when-not (and (result/ok? version-result)
+                   (zero? (get-in version-result [:data :exit-code] -1))
+                   (git-version/at-least? version-result floor))
+      (result/err :git-helper/git-too-old
+                  (messages/t :oci/git-helper-git-too-old
+                              {:version (git-version/version-text version-result)
+                               :floor   (str/join "." floor)})))))
+
+(defn ^{:stratum 0} network-refusal
+  "nil when runtime KIND can create the helper's network: it passes no
+   options for it (registry :isolated-network-create), or VERSION, its own
+   (`network/runtime-facts` :version), is a release at least the
+   registry's :isolated-network-qualified :min-version, the version those
+   options were run on. Else an error naming both versions."
+  [kind version]
+  (let [min-version (:min-version (registry/flag kind :isolated-network-qualified))]
+    (when (and (registry/flag kind :isolated-network-create)
+               (not (and min-version (network/at-least? version min-version))))
+      (result/err :git-helper/runtime-too-old
+                  (messages/t :oci/git-helper-runtime-too-old
+                              {:kind (name kind) :version (or version "unreadable") :min-version min-version})
+                  {:version version :min-version min-version}))))
+
+(defn ^{:stratum 0} gate-refusal
+  "nil when the capsule security gate (`plan-security/check-plan-security`)
+   passes the helper's plan: image DIGEST and COMMAND, with no mount and
+   no env. Else the gate's error."
+  [descriptor digest command]
+  (let [decision (plan-security/check-plan-security
+                  {:image-digest digest :command command :mounts [] :env {}}
+                  descriptor
+                  {:host-path-allowlist #{}
+                   :rootless-action     plan-security/default-rootless-action})]
+    (when (response/anomaly-map? decision)
+      (result/err :security-policy-violation
+                  (:anomaly/message decision)
+                  {:security/findings (:security/findings decision)}))))
+
+(defn ^{:stratum 0} remove!
+  "Removes HELPER's container, and every other container left of its
+   launch attempt, by the attempt label (`container/remove-attempt-containers`),
+   then its network (`network/remove-network!`). A container or network
+   that is already gone counts as removed. Ok data :released? true only
+   when both are gone; a container that is not removed keeps its network."
+  [descriptor {:keys [network attempt]}]
+  (let [removed (container/remove-attempt-containers descriptor attempt)]
+    (if (get-in removed [:data :released?])
+      (network/remove-network! descriptor network attempt)
+      removed)))
+
+(defn ^{:stratum 0} run-argv
+  "The `run` argv that starts HELPER for runtime KIND from image DIGEST,
+   with the capsule's keep-alive for TIME-LIMIT-MS
+   (`launch/keep-alive-command`). It mounts nothing, joins only the
+   helper's network, and names no other container's namespace."
+  [kind settings helper digest time-limit-ms]
+  (let [{:keys [uid gid home memory cpus pids-limit]} settings
+        [entrypoint & args] (launch/keep-alive-command time-limit-ms)]
+    (concat ["run" "-d"]
+            (registry/flag kind :no-pull)
+            ["--name" (:container helper)
+             "--label" (str container/attempt-label "=" (:attempt helper))
+             "--network" (:network helper)
+             "--ipc=private"
+             "--security-opt=no-new-privileges"
+             "--cap-drop=ALL"
+             "--read-only"
+             "--user" (str uid ":" gid)
+             "--tmpfs" (str "/tmp:" (helper-settings/tmpfs-options kind settings))
+             "-e" (str "HOME=" home)
+             "--memory" memory
+             "--cpus" cpus
+             "--pids-limit" (str pids-limit)
+             "--entrypoint" entrypoint
+             digest]
+            args)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} start!
+  "Creates HELPER's network, starts its container (`run-argv`) and checks
+   its git (`version-refusal`). A failure, or a throw such as an interrupt,
+   removes what was made (`remove!`) out of reach of an interrupt, and is
+   returned or rethrown. Ok data: HELPER."
+  [descriptor settings helper digest time-limit-ms]
+  (let [kind     (descriptor/kind descriptor)
+        removed! #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))]
+    (try+
+      (let [created (network/create-network! descriptor (:network helper)
+                                              (network/bridge-name-for (:attempt helper) network-role)
+                                              (:attempt helper))
+            run     (when (result/ok? created)
+                      (apply process/run-runtime-timed (:start-timeout-ms settings) descriptor
+                             (run-argv kind settings helper digest time-limit-ms)))
+            failure (cond
+                      (result/err? created) created
+                      (not (zero? (:exit run)))
+                      (result/err :git-helper/start-failed
+                                  (messages/t :oci/git-helper-start-failed
+                                              {:name (:container helper) :err (str/trim (str (:err run)))}))
+                      :else
+                      (version-refusal
+                       (container/exec-in-container descriptor (:container helper) ["git" "--version"]
+                                                    {:timeout-ms (:version-timeout-ms settings)}
+                                                    (System/nanoTime))))]
+        (if failure
+          (do (removed!) failure)
+          (result/ok helper)))
+      (catch Object _
+        (removed!)
+        (throw+)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} launch!
+  "Launches the git helper of capsule CAPSULE-NAME in launch attempt
+   ATTEMPT, stopping by TIME-LIMIT-MS as the capsule does, with PACKAGED
+   settings (`helper-settings/settings`). Before anything is created: the
+   settings' uid must not be the capsule's, the runtime must be able to
+   create the helper's network (`network-refusal`), the image is built
+   when missing and never pulled (`image/ensure-image!`), its digest
+   resolved and the plan gated (`gate-refusal`). Ok data: the helper
+   (`helper-for`)."
+  [descriptor capsule-name attempt time-limit-ms packaged]
+  (result/and-then
+   (helper-settings/settings packaged)
+   (fn [s]
+     (let [kind      (descriptor/kind descriptor)
+           image-key (:image-key s)]
+       (or (when (= (registry/default kind :uid) (:uid s))
+             (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
+           (when (registry/flag kind :isolated-network-create)
+             (network-refusal kind (:version (network/runtime-facts descriptor))))
+           (result/and-then
+            (image/ensure-image! descriptor image-key)
+            (fn [_]
+              (let [image-ref (images/image image-key)
+                    digest    (image/resolve-image-digest! descriptor image-ref)]
+                (if (nil? digest)
+                  (result/err :git-helper/image-not-local
+                              (messages/t :oci/git-helper-image-not-local {:image image-ref}))
+                  (or (gate-refusal descriptor digest (launch/keep-alive-command time-limit-ms))
+                      (start! descriptor s (helper-for capsule-name attempt) digest time-limit-ms)))))))))))
