@@ -420,6 +420,11 @@
                               ["another failure" other-probe-failure] ["an error" (result/err :exec-failed "no")]]]
         (let [[r] (run-in recorded {workspace cloned fresh no-repo} {fresh probed} fresh)]
           (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])) label))))
+    (testing "given a command that names no workdir, so runs in the capsule's own → one listing, in
+              the workspace, and the command runs"
+      (let [[r execs] (run-in recorded {workspace cloned} nil)]
+        (is (result/ok? r))
+        (is (= [[cc/listing-argv workspace] [command nil]] execs))))
     (testing "given a recorded remote with no workdir → one listing, where the command runs"
       (let [[_ execs] (run-in (recorded-remote-executor) {fresh cloned} fresh)]
         (is (= [[cc/listing-argv fresh] [command fresh]] execs))))))

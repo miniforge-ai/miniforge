@@ -44,12 +44,13 @@
    workspace's git config pass. An env naming another repository or
    system config (`selector-env-failure`) is refused before anything
    runs. Then `listing-argv` runs in WORKDIR, the capsule's workspace,
-   and in OPTS' :workdir when that differs (`listing-opts`: OPTS'
-   deadline, not its env), and a refusal from either
+   and in OPTS' :workdir when it names a directory that differs
+   (`listing-opts`: OPTS' deadline, not its env), and a refusal from either
    (`workspace-config-failure` for CLONE-URL) is returned in place of the
    command. The second passes as well when that directory is in no
    repository (`outside-repository?`, which runs `probe-argv` there with
-   `probe-opts`). The command runs with
+   `probe-opts`). A command with no :workdir runs in the capsule's own,
+   the workspace. The command runs with
    `locked-env`, after GIT-COUNT (a delay of the container's own entry
    count) when OPTS' env has no count.
    execute!'s credentialed commands and persist and restore's network
@@ -57,7 +58,7 @@
   [exec! command opts workdir clone-url git-count]
   (or (selector-env-failure (:env opts))
       (workspace-config-failure (exec! listing-argv (listing-opts opts workdir)) clone-url)
-      (when (not= workdir (:workdir opts))
+      (when (and (:workdir opts) (not= workdir (:workdir opts)))
         (let [listed (exec! listing-argv (listing-opts opts (:workdir opts)))]
           (when-not (outside-repository? listed #(exec! probe-argv (probe-opts opts (:workdir opts))))
             (workspace-config-failure listed clone-url))))

@@ -25,7 +25,8 @@ this one uses it.
 3. The config check before a credentialed command (`config-checked-exec`)
    reads the config of the workspace and of the directory the command
    runs in. It lists the recorded workspace's config, then, when the
-   command runs elsewhere, that directory's, and refuses the command if
+   command names a directory other than the workspace, that directory's,
+   and refuses the command if
    either listing refuses. A directory passes as one in no repository
    (`outside-repository?`) only when its listing has nothing in a scope
    the capsule can write and `git rev-parse --git-dir`, run there with
@@ -51,7 +52,7 @@ and the config of the directory the command runs in.
 | File | Change |
 |------|--------|
 | `oci_cli.clj` | Acquire's metadata gains `:gh/outside-workspace?` and `:repository`; `execute!` passes the recorded workdir to the config check. |
-| `oci_cli/capsule_git.clj` | New `remote-repository`; `recorded-remote` and `config-checked-exec` take the workdir; `config-checked-exec` also lists the command's own directory when that differs; `workspace-exec-fn` passes its own. |
+| `oci_cli/capsule_git.clj` | New `remote-repository`; `recorded-remote` and `config-checked-exec` take the workdir; `config-checked-exec` also lists the command's own directory when the command names one that differs; `workspace-exec-fn` passes its own. |
 | `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir; new `writable`, `probe-argv`, `probe-opts`, `not-a-repository?`, and `outside-repository?`, true for a listing with nothing in a scope the capsule can write and a directory git finds in no repository. |
 | `oci_cli_capsule_config_test.clj` | New `test-the-config-is-checked-in-the-workspace-and-where-the-command-runs`; the listing-opts test uses the new arity. |
 | `oci_cli_security_gate_test.clj` | New `test-an-acquire-says-gh-runs-outside-the-workspace-against-its-repository` and `test-a-recorded-remote-names-its-repository-in-gh-s-form`; the recorded-remote test expects the workdir. |
@@ -130,6 +131,18 @@ With git's repository check in the second directory:
    `LC_ALL=C` (1); any failure taken as no repository (1); a stopped
    probe taken as no repository (2); the probe given the command's env
    (2); the probe run in the workspace (3).
+
+After merging #3444 at af259d5f51, which carries #3387's trusted
+`PATH`, with a second listing only when the command names a workdir
+that differs (thread 5062396722):
+
+1. The thirteen namespaces and `capsule-path-integration-test`, 342
+   tests, 1664 assertions, 0 failures, 0 errors. The config check's
+   Podman test took 8914 ms and the `PATH` one 5567 ms, and neither left
+   a container.
+2. Twenty mutants, each caught and restored: the eighteen above; the
+   probe given the command's `PATH` (1 failure); a second listing when
+   the command names no workdir (2).
 
 ## Deployment Plan
 
