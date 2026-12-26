@@ -37,7 +37,7 @@ test command that runs `clojure`. #3036 left the image's user and paths to a lat
       and the Kubernetes executor run a capsule as.
 4. `capsule_clojure_cli_test.clj` (project integration) acquires a capsule from the image on each supported
    runtime that has it, and runs `clojure -Spath`, `clojure -M -e` and `bb -e`. It never pulls or builds the
-   image, and prints `SKIP` without it.
+   image, and prints `SKIP` without it, or when the runtime does not answer `image inspect` within 30 s.
 
 ### Why the passwd entry and not `JAVA_TOOL_OPTIONS`
 
@@ -60,6 +60,7 @@ That binary's sha256 is the one the Dockerfile pins.
    1. Main's image: 8 of 10 assertions fail. `clojure` exits 1 with `mkdir: Permission denied`, and `bb`
       reports `/home/ubuntu`.
    2. This branch's image: all 10 pass.
+   3. A stub runtime that stalls on `image inspect`: the test prints `SKIP` after 30 s.
 2. The load gate (`check-load`) through `dag/execute!`, on both runtimes, with no `:mvn/local-repo` set: a
    namespace that loads passes, and one that calls an undefined var fails with `No such var: d/absent`.
 3. `kubernetes_pod_images_test`, which runs the image under the pod spec's settings in Podman: its Clojure

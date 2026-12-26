@@ -10,7 +10,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -22,6 +22,11 @@
    `Dockerfile.task-runner-clojure`), used only when it is already present."
   (images/image :clojure))
 
+(def ^{:stratum 0} image-check-timeout-ms
+  "How long a runtime may take to say whether it has the image. The answer is
+   local, so a runtime that takes longer has stalled."
+  30000)
+
 (def ^{:stratum 0} command-timeout-ms
   "Allows for the first run's downloads on the capsule's default half CPU."
   180000)
@@ -32,10 +37,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} image-present? [kind]
-  (let [selection (dag/select-runtime {:runtime-kind kind})]
+(defn- ^{:stratum 1} image-present?
+  "True when `kind`'s runtime has the image; false, so the test skips, when
+   it does not answer within `image-check-timeout-ms`."
+  [kind]
+  (let [selection  (dag/select-runtime {:runtime-kind kind})
+        descriptor (get-in selection [:data :descriptor])]
     (and (dag/ok? selection)
-         (oci-image/image-exists? (get-in selection [:data :descriptor]) image))))
+         (zero? (:exit (process/run-runtime-timed image-check-timeout-ms descriptor "image" "inspect" image))))))
 
 (defn- ^{:stratum 1} check-capsule [kind]
   (let [executor (oci-cli/create-oci-cli-executor {:runtime-kind kind :image image})
