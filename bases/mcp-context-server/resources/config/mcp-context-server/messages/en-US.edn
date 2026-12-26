@@ -19,6 +19,7 @@
   :context/write-ok            "Wrote {path} ({bytes} bytes)"
   :context/write-error         "context_write requires a non-blank path and string content (path: {path})"
   :context/write-unsafe        "Refusing to write {path}: path must be relative to the working directory (no absolute paths or '..' escapes)"
+  :context/write-protected     "Refusing to write {path}: it is, or leads to, git metadata, agent or session config that miniforge manages, or a place outside the worktree. Nothing was written."
   :context/write-hard-linked   "Refusing to write {path}: the file has other hard links, and a write would change it under those names too. Nothing was written."
   :context/write-failed        "Error writing {path}: {error}"
   :context/edit-ok             "Edited {path}"

@@ -3,6 +3,8 @@
 ;; path, so with the workspace's bb.edn each fresh checkout would resolve it again
 ;; while the CLI waits for the server. Babashka before 1.13.221 starts Java for that.
 {:paths ["src" "resources"
+         ;; tool-policy.edn, whose protected paths the write tools refuse.
+         "../../components/agent/resources"
          "../../components/codex/src" "../../components/codex/resources"
          "../../components/codex-gap/src" "../../components/codex-gap/resources"
          "../../components/messages/src" "../../components/messages/resources"]

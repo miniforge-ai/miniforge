@@ -1,0 +1,170 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.mcp-context-server.context-cache.protected
+  "The worktree paths context_write and context_edit refuse: git metadata,
+   and the agent and session config files the tool policy protects.
+
+   A Claude session's hook checks these before a call reaches this server.
+   Cursor runs no such hook, and its rules name a tool, not the tool's
+   path, so the server checks its own writes, whichever CLI asked. The
+   rules follow the hook's (`agent.tool-policy/path-refusal` and
+   pr-lifecycle's `git-dir`). The protected paths come from the same file,
+   config/agent/tool-policy.edn; the code is written again here, because
+   the server starts without those components' dependencies."
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str])
+  (:import (java.io File)
+           (java.nio.file Files Path)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private policy
+  "{:patterns :paths} from the shipped tool policy: the protected-path
+   regexes, over a path relative to the worktree, and the concrete config
+   paths they cover. The agent component checks the file's schema. When it is
+   not on the classpath, reading it throws, and the write is refused."
+  (delay
+    (let [{:tool/keys [protected-paths managed-config-paths]}
+          (edn/read-string (slurp (io/resource "config/agent/tool-policy.edn")))]
+      {:patterns (mapv re-pattern protected-paths) :paths managed-config-paths})))
+
+(def ^{:stratum 0} ^:private max-links
+  "How many links `follow-links` follows on one path: the kernel's own limit,
+   which stops a loop of links."
+  40)
+
+(def ^{:stratum 0} ^:private git-dir-args
+  "git command printing the git dir, the common dir and the hooks dir, one
+   per line."
+  ["git" "rev-parse" "--absolute-git-dir" "--git-common-dir" "--git-path" "hooks"])
+
+(def ^{:stratum 0} ^:private git-dir-count
+  "The lines a complete answer to `git-dir-args` has."
+  3)
+
+(def ^{:stratum 0} ^:private repository-env-vars
+  "The variables that would make git answer for another repository."
+  ["GIT_DIR" "GIT_WORK_TREE" "GIT_COMMON_DIR" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS" "GIT_CONFIG_COUNT"])
+
+(defn- ^{:stratum 0} canonical ^Path [path]
+  (.toPath (.getCanonicalFile (io/file (str path)))))
+
+(defn- ^{:stratum 0} below
+  "`path` relative to `root`, `/`-separated, or nil when it is not under it."
+  [^Path root ^Path path]
+  (when (.startsWith path root)
+    (str/replace (str (.relativize root path)) "\\" "/")))
+
+(defn- ^{:stratum 0} follow-links
+  "`rel` under `root` with each symbolic link on it followed, whether or
+   not its target exists. `getCanonicalFile` stops at a dangling link, so
+   it does not show the file a write to the link's target would create."
+  ^Path [root rel]
+  (loop [cur (.toPath (io/file (str root))), parts (str/split (str rel) #"/"), hops 0]
+    (cond
+      (and (Files/isSymbolicLink cur) (< hops max-links))
+      (let [target (Files/readSymbolicLink cur)]
+        (recur (if (.isAbsolute target) (.getRoot target) (.getParent cur))
+               (concat (map str target) parts)
+               (inc hops)))
+      (seq parts)
+      (recur (case (first parts)
+               ("" ".") cur
+               ".."     (or (.getParent cur) cur)
+               (.resolve cur ^String (first parts)))
+             (rest parts)
+             hops)
+      :else cur)))
+
+(defn- ^{:stratum 0} in-repository?
+  "True when `root` or a directory above it has a `.git` entry."
+  [^Path root]
+  (boolean (some #(.exists (io/file (str %) ".git")) (take-while some? (iterate #(.getParent ^Path %) root)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} git-lines
+  "The lines `git-dir-args` prints in `root`, or nil when git fails or
+   cannot start."
+  [root]
+  (try
+    (let [env                (apply dissoc (into {} (System/getenv)) repository-env-vars)
+          {:keys [exit out]} (apply shell/sh (conj git-dir-args :dir (str root) :env env))]
+      (when (zero? exit) (str/split-lines out)))
+    (catch java.io.IOException _ nil)))
+
+(defn- ^{:stratum 1} git-dirs
+  "The canonical git dir, common dir and hooks dir of the repository at
+   `root`, as git prints them, since a `.git` file, a linked worktree and
+   core.hooksPath each move one. [] outside a repository, nil when git
+   cannot answer inside one."
+  [^Path root]
+  (let [lines (git-lines root)]
+    (cond
+      (= git-dir-count (count lines)) (mapv #(canonical (.resolve root ^String %)) lines)
+      (in-repository? root)           nil
+      :else                           [])))
+
+(defn- ^{:stratum 1} config-files
+  "Where the policy's protected config paths lead under `root`, as
+   canonical paths: each one, and each direct entry of one that is a
+   directory, with links followed."
+  [root]
+  (let [{:keys [patterns paths]} @policy
+        protected? (fn [p] (some #(re-find % p) patterns))
+        entries    (fn [p] (map #(str p "/" (.getName ^File %)) (.listFiles (io/file (str root) p))))]
+    (->> (filter protected? paths)
+         (mapcat #(cons % (entries %)))
+         (mapv #(canonical (follow-links root %))))))
+
+(defn- ^{:stratum 1} protected-name?
+  "True when `rel`, a path relative to the worktree, has a `.git` component
+   in any letter case or matches a protected-path pattern."
+  [rel]
+  (boolean (or (some #(.equalsIgnoreCase ".git" ^String %) (str/split rel #"/"))
+               (some #(re-find % rel) (:patterns @policy)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} protected?
+  "True when writing `target`, a path in the worktree `root`, would change
+   git metadata or a protected config file, by its own name or through a
+   link. Also true when that cannot be told, because git does not say where
+   the repository's metadata is, and when a dangling link on `target` leads
+   out of the worktree, which a canonical path alone does not show."
+  [root target]
+  (let [absolute #(.toAbsolutePath (.toPath (io/file (str %))))
+        root-c   (canonical root)
+        written  (absolute target)
+        reached  (canonical (follow-links (.getRoot ^Path written) (str/join "/" (map str written))))
+        inside   (below root-c reached)
+        dirs     (git-dirs root-c)]
+    (boolean
+     (or (nil? dirs)
+         (nil? inside)
+         (some protected-name? (keep identity [(below (.normalize ^Path (absolute root)) (.normalize ^Path written))
+                                               inside]))
+         (some #(.startsWith ^Path reached ^Path %) (into dirs (config-files root-c)))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (protected? "." "./.git/config")   ; => true
+  (protected? "." "./src/a.clj")     ; => false
+  :leave-this-here)
