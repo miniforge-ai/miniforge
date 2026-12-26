@@ -52,7 +52,9 @@
         (let [{:keys [out err]} (apply process/sh
                                        {:in requests
                                         :dir (str dir)
-                                        :extra-env {"JAVA_CMD" (str java)
+                                        ;; From 1.13.221 Babashka resolves without Java by default.
+                                        :extra-env {"BABASHKA_DEPS_RESOLVER" "jvm"
+                                                    "JAVA_CMD" (str java)
                                                     "CLJ_CACHE" (str (fs/path dir "empty-cache"))}}
                                        command args)
               tools (->> (str/split-lines out)

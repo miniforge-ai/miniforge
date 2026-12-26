@@ -20,8 +20,9 @@ starts from a config of its own that needs no Java.
 
 The server ran as a task of the workspace's `bb.edn`. That file has dependencies on
 other directories of the workspace, and the task added one more. Babashka caches such
-a dependency by its full path, so in each new checkout the first start of the server
-ran Java to resolve them.
+a dependency by its full path, so the first start of the server in each new checkout
+resolves them again. Babashka before 1.13.221 runs Java for that, and `:min-bb-version`
+is 1.12.215. Later versions do it themselves unless `BABASHKA_DEPS_RESOLVER` is `jvm`.
 
 The CLI allows the server 30 seconds. On a host where Java commands queue, the
 setting that lets them wait did not reach the server, so `java` was refused and the
@@ -53,7 +54,8 @@ The task's one extra dependency was cheshire, which Babashka has built in.
 ## Testing Plan
 
 1. The new integration test passes, and fails when the config gets one of the
-   workspace's dependencies back.
+   workspace's dependencies back. That was checked with Babashka 1.12.217. The test
+   sets `BABASHKA_DEPS_RESOLVER` to `jvm`, so later versions should fail the same way.
 2. The session, command, Codex and capsule tests around it pass under Babashka: 82
    tests, 397 assertions. CI runs them on the JVM.
 3. By hand, in a copy of the checkout at a new path with Java blocked: the old command
