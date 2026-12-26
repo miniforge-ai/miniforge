@@ -1,0 +1,184 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admission.provision-test
+  (:require
+   [ai.miniforge.agent-environment.interface :as environment]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-admission.fixtures :as fx]
+   [ai.miniforge.sandbox-admission.interface :as admission]
+   [ai.miniforge.sandbox-admission.provision :as provision]
+   [clojure.test :refer [deftest is]])
+  (:import
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)
+   (java.time Instant)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} epoch (Instant/parse "2026-01-01T00:00:00Z"))
+
+(defn- ^{:stratum 0} isolated [check!]
+  (let [path (Files/createTempDirectory "sandbox-grants-" (make-array FileAttribute 0))
+        root (.getCanonicalFile (.toFile path))]
+    (try
+      (with-redefs [signing/runtime-custody (constantly (signing/memory-custody))]
+        (fx/with-store #(check! % (str root))))
+      (finally
+        (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
+
+(defn ^{:stratum 0} scope [record]
+  {:environment/tenant-id (get-in record [:actor :tenant])
+   :environment/run-id (:environment-run record)
+   :environment/task-id (:environment-task record)})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} live [record]
+  {:context fx/context :request fx/request :operation-id (:operation-id record)
+   :target (random-uuid) :policy :allow :expires-at (.plusSeconds epoch 30)
+   :environment (merge (scope record)
+                       {:environment/contract-version environment/contract-version
+                        :environment/principal-id fx/actor
+                        :environment/template-hash (:plan-digest fx/request)
+                        :environment/policy-hash (apply str (repeat 64 "b"))
+                        :environment/isolation :isolation/shared-kernel
+                        :environment/limits {:limits/cpu-millicores 100 :limits/memory-mib 256
+                                             :limits/ephemeral-storage-mib 256}
+                        :environment/expires-at (.plusSeconds epoch 30)})})
+
+(deftest ^{:stratum 1} child-never-becomes-root
+  (isolated
+    (fn [open directory]
+      (let [agent (random-uuid)
+            op (random-uuid)
+            session (random-uuid)
+            target {:actor {:tenant fx/tenant :principal agent}
+                    :environment-run (random-uuid) :environment-task (random-uuid)}
+            cost {:constraint/max-count 1}
+            expires (.plusSeconds epoch 60)
+            grant! #(grant/register! directory %)
+            parent (grant/issue {:principal (str fx/actor) :effect-class :effect/provision
+                                  :scope {:environment/tenant-id fx/tenant}
+                                  :constraints cost :expires-at expires :delegable? true} epoch)
+            delegate {:principal (str agent) :scope (provision/scope target)
+                      :constraints cost :expires-at expires :delegable? false}
+            child (grant/delegate parent delegate epoch)
+            root (:grant/id parent)
+            id (:grant/id child)
+            budget {:root root :tenant fx/tenant :project fx/project :units {:microusd 20 :slots 1 :count 1}}
+            request (assoc budget :grant id :principal agent :session session
+                                  :operation op :intent (:plan-digest fx/request))
+            usage {:effect/scope (:scope delegate) :usage/count 1}
+            lookup #(grant/current directory %)
+            current? #(grant/authorized? (grant/authorize (lookup id) usage epoch lookup))]
+        (is (uuid? root))
+        (is (uuid? id))
+        (when (and (uuid? root) (uuid? id))
+          (is (grant/signed? child))
+          (is (not (anomaly/anomaly? (grant! parent))))
+          (is (not (anomaly/anomaly? (grant! child))))
+          (is (current?))
+          (is (not (grant/authorized? (grant/authorize child usage epoch))))
+          (is (not (provision/fresh? target expires id child epoch)))
+          (is (anomaly/anomaly? (grant/delegate child delegate epoch)))
+          (is (anomaly/anomaly? (grant/delegate parent (assoc-in delegate [:constraints :constraint/max-count] 2) epoch)))
+          (is (= :reserved (admission/reserve! (open) budget request)))
+          (is (anomaly/anomaly? (admission/reserve! (open) budget (assoc request :session (random-uuid)))))
+          (is (= :existing (admission/reserve! (open) budget request)))
+          (is (not (anomaly/anomaly? (grant/revoke-stored! directory root :revocation/operator epoch))))
+          (is (= :existing (admission/reserve! (open) budget request)))
+          (is (not (current?)))
+          (is (not (provision/fresh? target expires id (lookup id) epoch))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} issue-only-for-the-original-authorized-session
+  (isolated
+    (fn [open dir]
+      (let [db (open)
+            op (:operation-id (admission/record-create! db fx/context fx/request))
+            r (:ledger/entry (first (store/entries (:ledger db))))
+            sample (live r)
+            ports (assoc db :directory dir :clock (constantly epoch))
+            prepare #(admission/prepare-provision! ports %)
+            before (count (store/entries (:ledger db)))]
+        (doseq [directory ["relative" (str "/" (char 0) "invalid")]]
+          (is (anomaly/anomaly? (admission/prepare-provision! (assoc ports :directory directory) sample))))
+        (doseq [path [[:context :session] [:operation-id]
+                      [:environment :environment/tenant-id] [:environment :environment/run-id]
+                      [:environment :environment/task-id] [:environment :environment/principal-id]]]
+          (is (anomaly/anomaly? (prepare (assoc-in sample path (random-uuid))))))
+        (doseq [bad [(sorted-map "wrong" 1)
+                     (assoc sample :environment (sorted-map "wrong" 1))
+                     (assoc sample :policy :deny)
+                     (assoc-in sample [:context :snapshot :controllers] (sorted-map "other" fx/person))
+                     (assoc sample :expires-at epoch)
+                     (assoc sample :grant (random-uuid))
+                     (assoc-in sample [:context :snapshot] (fx/snapshot ["status"]))
+                     (update-in sample [:context :snapshot :mapping-revision] inc)
+                     (update-in sample [:context :snapshot :revision] inc)
+                     (assoc-in sample [:environment :environment/namespace-key?] true)
+                     (assoc-in sample [:environment :environment/template-hash] (apply str (repeat 64 "d")))
+                     (assoc-in sample [:environment :environment/expires-at] (.plusSeconds epoch 31))]]
+          (is (anomaly/anomaly? (prepare bad))))
+        (is (= before (count (store/entries (:ledger db)))))
+        (let [prepared (prepare sample)
+              id (:grant-id prepared)
+              current (grant/current (:directory ports) id)
+              proposal (effect/read-record (str (:directory ports) "/effects") op)]
+          (is (uuid? id))
+          (is (= {:operation-id op :grant-id id} prepared))
+          (is (= prepared (prepare sample)))
+          (is (= prepared (prepare (update-in sample [:context :snapshot :controllers] #(into (sorted-map) %)))))
+          (is (= :proposed (:effect/state proposal)))
+          (doseq [wrong [(assoc proposal :effect/class :effect/other)
+                         (let [id (random-uuid)
+                               envelope (effect/sign-envelope
+                                         {:envelope/id id :envelope/decision :allow :sandbox/basis (:effect/proposal proposal)})]
+                           (assoc proposal :effect/id id :effect/envelope-id id :effect/envelope envelope))]]
+            (with-redefs [effect/read-record (constantly wrong)]
+              (is (anomaly/anomaly? (prepare sample)))))
+          (is (= id (:effect/grant-id proposal)))
+          (is (= (scope r) (:grant/scope current)))
+          (is (grant/signed? current))
+          (is (nil? (:grant/parent-id current)))
+          (is (false? (:grant/delegable? current)))
+          (is (= {:constraint/max-count 1} (:grant/constraints current)))
+          (is (anomaly/anomaly? (prepare (assoc sample :target (random-uuid)))))
+          (is (not (anomaly/anomaly? (grant/revoke-stored! (:directory ports) id :revocation/operator epoch))))
+          (is (anomaly/anomaly? (prepare sample)))
+          (is (= id (:effect/grant-id (effect/read-record (str (:directory ports) "/effects") op)))))))))
+
+(deftest ^{:stratum 2} no-issuance-on-failed-intent-read-or-rewritten-record
+  (isolated
+    (fn [open dir]
+      (let [db (open)
+            op (:operation-id (admission/record-create! db fx/context fx/request))
+            {:ledger/keys [key entry]} (first (store/entries (:ledger db)))
+            sample (live entry)
+            prepare #(admission/prepare-provision! (assoc % :directory dir :clock (constantly epoch)) sample)
+            failure (anomaly/anomaly :fault "Private" {:ledger/path "secret"})
+            unreadable (fx/instrument (assoc db :read! (constantly failure)) store/write-entry! store/confirm-entry!)]
+        (is (= [:not-found {}] ((juxt :anomaly/type :anomaly/data) (prepare (dissoc unreadable :read!)))))
+        (is (= {:ledger/revision 2} (store/write-entry! (:ledger db) key 1 entry)))
+        (is (anomaly/anomaly? (prepare db)))
+        (is (= store/absent (store/read-entry (:ledger db) [:sandbox/root op])))))))

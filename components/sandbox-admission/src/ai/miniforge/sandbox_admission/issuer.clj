@@ -69,6 +69,8 @@
                      tx (effect/read-record (str directory "/effects") operation-id)
                      current (grant/current directory id)]
       (if (and (= id (:effect/grant-id tx)) (= :proposed (:effect/state tx))
+               (= operation-id (:effect/id tx)) (= :effect/provision (:effect/class tx))
+               (provision/bound-decision? tx)
                (= (:proposal pin) (:effect/proposal tx))
                (provision/fresh? r expires-at id current (clock)))
         {:operation-id operation-id :grant-id id}

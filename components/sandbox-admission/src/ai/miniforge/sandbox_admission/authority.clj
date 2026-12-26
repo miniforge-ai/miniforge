@@ -29,7 +29,9 @@
   [:and [:fn intent/plain?]
    [:map {:closed true} [:ledger :any] [:expected [:fn intent/plain?]]
     [:gate [:fn #(instance? java.util.concurrent.Semaphore %)]]
-    [:directory [:and :string [:fn #(.isAbsolute (java.io.File. ^String %))]]] [:clock fn?]]])
+    [:directory [:and :string [:fn #(and (.isAbsolute (java.io.File. ^String %))
+                                          (neg? (.indexOf ^String % (int 0))))]]]
+    [:clock fn?]]])
 
 (def ^{:stratum 0} Prepared
   [:and [:fn intent/plain?] [:map {:closed true} [:grant-id :uuid] [:operation-id :uuid]]])

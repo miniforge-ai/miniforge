@@ -19,6 +19,7 @@
   "Verify current standalone authority before claiming and launching an acquisition."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.sandbox-admission.access :as access]
    [ai.miniforge.sandbox-admission.intent :as intent]
@@ -27,6 +28,13 @@
   (:import (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} bound-decision? [tx]
+  (let [envelope (:effect/envelope tx)]
+    (and (= (:effect/id tx) (:effect/envelope-id tx) (:envelope/id envelope))
+         (= :allow (:envelope/decision envelope))
+         (= (:effect/proposal tx) (:sandbox/basis envelope))
+         (effect/envelope-signed? envelope))))
 
 (defn ^{:stratum 0} scope [r]
   {:environment/tenant-id (get-in r [:actor :tenant])
