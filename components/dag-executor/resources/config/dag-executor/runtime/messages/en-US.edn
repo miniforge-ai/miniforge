@@ -65,6 +65,7 @@
   :kubernetes/pod-not-found "No pod found for job"
   :kubernetes/pod-not-cached "Pod not in cache"
   :kubernetes/pod-timeout "Timed out waiting for pod to be ready"
+  :kubernetes/deadline-passed "The run's deadline passed before its Kubernetes capsule was created; no Job was created"
   :kubernetes/pod-lookup-deadline "The call's deadline passed while looking up its pod"
   :kubernetes/pod-interrupted "Pod readiness was interrupted"
   :kubernetes/pod-ended "Pod ended with status: {phase}"
