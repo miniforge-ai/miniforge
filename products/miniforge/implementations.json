@@ -118,9 +118,10 @@
       "updated_at" : "2026-12-26T01:23:17.289669285Z"
     } ],
     "card_key" : "b4b02d247360cfd6272b494e",
-    "updated_at" : "2026-12-26T02:48:06.583291308Z",
+    "updated_at" : "2026-12-26T02:50:49.905465886Z",
+    "reason" : "implementation_job_failed",
     "target_repo" : "miniforge-ai/miniforge",
-    "status" : "running",
+    "status" : "failed",
     "id" : "3d2c5694-4197-4910-84ee-6a3cb08d3eb2",
     "assessment_commit" : "57632f325f561de57fa47426d05752d354e8d34b",
     "baseline_commit" : "b6214ad7986e46582632997290f10d55efbc4329",
