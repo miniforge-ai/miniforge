@@ -28,10 +28,10 @@
    the server starts without those components' dependencies."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.java.shell :as shell]
             [clojure.string :as str])
   (:import (java.io File)
-           (java.nio.file Files Path)))
+           (java.nio.file Files Path)
+           (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -55,6 +55,12 @@
    protected whole. miniforge's session directory has a handful, so a tree
    past this is a link to somewhere else, and is not read to its end."
   1000)
+
+(def ^{:stratum 0} ^:private git-deadline-ms
+  "How long git has to answer `git-dir-args`. It takes milliseconds, but the
+   config it reads can be a FIFO no process writes, and git waits on that
+   with no end, as would each request after this one."
+  10000)
 
 (def ^{:stratum 0} ^:private git-dir-args
   "git command printing the git dir, the common dir and the hooks dir, one
@@ -113,14 +119,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} git-lines
-  "The lines `git-dir-args` prints in `root`, or nil when git fails or
-   cannot start."
+  "The lines `git-dir-args` prints in `root`, or nil when git fails, cannot
+   start or is not done by `git-deadline-ms`, when it is killed."
   [root]
-  (try
-    (let [env                (apply dissoc (into {} (System/getenv)) repository-env-vars)
-          {:keys [exit out]} (apply shell/sh (conj git-dir-args :dir (str root) :env env))]
-      (when (zero? exit) (str/split-lines out)))
-    (catch java.io.IOException _ nil)))
+  (let [builder (doto (ProcessBuilder. ^java.util.List git-dir-args)
+                  (.directory (io/file (str root))))]
+    (run! #(.remove (.environment builder) %) repository-env-vars)
+    (when-let [^Process git (try (.start builder) (catch java.io.IOException _ nil))]
+      (try
+        (when (and (.waitFor git git-deadline-ms TimeUnit/MILLISECONDS) (zero? (.exitValue git)))
+          (str/split-lines (slurp (.getInputStream git))))
+        (finally (.destroyForcibly git))))))
 
 (defn- ^{:stratum 1} git-dirs
   "Where the git dir, common dir and hooks dir of the repository at `root`
@@ -143,12 +152,17 @@
    `.claude/settings.json`, whether or not the file exists. A directory
    whose own name a pattern matches is protected whole, so entries are
    followed all the way down in it, wherever they lead, each directory
-   once. Also true past `max-protected-dirs` of those, when the rest cannot
-   be told."
+   once. Also true when that cannot be told: a directory cannot be listed,
+   or there are more than `max-protected-dirs`."
   [root reached]
   (let [{:keys [patterns paths]} @policy
         lower   #(.toLowerCase ^String % java.util.Locale/ROOT)
-        entries (fn [dir] (map #(.getName ^File %) (.listFiles (io/file (str root) dir))))
+        ;; [] for what is no directory, nil for one that cannot be listed
+        entries (fn [dir]
+                  (let [f (io/file (str root) dir)]
+                    (if (.isDirectory f)
+                      (some->> (.listFiles f) (mapv #(.getName ^File %)))
+                      [])))
         config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) (entries ""))))
         top?    (set config)
         match?  (fn [p] (some #(re-find % p) patterns))]
@@ -156,10 +170,12 @@
       (when-let [[p & more] (seq todo)]
         (let [end    (landing (io/file (str root) p))
               tail   (below end reached)
-              whole? (and (match? p) (not (seen end)) (.isDirectory (.toFile end)))]
+              whole? (and (match? p) (not (seen end)) (.isDirectory (.toFile end)))
+              names  (if (or whole? (top? p)) (entries p) [])]
           (or (and tail (match? (if (= "" tail) p (str p "/" tail))))
+              (nil? names)
               (< max-protected-dirs (count seen))
-              (recur (into more (when (or whole? (top? p)) (map #(str p "/" %) (entries p))))
+              (recur (into more (map #(str p "/" %) names))
                      (cond-> seen whole? (conj end)))))))))
 
 (defn- ^{:stratum 1} protected-name?

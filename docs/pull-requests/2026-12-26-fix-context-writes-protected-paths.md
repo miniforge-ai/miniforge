@@ -28,7 +28,8 @@ that a path stays inside the worktree.
 
 ## Known Limits
 
-1. When git cannot read the repository, every write is refused, as under the Claude hook.
+1. When git cannot read the repository, every write is refused, as under the Claude hook. So it is when git does not
+   answer in ten seconds, or a config directory cannot be listed.
 2. The hook also refuses an untracked file that a link inside the git dir leads to. The server does not.
 3. Cursor's own write tool and its shell are unchanged.
 4. Codex still gets neither tool.

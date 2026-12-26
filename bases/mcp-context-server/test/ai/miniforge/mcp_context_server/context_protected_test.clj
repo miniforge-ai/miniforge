@@ -20,6 +20,7 @@
    the tool policy protects, by any name that reaches them, and still write
    the files beside them."
   (:require [ai.miniforge.mcp-context-server.context-cache :as cache]
+            [ai.miniforge.mcp-context-server.context-cache.protected :as protected]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -160,6 +161,12 @@
     (Files/createSymbolicLink (.toPath (file "away" "s.json")) (.toPath (file "repo" "cfg/back.json")) (no-attributes))
     (link! ".miniforge-session/away" (str (file "away")))
     (is (refused? (context-write "cfg/back.json"))))
+  (testing "given a session directory that cannot be listed → every write is refused"
+    (let [unlisted (file "repo" ".miniforge-session/unlisted")]
+      (link! ".miniforge-session/unlisted/s.json" "../../cfg/hidden.json")
+      (.setReadable unlisted false false)
+      (is (refused? (context-write "cfg/hidden.json")))
+      (.setReadable unlisted true)))
   (testing "given a tree too large to read there → every write is refused"
     (run! #(.mkdirs (file "large" (str %))) (range 1001))
     (link! ".miniforge-session/large" (str (file "large")))
@@ -190,6 +197,14 @@
     (spit (file "broken" ".git") "gitdir: /nowhere\n")
     (serve! (file "broken"))
     (is (refused? (context-write "src/a.clj"))))
+  (testing "given a config git waits on with no end → the write is refused at the deadline"
+    (.mkdirs (file "stuck"))
+    (git! (file "stuck") "init" "-q")
+    (shell/sh "mkfifo" (str (file "stuck" ".git" "fifo")))
+    (git! (file "stuck") "config" "include.path" "fifo")
+    (serve! (file "stuck"))
+    (with-redefs-fn {#'protected/git-deadline-ms 300}
+      #(is (refused? (context-write "src/a.clj")))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
     (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))
