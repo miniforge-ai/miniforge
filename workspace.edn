@@ -32,7 +32,7 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
-                                              "agent-environment-readiness" "relation-checker" "agent-worker"
+                                              "agent-environment-readiness" "relation-checker" "sandbox-admin" "agent-worker"
                                               "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
