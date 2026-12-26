@@ -39,13 +39,16 @@ Three more faults were in the same function:
       uses too. Origin takes it only while its branch is still at that tip. A push that
       was stopped before origin answered is a `:push-failed` with the commit, and
       `:outcome-unknown?` true.
-   6. The worktree's branch moves after the push succeeds. Its files move too, if the
+   6. The worktree's branch moves after the push succeeds. If a process made it a symbolic
+      ref meanwhile, the branch that ref names does not move. The files move too, if the
       worktree still has the branch checked out. If either cannot, or git cannot start,
       the result is the error `:worktree-behind`, with the commit origin has.
 2. `branch_rebase/replay.clj` is new. It makes a temporary repository that reads the
    checkout's objects, and rebases there.
-   1. It takes only the committer and the signing settings from the checkout's config. No
-      merge driver, filter or hook that the checkout names runs in the replay.
+   1. It takes only the committer and the signing settings from the checkout's config. If
+      git cannot list them, the replay stops, so a checkout that asks for signed commits
+      never gets an unsigned one. No merge driver, filter or hook that the checkout names
+      runs in the replay.
    2. Nothing in the checkout moves, so an interrupt leaves no rebase under way there.
 3. `merge/fetch-pr-branch` reads the PR's base branch too, and the rebase uses it.
 4. `rebase-pr!` in the interface takes the base branch as its third argument. Nothing
@@ -72,13 +75,17 @@ Three more faults were in the same function:
       One that switched to another branch or a detached HEAD meanwhile keeps its files.
       Uncommitted work is kept.
    9. A shallow checkout can be rebased, and a repository with SHA-256 ids can be replayed.
+   10. The checkout's committer and signing settings hold in the replay, an empty one too.
+       When signing fails, or git cannot list the settings, nothing is pushed.
 2. `merge_test.clj`: the base is read from GitHub's answer, and the merge path passes it on.
-3. Sixteen changes to the code each made a test fail: the base read from FETCH_HEAD, no
+3. Twenty-one changes to the code each made a test fail: the base read from FETCH_HEAD, no
    check of the config for hooks, no check that the files fit, no index refresh, a failed
    branch move ignored, the branch moved from any commit, the files not moved, no shallow
    file, the default object format, no committer, the temporary repository left behind, the
    files moved whatever is checked out, an exception after the push passed on, a stopped
-   push without its commit, and `:outcome-unknown?` always false or always true.
+   push without its commit, `:outcome-unknown?` always false or always true, a symbolic
+   ref followed, settings that git could not list ignored, no signing setting, an empty
+   setting taken as true, and no `committer.name`.
 4. The suite passes with a global git config that has no identity and a signing program
    that fails.
 

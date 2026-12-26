@@ -32,10 +32,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} signature-settings
-  "Matches the settings that say who commits, and whether and with which
-   key a commit is signed: all that a replay takes from the checkout's
-   config."
-  "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.format)$")
+  "Matches the settings, as `git config --null` lists them, that say who
+   commits, and whether and with which key a commit is signed: all that a
+   replay takes from the checkout's config."
+  #"(?s)(user\.(name|email|signingkey)|committer\.(name|email)|commit\.gpgsign|gpg\.format)(\n.*)?")
 
 (def ^{:private true :stratum 0} replay-args
   "Global git options for the replay's repository. Its sparse checkout
@@ -63,12 +63,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} signature-args
-  "Global git options that give the replay the `signature-settings` of
-   `worktree-path`. A setting with no value has no `=`, and is true."
+  "dag/ok of the global git options that give the replay the
+   `signature-settings` of `worktree-path`, or dag/err when git cannot
+   list them. A setting with no value has no `=`, and is true."
   [worktree-path]
-  (let [settings (dag/unwrap-or (git worktree-path "config" "--null" "--get-regexp" signature-settings) "")]
-    (mapcat (fn [setting] ["-c" (str/replace-first setting "\n" "=")])
-            (remove str/blank? (str/split settings #"\u0000")))))
+  (dag/when-let-ok [{settings :data} (git worktree-path "config" "--null" "--list")]
+    (dag/ok (mapcat (fn [setting] ["-c" (str/replace-first setting "\n" "=")])
+                    (filter (partial re-matches signature-settings) (str/split settings #"\u0000"))))))
 
 (defn- ^{:stratum 1} repository!
   "Make `dir`, an empty directory, a repository that reads the objects of
@@ -98,8 +99,8 @@
   (let [dir (str (fs/create-temp-dir {:prefix "miniforge-rebase-"}))]
     (try+
      (dag/when-let-ok [_ready (repository! dir worktree-path tip)
-                       _replayed (apply git dir (concat replay-args (signature-args worktree-path)
-                                                        ["rebase" "--merge" (commit-of base)]))
+                       {signature :data} (signature-args worktree-path)
+                       _replayed (apply git dir (concat replay-args signature ["rebase" "--merge" (commit-of base)]))
                        {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
                        _kept (git worktree-path "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")]
        (dag/ok sha))

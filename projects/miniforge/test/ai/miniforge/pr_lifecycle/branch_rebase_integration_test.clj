@@ -105,9 +105,7 @@
     (try
       (commit-text! worktree "older\n")
       (git! worktree "checkout" "-q" "-b" base-branch)
-      (spit (str (fs/path worktree base-file)) "base\n")
-      (git! worktree "add" base-file)
-      (git! worktree "commit" "-q" "-m" "base moves")
+      (add-file! worktree base-file)
       (git! worktree "push" "-q" "origin" base-branch)
       (git! worktree "checkout" "-q" branch)
       (git! worktree "branch" "-q" "-D" base-branch)
@@ -173,16 +171,6 @@
         (is (dag/ok? (rebase! repo)))
         (is (= ["a.txt" "b.txt"] (files-on-origin repo)))))))
 
-(deftest ^{:stratum 2} no-merge-driver-of-the-checkout-runs-test
-  (testing "given a base that changed the same line, and a merge driver in the checkout that would settle it → the conflict stands, and origin is as it was"
-    (with-stale-repo "a.txt"
-      (fn [{:keys [worktree] :as repo}]
-        (git! worktree "config" "merge.settling.driver" "echo settled > %A")
-        (spit (str (fs/path worktree ".git" "info" "attributes")) "* merge=settling\n")
-        (let [before (standing repo)]
-          (is (= :rebase-failed (get-in (rebase! repo) [:error :code])))
-          (is (= before (standing repo))))))))
-
 (deftest ^{:stratum 2} a-worktree-that-cannot-follow-is-reported-test
   (testing "given a lock on the local branch → the error names the commit origin has, and the worktree is as it was"
     (with-stale-repo "b.txt"
@@ -205,20 +193,16 @@
             (is (= [:worktree-behind (on-origin repo branch)] (behind result)))
             (is (= [tip ""] [(git! worktree "rev-parse" "HEAD") (git! worktree "status" "--porcelain")]))))))))
 
-(deftest ^{:stratum 2} a-worktree-gone-after-the-push-is-reported-test
-  (testing "given a worktree deleted once origin has the push → the error names the commit origin has"
-    (with-stale-repo "b.txt"
-      (fn [{:keys [worktree] :as repo}]
-        (let [result (after-push (fn [answer] (fs/delete-tree worktree) answer) #(rebase! repo))]
-          (is (= [:worktree-behind (on-origin repo branch)] (behind result))))))))
-
-(deftest ^{:stratum 2} a-push-with-no-answer-is-reported-test
-  (testing "given a push stopped at its deadline once origin had it → the error names the commit, and says that origin may have it"
-    (with-stale-repo "b.txt"
-      (fn [repo]
-        (let [result (after-push (constantly {:success? false :error "stopped" :timed-out? true}) #(rebase! repo))]
-          (is (= [[:push-failed (on-origin repo branch)] true]
-                 [(behind result) (get-in result [:error :data :outcome-unknown?])])))))))
+(deftest ^{:stratum 2} an-error-once-origin-has-the-push-names-the-commit-test
+  (doseq [[given change code unknown?]
+          [["a worktree deleted" #(do (fs/delete-tree %1) %2) :worktree-behind nil]
+           ["a push stopped at its deadline" (constantly {:success? false :error "stopped" :timed-out? true}) :push-failed true]]]
+    (testing (str "given " given " once origin has the push → the error names the commit, and says when origin's answer is not known")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [worktree] :as repo}]
+          (let [result (after-push (partial change worktree) #(rebase! repo))]
+            (is (= [[code (on-origin repo branch)] unknown?]
+                   [(behind result) (get-in result [:error :data :outcome-unknown?])]))))))))
 
 (deftest ^{:stratum 2} what-is-not-committed-is-kept-test
   (testing "given an untracked file where the base adds one → an error before the push, and the file stays"
@@ -264,11 +248,38 @@
           (is (= ["a.txt" "b.txt"] (files-on-origin repo))))))))
 
 (deftest ^{:stratum 2} a-replay-that-conflicts-is-taken-back-test
-  (testing "given a base that changed the same line → an error, the worktree back on the branch with no rebase under way, and origin as it was"
-    (with-stale-repo "a.txt"
+  (doseq [[given arrange!] {"" (constantly nil)
+                            ", and a merge driver in the checkout that would settle it"
+                            #(do (git! % "config" "merge.settling.driver" "echo settled > %A")
+                                 (spit (str (fs/path % ".git" "info" "attributes")) "* merge=settling\n"))}]
+    (testing (str "given a base that changed the same line" given " → an error, the worktree back on the branch with no rebase under way, and origin as it was")
+      (with-stale-repo "a.txt"
+        (fn [{:keys [worktree] :as repo}]
+          (arrange! worktree)
+          (let [before (standing repo)]
+            (is (= :rebase-failed (get-in (rebase! repo) [:error :code])))
+            (is (= before (standing repo)))))))))
+
+(deftest ^{:stratum 2} the-checkout-says-who-commits-and-whether-to-sign-test
+  (doseq [[given gpgsign pushed?] [["on, with a key that is not there → nothing is pushed unsigned" "true" false]
+                                   ["off, by an empty value → the replay is pushed, by the checkout's committer" "" true]]]
+    (testing (str "given signing " given)
+      (with-stale-repo "b.txt"
+        (fn [{:keys [worktree remote] :as repo}]
+          (doseq [[k v] {"gpg.format" "ssh" "user.signingkey" "/no/such/key" "commit.gpgsign" gpgsign "committer.name" "c"}]
+            (git! worktree "config" k v))
+          (is (= pushed? (dag/ok? (rebase! repo))))
+          (is (= (if pushed? "c" "t") (git! remote "log" "-1" "--format=%cn" branch))))))))
+
+(deftest ^{:stratum 2} settings-that-cannot-be-read-stop-the-replay-test
+  (testing "given a git that cannot list the checkout's settings → the rebase stops with that error, and origin is as it was"
+    (with-stale-repo "b.txt"
       (fn [repo]
-        (let [before (standing repo)]
-          (is (= :rebase-failed (get-in (rebase! repo) [:error :code])))
+        (let [before (standing repo)
+              git    replay/git]
+          (with-redefs [replay/git (fn [dir & args]
+                                     (if (some #{"config"} args) (dag/err :git-failed "unreadable") (apply git dir args)))]
+            (is (= [:rebase-failed "unreadable"] ((juxt :code :message) (:error (rebase! repo))))))
           (is (= before (standing repo))))))))
 
 (deftest ^{:stratum 2} a-push-that-failed-can-be-tried-again-test
@@ -283,14 +294,16 @@
           (is (dag/ok? (rebase! repo))))))))
 
 (deftest ^{:stratum 2} no-other-branch-moves-test
-  (testing "given a config that has a rebase move the branches in its range, and another branch at the same commit → that branch stays"
-    (with-stale-repo "b.txt"
-      (fn [{:keys [worktree] :as repo}]
-        (git! worktree "config" "rebase.updateRefs" "true")
-        (git! worktree "branch" "stacked")
-        (let [before (git! worktree "rev-parse" "stacked")]
-          (is (dag/ok? (rebase! repo)))
-          (is (= before (git! worktree "rev-parse" "stacked"))))))))
+  (doseq [[given arrange!] {"a config that has a rebase move the branches in its range" #(git! % "config" "rebase.updateRefs" "true")
+                            "a process that makes the branch a symbolic ref to the other during the replay"
+                            #(git! % "symbolic-ref" (str "refs/heads/" branch) "refs/heads/stacked")}]
+    (testing (str "given another branch at the same commit, and " given " → that branch stays")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [worktree] :as repo}]
+          (git! worktree "branch" "stacked")
+          (let [before (git! worktree "rev-parse" "stacked")]
+            (is (dag/ok? (around-replay (fn [_] (arrange! worktree)) (constantly nil) #(rebase! repo))))
+            (is (= before (git! worktree "rev-parse" "stacked")))))))))
 
 (deftest ^{:stratum 2} a-hook-in-the-config-is-refused-before-it-runs-test
   (testing "given a hook that the checkout's config defines → the rebase is refused, and none of its git commands ran the hook"

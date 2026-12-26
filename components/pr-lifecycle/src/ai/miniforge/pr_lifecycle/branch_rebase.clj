@@ -117,11 +117,12 @@
 
 (defn- ^{:stratum 1} caught-up
   "Move the worktree's `branch`, then its files, from `tip` to `sha`,
-   which origin has now. The branch moves only while it names `tip`, and
-   the files only while the worktree still has the branch checked out."
+   which origin has now. Only `branch` itself moves, and only while it
+   names `tip`: a symbolic ref put in its place is not followed. The files
+   move only while the worktree still has the branch checked out."
   [worktree-path branch tip sha]
   (let [moved (try+
-               (dag/when-let-ok [_branch (replay/git worktree-path "update-ref" (replay/branch-ref branch) sha tip)
+               (dag/when-let-ok [_branch (replay/git worktree-path "update-ref" "--no-deref" (replay/branch-ref branch) sha tip)
                                  _still (at-origin worktree-path branch sha)]
                  (move-files! worktree-path tip sha))
                (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
