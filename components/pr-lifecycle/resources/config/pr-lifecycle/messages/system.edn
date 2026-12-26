@@ -233,6 +233,24 @@
   :fix/helper-config-unreadable
   "The git config of {path} could not be listed, or its top level, git dirs or git's exec path read, so its helpers cannot be checked"
 
+  ;; fix-target — the address a fix loop git command reaches the PR repository at
+  :fix/target-refused
+  "The address git would use for the PR repository is refused: {reason}"
+  :fix/target-scheme
+  "the address uses the {scheme} transport; the fix loop uses https or ssh, or file when the operator's global or system config sets protocol.file.allow"
+  :fix/target-elsewhere
+  "the config's url rules give an address of another repository, on {host}"
+  :fix/target-port
+  "the address names port {port}, and the fix loop uses only {scheme}'s default port, {default}"
+  :fix/target-not-fixed
+  "the config's url rules would rewrite the address again, so git would not use the address checked"
+  :fix/target-named-remote
+  "a remote is configured under the address's name, and git would read that remote in place of the address"
+  :fix/target-partial-clone
+  "the repository is a partial clone, and git fetches its missing objects from a remote the config names"
+  :fix/target-http-variable
+  "the http setting is not on the fix loop's allowlist of http settings (config/pr-lifecycle/fix-target.edn)"
+
   ;; checked-push — a commit refused, or not pushed
   :checked-push/unexpected-parents
   "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"

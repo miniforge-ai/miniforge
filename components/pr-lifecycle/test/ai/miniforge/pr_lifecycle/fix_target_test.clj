@@ -1,0 +1,118 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-target-test
+  "The address a fix loop git command reaches the PR repository at: the
+   rules file, an allowed address, each reason one is refused, and the
+   listing entries that refuse it."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-target :as sut]
+   [ai.miniforge.pr-lifecycle.fix-target-rules :as rules]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} url
+  "The PR repository's URL, as trusted data gives it."
+  "https://github.com/o/r")
+
+(defn ^{:stratum 0} entry
+  "A listing entry of `key` = `value`, in `scope` (local by default)."
+  ([key value] (entry key value "local"))
+  ([key value scope] {:scope scope :origin (str "file:" scope) :key key :value value}))
+
+(deftest ^{:stratum 0} test-the-address-rules-file-is-checked-against-its-schema
+  (testing "given the shipped file → https 443 and ssh 22; given no transport, another transport, port 0, an uppercase variable or another key → each throws"
+    (is (= {"https" 443 "ssh" 22} (:fix-target/schemes rules/rules)))
+    (doseq [bad [(assoc rules/rules :fix-target/schemes {}) (assoc rules/rules :fix-target/schemes {"http" 80})
+                 (assoc rules/rules :fix-target/schemes {"ssh" 0}) (assoc rules/rules :fix-target/http-variables ["Proxy"])
+                 (assoc rules/rules :fix-target/other 1)]]
+      (is (thrown? Exception (rules/checked-rules bad)) (pr-str bad)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} outcome
+  "What `sut/check` gives for the shipped rules, `listing`, `target` (`url`
+   by default) and `direction`: the address, the refusal's problem, or the
+   refused entries' [key reason] pairs."
+  ([listing direction] (outcome listing url direction))
+  ([listing target direction]
+   (let [result (sut/check rules/rules listing target direction)]
+     (if (dag/ok? result)
+       (:data result)
+       (or (get-in result [:error :data :problem])
+           (mapv (juxt :key :reason) (get-in result [:error :data :refused])))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-an-address-the-url-rules-keep-on-the-pr-repository-is-allowed
+  (testing "given no url rule → the URL; given a pushInsteadOf rule to the repository's ssh address → a push gets that address, a fetch the URL; given an ssh address on port 22 → allowed"
+    (is (= [url url] [(outcome [] :fetch) (outcome [] :push)]))
+    (let [listing [(entry "url.git@github.com:.pushinsteadof" "https://github.com/")]]
+      (is (= ["git@github.com:o/r" url] [(outcome listing :push) (outcome listing :fetch)])))
+    (is (= "ssh://git@github.com:22/o/r" (outcome [(entry "url.ssh://git@github.com:22/.insteadof" "https://github.com/")] :fetch)))))
+
+(deftest ^{:stratum 2} test-an-address-of-another-transport-repository-or-port-is-refused
+  (testing "given url rules to http, a remote helper, another host, another repository, port 2222 or ssh.github.com:443, or an address with no host → each refused for its reason, the port named"
+    (doseq [[base direction problem] [["http://github.com/" :fetch :fix/target-scheme]
+                                      ["mfprobe::https://github.com/" :fetch :fix/target-scheme]
+                                      ["git@evil.example:" :push :fix/target-elsewhere]
+                                      ["https://github.com/o/other-" :fetch :fix/target-elsewhere]
+                                      ["ssh://git@github.com:2222/" :fetch :fix/target-port]
+                                      ["ssh://git@ssh.github.com:443/" :fetch :fix/target-elsewhere]]]
+      (let [variable (if (= :push direction) "pushinsteadof" "insteadof")]
+        (is (= problem (outcome [(entry (str "url." base "." variable) "https://github.com/")] direction)) base)))
+    (is (= :fix/target-elsewhere (outcome [] "https://:443/o/r" :fetch)))
+    (is (str/includes? (get-in (sut/check rules/rules [(entry "url.ssh://git@github.com:2222/.insteadof" "https://github.com/")] url :fetch)
+                               [:error :message])
+                       "port 2222"))))
+
+(deftest ^{:stratum 2} test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow
+  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed; overridden by never in system or global config after it → refused"
+    (let [file-url "file:///srv/r"
+          allow #(entry "protocol.file.allow" %1 %2)]
+      (is (= :fix/target-scheme (outcome [] file-url :push)))
+      (is (= :fix/target-scheme (outcome [(allow "always" "local")] file-url :push)))
+      (is (= file-url (outcome [(allow "always" "global")] file-url :push)))
+      (is (= file-url (outcome [(allow "user" "system") (allow "always" "local")] file-url :push)))
+      (is (= :fix/target-scheme (outcome [(allow "always" "global") (allow "never" "global")] file-url :push))))))
+
+(deftest ^{:stratum 2} test-an-address-the-url-rules-would-rewrite-again-is-refused
+  (testing "given an insteadOf rule on the address → refused for a fetch and a push; given a pushInsteadOf rule on the address → refused for a push only"
+    (let [to-ssh (entry "url.git@github.com:.insteadof" "https://github.com/")
+          push-to-ssh (entry "url.git@github.com:.pushinsteadof" "https://github.com/")
+          again (entry "url.git@evil.example:.insteadof" "git@github.com:")
+          push-again (entry "url.ssh://git@evil.example/.pushinsteadof" "git@github.com:")]
+      (is (= :fix/target-not-fixed (outcome [to-ssh again] :fetch)))
+      (is (= :fix/target-not-fixed (outcome [push-to-ssh again] :push)))
+      (is (= :fix/target-not-fixed (outcome [push-to-ssh push-again] :push)))
+      (is (= url (outcome [push-to-ssh push-again] :fetch))))))
+
+(deftest ^{:stratum 2} test-a-listing-that-names-the-address-as-a-remote-is-refused
+  (testing "given a remote named by the address, with a url or a vcs → refused, naming the key; a remote of another name, or of a longer name → allowed; for a push, the pushed address's name → refused"
+    (is (= [["remote.https://github.com/o/r.url" :named-remote]] (outcome [(entry "remote.https://github.com/o/r.url" "https://x/")] :fetch)))
+    (is (= [["remote.https://github.com/o/r.vcs" :named-remote]] (outcome [(entry "remote.https://github.com/o/r.vcs" "mfprobe")] :fetch)))
+    (is (= url (outcome [(entry "remote.origin.url" "https://x/") (entry "remote.https://github.com/o/r.git.url" "https://x/")] :fetch)))
+    (is (= [["remote.git@github.com:o/r.receivepack" :named-remote]]
+           (outcome [(entry "url.git@github.com:.pushinsteadof" "https://github.com/") (entry "remote.git@github.com:o/r.receivepack" "x")] :push)))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests)
+  :leave-this-here)
