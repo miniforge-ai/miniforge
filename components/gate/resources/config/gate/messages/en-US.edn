@@ -277,7 +277,47 @@
 
   ;; Format gate — registry description
   :format/description
-  "Passes without formatting: no formatter runs on the checkout"
+  "Runs the formatters the repository declares on the files a change touches"
+
+  ;; Format gate — a declared formatter exited non-zero ({linter} is its :id)
+  :format/failed
+  "The repository's {linter} formatter (`{command}`) failed on files this change touches. Fix what its output reports:\n{output}"
+
+  ;; Format gate — a declared formatter outlived its deadline
+  :format/timed-out
+  "The repository's {linter} formatter (`{command}`) did not finish within {timeout-ms} ms and was stopped. The files it was given may be partly rewritten.\n{output}"
+
+  ;; Format gate — the run was interrupted (the phase is stopping)
+  :format/interrupted
+  "The repository's {linter} formatter (`{command}`) was interrupted before it finished. The files it was given may be partly rewritten.\n{output}"
+
+  ;; Format gate — the declared command could not start where the checkout is, or its capsule was lost
+  :format/not-started
+  "The repository's {linter} formatter (`{command}`) could not start, or was cut off, in this environment.\n{output}"
+
+  ;; Format gate — the config at the base commit is not one EDN map
+  :format/unreadable
+  "{path} at the task's base commit does not read as one EDN map, so the repository's declared formatters cannot run. Fix the file on the base branch; edits in this worktree do not change the check."
+
+  ;; Format gate — :format/formatters at the base commit fails its schema
+  :format/invalid
+  "{path} at the task's base commit declares :format/formatters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
+
+  ;; Format gate — git could not list the files the change touches
+  :format/no-changes
+  "Git could not list the files this change touches, so the repository's declared formatters cannot run on them."
+
+  ;; Format gate — git could not list the base commit's tree
+  :format/no-listing
+  "Git could not list the task's base commit, so whether the repository declares formatters is unknown — format gate skipped"
+
+  ;; Format gate — nowhere to run (no worktree path, no executor)
+  :format/no-worktree
+  "No worktree path or executor on the execution context — format gate skipped"
+
+  ;; Format gate — the declaration is read only at the base commit
+  :format/no-base
+  "The task's base commit cannot be resolved, and the format declaration is read only from it — format gate skipped"
 
   ;; Gate interface — repair requested for a gate that has no repair function
   :gate/no-repair-fn

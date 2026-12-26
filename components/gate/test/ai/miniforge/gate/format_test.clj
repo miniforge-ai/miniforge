@@ -16,13 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.format-test
-  "Tests for the format gate: it formats nothing, and its canonical
-   `response/success` result reads as passed in the gate verdict and the
-   phase envelope (#2376)."
+  "The :format gate against real temp git repos. A declared formatter is
+   a stand-in sh script that rewrites each file it is given."
   (:require
-   [ai.miniforge.gate.format :as format-gate]
+   [ai.miniforge.gate.git-fixtures :as git-fixture]
    [ai.miniforge.gate.interface :as gate]
-   [ai.miniforge.response.interface :as response]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -30,30 +29,81 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} changed-file-artifact
-  "An implement artifact naming one changed Clojure file."
-  {:code/files [{:path "src/foo.clj"}]})
+(defn ^{:stratum 0} formatter
+  "A declared formatter ID of Clojure files: sh runs SCRIPT with the paths
+   the gate gives it as its arguments."
+  [id script]
+  {:id id :extensions ["clj"] :command ["sh" "-c" script "sh"]})
+
+(defn ^{:stratum 0} config-edn
+  "A repo-local config declaring FORMATTERS."
+  [& formatters]
+  (pr-str {:format/formatters (vec formatters)}))
+
+(defn ^{:stratum 0} contents
+  "The text of PATH in the worktree DIR."
+  [dir path]
+  (slurp (io/file dir path)))
+
+(defn ^{:stratum 0} check
+  "Run the :format gate in DIR, measured from the commit BASE; CTX
+   replaces the host worktree context."
+  ([dir base] (check dir base {:execution/worktree-path dir}))
+  ([_dir base ctx] (gate/check-gate :format {:code/base-refs [base]} ctx)))
 
 (deftest ^{:stratum 0} passing-format-gate-allows-the-phase-envelope
-  (testing "the phase envelope reads check-format's result as passed (#2376):
-            the CLI printed `Gate :format passed`, then denied the phase"
+  (testing "a :format gate that could not run passes with a warning, and the
+            phase envelope allows the phase"
     (let [checks (gate/check-gates [:format] {:code/files []} {})
           envelope (gate/gates->envelope checks false)]
       (is (:passed? checks))
+      (is (= :format-skipped (-> checks :results first :warnings first :type)))
       (is (= :allow (:envelope/decision envelope)))
       (is (empty? (:envelope/reasons envelope))))))
 
+(deftest ^{:stratum 0} test-the-gate-has-no-repair
+  (is (nil? (:repair (gate/get-gate :format)))))
+
+(defn ^{:stratum 0} attempt
+  "A repo whose base commit holds CONFIG (none when nil), src/a.clj,
+   src/old.clj and notes.md, with an attempt committed on top that changes
+   src/a.clj and notes.md: [dir base]."
+  [config]
+  (let [dir  (git-fixture/temp-git-repo
+              (cond-> {"src/a.clj" "(ns a)\n" "src/old.clj" "(ns old)\n" "notes.md" "notes\n"}
+                config (assoc ".miniforge/config.edn" config)))
+        base (git-fixture/head-of dir)]
+    (git-fixture/persist-attempt! dir {"src/a.clj" "(ns a)  \n" "notes.md" "more notes\n"})
+    [dir base]))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} check-format-returns-canonical-success
-  (testing "check-format returns response/success and gate/passed? accepts it"
-    (let [result (format-gate/check-format changed-file-artifact {})]
-      (is (response/success? result)
-          "check-format must return the canonical response/success shape")
-      (is (gate/passed? (assoc result :gate :format))
-          "gate/passed? must accept the canonical shape returned by check-format"))))
+(def ^{:stratum 1} rewrite
+  "A formatter that replaces each file it is given with `formatted`."
+  (formatter :rewrite "for f; do printf 'formatted\\n' > \"$f\"; done"))
 
-(deftest ^{:stratum 1} test-format-gate-formats-nothing
-  (testing "given a changed file → the check reports no output and the gate has no repair to run"
-    (is (= {} (:output (format-gate/check-format changed-file-artifact {}))))
-    (is (nil? (:repair (gate/get-gate :format))))))
+(deftest ^{:stratum 1} test-no-formatter-declared-passes-untouched
+  (let [[dir base] (attempt nil)
+        result     (check dir base)]
+    (is (true? (:passed? result)))
+    (is (empty? (:warnings result)))
+    (is (= "(ns a)  \n" (contents dir "src/a.clj")))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-formatter-rewrites-only-the-changed-files-it-covers
+  (let [[dir base] (attempt (config-edn rewrite))
+        result     (check dir base)]
+    (testing "given an attempt changing a .clj and a .md file → only the changed .clj file is rewritten"
+      (is (true? (:passed? result)))
+      (is (= "formatted\n" (contents dir "src/a.clj")))
+      (is (= "more notes\n" (contents dir "notes.md")))
+      (is (= "(ns old)\n" (contents dir "src/old.clj"))))))
+
+(deftest ^{:stratum 2} test-the-declaration-is-read-at-the-base-commit
+  (let [dir  (git-fixture/temp-git-repo {"src/a.clj" "(ns a)\n" ".miniforge/config.edn" (config-edn)})
+        base (git-fixture/head-of dir)]
+    (git-fixture/persist-attempt! dir {"src/a.clj" "(ns a)  \n" ".miniforge/config.edn" (config-edn rewrite)})
+    (testing "given a base that declares no formatter and an attempt that declares one → it does not run"
+      (is (true? (:passed? (check dir base))))
+      (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))
