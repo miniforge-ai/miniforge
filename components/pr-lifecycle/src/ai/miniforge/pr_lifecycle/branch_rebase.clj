@@ -69,7 +69,7 @@
    refused too: it is not the pull request's."
   [worktree-path branch sha]
   (let [{:keys [head ref]} (fix-head/state worktree-path (checkout-config/own-objects-env) branch)]
-    (if (= [sha (replay/branch-ref branch)] [head ref])
+    (if (= [sha (fix-stage/branch-ref branch)] [head ref])
       (dag/ok sha)
       (dag/err :branch-not-at-origin
                (messages/system-t :rebase/not-at-origin
@@ -83,7 +83,7 @@
   ;; Without the refresh, a file with a new date reads as a changed one.
   (replay/checkout-git worktree-path "update-index" "-q" "--refresh")
   (apply replay/checkout-git worktree-path
-         (concat ["read-tree" "-m" "-u" "--no-recurse-submodules"] options [(replay/commit-of tip) (replay/commit-of sha)])))
+         (concat ["read-tree" "-m" "-u" "--no-recurse-submodules"] options [(fix-stage/commit-of tip) (fix-stage/commit-of sha)])))
 
 (defn- ^{:stratum 0} pushed
   "Push commit `sha` in place of `tip`, which origin's `branch` must still
@@ -109,8 +109,8 @@
   [worktree-path base-branch]
   (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
                     _checked (origin-config/checked worktree-path)
-                    _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
-    (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
+                    _fetched (fetch! worktree-path (fix-stage/branch-ref base-branch))]
+    (replay/git worktree-path "rev-parse" "--verify" (fix-stage/commit-of sha))))
 
 (defn- ^{:stratum 1} replayed
   "dag/ok of the commit that replaying `tip`'s commits on `base` ends in
@@ -132,7 +132,7 @@
   [worktree-path branch tip sha]
   (let [moved (try+
                (dag/when-let-ok [_branch (replay/checkout-git worktree-path "update-ref" "--no-deref"
-                                                              (replay/branch-ref branch) sha tip)
+                                                              (fix-stage/branch-ref branch) sha tip)
                                  _still (at-origin worktree-path branch sha)]
                  (move-files! worktree-path tip sha))
                (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
