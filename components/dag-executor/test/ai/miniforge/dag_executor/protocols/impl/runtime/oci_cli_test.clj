@@ -29,8 +29,9 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [after-clean-listing basic-auth env-file-path fake-token git-config-of inspect-env-result
-            private-fn recorded-remote-executor supported-kinds-under-test token-in?]]
+            private-fn recorded-clone-url recorded-remote-executor supported-kinds-under-test token-in?]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as capsule-config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
@@ -885,6 +886,30 @@
 
 (def ^{:stratum 0} ^:private non-string-token 4242)
 
+(def ^{:stratum 0} ^:private disallowed-key
+  "A workspace config key outside the allowlist, which the capsule can set."
+  "core.pager")
+
+(def ^{:stratum 0} ^:private planted-pager
+  "The value planted under `disallowed-key`. No refusal may hold it."
+  "planted-pager-4242")
+
+(defn- ^{:stratum 0} listing-call
+  "Runs CALL (a fn of the executor) with a token, on an executor with a
+   recorded remote whose workspace config listing answers LISTED, an
+   execute! result. Every other command exits 0 with a changed file.
+   Returns the result and every command the container was asked to run."
+  [listed call]
+  (let [calls (atom [])]
+    (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
+                  oci-ctr/container-git-count (fn [_ _ _] 0)
+                  oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                              (swap! calls conj cmd)
+                                              (if (= capsule-config/listing-argv cmd)
+                                                listed
+                                                (result/ok {:exit-code 0 :stdout " M f"})))]
+      [(call (recorded-remote-executor)) @calls])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refused-token-call
@@ -907,6 +932,26 @@
   (and (= :git-token-invalid (get-in result [:error :code]))
        (not (clojure.string/includes? (pr-str result) (str non-string-token)))
        (empty? calls)))
+
+(defn- ^{:stratum 1} refused-listing-call
+  "`listing-call` whose listing also sets `disallowed-key`."
+  [call]
+  (listing-call (result/ok {:exit-code 0
+                            :stdout    (str "local\u0000remote.origin.url\n" recorded-clone-url "\u0000"
+                                            "local\u0000" disallowed-key "\n" planted-pager "\u0000")})
+                call))
+
+(def ^{:stratum 1} ^:private stopped-listings
+  "The listing's execute! result when the call's deadline stopped it, and
+   when an interrupt did, each with `planted-pager` in what it had read,
+   as [label listed catalog-key]."
+  [["timed out" (assoc (result/ok {:exit-code runtime-process/timeout-exit-code
+                                   :stdout planted-pager :stderr planted-pager})
+                       :timed-out? true :captured {:stdout planted-pager :stderr planted-pager})
+    :oci/workspace-config-listing-timed-out]
+   ["interrupted" (result/ok {:exit-code runtime-process/interrupted-exit-code
+                              :stdout planted-pager :stderr planted-pager})
+    :oci/workspace-config-listing-interrupted]])
 
 (deftest ^{:stratum 1} without-interrupt-keeps-an-interrupt-that-arrives-while-f-runs-test
   (testing "given an interrupt while this thread waits for (f) → (f) finishes
@@ -1316,6 +1361,7 @@
           (is (clojure.string/includes? (get-in r [:error :message]) "2.30.2"))
           (is (= [["git" "--version"]] @cmds)))))))
 
+;; Only its fixture changed: a clean listing (`after-clean-listing`) for the config check.
 (deftest ^{:stratum 1} persist-workspace-authenticates-remote-calls-only-test
   (testing "with a recorded remote, only ls-remote and push get the
             credential, with hooks off, and both target the recorded URL
@@ -1328,14 +1374,15 @@
                     oci-ctr/stop-container    (fn [& _] {:exit 0})
                     oci-ctr/remove-container  (fn [& _] (result/ok {:released? true}))
                     oci-ctr/exec-in-container
-                    (fn [_d _id cmd opts _started]
-                      (swap! calls conj [cmd opts])
-                      {:data {:exit-code 0
-                              :stdout (cond
-                                        (= cmd "git status --porcelain") " M f"
-                                        (and (vector? cmd) (some #{"ls-remote"} cmd))
-                                        "sha\trefs/heads/task/x\n"
-                                        :else "sha")}})]
+                    (after-clean-listing
+                     (fn [_d _id cmd opts _started]
+                       (swap! calls conj [cmd opts])
+                       {:data {:exit-code 0
+                               :stdout (cond
+                                         (= cmd "git status --porcelain") " M f"
+                                         (and (vector? cmd) (some #{"ls-remote"} cmd))
+                                         "sha\trefs/heads/task/x\n"
+                                         :else "sha")}}))]
         (is (true? (get-in (proto/persist-workspace! executor "c1" {:branch "task/x"})
                            [:data :persisted?])))
         (let [authed (credentialed-calls @calls)]
@@ -1351,6 +1398,7 @@
         (proto/release-environment! executor "c1")
         (is (= {} @(:git-remotes executor)))))))
 
+;; Only its fixture changed: a clean listing (`after-clean-listing`) for the config check.
 (deftest ^{:stratum 1} restore-workspace-fetches-recorded-url-test
   (testing "with a recorded remote, restore fetches the recorded URL into
             origin's tracking ref, with the credential on the fetch alone"
@@ -1358,9 +1406,10 @@
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
                     oci-ctr/exec-in-container
-                    (fn [_d _id cmd opts _started]
-                      (swap! calls conj [cmd opts])
-                      {:data {:exit-code 0 :stdout "sha"}})]
+                    (after-clean-listing
+                     (fn [_d _id cmd opts _started]
+                       (swap! calls conj [cmd opts])
+                       {:data {:exit-code 0 :stdout "sha"}}))]
         (is (true? (get-in (proto/restore-workspace! (recorded-remote-executor) "c1"
                                                      {:branch "task/x"})
                            [:data :restored?])))
@@ -1401,6 +1450,40 @@
             returns :git-token-invalid and runs nothing"
     (let [r (refused-token-call #(proto/restore-workspace! % "c1" {:branch "task/x"}))]
       (is (refused-before-any-command? r) (pr-str r)))))
+
+(deftest ^{:stratum 2} test-a-persist-push-is-refused-on-a-disallowed-workspace-key-before-any-push
+  (testing "given a workspace config setting a key outside the allowlist → a pushing persist
+            fails at its first remote call, naming the key and not its value, and no ls-remote
+            or push runs"
+    (let [[r calls] (refused-listing-call #(proto/persist-workspace! % "c1" {:branch "task/x"}))]
+      (is (= :persist-pending-failed (get-in r [:error :code])) (pr-str r))
+      (is (clojure.string/includes? (get-in r [:error :message]) disallowed-key))
+      (is (not (clojure.string/includes? (pr-str r) planted-pager)))
+      (is (some #{capsule-config/listing-argv} calls) "the listing ran")
+      (is (not-any? oci-git/git-network-command? calls)))))
+
+(deftest ^{:stratum 2} test-a-restore-fetch-is-refused-on-a-disallowed-workspace-key-before-it-runs
+  (testing "given a workspace config setting a key outside the allowlist → restore fails at
+            its fetch, naming the key and not its value, and no fetch runs"
+    (let [[r calls] (refused-listing-call #(proto/restore-workspace! % "c1" {:branch "task/x"}))]
+      (is (= :restore-fetch-failed (get-in r [:error :code])) (pr-str r))
+      (is (clojure.string/includes? (get-in r [:error :message]) disallowed-key))
+      (is (not (clojure.string/includes? (pr-str r) planted-pager)))
+      (is (some #{capsule-config/listing-argv} calls) "the listing ran")
+      (is (not-any? oci-git/git-network-command? calls)))))
+
+(deftest ^{:stratum 2} test-a-stopped-listing-fails-persist-and-restore-naming-the-stop
+  (testing "given a listing the deadline or an interrupt stopped → persist fails at its first
+            remote call and restore at its fetch, each with the catalog text naming the stop,
+            none of the listing's output, and no network command run"
+    (doseq [[label listed k] stopped-listings
+            [code call] [[:persist-pending-failed #(proto/persist-workspace! % "c1" {:branch "task/x"})]
+                         [:restore-fetch-failed #(proto/restore-workspace! % "c1" {:branch "task/x"})]]]
+      (let [[r calls] (listing-call listed call)]
+        (is (= code (get-in r [:error :code])) (str label " " (pr-str r)))
+        (is (= (runtime-messages/t k) (get-in r [:error :message])) label)
+        (is (not (clojure.string/includes? (pr-str r) planted-pager)) label)
+        (is (not-any? oci-git/git-network-command? calls) label)))))
 
 (deftest ^{:stratum 2} with-acquisition-timeout-cancels-the-future-on-timeout-test
   (testing "the inner future is cancelled when the deadline fires"
