@@ -49,6 +49,9 @@ did not read as EDN.
       the stop's timeout), with none of its stderr, so the release log tells a stop the runtime could not make
       from a gateway that did not drain. The sidecar is removed after it either way.
    3. `release!` passes the record's `:drain-ms`.
+4. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet says `release!` stops the
+   sidecar before it reads the evidence, gives the stop's grace and the drained-line and count checks, and names where
+   the drain time comes from.
 
 The order on release is the one §5.8.9 sets: the capsule is removed first, then the sidecar is stopped, read and
 removed. Removing the capsule is `release-environment!`'s step, which S2b-3 wires; this PR covers the sidecar's
@@ -104,7 +107,8 @@ otherwise it stays as the only fallback.
 
 ## Related Issues/PRs
 
-1. #3359: the spec of the drain, the drained line, the drain time in the config, and the stop before the read.
+1. #3359, merged: the spec of the drain, the drained line, the drain time in the config, and the stop before the read,
+   and Annex A on main. Each gateway PR updates Annex A for what it adds.
 2. #3348: the sidecar's start and release. This PR is stacked on it and closes its known limit.
 3. #3330: the gateway program's drain on the stop signal and its drained line.
 4. #3311: the `:claude` backend's `:gateway` map, which gets `:drain-ms`.
