@@ -34,7 +34,7 @@
 (defn ^{:stratum 1} error-for
   "The gate error for a linter whose run ended with OUTCOME."
   [outcome]
-  (sut/run-error {:id :x :command ["x"]} ["a.clj"]
+  (sut/run-error sut/lint-kind {:id :x :command ["x"]} ["a.clj"]
                  {:outcome outcome :exit 1 :out printed :err "" :timeout-ms 1000}))
 
 ;------------------------------------------------------------------------------ Layer 2

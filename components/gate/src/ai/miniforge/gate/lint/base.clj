@@ -189,8 +189,8 @@
         {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
     (cond
       (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning linter files excused)
-      (seq base-found) (base-noted (finding/run-error linter files (kept-run run kept)) base-found)
-      :else (finding/run-error linter files run))))
+      (seq base-found) (base-noted (finding/run-error finding/lint-kind linter files (kept-run run kept)) base-found)
+      :else (finding/run-error finding/lint-kind linter files run))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
