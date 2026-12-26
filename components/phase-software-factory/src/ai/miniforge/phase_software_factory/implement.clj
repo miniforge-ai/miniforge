@@ -66,20 +66,17 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        cached-pack (get-in ctx [:execution/pack-context])
         governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
-        ;; Decided once, when the pack is first built, and carried with it.
-        ;; A governed run decides again before reusing it: an earlier pass,
-        ;; a review repair's, can have committed in the capsule since.
-        eligible (if (and governed? cached-pack)
-                   (impl-context/context-source ctx worktree-path)
-                   (or (get ctx :execution/context-source)
-                       (when-not cached-pack (impl-context/context-source ctx worktree-path))))
+        ;; A local run's pack is built once and carried. A governed run
+        ;; decides and builds afresh on every entry: an earlier pass, a
+        ;; review repair's, can have committed in the capsule since.
+        cached-pack (when-not governed? (get-in ctx [:execution/pack-context]))
+        eligible (impl-context/context-source ctx worktree-path)
         built (when (and (not cached-pack) (= :worktree eligible))
                 (impl-context/build-context-pack worktree-path files-in-scope))
-        ;; A governed run's host pack, built or reused, is used only when its
-        ;; files' bytes are the capsule's.
-        candidate (or (when-not (= :capsule eligible) cached-pack) built)
+        ;; A governed run's host pack is used only when its files' bytes
+        ;; are the capsule's.
+        candidate (or cached-pack built)
         pack-ctx (when (and candidate (or (not governed?)
                                           (impl-context/pack-matches-capsule? ctx worktree-path candidate)))
                    candidate)
@@ -159,7 +156,8 @@
     {:task task
      :rules-manifest manifest
      :codex-outcome codex-outcome
-     :context-source context-source}))
+     :context-source context-source
+     :governed? governed?}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -398,7 +396,7 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome context-source]} (build-implement-task ctx)
+        {:keys [task rules-manifest codex-outcome context-source governed?]} (build-implement-task ctx)
         _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
             (log/warn logger :implement :implement/context-from-capsule
                       {:message (messages/t :implement/context-from-capsule)}))
@@ -413,14 +411,14 @@
               (assoc-in [:execution/cached-files] (:task/existing-files task))
               (and context-source (not= context-source (get ctx :execution/context-source)))
               (assoc :execution/context-source context-source)
-              ;; A governed pack that no longer matches the capsule is dropped.
-              (= :capsule context-source)
-              (dissoc :execution/pack-context)
               (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
               (assoc-in [:execution/pack-context]
                         (context-pack/->pack-context
                           (:task/repo-index task)
-                          (:task/context-pack task))))
+                          (:task/context-pack task)))
+              ;; A governed run's pack is built afresh on each entry, never carried.
+              governed?
+              (dissoc :execution/pack-context))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task
@@ -640,9 +638,12 @@
                  (map? (:output result))
                  (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs))
                  ;; Which context the agent saw: a run with no repository
-                 ;; index shows it here.
+                 ;; index shows it here. `response/success` sets :artifact to
+                 ;; the output, and the completed phase keeps the artifact.
                  (and (map? (:output result)) (get ctx :execution/context-source))
-                 (assoc-in [:output :code/context-source] (get ctx :execution/context-source)))]
+                 (assoc-in [:output :code/context-source] (get ctx :execution/context-source))
+                 (and (map? (:artifact result)) (get ctx :execution/context-source))
+                 (assoc-in [:artifact :code/context-source] (get ctx :execution/context-source)))]
     (-> (phase/enter-context ctx :implement :implementer gates budget start-time result)
         (assoc-in [:phase :rules-manifest] rules-manifest)
         (assoc-in [:phase :watchdog-state]

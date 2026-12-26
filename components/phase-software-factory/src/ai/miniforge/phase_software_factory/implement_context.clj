@@ -254,17 +254,18 @@
     (into [] (comp (keep :path) (distinct)) (concat (:files pack) (:search-results pack)))))
 
 (defn ^{:stratum 0} resolve-existing-files
-  "Load existing files from cache, then the capsule for a governed run,
-   else the context pack or disk. A governed run reads them from the
-   capsule's checkout, confined to it (`capsule-checkout/load-files-in-scope`),
-   and never takes the pack's files: the pack indexes the host worktree,
-   which holds the base, not the checkout the agent edits."
+  "Load existing files from the capsule for a governed run, else from
+   cache, the context pack or disk. A governed run reads them from the
+   capsule's checkout on every entry, confined to it
+   (`capsule-checkout/load-files-in-scope`): an earlier pass can have
+   changed them, so it takes neither the cache nor the pack's files, which
+   index the host worktree, not the checkout the agent edits."
   [ctx pack-ctx worktree-path files-in-scope]
-  (or (get-in ctx [:execution/cached-files])
-      (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
-        (capsule-checkout/load-files-in-scope capsule files-in-scope {})
-        (or (:existing-files pack-ctx)
-            (phase/load-files-in-scope worktree-path files-in-scope)))))
+  (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
+    (capsule-checkout/load-files-in-scope capsule files-in-scope {})
+    (or (get-in ctx [:execution/cached-files])
+        (:existing-files pack-ctx)
+        (phase/load-files-in-scope worktree-path files-in-scope))))
 
 (defn ^{:stratum 0} clean-commit
   "The commit STATUS, the output of `git status --porcelain=v2 --branch`,

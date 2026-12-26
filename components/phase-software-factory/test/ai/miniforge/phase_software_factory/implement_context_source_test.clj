@@ -21,7 +21,7 @@
    map, index and search. Its host worktree is a placeholder cut on the
    host, so implement builds the pack there only when both are clean at
    the same commit, uses it only when its files' bytes are the capsule's,
-   and checks both again before reusing it on a later pass. The capsule is a fake `:execution/execute-fn`
+   and decides and builds it afresh on every entry. The capsule is a fake `:execution/execute-fn`
    that answers git and the capsule reader's `head -c` script, and the
    host worktree's git a stub of `host-git`; the integration test in
    projects/miniforge reads a real host repository and runs the reader's
@@ -187,6 +187,10 @@
     (testing "given a capsule source → it is carried for later attempts and travels with the result"
       (is (= :capsule (:execution/context-source first-entry)))
       (is (= :capsule (get-in first-entry [:phase :result :output :code/context-source]))))
+    (testing "given the phase completing → its artifact, which replaces the result's output, carries the source"
+      (let [left ((:leave (phase/get-phase-interceptor {:phase :implement})) first-entry)]
+        (is (= :completed (get-in left [:phase :status])))
+        (is (= :capsule (get-in left [:phase :artifact :code/context-source])))))
     (testing "given no repository index → one warning, from the catalog, and none on a later attempt"
       (is (= 1 (count @logged)))
       (is (not (str/blank? (:message (first @logged)))))
@@ -284,17 +288,26 @@
       (with-redefs [release-executor/run-bounded (constantly {:exit 128 :out (status-at host-sha "")})]
         (is (nil? (impl-context/host-head "/host/worktree")))))))
 
-(deftest ^{:stratum 2} test-a-governed-pack-is-checked-again-before-reuse
+(deftest ^{:stratum 2} test-a-governed-pack-is-built-afresh-on-every-entry
   (let [cached #(assoc (governed-ctx "/host/worktree" %)
                        :execution/pack-context host-pack
                        :execution/context-source :worktree)]
     (testing "given a cached pack, the capsule still clean at the host's commit
-              with the same bytes → the pack, not rebuilt"
+              with the same bytes → a pack built again, since both can have
+              moved to a new commit together"
       (let [{:keys [task context-source host-pack-built?]}
             (build-task (cached (capsule (atom []) host-sha "")) host-sha)]
         (is (= :worktree context-source))
-        (is (not host-pack-built?))
+        (is host-pack-built?)
         (is (every? some? (pack-fields task)))))
+    (testing "given a recorded capsule source, from a probe that failed on an
+              earlier pass, and both sides now clean at one commit → the host pack"
+      (let [{:keys [context-source host-pack-built?]}
+            (build-task (assoc (governed-ctx "/host/worktree" (capsule (atom []) host-sha ""))
+                               :execution/context-source :capsule)
+                        host-sha)]
+        (is (= :worktree context-source))
+        (is host-pack-built?)))
     (testing "given a cached pack after an earlier pass committed in the capsule → the capsule, no pack"
       (let [{:keys [task context-source host-pack-built?]}
             (build-task (cached (capsule (atom []) task-a-sha "")) host-sha)]
@@ -379,6 +392,18 @@
     (testing "given a host git that throws an ordinary exception → none"
       (is (nil? (with-redefs [release-executor/run-bounded (fn [& _] (throw (ex-info "no git" {})))]
                   (impl-context/host-head "/host/worktree")))))))
+
+(deftest ^{:stratum 2} test-a-governed-entry-reads-its-files-from-the-capsule-not-the-cache
+  (let [cached [{:path "src/a.clj" :content "(ns a) ;; an earlier pass's read"}]]
+    (testing "given files an earlier pass cached, before a commit in the capsule → the capsule's"
+      (let [ctx (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
+                       :execution/cached-files cached)]
+        (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files (:task (build-task ctx host-sha))))))))
+    (testing "given a local run with cached files → the cache, as before"
+      (let [ctx (-> (governed-ctx "/host/worktree" (capsule (atom []) host-sha ""))
+                    (dissoc :execution/mode)
+                    (assoc :execution/cached-files cached))]
+        (is (= (map :content cached) (map :content (:task/existing-files (:task (build-task ctx host-sha))))))))))
 
 (use-fixtures :each
   (fn [f]
