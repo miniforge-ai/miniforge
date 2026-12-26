@@ -30,8 +30,8 @@
 (def ^{:private true :stratum 0} translate
   (messages/create-translator "config/identity-federation/messages/system.edn" :identity-federation/messages))
 
-(defn- ^{:stratum 0} snapshot [config observation basis]
-  (let [{:keys [identity person mapping-revision]} config
+(defn- ^{:stratum 0} snapshot [enrollment observation basis]
+  (let [{:keys [identity person mapping-revision]} enrollment
         principal (:identity/principal identity)
         assignments (for [[[issuer _] {:keys [groups]}] basis group groups] [issuer group])]
     {:tenant (:principal/tenant-id principal) :revision (:revision observation)
@@ -43,15 +43,15 @@
 (defn ^{:stratum 1} refused []
   (anomaly/anomaly :unauthorized (translate :refused) {}))
 
-(defn- ^{:stratum 1} authenticated [config observation assertions]
-  (let [enrollment (:identity config)
-        principal (:identity/principal enrollment)]
+(defn- ^{:stratum 1} authenticated [enrollment observation assertions]
+  (let [enrolled-identity (:identity enrollment)
+        principal (:identity/principal enrolled-identity)]
     (when (= :human (:principal/kind principal))
-      (when-let [basis (evidence/verify-all config observation assertions)]
-        (let [adapter (reify protocol/Authenticator (authenticate [_ _] enrollment))
+      (when-let [basis (evidence/verify-all enrollment observation assertions)]
+        (let [adapter (reify protocol/Authenticator (authenticate [_ _] enrolled-identity))
               identity (caller/authenticate adapter {:material/principal-id (:principal/id principal)})]
           (when-not (anomaly/anomaly? identity)
-            {:identity identity :snapshot (snapshot config observation basis) :basis basis}))))))
+            {:identity identity :snapshot (snapshot enrollment observation basis) :basis basis}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -62,5 +62,5 @@
       result
       (refused))))
 
-(defn ^{:stratum 2} qualify [config observation assertions]
-  (or (authenticated config observation assertions) (refused)))
+(defn ^{:stratum 2} qualify [enrollment observation assertions]
+  (or (authenticated enrollment observation assertions) (refused)))

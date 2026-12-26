@@ -68,10 +68,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} verify-all [config observation assertions]
-  (let [expected (:sources config)
+(defn ^{:stratum 2} verify-all [enrollment observation assertions]
+  (let [expected (:sources enrollment)
         actual (into {} (map (juxt source-id identity)) assertions)
-        tenant (get-in config [:identity :identity/tenant :tenant/id])]
+        tenant (get-in enrollment [:identity :identity/tenant :tenant/id])]
     (when (and (separate-issuers? expected) (= (count assertions) (count actual))
                (= (set (keys expected)) (set (keys actual)) (set (keys (:sources observation)))))
       (let [basis (into {} (map (fn [[id trust]]
