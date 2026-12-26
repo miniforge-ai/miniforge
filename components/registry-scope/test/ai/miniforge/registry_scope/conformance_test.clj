@@ -265,7 +265,7 @@
            {"opens a tenant's runs to each other" #(also-allowing (target) (another-run true "app"))
             "opens a run to other tenants" #(also-allowing (target) (another-run false "app"))
             "opens a run's nested repositories to other tenants" #(also-allowing (target) (another-run false "group/tool"))}
-           #{:check/own-prefix-allowed :check/unowned-names-refused :check/other-host-refused}
+           (conj refusal-checks :check/own-prefix-allowed)
            {"answers for another host"
             #(answering (target) {:probe (constantly {:registry/host "other.invalid"})})
             "gives a credential for another run"
@@ -328,13 +328,28 @@
       (is (seq one))
       (is (= #{} (set/intersection one other))))))
 
-(deftest ^{:stratum 2} the-owner-puts-no-image-for-a-prefix-that-is-not-the-runs-test
-  (testing "given a registry that gives every run one fixed prefix → its owner is asked for no image"
-    (let [asked (atom [])
+(deftest ^{:stratum 2} no-check-uses-a-prefix-that-is-not-the-runs-test
+  (testing "given a registry that gives every run a working credential for one fixed prefix → each check that pushes fails, and nothing is pushed or pulled"
+    (let [used (atom [])
+          use! (fn [& args] (swap! used conj (last args)) sut/access-granted)
           fixed #(assoc (answering (target) {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/prefix "registry.invalid/team/app/")))})
-                        :seed! (fn [r] (swap! asked conj r) sut/access-granted))]
-      (is (set/subset? #{:check/unowned-names-refused :check/other-host-refused} (:check/failed (outcomes fixed))))
-      (is (= [] @asked)))))
+                        :push! use! :pull use! :seed! use!)]
+      (is (= (conj refusal-checks :check/own-prefix-allowed) (:check/failed (outcomes fixed))))
+      (is (= [] @used)))))
+
+(deftest ^{:stratum 2} no-check-uses-a-later-prefix-that-is-not-the-runs-test
+  (testing "given a registry whose second credential in each check is for a fixed prefix → nothing is pushed or pulled there"
+    (let [used  (atom #{})
+          fixed "registry.invalid/team/app/"
+          later (fn []
+                  (let [given (atom 0)
+                        spied (fn [use!] (fn [c r] (swap! used conj r) (use! c r)))]
+                    (-> (answering (target) {:issue (fn [c] (cond-> c (and (:credential/id c) (= 2 (swap! given inc))) (assoc :credential/prefix fixed)))})
+                        (update :push! spied)
+                        (update :pull spied))))]
+      (is (= #{:check/outside-prefix-refused :check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused}
+             (:check/failed (outcomes later))))
+      (is (not-any? #(str/starts-with? % fixed) @used)))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
   (testing "given a registry whose every secret is one known text, and which answers a revocation and its owner with it → no result quotes it"

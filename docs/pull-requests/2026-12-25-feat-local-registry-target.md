@@ -32,7 +32,7 @@ product changes.
 4. An adapter can return `:close!`, and the suite calls it after the need's checks. This
    adapter stops its last two gateways there. When the checks and `:close!` both throw,
    the report names what the checks threw. A fatal error in either ends the run, and so
-   does an interrupt, also as the cause of another exception. Both gateways are stopped
+   does an interrupt, also when another exception holds it. Both gateways are stopped
    even when stopping one fails.
 5. `registry-gateway` has a new interface function, `host`: what clients call a gateway.
    The adapter asked each gateway's `probe` before, which needs the registry.
@@ -41,8 +41,9 @@ product changes.
    fetched.
 7. `registry-scope`'s check of names that no run owns used the fixed name `app` at the
    registry's top level. It now uses the run's id there. The registry's owner puts an
-   image at each such name, which could have replaced one that the registry held. It puts
-   none for a credential whose prefix is not its run's, and the check fails.
+   image at each such name, which could have replaced one that the registry held. For the
+   same reason, a credential whose prefix is not its run's fails its check, and nothing is
+   pushed with it.
 8. An adapter's function can have the schema of its settings in its metadata. A target
    file that does not match it is refused when it is read, and the error names the key.
    This adapter has one, so a missing or misspelled setting runs no check.
@@ -74,7 +75,7 @@ product changes.
    is never reported as a failed check.
 5. `registry-scope`'s `conformance_test.clj`: two runs of the checks share no name that the
    registry's owner puts an image at. A registry that gives every run one prefix gets no
-   image from its owner.
+   image, nor one that gives it only to the second credential of a check.
 6. A run of the command in front of a real `registry:3` (3.1.5), in a container that only
    this machine reached. With the registry's login, all 11 image registry checks passed.
    With a wrong one, eight failed and one was unrun. The two that need no working login

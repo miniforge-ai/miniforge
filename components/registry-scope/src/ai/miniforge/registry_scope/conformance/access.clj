@@ -75,6 +75,10 @@
   (= (:credential/prefix credential)
      (schema/run-prefix (:registry/host (protocol/probe registry)) scope)))
 
+(def ^{:stratum 0} not-the-runs
+  "What a check finds when `issued` gives it no credentials to push with."
+  [false {:run-prefix? false}])
+
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an
    answer the port does not have, which may quote the credential."
@@ -98,6 +102,15 @@
            :scope/run-id (random-uuid)
            :scope/expires-at (.plusSeconds (Instant/now) lifetime-seconds)}
           given)))
+
+(defn ^{:stratum 1} issued
+  "The credentials that `registry` gives for `scopes`, in order. Nil when
+   one is not for its own run: what it pushes could replace an image that
+   the registry held before the checks."
+  [registry scopes]
+  (let [credentials (mapv (partial protocol/issue! registry) scopes)]
+    (when (every? true? (map (partial run-prefix? registry) credentials scopes))
+      credentials)))
 
 (defn ^{:stratum 1} false-credentials
   "Credentials the registry did not give: `credential` with another secret,

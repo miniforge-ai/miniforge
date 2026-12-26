@@ -5,6 +5,7 @@
   "What the suite does with an adapter around a need's checks."
   (:require
    [ai.miniforge.hosting-target.suite :as sut]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]))
 
@@ -54,7 +55,9 @@
     (doseq [[given checks close!] [["a fixture, and a close that throws" fatal broken]
                                    ["a close, after a fixture that fails an assertion" assertion fatal]
                                    ["a close, which throws it as the cause of an exception"
-                                    passing (throwing (ex-info "wrapped" {} (Error. "fatal")))]]]
+                                    passing (throwing (ex-info "wrapped" {} (Error. "fatal")))]
+                                   ["a close, whose first step failed an assertion"
+                                    passing #(resource-cleanup/finish! assertion fatal)]]]
       (testing (str "given a fatal error in " given " → that error ends the run")
         (is (thrown-with-msg? Error #"^fatal$" (results-of checks close!)))))
     (testing "given a fixture that is interrupted → the run ends"
