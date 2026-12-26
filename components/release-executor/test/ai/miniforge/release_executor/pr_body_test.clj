@@ -56,6 +56,22 @@
        (environment-status [_ _] (dag/ok {:status :running})))
      commands]))
 
+(defn- ^{:stratum 0} agent-release-output
+  "A release artifact as the releaser agent returns it, with the keys its
+   ReleaseArtifact schema requires. Neither that schema nor the agent's
+   prompt names :release/pr-body."
+  [pr-description]
+  {:release/id             (random-uuid)
+   :release/branch-name    "feat/test"
+   :release/commit-message "feat: test"
+   :release/pr-title       "feat: test"
+   :release/pr-description pr-description})
+
+(defn- ^{:stratum 0} releaser-returning
+  "A releaser whose agent call succeeds with `output`."
+  [output]
+  {:invoke-fn (fn [_context _input] {:status :success :output output})})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; ============================================================================
@@ -154,10 +170,21 @@
                                      :release/pr-body ""}}
                      overrides)))
 
-(deftest ^{:stratum 2} step-update-pr-body-skips-when-agent-body-present-test
-  (testing "a real agent :release/pr-body is NOT overwritten — the guard skips
-            edit-pr-body! (replaces the old :pr-doc-content-preference test; the
-            GitHub PR body and the committed docs file are separate surfaces)"
+(defn- ^{:stratum 2} agent-release-state
+  "A pipeline state with no release metadata yet, whose releaser agent returns
+   a description and no body, and whose workflow carries `review`."
+  [pr-description review]
+  (make-state {:release-meta  nil
+               :releaser      (releaser-returning (agent-release-output pr-description))
+               ;; invoke-releaser calls the agent only when a backend is set
+               :context       {:llm-backend :stub-backend}
+               :workflow-data {:review-artifacts [review]}}))
+
+(deftest ^{:stratum 2} step-update-pr-body-skips-when-body-present-test
+  (testing "given release metadata that already carries a :release/pr-body →
+            step-update-pr-body never calls edit-pr-body! (fallback metadata
+            sets one; the releaser agent is not asked for one, so its PRs get
+            the fallback render)"
     (let [called (atom false)]
       (with-redefs [sandbox/edit-pr-body!
                     (fn [& _args] (reset! called true) {:success? true})]
@@ -207,6 +234,29 @@
         (is (clojure.string/includes? @seen-body "- prefer a named constant"))
         (is (clojure.string/includes? @seen-body "### Blocking findings in unchanged files"))
         (is (clojure.string/includes? @seen-body "- `src/caller.clj:3` — calls the old arity"))))))
+
+(deftest ^{:stratum 3} agent-written-body-records-review-findings-test
+  (testing "given the releaser agent's own output and a review with a blocking
+            finding on an unchanged file → the posted body keeps the agent's
+            summary and lists the finding"
+    (let [seen-body     (atom nil)
+          agent-summary "## Summary\n- agent summary"]
+      (with-redefs [sandbox/edit-pr-body!
+                    (fn [_exec _env-id _pr-number body _opts]
+                      (reset! seen-body body)
+                      {:success? true})]
+        (-> (agent-release-state
+             agent-summary
+             {:review/decision :approved
+              :review/out-of-scope-observations
+              [(fixtures/blocking-finding "src/caller.clj" 3 "calls the old arity")]})
+            core/step-generate-metadata
+            core/step-update-pr-body)
+        (let [body (str @seen-body)]
+          (is (some? @seen-body) "the agent's PR is given the fallback render")
+          (is (clojure.string/includes? body agent-summary))
+          (is (clojure.string/includes? body "### Blocking findings in unchanged files"))
+          (is (clojure.string/includes? body "- `src/caller.clj:3` — calls the old arity")))))))
 
 (deftest ^{:stratum 3} step-update-pr-body-survives-exception-test
   (testing "step-update-pr-body catches exceptions and returns state (non-fatal)"
