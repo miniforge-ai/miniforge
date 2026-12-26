@@ -103,6 +103,12 @@ Copilot's review of this PR left four threads, on three gaps:
    before the deadline was read (thread 5054048448). Item 5 above fixes
    it.
 
+Its review of the `--max-time` head found one more (thread 5061787331):
+`acquire-environment` skipped the egress warning only for a timeout it
+found itself. A caller's own `:execution/timed-out-before-start`, with
+no `:run-time-limit` in its opts, still got the warning, though the run
+starts no phase. It now checks both.
+
 ## Changes in Detail
 
 | File | Change |
@@ -123,7 +129,7 @@ Copilot's review of this PR left four threads, on three gaps:
 | `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | The default's docstring and comment name `mf run --max-time`. |
 | `docs/configuration.md` | "Timeouts and budgets" lists a governed run's time limit and the two ways to set it. |
 | `cli/workflow_runner/sandbox_test.clj` | The deadline reaches the capsule's env-config; with a deadline no image is built first; a deadline passed before setup, or an acquisition failing after it, gives the timeout; a failure before it is a sandbox error; a governed spec run gives its capsule and `run-pipeline` the same deadline. |
-| `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing. |
+| `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing, and gives no egress warning with or without a `:run-time-limit`. |
 
 ### Known limits
 
@@ -233,14 +239,13 @@ and the egress warning given for a timed-out run (1).
 
 ## Deployment Plan
 
-None. Merge in order, back to back: #3332, #3328, #3338, then this
-PR.
+None. #3332 and #3328 are merged. Merge #3338, then this PR.
 
 ## Related Issues/PRs
 
 1. #3338, this PR's base: a nested run keeps its parent's deadline.
-2. #3328: a governed run's deadline.
-3. #3332: the OCI capsule stops itself by its deadline.
+2. #3328 (merged): a governed run's deadline.
+3. #3332 (merged): the OCI capsule stops itself by its deadline.
 4. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
 
 ## Checklist

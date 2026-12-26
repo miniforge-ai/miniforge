@@ -77,7 +77,9 @@
           (:execution/timed-out-before-start opts))
     (let [opts        (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           [_ timeout] (outcome/call-before-deadline (get opts :run-time-limit) (constantly nil))]
-      (when (and (:executor opts) (:environment-id opts) (not timeout))
+      ;; A run timed out by then, by the caller or here, starts no phase.
+      (when (and (:executor opts) (:environment-id opts)
+                 (not (or timeout (:execution/timed-out-before-start opts))))
         (env/warn-pre-acquired-egress! opts))
       ;; A caller's own timeout, with its cause, is kept.
       [nil (cond-> opts timeout (update :execution/timed-out-before-start #(or % timeout)))])
