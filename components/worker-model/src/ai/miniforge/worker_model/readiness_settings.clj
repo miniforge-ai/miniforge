@@ -19,25 +19,31 @@
   "Bounds on the hosted authority's readiness probe. The shipped values are in
    `readiness.edn`. A caller of `hosted-authority` may override the wait."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.worker-model.binding :as binding]
+   [ai.miniforge.worker-model.schema :as schema]
    [clojure.edn :as edn]
-   [clojure.java.io :as io]))
+   [clojure.java.io :as io]
+   [malli.core :as m]
+   [malli.error :as me]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} resource "config/worker-model/readiness.edn")
 
-(def ^{:stratum 0} WaitMs
-  "How long a caller may wait for the probe. It blocks that long when a ledger
-   does not answer, so at most a minute."
-  [:int {:min 1 :max 60000}])
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} Settings
-  [:map {:closed true}
-   [:readiness/wait-ms WaitMs]
-   [:readiness/retry-budget-ms pos-int?]
-   [:readiness/retry-pause-ms pos-int?]])
+(defn ^{:stratum 1} validated
+  "`settings`, or an anomaly whose `:errors` name each invalid key."
+  [settings]
+  (if-let [explanation (m/explain schema/readiness-settings settings)]
+    (anomaly/sub-anomaly :unavailable :anomalies.worker-model/readiness-settings-invalid
+                         (binding/t :anomalies.worker-model/readiness-settings-invalid)
+                         {:config/resource resource :errors (me/humanize explanation)})
+    settings))
 
-(def ^{:stratum 1} defaults
-  (delay (:worker-model/readiness (edn/read-string (slurp (io/resource resource))))))
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} defaults
+  "The shipped settings, read and validated once, or `validated`'s anomaly."
+  (delay (validated (some-> (io/resource resource) slurp edn/read-string :worker-model/readiness))))

@@ -98,35 +98,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} hosted-authority
-  "Compose the hosted gateway with its environment controller and provider.
-   The controller supplies the clock and verified shared storage for grants,
-   effects, hosted credentials, launches and tenant policy.
-   Each tenant policy names the current revision and allowed labels keyed by
-   [destination model]. Each approval record carries a scope, label set,
-   retained grant ID and runtime-signed envelope. Publish policy and approval
-   updates through :write-controls! with the tenant and expected revision.
-   :begin-placement! retains a cleanup intent before acquisition; the
-   placement lease and credential ports attach immutable observations.
-   :pending-placements lists outstanding handoffs for a trusted supervisor,
-   which calls :finish-placement! after verified withdrawal and release.
-   :begin-supervised-placement! retains a run/attempt index before creating
-   its placement intent. :supervised-placement! looks up that exact index,
-   including retained settled outcomes. :continuation-source! reads independent
-   acceptance for a failed, settled, deleted source. :reserve-successor! retains
-   the same-source successor intent and :successor-placement! resolves that link.
-   :restore-successor! acknowledges exact material restoration before launch. :reconcile-placement-outcome!
-   confirms an interrupted matching outcome publication.
-   :placement-ready? waits at most :readiness-wait-ms for the ledgers to take a
-   write, 1 to 60000. The default is in config/worker-model/readiness.edn."
-  [{:keys [environment effect-directory generate!] :as options}]
+(defn- ^{:stratum 1} composed-authority
+  "The ports of `hosted-authority`, or nil when the options do not fit together."
+  [{:keys [environment effect-directory generate! readiness-wait-ms] :as options}]
   (let [owner (env/model-authority-store environment)
         clock (env/model-clock environment)
         spend-dir (grant/model-effect-directory owner)
         current! (fn [id] (grant/with-model-store! owner #(grant/current % id)))
         authority-ledger (when owner (grant/with-model-store! owner (fn [_] (control-ledger/open owner))))
         placements (atom nil)
-        readiness-wait-ms (get options :readiness-wait-ms (:readiness/wait-ms @readiness/defaults))
         open-placement! #(placement-ledger/open owner authority-ledger)
         bound (assoc (dissoc options :grant-directory) :clock clock :effect-directory spend-dir
                      :authority-store owner :current-grant! current! :authority-ledger authority-ledger
@@ -204,5 +184,34 @@
                :current-grant! current!
                :current-lease! (constantly nil)
                :authorize! (constantly false)}})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} hosted-authority
+  "Compose the hosted gateway with its environment controller and provider.
+   The controller supplies the clock and verified shared storage for grants,
+   effects, hosted credentials, launches and tenant policy.
+   Each tenant policy names the current revision and allowed labels keyed by
+   [destination model]. Each approval record carries a scope, label set,
+   retained grant ID and runtime-signed envelope. Publish policy and approval
+   updates through :write-controls! with the tenant and expected revision.
+   :begin-placement! retains a cleanup intent before acquisition; the
+   placement lease and credential ports attach immutable observations.
+   :pending-placements lists outstanding handoffs for a trusted supervisor,
+   which calls :finish-placement! after verified withdrawal and release.
+   :begin-supervised-placement! retains a run/attempt index before creating
+   its placement intent. :supervised-placement! looks up that exact index,
+   including retained settled outcomes. :continuation-source! reads independent
+   acceptance for a failed, settled, deleted source. :reserve-successor! retains
+   the same-source successor intent and :successor-placement! resolves that link.
+   :restore-successor! acknowledges exact material restoration before launch. :reconcile-placement-outcome!
+   confirms an interrupted matching outcome publication.
+   :placement-ready? waits at most :readiness-wait-ms for the ledgers to take a
+   write, 1 to 60000. The default is in config/worker-model/readiness.edn.
+   Returns nil when the options do not fit together, and an anomaly naming the
+   invalid keys when the settings in that file are not valid."
+  [options]
+  (anomaly/let-ok [{:readiness/keys [wait-ms]} @readiness/defaults]
+    (composed-authority (merge {:readiness-wait-ms wait-ms} options))))
 
 (comment ::trusted-model-invocation)

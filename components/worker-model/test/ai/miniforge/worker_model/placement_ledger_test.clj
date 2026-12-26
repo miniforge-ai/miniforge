@@ -18,10 +18,10 @@
 (ns ai.miniforge.worker-model.placement-ledger-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.worker-model.interface :as model]
    [ai.miniforge.worker-model.placement-ledger :as placement]
    [ai.miniforge.worker-model.readiness-settings :as readiness]
-   [clojure.test :refer [deftest is testing]]
-   [malli.core :as m]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,8 +40,18 @@
     (f)
     (quot (- (System/nanoTime) start) 1000000)))
 
-(deftest ^{:stratum 0} the-shipped-readiness-settings-are-valid-test
-  (is (m/validate readiness/Settings @readiness/defaults)))
+(deftest ^{:stratum 0} readiness-settings-are-validated-when-loaded-test
+  (testing "given the shipped settings → they load"
+    (is (pos-int? (:readiness/wait-ms @readiness/defaults))))
+  (testing "given an invalid setting → an anomaly names its key, and no authority is made"
+    (doseq [[setting value] [[:readiness/wait-ms 60001] [:readiness/retry-budget-ms 0] [:readiness/retry-pause-ms "25"]]]
+      (let [invalid (readiness/validated (assoc @readiness/defaults setting value))]
+        (is (= :anomalies.worker-model/readiness-settings-invalid (anomaly/subtype invalid)))
+        (is (= [setting] (keys (get-in invalid [:anomaly/data :errors]))))
+        (with-redefs [readiness/defaults (delay invalid)]
+          (is (= invalid (model/hosted-authority {})))))))
+  (testing "given no settings → an anomaly"
+    (is (anomaly/anomaly? (readiness/validated nil)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -70,15 +80,17 @@
         (finally (deliver release true))))))
 
 (deftest ^{:stratum 1} test-readiness-wait-and-peer-contention-are-bounded
-  (let [release (promise)
+  (let [entered (promise)
+        release (promise)
         calls (atom 0)
-        probe (placement/bounded-probe #(do (swap! calls inc) @release) short-wait-ms)
+        probe (placement/bounded-probe #(do (swap! calls inc) (deliver entered true) @release) short-wait-ms)
         busy (anomaly/sub-anomaly :conflict :anomalies.execution-grant/admission-busy "fixture busy" {})
         attempts (atom 0)
         retry (placement/bounded-probe #(if (= 1 (swap! attempts inc)) busy true) ample-wait-ms)]
     (try
       (is (false? (probe)))
       (is (false? (probe)))
+      (is (true? (deref entered ample-wait-ms false)))
       (is (= 1 @calls))
       (is (true? (retry)))
       (is (= 2 @attempts))
