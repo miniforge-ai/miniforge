@@ -23,8 +23,8 @@
    [ai.miniforge.dag-executor.plan-security :as plan-security]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
-    :refer [agent-credential-names filter-env-by-trust normalize-env refused-env-name?
-            untrusted-env-blanks]]
+    :refer [agent-credential-names filter-env-by-trust merge-no-proxy normalize-env
+            provider-variable refused-env-name? untrusted-env-blanks]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [pullable-reference? qualified-tag-reference? task-image-key task-repository-image]]
    [ai.miniforge.dag-executor.result :as result]
@@ -62,6 +62,22 @@
    (`workspace/safe-workdir-env`), after the untrusted filter, which drops a
    caller's GIT_CONFIG_* tuples.
 
+   A launch whose model gateway serves the agent's credential (N11-delta-2
+   §5.8.3) carries :model-gateway/credential-names, every variable the
+   backend reads a credential from, :model-gateway/capsule-env, the
+   gateway's URL and the run's token, and :model-gateway/no-proxy, the
+   gateway's host names. Then no credential name is kept at any trust
+   level, one the image's ENV sets is blanked, and the capsule env is set
+   last, over any value the launch gives those names, so the capsule holds
+   the token and never the value. NO_PROXY and no_proxy keep the value the
+   capsule would otherwise have and gain the gateway's names, so a proxy
+   variable in the capsule does not divert its gateway traffic. Without a
+   plan value, which replaces what the runtime adds, that is the image's
+   ENV value and :model-gateway/runtime-no-proxy's, the {name value} of
+   both in the runtime CLI's own env: a local Podman passes its proxy
+   variables into the capsule, and an env file entry replaces them
+   (measured on Podman 5.8.3). An :untrusted plan blanks them first.
+
    This one plan is both what `check-plan-security` inspects and what
    `create-container` receives as :execution-plan, so the plan the gate
    checked is the plan that runs."
@@ -72,14 +88,27 @@
          ;; env-config names no backend.
          backend     (or (:agent-backend env-config)
                          (get-in (config/load-merged-config) [:llm :backend]))
-         keep-names  (-> agent-credential-names
-                         (into (llm/backend-credential-env backend))
-                         (into (map name) (:env-passthrough env-config)))
-         env         (filter-env-by-trust (normalize-env (get env-config :env {}))
-                                          trust-level keep-names)
-         plan-env    (cond->> env
-                       (= :untrusted trust-level)
-                       (merge (untrusted-env-blanks image-env keep-names)))]
+         served      (:model-gateway/credential-names env-config)
+         keep-names  (cond-> (-> agent-credential-names
+                                 (into (llm/backend-credential-env backend))
+                                 (into (map name) (:env-passthrough env-config)))
+                       served (#(apply disj % served)))
+         env         (apply dissoc
+                            (filter-env-by-trust (normalize-env (get env-config :env {}))
+                                                 trust-level keep-names)
+                            served)
+         plan-env    (cond-> (cond->> env
+                               (= :untrusted trust-level)
+                               (merge (untrusted-env-blanks image-env keep-names)))
+                       served
+                       (#(merge %
+                                (into {} (for [n served :when (contains? image-env n)] [n ""]))
+                                (:model-gateway/capsule-env env-config)
+                                (into {} (for [n ["NO_PROXY" "no_proxy"]
+                                               :let [runtime   (:model-gateway/runtime-no-proxy env-config)
+                                                     inherited (remove str/blank? [(get image-env n) (get runtime n)])]]
+                                           [n (merge-no-proxy (get % n (str/join "," inherited))
+                                                              (:model-gateway/no-proxy env-config))])))))]
      (cond-> {:image-digest image-digest
               :command      ["sleep" "infinity"]
               :mounts       (get env-config :mounts [])
@@ -132,7 +161,16 @@
 
    `image-env-fn` (injected) gives the pinned image's ENV, whose secrets an
    :untrusted plan blanks (`untrusted-env-blanks`). An :untrusted launch
-   whose image ENV cannot be read fails closed."
+   whose image ENV cannot be read fails closed, and so does a model gateway
+   launch at any trust level, since a served credential the ENV sets must
+   be blanked.
+
+   env-config's :model-gateway/provider-env, the backend's declared
+   `:provider-env`, lists the variables that take the agent CLI off the
+   gateway. A launch whose capsule would hold one non-blank, from the
+   launch env, a passed-through variable or the image's ENV, fails at
+   every trust level with :egress/provider-mode-unsupported naming it
+   (N11-delta-2 §5.8.1)."
   [descriptor image env-config digest-fn image-env-fn]
   (let [digest          (digest-fn descriptor image)
         image-env       (when digest (image-env-fn descriptor digest))
@@ -142,7 +180,8 @@
                                                 (conj (:session-host-dir env-config)))
                          :rootless-action     plan-security/default-rootless-action}
         decision        (plan-security/check-plan-security plan descriptor security-config)
-        bad-names       (filter refused-env-name? (keys (:env plan)))]
+        bad-names       (filter refused-env-name? (keys (:env plan)))
+        provider        (provider-variable (:model-gateway/provider-env env-config) (:env plan) image-env)]
     (cond
       (nil? digest)
       (result/err :security-policy-violation
@@ -167,6 +206,16 @@
 
       (and (= :untrusted (:trust-level plan)) (nil? image-env))
       (result/err :security-policy-violation (messages/t :oci/image-env-unreadable {:image image}))
+
+      ;; A gateway launch blanks every served credential the image's ENV
+      ;; sets (`build-launch-plan`); an ENV it cannot read could hold one.
+      (and (seq (:model-gateway/credential-names env-config)) (nil? image-env))
+      (result/err :security-policy-violation (messages/t :gateway/image-env-unreadable {:image image}))
+
+      provider
+      (result/err :egress/provider-mode-unsupported
+                  (messages/t :gateway/provider-mode-unsupported {:variable provider})
+                  {:variable provider})
 
       :else
       (result/ok (assoc (:output decision) :launch-plan plan)))))

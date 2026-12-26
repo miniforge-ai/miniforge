@@ -1,0 +1,233 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-test
+  "The model gateway's launch plan (N11-delta-2 §5.8): refusals, token,
+   capsule env, sidecar argv and the gateway's stdout."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as oci-env]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
+   [ai.miniforge.dag-executor.result :as result]
+   [clojure.edn :as edn]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} fake-value
+  "A visibly fake API key."
+  "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0")
+
+(def ^{:stratum 0} declaration
+  {:credential-env "ANTHROPIC_API_KEY" :token-env "ANTHROPIC_AUTH_TOKEN"
+   :base-url-env "ANTHROPIC_BASE_URL" :upstream "https://api.anthropic.com"})
+
+(def ^{:stratum 0} names #{"ANTHROPIC_API_KEY" "CLAUDE_CODE_OAUTH_TOKEN"})
+
+(defn- ^{:stratum 0} code [r] (get-in r [:error :code]))
+
+(deftest ^{:stratum 0} test-the-token-is-256-bits-of-base64url
+  (let [tokens (repeatedly 50 gateway/new-token)]
+    (is (every? #(re-matches #"[A-Za-z0-9_-]{43}" %) tokens))
+    (is (= 50 (count (set tokens))))))
+
+(deftest ^{:stratum 0} test-the-sidecar-argv-holds-no-secret-and-is-hardened
+  (let [argv (gateway/sidecar-run-args (descriptor/make-descriptor {:runtime-kind :podman})
+                                       "sha256:0123" "sc" "net" "attempt-1" "/h")]
+    (is (= ["run" "-d" "--pull=never" "--name" "sc" "--label" "ai.miniforge.launch-attempt=attempt-1"
+            "--network" "net"]
+           (subvec argv 0 9)))
+    (is (every? (set argv) ["--cap-drop=ALL" "--read-only" "--security-opt=no-new-privileges" "--user"]))
+    (is (some #{"/h:/opt/miniforge-gateway:ro"} argv))
+    (is (some #{"--http-proxy=false"} argv))
+    (is (some #{"--read-only-tmpfs=false"} argv))
+    (is (some #{"/run/miniforge-gateway:mode=0700,U,noexec,nosuid,nodev,size=1m"} argv))
+    (is (= 1 (count (filter #{"--tmpfs"} argv))) "one tmpfs")
+    (is (= 1 (count (filter #{"--mount" "-v" "--volume"} argv))) "one bind")
+    (is (not-any? #{"-e" "--env-file"} argv))
+    (is (= ["sha256:0123" "bb" "-cp" "/opt/miniforge-gateway/src" "-m" "ai.miniforge.model-gateway.main"
+            "/opt/miniforge-gateway/config.edn"]
+           (subvec argv (- (count argv) 7)))))
+  (testing "given sidecar sc → stdin goes to an owner-only temp file in the tmpfs, then is renamed into place"
+    (is (= ["exec" "-i" "sc" "sh" "-c"
+            (str "umask 077 && cat > /run/miniforge-gateway/secret.tmp"
+                 " && mv /run/miniforge-gateway/secret.tmp /run/miniforge-gateway/secret.edn")]
+           (gateway/deliver-args "sc")))))
+
+(deftest ^{:stratum 0} test-no-proxy-keeps-what-it-had-and-gains-the-gateway
+  (is (= "sc" (oci-env/merge-no-proxy nil ["sc"])))
+  (is (= "sc" (oci-env/merge-no-proxy "" ["sc"])))
+  (is (= "localhost,.corp.example.test,sc,10.89.0.2"
+         (oci-env/merge-no-proxy "localhost, .corp.example.test,,sc" ["sc" "10.89.0.2"]))))
+
+(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence
+  (let [out (str "{:model-gateway/ready true, :port 8790}\n"
+                 "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
+                 "not edn {\n")]
+    (is (gateway/ready? out))
+    (is (not (gateway/ready? "")))
+    (is (= [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]
+           (gateway/evidence out)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} resolve-with
+  ([process-env] (resolve-with {} process-env))
+  ([env-config process-env]
+   (gateway/resolve-gateway :claude declaration names env-config process-env)))
+
+(deftest ^{:stratum 1} test-the-launch-plan-holds-the-token-and-no-credential
+  (let [capsule  {"ANTHROPIC_BASE_URL" "http://sc:8790" "ANTHROPIC_AUTH_TOKEN" "TOKEN"}
+        launch   {:agent-backend :claude
+                  :env {"ANTHROPIC_API_KEY" fake-value "CLAUDE_CODE_OAUTH_TOKEN" fake-value
+                        "ANTHROPIC_BASE_URL" "https://elsewhere.example.test" "LANG" "C.UTF-8"}
+                  :model-gateway/credential-names names
+                  :model-gateway/capsule-env capsule
+                  :model-gateway/no-proxy ["sc"]}
+        image    {"ANTHROPIC_API_KEY" "from-image" "JAVA_HOME" "/opt/java" "no_proxy" "corp.example.test"}]
+    (doseq [level [:untrusted :trusted :privileged]
+            :let [env (:env (launch/build-launch-plan "sha256:0" (assoc launch :trust-level level) image))]]
+      (testing (str "given a " level " plan → the token and the gateway URL, no credential,"
+                    " the image's value blanked")
+        (is (= "TOKEN" (get env "ANTHROPIC_AUTH_TOKEN")))
+        (is (= "http://sc:8790" (get env "ANTHROPIC_BASE_URL")))
+        (is (= "" (get env "ANTHROPIC_API_KEY")) "the image's value is blanked")
+        (is (not (contains? env "CLAUDE_CODE_OAUTH_TOKEN")))
+        (is (= "C.UTF-8" (get env "LANG")))
+        (is (= "sc" (get env "NO_PROXY")) "the gateway is never proxied")
+        ;; An untrusted capsule's proxy variables are blanked, so it keeps
+        ;; nothing of the image's; a trusted one keeps the image's entry.
+        (is (= (if (= :untrusted level) "sc" "corp.example.test,sc") (get env "no_proxy")))
+        (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))
+    (testing "given the runtime's own NO_PROXY → it is kept, except under an untrusted plan"
+      (doseq [level [:untrusted :trusted :privileged]
+              :let [runtime {"NO_PROXY" "localhost,.corp" "no_proxy" "localhost"}
+                    env     (:env (launch/build-launch-plan
+                                   "sha256:0"
+                                   (assoc launch :trust-level level :model-gateway/runtime-no-proxy runtime)
+                                   image))]]
+        (is (= (if (= :untrusted level) "sc" "localhost,.corp,sc") (get env "NO_PROXY")) (str level))
+        (is (= (if (= :untrusted level) "sc" "corp.example.test,localhost,sc") (get env "no_proxy"))
+            (str level))))))
+
+(deftest ^{:stratum 1} test-a-provider-selector-in-the-capsule-env-is-refused
+  (let [providers ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_GATEWAY"]
+        gate      (fn [level launch-env image-env]
+                    (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
+                                                "docker.io/miniforge/task-runner:latest"
+                                                {:agent-backend :claude :trust-level level :env launch-env
+                                                 :env-passthrough ["CLAUDE_CODE_USE_GATEWAY"]
+                                                 :model-gateway/credential-names names
+                                                 :model-gateway/provider-env providers}
+                                                (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                                                (constantly image-env)))]
+    (doseq [level [:untrusted :trusted :privileged]]
+      (testing (str "given a provider variable in the image's ENV at " level " → refused, naming it")
+        (let [r (gate level {} {"CLAUDE_CODE_USE_BEDROCK" "1"})]
+          (is (= :egress/provider-mode-unsupported (code r)))
+          (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"} (get-in r [:error :data])))
+          (is (str/includes? (get-in r [:error :message]) "CLAUDE_CODE_USE_BEDROCK")))))
+    (testing "given a provider variable passed through, even under an untrusted plan → refused, naming it"
+      (is (= {:variable "CLAUDE_CODE_USE_GATEWAY"}
+             (get-in (gate :untrusted {"CLAUDE_CODE_USE_GATEWAY" "true"} {}) [:error :data]))))
+    (testing "given a provider variable in a trusted launch env → refused, naming it"
+      (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"}
+             (get-in (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" "1"} {}) [:error :data]))))
+    (testing "given a provider variable blank, or blanked by the launch over the image's value → the launch proceeds"
+      (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" " "} {})))
+      (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" ""} {"CLAUDE_CODE_USE_BEDROCK" "1"}))))))
+
+(deftest ^{:stratum 1} test-a-gateway-launch-with-an-unreadable-image-env-is-refused
+  (doseq [level [:trusted :privileged]]
+    (let [r (launch/security-gate-check (descriptor/make-descriptor {:runtime-kind :podman})
+                                        "docker.io/miniforge/task-runner:latest"
+                                        {:agent-backend :claude :trust-level level
+                                         :model-gateway/credential-names names}
+                                        (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                                        (constantly nil))]
+      (is (= :security-policy-violation (code r)) (str level))
+      (is (str/includes? (get-in r [:error :message]) "cannot blank a credential") (str level)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-served-credential-resolves-without-printing-its-value
+  (let [r (resolve-with {"ANTHROPIC_API_KEY" fake-value})]
+    (is (result/ok? r))
+    (is (= fake-value ((get-in r [:data :value]))))
+    (is (= "https://api.anthropic.com" (get-in r [:data :upstream])))
+    (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")))))
+
+(deftest ^{:stratum 2} test-the-launch-env-counts-only-under-a-trusted-plan
+  (let [env {:env {:ANTHROPIC_API_KEY fake-value}}]
+    (is (= :egress/credential-not-substitutable (code (resolve-with env {}))))
+    (is (result/ok? (resolve-with (assoc env :trust-level :trusted) {})))))
+
+(deftest ^{:stratum 2} test-refusals-name-the-variable-never-the-value
+  (testing "given no declaration → not substitutable, naming the backend"
+    (let [r (gateway/resolve-gateway :codex nil #{"OPENAI_API_KEY"} {} {"OPENAI_API_KEY" fake-value})]
+      (is (= :egress/credential-not-substitutable (code r)))
+      (is (str/includes? (get-in r [:error :message]) "codex"))))
+  (testing "given only another of the backend's credentials set → not substitutable, naming it"
+    (let [r (resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})]
+      (is (= :egress/credential-not-substitutable (code r)))
+      (is (str/includes? (get-in r [:error :message]) "CLAUDE_CODE_OAUTH_TOKEN"))))
+  (testing "given no value → not substitutable"
+    (is (= :egress/credential-not-substitutable (code (resolve-with {"ANTHROPIC_API_KEY" " "})))))
+  (testing "given a value outside the character set → refused"
+    (is (= :egress/credential-charset (code (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "\n")}))))
+    (is (= :egress/credential-charset (code (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+/=")})))))
+  (testing "given a value shorter than 16 bytes → refused, naming the variable, not the value"
+    (let [r (resolve-with {"ANTHROPIC_API_KEY" "sk-ant-short"})]
+      (is (= :egress/credential-too-short (code r)))
+      (is (str/includes? (get-in r [:error :message]) "ANTHROPIC_API_KEY"))
+      (is (not (str/includes? (pr-str r) "sk-ant-short")))))
+  (testing "given an upstream override that is not an https URL with a host → refused"
+    (doseq [url ["http://localhost:4000" "https:///missing-host" "https://exa mple.test" "https:"]]
+      (is (= :egress/gateway-upstream-invalid
+             (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
+          url)))
+  (doseq [r [(resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})
+             (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+")})]]
+    (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")))))
+
+(deftest ^{:stratum 2} test-an-https-override-replaces-the-upstream
+  (is (= "https://gw.example.test/anthropic"
+         (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value
+                                "ANTHROPIC_BASE_URL" "https://gw.example.test/anthropic/"})
+                 [:data :upstream])))
+  (is (= "HTTPS://gw.example.test"
+         (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "HTTPS://gw.example.test"})
+                 [:data :upstream]))
+      "the scheme is matched without case"))
+
+(deftest ^{:stratum 2} test-the-secret-is-readable-whatever-the-printer-bindings
+  (let [resolved (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
+        printed  (binding [*print-level* 0 *print-length* 1]
+                   (String. ^bytes (gateway/secret-bytes resolved "TOKEN") "UTF-8"))]
+    (is (= {:token "TOKEN" :value fake-value} (edn/read-string printed)))))
+
+(deftest ^{:stratum 2} test-the-capsule-gets-the-url-and-the-token-only
+  (let [g   (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
+        env (gateway/capsule-env g "miniforge-task-0123abcd-gateway" "TOKEN")]
+    (is (= {"ANTHROPIC_BASE_URL" "http://miniforge-task-0123abcd-gateway:8790"
+            "ANTHROPIC_AUTH_TOKEN" "TOKEN"}
+           env))
+    (is (not (str/includes? (pr-str (gateway/gateway-config g)) "FAKE-TEST-VALUE")))
+    (is (= {:token "TOKEN" :value fake-value}
+           (edn/read-string (String. ^bytes (gateway/secret-bytes g "TOKEN") "UTF-8"))))))

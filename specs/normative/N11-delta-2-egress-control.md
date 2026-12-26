@@ -1682,7 +1682,12 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `filter-env-by-trust` keeps at every trust level. `build-launch-plan` (`oci_cli/launch.clj`) adds the
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to
   the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
-  can read it. The governed workflow path above passes no `:env`.
+  can read it. The governed workflow path above passes no `:env`. A launch whose env-config carries
+  `:model-gateway/credential-names` keeps none of those names at any trust level, blanks any the image's ENV sets,
+  sets `:model-gateway/capsule-env` over the launch's own values, and adds `:model-gateway/no-proxy`'s host names to
+  NO_PROXY and no_proxy. `security-gate-check` (`oci_cli/launch.clj`) refuses such a launch when it cannot read the
+  image's ENV, and any launch whose capsule would hold a non-blank `:model-gateway/provider-env` variable
+  (`:egress/provider-mode-unsupported`). No code sets those keys yet.
 - **Open-egress warning.** The OCI-CLI executor records `:egress/open?` on the capsule's metadata from the
   launch plan's security args (`open-egress?`, `oci_cli/container.clj`): true with no profile and for `:standard`
   and `:full`. Governed mode warns for each such capsule a run uses, whether the run acquired it
@@ -1691,16 +1696,22 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
-- **Model gateway.** No code creates a gateway or a gateway token, and no acquisition creates an isolated
-  network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
+- **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
+  holds the sidecar's plan as data, and nothing but its tests requires it: `resolve-gateway` gives §5.8.1's refusals,
+  or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
+  CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
+  sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin; and `ready?`
+  and `evidence` read its stdout. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`)
+  create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
   (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
   forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
   decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
   `relay!`. The miniforge project lists the component, and no brick requires it.
-  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
-  reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads
+  it yet; `request.clj` and `resolve-gateway` take a map of its shape. The map has no `:drain-ms` field yet.
+  `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
   `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
@@ -1730,7 +1741,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   kernel 7.0.9-205.fc44.aarch64. `:network-modes/internal` and `:network-attach` are not declared. No acquisition
   checks required capabilities before `acquire-environment!` yet: `check-isolated` (`oci_cli/network.clj`) checks
   the capability and the facts, and nothing but its tests calls it. `descriptor/capable?` is used for the
-  `:rootless` finding in `plan_security.clj` and in `check-isolated`.
+  `:rootless` finding in `plan_security.clj` and in `check-isolated`. Podman's `:flags` also hold the gateway
+  sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs` run flags and its `:private-tmpfs-options` (§5.8.4), which
+  only `sidecar-run-args` reads.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new

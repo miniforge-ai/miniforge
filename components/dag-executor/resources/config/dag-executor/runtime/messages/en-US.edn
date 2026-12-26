@@ -111,4 +111,22 @@
   :state/log-merged             "Task merged successfully"
   :state/log-completed          "Task completed successfully"
   :state/log-failed             "Task failed"
-  :state/log-metrics-updated    "Run metrics updated"}}
+  :state/log-metrics-updated    "Run metrics updated"
+
+  ;; Model gateway (N11-delta-2 §5.8). Names only, never a value.
+  :gateway/no-declaration
+  "The {backend} backend declares no model gateway, so a governed capsule cannot receive its credential. Use a backend whose backends.edn entry has a :gateway map."
+  :gateway/credential-not-served
+  "The {backend} model gateway serves {served} only, and this launch has {variable} instead. Set {served} for a governed run."
+  :gateway/no-value
+  "{variable} is not set, and the {backend} model gateway needs it. Set it in miniforge's environment."
+  :gateway/credential-charset
+  "{variable} holds a character other than A-Z, a-z, 0-9, '.', '_', '~' or '-', so the {backend} model gateway cannot serve it."
+  :gateway/credential-too-short
+  "{variable} is shorter than {min} bytes, so the {backend} model gateway will not serve it. Set the full credential."
+  :gateway/upstream-invalid
+  "{variable} in miniforge's environment must be an https URL with a host to be the {backend} model gateway's upstream."
+  :gateway/image-env-unreadable
+  "Cannot read the ENV of image {image}, so a model gateway launch cannot blank a credential it sets. Nothing was created."
+  :gateway/provider-mode-unsupported
+  "{variable} is set for the capsule. It makes the agent CLI call another provider and bypass the model gateway, which a governed run requires. Unset it. Nothing was created."}}

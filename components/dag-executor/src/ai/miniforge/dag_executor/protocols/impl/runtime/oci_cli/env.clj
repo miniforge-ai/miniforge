@@ -120,6 +120,22 @@
 ;; ============================================================================
 ;; Env normalizing and image ENV reading
 ;; ============================================================================
+(defn ^{:stratum 0} merge-no-proxy
+  "`existing`, a NO_PROXY value or nil, with each of `hosts` it lacks
+   appended, comma-joined. The existing entries stay, in order
+   (N11-delta-2 §5.8.3 item 5)."
+  [existing hosts]
+  (let [have (remove str/blank? (map str/trim (str/split (or existing "") #",")))]
+    (str/join "," (distinct (concat have hosts)))))
+
+(defn ^{:stratum 0} provider-variable
+  "The first of `provider-env` that the capsule would hold non-blank: its
+   value in `plan-env`, which overrides the image's, or else in
+   `image-env`. Nil when none is set. Each such variable takes the agent
+   CLI off the model gateway (N11-delta-2 §5.8.1)."
+  [provider-env plan-env image-env]
+  (first (remove #(str/blank? (get plan-env % (get image-env %))) provider-env)))
+
 (defn ^{:stratum 0} normalize-env
   "Normalize an env map to the string→string shape ExecutionPlanSchema
    requires: keyword keys via `name`, values via `str` (a numeric port or
