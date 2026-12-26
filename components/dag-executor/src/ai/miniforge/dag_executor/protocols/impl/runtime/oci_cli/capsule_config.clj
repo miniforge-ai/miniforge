@@ -89,6 +89,20 @@
   ([reason k params data]
    (result/err :workspace-config-refused (messages/t k params) (assoc data :reason reason))))
 
+(defn- ^{:stratum 0} stopped-listing
+  "When the call's deadline or an interrupt stopped LISTED, the listing's
+   execute! result, the stop to return as for any command: its exit code
+   with no output, and `:timed-out? true` when the deadline stopped it.
+   nil when neither did. The listing's output holds config values, so its
+   stdout, stderr and :captured are not kept."
+  [listed]
+  (let [exit-code (get-in listed [:data :exit-code])
+        stopped   (result/ok {:exit-code exit-code :stdout "" :stderr ""})]
+    (cond
+      (:timed-out? listed)                                (assoc stopped :timed-out? true)
+      (= runtime-process/interrupted-exit-code exit-code) stopped
+      :else                                               nil)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} findings
@@ -150,10 +164,10 @@
 (defn ^{:stratum 2} workspace-config-failure
   "nil when LISTED, `listing-argv`'s execute! result in the workspace,
    shows a config a command with a credential may run with, its origin
-   CLONE-URL; else what to return in place of the command. LISTED itself
-   when it is an error. When the call's deadline stopped the listing, its
-   exit code with no output, so the caller sees the timeout as for any
-   command. Otherwise the
+   CLONE-URL; else what to return in place of the command. When the
+   call's deadline or an interrupt stopped the listing, that stop with no
+   output (`stopped-listing`), so the caller sees it as for any command.
+   LISTED itself when it is an error. Otherwise the
    :workspace-config-refused error, whose :reason is :no-remote (no
    CLONE-URL was recorded), :unreadable (the listing did not exit 0),
    :malformed (`parse-listing` read nothing) or :entries (`findings`,
@@ -161,13 +175,14 @@
    config value or the listing's output."
   [listed clone-url]
   (let [{:keys [exit-code stdout]} (:data listed)
+        stopped (stopped-listing listed)
         entries (when (= 0 exit-code) (parse-listing stdout))
         found   (when entries (seq (findings @rules entries clone-url)))
         text    #(str/join " " (keep % [:scope :key]))]
     (cond
+      stopped              stopped
       (nil? clone-url)     (refusal :no-remote :oci/workspace-no-remote)
       (result/err? listed) listed
-      (= runtime-process/timeout-exit-code exit-code) (result/ok {:exit-code exit-code :stdout "" :stderr ""})
       (not= 0 exit-code)   (refusal :unreadable :oci/workspace-config-unreadable
                                     {:exit exit-code} {:exit-code exit-code})
       (nil? entries)       (refusal :malformed :oci/workspace-config-malformed)

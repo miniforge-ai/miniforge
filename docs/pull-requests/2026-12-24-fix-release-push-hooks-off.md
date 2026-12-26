@@ -17,8 +17,8 @@ recursion, other protocols and outside config turned off.
 A command is credentialed when its opts carry `:git-credentials?` (the
 executor adds the recorded remote's credential) or `:credential-env?`
 (the caller put one in `:env`). `executor/credentialed?` reads both.
-The follow-up PR has the release set `:credential-env?` on each command
-it gives an `:env`.
+The follow-up, PR #3440, has the release set `:credential-env?` on
+each command it gives an `:env`.
 
 Before such a command, `execute!` runs
 `git config --list --show-scope -z` in the workspace, within the call's
@@ -35,17 +35,23 @@ listing and returns, in place of the command:
    The error's `:reason` is `:entries`, `:unreadable`, `:malformed` or
    `:no-remote`. Its text and data name each entry's scope and key,
    never a value, and never hold the listing's output.
-2. the listing's exit code with no output, when the call's deadline
-   stopped the listing, so the caller sees the timeout as for any
-   command.
+2. the listing's exit code with no output, when the call's deadline or
+   an interrupt stopped the listing, so the caller sees the stop as for
+   any command. A listing the deadline stopped keeps `:timed-out? true`.
+   An exit code of 124 without that marker is the listing's own, and is
+   refused as `:unreadable`.
 3. the listing's own error, when it did not run.
 
 A command that passes runs with `capsule-config/locked-env`: the lock
 entries of `capsule-git-config.edn`, numbered after the command's own
-so they apply last. They turn off submodule recursion and every
-protocol but https and the clone URL's own. Its env turns off outside
-config (`GIT_CONFIG_GLOBAL=/dev/null`, and `GH_CONFIG_DIR` at a path
-that does not exist) and git tracing.
+so they apply last. They turn off submodule recursion, fsmonitor
+(`core.fsmonitor` false) and the submodule summary
+(`status.submoduleSummary` false), make status and diff ignore
+submodules by default (`diff.ignoreSubmodules` all), and turn off every
+protocol but https and the clone URL's own. They reach the gits the
+command starts through its env, a submodule's included. Its env turns
+off outside config (`GIT_CONFIG_GLOBAL=/dev/null`, and `GH_CONFIG_DIR`
+at a path that does not exist) and git tracing.
 
 The allowlist, the locks and the env are data in one place,
 `capsule-git-config.edn`. The allowlist holds what `git clone` and the
@@ -78,7 +84,7 @@ gets the check, whichever caller runs it.
 | File | Change |
 |------|--------|
 | `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols and the env. |
-| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `workspace-config-failure`, `locked-env`. |
+| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `stopped-listing`, `workspace-config-failure`, `locked-env`. |
 | `runtime/oci_cli.clj` | `execute!` runs the listing and the check before a credentialed command, after #3379's token refusal. |
 | `protocols/executor.clj` | `credentialed?`; `execute!`'s docstring names `:credential-env?`. |
 | `runtime/oci_cli/git_credentials.clj` | `git-config-env` is public, for `lock-entries`. |
@@ -117,10 +123,19 @@ the testing standard's names:
 
 1. The worktree executor runs in unisolated host mode, on the user's
    own checkout, and is unchanged.
-2. The Kubernetes executor is unchanged here. The follow-up PR has it
-   refuse a credentialed command.
-3. The DAG's persist and restore run git through `workspace-exec-fn`,
-   not `execute!`. A later PR applies the same check there.
+2. The Kubernetes executor is unchanged here. PR #3440 has it refuse a
+   credentialed command.
+3. The check covers the commands run through `execute!`.
+
+### Size
+
+The PR has 621 reportable lines, over the 600 budget. It had 577
+before the fix for Copilot's thread 5058763981 added
+`stopped-listing` and its tests. It is one change: the config check,
+its locks, and a test for each config it refuses. Moving the tests to
+another PR would leave this one's code untested.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; the thread 5058763981 fix took it from 577 to 621.
 
 ## Testing Plan
 
@@ -131,8 +146,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    passes. Each entry outside the allowlist, in each scope the capsule
    can write, is refused, naming its scope and key. No refusal holds a
    planted value. Origin missing, different or set twice is refused. A
-   non-zero listing, a malformed one, no clone URL, a timed-out listing
-   and a listing that did not run each give their result. The listing
+   non-zero listing, a malformed one, no clone URL, a listing the
+   deadline or an interrupt stopped, and a listing that did not run each
+   give their result. The listing
    runs without the command's env. The locks come last, allow https
    alone, and allow an SSH or local clone's own transport. Through
    `execute!`: a refused config runs only the listing, with either
@@ -158,7 +174,7 @@ Results on this PR's tree:
    CPU shown to the JVM, the run above passed.
 3. Mutants, all caught. `credentialed?` reading only `:git-credentials?`:
    6 failures, on this tree. The other six ran on the tree that also holds
-   the follow-up PR's changes, where the check's code and its test are
+   PR #3440's changes, where the check's code and its test are
    the same: the allowlist open, 55 failures and 17 errors; the origin
    check off, 2; every protocol allowed, 3; the listing given the
    command's env, 2; a timed-out listing refused, 1; `execute!` never
@@ -176,6 +192,56 @@ Results on this PR's tree:
    the token refusal failed 1 assertion, in #3379's
    `test-a-refused-token-fails-a-credentialed-command-before-it-runs`.
 
+### Three more locks
+
+`capsule-git-config.edn`'s `:locks` gain `core.fsmonitor` false,
+`diff.ignoreSubmodules` all and `status.submoduleSummary` false.
+`test-a-credentialed-command-runs-with-fsmonitor-and-submodule-status-off`
+(new, `oci-cli-capsule-config-test`) checks that a credentialed
+command's locked env sets all three.
+
+Results: `oci-cli-capsule-config-test`, `oci-cli-test` and
+`oci-cli-fake-runtime-test` ran 100 tests and 447 assertions, 0
+failures, 0 errors; the new test takes under 1 ms. A mutant that drops
+each of the three locks from the file failed the new test once each.
+
+### A stopped listing
+
+`capsule-config/stopped-listing` (new) gives what `execute!` returns
+when the call's deadline or an interrupt stopped the listing: the exit
+code with empty stdout and stderr, and `:timed-out? true` when the
+deadline stopped it. `workspace-config-failure` checks it before any
+refusal. Before this change, a timed-out listing lost `:timed-out?`,
+and an interrupted one (exit 130) was refused as `:unreadable`, so
+`sandbox/commands.clj` could not mark it `:interrupted?`. The
+listing's stdout, stderr and `:captured` are not kept.
+
+Tests, in `oci-cli-capsule-config-test`:
+
+1. `test-a-stopped-listing-returns-the-stop-without-its-output` (new):
+   a timed-out listing gives exit 124 and `:timed-out?`, an interrupted
+   one exit 130, neither with a planted value; a timed-out listing with
+   no recorded clone URL gives the stop.
+2. `test-a-stopped-listing-stops-the-credentialed-command` (new): through
+   `execute!`, each stop is returned and only the listing runs.
+3. `test-a-listing-that-cannot-be-read-refuses-the-command`: its timeout
+   case now checks that exit 124 without the marker is refused as
+   `:unreadable`.
+
+Results: `oci-cli-capsule-config-test` (13 tests), `oci-cli-test` (80),
+`oci-cli-safe-workdir-test` (3), `oci-cli-fake-runtime-test` (9) and the
+release's `sandbox-test` (46) ran 151 tests and 609 assertions, 0
+failures, 0 errors. Each `oci-cli-capsule-config-test` test takes 2 ms or
+less. Mutants, each caught: the marker dropped, 3 failures; the
+interrupt stop dropped, 3; the timeout read from the exit code alone, 1.
+
+After the merge of main 730ebcdb06, with every CPU shown to the JVM:
+those five namespaces plus `capsule-merge-test`, `core-pipeline-test`,
+`core-sandbox-test`, `pr-body-test`,
+`environment-deadline-integration-test` and
+`kubernetes-job-creation-test` ran 301 tests and 1246 assertions, 0
+failures, 0 errors.
+
 ## Deployment Plan
 
 No configuration change. A credentialed command in an OCI capsule now
@@ -184,16 +250,18 @@ runs only after its workspace config passes the check.
 ## Related Issues/PRs
 
 1. PR #3368: Copilot's thread 5055286457 on it.
-2. The follow-up PR, branch `fix/release-credential-env`, stacked on
-   this one: the release sets `:credential-env?`, and the Kubernetes
-   executor refuses a credentialed command.
-3. PR #3405, merged: the Kubernetes executor refuses a task with a
-   repository to clone. The follow-up also changes `kubernetes.clj` and
-   the runtime catalog, and keeps both refusals and both catalog
-   entries when it merges main.
-4. PR #3379, merged and merged here from main: a refused git token
+2. PR #3440, branch `fix/release-credential-env`, stacked on this one:
+   the release sets `:credential-env?`, and the Kubernetes executor
+   refuses a credentialed command.
+3. PR #3444, branch `fix/capsule-persist-config-check`, stacked on
+   PR #3440: the dag executor's persist and restore run their
+   credentialed git through the same config check, from one shared
+   helper.
+4. PR #3405, merged: the Kubernetes executor refuses a task with a
+   repository to clone. PR #3440 also changes `kubernetes.clj` and the
+   runtime catalog, and keeps both refusals and both catalog entries.
+5. PR #3379, merged and merged here from main: a refused git token
    fails the command before any git command runs.
-5. A later PR applies the check to the DAG's persist and restore.
 
 ## Checklist
 

@@ -155,13 +155,13 @@
   (testing "a capsule reviewer session's settings allow the reviewer's tools and no write or shell tool"
     (let [allow (set (get-in (capsule-settings) ["permissions" "allow"]))]
       (is (contains? allow "mcp__context__context_read"))
-      (is (not-any? allow ["Write" "Edit" "Bash" "mcp__context__context_write"]))))
+      (is (not-any? allow ["Write" "Edit" "Bash" "mcp__context__context_write" "mcp__context__context_edit"]))))
   (testing "a host implementer session's settings file allows its write and shell tools"
     (let [dir  (str (java.nio.file.Files/createTempDirectory
                      "claude-settings" (make-array java.nio.file.attribute.FileAttribute 0)))
           path (cli-config/write-claude-settings! dir :implementer dir)
           allow (set (get-in (json/parse-string (slurp path)) ["permissions" "allow"]))]
-      (is (every? allow ["Bash" "Write" "mcp__context__context_write"]))))
+      (is (every? allow ["Bash" "Write" "mcp__context__context_write" "mcp__context__context_edit"]))))
   (testing "the hook blocks the call when it times out or fails, rather than falling back to the allow rules"
     (is (= "block" (get-in (cli-config/pre-tool-use-settings "true" #{})
                            ["hooks" "PreToolUse" 0 "hooks" 0 "onFailure"]))))

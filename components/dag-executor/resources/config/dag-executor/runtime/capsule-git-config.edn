@@ -18,9 +18,10 @@
 ;;
 ;; The command then runs with :locks after its own config entries, so they
 ;; win, and protocol.<name>.allow for each of :protocols: always for one of
-;; :allowed-protocols or the clone URL's own, never for the rest. :env is
-;; set for the listing and the command: no global config, and gh reads no
-;; config the capsule can write.
+;; :allowed-protocols or the clone URL's own, never for the rest. Both
+;; reach the gits the command starts through its env, a submodule's
+;; included. :env is set for the listing and the command: no global
+;; config, and gh reads no config the capsule can write.
 {:trusted-scopes    #{"command" "system"}
  :keys              #{"core.repositoryformatversion" "core.filemode" "core.bare"
                       "core.logallrefupdates" "remote.origin.url" "remote.origin.fetch"
@@ -32,6 +33,9 @@
                      ["fetch.recurseSubmodules" "false"]
                      ["submodule.recurse" "false"]
                      ["push.recurseSubmodules" "no"]
+                     ["core.fsmonitor" "false"]
+                     ["diff.ignoreSubmodules" "all"]
+                     ["status.submoduleSummary" "false"]
                      ["protocol.allow" "never"]]
  :protocols         ["ext" "file" "git" "ssh" "http" "https"]
  :allowed-protocols #{"https"}
