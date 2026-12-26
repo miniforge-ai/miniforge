@@ -114,7 +114,7 @@
 
 (def ^{:stratum 2} context
   {:principal principal :session (random-uuid) :caller "operator"
-   :targets (into {:plan (select-keys request [:plan-ref :plan-digest])}
+   :targets (into {:plan (dissoc request :version :key)}
                   (for [k [:project :definition :dataset]]
                     [k {:tenant tenant :project project :kind (keyword "sandbox" (name k)) :id (request k)}]))
    :checker (checker/activate policy) :snapshot (snapshot ["create" "plan" "use" "status"])})

@@ -44,7 +44,7 @@
 
 (defn ^{:stratum 2} creatable? [context {:keys [request] :as record}]
   (and (readable? context record)
-       (= (select-keys request [:plan-ref :plan-digest]) (get-in context [:targets :plan]))
+       (= (dissoc request :version :key) (get-in context [:targets :plan]))
        (permits? context record :sandbox/create :sandbox/project (:project request))
        (permits? context record :sandbox/plan :sandbox/definition (:definition request))
        (permits? context record :sandbox/use :sandbox/dataset (:dataset request))))

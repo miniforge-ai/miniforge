@@ -18,7 +18,8 @@ Retries must preserve the operation ID and the remaining parent budget across re
 
 - Bind the authenticated tenant, caller, principal and original session to a pinned
   plan and resolved targets. On first use, supply the trusted resolver's plan
-  reference and digest in `[:targets :plan]`. Check both against the request.
+  reference, digest, project, definition and dataset IDs in `[:targets :plan]`.
+  Compare all five fields with the request. Never build this pin from client input.
   Verify authoritative creators, creation rights and
   operation visibility before inserting independent task and environment IDs.
 - Require the same human and fresh read rights before confirming a retry or

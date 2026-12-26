@@ -36,6 +36,9 @@
                      (assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))
                      (assoc request :project (random-uuid))]]
           (is (anomaly/anomaly? (admission/record-create! db context bad))))
+        (is (anomaly/anomaly? (admission/record-create! db (update-in context [:targets :plan] dissoc :project) request)))
+        (doseq [k [:project :definition :dataset]]
+          (is (anomaly/anomaly? (admission/record-create! db (assoc-in context [:targets :plan k] (random-uuid)) request))))
         (doseq [names [["status"] ["plan" "use" "status"] ["create" "use" "status"]
                        ["create" "plan" "status"] ["create" "plan" "use"]]]
           (is (anomaly/anomaly? (admission/record-create! db (assoc context :snapshot (snapshot names)) request))))
