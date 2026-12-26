@@ -91,11 +91,11 @@
 
 (defn ^{:stratum 0} failure-lines
   "The lines check-all! prints under REPORT for a task whose entry
-   namespaces did not load: a header, the captured output with REPO-ROOT's
-   path taken out before its lines are picked, so a message that names a
-   file reads the same in every checkout (under :findings, only its lines
-   that name the cause, or every line when none does, each after the
-   task's name, so one task's cause never matches another's), and, when
+   namespaces did not load: a header; the captured output's non-blank
+   lines with REPO-ROOT's path taken out, the failure the child printed
+   shown as its cause-lines; under :findings, those cause-lines alone when
+   the child printed one, or else every output line, each after the task's
+   name, so one task's cause never matches another's; and, when
    that output names a namespace a brick under REPO-ROOT holds and the
    task's :extra-paths lack that brick's src directory, a line that names
    it. The line names src alone, so a resources directory added to the
@@ -105,16 +105,16 @@
                            (remedy/extra-paths-for repo-root))
         lacking?  (some (complement (set listed)) paths)
         path-list (str/join " " (map pr-str paths))
-        streams   (map #(remedy/without-root repo-root %) [out err])
-        causes    (into [] (mapcat remedy/cause-lines) streams)
+        lines-of  #(->> (remedy/without-root repo-root %)
+                        str/split-lines
+                        (remove str/blank?))
+        causes    (some->> (failure/failure-chain err) (failure/cause-lines repo-root) seq)
+        output    (concat (lines-of out) (or causes (lines-of err)))
         cause     #(msg/system :log/entry-namespaces-cause {:task task :cause %})
         shown     (cond
-                    (not= :findings report) (remove str/blank? streams)
-                    (seq causes)            (map cause causes)
-                    :else                   (->> streams
-                                                 (mapcat (comp str/split-lines str))
-                                                 (remove str/blank?)
-                                                 (map cause)))]
+                    (not= :findings report) output
+                    causes                  (map cause causes)
+                    :else                   (map cause output))]
     (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
                   shown)
       lacking? (conj (msg/system :log/extra-paths-remedy
