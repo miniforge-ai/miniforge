@@ -42,13 +42,16 @@
                                    (store/confirm-entry! db dataset-key row)
                                    row)]
         (if (= confirmed row)
-          {:revision revision :rows (:rows entry)}
+          {:revision revision :rows (:rows entry) :confirmed confirmed}
           (dataset/unavailable)))
       (dataset/unavailable))))
 
-(defn- ^{:stratum 1} publish! [db scope revision rows]
-  (anomaly/let-ok [written (store/write-entry! db dataset-key revision {:scope scope :rows rows})]
-    (assoc written :fingerprint (dataset/fingerprint rows))))
+(defn- ^{:stratum 1} publish! [db scope confirmed rows]
+  (let [value {:scope scope :rows rows}]
+    (anomaly/let-ok [written (if confirmed
+                               (store/replace-entry! db dataset-key confirmed value)
+                               (store/write-entry! db dataset-key nil value))]
+      (assoc written :fingerprint (dataset/fingerprint rows)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -59,9 +62,9 @@
 
 (defn ^{:stratum 2} replace! [db scope baseline expected]
   (if (= (:fingerprint baseline) (:fingerprint scope))
-    (anomaly/let-ok [{:keys [revision]} (current db scope)]
+    (anomaly/let-ok [{:keys [revision confirmed]} (current db scope)]
       (if (= expected revision)
-        (publish! db scope revision (:rows baseline))
+        (publish! db scope confirmed (:rows baseline))
         (dataset/unavailable)))
     (dataset/unavailable)))
 
@@ -70,8 +73,8 @@
     {:revision revision :orders (joined rows)}))
 
 (defn ^{:stratum 2} pay! [db scope id expected]
-  (anomaly/let-ok [{:keys [revision rows]} (current db scope)]
+  (anomaly/let-ok [{:keys [revision rows confirmed]} (current db scope)]
     (let [order (first (:orders rows))]
       (if (and (= expected revision) (= id (:id order)) (false? (:paid order)))
-        (publish! db scope revision (assoc-in rows [:orders 0 :paid] true))
+        (publish! db scope confirmed (assoc-in rows [:orders 0 :paid] true))
         (dataset/unavailable)))))

@@ -28,6 +28,8 @@ dataset. A payment in a clone must leave the source unchanged.
   tenant and approved baseline. Check that only payment state changed before
   joining orders to customers. Validate the scope and rows before requesting
   exact confirmation on durable stores.
+- Compare the confirmed value and revision under the write lock for payment
+  and reset. Reject journals before seeding, including pinned journals.
 - Seed only an unused store. Require the current application revision to pay
   an order or restore the baseline. Reject a different baseline before reading storage.
   A clone needs its own unused store.
@@ -42,7 +44,11 @@ read-only application query before declaring a real environment ready.
 
 ## Deployment Plan
 
-Register the component only in the opt-in environment project and development.
+Register this class 1 EDN interface only in the opt-in environment project and
+development. Require conditional replacement and, for durable stores, exact
+confirmation. Enroll and pin each protected file store. Give one service
+exclusive control of the directory and its ancestors. Drain every handle
+before maintenance. A value comparison cannot identify a physical directory.
 Call `resolve-orders-plan` before approval and again with the approved digest
 before allocation. It reproduces the baseline without opening storage. Even a
 canonical clock can be too early for the overdue-order calculation.

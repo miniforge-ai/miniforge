@@ -24,6 +24,7 @@
    [ai.miniforge.sandbox-data.orders-test :as sample]
    [clojure.test :refer [deftest is]])
   (:import
+   (java.io File)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)))
 
@@ -32,7 +33,10 @@
 (def ^{:stratum 0} plan {:data sample/recipe :pins (sample/pins)})
 
 (defn- ^{:stratum 0} refusing [backend]
-  (reify store/LedgerStore
+  (reify
+    store/ReplaceEntry
+    (replace-entry! [_ _ _ _] (anomaly/anomaly :fault "Fixture store unavailable" {}))
+    store/LedgerStore
     (read-entry [_ k] (store/read-entry backend k))
     (write-entry! [_ _ _ _] (anomaly/anomaly :fault "Fixture store unavailable" {}))
     (entries [_] (store/entries backend))))
@@ -40,7 +44,7 @@
 (defn- ^{:stratum 0} with-storage [f]
   (let [root (.toFile (Files/createTempDirectory "orders-" (make-array FileAttribute 0)))]
     (try
-      (f #(ledger/file-ledger (str root "/" %)))
+      (f #(ledger/file-ledger (str root "/" %)) #(File. ^File root ^String %))
       (finally (doseq [file (reverse (file-seq root))] (Files/delete (.toPath file)))))))
 
 (defrecord ^{:stratum 0} Scope [tenant environment fingerprint])
@@ -80,7 +84,7 @@
 
 (deftest ^{:stratum 2} independent-read-after-restart
   (with-storage
-    (fn [open]
+    (fn [open _]
       (let [binding-b (assoc binding-a :environment (random-uuid))
             a (data/seed-orders! (open "source") binding-a plan)
             b (data/seed-orders! (open "clone") binding-b plan)
@@ -123,7 +127,10 @@
 
 (deftest ^{:stratum 2} invalid-requests-never-touch-storage
   (let [calls (atom 0)
-        db (reify store/LedgerStore
+        db (reify
+             store/ReplaceEntry
+             (replace-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
+             store/LedgerStore
              (read-entry [_ _] (swap! calls inc) store/absent)
              (write-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
              (entries [_] (swap! calls inc) []))]
@@ -147,6 +154,8 @@
                     (read-entry [_ k] (store/read-entry db k))
                     (entries [_] (store/entries db))
                     (write-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
+                    store/ReplaceEntry
+                    (replace-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
                     store/DurableLedger
                     (durable? [_] true)
                     store/ConfirmEntry
@@ -169,13 +178,16 @@
 (deftest ^{:stratum 2} payment-wins-between-reset-read-and-write
   (let [db (ledger/memory-ledger)
         once (atom 0)
-        contested (reify store/LedgerStore
+        contested (reify
+                    store/LedgerStore
                     (entries [_] (store/entries db))
                     (read-entry [_ k] (store/read-entry db k))
-                    (write-entry! [_ k revision entry]
+                    (write-entry! [_ k revision entry] (store/write-entry! db k revision entry))
+                    store/ReplaceEntry
+                    (replace-entry! [_ k expected entry]
                       (when (= 1 (swap! once inc))
                         (is (= 2 (:ledger/revision (data/pay-order! db binding-a 4281 1)))))
-                      (store/write-entry! db k revision entry)))]
+                      (store/replace-entry! db k expected entry)))]
     (is (= 1 (:ledger/revision (data/seed-orders! db binding-a plan))))
     (is (= :anomalies.agent-environment/ledger-conflict
            (anomaly/subtype (data/reset-orders! contested binding-a plan 1))))
@@ -184,7 +196,10 @@
 
 (deftest ^{:stratum 2} reject-non-data-scope
   (let [calls (atom 0)
-        db (reify store/LedgerStore
+        db (reify
+             store/ReplaceEntry
+             (replace-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
+             store/LedgerStore
              (entries [_] [])
              (read-entry [_ _] (swap! calls inc) store/absent)
              (write-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 1}))]
@@ -192,3 +207,41 @@
       (is (= :invalid-input (:anomaly/type (data/seed-orders! db bad plan))))
       (is (= :invalid-input (:anomaly/type (data/outstanding-orders db bad)))))
     (is (zero? @calls))))
+
+(deftest ^{:stratum 2} replacement-between-confirmation-and-write
+  (doseq [act [#(data/pay-order! % binding-a 4281 1)
+               #(data/reset-orders! % binding-a plan 1)]]
+    (with-storage
+      (fn [open path]
+        (let [db (open "first")
+              foreign (open "second")
+              scope (assoc binding-a :environment (random-uuid))
+              changing (reify
+                         store/LedgerStore
+                         (entries [_] (store/entries db))
+                         (read-entry [_ k] (store/read-entry db k))
+                         (write-entry! [_ k rev entry] (store/write-entry! db k rev entry))
+                         store/ReplaceEntry
+                         (replace-entry! [_ k expected entry] (store/replace-entry! db k expected entry))
+                         store/ConfirmEntry
+                         (confirm-entry! [_ k row]
+                           (let [result (store/confirm-entry! db k row)]
+                             (is (.renameTo ^File (path "first") (path "saved")))
+                             (is (.renameTo ^File (path "second") (path "first")))
+                             result)))]
+          (is (= 1 (:ledger/revision (data/seed-orders! db binding-a plan))))
+          (is (= 1 (:ledger/revision (data/seed-orders! foreign scope plan))))
+          (let [before (store/entries foreign)]
+            (is (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype (act changing))))
+            (is (= before (store/entries db)))))))))
+
+(deftest ^{:stratum 2} unsupported-pinned-journal-cannot-be-seeded
+  (let [root (.toFile (Files/createTempDirectory "order-journal-" (make-array FileAttribute 0)))]
+    (try
+      (let [journal (ledger/journal-ledger (str root))
+            pin (store/store-identity! journal true)
+            pinned (ledger/pin-store journal pin)]
+        (is (ledger/durable? pinned))
+        (is (= :invalid-input (:anomaly/type (data/seed-orders! pinned binding-a plan))))
+        (is (empty? (store/entries journal))))
+      (finally (doseq [file (reverse (file-seq root))] (Files/delete (.toPath file)))))))

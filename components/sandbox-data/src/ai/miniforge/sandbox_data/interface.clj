@@ -29,7 +29,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} valid? [db scope]
-  (and (satisfies? store/LedgerStore db)
+  (and (satisfies? store/LedgerStore db) (satisfies? store/ReplaceEntry db)
        (or (not (ledger/durable? db)) (satisfies? store/ConfirmEntry db))
        (dataset/valid-scope? scope)))
 
