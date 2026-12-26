@@ -164,7 +164,14 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 |---|---|---|---|---|
 | blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and run declared formatters for :format | correctness+observation+dogfoodenabler |
 | high | ● | policy-enforcement | `lint-capability-base-commit-tools.spec.edn` — Run the :lint capability's declared tools from the base commit, without writing to the checkout | correctness |
+| high | ● | policy-enforcement | `policy-warnings-in-pr.spec.edn` — A PR lists what the policy gates found and did not block on | correctness+observation |
+| high | ● | policy-enforcement | `strict-finding-scope.spec.edn` — The policy gate has a strict finding scope | correctness |
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
+| medium | ● | policy-enforcement | `verdict-ledger.spec.edn` — Judge verdicts can be kept between runs | correctness+tokenconservation |
+| high | ○ | policy-enforcement | `repo-finding-scope.spec.edn` — A repository can ask for a stricter finding scope | correctness+ux |
+| medium | ○ | policy-enforcement | `hygiene-pass.spec.edn` — `mf hygiene` finds and fixes violations in old code | correctness+scale |
+| medium | ○ | policy-enforcement | `run-verdicts-in-ledger.spec.edn` — A run adds its judge verdicts to the ledger | observation+tokenconservation |
+| medium | ○ | policy-enforcement | `scan-judges-the-repo.spec.edn` — The semantic scan covers the whole repository, a part at a time | correctness+observation+tokenconservation |
 
 ## Theme — Git provider support (`git-providers`, status: planned)
 

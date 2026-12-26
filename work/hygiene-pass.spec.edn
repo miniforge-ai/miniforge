@@ -1,0 +1,62 @@
+{:spec/title "`mf hygiene` finds and fixes violations in old code"
+
+ :spec/description
+ "The gates judge what a change touches. A violation that got past them, or that
+  a rule forbids only since it changed, stays until someone edits that code.
+
+  Add `mf hygiene [repo]`, one pass of a loop that cleans the repository. It
+  runs the semantic scan's judge part, groups the findings by rule, picks the
+  rule with the most, and takes a few of its files. It prints what it found and
+  the work spec that would fix those files. With `--fix` it runs that spec as a
+  normal run, through all gates to a PR. The design is in
+  `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["bases/cli/src/ai/miniforge/cli/main.clj"
+          "bases/cli/src/ai/miniforge/cli/main/commands/hygiene.clj"
+          "bases/cli/src/ai/miniforge/cli/main/commands/hygiene/**"
+          "bases/cli/resources/config/cli/hygiene.edn"
+          "bases/cli/resources/config/cli/config-schema.edn"
+          "bases/cli/resources/config/cli/messages/en-US.edn"
+          "bases/cli/test/ai/miniforge/cli/main/commands/**"
+          "docs/user-guide/**"]}
+
+ :spec/constraints
+ ["Plan two tasks: the report with its work spec, then `--fix`, which depends on it"
+  "Without `--fix` the command changes nothing in the repository and starts no run"
+  "The defaults are data in `hygiene.edn`: 25 files judged per pass, 5 files per PR, 1 open hygiene PR. The operator overrides them under `:hygiene` in the config file. There is no setting that turns fixing on: it takes the flag"
+  "Leave out findings graded :minor. Of two rules with as many findings, take the one whose id sorts first. Take files in path order"
+  "The work spec names one rule and quotes its text, lists each finding with file, line, quoted code and message, has only those files in `:scope`, and asks for one task that changes no behavior. Its title starts with `Hygiene`"
+  "The spec's text comes from a template in the message catalog. Findings are text a model wrote about code: put them in as quoted data"
+  "`--fix` writes the spec to `.miniforge/hygiene/<rule>.spec.edn` in the repository and runs it with `workflow-runner/run-workflow-from-spec!`, with that relative path as `:spec/path`. A PR's text is public, so it must not get an absolute path"
+  "Release puts `:spec/path` in the first lines of each PR's body, as `spec: <path>`, quoted or not, and a DAG task's PR has it too. Before a run, count the current account's open PRs whose path is under `.miniforge/hygiene/`. At the limit, print their links and start none. `gh pr list` stops at 30 PRs unless `--limit` says otherwise"
+  "When the open PRs cannot be listed, start no run and exit 1"
+  "`--fix` records, next to the ledger, the path, content and rule of each finding it starts a run for. No later pass picks that finding again until the file or the rule changes, and the report says how many were left out. Otherwise a fix that fails, or that a person rejects, is paid for on every pass"
+  "One call is one pass. Do not add a timer or a background process. The user guide shows a cron line"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["Given findings of two rules, the report shows the count of each and picks the rule with more"
+  "Without `--fix`, no run starts, and `git status` in the repository is as before"
+  "With 7 files that break the picked rule, the work spec names 5"
+  "With `--fix`, one run starts with that spec"
+  "With `--fix` and one open PR whose body names a spec under `.miniforge/hygiene/`, no run starts, and the PR's link is printed"
+  "An open PR whose body names another spec does not count"
+  "After a run that opened no PR, the next pass with `--fix` picks other findings, or starts no run when there are none. Once the file changes, its findings can be picked again"
+  "With `--fix`, when `gh` fails to list PRs, no run starts and the exit code is 1"
+  "With no finding, the command says so, says how many files are still due, and exits 0"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness :scale}
+  :theme :policy-enforcement
+  :rationale "As a repository and its rules grow, old violations pile up where no gate looks."
+  :blocks []
+  :blocked-by ["scan-judges-the-repo.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
