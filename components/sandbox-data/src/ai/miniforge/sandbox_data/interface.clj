@@ -16,7 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-data.interface
-  "Reproducible logical rows for the fictional orders example."
+  "API surface class 1 (internal domain boundary).
+   Reproducible orders data for the trusted Sandbox service. The application
+   reader is an in-process Clojure callback. Inputs and results use EDN."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
