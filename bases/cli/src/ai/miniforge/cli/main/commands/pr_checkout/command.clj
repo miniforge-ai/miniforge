@@ -19,7 +19,8 @@
   "Runs git, with hooks off, and gh for `pr-checkout`, and prints their
    error when they fail. Both start without the variables that bind git to
    one repository, which a git hook exports, so they act on the directory
-   they are given."
+   they are given. Git reads the commit an id names, whatever the
+   repository's replace refs and grafts put in its place."
   (:require
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
@@ -34,14 +35,17 @@
 (defn ^{:stratum 0} git
   "The command line that runs git with `args` and hooks off."
   [& args]
-  (into ["git"] cat [pr-lifecycle/hooks-disabled-git-args args]))
+  (into ["git"] cat [release/pinned-object-args pr-lifecycle/hooks-disabled-git-args args]))
 
 (defn- ^{:stratum 0} run-command
   "Run `command`, a vector, in `dir` and return its `:exit`, `:out` and
    `:err`. When it cannot start, `:exit` is nil and `:err` says why."
   [dir command]
   (try+
-   (apply process/sh {:dir (str dir) :env (release/local-git-env)} command)
+   (apply process/sh {:dir (str dir) :env (release/local-git-env)
+                      ;; Also keeps out the variables in `process/*defaults*`.
+                      :extra-env release/pinned-object-env}
+          command)
    (catch java.io.IOException e
      {:exit nil :out "" :err (ex-message e)})))
 

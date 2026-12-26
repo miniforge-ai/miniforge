@@ -33,14 +33,16 @@ hook.
 |------|--------|
 | `cli/main/commands/pr_checkout.clj` | `gh-pr-head`, `checkout-pr!` and `push!`. |
 | `cli/main/commands/pr_checkout/command.clj` | Runs git with hooks off, and gh, and prints their errors. |
-| `cli/messages/en-US.edn` | Eight messages. |
+| `cli/messages/en-US.edn` | Seven messages. |
 | `pr_checkout_fixture.clj`, `pr_checkout_integration_test.clj` | Tests against a real bare origin and a clone of it. |
 
 `gh-pr-head` asks gh once for the PR's branch, its commit, and whether it is a
 fork's. `checkout-pr!` fetches origin's branch and checks that it is at that commit.
 It then makes the local branch there, or moves the one that exists with
 `git merge --ff-only`, and sets its upstream. `push!` pushes that branch to origin's
-branch of the same name, by full name.
+branch of the same name, by full name. It pushes to origin's URL: after a push to
+`origin` by name, git also moves any ref that the config maps the branch to, a local
+branch included.
 
 Both refuse, and say why, in these cases:
 
@@ -52,10 +54,13 @@ Both refuse, and say why, in these cases:
 is, as for a branch made anew after a merge, and one when the local branch has a
 commit the PR lacks. It never overwrites a file in the way, an ignored one included.
 
-`push!` also refuses when origin's config maps the PR's branch to a local one, which
-git moves after a push. It pushes only on top of the commit that was checked out, and
-only while origin's branch is still there, so it neither brings back a deleted branch
-nor undoes a rewind.
+`push!` pushes only on top of the commit that was checked out, and only while
+origin's branch is still there, so it neither brings back a deleted branch nor undoes
+a rewind.
+
+Git runs with `release/pinned-object-args` and `release/pinned-object-env`, so no
+replace ref or graft in the repository puts another commit in place of the one gh
+named.
 
 The review changed these things in what Miniforge wrote:
 
@@ -94,15 +99,17 @@ The review changed these things in what Miniforge wrote:
 7. Git has no fast-forward that names its branch. If another command switches
    branches just as the merge starts, the merge can move that other branch forward.
    The command then fails and says so.
+8. Since the push goes to origin's URL, settings kept under `remote.origin`, such as
+   a proxy for that remote alone, do not apply to it.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test`: 15 tests, 131 assertions, pass under Babashka.
+1. `pr_checkout_integration_test`: 17 tests, 146 assertions, pass under Babashka.
    CI runs them on the JVM.
-2. Forty-five breakages each fail a test. They include each refusal left out,
+2. Fifty-two breakages each fail a test. They include each refusal left out,
    another host accepted, submodules entered, an ignored file overwritten, a branch
-   reset or merged, a push without the lease, the inherited environment, and an
-   error not printed.
+   reset or merged, a push without the lease or to the remote's name, replace refs
+   and grafts obeyed, the inherited environment, and an error not printed.
 
 ## Deployment Plan
 
