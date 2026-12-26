@@ -37,7 +37,8 @@
       (is (not (contains? keys :default)))
       (is (contains? keys :minimal))
       (is (contains? keys :clojure))
-      (is (contains? keys :gateway) "so the gateway image is built here and never pulled, like a task image"))))
+      (is (contains? keys :gateway) "so the gateway image is built here and never pulled, like a task image")
+      (is (contains? keys :git-helper) "so the git helper image is built here and never pulled, like a task image"))))
 
 (deftest ^{:stratum 0} images-image-lookup-test
   (testing "image lookup returns the registered reference"
@@ -53,6 +54,8 @@
                                    "Dockerfile.task-runner-clojure"))
     (is (clojure.string/ends-with? (images/dockerfile :gateway)
                                    "Dockerfile.task-gateway"))
+    (is (clojure.string/ends-with? (images/dockerfile :git-helper)
+                                   "Dockerfile.git-helper"))
     (is (nil? (images/dockerfile :default))
         "Default entry has no Dockerfile — it is a base image, not a builder")))
 

@@ -35,4 +35,10 @@
  ;; images it is built here from its Dockerfile and never pulled.
  :gateway {:image       "docker.io/miniforge/task-gateway:latest"
            :dockerfile  "executor/docker/Dockerfile.task-gateway"
-           :description "Model gateway sidecar: the JDK base and bb, nothing else."}}
+           :description "Model gateway sidecar: the JDK base and bb, nothing else."}
+ ;; Not a capsule image: the git helper next to each capsule that has a
+ ;; repository runs from it (`oci-cli.git-helper`), whatever image the
+ ;; capsule uses. Built here from its Dockerfile and never pulled.
+ :git-helper {:image       "docker.io/miniforge/git-helper:latest"
+              :dockerfile  "executor/docker/Dockerfile.git-helper"
+              :description "Git helper: Alpine with git, gh, openssh-client and CA certificates."}}
