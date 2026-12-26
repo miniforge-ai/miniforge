@@ -233,6 +233,18 @@
       (is (empty? reads))
       (is (not (contains? state :pr-host))))))
 
+(deftest ^{:stratum 1} test-a-token-with-no-pr-is-still-scoped-to-its-origin
+  (testing "given a token, no PR to open and a GitHub Enterprise Server origin →
+            origin's URL is read and the token is dropped"
+    (let [[state calls] (sandbox-release ghes-origin :create-pr? false)]
+      (is (some #(str/includes? (first %) "get-url") calls))
+      (is (= ghes-host (:pr-host state)))
+      (is (nil? (:github-token state))))
+    (let [[state _ reads] (host-release ghes-origin :create-pr? false)]
+      (is (= [git/config-list-timeout-ms] reads))
+      (is (= ghes-host (:pr-host state)))
+      (is (nil? (:github-token state))))))
+
 (deftest ^{:stratum 1} test-a-stopped-origin-read-fails-the-release
   (testing "given a host read of origin's URL stopped at its deadline or interrupted →
             the release fails with the read's error, and gh is not checked"

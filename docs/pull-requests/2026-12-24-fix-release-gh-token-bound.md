@@ -18,9 +18,10 @@ host alone (`--hostname`) when the host is known, on the host and in
 the sandbox. This applies to a token from any source, the profile's
 `:tokens :github` and `MINIFORGE_GIT_TOKEN` included.
 
-The scope step reads origin's URL only when the release has a token. On
-the host that read is bounded by `git/config-list-timeout-ms`, and a
-read stopped at it, or interrupted, fails the release.
+The scope step reads origin's URL when the release has a token or opens
+a PR, and skips the read for a release with neither. On the host that
+read is bounded by `git/config-list-timeout-ms`, and a read stopped at
+it, or interrupted, fails the release.
 
 The release phase resolves the token
 (`release-publish/resolve-github-token`) from the run's options, then
@@ -177,11 +178,14 @@ Copilot's review of 50d28a1ed9:
    host-side timeout. It now runs through `git/bounded-exec!` under
    `git/config-list-timeout-ms`, and a timeout or an interrupt fails the
    release. The step skips the read only for a release with no token
-   and no PR to open. A token needs it, since the push uses the token
-   with or without a PR. A PR needs it for the host whose gh login is
+   and no PR to open. A PR needs it for the host whose gh login is
    checked: without `:pr-host`, `gh auth status` checks every host gh
    has a login for, so a no-token release to a GitHub Enterprise origin
-   would be checked against github.com's login too.
+   would be checked against github.com's login too. A token needs it
+   with or without a PR, so that the state leaving the step holds a
+   token only for a github.com origin. No step uses the token without a
+   PR (thread 5055810954 above), and the release phase resolves none
+   then, but a caller of the executor can pass one.
 3. Threads 5057301099, 5057301121 and 5057301133: `gh auth token`'s
    host, a push URL on another host, and the repository gh picks are
    the stacked PR's, `fix/release-token-destination`. Each is on main
@@ -280,8 +284,11 @@ Run with a temporary `MINIFORGE_HOME`:
     with a PR to open, no token and a GitHub Enterprise Server origin,
     origin's URL is read and gh's login is checked for that host alone.
     `test-a-release-with-no-token-and-no-pr-reads-no-origin` (new): with
-    no token and no PR, no URL is read and no `:pr-host` is set. Both
-    run on the host and in the sandbox.
+    no token and no PR, no URL is read and no `:pr-host` is set.
+    `test-a-token-with-no-pr-is-still-scoped-to-its-origin` (new): with a
+    token, no PR and a GitHub Enterprise Server origin, origin's URL is
+    read and the token is dropped. All three run on the host and in the
+    sandbox.
 19. `test-a-stopped-origin-read-fails-the-release` (new): a host read
     with `:timed-out?` or `:interrupted?` fails the release as
     `:origin-read-stopped` with the read's error, before any gh check.
@@ -289,7 +296,8 @@ Run with a temporary `MINIFORGE_HOME`:
 20. Mutants for items 17 to 19: the anomaly refused for every host; the
     anomaly not refused; the URL read without a token; a stopped read
     not failing the release; the read given no timeout; the read skipped
-    whenever there is no token, PR or not. Each must be caught.
+    whenever there is no token, PR or not; the read skipped whenever
+    there is no PR, token or not. Each must be caught.
 21. Item 10's test on the project's own `:integration` classpath, as
     CI runs it, and a source mutant: `enter-release` calling
     `prepare-release` without the token. It must be caught.
@@ -363,6 +371,12 @@ skipped whenever there is no token failed 6 assertions, in the PR
 test; the read never skipped failed 4, in the no-PR test. clj-kondo: 0
 errors, 0 warnings. `bb lint:stratum-files` passes and changes no
 file.
+
+With the token-and-no-PR test added: `github-token-scope-test` ran 10
+tests and 119 assertions, with 0 failures; the new test takes under
+1 ms. The read skipped whenever there is no PR failed 6 assertions, in
+the new test; skipped whenever there is no token, 6, in the PR test;
+never skipped, 4, in the no-PR test.
 
 ## Deployment Plan
 

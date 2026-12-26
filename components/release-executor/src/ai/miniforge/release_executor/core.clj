@@ -450,10 +450,13 @@
    stopped at that deadline or interrupted fails the release.
 
    STATE with no :github-token and no PR to open (:create-pr? false) is
-   returned as it is, and no URL is read. A token needs the read, since
-   the push uses it with or without a PR. A PR needs it too, token or
+   returned as it is, and no URL is read. A PR needs the read, token or
    not: `step-check-gh-auth` checks gh's login for :pr-host alone, and
-   without one for every host gh has a login for."
+   without one for every host gh has a login for. A token needs it with
+   or without a PR, so that a state leaving this step holds a token only
+   for a github.com origin. Every step that uses the token runs only
+   with a PR, and the release phase resolves no token without one, but
+   a caller of the executor can pass one."
   [state]
   (if (or (failed? state)
           (and (nil? (:github-token state)) (not (:create-pr? state))))
