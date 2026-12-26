@@ -55,6 +55,9 @@
 (defn- ^{:stratum 1} reject-other-callers [path proof authenticate]
   (doseq [bad [nil {:material/caller-id "operator"} (dissoc proof :material/signature)
                (assoc-in proof [:material/request :request/method] "POST")
+               (assoc-in proof [:material/request :request/target] "/v1/environments")
+               (assoc-in proof [:material/request :request/idempotency-key] "different")
+               (assoc-in proof [:material/request :request/body-sha256] (apply str (repeat 64 "a")))
                (assoc proof :material/principal-id (random-uuid))]]
     (is (anomaly/anomaly? (authenticate bad))))
   (doseq [invalid [(assoc owner :roles #{:admin})
@@ -87,6 +90,8 @@
       (spit (.toFile path) key-text)
       (reject-other-callers path proof authenticate)
       (reject-aliases dir path proof authenticate)
+      (let [expired (assoc proof :material/timestamp "1700000000")]
+        (is (anomaly/anomaly? (authenticate (assoc expired :material/signature (caller/request-signature key-text expired))))))
       (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwxr-x---"))
       (is (anomaly/anomaly? (authenticate proof)))
       (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwx------"))

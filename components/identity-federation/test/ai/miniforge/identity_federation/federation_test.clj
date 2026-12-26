@@ -21,6 +21,7 @@
    [ai.miniforge.identity-federation.interface :as federation]
    [ai.miniforge.relation-checker.interface :as checker]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -101,3 +102,61 @@
     (is (= 7 (get-in verified [:basis [issuer subject] :watermark])))
     (is (= 120 (get-in verified [:basis [issuer subject] :expires])))
     (is (not (contains? verified :signature)))))
+
+(deftest ^{:stratum 2} withdraw-one-source-during-a-session
+  (let [source [secondary subject]
+        other-custody (signing/memory-custody)
+        trust (get-in enrollment [:sources [issuer subject]])
+        both (assoc-in enrollment [:sources source] (assoc trust :custody other-custody))
+        live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110})
+        assertion-b (assertion other-custody (assoc facts :issuer secondary))
+        qualify (fn [update-a updated] (federation/qualify both updated [(assertion custody update-a) assertion-b]))
+        before (qualify facts live)
+        removed (qualify (assoc facts :revision 8 :groups #{})
+                         (-> live (update :revision inc) (assoc-in [:sources [issuer subject] :watermark] 8)))
+        actor (get-in both [:identity :identity/principal])]
+    (is (= :allow (check-access (:snapshot before) actor :sandbox/read environment)))
+    (is (= :deny (check-access (:snapshot removed) actor :sandbox/read environment)))
+    (is (= #{[secondary "developers"]} (get-in removed [:snapshot :assignments [:tenant person]])))
+    (is (anomaly/anomaly? (qualify facts (assoc-in live [:sources [issuer subject] :watermark] 8))))
+    (is (anomaly/anomaly? (federation/qualify both live [assertion-b])))))
+
+(deftest ^{:stratum 2} outage-and-temporary-elevation
+  (let [source [issuer subject]
+        isolated (assoc-in enrollment [:sources source :require-current?] false)
+        privileged (assoc-in enrollment [:sources source :require-elevation?] true)
+        checked (fn [config now claims]
+                  (federation/qualify config (assoc observation :now now) [(assertion custody claims)]))
+        temporary (assoc facts :elevated-until 111)]
+    (is (anomaly/anomaly? (checked enrollment 111 facts)))
+    (is (anomaly/anomaly? (checked privileged 110 facts)))
+    (is (anomaly/anomaly? (checked isolated 111 temporary)))
+    (is (anomaly/anomaly? (checked isolated 120 facts)))
+    (is (anomaly/anomaly? (checked isolated 109 facts)))
+    (is (= 111 (get-in (checked privileged 110 temporary) [:basis source :expires])))
+    (is (= 120 (get-in (checked isolated 119 facts) [:basis source :expires])))))
+
+(deftest ^{:stratum 2} preserve-issuer-and-tenant-boundaries
+  (let [asserted (assertion custody facts)
+        invalid-identity (assoc-in enrollment [:identity :identity/principal :principal/tenant-id] (random-uuid))]
+    (doseq [config [invalid-identity
+                    (assoc-in enrollment [:identity :identity/principal :principal/kind] :agent-instance)
+                    (assoc-in enrollment [:sources [issuer subject] :custody] (byte-array 32))]]
+      (is (anomaly/anomaly? (federation/qualify config observation [asserted]))))
+    (doseq [claims [(assoc facts :entitlement :admin) (assoc facts :groups #{"developers" "admin"})]]
+      (is (anomaly/anomaly? (federation/qualify enrollment observation [(assertion custody claims)]))))))
+
+(deftest ^{:stratum 2} unavailable-or-untrusted-signatures
+  (let [asserted (assertion custody facts)
+        unavailable (reify protocol/KeyCustody
+                      (key-id [_] (anomaly/anomaly :unavailable "offline" {}))
+                      (sign [_ _] (anomaly/anomaly :unavailable "offline" {}))
+                      (verify [_ _ _] (anomaly/anomaly :unavailable "offline" {})))
+        offline (assoc-in enrollment [:sources [issuer subject] :custody] unavailable)]
+    (doseq [invalid [(assertion (signing/memory-custody) facts)
+                     (assoc-in asserted [:signature :signature/key-id] "wrong")
+                     (assoc asserted :signature nil)
+                     (assoc asserted :signature (signing/sign custody facts))]]
+      (is (anomaly/anomaly? (federation/qualify enrollment observation [invalid]))))
+    (is (anomaly/anomaly? (federation/qualify offline observation [asserted])))
+    (is (anomaly/anomaly? (federation/qualify enrollment (assoc observation :sources {}) [asserted])))))
