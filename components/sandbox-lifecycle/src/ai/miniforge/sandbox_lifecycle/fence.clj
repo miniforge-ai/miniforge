@@ -18,50 +18,28 @@
 (ns ai.miniforge.sandbox-lifecycle.fence
   "Match a decoded fenced intent against the current protected environment."
   (:require
-   [ai.miniforge.sandbox-lifecycle.command :as command]
    [ai.miniforge.sandbox-lifecycle.inspection :as inspection]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} plain? [v]
-  (and (map? v) (not (record? v)) (not (sorted? v))))
-
-(def ^{:private true :stratum 0} actions
-  {"reset" :sandbox/reset "clone" :sandbox/clone "exec" :sandbox/exec
-   "write-file" :sandbox/write-file "preview" :sandbox/preview})
 
 (defn- ^{:stratum 0} check-action [action {:keys [checker snapshot principal]} row]
   (try+
     (checker snapshot principal action (:object row))
     (catch java.io.IOException _ :indeterminate)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} matches? [row body]
+(defn- ^{:stratum 0} matches? [row body]
   (and (= (:revision row) (get body "expectedRevision"))
        (= (:lease-id row) (get body "leaseId"))
-       (plain? (:lease row))
        (= (get-in row [:lease :lease/generation]) (get body "leaseGeneration"))))
 
-(defn- ^{:stratum 1} resolve-action [id request]
-  (when (and (string? id) (plain? request) (= 3 (count request)) (string? (:path request))
-             (string? (:key request)) (re-matches #"\A[A-Za-z0-9_-]{1,128}\z" (:key request)))
-    (let [[_ target verb] (re-matches #"\A/v1/environments/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/actions/([a-z-]{1,16})\z" (:path request))
-          body (:body request)]
-      (when (and (= id target) (actions verb) (plain? body) (plain? (get body "arguments"))
-                 ((command/validators verb) body))
-        (actions verb)))))
+;------------------------------------------------------------------------------ Layer 1
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} check-fence [id actor row request]
-  (if-let [action (resolve-action id request)]
-    (case (inspection/permission id actor row)
-      :allow (case (check-action action actor row)
-               :allow (if (matches? row (:body request)) (inspection/binding-status actor row) :conflict)
-               :deny :forbidden
-               :unavailable)
-      :indeterminate :unavailable
-      :not-found)
-    :invalid))
+(defn ^{:stratum 1} check-fence [action actor row request]
+  (case (inspection/permission actor row)
+    :allow (case (check-action action actor row)
+             :allow (if (matches? row (:body request)) (inspection/binding-status actor row) :conflict)
+             :deny :forbidden
+             :unavailable)
+    :indeterminate :unavailable
+    :not-found))

@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.inspection-test
   (:require
-   [ai.miniforge.sandbox-lifecycle.inspection :as inspection]
+   [ai.miniforge.sandbox-lifecycle.fence :as fence]
+   [ai.miniforge.sandbox-lifecycle.inspection :as current]
+   [ai.miniforge.sandbox-lifecycle.interface.inspection :as inspection]
    [clojure.test :refer [deftest is]])
   (:import (java.time Instant)))
 
@@ -108,3 +110,11 @@
                      (dissoc actor :confirm!)
                      (assoc actor :clock (constantly nil))]]
       (is (= {:environmentId id :revision 15} (inspection/inspect id context row))))))
+
+(deftest ^{:stratum 1} invalid-input-stops-at-the-public-interface
+  (let [{:keys [id actor row]} (fixture)]
+    (with-redefs [current/inspect (fn [& _] :unexpected)
+                  fence/check-fence (fn [& _] :unexpected)]
+      (is (= :not-found (inspection/inspect id nil row)))
+      (is (= :not-found (inspection/inspect id actor (assoc row :revision -1))))
+      (is (= :invalid (inspection/check-fence id actor row {}))))))

@@ -19,7 +19,8 @@
   "API surface class 1. Trusted standalone EDN ports for N5 inspection."
   (:require
    [ai.miniforge.sandbox-lifecycle.fence :as fence]
-   [ai.miniforge.sandbox-lifecycle.inspection :as inspection]))
+   [ai.miniforge.sandbox-lifecycle.inspection :as inspection]
+   [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -29,11 +30,17 @@
    confirms the holder and active controller lease on the checked object.
    Never cache the returned projection."
   [id actor row]
-  (inspection/inspect id actor row))
+  (if-let [checked (schema/checked-row id actor row)]
+    (inspection/inspect id actor checked)
+    :not-found))
 
 (defn ^{:stratum 0} check-fence
   "After authorized replay lookup, check a new decode-mutation result
    against current authority. Hold the commit fence. A match still needs
    any destination, policy, delegation, budget and provider checks."
   [id actor row request]
-  (fence/check-fence id actor row request))
+  (if-let [action (schema/resolve-action id request)]
+    (if-let [checked (schema/checked-row id actor row)]
+      (fence/check-fence action actor checked request)
+      :not-found)
+    :invalid))
