@@ -93,9 +93,14 @@
    the flag left set) and :logs sets the flag during a read of the logs.
    `throws` names the step that throws an IOException: :deliver. While
    the flag is set, every command ends at once with exit 130, as a real
-   one does. Returns `{:calls atom :stdin atom :timed f :process f}`."
-  [{:keys [fail never-ready? exits? interrupt throws] :or {fail #{}}}]
+   one does. Once stopped, the gateway's stdout ends with its drained
+   line, counting `requests` (default 1), unless `undrained?`. `timeouts`
+   holds each command's runtime timeout. Returns
+   `{:calls atom :stdin atom :timeouts atom :timed f :process f}`."
+  [{:keys [fail never-ready? exits? interrupt throws undrained? requests] :or {fail #{} requests 1}}]
   (let [calls    (atom [])
+        timeouts (atom {})
+        stopped  (atom false)
         stdin    (atom [])
         networks (atom {})
         sidecars (atom {})
@@ -134,9 +139,15 @@
                        (= "logs" a)
                        (do (when (and (= :logs interrupt) (compare-and-set! logs-read false true))
                              (.interrupt (Thread/currentThread)))
-                           {:exit 0 :out (if (and @delivered (not never-ready?))
-                                           (str "{:model-gateway/ready true}\n" (pr-str evidence-line) "\n")
-                                           "")})
+                           {:exit 0 :out (str (when (and @delivered (not never-ready?))
+                                                (str "{:model-gateway/ready true}\n" (pr-str evidence-line) "\n"))
+                                              (when (and @stopped (not undrained?))
+                                                (str (pr-str {:model-gateway/drained true
+                                                              :model-gateway/requests requests})
+                                                     "\n")))})
+
+                       (= "stop" a)
+                       (do (reset! stopped true) {:exit 0})
 
                        (= "inspect" a)
                        {:exit 0 :out (if exits? "false\n" "true\n")}
@@ -152,11 +163,13 @@
 
                        :else {:exit 0})))]
     {:calls    calls
+     :timeouts timeouts
      :stdin    stdin
      :networks networks
      :sidecars sidecars
-     :timed    (fn [_ms _d & args]
+     :timed    (fn [ms _d & args]
                  (swap! calls conj (vec args))
+                 (swap! timeouts assoc (first args) ms)
                  (if (.isInterrupted (Thread/currentThread))
                    {:exit 130 :out "" :err "FAKE interrupted"}
                    (merge {:out "" :err ""} (answer (vec args)))))
@@ -241,7 +254,7 @@
         net  (str capsule "-net")]
     (try
       (is (result/ok? r))
-      (is (= {:attempt attempt :sidecar side :networks [net] :capsule-attach [net]}
+      (is (= {:attempt attempt :sidecar side :drain-ms gateway/default-drain-ms :networks [net] :capsule-attach [net]}
              (dissoc record :program-dir)))
       (let [[create run deliver logs & more] @(:calls rt)]
         (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200"] (take 6 create)))
@@ -254,12 +267,16 @@
           "the secret goes to stdin, once")
       (is (not-any? #(some (fn [a] (or (str/includes? a token) (str/includes? a ((:value resolved))))) %) @(:calls rt))
           "no argv holds the token or the value")
-      (testing "release reads the evidence, then removes the sidecar, the network and the directory"
+      (testing "release stops the sidecar, reads the evidence, then removes the sidecar, the network and the directory"
         (reset! (:calls rt) [])
-        (let [released (with-runtime rt #(sidecar/release! podman record))]
+        (let [released (with-runtime rt #(sidecar/release! podman record))
+              id       (str side "-id")]
           (is (= {:released? true :evidence/model-gateway [evidence-line]} (:data released)))
-          (is (= [["logs" (str side "-id")]] (filter #(= "logs" (first %)) @(:calls rt)))
-              "the evidence is read from the sidecar that carries the label, by its id")
+          (is (= [["stop" "-t" "6" id] ["logs" id] ["rm" "-f" id]]
+                 (filter #(#{"stop" "logs" "rm"} (first %)) @(:calls rt)))
+              "stopped, read and removed in that order, by the id of the sidecar that carries the label")
+          (is (= (+ 6000 process/default-release-timeout-ms) (get @(:timeouts rt) "stop"))
+              "the stop's runtime timeout is its grace and the release timeout")
           (is (empty? @(:sidecars rt)))
           (is (empty? @(:networks rt)))
           (is (not (.exists (io/file program-dir))))))
@@ -457,3 +474,45 @@
       (is (empty? @(:sidecars rt)) label)
       (is (empty? @(:networks rt)) label)
       (is (not (.exists (io/file (:program-dir record)))) label))))
+
+(deftest ^{:stratum 2} test-release-keeps-the-evidence-only-when-the-gateway-drained-whole
+  (doseq [[opts why] [[{:undrained? true} {:reason :not-drained}]
+                      [{:requests 2} {:reason :count-mismatch :requests 2 :lines 1}]
+                      [{:requests 0} {:reason :count-mismatch :requests 0 :lines 1}]]]
+    (let [rt     (fake-runtime opts)
+          record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+          r      (with-runtime rt #(sidecar/release! podman record))]
+      (is (= {:released? true :evidence/model-gateway-unavailable why} (:data r)) (pr-str opts))
+      (is (empty? @(:sidecars rt)) (pr-str opts))
+      (is (empty? @(:networks rt)) (pr-str opts))
+      (is (not (.exists (io/file (:program-dir record)))) (pr-str opts))))
+  (testing "a stop the runtime fails or times out keeps its cause under :stop, without its stderr"
+    (doseq [[exit stop] [[1 {:reason :runtime-failed :exit 1}]
+                         [runtime-process/timeout-exit-code
+                          {:reason :timed-out :ms (+ 6000 process/default-release-timeout-ms)}]]]
+      (let [rt     (fake-runtime {})
+            record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+            rt2    (assoc rt :timed (let [f (:timed rt)]
+                                      (fn [ms d & args]
+                                        (if (= "stop" (first args))
+                                          {:exit exit :out "" :err (str "FAKE stop error " token)}
+                                          (apply f ms d args)))))
+            r      (with-runtime rt2 #(sidecar/release! podman record))]
+        (is (= {:released? true :evidence/model-gateway-unavailable {:reason :not-drained :stop stop}} (:data r))
+            (pr-str stop))
+        (is (not (str/includes? (pr-str r) token)) "the stop's stderr is not copied")
+        (is (empty? @(:sidecars rt)) (pr-str stop)))))
+  (testing "a record without a drain time is not stopped, gives :not-drained and is still removed"
+    (let [rt     (fake-runtime {})
+          record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+          r      (with-runtime rt #(sidecar/release! podman (dissoc record :drain-ms)))]
+      (is (= {:released? true :evidence/model-gateway-unavailable {:reason :not-drained}} (:data r)))
+      (is (not-any? #(= "stop" (first %)) @(:calls rt)))
+      (is (empty? @(:sidecars rt)))))
+  (testing "the declaration's :drain-ms sets the stop's grace and its timeout"
+    (let [rt     (fake-runtime {})
+          record (:data (with-runtime rt #(sidecar/start! podman (assoc-in (launch) [:resolved :declaration :drain-ms] 12500))))]
+      (is (= 12500 (:drain-ms record)))
+      (with-runtime rt #(sidecar/release! podman record))
+      (is (some #{["stop" "-t" "14" (str (:sidecar record) "-id")]} @(:calls rt)))
+      (is (= (+ 14000 process/default-release-timeout-ms) (get @(:timeouts rt) "stop"))))))

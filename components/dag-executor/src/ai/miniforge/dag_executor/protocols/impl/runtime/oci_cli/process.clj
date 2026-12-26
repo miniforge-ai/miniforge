@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
   "Runtime CLI invocation for the OCI-CLI executor: the command line for a
-   descriptor, timed runs of it, and the default timeouts."
+   descriptor, timed runs of it, what a failed run's exit code means, and
+   the default timeouts."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-input :as input]
@@ -25,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -68,6 +70,18 @@
   "Single-quote a shell argument."
   [s]
   (str "'" (str/replace s "'" "'\"'\"'") "'"))
+
+(defn ^{:stratum 0} exit-failure
+  "What a failed runtime call's `exit` means, as data that holds none of
+   its stderr: `:timed-out` with `ms`, the call's timeout; `:interrupted`;
+   `:capture-limit` with the runner's limit; else `:runtime-failed` with
+   the exit code."
+  [exit ms]
+  (condp = exit
+    runtime-process/timeout-exit-code      {:reason :timed-out :ms ms}
+    runtime-process/interrupted-exit-code  {:reason :interrupted}
+    runtime-process/output-limit-exit-code {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}
+    {:reason :runtime-failed :exit exit}))
 
 (defn ^{:stratum 0} stopping-drains
   "Drains for `process`'s stdout and stderr. A stream that passes the

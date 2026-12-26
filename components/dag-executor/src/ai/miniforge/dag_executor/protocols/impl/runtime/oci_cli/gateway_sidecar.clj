@@ -21,8 +21,9 @@
    data: the image id, the program directory, the gate on the sidecar's
    argv, then the networks and the sidecar with the acquisition's
    ownership label, the secret's delivery and the ready line. `release!`
-   reads the evidence and removes the sidecar, the networks and the
-   program directory, each resource only when it holds that label.
+   stops the sidecar, reads the evidence and removes the sidecar, the
+   networks and the program directory, each resource only when it holds
+   that label.
 
    No function here prints or returns the token or the value."
   (:require
@@ -34,12 +35,10 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
-    :refer [default-release-timeout-ms run-runtime-process-timed run-runtime-timed]]
+    :refer [default-release-timeout-ms exit-failure run-runtime-process-timed run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
-   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -108,25 +107,31 @@
       {:ids (vec (remove str/blank? (str/split-lines (str (:out listed)))))})))
 
 (defn ^{:stratum 0} read-evidence
-  "`{:evidence/model-gateway lines}` from the stdout of the owned sidecar
-   `id`, else `{:evidence/model-gateway-unavailable why}`: with no owned
-   sidecar, or when `logs` fails. The runner drops output past its capture
-   limit and fails, so evidence is whole or marked missing, never cut
-   short, and missing evidence never reads as a run that made no model
-   calls. `why` holds none of the runtime's stderr, which can carry the
-   sidecar's own."
-  [descriptor id]
+  "Stops the owned sidecar `id` with a grace from `drain-ms`, then reads
+   its stdout: `gateway/evidence`'s entry, else
+   `{:evidence/model-gateway-unavailable why}` with no owned sidecar or
+   when `logs` fails. The gateway drains on the stop signal. A stop that
+   fails, or none, for a record without a drain time, leaves no drained
+   line to read, so it gives `:not-drained`; a failed stop adds its own
+   failure under `:stop`, so the log tells a stop the runtime could not
+   make from a gateway that did not drain.
+   The runner drops output past its capture limit and fails, so evidence
+   is whole or marked missing, never cut short, and missing evidence never
+   reads as a run that made no model calls. `why` holds none of the
+   runtime's stderr, which can carry the sidecar's own."
+  [descriptor id drain-ms]
   (if-not id
     {:evidence/model-gateway-unavailable {:reason :no-sidecar}}
-    (let [{:keys [exit out]} (run-runtime-timed default-release-timeout-ms descriptor "logs" id)]
-      (if (zero? exit)
-        {:evidence/model-gateway (gateway/evidence out)}
-        {:evidence/model-gateway-unavailable
-         (condp = exit
-           runtime-process/timeout-exit-code      {:reason :timed-out :ms default-release-timeout-ms}
-           runtime-process/interrupted-exit-code  {:reason :interrupted}
-           runtime-process/output-limit-exit-code {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}
-           {:reason :runtime-failed :exit exit})}))))
+    (let [grace              (some-> drain-ms gateway/stop-grace-s)
+          stop-ms            (some-> grace (* 1000) (+ default-release-timeout-ms))
+          stopped            (when grace (run-runtime-timed stop-ms descriptor "stop" "-t" (str grace) id))
+          {:keys [exit out]} (run-runtime-timed default-release-timeout-ms descriptor "logs" id)
+          entry              (if (zero? exit)
+                               (gateway/evidence out)
+                               {:evidence/model-gateway-unavailable (exit-failure exit default-release-timeout-ms)})]
+      (if (and stopped (not (zero? (:exit stopped))) (:evidence/model-gateway-unavailable entry))
+        (assoc-in entry [:evidence/model-gateway-unavailable :stop] (exit-failure (:exit stopped) stop-ms))
+        entry))))
 
 (defn ^{:stratum 0} gated-argv
   "Ok `{:argv argv}`: the sidecar's `run` argv once `gateway-gate` passes
@@ -244,9 +249,10 @@
 (defn ^{:stratum 1} release!
   "Releases what `record` (`start!`'s) names, in §2.3's order after the
    capsule: finds the sidecar by its name and the record's ownership label
-   together, reads the gateway's evidence lines from it and removes it, by
-   id, then removes each network that carries the label, then the program
-   directory when its name records the same attempt. Another acquisition's
+   together, stops it, reads the gateway's evidence lines from it and
+   removes it, by id (§5.8.9), then removes each network that carries the
+   label, then the program directory when its name records the same
+   attempt. Another acquisition's
    resources stay, and its evidence is not read. Every step runs even when
    one before it fails, a failed read of the evidence included. It runs
    out of reach of an interrupt (`without-interrupt`): an interrupted
@@ -259,11 +265,11 @@
    not thrown, unless it is an Error or an interrupt. A failure carries
    the same entry in its data: once the sidecar is gone, a second release
    can only find `:no-sidecar`."
-  [descriptor {:keys [attempt sidecar networks program-dir]}]
+  [descriptor {:keys [attempt sidecar networks program-dir drain-ms]}]
   (without-interrupt
    (fn []
      (let [owned    (owned-sidecars descriptor sidecar attempt)
-           evidence (read-evidence descriptor (first (:ids owned)))
+           evidence (read-evidence descriptor (first (:ids owned)) drain-ms)
            removed  (and owned
                          (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
                                  (:ids owned)))
@@ -307,6 +313,7 @@
         dir     (get-in staged [:data :dir])
         record  {:attempt     attempt
                  :sidecar     sidecar
+                 :drain-ms    (gateway/drain-ms resolved)
                  :networks    (mapv :name (:networks topology))
                  :program-dir dir
                  :capsule-attach (:capsule-attach topology)}]

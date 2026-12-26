@@ -46,7 +46,8 @@
 ;; can break the event's framing. Every HEAD route is :local and every
 ;; :local response is 204, since the gateway's server adds a
 ;; Content-Length to any other response to HEAD. A backend without a
-;; :gateway cannot run its CLI in a governed capsule.
+;; :gateway cannot run its CLI in a governed capsule. :drain-ms is how
+;; long a stopped gateway waits for the requests in flight (§5.8.9).
 ;;
 ;; :catalog-backend names the model-catalog backend whose models a
 ;; single-provider backend serves (the Anthropic API serves the catalog's
@@ -102,6 +103,7 @@
            ;; lines end an event the cut left open.
            :stream-interrupted {:event "error"
                                 :data  {:type "error" :error {:type "api_error"}}}
+           :drain-ms           5000
            ;; Each takes the CLI off the gateway: the six pick a cloud
            ;; provider and ignore ANTHROPIC_BASE_URL, and
            ;; CLAUDE_CODE_USE_GATEWAY picks a cloud-gateway mode with its
