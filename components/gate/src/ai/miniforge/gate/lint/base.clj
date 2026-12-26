@@ -96,6 +96,9 @@
   (assoc run :out (str/join "\n" kept) :err ""))
 
 (defn- ^{:stratum 0} base-warning
+  "The warning for LINTER's run over FILES when the base reports all of it.
+   LINES are the whole run's: a linter says beside its findings how to
+   clear them."
   [linter files lines]
   (let [id      (get linter :id)
         output  (finding/cut finding/max-output-chars (str/join "\n" lines))
@@ -188,7 +191,7 @@
         printed?   (set (remove vector? (map base-key base-lines)))
         {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
     (cond
-      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning linter files excused)
+      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning linter files lines)
       (seq base-found) (base-noted (finding/run-error linter files (kept-run run kept)) base-found)
       :else (finding/run-error linter files run))))
 
