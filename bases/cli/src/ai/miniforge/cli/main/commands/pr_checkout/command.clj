@@ -50,6 +50,17 @@
    (catch java.io.IOException e
      {:exit nil :out "" :err (ex-message e)})))
 
+(def ^{:stratum 0} ^:private max-links
+  "The most links that Linux follows to open one path; macOS follows fewer."
+  40)
+
+(defn- ^{:stratum 0} work-tree
+  "The closest directory that has a `.git`, `dir` or one above it. Git looks
+   for the repository there too, but its config can move the work tree."
+  [dir]
+  (first (filter #(fs/exists? (fs/path % ".git"))
+                 (take-while some? (iterate fs/parent (fs/canonicalize dir))))))
+
 (defn- ^{:stratum 0} config-files
   "The files in `listed`, which `git config --list --show-origin -z` printed
    in the work tree `top`. Includes count, even when git does not read them."
@@ -63,6 +74,26 @@
                   (partition 2 (str/split listed #"\u0000")))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} in-work-tree
+  "The path in the work tree `top` that opening `path` goes through, or nil.
+   Follows one name after another, as a link on the way can lead into the
+   work tree and out again."
+  [top path]
+  (loop [dir (fs/root path), names (map str (fs/components path)), links 0]
+    (let [[name & more] names
+          place         (fs/path dir (str name))]
+      (cond
+        (nil? name)                          nil
+        (#{"." ".."} name)                   (recur (fs/canonicalize place) more links)
+        ;; Git lets no commit have a file under `.git`.
+        (and (= top dir) (not= ".git" name)) (apply fs/path dir names)
+        (fs/sym-link? place)                 (when (< links max-links)
+                                               (let [target (fs/read-link place)]
+                                                 (recur (if (fs/absolute? target) (fs/root target) dir)
+                                                        (concat (map str (fs/components target)) more)
+                                                        (inc links))))
+        :else                                (recur (fs/canonicalize place) more links)))))
 
 (defn ^{:stratum 1} exits-zero?
   "Whether `command` exits 0 in `dir`, for a git command that answers a
@@ -85,16 +116,17 @@
 
 (defn ^{:stratum 2} safe-config?
   "Whether the config at `dir` has no hook, which git runs even with
-   `core.hooksPath` off, and no file in the work tree. Prints what it found."
+   `core.hooksPath` off, no file that git opens through the work tree, and
+   no other directory for the work tree. Prints what it found."
   [dir]
   (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
     (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
     (let [run    #(run-or-report dir (apply git %&))
-          roots  (run "rev-parse" "--show-toplevel" "--absolute-git-dir")
-          listed (when roots (run "config" "--list" "--show-origin" "-z"))
-          [top git-dir] (map fs/canonicalize (some-> roots str/split-lines))
-          in-work-tree? #(and (fs/starts-with? % top) (not (fs/starts-with? % git-dir)))]
-      (when listed
-        (if-let [file (first (filter in-work-tree? (map fs/canonicalize (config-files top listed))))]
-          (display/print-error (messages/t :pr/checkout-config-file {:file file}))
-          true)))))
+          top    (some-> (run "rev-parse" "--show-toplevel") str/trim-newline fs/canonicalize)
+          listed (when top (run "config" "--list" "--show-origin" "-z"))
+          file   (when listed (some #(in-work-tree top %) (config-files top listed)))]
+      (cond
+        (nil? listed)               nil
+        (not= top (work-tree dir))  (display/print-error (messages/t :pr/checkout-config-work-tree {:path top}))
+        file                        (display/print-error (messages/t :pr/checkout-config-file {:file file}))
+        :else                       true))))
