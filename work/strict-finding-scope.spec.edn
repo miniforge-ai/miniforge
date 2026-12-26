@@ -1,0 +1,58 @@
+{:spec/title "The policy gate has a strict finding scope"
+
+ :spec/description
+ "The governance setting `[:policy-judge :policy-judge/finding-scope]` says
+  which judge findings block a change. It has two values, `:edited-lines` and
+  `:edited-forms`. Under both, a finding outside the forms the change edits
+  becomes a warning, so nobody has to fix what is wrong elsewhere in a file
+  they touch.
+
+  A repository that starts clean wants the opposite: a finding anywhere in a
+  changed file means that something got past the gate earlier.
+
+  Add a third value, `:changed-files`. Under it no finding is demoted for its
+  place, so each one in a changed file keeps its rule's enforcement. The
+  default does not change. The design is in
+  `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/gate/src/ai/miniforge/gate/policy_pack/finding_scope.clj"
+          "components/gate/src/ai/miniforge/gate/policy_pack/scope.clj"
+          "components/gate/src/ai/miniforge/gate/policy_pack.clj"
+          "components/gate/resources/config/gate/messages/en-US.edn"
+          "components/gate/test/ai/miniforge/gate/policy_pack_scope_test.clj"
+          "components/config/resources/config/governance/policy-judge.edn"
+          "components/config/resources/config/governance/digests.edn"
+          "specs/normative/N13-delta-rule-graph-delivery.md"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one, though it touches two components. The digest and the setting file must change together"
+  "Each entry of `finding-scope/scopes` gets a second key, `:demote-outside?`: true for `:edited-lines` and `:edited-forms`, false for `:changed-files`, whose `:demote-pre-existing?` is false too. `configured` still answers with the whole entry"
+  "In `scope/scope-entry`, a scope with `:demote-outside?` false gives back the entry with its findings placed (`placed`) and none demoted"
+  "`demotion/demote-minor` stays as it is: a finding the judge graded :minor is a warning under every scope"
+  "The message `:policy-pack/unknown-finding-scope`, the comment in `policy-judge.edn`, the docstrings in `finding_scope.clj`, `scope.clj` and `policy_pack.clj`, and the `Gate demotion` item in the N13 delta name the third value"
+  "`digests.edn` holds the sha256 of `policy-judge.edn`, comments included: compute it after the last edit of that file"
+  "New tests use the `check` helper in `policy_pack_scope_test.clj` with its `:finding-scope` option. The existing tests stay as they are"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["Under `:changed-files`, a finding outside the form a change edits blocks, and there is no warning for it"
+  "Under `:changed-files`, a finding inside an edited form that quotes code the base already had blocks"
+  "Under `:changed-files`, a finding graded :minor is a warning, wherever it is in the file"
+  "Under `:edited-lines` and `:edited-forms`, a finding outside the edited form is a warning"
+  "Loading the :policy-judge governance config prints no digest warning"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness}
+  :theme :policy-enforcement
+  :rationale "A repository that starts clean has no way to keep the gate from letting old findings through."
+  :blocks ["repo-finding-scope.spec.edn"]
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

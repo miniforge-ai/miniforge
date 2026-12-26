@@ -1,0 +1,69 @@
+{:spec/title "The semantic scan covers the whole repository, a part at a time"
+
+ :spec/description
+ "`mf scan --semantic` looks like a scan of the repository. It judges at most 5
+  files per rule (`:max-files-per-rule` in `semantic-analyzer/limits.edn`), the
+  first that Git lists. A rule without file globs has every tracked file in its
+  scope, so in this repository it is judged on files under `.calva`, `.claude`
+  and `.clj-kondo`, each time the same ones, and on no source file.
+
+  Judge the files that are due by the verdict ledger, up to a number per call,
+  and record the answers there. Report the findings the ledger holds for the
+  files as they are now, and how many files are still due. The design is in
+  `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/semantic-analyzer/**"
+          "components/policy-pack/src/ai/miniforge/policy_pack/**"
+          "components/policy-pack/test/ai/miniforge/policy_pack/**"
+          "components/gate/src/ai/miniforge/gate/policy_pack/rules.clj"
+          "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj"
+          "bases/cli/src/ai/miniforge/cli/main.clj"
+          "bases/cli/src/ai/miniforge/cli/main/commands/scan.clj"
+          "bases/cli/src/ai/miniforge/cli/main/commands/scan/semantic.clj"
+          "bases/cli/resources/config/cli/messages/en-US.edn"
+          "bases/cli/test/ai/miniforge/cli/**"
+          ".miniforge/config.edn"]}
+
+ :spec/constraints
+ ["Plan three tasks, each depending on the one before: move the test for acting rules to policy-pack and export `repo-key`; change the scan; remove the code the scan no longer calls. Together they are too large for one PR"
+  "Judge with the rules a gate acts on: enabled, resolved to the semantic detector, enforcement :hard-halt or :require-approval. `gate/policy_pack/rules.clj` has that test. Move it to `policy-pack`, and let the gate and the scan both call it"
+  "Judge with `analyze-rules-on-files`: each file apart, with all the rules it is due for, which is one judge call. Run 4 at a time, a number in `limits.edn`. Keep `:rules-refused` and the exit code: a rule the judge did not answer for makes the scan incomplete"
+  "`--max-files N` sets how many files one call of the scan judges. Its default, 25, is in `limits.edn`. A file that is due but over that number is not a refusal"
+  "Order the due files by the time the ledger says each was last sent to the judge: those never sent first, then the oldest, and by path where that is equal. A file the judge failed for stays due and goes to the back, so files that fail on every try cannot keep the scan from the rest"
+  "When an answer cannot be recorded, start no more judge calls, say why, and exit 1. The next scan would pay for the same files again"
+  "The repository's `.miniforge/config.edn` may name `:repo/scan-globs`. With them the scan judges only paths that match one. Set them for this repository to its Clojure sources and tests under `components`, `bases` and `projects`"
+  "The repository key for `ledger-dir` is what `dag-executor.scratch-gc-queue/repo-key` gives, the same for all worktrees of a clone. Export `repo-key` from the dag-executor interface. A directory outside any Git repository tracks no file, so there is nothing to judge"
+  "Name every path from the root of the work tree, in the ledger and in the report, as a run does. `selection/tracked-paths` names them from the directory it is given, so a scan of a directory below the root would judge its files a second time under other names. Given such a directory, judge and report only the files under it. The repository's config file is the one at the root, and its globs match paths from there"
+  "Read files as `judge/analyze-file-in-repo` does, with `scanner/read-in-repo`: never through a symbolic link, and only files Git tracks"
+  "Files of the size limit or more are not judged. Print their number"
+  "The scan was the only caller of `analyze-rules-parallel`, `analyze-rule` and `select-files-for-rule`. Remove what is left without one, `:max-files-per-rule` included, with its tests"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["With 8 files due and `--max-files 3`, three scans judge 3, 3 and 2 files, and a fourth makes no judge call"
+  "After one of the 8 files changes, the next scan judges that file only"
+  "After a rule's knowledge content changes, the files in its scope are judged again by that rule only"
+  "A scan reports the findings of files an earlier scan judged, and none for a content that is no longer there"
+  "The scan prints how many files it judged, how many are still due and how many are too large"
+  "A rule whose enforcement is :warn or :audit is not judged"
+  "With `:repo/scan-globs [\"src/**\"]`, a file outside `src` is not judged"
+  "After a scan of the whole repository, a scan of a directory below its root makes no judge call, and reports the findings of the files under that directory only, with the same paths"
+  "A judge failure leaves the file due and the scan incomplete"
+  "With 4 files due, `--max-files 2` and a judge that fails for the first two by path, the second scan judges the other two, and the third tries the first two again"
+  "When the ledger directory cannot be written, the scan starts no judge call after those already running, and exits 1"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness :observation :token-conservation}
+  :theme :policy-enforcement
+  :rationale "The scan reports a repository as judged after reading 5 files per rule."
+  :blocks ["hygiene-pass.spec.edn" "run-verdicts-in-ledger.spec.edn"]
+  :blocked-by ["verdict-ledger.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

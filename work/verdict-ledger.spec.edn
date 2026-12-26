@@ -1,0 +1,69 @@
+{:spec/title "Judge verdicts can be kept between runs"
+
+ :spec/description
+ "The LLM judge's answers live in an atom for the length of one run, as
+  `{[rule path content] violations}` (`semantic-analyzer/judge.clj`). A scan of
+  a whole repository takes many passes, and without a lasting record each pass
+  pays for every file again.
+
+  Add a ledger to `semantic-analyzer`: a directory of EDN files that holds
+  verdicts, each for one file content and what the judge was asked about one
+  rule. It answers which rules a file is still due for. When the file, the rule
+  or the judge's instructions change, the file is due again, and that is how a
+  changed rule reaches old code. The scan and the runs use it in later specs.
+  The design is in
+  `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/verdict_ledger.clj"
+          "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/interface.clj"
+          "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/limits.clj"
+          "components/semantic-analyzer/resources/config/semantic-analyzer/limits.edn"
+          "components/semantic-analyzer/resources/config/semantic-analyzer/messages/en-US.edn"
+          "components/semantic-analyzer/test/ai/miniforge/semantic_analyzer/verdict_ledger_test.clj"
+          "components/config/src/ai/miniforge/config/file.clj"
+          "components/config/src/ai/miniforge/config/interface/file.clj"
+          "components/config/test/ai/miniforge/config/file_test.clj"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one"
+  "`ledger-dir` gives the directory for a repository key: `verdicts/<first 16 hex digits of the key's sha256>` in the Miniforge home directory. Every other function takes the directory as an argument, and tests use a temp directory"
+  "One EDN file per judged path, `<hex digits of the path's sha256>.edn`. `config/sha256-hex` puts `sha256:` before the digits: leave that out of both names, since Windows refuses a colon in a file name. The file holds the path, the time the path was last sent to the judge, and `{[content-sha rule-sha] verdict}`"
+  "`rule-sha` is the sha256 of all the judge is asked about that rule: the system and user text that `prompts/build-batched-prompt` gives for that one rule with a fixed path and a fixed content, two different constants and neither empty. So the instructions around the rule are in it, and so is where the path and the content go. A change the judge would not see does not make a file due"
+  "A verdict holds the rule id, the time, the judge's model as the caller names it, and the findings: line, quoted code, message and grade. No findings is a verdict too"
+  "A violation with `:semantic/judge-failure` is not a verdict. A rule that has one for a file is not recorded for it. The time the path was sent is recorded all the same, even when every rule failed, and the ledger gives it back, nil for a path that was never sent. The scan orders files by it"
+  "Recording a path replaces its verdicts of the same content and rule, and drops those of other contents that are older than the days set in `limits.edn`, 30"
+  "Write with `config.interface.file/update-config!`, which reads, merges and replaces the file under a lock: two processes may record different rules for the same path"
+  "`update-config!` refuses a file that holds no EDN map. Do not replace such a file with `write-config!`: it takes the lock a second time, so of two processes that were both refused the later one drops the verdicts of the earlier. Give `update-config!` an optional third argument, `{:replace-unreadable? true}`, with which `f` gets nil for such a file under the same lock. Its other callers see no change"
+  "A file that cannot be read or is not one EDN map counts as no verdict, so its path is due. Return problems as anomalies, not exceptions"
+  "The interface docstring says that a gate must not read the ledger: a local run's agent can write to it"
+  "Do not change `judge.clj`, `core.clj` or `changed_files.clj`"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["After a verdict for a path, content and rule is recorded, that rule is not due for the path, and its findings are read back equal"
+  "Another content, and the same rule with other knowledge content, are due"
+  "A rule whose file globs change, and nothing else, is not due"
+  "After a change of `:batched-system`, `:batched-user` or `:batched-rule-item` in the judge's templates, and nothing else, every rule is due for every path. That holds for a change that only adds, moves or swaps `{{file-path}}` or `{{file-content}}`"
+  "The names of the ledger's directory and files hold only hex digits and `.edn`"
+  "A judge failure leaves its rule due, and the other rules of the same answer are recorded"
+  "After an answer in which every rule failed, all of them are due, and the time the path was last sent is the time of that answer"
+  "Recording a new content keeps a verdict of the old one that is 29 days old and drops one that is 31 days old"
+  "A ledger file that holds no EDN map makes its path due, and the next record replaces it"
+  "Two threads that record different rules for a path whose file holds no EDN map leave a file with both verdicts"
+  "`update-config!` without the third argument still refuses such a file and leaves it as it was"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:token-conservation :correctness}
+  :theme :policy-enforcement
+  :rationale "A pass over a whole repository costs too much to repeat for files and rules that did not change."
+  :blocks ["scan-judges-the-repo.spec.edn" "run-verdicts-in-ledger.spec.edn"]
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

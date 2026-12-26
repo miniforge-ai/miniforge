@@ -1,0 +1,62 @@
+{:spec/title "A repository can ask for a stricter finding scope"
+
+ :spec/description
+ "Which judge findings block a change is a setting of the operator, in
+  `~/.miniforge/config.edn`, and holds for every repository on the machine.
+  Strict mode fits one repository and not another.
+
+  Let a repository set `:repo/finding-scope` in its `.miniforge/config.edn`.
+  The stricter of that and the operator's setting applies. The gate reads the
+  file at the task's base commit, as `gate.lint.declaration/declaration` does
+  for linters, so a task cannot change its own check.
+
+  `mf init` writes `:repo/finding-scope :changed-files` for a repository that
+  has no commit yet, and for any other when called with `--strict`. The design
+  is in `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/gate/src/ai/miniforge/gate/**"
+          "components/gate/resources/config/gate/messages/en-US.edn"
+          "components/gate/test/ai/miniforge/gate/**"
+          "bases/cli/src/ai/miniforge/cli/main.clj"
+          "bases/cli/src/ai/miniforge/cli/main/commands/init.clj"
+          "bases/cli/resources/config/cli/messages/en-US.edn"
+          "bases/cli/test/ai/miniforge/cli/main/commands/**"]}
+
+ :spec/constraints
+ ["Plan two tasks: the gate, then `mf init`, which depends on it"
+  "From loosest to strictest the scopes are `:edited-lines`, `:edited-forms`, `:changed-files`. Keep that order in `finding_scope.clj` as data, once"
+  "`declaration` lists, reads and parses `.miniforge/config.edn` at a base commit. Move that part into a namespace both gates use, and leave the linter part where it is. The statuses `:unlisted` and `:unreadable` keep their meaning"
+  "The base is the one `scope/change-scope` resolves: `git-change/resolve-base` over `git-change/base-candidates`. With no checkout or no base, the operator's setting applies alone"
+  "A `:repo/finding-scope` that is no scope, and a config file that git lists but that cannot be read or parsed, fail the gate with `:policy-pack/finding-scope-invalid`, as a mistyped operator setting does. The message names the file"
+  "A repository setting looser than the operator's has no effect and is no error"
+  "`mf init` replaces an existing config file. It keeps the `:repo/finding-scope` that file has"
+  "`mf init` prints the scope it wrote, or, when it wrote none, that `--strict` sets one. A directory that is no Git repository gets none without `--strict`"
+  "`--strict` is a boolean option: in `mf init --strict <path>` the path is not its value"
+  "`init.clj` has four layers, one more than allowed. Make `config-path` one literal that uses no other definition, which leaves three"
+  "New emitted text goes in the message catalogs"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["With `:repo/finding-scope :changed-files` at the base commit and the operator at the default, a finding outside the edited form blocks"
+  "With `:repo/finding-scope :edited-lines` and the operator at `:changed-files`, that finding blocks too"
+  "A change that removes `:repo/finding-scope` from `.miniforge/config.edn` is still judged under it"
+  "An unknown `:repo/finding-scope` at the base commit fails the gate, and the message names the value and the file"
+  "`mf init` in a repository with no commit writes `:repo/finding-scope :changed-files`"
+  "`mf init` in a repository with a commit writes no `:repo/finding-scope`, and with `--strict` writes `:changed-files`"
+  "`mf init` on a config file with `:repo/finding-scope :edited-forms` keeps that value"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :ux}
+  :theme :policy-enforcement
+  :rationale "Strict mode is only usable when it can be on for one repository and off for another."
+  :blocks []
+  :blocked-by ["strict-finding-scope.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

@@ -1,0 +1,65 @@
+{:spec/title "A PR lists what the policy gates found and did not block on"
+
+ :spec/description
+ "The gates `:policy-verify` and `:policy-review` turn a judge finding that
+  predates the change, or that is minor, into a warning. The phase result keeps
+  it under `:phase/gate-warnings`, and the run's checkpoint has it. No later
+  step reads it for verify or review, so nobody who merges the PR sees it. On
+  2026-12-26 a run's verify recorded an exception thrown in an old test helper
+  this way, and neither its log nor any later phase named it.
+
+  Release already lists the reviewer's non-blocking issues in the PR, under
+  `Known issues (non-blocking)`. Add the policy gates' warnings to that list.
+  GitHub refuses a PR body of more than 65536 characters, and nothing limits the
+  body today, so also cut one that is too long.
+  The design is in `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/phase-software-factory/src/ai/miniforge/phase_software_factory/release_state.clj"
+          "components/phase-software-factory/resources/config/phase/defaults.edn"
+          "components/phase-software-factory/resources/config/phase/messages/en-US.edn"
+          "components/phase-software-factory/test/ai/miniforge/phase_software_factory/release_test.clj"
+          "components/release-executor/src/ai/miniforge/release_executor/pr_body.clj"
+          "components/release-executor/src/ai/miniforge/release_executor/pipeline.clj"
+          "components/release-executor/resources/config/release-executor/pr-body.edn"
+          "components/release-executor/resources/config/release-executor/messages/en-US.edn"
+          "components/release-executor/test/ai/miniforge/release_executor/**"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one"
+  "Read `[:execution/phase-results <phase> :phase/gate-warnings]` for `:verify` and then `:review`. It is a vector of `{:gate <keyword> :warnings [...]}`. Take the `:message` of each warning of the gates `:policy-verify` and `:policy-review` that has a `:code`, the rule's id. The warning that a run had no policy pack has none"
+  "Add them, each once, after the reviewer's own issues, to the `:review/warnings` of the `:review` artifact that `release_state.clj` builds. A plain string is a valid entry: `release-executor` renders it as it is"
+  "A review with no issue of its own still gets the artifact when a policy gate warned. The artifact also carries the reviewer's blocking findings on files outside the change, `:review/out-of-scope-observations`, and exists when there are only those: keep that. With no issue, no such finding and no policy warning, there is no `:review` artifact, as now"
+  "Keep the text of the added warnings under a limit set in `defaults.edn`, 20000 characters, so that they do not push the later sections out of the body. When some are left out, a last entry says how many and that the run's checkpoint has them"
+  "Cap the whole body too, whatever made it long: the reviewer's own issues have no limit. The place is `pipeline/with-provenance`, which both `step-create-pr` and `step-update-pr-body` call last. What it returns has at most the number of characters set in the new `pr-body.edn`, 60000, with the frontmatter, all sections and the notice counted, also for a body that already had its frontmatter. Cut a longer one at the end of a line. The notice is its last line: the body was cut, and the run's checkpoint has the review"
+  "Redact the body before the cut. A cut can split a secret, and then no redaction pattern matches what is left of it"
+  "Put the cap in the new namespace `release-executor.pr-body`: `pipeline.clj` has three layers already. Do not change `metadata.clj`, which has more than three"
+  "Leave `implement_context/prior-gate-warnings` as it is: the implementer is not asked to fix these"
+  "New emitted text goes in the message catalog"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["A `:policy-verify` warning in verify's result is in the `:review/warnings` of the release's `:review` artifact, also when the reviewer had no issue"
+  "A warning that verify and review both raised is there once"
+  "Warnings of other gates, and the one for a run without a policy pack, are not there"
+  "Warnings over the character limit are left out, and the last entry gives their number"
+  "With reviewer issues of 70000 characters and no policy warning, the body that `step-create-pr` sends has at most 60000, starts with the frontmatter and ends with the notice. The same holds for `step-update-pr-body`"
+  "A body of exactly 60000 characters is sent as it is, without the notice"
+  "A secret that lies across the place of the cut is not in the sent body, nor is a part of it"
+  "A review with only out-of-scope findings, in a run without policy warnings, has the same `:review` artifact as today"
+  "A run without policy warnings, reviewer issues and out-of-scope findings has no `:review` artifact"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :high
+  :axes #{:observation :correctness}
+  :theme :policy-enforcement
+  :rationale "The gate finds violations in old code and tells no one."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
