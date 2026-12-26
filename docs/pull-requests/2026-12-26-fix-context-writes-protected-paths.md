@@ -22,7 +22,7 @@ that a path stays inside the worktree.
    common dir and hooks dir as git names them, the git dir of a repository nested in the worktree, and the policy's
    protected paths, each by its own name or through a link, whether or not the link's target exists. A config
    directory counts in any letter case, as the policy's patterns do. A dangling link out of the worktree is refused
-   too.
+   too, and so is the write that would complete a new git dir (HEAD, objects and refs, or HEAD and commondir).
 2. `context_cache.clj`: `with-write-target` asks it before each write.
 3. `bases/mcp-context-server/bb.edn`: the agent component's resources, for config/agent/tool-policy.edn. It is a
    path, not a dependency, so nothing is resolved at start.

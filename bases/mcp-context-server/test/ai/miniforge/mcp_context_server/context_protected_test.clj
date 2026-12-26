@@ -235,6 +235,13 @@
   (testing "given a nested .git that is a link to nothing → where it leads is refused"
     (link! "later/.git" "meta")
     (is (refused? (context-write "later/meta/config"))))
+  (testing "given one that leads elsewhere, or none → the write that would complete a git dir is refused"
+    (link! "outer/.git" "../metadata")
+    (doseq [[dir parts completing] [["metadata" ["config" "HEAD" "objects/a"] "refs/a"]
+                                    ["bare" ["hooks/pre-commit" "refs/a" "objects/a"] "HEAD"]
+                                    ["linked-meta" ["HEAD"] "commondir"]]]
+      (is (not-any? #(:isError (context-write (str dir "/" %))) parts) dir)
+      (is (refused? (context-write (str dir "/" completing))) dir)))
   (testing "given a linked worktree → its files are written, its .git is not"
     (git! (file "repo") "commit" "-q" "--allow-empty" "-m" "seed")
     (git! (file "repo") "worktree" "add" "-q" (str (file "linked")))

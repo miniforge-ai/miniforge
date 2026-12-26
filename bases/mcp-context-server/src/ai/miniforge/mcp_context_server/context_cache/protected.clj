@@ -71,6 +71,11 @@
   "The lines a complete answer to `git-dir-args` has."
   3)
 
+(def ^{:stratum 0} ^:private git-dir-marks
+  "The entries by which git knows a git dir, its own or a linked worktree's.
+   It reads the config and hooks of no directory without them."
+  [["HEAD" "objects" "refs"] ["HEAD" "commondir"]])
+
 (def ^{:stratum 0} ^:private repository-env-vars
   "The variables that would make git answer for another repository."
   ["GIT_DIR" "GIT_WORK_TREE" "GIT_COMMON_DIR" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS" "GIT_CONFIG_COUNT"])
@@ -143,14 +148,17 @@
 
 (defn- ^{:stratum 1} in-a-git-dir?
   "True when `reached`, a canonical path in `root`, is where the `.git` of a
-   directory above it leads, or below there, or is in a directory with the
-   HEAD, objects and refs by which git knows a git dir. Git answers for the
-   worktree alone, so this is what finds the metadata of a repository
-   nested in it, and of a `.git` that is a link to nothing."
+   directory above it leads, or below there, or is in a directory that has
+   the `git-dir-marks`, or would once `reached` is written. Git answers for
+   the worktree alone, so this finds the metadata of a repository nested in
+   it. And since no write completes a git dir, one that a `.git` elsewhere
+   links to and that does not exist yet cannot be made here."
   [^Path root reached]
   (some (fn [dir]
-          (or (below (landing (io/file (str dir) ".git")) reached)
-              (every? #(.exists (io/file (str dir) %)) ["HEAD" "objects" "refs"])))
+          (let [entry (first (str/split (below dir reached) #"/"))
+                has?  #(or (.equalsIgnoreCase ^String % entry) (.exists (io/file (str dir) %)))]
+            (or (below (landing (io/file (str dir) ".git")) reached)
+                (some #(every? has? %) git-dir-marks))))
         (take-while #(below root %) (iterate #(.getParent ^Path %) reached))))
 
 (defn- ^{:stratum 1} linked-config?
