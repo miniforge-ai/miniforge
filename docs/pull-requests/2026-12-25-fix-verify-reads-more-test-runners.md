@@ -75,8 +75,8 @@ the `:tests-pass` gate fails a run that counted no tests.
 5. A Vitest run that is set to ignore unhandled errors fails when it has one.
 6. Failing tests are named in the summary only for clojure.test. For other
    runners the implementer gets the counts and the start and end of the output.
-7. pytest and Go summaries are read only at the start of a line, so not behind
-   a prefix that a tool such as Turborepo adds.
+7. A summary is read behind the prefix that a tool such as Turborepo adds to a
+   line. clojure.test's is not.
 8. A line that a pytest, Jest, Vitest, Go or Maven test prints counts if all of
    it looks like a summary. Text that only quotes one does not count.
 9. Verify reads stderr after stdout. A passing Clojure or Rust test that prints

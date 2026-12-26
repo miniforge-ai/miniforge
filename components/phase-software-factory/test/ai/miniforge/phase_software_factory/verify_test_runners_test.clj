@@ -72,7 +72,7 @@
    ["pytest skipped a test because it had `nothing to test`"
     "SKIPPED [1] test_a.py:3: nothing to test\n1 skipped in 0.01s\n"]
    ["pytest skipped tests whose reasons, and a test's print, quote other runners"
-    (str "1 passed in 0.01s on the previous attempt\n"
+    (str "1 passed in 0.01s on the previous attempt\nok  \tsetup complete\n--- PASS: the thing\n"
          "SKIPPED [1] a.py:3: Tests: 2 passed, 2 total\n"
          "SKIPPED [1] a.py:4:       Tests  2 passed (2)\n"
          "SKIPPED [1] a.py:5: Tests run: 2, Failures: 0, Errors: 0, Skipped: 0\n"
@@ -81,7 +81,7 @@
    ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
    ["go test in one directory matched no test"
-    "testing: warning: no tests to run\nPASS\nok  \tacme/pay\t0.012s\n"]
+    "setup testing: warning: no tests to run\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test found no test files" "?   \tacme/pay\t[no test files]\n"]
    ["Maven skipped every test" "[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 2\n"]])
 
@@ -133,13 +133,14 @@
          "Tests:       1 skipped, 2 todo, 5 passed, 8 total\n"
          "Snapshots:   0 total\nTime:        0.5 s\nRan all test suites.\n")
     5]
-   ["Jest in two workspaces"
+   ["five workspaces"
     (str "web:test: Tests:       3 passed, 3 total\npackages/api test: Tests:       4 passed, 4 total\n"
-         "[@acme/ui]: Tests:       1 passed, 1 total\n")
-    8]
+         "[@acme/ui]: Tests:       1 passed, 1 total\napi:test: === 2 passed in 0.01s ===\n"
+         "pay:test: [INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n")
+    15]
    ["pytest whose tests quote other runners' failures"
     (str "saw Test Suites: 1 failed, 1 total\nTest Suites: 1 failed\nsaw  Test Files  1 failed (1)\n"
-         "saw [INFO] BUILD FAILURE\n=== 2 passed in 0.01s ===\n")
+         "saw [INFO] BUILD FAILURE\n--- FAIL: the thing\nFAIL\ta/b\t3 of 4\n=== 2 passed in 0.01s ===\n")
     2]
    ["Vitest"
     " Test Files  1 passed (1)\n      Tests  3 passed | 1 expected fail | 1 skipped (5)\n   Start at  10:00:00\n"
@@ -197,6 +198,10 @@
    ["Cargo crashed before any summary, then pytest passed"
     (str "running 1 test\n=== 2 passed in 0.01s ===\n" cargo-crash)]
    ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
+   ["Cargo crashed in a workspace" (str "api:test: " cargo-run "api:test: " cargo-crash)]
+   ["pytest stopped in a workspace" "=== 2 passed in 0.01s ===\napi:test: !! Interrupted: 1 error !!\n"]
+   ["go test, broken build in a workspace" "=== 2 passed in 0.01s ===\napi:test: FAIL\ta/b [build failed]\n"]
+   ["Maven failed in a workspace" "=== 2 passed in 0.01s ===\napi:test: [INFO] BUILD FAILURE\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed"
     (str cargo-run clojure-run cargo-crash)]
@@ -238,7 +243,7 @@
            ["go test -v with every test skipped, then go test"
             "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\nok  \tacme/web\t0.010s\n"
             :verify/packages-passed {:package-count 1}]
-           ["go test, then no changed brick" "ok  \tacme/pay\t0.012s\nNo changed bricks\n"
+           ["go test in a workspace, then no changed brick" "api:test: ok  \tacme/pay\t0.012s\nNo changed bricks\n"
             :verify/packages-passed {:package-count 1}]
            ["go test, then pytest" "ok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n"
             :verify/tests-and-packages-passed {:pass-count 2 :package-count 1}]]]

@@ -26,12 +26,7 @@
 ;; Repeats are bounded, so a long line costs linear work.
 (def ^{:stratum 0} ^:private failed-cargo-binary-pattern
   "Cargo's line for a test binary that failed, crashed or did not build."
-  #"(?m)^error: (?:doc)?test failed, to rerun")
-
-(def ^{:stratum 0} ^:private failed-go-package-pattern
-  "A failed package's line, which ends with its time or with a reason such as
-   `[build failed]`."
-  #"(?m)^FAIL\t\S+(?:\t\d| \[)")
+  (re-pattern (str config/line-start "error: (?:doc)?test failed, to rerun")))
 
 (defn- ^{:stratum 0} line-pattern
   "A pattern for a line that starts with what the regex `text` matches."
@@ -77,11 +72,11 @@
    ;; pytest: `=== 1 failed, 2 passed, 1 xfailed in 0.12s ===`; -q drops the
    ;; `=`. An xfailed test may never have run, so it is not counted. A run
    ;; stopped early names the exception between exclamation marks.
-   {:summary  #"(?m)^(?:=+ )?(?=[^\n]{0,200}?\d (?:x?passed|x?failed|errors?|skipped)\b)(?:\d+ [a-z]+(?: [a-z]+)?, ){0,12}\d+ [a-z]+(?: [a-z]+)? in \d+\.\d+ ?s(?:econds)?(?: \([^)\n]{1,40}\))?(?: =+)?$"
+   {:summary  (line-pattern "(?:=+ )?(?=[^\\n]{0,200}?\\d (?:x?passed|x?failed|errors?|skipped)\\b)(?:\\d+ [a-z]+(?: [a-z]+)?, ){0,12}\\d+ [a-z]+(?: [a-z]+)? in \\d+\\.\\d+ ?s(?:econds)?(?: \\([^)\\n]{1,40}\\))?(?: =+)?$")
     :passed   #"(\d+) x?passed"
     :failures #"(\d+) failed"
     :errors   #"(\d+) errors?"
-    :broken   #"(?m)^(?:INTERNALERROR>|!+ (?:[\w.]*Interrupted:|KeyboardInterrupt|_pytest\.outcomes\.Exit))"}
+    :broken   (line-pattern "(?:INTERNALERROR>|!+ (?:[\\w.]*Interrupted:|KeyboardInterrupt|_pytest\\.outcomes\\.Exit))")}
    ;; Jest: `Tests:       1 failed, 2 passed, 3 total`. A suite that did not
    ;; load fails with no test counted.
    {:summary  (line-pattern "Tests: +(?:\\d+ [a-z]+, ){0,6}\\d+ total$")
@@ -95,22 +90,24 @@
     :failures #"(\d+) failed"
     :broken   (line-pattern "(?: Test Files  [1-9]\\d* failed[^\\n]* \\(\\d+\\)|     Errors  [1-9]\\d* errors?)$")}
    ;; Go names a package's tests only under -v, or when one fails, and then the
-   ;; package's own line. That line counts only when neither a named test, whose
-   ;; match ends in `: `, nor the warning that no test ran comes right before it.
-   ;; A subtest's line is indented and counts with its parent.
-   {:summary  #"(?m)^(?:--- (?:PASS|FAIL|SKIP): |(?:ok  |FAIL|\?   )\t[^\n]*)|testing: warning: no tests to run$"
-    :passed   #"(?m)^--- PASS"
-    :packages #"(?m)(?<!(?:: |to run)\n)^ok  \t(?![^\n]*\[no tests to run\])"
-    :failures #"(?m)^--- FAIL"
-    :broken   failed-go-package-pattern}
+   ;; package's own line, which ends with its time, `(cached)` or a reason such
+   ;; as `[build failed]`. That line counts only when neither a named test nor
+   ;; the warning that no test ran comes right before it. Text that a test's
+   ;; setup prints can start the warning's line. A subtest's line is indented
+   ;; and counts with its parent.
+   {:summary  (line-pattern "(?:--- (?:PASS|FAIL|SKIP): \\S+ \\(\\d+\\.\\d+s\\)|(?:ok  |FAIL|\\?   )\\t.*)$|testing: warning: no tests to run$")
+    :passed   #"--- PASS: "
+    :packages (re-pattern (str "(?<!(?:s\\)|to run)\\n)" config/line-start "ok  \\t\\S+\\t(?:\\d+\\.\\d+s|\\(cached\\))(?:\\tcoverage: .*| ?\\[.*\\])?(?<!\\[no tests to run\\])$"))
+    :failures #"--- FAIL: "
+    :broken   (line-pattern "FAIL\\t\\S+(?:\\t\\d+\\.\\d+s| \\[.*\\])$")}
    ;; Maven Surefire and Failsafe print one totals line per module. A class's
    ;; own line goes on to its elapsed time, so it is not counted again.
-   {:summary  #"(?m)^(?:\[[A-Z]+\] +)?Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+(?:, Flakes: \d+)?[ \t]*$"
+   {:summary  (line-pattern "(?:\\[[A-Z]+\\] +)?Tests run: \\d+, Failures: \\d+, Errors: \\d+, Skipped: \\d+(?:, Flakes: \\d+)?[ \\t]*$")
     :ran      #"run: (\d+)"
     :skipped  #"Skipped: (\d+)"
     :failures #"Failures: (\d+)"
     :errors   #"Errors: (\d+)"
-    :broken   #"(?m)^\[INFO\] BUILD FAILURE$"}])
+    :broken   (line-pattern "\\[INFO\\] BUILD FAILURE$")}])
 
 (defn- ^{:stratum 1} plain-text [output]
   (str/replace (str output) color-code-pattern ""))
