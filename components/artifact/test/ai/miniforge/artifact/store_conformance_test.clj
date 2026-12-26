@@ -26,7 +26,7 @@
 (def ^{:private true :stratum 0} list-checks
   "The checks that a wrong list of links fails."
   #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/refused-link-changes-nothing
-    :check/changes-outlive-the-store :check/save-refused-to-others})
+    :check/changes-outlive-the-store :check/save-refused-to-others :check/artifacts-read-back})
 
 (def ^{:private true :stratum 0} secret
   "What no result may repeat."
@@ -124,6 +124,19 @@
                 sut/save-refused)]
     (assoc made :save-as-other! link!)))
 
+(defn- ^{:stratum 0} joining-seen-links
+  "A target whose stores keep the links of what they replace only when they
+   saved or loaded it themselves."
+  []
+  (let [held (atom {})
+        read-in (fn [seen store id] (swap! seen conj id) (p/load-artifact store id))
+        save-in (fn [seen store {:artifact/keys [id] :as artifact}]
+                  (when-not (@seen id) (swap! held update id dissoc :artifact/parents :artifact/children))
+                  (swap! seen conj id)
+                  (p/save store artifact))
+        store-with (fn [seen] (tg/answering (tg/map-store held (atom false)) {:save (partial save-in seen) :load (partial read-in seen)}))]
+    {:open #(store-with (atom #{}))}))
+
 (defn- ^{:stratum 0} silent-when-unchanged
   "A target whose stores close with nil when nothing was saved in them."
   []
@@ -186,16 +199,19 @@
     #{:check/save-replaces-all-but-links :check/changes-outlive-the-store}]
    ["drops an artifact's own links" #(target {:save (fn [store a] (p/save store (dissoc a :artifact/parents)))}) list-checks]
    ["lists a link twice" #(listing :artifact/children (fn [ids] (into ids ids))) list-checks]
+   ["lists a link twice that its first save gave twice" #(tg/saving-by (fn [stored a] (if stored (tg/joined-links stored a) a)))
+    #{:check/artifacts-read-back}]
+   ["loses the links of an artifact it had not read when a save replaces it" joining-seen-links #{:check/changes-outlive-the-store}]
    ["lists a link twice that two saves gave" #(tg/saving-by (partial tg/joined-links vec))
-    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
+    #{:check/artifacts-read-back :check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["puts the links a save names in place of those it has"
     #(tg/saving-by (fn [stored a] (merge (select-keys stored [:artifact/parents :artifact/children]) a)))
-    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
+    #{:check/artifacts-read-back :check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["hides the links a save gave behind those it linked" hiding-saved-links
     #{:check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["loses the links when a save gives none"
     #(tg/saving-by (fn [stored a] (cond->> a (or (:artifact/parents a) (:artifact/children a)) (tg/joined-links stored))))
-    #{:check/links-listed-on-both-sides}]
+    #{:check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["lists links in a set" #(listing :artifact/children set) list-checks]
    ["shows a link on the parent's side alone" #(listing :artifact/parents empty) list-checks]
    ["lists one child of several" #(listing :artifact/children (partial into [] (take 1)))

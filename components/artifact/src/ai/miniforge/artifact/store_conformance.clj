@@ -25,14 +25,17 @@
 
 (defn ^{:stratum 0} read-back
   "A save returns the artifact's id, and the artifact loads as it was
-   saved, one with a nil field included."
+   saved, one with a nil field included. A link that a save gives twice is
+   listed once."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [artifacts [(t/artifact {}) (t/artifact {:artifact/content nil})]
-            ids? (= (map :artifact/id artifacts) (t/saved-ids store artifacts))
+      (let [links {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}
+            artifacts [(t/artifact {}) (t/artifact {:artifact/content nil}) (t/artifact links)]
+            linked-twice (update artifacts 2 #(merge-with into % links))
+            ids? (= (map :artifact/id artifacts) (t/saved-ids store linked-twice))
             detail {:ids? ids? :read? (mapv (partial t/holds? store) artifacts)}]
-        [(= {:ids? true :read? [true true]} detail) detail]))))
+        [(= {:ids? true :read? [true true true]} detail) detail]))))
 
 (defn ^{:stratum 0} save-replaces
   "A second save returns the id too, and replaces the artifact, a field it
@@ -107,7 +110,8 @@
   "Once `close` returns true, a store opened next has the last save of
    each artifact and every link, whether a save or `link` gave it, before
    the last save or after, and its queries find them. It has no changes
-   to keep, so its own `close` returns true too."
+   to keep, so its own `close` returns true too. The links stay when the
+   first thing a store does is save the artifact again."
   [{:keys [open]}]
   (let [[ancestor child-1 child-2] (repeatedly random-uuid)
         [parent child late] (map (comp t/artifact (partial merge {:artifact/type :spec}))
@@ -127,8 +131,9 @@
         [seen closed-again] (t/closing (open)
                               (fn [reopened] {:held (mapv (partial t/holds? reopened) kept)
                                               :found (t/found reopened {:artifact/type :spec} kept)}))
-        detail (assoc seen :linked (mapv true? linked) :closed (mapv true? [closed closed-again]))]
-    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1]} detail) detail]))
+        resaved? (t/using open (fn [store] (t/saved-ids store [late]) (t/holds? store (peek kept))))
+        detail (assoc seen :linked (mapv true? linked) :closed (mapv true? [closed closed-again]) :resaved? resaved?)]
+    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1] :resaved? true} detail) detail]))
 
 (defn ^{:stratum 0} lost-change-told
   "A store cut off from its storage does not say it kept a save: the save
