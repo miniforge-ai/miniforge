@@ -49,7 +49,7 @@
 
 (deftest ^{:stratum 0} test-the-sidecar-argv-holds-no-secret-and-is-hardened
   (let [argv (gateway/sidecar-run-args (descriptor/make-descriptor {:runtime-kind :podman})
-                                       "sha256:0123" "sc" "net" "attempt-1" "/h")]
+                                       "sha256:0123" "sc" ["net"] "attempt-1" "/h")]
     (is (= ["run" "-d" "--pull=never" "--name" "sc" "--label" "ai.miniforge.launch-attempt=attempt-1"
             "--network" "net"]
            (subvec argv 0 9)))

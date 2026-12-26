@@ -129,4 +129,12 @@
   :gateway/image-env-unreadable
   "Cannot read the ENV of image {image}, so a model gateway launch cannot blank a credential it sets. Nothing was created."
   :gateway/provider-mode-unsupported
-  "{variable} is set for the capsule. It makes the agent CLI call another provider and bypass the model gateway, which a governed run requires. Unset it. Nothing was created."}}
+  "{variable} is set for the capsule. It makes the agent CLI call another provider and bypass the model gateway, which a governed run requires. Unset it. Nothing was created."
+  :gateway/needs-network
+  "The {backend} CLI needs the model gateway, and the :none network profile allows no network. Use :standard or :restricted for a governed run."
+  :gateway/profile-forbidden
+  "A governed launch with a model gateway cannot use the {profile} network profile. Use :standard or :restricted."
+  :gateway/capability-missing
+  "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
+  :gateway/gate-refused
+  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."}}
