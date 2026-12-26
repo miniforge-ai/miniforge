@@ -115,3 +115,6 @@
                             :logger        logger})))
    (catch Exception e (dag/err :git-failed (fix-stage/error-text e)))
    (catch map? _ (dag/err :git-failed (fix-stage/error-text (:throwable &throw-context))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (commit-and-push! {:worktree-path "/path/to/worktree" :branch "task-1" :base-branch "main" :artifact {:code/files []} :message "feat: b"}))
