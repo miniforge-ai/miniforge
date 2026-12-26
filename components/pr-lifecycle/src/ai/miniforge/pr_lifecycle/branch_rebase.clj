@@ -34,7 +34,6 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
-   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [slingshot.slingshot :refer [try+]]))
@@ -44,15 +43,14 @@
 (defn- ^{:stratum 0} fetch!
   "Fetch `ref` from origin under a network call's deadline. No ref moves."
   [worktree-path ref]
-  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
-    (let [{:keys [exit err]} (release/run-bounded
-                              (into ["git"] (concat fix-stage/fix-git-args
-                                                    ["-c" "fetch.bundleURI=" "fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
-                              {:dir (str worktree-path)
-                               :env (fix-stage/git-env (release/local-git-env) nil)})]
-      (if (zero? exit)
-        (dag/ok ref)
-        (dag/err :fetch-failed (str err))))))
+  (let [{:keys [exit err]} (release/run-bounded
+                            (into ["git"] (concat fix-stage/fix-git-args
+                                                  ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
+                            {:dir (str worktree-path)
+                             :env (fix-stage/git-env (release/local-git-env) nil)})]
+    (if (zero? exit)
+      (dag/ok ref)
+      (dag/err :fetch-failed (str err)))))
 
 (defn- ^{:stratum 0} remote-tip
   "dag/ok of the commit `branch` names on origin, or dag/err."
@@ -94,7 +92,7 @@
    [{objects :data} (replay/git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")
     {found :data} (origin-config/checked worktree-path)
     _approved (origin-config/push-approved worktree-path found)]
-   (let [push (release/push-commit! worktree-path sha branch nil git-dir/hooks-disabled-args
+   (let [push (release/push-commit! worktree-path sha branch nil fix-stage/fix-git-args
                                     {:objects objects} tip)]
      (if (schema/succeeded? push)
        (dag/ok sha)
@@ -108,6 +106,7 @@
    not read from FETCH_HEAD, which any process in the worktree can write."
   [worktree-path base-branch]
   (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
+                    _checked (origin-config/checked worktree-path)
                     _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
     (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
 

@@ -61,7 +61,7 @@
    "remote.origin.receivepack" "remote.origin.vcs" "remote.--upload-pack=x.promisor" "credential.helper" "credential.https://user:p@ss@example.com.helper"
    "gc.recentobjectshook" "filter..clean" "filter.x.clean" "filter.x.smudge" "filter.x.process" "lfs.extension.x.clean"
    "lfs.extension.x.smudge" "lfs.customTransfer.x.path" "lfs.customTransfer.x.args" "gpg.program" "gpg.openpgp.program"
-   "gpg.x509.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand"])
+   "gpg.x509.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand" "promisor.acceptfromserverurl"])
 
 (defn- ^{:stratum 0} with-global-config
   "The answer of `f` while `settings` are all that git reads outside `repo`,
@@ -528,10 +528,10 @@
           [["a config that has a rebase move the branches in its range" #(git! % "config" "rebase.updateRefs" "true") identity]
            ["a config that has a fetch of the base move it"
             #(git! % "config" "--add" "remote.origin.fetch" (str "+refs/heads/" base-branch ":refs/heads/stacked")) identity]
-           ["the config of a partial clone, without a file of the base, that has a fetch read a bundle first"
+           ["the config of a partial clone, without a file of the base, that has a fetch read a bundle first, and a push fetch"
             (fn [w]
               (git! w "bundle" "create" "-q" "../bundle" branch)
-              (doseq [[k v] {"remote.origin.promisor" "true" "fetch.bundleURI" (str (fs/path (fs/parent w) "bundle"))}] (git! w "config" k v))
+              (doseq [[k v] {"push.negotiate" "true" "remote.origin.promisor" "true" "fetch.bundleURI" (str (fs/path (fs/parent w) "bundle"))}] (git! w "config" k v))
               (lose-object! w (git! w "rev-parse" (str "origin/" base-branch ":base/b.txt")))) identity]
            ["a process that makes the branch a symbolic ref to the other during the replay" identity
             #(git! % "symbolic-ref" (str "refs/heads/" branch) "refs/heads/stacked")]]]

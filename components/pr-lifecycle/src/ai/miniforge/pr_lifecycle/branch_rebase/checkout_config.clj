@@ -42,8 +42,8 @@
    credential, to list or keep objects, to filter a file, or to sign. Git
    LFS, as the operator's filter, runs those of its own keys here, a
    transfer's arguments in a shell, and reads them in any case. The name
-   in the middle of a key can be empty. That of a remote is an option to
-   git when it starts with -, as in --upload-pack=<program>."
+   in the middle of a key can be empty. A remote's is an option to git
+   when it starts with -, and a server can add remotes under the last key."
   (re-pattern
    (str "(?is)"
         (str/join "|" ["core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)"
@@ -54,7 +54,8 @@
                        "lfs\\.extension\\..*\\.(clean|smudge)"
                        "lfs\\.customtransfer\\..*\\.(path|args)"
                        "gpg\\.(.*\\.)?program"
-                       "gpg\\.ssh\\.defaultkeycommand"]))))
+                       "gpg\\.ssh\\.defaultkeycommand"
+                       "promisor\\.acceptfromserverurl"]))))
 
 (def ^{:private true :stratum 0} signature-keys
   "The keys of the settings that say who commits, and whether and with

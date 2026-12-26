@@ -72,10 +72,10 @@
   "`fix-stage/git-result` of `args` in the checkout `worktree-path`,
    refused while the repository's own config defines a hook or picks a
    program (`origin-config/checked`). In a partial clone git can fetch the
-   objects of the files it writes, and then reads no bundle first."
+   objects of the files it writes."
   [worktree-path & args]
   (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
-    (apply fix-stage/git-result worktree-path (release/local-git-env) nil "-c" "fetch.bundleURI=" args)))
+    (apply fix-stage/git-result worktree-path (release/local-git-env) nil args)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

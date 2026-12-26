@@ -57,11 +57,13 @@ Application: the `pr-lifecycle` component.
    partial clone, git would otherwise ask a remote for a commit that is missing.
 10. A refusal names the settings without a user or password that an address in a
     setting's name holds.
-11. The fetch of the base sets `fetch.bundleURI` to nothing. With one set, as `git clone
-    --bundle-uri` leaves it, git reads that bundle first and makes refs from it. The
-    commands that write files do the same, since git fetches for them in a partial clone.
+11. `fix_stage.clj` adds an empty `fetch.bundleURI` to the options of the component's git
+    calls, and the rebase's push now takes those options. With a bundle set, as `git clone
+    --bundle-uri` leaves it, git reads it before a fetch and makes refs from it. A push
+    can fetch too, and so can a command that writes files in a partial clone.
 12. The name of a remote, or of a partial clone's remote, is refused when it starts with
-    `-`.
+    `-`. `promisor.acceptFromServerUrl`, by which a server can add remotes, is refused in
+    the repository's own config.
 
 ### Decisions
 
@@ -77,6 +79,9 @@ Application: the `pr-lifecycle` component.
 4. **Every remote's address is checked, not only origin's.** Git can ask any remote that
    the config calls a promisor for an object it lacks.
 5. **The config is read again before each command.** The rebase makes no copy of it.
+6. **The replay's objects are not checked as fetched ones are.** With
+   `transfer.fsckObjects`, git checks what it receives. The pack holds only what git
+   itself wrote in the replay, which a plain `git rebase` does not check either.
 
 ### Known Limits
 
@@ -91,7 +96,7 @@ Application: the `pr-lifecycle` component.
 
 `branch_rebase_integration_test.clj`, on real repositories:
 
-1. Each of 24 settings in the repository's own config stops the rebase before anything
+1. Each of 25 settings in the repository's own config stops the rebase before anything
    moves, and its program does not run. Each is tried with a program and with a blank.
    A setting in the worktree's config or an included file stops it too, as does the
    name in `extensions.partialClone`.
@@ -107,7 +112,7 @@ Application: the `pr-lifecycle` component.
    asked of a promisor.
 7. A replay larger than the operator's limit for one pack still reaches the checkout.
 8. A config that names a bundle to fetch leaves no ref of it, in a partial clone that
-   lacks a file of the base.
+   lacks a file of the base and whose pushes fetch first.
 9. Weakened versions of the checks each failed a test. Git LFS's own use of the arguments
    was read in its documentation, not run.
 
