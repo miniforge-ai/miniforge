@@ -89,10 +89,13 @@
                  :stop (assoc host :prepare-launch!
                               (fn [& args]
                                 (dosync (ref-set stopped? true))
-                                (apply (:prepare-launch! host) args))))]
-    (is (anomaly/any-anomaly? ((start/launcher target) request actor)))
-    (is (empty? @submitted))
-    (is (= (contains? #{:lost :stop :revoked} fault) (some? @recorded)))
+                                (apply (:prepare-launch! host) args))))
+        result ((start/launcher target) request actor)]
+    (is (anomaly/any-anomaly? result) (name fault))
+    (is (empty? @submitted) (name fault))
+    (is (= (contains? #{:lost :stop :revoked} fault) (some? @recorded))
+        (pr-str [fault (:anomaly/type result) (get-in result [:anomaly/data :launch/outcome])
+                 (some? @consumed)]))
     (when (contains? #{:unqualified :mismatched :unsupported :sensitive :depth :artifact-depth} fault)
       (is (nil? @consumed))
       (is (empty? @copies))

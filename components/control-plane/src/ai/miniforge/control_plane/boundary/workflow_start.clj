@@ -6,9 +6,9 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.control-plane.boundary.initial-attempt :as initial]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
+            [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.event-stream.interface.attested :as journal]
-            [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.runtime-signing.interface :as signing]
             [ai.miniforge.workflow-identity.interface :as identity]
             [slingshot.slingshot :refer [try+]])
@@ -104,7 +104,7 @@
             id (:workflow/id request)]
         (if-let [signed (identity/admit! (assoc controller :resolve-inputs capture) request actor)]
           (anomaly/let-ok [owner (acquire! host signed id)]
-            (grant/with-run-attempt! (:root pin) owner (stop-flag id)
+            (exclusion/invoke! (:root pin) owner (stop-flag id)
                                      (partial prepare! host signed @payload owner)))
           (refused)))
       (refused))

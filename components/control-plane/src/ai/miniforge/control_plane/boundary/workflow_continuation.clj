@@ -7,9 +7,9 @@
             [ai.miniforge.control-plane.continuation :as continuation]
             [ai.miniforge.control-plane.continuation-journal :as history]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
+            [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.event-stream.interface.attested :as journal]
-            [ai.miniforge.execution-grant.interface :as grant]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -60,7 +60,7 @@
       (cond
         (not allowed?) (refused)
         (nil? successor) (uncertain)
-        :else (grant/with-run-attempt! root successor stopped? (partial prepare! host prepared successor))))
+        :else (exclusion/invoke! root successor stopped? (partial prepare! host prepared successor))))
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
       (uncertain))
