@@ -28,7 +28,8 @@ No shipped workflow calls `create-pr!` yet. The PR lifecycle needs it to work.
    1. It refuses at the start while the checkout's git config defines a hook. Such a hook
       runs even with the hooks directory off, and the commit runs git before the push.
    2. HEAD must be a commit that the base branch holds on origin. Otherwise the PR would
-      carry commits no gate read. The error, `:unpublished-commits`, names them.
+      carry commits no gate read. The error, `:unpublished-commits`, names them. Origin
+      itself is asked for the base's tip, which is then fetched (`origin_tip.clj`, new).
    3. The push goes through `checked-push/push!`: the `:syntax` and `:no-secrets` gates
       read the commit, and hooks are off.
    4. Origin must not have the branch yet. The push's lease expects the all-zero id,
@@ -39,27 +40,32 @@ No shipped workflow calls `create-pr!` yet. The PR lifecycle needs it to work.
 3. `controller.clj`: `commit-and-push!` and `open-pr!` replace `apply-code-to-files!`,
    `commit-changes!` and `push-and-create-pr!`.
 4. `fix-loop/apply-fix-to-worktree` creates a new file's folder. The CI and review fixes
-   write their files with it too.
+   write their files with it too. When a fix that put a folder where a file was is taken
+   back, the empty folders go and the file returns.
 5. Two messages that named the fix loop now fit both paths: the refusal over staged
    changes, and the reflog entry.
 
 ## Testing Plan
 
-1. `first_push_integration_test.clj`, new, in `projects/miniforge/test`: 8 tests on real
+1. `first_push_integration_test.clj`, new, in `projects/miniforge/test`: 9 tests on real
    repositories.
    1. Origin's new branch is one commit on the base, with the agent's two files changed. A
       file the agent did not write stays out.
    2. A credential, a commit origin lacks, another writer's staged file, and a branch
       origin already has each stop the PR. GitHub is not asked to open it.
-   3. A commit origin lacks is not pushed either when a local ref says that origin has it.
+   3. A commit that origin has on another branch stops the PR too, also when a local ref
+      says that the base branch has it. A base that moves on meanwhile does not stop it.
    4. No commit or push hook runs. One that the git config defines stops the PR before any
       file is written.
 2. `controller_test.clj`: tests for the two new steps replace those for the three old ones.
    `fix_loop_head_test.clj`: a write into a missing folder no longer fails, so the test of a
    failed write now writes to a path that is a folder.
-3. Six changes to the code each made a new test fail: no check of HEAD, a lease on
+   `fix_loop_test.clj`: a file that a fix replaced with a folder is put back. What another
+   process put in that folder stays, and no link is followed.
+3. Eleven changes to the code each made a new test fail: no check of HEAD, a lease on
    whatever origin has, no gates, a refusal the controller ignores, a file left out of the
-   commit, and no check of the config for hooks.
+   commit, no check of the config for hooks, three wrong readings of the base's tip, and
+   two ways to delete too much when a fix is taken back.
 
 ## Deployment Plan
 
@@ -69,9 +75,13 @@ Merge to main. No configuration changes.
 
 1. A second `create-pr!` in a worktree whose first push failed is refused, because HEAD
    then holds a commit origin lacks. The error names the commit.
-2. A fix that is refused leaves the folders it made, empty. Git does not list them.
+2. A fix that is refused leaves the other folders it made, empty. Git does not list them.
 3. `release/create-branch!` still runs git with the checkout's hooks on. It runs before
    the agent's files are written.
+4. Whether the base holds HEAD is read from the checkout's own objects. They are not each
+   checked against their ids, as those of the pushed commit are.
+5. `branch_rebase.clj` in #3422 has its own copy of what `origin_tip.clj` does. Whichever
+   of the two PRs merges second drops the copy.
 
 ## Related Issues/PRs
 

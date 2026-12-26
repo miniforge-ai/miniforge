@@ -62,6 +62,11 @@
   (when-not opened?
     (get-in result [:error :code])))
 
+(defn- ^{:stratum 0} after-branch
+  "The answer of `f`, with `change!` called once the PR's branch is made."
+  [change! f]
+  (with-redefs-fn {#'release/create-branch! (comp (fn [branch] (change!) branch) release/create-branch!)} f))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-base
@@ -130,17 +135,27 @@
           (is (not (fs/exists? (fs/path worktree "new" "b.txt")))))))))
 
 (deftest ^{:stratum 2} a-false-local-record-of-origin-opens-no-pr-test
-  (testing "given a commit origin lacks, and a process that records it as origin's base branch once that is fetched → the push fails, and origin gets no branch"
+  (testing "given a commit that origin has on another branch, and a process that records it as origin's base branch → no PR is opened, and the error names the commit"
     (with-base
       (fn [{:keys [worktree] :as repo}]
-        (let [extra  (commit-text! worktree "unpublished\n")
-              create release/create-branch!]
-          (with-redefs [release/create-branch! (fn [& args]
-                                                 (let [result (apply create args)]
-                                                   (git! worktree "update-ref" (str "refs/remotes/origin/" base-branch) extra)
-                                                   result))]
-            (is (= :push-failed (refused (open-pr! worktree artifact))))
-            (is (nil? (on-origin repo)))))))))
+        (let [extra (commit-text! worktree "unreviewed\n")
+              _     (git! worktree "push" "-q" "origin" (str extra ":refs/heads/other"))
+              {:keys [result] :as opened}
+              (after-branch #(git! worktree "update-ref" (str "refs/remotes/origin/" base-branch) extra)
+                            #(open-pr! worktree artifact))]
+          (is (= :unpublished-commits (refused opened)))
+          (is (str/includes? (get-in result [:error :message]) extra))
+          (is (nil? (on-origin repo))))))))
+
+(deftest ^{:stratum 2} a-base-that-moves-on-meanwhile-still-gets-the-pr-test
+  (testing "given a commit on origin's base branch that the worktree has not fetched → the PR is opened"
+    (with-base
+      (fn [{:keys [worktree remote]}]
+        (let [base-ref (str "refs/heads/" base-branch)
+              moved    (git! remote "-c" "user.name=t" "-c" "user.email=t@example.com"
+                             "commit-tree" (str base-ref "^{tree}") "-p" base-ref "-m" "moved")]
+          (is (dag/ok? (:result (after-branch #(git! remote "update-ref" base-ref moved)
+                                              #(open-pr! worktree artifact))))))))))
 
 (deftest ^{:stratum 2} a-staged-file-of-another-writer-opens-no-pr-test
   (testing "given a file someone else staged → no PR is opened, and that file is still staged"

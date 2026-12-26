@@ -217,6 +217,10 @@
   :checked-push/left-in-place
   "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"
 
+  ;; origin-tip — a branch origin could not be asked about, or lacks
+  :origin-tip/unreadable
+  "The tip of {branch} on origin cannot be read from {path}: {error}"
+
   ;; first-push — a PR not opened from a HEAD that origin does not hold
   :first-push/unpublished-commits
   "PR not opened: HEAD in {path} has commits that {base} on origin does not, and the PR would carry them unchecked: [{commits}]"}}

@@ -25,6 +25,7 @@
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.origin-tip :as origin-tip]
    [ai.miniforge.release-executor.interface :as release]
    [clojure.string :as str]))
 
@@ -37,13 +38,15 @@
   (str/replace sha #"." "0"))
 
 (defn- ^{:stratum 0} branch-point
-  "dag/ok of the commit HEAD names, once origin's `base-branch` holds it;
-   else dag/err :unpublished-commits, naming those it lacks: a PR from
-   HEAD would carry them, and the gates do not read them."
+  "dag/ok of the commit HEAD names, once origin's `base-branch` holds it
+   (`origin-tip/fetched`); else dag/err :unpublished-commits, naming those
+   it lacks: a PR from HEAD would carry them, and the gates do not read
+   them."
   [worktree-path git-env base-branch]
   (let [git (partial fix-stage/git-result worktree-path git-env nil)]
-    (dag/when-let-ok [{head :data}  (git "rev-parse" "--verify" "HEAD^{commit}")
-                      {extra :data} (git "rev-list" head "--not" (str "refs/remotes/origin/" base-branch))]
+    (dag/when-let-ok [{tip :data}   (origin-tip/fetched worktree-path base-branch)
+                      {head :data}  (git "rev-parse" "--verify" "HEAD^{commit}")
+                      {extra :data} (git "rev-list" head "--not" tip)]
       (if (str/blank? extra)
         (dag/ok head)
         (dag/err :unpublished-commits
