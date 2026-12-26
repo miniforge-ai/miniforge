@@ -137,6 +137,7 @@ now say so.
 | `cli/workflow_runner/sandbox_test.clj` | The deadline reaches the capsule's env-config; with a deadline no image is built first; a deadline passed before setup, or an acquisition failing after it, gives the timeout; a failure before it is a sandbox error; a governed spec run gives its capsule and `run-pipeline` the same deadline. |
 | `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing, and gives no egress warning with or without a `:run-time-limit`. |
 | `workflow/interface.clj`, `workflow/interface/pipeline.clj` | Each namespace docstring declares API surface class 1 (API-001). |
+| `tasks/dogfood_command.clj` | `run-parse-opts`, `bb dogfood`'s copy of the `run` entry's option spec, declares `--max-time` as the CLI does; `dogfood-run-spec-test` compares the two. |
 
 ### Known limits
 
