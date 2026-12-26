@@ -49,13 +49,12 @@
   (apply fix-stage/git-result dir (checkout-config/own-objects-env) nil args))
 
 (defn- ^{:stratum 0} piped
-  "`git <args>` in `dir`, given `in` on stdin: dag/ok of the bytes it
-   writes, or dag/err with its error."
+  "`git` of `args`, given `in`, text or a file, on stdin."
   [dir in & args]
   (let [{:keys [exit out err]} (bounded-git/run dir (fix-stage/git-env (checkout-config/own-objects-env) nil)
-                                                (concat fix-stage/fix-git-args args) {:in in :out :bytes})]
+                                                (concat fix-stage/fix-git-args args) {:in in})]
     (if (zero? exit)
-      (dag/ok out)
+      (dag/ok (str/trim out))
       (dag/err :git-failed (redaction/redact (str/trim (str err)))))))
 
 (defn ^{:stratum 0} commit-of
@@ -82,12 +81,13 @@
 
 (defn- ^{:stratum 1} keep!
   "Give the repository of `worktree-path` the objects that the replay in
-   `dir`, on commit `base`, wrote. They go as a pack on stdin: a fetch
+   `dir`, on commit `base`, wrote. They go as a pack file on stdin: a fetch
    would take `dir` through the url rewrites of the checkout's config.
    Storing them runs no program, so that config is not checked here."
   [worktree-path dir base]
-  (dag/when-let-ok [{pack :data} (piped dir (str "HEAD\n^" base "\n") "pack-objects" "-q" "--revs" "--local" "--stdout")]
-    (piped worktree-path pack "unpack-objects" "-q")))
+  (let [packs (str (fs/path dir ".git" "replay"))]
+    (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "pack-objects" "-q" "--revs" "--local" packs)]
+      (piped worktree-path (fs/file (str packs "-" id ".pack")) "unpack-objects" "-q"))))
 
 (defn- ^{:stratum 1} repository!
   "Make `dir`, an empty directory, a repository that reads the objects of

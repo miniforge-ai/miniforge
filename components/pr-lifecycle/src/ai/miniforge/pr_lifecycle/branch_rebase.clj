@@ -25,7 +25,7 @@
    no hook, objects read by the id they are stored under, and a deadline.
    It runs no program that the repository's own config names
    (`branch-rebase.checkout-config`) or picks by a remote's address
-   (`branch-rebase.origin-config`)."
+   (`branch-rebase.origin-config`), a hook of a local origin included."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
@@ -92,7 +92,8 @@
   [worktree-path branch sha tip]
   (dag/when-let-ok
    [{objects :data} (replay/git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")
-    _checked (origin-config/checked worktree-path)]
+    {found :data} (origin-config/checked worktree-path)
+    _approved (origin-config/push-approved worktree-path found)]
    (let [push (release/push-commit! worktree-path sha branch nil git-dir/hooks-disabled-args
                                     {:objects objects} tip)]
      (if (schema/succeeded? push)

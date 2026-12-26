@@ -161,7 +161,9 @@
   :rebase/repository-programs
   "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
   :rebase/repository-transport
-  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{helper}. A rebase runs one only when the global or system config sets protocol.{helper}.allow to always or user. Git's other limits on transports still apply."
+  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. A rebase runs one only when the global or system config sets protocol.{transport}.allow to always or user. Git's other limits on transports still apply."
+  :rebase/local-destination
+  "Not pushed: origin of {path} is a repository on this machine, whose hooks a push runs here. A rebase pushes to one only when the global or system config sets protocol.{transport}.allow to always or user."
   :rebase/worktree-behind
   "Rebased: origin has {branch} at {sha}. {path} could not move to it and must be brought up to date by hand: {error}"
 
