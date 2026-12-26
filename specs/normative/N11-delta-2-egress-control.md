@@ -1709,9 +1709,11 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   it yet; `request.clj` and `resolve-gateway` take a map of its shape. The map has no `:drain-ms` field yet.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
-  and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
-  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
-  implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
+  and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
+  `ensure-all-images!` does not build it. `ensure-image!` (`oci_cli/gateway_image.clj`) builds it from the Dockerfile
+  alone with `--iidfile` and keeps the id the build wrote, per runtime kind, executable and Dockerfile sha256, reusing
+  it only while `image inspect` finds that id; nothing but its tests calls it. No code runs it as a sidecar yet. No
+  code implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
   drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
   its count.
 - **Forge credentials.** `gh-exec-opts`

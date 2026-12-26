@@ -64,6 +64,9 @@ name, so only the executor's build may be run. This PR therefore takes the image
 6. `components/dag-executor/deps.edn` adds `resource-cleanup`, which `gateway_image.clj` and the existing
    `worktree/boundary/submodules.clj` require. The workspace's `:dev` and `:test` aliases put every component on
    the classpath, which hid the missing entry. resource-cleanup depends only on slingshot, so no cycle forms.
+7. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet says `task-runner-images`
+   leaves the gateway image out, so `ensure-all-images!` does not build it, and records how `ensure-image!`
+   (`oci_cli/gateway_image.clj`) builds and keeps it, with nothing but its tests calling it.
 
 ## Testing Plan
 
@@ -128,6 +131,7 @@ build path that read the gateway entry from `task-runner-images`.
    `task-runner-images`.
 4. #3325, #3329 and #3330: the gateway program the image runs.
 5. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+6. #3359, merged: put Annex A on main. Each gateway PR updates it for what it adds.
 
 ## Checklist
 
