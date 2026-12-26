@@ -45,7 +45,8 @@ The review changed these things in what Miniforge wrote:
 4. The checkout goes by the PR's URL, but gh, which reads and answers the comments,
    went by `GH_REPO`, `GH_HOST` and the remotes. With those naming another
    repository, the command could have answered that one's PR of the same number. gh
-   now gets the repository from the URL too, as the catalog commands do it.
+   now gets the repository from the URL too, and an inherited `GIT_DIR` is left out,
+   as the catalog commands do it.
 
 ## Known limits
 
