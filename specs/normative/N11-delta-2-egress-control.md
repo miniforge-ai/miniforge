@@ -1692,18 +1692,22 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
-  (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
+  (`response.clj`), redaction (`redact.clj`), the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
   forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
-  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
-  `relay!`. The miniforge project lists the component, and no brick requires it.
+  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7), the HTTP server
+  (`http/server.clj`), which checks each request, answers a `:local` route itself, hands an accepted one to `relay!`
+  and writes at most one evidence line per request, with no header, body, query, token or value, and the entry point
+  (`main.clj`), which reads and deletes the secret file before it listens and then prints its ready line. The server's
+  own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). No sidecar
+  runs the program yet. The miniforge project lists the component, and no brick requires it.
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
   reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
-  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
-  implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
-  drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
-  its count.
+  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. On the stop
+  signal the gateway program stops accepting, waits up to its config's `:drain-ms` for requests in flight, and prints
+  its drained line with the request count (`drain!`, `http/server.clj`, §5.8.10). No release stops a sidecar before it
+  reads the sidecar's output or checks the drained line and its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git

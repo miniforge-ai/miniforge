@@ -23,8 +23,8 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 
 ### Size
 
-This PR is 793 reportable lines against #3329, 193 over the 600-line budget. The reviewed server and entry point
-came to 476. Five later commits added the rest:
+This PR is 952 reportable lines against #3329, 352 over the 600-line budget. The reviewed server and entry point
+came to 476. Seven later commits and the Annex A edit added the rest:
 
 1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
    `start!`, the `:drain-ms` check, and their tests.
@@ -39,13 +39,19 @@ came to 476. Five later commits added the rest:
 5. The server tests wait on events, not on fixed sleeps, 9 lines net of 51 changed: `accepted` joins the relay
    thread before it reads the evidence entries, the drain test's tally changes on its second read, and a stubbed
    upstream that never answers waits on a latch until it is interrupted.
+6. The catch on the relay thread for a relay whose failure answer and channel close both throw, 40 lines: the
+   catch in `handler`, the docstrings, and its test.
+7. The project test that runs the gateway program and stops it with SIGTERM, 115 lines: only it runs `-main` and
+   its shutdown hook.
+8. The Annex A edit, with this doc's updates, 18 lines.
 
-Tests are 531 of the 974 lines added under `components`, before the budget's exclusions. The first four commits
-change `server.clj`, which this PR adds, and the later three fix code the earlier ones added; the fifth changes
-only the tests of that code. None can move to a PR of its own without the code it changes. Only the docstrings
-could have been cut to fit, and they say what each path guarantees.
+Tests are 553 of the 1006 lines added under `components`, and the 146 under `projects` are the new test, before the
+budget's exclusions. Commits 1 to 4 and 6 change `server.clj`, which this PR adds; 2, 3, 4 and 6 fix code the
+earlier ones added; 5 changes only the tests of that code, and 7 tests `-main`, which this PR adds. None can move
+to a PR of its own without the code it changes or tests. Only the docstrings could have been cut to fit, and they
+say what each path guarantees.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the drain, three later fixes and a test change, each kept with the code it changes
+MINIFORGE_PR_BUDGET_OVERRIDE: the drain, four later fixes and two test commits, each kept with the code it covers
 
 ## Changes in Detail
 
@@ -69,11 +75,14 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain, three later fixes and a test change, ea
       http-kit runs `:on-open` within `as-channel` for an HTTP request, so a request whose capsule disconnected
       first still starts its relay, which the close interrupts. On the relay thread, where no caller catches, a
       line that cannot be built or written gives only the `listener-logger` line and then the request's count,
-      so the line is out before `drain!` can count the request.
+      so the line is out before `drain!` can count the request. A relay whose failure handling throws in turn,
+      as when its `502` answer and then the channel's close both throw, still gets its `gateway-error` line and
+      its count: the relay thread catches any `Throwable` from `relayed!`, so no stack trace is printed there.
    4. `relayed!`: a failure inside the gateway (`gateway-error`) gets the gateway's own `502` when nothing was
       sent yet. Once a response is under way it gets the interrupted event and close, so an open stream never
-      looks complete (§7.1, §5.8.7). A failure answer that throws too closes the channel, so `relayed!` always
-      returns an outcome for the evidence line. Every send, the failure's included, goes through one wrapper that
+      looks complete (§7.1, §5.8.7). A failure answer that throws too closes the channel, so `relayed!`
+      returns an outcome for the evidence line; when that close throws as well, `relayed!` throws, and
+      `handler` writes the line. Every send, the failure's included, goes through one wrapper that
       marks the gateway's own close before http-kit's `:on-close` runs, so that close is not logged as
       `client-closed`.
       A send http-kit rejects before the gateway has closed the response is logged as `client-closed`: http-kit
@@ -125,6 +134,10 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain, three later fixes and a test change, ea
    `:listener-warning` naming only an exception's class.
 4. `program-files` lists the new sources and `system.edn`; the interface test allows `cheshire.`.
 5. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the server and entry-point tests.
+6. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet adds the HTTP server and the
+   entry point to the component's contents, and says no sidecar runs the program yet. The drain sentence now says
+   the program stops on the stop signal and prints its drained line with the count, and that no release yet stops
+   a sidecar before reading its output.
 
 ## Testing Plan
 
@@ -151,7 +164,8 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain, three later fixes and a test change, ea
    A request in flight when the server stops gets its line, with reason `client-closed`, before the drained line
    counts it: stopping http-kit closes the pending channel, and its `:on-close` interrupts the relay. A relay
    thread that cannot start gives one `gateway-error` line and a closing `502`; a relay failure whose `502`
-   answer throws as well gives one `gateway-error` line and closes the channel. A request's count called three
+   answer throws as well gives one `gateway-error` line and closes the channel, and one whose `502` answer and
+   close both throw gives one `gateway-error` line and one count. A request's count called three
    times counts once. On a refused request whose path holds the fake token, an `Error` from the evidence write,
    and an `Exception` from building the line, each give `500`, one started and one written, no line, and the
    exception's class on stderr. The token appears nowhere on stderr, captured both at `System/err` and at the root
@@ -166,14 +180,23 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain, three later fixes and a test change, ea
    `counted`, a catch of `Throwable` there, and no count there; a request counted on every call; the exception
    itself in the logger line; no boundary catch in `start!`, no count there, and `502` in place of `500`; no
    `:error-logger`, and no `:warn-logger`; no count in the relay thread's catch, no catch there, and the count
-   made there before the line; the count made before the line at the boundary; and `counted` counting an
-   `Error` in a `finally`.
+   made there before the line; the count made before the line at the boundary; `counted` counting an
+   `Error` in a `finally`; and no catch around `relayed!` on the relay thread.
 3. Entry point: a config whose `:drain-ms` is missing, zero, negative, fractional or a string does not start, and
    5000 does; the secret file is read once and deleted, a missing or unparseable one gives nothing; the
    context carries the interrupted event and the redactor; a blank or short value gives no context, and neither
    do sixteen spaces or a longer mix of whitespace; each reason
    the gateway does not start has operator text.
-4. By hand, under babashka 1.12.217, against a local fake upstream: an event stream arrived in whole events, each
+4. Process (`projects/miniforge/test/.../main_process_integration_test.clj`): the files `program-files` lists,
+   copied from the classpath into a program directory, run as the sidecar runs them, `bb -cp <dir> -m
+   ai.miniforge.model-gateway.main <config>`. After the ready line a request goes to a listener that never
+   answers, and the test sends SIGTERM through the process handle, since `Process.destroy` also closes the test's
+   end of the child's stdout. The output is the ready line, the request's `client-closed` line, and then
+   `{:model-gateway/drained true :model-gateway/requests 1}`; stderr never holds the fake value. It passes under
+   babashka 1.12.217 on the host and 1.13.231 in the gateway image, in 131 to 191 ms, and on the JVM, starting the
+   host's babashka, in 322 ms. Three mutants, run only in the gateway image, each failed it: no shutdown hook, the
+   drain before the stop, and no stop.
+5. By hand, under babashka 1.12.217, against a local fake upstream: an event stream arrived in whole events, each
    redacted, with `Set-Cookie` dropped, and one evidence line with the route label.
 
 ## Deployment Plan
@@ -182,8 +205,9 @@ No runtime change: nothing starts the gateway yet.
 
 ## Related Issues/PRs
 
-1. #3315 — N11-delta-2 §5.8 spec. #3359 adds the drain and the drained line this PR implements.
-2. #3325 — request and response rules; #3329 — the relay; this PR is stacked on #3329.
+1. #3315 — N11-delta-2 §5.8 spec. #3359, merged, adds the drain and the drained line this PR implements, and put
+   Annex A on main; each gateway PR updates it for what it adds.
+2. #3325, merged — request and response rules; #3329 — the relay; this PR is stacked on #3329.
 3. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
 4. #3348 — the sidecar's release, which stops the sidecar and checks the drained line.
 
