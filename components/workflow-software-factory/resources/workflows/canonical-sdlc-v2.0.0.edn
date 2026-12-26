@@ -44,7 +44,10 @@
    :on-fail :implement
    :budget {:tokens 50000}}
   {:phase :verify
-   :on-fail :implement}
+   :on-fail :implement
+   ;; When one task's branch holds all of the tasks' work, that task has
+   ;; already verified the tree this phase would check.
+   :skip-after-dag? :one-task}
   ;; When the plan's tasks opened their own pull requests, each task has
   ;; already reviewed and released its work: the run skips these two.
   {:phase :review

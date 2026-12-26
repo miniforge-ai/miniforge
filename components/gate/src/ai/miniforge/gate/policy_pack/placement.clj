@@ -396,30 +396,33 @@
    left out is inside the place. FILE is read as forms only when a place is
    run on or back. A place holds each end of the quote the judge wrote, and
    each line's in a run, whole (`token-edge`), so `(try` has no place
-   where the file holds only `(try+`. None when it has no quote or nothing
+   where the file holds only `(try+`. With INSIDE-TOKENS? true, those ends
+   may stop inside a longer token. None when it has no quote or nothing
    holds it."
-  [lines {:keys [file current]}]
-  (let [quoted   (quote-lines current)
-        edges    (written-ends (cut-front? current) (cut-short? current))
-        numbered (collapsed-lines lines)
-        text     (joined numbered)
-        starts   (line-starts numbered)
-        forms    (delay (top-level-forms file lines))
-        entries  (delay (when (string-elided? current)
-                          (string-entries lines starts (entry-units file lines))))
-        spanned  (partial region-lines starts)
-        widen    #(or (region-within starts @entries %) (widened @forms (count lines) (spanned %)))
-        front    (if (cut-front? current) #(run-back @forms %) identity)
-        end      (if (cut-short? current) #(run-on @forms (count lines) %) identity)
-        held     (concat (some->> quoted (line-runs lines (quote-edges current)))
-                         (some->> quoted (str/join " ") collapsed not-empty vector
-                                  (regions text edges) (map spanned)))
-        elided   (when (or (empty? held) (gapped? current))
-                   (some->> (quote-parts current) (regions text edges)))]
-    (->> (concat (map (comp front end) held)
-                 (map (comp front (if (cut-short? current) (comp end spanned) widen)) elided))
-         distinct
-         sort)))
+  ([lines finding] (quote-spans lines finding {:inside-tokens? false}))
+  ([lines {:keys [file current]} {:keys [inside-tokens?]}]
+   (let [quoted     (quote-lines current)
+         line-edges (when-not inside-tokens? (quote-edges current))
+         edges      (if inside-tokens? #{} (written-ends (cut-front? current) (cut-short? current)))
+         numbered   (collapsed-lines lines)
+         text       (joined numbered)
+         starts     (line-starts numbered)
+         forms      (delay (top-level-forms file lines))
+         entries    (delay (when (string-elided? current)
+                             (string-entries lines starts (entry-units file lines))))
+         spanned    (partial region-lines starts)
+         widen      #(or (region-within starts @entries %) (widened @forms (count lines) (spanned %)))
+         front      (if (cut-front? current) #(run-back @forms %) identity)
+         end        (if (cut-short? current) #(run-on @forms (count lines) %) identity)
+         held       (concat (some->> quoted (line-runs lines line-edges))
+                            (some->> quoted (str/join " ") collapsed not-empty vector
+                                     (regions text edges) (map spanned)))
+         elided     (when (or (empty? held) (gapped? current))
+                      (some->> (quote-parts current) (regions text edges)))]
+     (->> (concat (map (comp front end) held)
+                  (map (comp front (if (cut-short? current) (comp end spanned) widen)) elided))
+          distinct
+          sort))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
