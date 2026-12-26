@@ -255,6 +255,9 @@
   (testing "given a nested repository whose common dir has no HEAD → its config and hooks are refused"
     (run! #(.mkdirs (file "repo" "common" %)) ["objects" "refs"])
     (doseq [path ["common/config" "common/hooks/pre-commit" "common/refs/heads/main"]]
+      (is (refused? (context-write path)) path))
+    (run! #(.mkdirs (file "repo" "tagged" %)) ["objects/ab" "refs/tags"])
+    (doseq [path ["tagged/refs/tags/v1" "tagged/packed-refs" "tagged/objects/ab/c"]]
       (is (refused? (context-write path)) path)))
   (testing "given ordinary directories named objects and refs → files in them are written"
     (is (not-any? #(:isError (context-write %)) ["src/objects/a.clj" "src/refs/b.clj" "src/refs/b.clj"])))

@@ -72,13 +72,15 @@
   3)
 
 (def ^{:stratum 0} ^:private git-dir-marks
-  "Sets of entries that mark a git dir. Git reads config and hooks from no
-   directory without HEAD, objects and refs, except a common dir, which can
-   lack HEAD, so there config, hooks or a branch beside the other two is
-   enough. objects and refs alone are not: they can be anyone's directories.
-   HEAD and commondir are a linked worktree's."
-  [["HEAD" "objects" "refs"] ["config" "objects" "refs"] ["hooks" "objects" "refs"] ["objects" "refs/heads"]
-   ["HEAD" "commondir"]])
+  "Sets of entries that mark a git dir. Git takes no directory for one
+   without objects and refs, but those two alone can be anyone's, so a third
+   entry that git puts beside or in them is needed too: a common dir can
+   lack any one of these, HEAD included. HEAD and commondir are a linked
+   worktree's."
+  (into [["HEAD" "commondir"]]
+        (map #(vector "objects" "refs" %))
+        ["HEAD" "config" "hooks" "info" "logs" "packed-refs" "worktrees" "objects/info" "objects/pack"
+         "refs/heads" "refs/notes" "refs/remotes" "refs/stash" "refs/tags"]))
 
 (def ^{:stratum 0} ^:private repository-env-vars
   "The variables that would make git answer for another repository."
