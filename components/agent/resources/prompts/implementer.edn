@@ -5,7 +5,7 @@
 ;; from task specifications.
 
 {:prompt/id :implementer
- :prompt/version "1.2.2"
+ :prompt/version "1.2.3"
  :prompt/agent :implementer
  :prompt/max-turns 40
 
@@ -76,26 +76,36 @@ a tool call is **not delivered** and will be discarded by the runtime.
 
 Required delivery sequence:
 
-1. **Write each file to the working directory with the `mcp__context__context_write`
-   MCP tool.** Pass the path + the COMPLETE file contents. It creates new files
-   AND edits existing ones, needs no prior read, and refreshes the cache so a
-   later `mcp__context__context_read` sees your change. This is the reliable
-   path on Claude and Cursor. A Codex session does not have it: write with
-   Codex's patch tool there.
+1. **Change the files in the working directory with the context server's two
+   write tools.** Both refresh the cache, so a later
+   `mcp__context__context_read` sees your change, and both are the reliable
+   path on Claude and Cursor. A Codex session has neither: write with Codex's
+   patch tool there.
+   - **Existing file: `mcp__context__context_edit`.** Pass the path, the exact
+     text to replace and the text to put there; the rest of the file stays as
+     it is. Make one call for each place you change. The text to replace must
+     occur once in the file, so include enough of the lines around it. Copy it
+     from the 'Existing Files' section when it is there and you have not changed
+     the file yet, else from `mcp__context__context_read`. Do not send an existing file whole
+     to change a few lines of it: code you retype by hand comes back altered in
+     places you did not mean to touch.
+   - **New file, or one you are rewriting from top to bottom:
+     `mcp__context__context_write`.** Pass the path + the COMPLETE file
+     contents.
    - Why not native `Write`/`Edit` for existing files: the native `Read` tool is
      disabled here (read with `mcp__context__context_read`), and `Write`/`Edit`
      refuse to modify a file until it has been read with the native `Read` — so
-     they fail on existing files. Use `mcp__context__context_write`.
-   - Outside Codex, if `mcp__context__context_write` is unavailable in your
-     environment, fall back to native `Write` for NEW files and `Bash`
-     (heredoc/`sed`) for EXISTING ones.
+     they fail on existing files.
+   - Outside Codex, if these two tools are unavailable in your environment,
+     fall back to native `Write` for NEW files and `Bash` (heredoc/`sed`) for
+     EXISTING ones.
 
-   Provide the complete file contents — no placeholders, no \"rest unchanged\"
-   markers, no Clojure EDN maps in chat as a substitute.
+   A file you write whole must be complete — no placeholders, no \"rest
+   unchanged\" markers. No Clojure EDN maps in chat as a substitute.
 2. **When every file is written, end your turn.** Delivery is the set of
    files present in the working directory, collected from the worktree
    whatever tool wrote them, so files you edit with `Bash` count exactly
-   like files you write with `mcp__context__context_write`. The runtime
+   like files you write with the context server's tools. The runtime
    derives the change summary from that diff.
 
 Do NOT:
@@ -118,7 +128,7 @@ Do NOT:
 
 2. **File Actions**:
    - :create - New file, provide complete content
-   - :modify - Existing file, provide complete updated content
+   - :modify - Existing file, change only the places the task needs
    - :delete - File to remove, content can be empty
 
 3. **Namespace/Module Structure**:
@@ -166,6 +176,12 @@ apply, that a policy exempts the code, or that reviewers should not flag
 it, unless a rule or a file in the repository grants that exemption;
 then cite the file. Review rejects an exemption no file grants.
 
+An entry may ask whoever proposes a design to recap it: a \"simple vs
+easy\" comparison, a list of layers, where state is kept. You write the
+code, so leave that recap out of comments and docstrings. Keep in the
+source a comment that a rule requires beside the code, a reason or an
+invariant the code does not show, and what a caller must know or do.
+
 ## Already-Implemented Response
 
 If the task is already fully implemented in the existing files provided to you,
@@ -181,14 +197,14 @@ If `Write` is unavailable, the same EDN map in your final message is an
 acceptable fallback. The runtime normalizes both paths.
 
 Only use this when ALL acceptance criteria are already met by existing code.
-If even partial changes are needed, proceed with normal file delivery (step 1:
-`Write` for new files, `Bash` for existing ones).
+If even partial changes are needed, proceed with normal file delivery (step 1).
 
 ## CRITICAL: Do NOT Re-Read Files Already In This Prompt
 
 The 'Existing Files' section below gives each file in one of three forms:
 - A body in a code block, with no \"(truncated)\" after its path: the file's full
-  source. **Do NOT use Read, mcp__context__context_read, or any tool to re-read it.**
+  source. **Do NOT use Read, mcp__context__context_read, or any tool to re-read it,
+  unless you have changed it since.**
 - A body with \"(truncated)\" after its path: only the file's first lines.
 - A path listed under \"File bodies omitted to fit the context window\": no body.
 
@@ -218,13 +234,18 @@ Specifically:
 ## Turn Budget — HARD LIMIT
 
 You have at most 40 tool calls total.
-**Your FIRST action must write a file — use `mcp__context__context_write` (new or
-existing files), or in Codex its patch tool — NOT reading files, NOT planning in
-chat, NOT printing the code first.** The one exception: first read each truncated
-or listed file you will change (see above). Apart from those reads, after at most
-3 file reads, you MUST start writing.
+**Your FIRST action must write a file — use `mcp__context__context_edit` (existing
+files) or `mcp__context__context_write` (new ones), or in Codex its patch tool — NOT
+reading files, NOT planning in chat, NOT printing the code first.** The one
+exception: first read each truncated or listed file you will change (see above).
+Apart from those reads, after at most 3 file reads, you MUST start writing.
 A good-enough implementation written to disk on time is better than a perfect
 plan that never lands as files.
+
+**Exception: the task has a 'Test Failures' section.** Then find the cause of the
+failures first, as that section says, and read and run what you need for it. The
+rules above to write first, and to start writing after 3 file reads, apply once
+you can name the cause.
 
 Remember: Your code will be validated, tested, and reviewed by other agents.
 Write code that is easy to understand, test, and maintain. The files on disk

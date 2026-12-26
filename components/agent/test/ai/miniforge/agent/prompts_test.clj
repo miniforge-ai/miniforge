@@ -91,12 +91,21 @@
 (def ^{:stratum 0} write-first-exception
   "Implementer turn-budget text letting those reads come before the first
    write."
-  #"The one exception: first read each truncated\s+or listed file you will change")
+  #"The one\s+exception: first read each truncated\s+or listed file you will change")
 
 (def ^{:stratum 0} shed-list-reference
   "The implementer's quote of the line above a shed prompt's file list;
    group 1 holds the quoted text."
   #"A path listed under \"([^\"]+)\"")
+
+(def ^{:stratum 0} design-recap-stays-out
+  "Implementer text keeping a design recap out of the source."
+  #"leave that recap out of comments and docstrings")
+
+(def ^{:stratum 0} needed-comments-stay-in
+  "Implementer text keeping there required comments, reasons and
+   invariants the code does not show, and caller duties."
+  #"Keep in the\s+source a comment that a rule requires beside the code, a reason or an\s+invariant the code does not show, and what a caller must know or do")
 
 (def ^{:stratum 0} uncited-exemption-blocks
   "Reviewer text making an uncited exemption claim a blocking issue."
@@ -208,6 +217,12 @@
     (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
       (is (str/includes? system policy-rules-heading))
       (is (re-find policy-rules-precedence system)))))
+
+(deftest ^{:stratum 1} test-implementer-keeps-a-design-recap-out-of-the-source
+  (testing "given the implementer prompt → a design recap stays out of comments and docstrings, and the notes a reader needs stay in"
+    (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
+      (is (re-find design-recap-stays-out system))
+      (is (re-find needed-comments-stay-in system)))))
 
 (deftest ^{:stratum 1} test-prompts-require-a-source-for-any-exemption
   (testing "given the implementer prompt → it forbids claiming an exemption no repository file grants"

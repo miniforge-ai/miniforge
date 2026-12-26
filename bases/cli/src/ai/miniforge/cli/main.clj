@@ -361,9 +361,9 @@
   "Run the MCP context server (internal — spawned as subprocess by the agent).
 
    Reads JSON-RPC 2.0 from stdin, serves context_read/context_grep/context_glob
-   from a pre-populated cache with filesystem fallback, plus context_write which
-   writes to --workdir (the agent's worktree). Invoked automatically; not
-   intended for direct user use."
+   from a pre-populated cache with filesystem fallback, plus context_write and
+   context_edit, which change files in --workdir (the agent's worktree).
+   Invoked automatically; not intended for direct user use."
   [m]
   (let [{:keys [artifact-dir source-root workdir]} (util/get-opts m)]
     (mcp-context-server/start-server artifact-dir source-root workdir)))

@@ -138,8 +138,9 @@ read the others whole before changing them.
       `:tool/protected-paths`, `:opencode/edit-deny` and the
       `:bash/deny-patterns` entry for agent config, and `.miniforge` with
       `.miniforge/context-cache.edn` to `:tool/managed-config-paths`, as
-      `.claude` and its files are listed. A session's file tools and shell
-      commands then refuse the cache file, OpenCode's edit rules deny it,
+      `.claude` and its files are listed. A session's file tools,
+      `context_write` and `context_edit` (#3412, merged into this branch)
+      included, and its shell commands then refuse the cache file, OpenCode's edit rules deny it,
       and Cursor's deny rules cover it. This is defense in depth: the
       check at load (item 5.2) is what keeps an entry from being served
       unless it matches its file. The rest of `.miniforge/` stays
@@ -174,7 +175,9 @@ read the others whole before changing them.
    "(truncated)" and a path listed under the shed list's header are read
    whole with `context_read` before the model changes the file. The turn
    budget lets those reads come before the first write, and its limit of
-   3 reads counts the others.
+   3 reads counts the others. Merged with main, the prompt keeps #3412's
+   `context_edit` for existing files and its re-read of a file changed
+   since, and #3441's exception for a task with test failures.
 
 What the implement phase does with the bail, unchanged here:
 
@@ -308,11 +311,12 @@ What the implement phase does with the bail, unchanged here:
       link out of the source root, equal to its target, is dropped, and
       the load reads nothing through it. The five tests take 7.1, 5.3,
       6.1, 10.8 and 2.1 ms.
-   2. `tool_policy_test.clj`: the hook refuses a Write, an Edit and a
-      `context_write` of `.miniforge/context-cache.edn`, and two shell
-      commands that write it, and allows a shell write of another
-      `.miniforge` file; OpenCode's edit rules deny the cache file. 0.3
-      ms. `artifact_session_test.clj`: Cursor's deny rules cover the cache
+   2. `tool_policy_test.clj`: the hook refuses a Write, an Edit, a
+      `context_write` and a `context_edit` of
+      `.miniforge/context-cache.edn`, and two shell commands that write
+      it, and allows a shell write of another `.miniforge` file;
+      OpenCode's edit rules deny the cache file. 0.3 ms.
+      `artifact_session_test.clj`: Cursor's deny rules cover the cache
       file in each spelling, 174 rules in all, and add none for
       `.miniforge/` as a whole.
    3. `prompts_test.clj`: no implementer text says every file is given
@@ -331,8 +335,10 @@ What the implement phase does with the bail, unchanged here:
       context-read-root and codex-session tests: 7 tests, 35 assertions,
       0 failures. After the check at load was bounded, the three
       mcp-context-server namespaces: 57 tests, 180 assertions, 0
-      failures.
-   5. 19 more mutants, each written to disk, its namespaces reloaded, its
+      failures. After main was merged in, the wider set with
+      `context_edit_test`: 380 tests, 2051 assertions, 0 failures; the
+      project set: 7 tests, 36 assertions, 0 failures.
+   5. 20 more mutants, each written to disk, its namespaces reloaded, its
       tests run, and restored. All were killed:
       1. `load-cache!` keeping a persisted entry that differs from the
          file, against the context server's test and again against the
@@ -351,13 +357,14 @@ What the implement phase does with the bail, unchanged here:
       12. `matches-disk?` reading a persisted path as given, not through
           `state/resolve-source-path`.
       13. `load-cache!` not resolving persisted paths at all.
-      14. The prompt saying again that every file is given in full.
-      15. The prompt dropping the read before a change.
-      16. The turn budget without the exception for those reads.
-      17. The prompt naming a list the manifest header does not head.
-      18. The manifest header reworded away from the prompt's name for it.
-      The last five ran in the earlier run; the prompt has not changed
-      since. Mutants 1 and 3 ran again against the bounded read.
+      14. `context_edit` without its path check.
+      15. The prompt saying again that every file is given in full.
+      16. The prompt dropping the read before a change.
+      17. The turn budget without the exception for those reads.
+      18. The prompt naming a list the manifest header does not head.
+      19. The manifest header reworded away from the prompt's name for it.
+      After main was merged in, all of them ran again against the merged
+      tree; mutant 14 ran only there.
 8. `bb test:graalvm` passes.
 9. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.

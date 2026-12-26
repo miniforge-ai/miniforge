@@ -270,7 +270,8 @@
 
 (deftest ^{:stratum 2} reviewer-has-no-write-path-test
   (testing "the reviewer inspects only: native and MCP writes and Bash are refused"
-    (doseq [tool ["Write" "Edit" "MultiEdit" "Bash" "mcp__context__context_write"]]
+    (doseq [tool ["Write" "Edit" "MultiEdit" "Bash" "mcp__context__context_write"
+                  "mcp__context__context_edit"]]
       (is (= "deny" (decision :reviewer tool {})) tool))
     (is (= "allow" (decision :reviewer "mcp__context__context_read" {:path "x.clj"})))))
 
@@ -296,6 +297,7 @@
     (doseq [[role tool input] [[:releaser "Read" {:file_path "/work/repo/src/a.clj"}]
                                [:implementer "Write" {:file_path "/work/repo/src/b.clj"}]
                                [:implementer "mcp__context__context_write" {:path "src/c.clj"}]
+                               [:implementer "mcp__context__context_edit" {:path "src/c.clj"}]
                                [:releaser "Grep" {:path "/work/repo" :glob "*.clj"}]
                                [:implementer "Write" {:file_path "/work/repo/.miniforge/implement.edn"}]]]
       (is (= "allow" (decision role tool input)) (str tool " " input))))
@@ -305,6 +307,8 @@
                                [:releaser "Read" {:file_path "/work/repo/../other/x"}]
                                [:implementer "Write" {:file_path "/work/repo/.git/hooks/pre-commit"}]
                                [:implementer "mcp__context__context_write" {:path "../escape.clj"}]
+                               [:implementer "mcp__context__context_edit" {:path "../escape.clj"}]
+                               [:implementer "mcp__context__context_edit" {:path ".mcp.json"}]
                                [:implementer "Write" {:file_path "/work/repo/.claude/settings.local.json"}]
                                [:implementer "Edit" {:file_path "/work/repo/.mcp.json"}]
                                [:releaser "Glob" {:pattern "/etc/**"}]
@@ -348,10 +352,12 @@
     (is (= "allow" (decision :implementer "mcp__context__consider_situation" {:situation "x"})))))
 
 (deftest ^{:stratum 2} test-a-session-edit-of-the-context-cache-is-refused
-  (testing "given a Write, an Edit or a context_write of .miniforge/context-cache.edn → refused by the hook"
+  (testing "given a Write, an Edit, a context_write or a context_edit of .miniforge/context-cache.edn → refused by the hook"
     (doseq [[tool input] [["Write" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
                           ["Edit" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
-                          ["mcp__context__context_write" {:path ".miniforge/context-cache.edn" :content "{}"}]]]
+                          ["mcp__context__context_write" {:path ".miniforge/context-cache.edn" :content "{}"}]
+                          ["mcp__context__context_edit" {:path ".miniforge/context-cache.edn"
+                                                         :old_string "{}" :new_string "{:files {}}"}]]]
       (is (= "deny" (decision :implementer tool input)) tool)))
   (testing "given a shell command that writes the context cache → refused, and other .miniforge files stay writable"
     (is (= "deny" (decision :implementer "Bash" {:command "echo '{}' > .miniforge/context-cache.edn"})))

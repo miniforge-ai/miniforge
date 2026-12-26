@@ -68,7 +68,44 @@
   ;; write-root a second time.
   (some? (state/confined-path (state/write-root) (.getAbsolutePath (io/file target)))))
 
+(defn ^{:stratum 0} hard-linked?
+  "True when the file `target` has other hard links. A write changes the file
+   under those names too: one can lie outside the worktree, and one inside keeps
+   its old text in the cache. False where the file system does not count links."
+  [target]
+  (let [path (.toPath (io/file target))]
+    (and (.isFile (io/file target))
+         (contains? (set (.supportedFileAttributeViews (.getFileSystem path))) "unix")
+         (< 1 (java.nio.file.Files/getAttribute path "unix:nlink" (make-array java.nio.file.LinkOption 0))))))
+
+(defn ^{:stratum 0} utf-8-content
+  "The text of file `f`, or nil when its bytes are not UTF-8. Decoding those
+   loses them, so text written back would change parts of the file nobody
+   edited."
+  [f]
+  (let [raw     (java.nio.file.Files/readAllBytes (.toPath (io/file f)))
+        decoded (String. ^bytes raw "UTF-8")]
+    (when (java.util.Arrays/equals ^bytes raw (.getBytes decoded "UTF-8"))
+      decoded)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} write-through!
+  "Write `content` to `target`, the file `path` names in the worktree, and
+   cache it under `path` and under every cached name that leads to that file
+   there: another spelling, or a symlink, would otherwise keep the old text.
+   The entries carry the new file's mtime, so `cache-stale?` trusts them over
+   an older or absent source-root copy."
+  [path target content]
+  (io/make-parents target)
+  (spit target content)
+  (let [canonical #(.getCanonicalPath (io/file %))
+        written?  #(= (canonical target) (canonical (resolve-write-path %)))
+        names     (cons path (filter written? (keys (state/cached-files))))
+        mtime     (.lastModified (io/file target))]
+    (swap! state/cache-state #(-> %
+                                  (update :files into (map vector names (repeat content)))
+                                  (update :mtimes into (map vector names (repeat mtime)))))))
 
 (defn ^{:stratum 1} load-cache!
   "Load the context cache from two sources (freshest wins):

@@ -1,0 +1,12 @@
+;; The context server as an agent's CLI starts it, without the workspace's
+;; dependencies. Babashka caches a resolved :local/root dependency by its full
+;; path, so with the workspace's bb.edn each fresh checkout would resolve it again
+;; while the CLI waits for the server. Babashka before 1.13.221 starts Java for that.
+{:paths ["src" "resources"
+         "../../components/codex/src" "../../components/codex/resources"
+         "../../components/codex-gap/src" "../../components/codex-gap/resources"
+         "../../components/messages/src" "../../components/messages/resources"]
+ :tasks
+ {mcp-context-server {:doc "Run MCP context server (JSON-RPC 2.0 over stdin/stdout)"
+                      :requires ([ai.miniforge.mcp-context-server.main :as mcp])
+                      :task (apply mcp/-main *command-line-args*)}}}
