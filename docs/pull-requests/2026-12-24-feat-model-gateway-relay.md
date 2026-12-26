@@ -10,8 +10,8 @@
 
 Adds the model gateway's relay: `relay!` sends a request the gateway accepted to the upstream with the
 credential header swapped in, then relays the response back to the capsule under N11-delta-2 §5.8.6 and
-§5.8.7. It builds on the pure rules in #3325 and is stacked on it. The HTTP server and entry point that call
-`relay!` come in the next PR.
+§5.8.7. It builds on the pure rules in #3325. The HTTP server and entry point that call `relay!` come in the
+next PR.
 
 ## Motivation
 
@@ -63,6 +63,25 @@ never looks complete, and a refused or failed response carries none of the upstr
 4. `deps.edn` files: the component gains `resources` and the `messages` dependency. `bb.edn`'s `miniforge` task
    lists `components/model-gateway/resources` beside its `src`.
 5. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the relay tests under babashka.
+6. `projects/miniforge/test/.../http/relay_split_integration_test.clj`: the sweep that splits each redaction form
+   at every point `split-points` gives, 386 relays. It runs in `bb test:integration`, not with the brick's tests,
+   because its margin under polylith.mdc's 100 ms line is too thin on the host that runs pre-commit. Timings from
+   2026-12-25, each process running the sweep once cold and then five times warm:
+   1. babashka 1.12.217 on the host, an Apple M1 Max with 10 cores, at a load average of 87 to 113 with four JVM
+      jobs of the shared queue running: cold 57 to 70 ms in eight processes and 163 ms in a ninth; warm 43 to
+      93 ms, except that ninth process at 87 to 189 ms and one run of another at 149 ms.
+   2. babashka 1.13.231 in the gateway image, on a podman machine with 5 CPUs, four processes: cold 21 to 39 ms,
+      warm 16 to 35 ms.
+   3. The JVM, through the shared queue: 30.7 ms and 37.7 ms, in two runs, each after the plain test run.
+
+   On the host, the sweep's typical 45 to 70 ms passes 100 ms under the load the host usually has. The brick keeps one
+   split per form, before its last byte, which `bb test:graalvm` runs under babashka too: 1.5 to 2.8 ms on the
+   host. The brick's context builds its redactor once (`redactor-for`, memoized); before that, the sweep took
+   388.8 ms on the JVM. The `:integration` alias of `projects/miniforge/deps.edn` gains the model gateway's test
+   directory for the relay test's helpers, which are now public, and `test_runner_test`'s list of that alias's
+   roots gains it too.
+7. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet adds the relay, which nothing
+   but its tests calls.
 
 ## Testing Plan
 
@@ -72,8 +91,9 @@ never looks complete, and a refused or failed response carries none of the upstr
    with LF, CR and CRLF line ends; an oversized event whose end arrives in the same read, and an oversized
    unfinished event after whole ones in the same read, are not sent while the whole events before them are;
    each line ending ends an event; every redaction form split across two chunks reaches the client as the
-   token's form; an event reaches the client before the relay reads the next chunk, ending in LF, CR, or a CR
-   whose LF comes in the next read; that LF, in its own read or with the next event's start, leaves a 7-byte
+   token's form, split before its last byte in the brick and at every sweep point in the project test; an
+   event reaches the client before the relay reads the next chunk, ending in LF, CR, or a CR whose LF comes in
+   the next read; that LF, in its own read or with the next event's start, leaves a 7-byte
    bound that the next 7-byte event fits, and an 8-byte event after it still interrupts; the same holds for
    extra blank lines between events, a blank line at the stream's start, and a CRLF that opens an event split
    across reads; an event at a 12-byte bound and one a byte over, with LF, CRLF and CR line ends and split in
@@ -86,8 +106,12 @@ never looks complete, and a refused or failed response carries none of the upstr
    index, no bound on the rest, and a strict bound are each killed. A 1-byte lookback survives and is
    equivalent: the last byte of a line end is a line end itself. The cost itself has no test; Test Obligation
    48's split tests cover the correctness across reads.
-3. Buffered bodies: cut short under `Content-Length` and chunked framing, too large, gzip decoded, a corrupt gzip
-   body refused. The decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
+3. Buffered bodies: cut short under `Content-Length` and chunked framing, and too large. For each of gzip and
+   deflate (the zlib format), from real compressed data: a body that echoes the value is decoded and redacted; one
+   cut short, and one that is not in that coding, get `502` `response-undecodable` with none of it sent; and one
+   under the cap that decodes past it gets `502` `response-too-large`. Under babashka 1.13.231, a deflate branch
+   that does not decode, and one that reads raw deflate without the zlib wrapper, each failed these tests. The
+   decoder is closed after a whole read and after one over the cap. An unreachable upstream and a
    `206` get the gateway's own `502`. The upstream request carries the capsule's path, query and body; a query
    holding the token goes upstream unchanged. A `204` and a `304` with `ETag` and `Cache-Control` go out with a nil
    body, no `Content-Length` and both headers. A `304` naming `gzip` or the unsupported `br`, or
@@ -105,8 +129,9 @@ No runtime change: nothing loads the component yet.
 ## Related Issues/PRs
 
 1. #3315 — N11-delta-2 §5.8 spec.
-2. #3359 — defines an event's size without line terminators; it merges before this PR.
-3. #3325 — the gateway's request and response rules; this PR is stacked on it.
+2. #3359, merged — defines an event's size without line terminators, and put Annex A on main; each gateway PR
+   updates it for what it adds.
+3. #3325, merged — the gateway's request and response rules.
 4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
 
 ## Checklist

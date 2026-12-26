@@ -34,6 +34,24 @@
    registry that hangs before its headers does."
   "silent")
 
+(def ^{:stratum 0} endless
+  "The name of a manifest whose answer states no length, and goes on until
+   the client is gone."
+  "endless")
+
+(def ^{:stratum 0} huge
+  "The name of a manifest whose answer states a length of `unread-bytes`."
+  "huge")
+
+(def ^{:stratum 0} unread-bytes
+  "The stated length of an answer that its client reads none of: past what
+   any connection holds in flight."
+  (* 1024 1024 1024))
+
+(def ^{:private true :stratum 0} unstated
+  "What the JDK's server takes as the length of an answer that states none."
+  0)
+
 (def ^{:stratum 0} busy
   "The name of a manifest whose answer is that there were too many requests."
   "busy")
@@ -45,6 +63,13 @@
 (def ^{:private true :stratum 0} stall-ms
   "How long a stalled answer sends nothing: past any gateway's test timeout."
   60000)
+
+(defn- ^{:stratum 0} pour!
+  "Answer with `length`, and write until the client is gone, which throws."
+  [^HttpExchange exchange length]
+  (.sendResponseHeaders exchange 200 length)
+  (let [body (.getResponseBody exchange)]
+    (while true (.write body 0))))
 
 (defn- ^{:stratum 0} upload!
   "Add `content` to the upload at `path`, or make it a blob when `digest`
@@ -109,6 +134,8 @@
       (= "/v2/" path) {:status 200}
       (str/ends-with? path broken-off) {:status 200 :content (.getBytes "part") :cut-short 10}
       (str/ends-with? path stalled) {:status 200 :content (.getBytes "part") :cut-short 10 :stalls? true}
+      (str/ends-with? path endless) (pour! exchange unstated)
+      (str/ends-with? path huge) (pour! exchange unread-bytes)
       (str/ends-with? path busy) {:status 429 :headers waiting}
       (str/ends-with? path silent) (do (Thread/sleep (long stall-ms)) {:status 404})
       (str/ends-with? path "/blobs/uploads/") (upload! held here (str path (random-uuid)) nil content)

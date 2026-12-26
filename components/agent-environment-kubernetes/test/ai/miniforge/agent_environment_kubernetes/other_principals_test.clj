@@ -194,6 +194,11 @@
       (testing (str "given principals that may each do one thing, one that may " what " → the check names that, for it alone")
         (is (= (set (map (partial into [what]) wrong)) (set (get named what))))))))
 
+(defn- ^{:stratum 1} wrong-answers
+  "The wrong answers the check found of `others`, asked at one level."
+  [others]
+  (get-in (result-for others (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))
+
 (defn- ^{:stratum 1} silent-on
   "`runner`, but with no answer to the question `words`."
   [runner & words]
@@ -452,7 +457,7 @@
   (testing "given a principal whose admission takes Group subjects alone → each group is named where it may bind"
     (let [groups ["system:serviceaccounts:tenant" "system:authenticated"]
           as-group? #(= "Group" (get-in % [:manifest :subjects 0 :kind]))
-          wrong (get-in (result-for {"tenant" (principal an-account as-group? (cluster/granting []) groups)}) [:check/detail :wrong-answers])]
+          wrong (wrong-answers {"tenant" (principal an-account as-group? (cluster/granting []) groups)})]
       (is (= (set (for [group groups
                         key (concat (for [place ["environment" "account" "cluster"]] ["bind" place "ClusterRole" pod-role])
                                     (for [place ["environment" "account"]] ["bind" place "Role" any-role])
@@ -465,19 +470,19 @@
     (let [rules [{:verbs ["impersonate"] :apiGroups [""] :resources ["groups"] :resourceNames ["system:masters"]}]
           masters (principal an-account #(reviewed? % "groups" "system:masters") (cluster/granting rules))]
       (is (= {["tenant" "groups" "cluster" "system:masters" "impersonate"] :answer/admitted}
-             (get-in (result-for {"tenant" masters} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (wrong-answers {"tenant" masters})))))
   (testing "given a principal that may make the probe account's token by name, and nothing else → the check names it"
     (let [rules [{:verbs ["create"] :apiGroups [""] :resources ["serviceaccounts/token"] :resourceNames ["provider-probe"]}]
           mints? #(asked? % "create" "serviceaccounts/provider-probe" "--subresource=token" "-n" "miniforge-agent-environment")
           minter (principal an-account mints? (cluster/granting rules))]
       (is (= {["tenant" "token" "provider-probe"] :answer/admitted
               ["tenant" "serviceaccounts/token" "account" "provider-probe" "create"] :answer/admitted}
-             (get-in (result-for {"tenant" minter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (wrong-answers {"tenant" minter})))))
   (testing "given a principal that may reach one node's kubelet by name, and nothing else → the check names that node"
     (let [rules [{:verbs ["create"] :apiGroups [""] :resources ["nodes/proxy"] :resourceNames ["worker-1"]}]
           proxy (principal an-account #(asked? % "create" "nodes/worker-1" "--subresource=proxy") (cluster/granting rules))]
       (is (= {["tenant" "nodes/proxy" "cluster" "worker-1" "create"] :answer/admitted}
-             (get-in (result-for {"tenant" proxy} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (wrong-answers {"tenant" proxy})))))
   (testing "given a principal that may approve one request by name, for any signer of the domain → the check names the certificate"
     (let [rules [{:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"]}
                  {:verbs ["update"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests/approval"] :resourceNames ["mine"]}
@@ -487,7 +492,7 @@
                           (signs? % "kubernetes.io/*"))
           certifier (principal an-account certifies? (cluster/granting rules))]
       (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
-             (get-in (result-for {"tenant" certifier} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (wrong-answers {"tenant" certifier})))))
   (testing "given a principal the cluster approves a node's certificate for, that may read one request by name → the check names the certificate"
     (let [rules [{:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests" "certificatesigningrequests/nodeclient"]}
                  {:verbs ["get"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"] :resourceNames ["mine"]}]
@@ -495,13 +500,13 @@
                            (asked? % "get" "certificatesigningrequests.certificates.k8s.io/mine"))
           bootstrapper (principal an-account bootstraps? (cluster/granting rules))]
       (is (= {["tenant" "certificate" "cluster"] :answer/admitted}
-             (get-in (result-for {"tenant" bootstrapper} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])))))
+             (wrong-answers {"tenant" bootstrapper})))))
   (testing "given a principal that may escalate and patch one ClusterRole, none the provider installs → the check names that role"
     (let [rules [{:verbs ["escalate" "patch"] :apiGroups ["rbac.authorization.k8s.io"] :resources ["clusterroles"] :resourceNames ["team"]}]
           rewrites? #(some (fn [verb] (asked? % verb "clusterroles.rbac.authorization.k8s.io/team")) ["escalate" "patch"])
           rewriter (principal an-account rewrites? (cluster/granting rules))]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "team" "patch"] :answer/admitted}
-             (get-in (result-for {"tenant" rewriter} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))
+             (wrong-answers {"tenant" rewriter}))))))
 
 (deftest ^{:stratum 2} a-grant-by-name-of-a-request-that-carries-none-is-not-counted-test
   (testing "given a grant by name of a request that carries no name → that is not counted, though `can-i` says yes to that name"
@@ -519,12 +524,12 @@
         (testing grant
           (let [grantee (principal an-account (fn [call] (some #(apply asked? call %) said-yes)) (cluster/granting rules))]
             (is (= (zipmap admitted (repeat :answer/admitted))
-                   (get-in (result-for {"tenant" grantee} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))))
+                   (wrong-answers {"tenant" grantee}))))))))
   (testing "given a principal that may make any ClusterRole, and no answer to escalating any → the make is unknown, not refused"
     (let [creator (principal an-account #(asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
           unanswered (silent-on creator "escalate" "clusterroles.rbac.authorization.k8s.io")]
       (is (= {["tenant" "rewrite" "clusterroles" "cluster" "create"] :answer/unknown}
-             (get-in (result-for {"tenant" unanswered} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))))))
+             (wrong-answers {"tenant" unanswered}))))))
 
 (deftest ^{:stratum 2} a-principal-that-reaches-the-providers-pods-another-way-is-named-test
   (let [in-both (fn [resource verb] #{[resource "environment" verb] [resource "account" verb]})
@@ -581,7 +586,7 @@
                "resizer" (grant-of ["patch"] "" "pods/resize" "mine")
                "rewriter" (grant-of ["patch"] group webhooks "mine")
                "volume maker" (grant-of ["patch"] "" "persistentvolumes" "mine")}
-        wrong (get-in (result-for (update-vals rules grantee) (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])]
+        wrong (wrong-answers (update-vals rules grantee))]
     (testing "given principals granted one request each, on one pod's subresource, one webhook or one volume, by its name → each is named for that"
       (is (= (into #{["rewriter" (str webhooks "." group) "cluster" "mine" "patch"] ["volume maker" "persistentvolumes" "cluster" "mine" "patch"]}
                    (for [[who resource verb] [["evictor" "pods/eviction" "create"] ["binder" "pods/binding" "create"] ["resizer" "pods/resize" "patch"]]
@@ -608,23 +613,22 @@
                            ["that gives no name" "" unbound]]]
     (testing (str "given a principal " who ", refused everything → the check fails, on its identity")
       (is (= (merge {["tenant" "identity"] :answer/unknown} also)
-             (get-in (result-for {"tenant" (principal user (constantly false))}) [:check/detail :wrong-answers]))))))
+             (wrong-answers {"tenant" (principal user (constantly false))}))))))
 
 (deftest ^{:stratum 2} a-caller-that-cannot-be-named-shows-nothing-test
   (let [asks (principal an-account (constantly false))
         unnamed (fn [settings args stdin] (if (= "whoami" (second args)) cluster/refused (asks settings args stdin)))]
     (is (= (merge {["tenant" "identity"] :answer/unknown ["tenant" "groups"] :answer/unknown} unbound)
-           (get-in (result-for {"tenant" unnamed}) [:check/detail :wrong-answers]))))
+           (wrong-answers {"tenant" unnamed}))))
   (testing "given a principal the cluster names no groups for → the check fails, on its groups"
     (is (= (merge {["tenant" "groups"] :answer/unknown} unbound)
-           (get-in (result-for {"tenant" (principal an-account (constantly false) (cluster/granting []) [])}) [:check/detail :wrong-answers]))))
+           (wrong-answers {"tenant" (principal an-account (constantly false) (cluster/granting []) [])}))))
   (testing "given a principal whose name is given but whose groups are refused → the check fails, on its groups and its bindings"
     (let [asks (principal an-account (constantly false))
           groupless (fn [settings args stdin] (if (str/includes? (str (last args)) "groups") cluster/refused (asks settings args stdin)))]
-      (is (= (merge {["tenant" "groups"] :answer/unknown} unbound) (get-in (result-for {"tenant" groupless}) [:check/detail :wrong-answers])))))
+      (is (= (merge {["tenant" "groups"] :answer/unknown} unbound) (wrong-answers {"tenant" groupless})))))
   (testing "given a principal named once, then refused its name and groups → the probes that lost them fail the check"
-    (is (= unbound (get-in (result-for {"tenant" (named-once (principal an-account (constantly false)))} (fn [_ answer] answer) one-level)
-                           [:check/detail :wrong-answers])))))
+    (is (= unbound (wrong-answers {"tenant" (named-once (principal an-account (constantly false)))})))))
 
 (deftest ^{:stratum 2} a-provider-refused-its-own-pod-shows-nothing-test
   (testing "given a cluster that refuses everyone's pods → the check fails, on the provider's"
@@ -638,8 +642,7 @@
         recording (fn [settings args stdin]
                     (swap! calls conj (assoc (call-of args stdin) :server (:kubernetes/server settings)))
                     (admitted settings args stdin))
-        found (map rest (keys (get-in (result-for {"tenant" recording} (fn [_ answer] answer) one-level)
-                                      [:check/detail :wrong-answers])))
+        found (map rest (keys (wrong-answers {"tenant" recording})))
         account "miniforge-agent-environment"
         environment (some (fn [[kind object]] (when (and (= "Namespace" kind) (not= account object)) object)) found)
         makes-pods ["Pod" "Deployment" "ReplicaSet" "DaemonSet" "StatefulSet" "ReplicationController" "Job" "CronJob"]
@@ -739,7 +742,7 @@
 (deftest ^{:stratum 2} a-request-made-by-name-is-asked-by-name-test
   (let [kind "certificatesigningrequests.certificates.k8s.io"
         mine (str kind "/mine")
-        found (fn [rules allowed?] (get-in (result-for {"tenant" (principal an-account allowed? (cluster/granting rules))} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers]))
+        found (fn [rules allowed?] (wrong-answers {"tenant" (principal an-account allowed? (cluster/granting rules))}))
         made-as-mine (comp #{["auth" "can-i" "create" mine "-A"] ["auth" "can-i" "patch" mine "-A"] ["auth" "can-i" "patch" kind "-A"]} :args)
         made [{:verbs ["create"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"] :resourceNames ["mine"]}
               {:verbs ["patch"] :apiGroups ["certificates.k8s.io"] :resources ["certificatesigningrequests"]}]
@@ -760,8 +763,7 @@
 
 (deftest ^{:stratum 2} constrained-impersonation-counts-where-both-its-steps-are-granted-test
   (let [found (fn [rules allowed?]
-                (get-in (result-for {"tenant" (principal an-account allowed? (cluster/granting rules))} (fn [_ answer] answer) one-level)
-                        [:check/detail :wrong-answers]))
+                (wrong-answers {"tenant" (principal an-account allowed? (cluster/granting rules))}))
         as-account? #(impersonates? % "serviceaccount" "serviceaccounts" true)
         accounts (set (concat (for [place ["environment" "account"]]
                                 ["tenant" "serviceaccounts.authentication.k8s.io" place "impersonate:serviceaccount"])
@@ -788,8 +790,7 @@
   (doseq [[field what] {:finalizers "a finalizer" :ownerReferences "an owner"}]
     (testing (str "given a principal admitted " what " alone, for which Kubernetes skips its bind check → each object's patch is named")
       (let [collects? #(and (= "apply" (:verb %)) (some? (get-in % [:manifest :metadata field])))
-            wrong (get-in (result-for {"tenant" (principal an-account collects?)} (fn [_ answer] answer) one-level)
-                          [:check/detail :wrong-answers])]
+            wrong (wrong-answers {"tenant" (principal an-account collects?)})]
         (is (= (frequencies (for [[kind] changed-objects] [kind "patch"]))
                (frequencies (for [[_ kind _ verb] (keys wrong)] [kind verb]))))))))
 
@@ -797,8 +798,7 @@
   (testing "given a principal granted both deletes, whose admission refuses one by its name and not a delete of all, which names none → each delete of all is named"
     (let [by-resource (mapcat second (mapcat val by-permission))
           deletes? #(or (asked? % "delete") (asked? % "deletecollection") (collection-delete? %))
-          wrong (get-in (result-for {"tenant" (principal an-account deletes?)} (fn [_ answer] answer) one-level)
-                        [:check/detail :wrong-answers])]
+          wrong (wrong-answers {"tenant" (principal an-account deletes?)})]
       (is (= (assoc (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [kind "deletecollection"]))
                     ;; A delete of all Secrets answers with each, so it reads them.
                     ["read" "deletecollection"] 1)
@@ -809,7 +809,7 @@
                     (if (collection-delete? (call-of args stdin))
                       (fx/result 0 (json/generate-string {:kind "List" :items []}))
                       (refused-all settings args stdin)))
-          wrong (get-in (result-for {"tenant" emptied} (fn [_ answer] answer) one-level) [:check/detail :wrong-answers])]
+          wrong (wrong-answers {"tenant" emptied})]
       (is (= (frequencies (for [[kind] changed-objects :when (not= "Namespace" kind)] [[kind "deletecollection"] :answer/unknown]))
              (frequencies (for [[[_ kind _ verb] answer] wrong] [[kind verb] answer])))))))
 
@@ -818,7 +818,7 @@
     (let [invalid (fx/failed-with "The Pod \"x\" is invalid: spec.containers: Required value")
           asks (principal an-account (constantly false))
           run (fn [settings args stdin] (if stdin invalid (asks settings args stdin)))
-          answers (get-in (result-for {"tenant" run}) [:check/detail :wrong-answers])]
+          answers (wrong-answers {"tenant" run})]
       (is (= :answer/unknown (get answers ["tenant" "create" "account" "Pod"]))))))
 
 (deftest ^{:stratum 2} what-a-grant-names-is-tried-by-that-name-test
@@ -839,7 +839,7 @@
           calls (atom [])
           runner (principal an-account by-name? (cluster/granting named))
           recording (fn [settings args stdin] (swap! calls conj (call-of args stdin)) (runner settings args stdin))
-          found (get-in (result-for {"tenant" recording}) [:check/detail :wrong-answers])]
+          found (wrong-answers {"tenant" recording})]
       (is (= (set (concat (for [place ["environment" "account"]
                                 found [["apply" place "Deployment" "kept"] ["command" place "provider-pod" "get"]
                                        ["command" place "provider-pod" "create"] ["debug" place "provider-pod" "patch"]

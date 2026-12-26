@@ -25,11 +25,16 @@
   (:import
    (java.io ByteArrayOutputStream IOException InputStream)
    (java.util Arrays)
-   (java.util.zip GZIPOutputStream)))
+   (java.util.zip DeflaterOutputStream GZIPOutputStream)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} value "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0notarealkey0")
+
+(def ^{:stratum 0} redactor-for
+  "`redact/redactor`, memoized: the split tests relay hundreds of times
+   with the same value and token."
+  (memoize redact/redactor))
 
 (def ^{:stratum 0} interrupted (.getBytes "\n\nevent: error\ndata: {\"type\":\"error\"}\n\n" "UTF-8"))
 
@@ -60,6 +65,15 @@
 
 (defn- ^{:stratum 0} text [data] (if (bytes? data) (String. ^bytes data "ISO-8859-1") data))
 
+(defn- ^{:stratum 0} encoded
+  "`s` in HTTP content coding `coding`, as ISO-8859-1 text for
+   `chunks-stream`. `deflate` is the zlib format (RFC 9110 §8.4.1.2)."
+  [coding ^String s]
+  (let [b (ByteArrayOutputStream.)]
+    (with-open [z (case coding "gzip" (GZIPOutputStream. b) "deflate" (DeflaterOutputStream. b))]
+      (.write z (.getBytes s "ISO-8859-1")))
+    (String. (.toByteArray b) "ISO-8859-1")))
+
 (def ^{:stratum 0} sse {"content-type" ["text/event-stream"]})
 
 (defn- ^{:stratum 0} events
@@ -70,9 +84,10 @@
        (map str/trim)
        (remove str/blank?)))
 
-(defn- ^{:stratum 0} split-points
+(defn ^{:stratum 0} split-points
   "Split positions in `whole` for a form of length `n` at offset `off`: each
-   of the form's first and last four bytes, and every seventh between."
+   of the form's first and last four bytes, and every seventh between.
+   Public for the split sweep in projects/miniforge/test."
   [whole off n]
   (distinct (concat (range 1 (+ off 5))
                     (range off (+ off n) 7)
@@ -80,7 +95,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} streamed-text
+(defn ^{:stratum 1} streamed-text
   "Relays an event stream of `chunks`, cut after them when `cut?`, through
    the context `make-ctx` builds for the response. Returns the outcome, the
    body text the capsule receives, and the last send."
@@ -88,15 +103,16 @@
   (let [[out sends] (relay (make-ctx {:status 200 :headers sse :body (chunks-stream chunks cut?)}))]
     [out (str/join (map (comp text first) (rest sends))) (last sends)]))
 
-(defn- ^{:stratum 1} ctx
-  "A relay context whose transport answers with `resp`."
+(defn ^{:stratum 1} ctx
+  "A relay context whose transport answers with `resp`. Public, with
+   `streamed-text`, for the split sweep in projects/miniforge/test."
   [resp]
   {:declaration       fixture/declaration
    :upstream          "https://upstream.invalid"
    :value             value
    :max-body          4096
    :max-event         1024
-   :redactor          (redact/redactor value fixture/token)
+   :redactor          (redactor-for value fixture/token)
    :interrupted-event interrupted
    :transport         (if (fn? resp) resp (constantly resp))})
 
@@ -108,7 +124,7 @@
         [out sends] (relay (ctx {:status 200 :headers sse :body (chunks-stream events false)}))]
     (is (= {:status 200 :reason nil} out))
     (is (= {:status 200 :headers {"content-type" ["text/event-stream"]}} (ffirst sends)))
-    (is (= (redact/redact (redact/redactor value fixture/token) (str/join events))
+    (is (= (redact/redact (redactor-for value fixture/token) (str/join events))
            (str/join (map (comp text first) (rest sends)))))
     (is (= [true] (map second (filter second sends))))))
 
@@ -227,13 +243,17 @@
           (is (= reason (:reason out)))
           (when-not reason (is (= (str/join chunks) body))))))))
 
-(deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
-  (let [r (redact/redactor value fixture/token)]
-    (doseq [v (remove nil? (redact/forms (.getBytes ^String value "UTF-8")))
-            :let [whole (str "data: x" v "y\n\n")]
-            i (split-points whole 7 (count v))]
+(deftest ^{:stratum 2} test-each-form-split-before-its-last-byte-reaches-the-client-as-the-token
+  ;; One split per form, after all of it but its last byte: a relay that
+  ;; sent a read before its event ended would send all of the form but one
+  ;; byte, where no form matches. The sweep over every split point, a few
+  ;; hundred relays, is relay-split-integration-test in projects/miniforge/test.
+  (doseq [[k v] (map-indexed vector (remove nil? (redact/forms (.getBytes ^String value "UTF-8"))))
+          :let [whole (str "data: x" v "y\n\n")
+                i     (+ 7 (count v) -1)]]
+    (testing (str "given form " k " of the value split before its last byte → the client gets the token's form")
       (let [[_ body] (streamed-text ctx [(subs whole 0 i) (subs whole i)] false)]
-        (is (= (redact/redact r whole) body) (str "split at " i))
+        (is (= (redact/redact (redactor-for value fixture/token) whole) body))
         (is (not (str/includes? body v)))))))
 
 (deftest ^{:stratum 2} test-an-event-reaches-the-client-before-the-next-is-read
@@ -279,17 +299,26 @@
   (testing "a body over the limit"
     (is (= :response-too-large
            (:reason (first (relay (ctx {:status 200 :headers {}
-                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)})))))))
-  (testing "gzip is decoded; a corrupt gzip body is refused"
-    (let [gz (let [b (ByteArrayOutputStream.)]
-               (with-open [z (GZIPOutputStream. b)] (.write z (.getBytes "{\"ok\":true}")))
-               (String. (.toByteArray b) "ISO-8859-1"))]
-      (is (= "{\"ok\":true}"
-             (text (:body (ffirst (second (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
-                                                  :body (chunks-stream [gz] false)}))))))))
-      (is (= :response-undecodable
-             (:reason (first (relay (ctx {:status 200 :headers {"content-encoding" ["gzip"]}
-                                     :body (chunks-stream ["not gzip"] false)})))))))))
+                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)}))))))))
+
+(deftest ^{:stratum 2} test-each-content-coding-is-decoded-and-redacted-or-refused
+  (doseq [coding ["gzip" "deflate"]]
+    (let [sent  #(relay (ctx {:status 200 :headers {"content-encoding" [coding]} :body (chunks-stream [%] false)}))
+          whole (encoded coding (str "{\"echo\":\"" value "\"}"))]
+      (testing (str "given a " coding " body that echoes the value → decoded, the value redacted")
+        (let [[out [[r close?] :as sends]] (sent whole)]
+          (is (= {:status 200 :reason nil} out))
+          (is (= [(str "{\"echo\":\"" fixture/token "\"}") true 1] [(text (:body r)) close? (count sends)]))))
+      (testing (str "given a " coding " body cut short → 502 response-undecodable, none of it sent")
+        (let [[out [[r] :as sends]] (sent (subs whole 0 (quot (count whole) 2)))]
+          (is (= {:status 502 :reason :response-undecodable} out))
+          (is (= [502 1] [(:status r) (count sends)]))))
+      (testing (str "given a body that is not " coding " → 502 response-undecodable")
+        (is (= {:status 502 :reason :response-undecodable} (first (sent "not compressed")))))
+      (testing (str "given a " coding " body under the cap that decodes past it → 502 response-too-large")
+        (let [small (encoded coding (apply str (repeat 5000 "x")))]
+          (is (< (count small) 4096))
+          (is (= {:status 502 :reason :response-too-large} (first (sent small)))))))))
 
 (deftest ^{:stratum 2} test-a-decoded-body-closes-its-decoder
   (doseq [[label max-body reason] [["read whole" 4096 nil] ["over the cap" 2 :response-too-large]]]
