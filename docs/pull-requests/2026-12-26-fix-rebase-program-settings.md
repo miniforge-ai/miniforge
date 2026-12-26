@@ -34,22 +34,26 @@ Application: the `pr-lifecycle` component.
    `foo://x` with an installed program, `git-remote-foo`. The rebase is refused when a
    remote's address needs one, unless the operator's config sets `protocol.foo.allow` to
    `always` or `user`. URL rewrites count. Git is asked for each remote's address by name,
-   since one can come from a file under `.git/remotes`.
+   since one can come from a file under `.git/remotes`. `remote_address.clj`, also new,
+   reads the addresses.
 4. The checks come right before each git command in the checkout that could run a program:
    the lookup of each branch, the fetches, the moves of the branch and files, and the
    push. `branch_rebase.clj` and `replay.clj` call them, and the check for hooks that was
    there, as one.
-5. The code that passes the signing settings to the replay moves to the new file. It
+5. A push to a repository on the same machine runs that repository's hooks there. The
+   rebase refuses one unless the operator's config sets `protocol.file.allow` to `always`
+   or `user`. The addresses that origin is pushed to are read right before the push.
+6. The code that passes the signing settings to the replay moves to the new file. It
    reads them from the listing that was checked, and passes 12 settings by name. Only a
    key's path is still looked up in the checkout.
-6. The replay's commits reach the checkout as a pack on stdin. They were fetched by path,
-   and git applies the checkout's URL rewrites to a path too.
-7. The files of the worktree move with `--no-recurse-submodules`. A submodule has a
+7. The replay's commits reach the checkout as a pack file on stdin. They were fetched by
+   path, and git applies the checkout's URL rewrites to a path too.
+8. The files of the worktree move with `--no-recurse-submodules`. A submodule has a
    config of its own.
-8. The two checks that a commit is in the checkout run with `GIT_NO_LAZY_FETCH`. In a
+9. The two checks that a commit is in the checkout run with `GIT_NO_LAZY_FETCH`. In a
    partial clone, git would otherwise ask a remote for a commit that is missing.
-9. A refusal names the settings without a user or password that an address in a
-   setting's name holds.
+10. A refusal names the settings without a user or password that an address in a
+    setting's name holds.
 
 ### Decisions
 
@@ -83,8 +87,9 @@ Application: the `pr-lifecycle` component.
    does not run. Nor does a hook, also when it is defined just before the base is fetched.
 3. A signing program that the global config names for that checkout alone signs with the
    checkout's key, in three forms.
-4. Addresses that need a transport helper stop the rebase in eight forms. Only the global
-   config can allow one, and a stub helper shows when git runs it.
+4. Addresses that need a transport helper stop the rebase in ten forms. Only the global
+   config can allow one, and a stub helper shows when git runs it. The same goes for a
+   push to a local origin, whose hook shows when it runs.
 5. A submodule's own filter does not run.
 6. A rewrite of the replay's path changes nothing. A commit that the checkout lost is not
    asked of a promisor.
@@ -95,6 +100,9 @@ Application: the `pr-lifecycle` component.
 Merge to main. A repository whose own config names such a program must move that setting
 to the global config before its pull requests are rebased again. Until then the rebase
 is refused with the message above.
+
+An origin that is a path or a `file://` address needs `protocol.file.allow` in the global
+config. Nothing changes for one on GitHub.
 
 ## Related Issues/PRs
 
