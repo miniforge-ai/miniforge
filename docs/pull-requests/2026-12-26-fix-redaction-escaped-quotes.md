@@ -41,8 +41,10 @@ overflowed the stack, so redaction threw instead of replacing it.
    quote and end the value at the same escaped quote. A bare quote ends the string
    around the value, so the value ends there too. In
    `(str "GH_TOKEN=\"" value "\"")` nothing is reported, because the value is not in
-   the string. For a value in bare quotes the rules, and the count of characters
-   that the second pattern asks for, are the same as before.
+   the string. The same holds for `'GH_TOKEN=\"' + value + '\"'`: the other quote
+   comes first and code follows it. An escape inside the value, such as `\\n`,
+   counts as one character of the 8 that the second pattern asks for, as it does
+   in bare quotes. For a value in bare quotes nothing changes.
 2. **Their repeat is possessive**, so a long value no longer overflows the stack.
 3. **The pattern for a value without quotes** accepts an escaped opening quote, and
    leaves the backslash of an escaped quote after the value in place.
@@ -55,13 +57,16 @@ overflowed the stack, so redaction threw instead of replacing it.
 The patterns read one level of escaping. A quote escaped twice, `\\\"`, as in JSON
 inside JSON inside JSON, is still not read as an opening quote.
 
+In bare quotes, `'password = "' + value + '"'` is still reported, as before.
+
 ## Testing Plan
 
-1. `credential_assignment_test.clj` has 26 new rows and one new test for long
-   values. Each row checks redaction and detection. With main's patterns, the file
-   has 61 failures and 3 errors; with these it passes.
-2. All 39 tests of the component pass under Babashka.
-3. 38 changes that each break one part of the patterns were tried. The tests
+1. `credential_assignment_test.clj` has 36 new rows and two new tests, for long
+   values and for strings that end at the opening quote. Each row checks redaction
+   and detection. With main's patterns, the file has 88 failures and 3 errors; with
+   these it passes.
+2. All 40 tests of the component pass under Babashka.
+3. 58 changes that each break one part of the patterns were tried. The tests
    caught every one.
 4. Every tracked file was scanned with the old and the new patterns. Outside this
    component, one line is no longer reported, the one above. Six are new, all of
@@ -69,6 +74,8 @@ inside JSON inside JSON, is still not read as an opening quote.
 5. The old and new patterns were compared on 150,000 random strings of quotes,
    backslashes and text. No text that the old ones hid was left by the new ones,
    and without an escaped quote the results were the same.
+6. 150,000 random assignments in bare double quotes were compared with their copies
+   inside a string. The new patterns gave each pair the same result.
 
 ## Deployment Plan
 
