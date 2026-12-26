@@ -28,6 +28,8 @@
   {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/not-found 404 :problem/conflict 409
    :problem/unsatisfied 422 :problem/incompatible 502})
 
+(defn- ^{:stratum 0} follow [{:keys [operationId]}] {:status 303 :headers {"Location" (str "/operations/" operationId)}})
+
 (def ^{:private true :stratum 0} unanswered
   "Problems that leave it unknown whether a request was accepted."
   #{:problem/offline :problem/unavailable :problem/incompatible})
@@ -46,9 +48,12 @@
     (problem context kind)
     {:status 200 :body (render context answer)}))
 
-(defn ^{:stratum 2} started
-  "Follow an accepted operation, or explain why there is none to follow."
-  [context answer action form]
-  (if-let [kind (client/problem answer)]
-    (problem (assoc context :recorded (:operationId answer)) kind {:action action :fields (dissoc form :csrf)})
-    {:status 303 :headers {"Location" (str "/operations/" (:operationId answer))}}))
+(defn ^{:stratum 2} submitted
+  "What a sent form leads to: `(accept answer)`, by default the operation it
+   started. When it did not work, the operation the service recorded for it, if
+   any, and a way to repeat it when its outcome is unknown."
+  ([context answer action form] (submitted context answer action form follow))
+  ([context answer action form accept]
+   (if-let [kind (client/problem answer)]
+     (problem (assoc context :recorded (:operationId answer)) kind {:action action :fields (dissoc form :csrf)})
+     (accept answer))))

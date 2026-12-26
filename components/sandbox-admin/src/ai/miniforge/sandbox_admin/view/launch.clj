@@ -35,6 +35,14 @@
 (defn- ^{:stratum 0} limits [{:keys [cpuMillicores memoryMib storageMib]}]
   (t :plan/limits {:cpu cpuMillicores :memory memoryMib :storage storageMib}))
 
+(defn- ^{:stratum 0} resolved-data
+  "The dataset with everything that pins its content."
+  [{:keys [fixture schemaVersion generatorVersion clock sha256] :as data}]
+  [:span (parts/data-summary data)
+   (for [[k v] [[:data/fixture fixture] [:data/schema schemaVersion] [:data/generator generatorVersion] [:data/clock clock]] :when v]
+     [:small (t k {:value v})])
+   (when sha256 [:code sha256])])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} catalog [{:keys [scope] :as context} {:keys [definitions]}]
@@ -59,7 +67,7 @@
                              :column/source [:code sourceRevision]
                              :column/isolation (text/label :isolation (:requested isolation))
                              :column/access (text/label :reach access)
-                             :column/data (parts/data-summary data)
+                             :column/data (resolved-data data)
                              :column/lifetime (text/duration (:lifetimeSeconds plan))
                              :column/limits (limits (:limits plan))
                              :column/network (text/label :egress egress)

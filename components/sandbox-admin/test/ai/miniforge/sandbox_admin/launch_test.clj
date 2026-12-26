@@ -34,7 +34,8 @@
   (let [[store app] (browser/opened)
         catalog (browser/visit app "/catalog")
         plan (browser/send! app "/plans" (browser/hidden-fields catalog))]
-    (doseq [text ["test-target" "Test tenant" "Apollo" "Dedicated kernel" "Synthetic dataset · small · seed 42" "4 h" "Unknown" "4f2a9c1" "Private" samples/digest]]
+    (doseq [text ["test-target" "Test tenant" "Apollo" "Dedicated kernel" "Synthetic dataset · small · seed 42" "4 h" "Unknown" "4f2a9c1" "Private"
+                  "Schema version 3" "Generator version 2.1" "Clock fixed at 2026-01-01T00:00:00Z" samples/digest]]
       (is (browser/shows? plan text) text))
     (is (= ["/v1/plans"] (map :path (browser/changes store))) "nothing is created by reviewing")
     (let [created (browser/send! app "/environments" (browser/hidden-fields plan))
@@ -43,6 +44,20 @@
       (is (= {:version "1.0" :arguments {:planRef "plan-1" :planDigest samples/digest}} (:body (last (browser/changes store)))))
       (is (browser/shows? operation "Accepted"))
       (is (browser/shows? operation "data-refresh=\"3\"")))))
+
+(deftest ^{:stratum 0} the-plan-shows-its-whole-lifetime-and-baseline
+  (let [[store app] (browser/opened)
+        review #(browser/send! app "/plans" (browser/hidden-fields (browser/visit app "/catalog")))
+        baseline (apply str (repeat 64 "c"))]
+    (doseq [[seconds text] [[5400 "<dd>1 h 30 min</dd>"] [90061 "<dd>1 d 1 h 1 min 1 s</dd>"] [45 "<dd>45 s</dd>"]]]
+      (swap! store assoc-in [:plan :lifetimeSeconds] seconds)
+      (is (browser/shows? (review) text)))
+    (swap! store assoc-in [:plan :data] {:kind "static" :fixture "billing/baseline" :schemaVersion "7" :sha256 baseline})
+    (is (every? (partial browser/shows? (review)) ["Fixed dataset" "Fixture billing/baseline" "Schema version 7" baseline]))
+    (swap! store update-in [:plan :data] dissoc :sha256)
+    (is (= 502 (:status (review))) "a baseline nobody can identify is not offered")
+    (swap! store assoc-in [:plan :data] {:kind "empty"})
+    (is (browser/shows? (review) "Empty dataset"))))
 
 (deftest ^{:stratum 0} unavailable-isolation-withholds-create
   (let [[store app] (browser/opened)]
@@ -66,8 +81,10 @@
         fields (reviewed-plan app)]
     (doseq [[body linked?] [[{:operationId id} true] [{:operationId "../x"} false] [nil false]]]
       (let [failing (browser/portal-over (atom {:capabilities (:capabilities @(rules/store)) :refuse (rules/answer 422 body)}))
-            page (browser/send! failing "/environments" fields)]
-        (is (= 422 (:status page)))
+            [review page] (for [[uri form] [["/plans" (browser/hidden-fields (browser/visit app "/catalog"))] ["/environments" fields]]]
+                            (browser/send! failing uri form))]
+        (is (= 422 (:status page) (:status review)))
+        (is (= linked? (browser/shows? review (str "href=\"/operations/" id))))
         (is (= linked? (browser/shows? page (str "href=\"/operations/" id))
                (browser/shows? page "href=\"/operations/")))))))
 

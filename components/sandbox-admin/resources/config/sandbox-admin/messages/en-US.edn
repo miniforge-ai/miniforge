@@ -30,6 +30,7 @@
   :reach/private "Private"
   :egress/none "No outbound access" :egress/restricted "Restricted outbound access"
   :data/empty "Empty dataset" :data/static "Fixed dataset" :data/synthetic "Synthetic dataset" :data/seed "seed {seed}"
+  :data/fixture "Fixture {value}" :data/schema "Schema version {value}" :data/generator "Generator version {value}" :data/clock "Clock fixed at {value}"
   :data/partial "The dataset is incomplete, so this environment is not ready."
 
   :column/environment "Environment" :column/owner "Owner" :column/lifetime "Lifetime" :column/status "Status"

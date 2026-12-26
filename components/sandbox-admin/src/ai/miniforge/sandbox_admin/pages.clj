@@ -43,10 +43,7 @@
   (answers/shown context (client/operation session id) operations/operation))
 
 (defn ^{:stratum 0} plan! [{:keys [session form] :as context} _]
-  (let [answer (actions/plan! session form)]
-    (if-let [kind (client/problem answer)]
-      (answers/problem context kind {:action "/plans" :fields (dissoc form :csrf)})
-      (answers/shown context answer launch/plan))))
+  (answers/submitted context (actions/plan! session form) "/plans" form #(answers/shown context % launch/plan)))
 
 (defn ^{:stratum 0} create! [{:keys [session form] :as context} _]
-  (answers/started context (actions/create! session form) "/environments" form))
+  (answers/submitted context (actions/create! session form) "/environments" form))
