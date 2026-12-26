@@ -111,11 +111,13 @@
 
 (deftest ^{:stratum 2} test-a-pr-is-checked-out-without-running-a-hook
   (with-pr
-    (fn [{:keys [clone marker head]}]
-      (testing "given no local branch of the PR's name → it is made at the PR's head, tracks origin's, and no hook runs"
+    (fn [{:keys [origin clone marker head]}]
+      (testing "given no local branch of the PR's name, and a tag on its head → it is made there, tracks origin's, and no hook or tag comes with it"
+        (git origin "update-ref" "refs/tags/theirs" head)
         (is (= {:result head-branch :printed ""} (checkout clone head)))
         (is (= {:branch head-branch :commit head :upstream (str "origin/" head-branch) :notes "head"}
                (state clone)))
+        (is (= "" (git clone "tag")))
         (is (not (fs/exists? marker))))
       (testing "given the repository's name in another case → it is the same repository"
         (is (= head-branch (sut/checkout-pr! clone (assoc pr-7 :owner "O") (head-at head))))))))
@@ -158,7 +160,8 @@
 (deftest ^{:stratum 2} test-work-in-a-local-branch-is-left-alone
   (with-pr
     (fn [{:keys [clone base head]}]
-      (testing "given an edit the PR's files would overwrite → nil, git's error, and the edit is kept"
+      (testing "given an edit the PR's files would overwrite, and merges that stash edits → nil, git's error, and the edit is kept"
+        (git clone "config" "merge.autoStash" "true")
         (git clone "checkout" "-q" "--no-track" "-b" head-branch base)
         (spit (str (fs/path clone "notes.txt")) "my edit")
         (let [{:keys [result printed]} (checkout clone head)]
@@ -173,6 +176,37 @@
             (is (str/includes? printed head-branch))
             (is (= own (git clone "rev-parse" (str "refs/heads/" head-branch))))
             (is (= "main" (git clone "branch" "--show-current")))))))))
+
+(deftest ^{:stratum 2} test-an-ignored-file-is-kept
+  (doseq [[given local-at] [["no local branch" (constantly nil)] ["one behind the PR" :base] ["one at the PR's head" :head]]]
+    (with-pr
+      (fn [{:keys [clone head] :as at}]
+        (testing (str "given a file that git ignores where the PR has one, and " given " → nil, its name, and the file is kept")
+          (git clone "fetch" "-q")
+          (some->> (local-at at) (git clone "branch" "--no-track" head-branch))
+          (spit (str (fs/path clone ".git/info/exclude")) "pre-push\n")
+          (spit (str (fs/path clone ".githooks/pre-push")) "mine")
+          (let [{:keys [result printed]} (checkout clone head)]
+            (is (nil? result))
+            (is (str/includes? printed ".githooks/pre-push")))
+          (is (= "mine" (slurp (str (fs/path clone ".githooks/pre-push"))))))))))
+
+(deftest ^{:stratum 2} test-a-switch-during-the-checkout-moves-no-other-branch
+  (doseq [switched-after ["checkout" "merge"]]
+    (with-pr
+      (fn [{:keys [clone base head]}]
+        (testing (str "given another command that switches to main after the " switched-after " → nil, a message, and main does not move")
+          (git clone "branch" "--no-track" head-branch base)
+          (let [run command/run-or-report]
+            (with-redefs [command/run-or-report
+                          (fn [dir command]
+                            (let [out (run dir command)]
+                              (when (some #{switched-after} command) (git clone "checkout" "-q" "main"))
+                              out))]
+              (let [{:keys [result printed]} (checkout clone head)]
+                (is (nil? result))
+                (is (str/includes? printed "switched away")))))
+          (is (= base (git clone "rev-parse" "refs/heads/main"))))))))
 
 (deftest ^{:stratum 2} test-a-commit-made-during-the-checkout-stays-in-its-branch
   (doseq [[given parent says] [["beside the PR's" :base "fast-forward"] ["on top of the PR's" :head "has commits PR #7 does not have"]]]
@@ -211,7 +245,7 @@
 (deftest ^{:stratum 2} test-a-push-updates-the-pr-s-branch-and-runs-no-hook
   (with-pr
     (fn [{:keys [origin clone marker base head]}]
-      (let [push #(printed-errors (fn [] (sut/push! clone pr-7 head-branch)))]
+      (let [push #(printed-errors (fn [] (sut/push! clone pr-7 (head-at head))))]
         (git clone "checkout" "-q" "main")
         (commit! clone "work on main")
         (checkout clone head)
@@ -237,6 +271,7 @@
           (let [pushed (git origin "rev-parse" (str "refs/heads/" head-branch))]
             (commit! clone "after the mapping")
             (git clone "config" "remote.origin.fetch" (str "+refs/heads/" head-branch ":refs/heads/mapped"))
+            (git clone "config" (str "branch." head-branch ".remote") "elsewhere")
             (let [{:keys [result printed]} (push)]
               (is (false? result))
               (is (str/includes? printed "refs/heads/mapped")))
@@ -249,9 +284,38 @@
             (is (false? result))
             (is (str/includes? printed "r.git"))))
         (testing "given a directory that is gone → false, and the reason"
-          (let [{:keys [result printed]} (printed-errors #(sut/push! (str clone "-gone") pr-7 head-branch))]
+          (let [{:keys [result printed]} (printed-errors #(sut/push! (str clone "-gone") pr-7 (head-at head)))]
             (is (false? result))
             (is (str/includes? printed "clone-gone"))))))))
+
+(deftest ^{:stratum 2} test-a-push-goes-only-on-top-of-the-head-that-was-checked-out
+  (with-pr
+    (fn [{:keys [origin clone base head]}]
+      (let [on-origin #(git origin "for-each-ref" "--format=%(objectname)" (str "refs/heads/" head-branch))
+            refuses   (fn [says]
+                        (let [{:keys [result printed]} (printed-errors #(sut/push! clone pr-7 (head-at head)))]
+                          (is (false? result))
+                          (is (str/includes? printed says))))]
+        (checkout clone head)
+        (commit! clone "fix")
+        (testing "given origin's branch, rewound since the checkout → false, and it stays there"
+          (git origin "update-ref" (str "refs/heads/" head-branch) base)
+          (refuses "stale info")
+          (is (= base (on-origin))))
+        (testing "given origin's branch, deleted since → false, and it is not made again"
+          (git origin "update-ref" "-d" (str "refs/heads/" head-branch))
+          (refuses "stale info")
+          (is (= "" (on-origin))))
+        (testing "given an origin that became another repository → false, its name, and nothing moves"
+          (git origin "update-ref" (str "refs/heads/" head-branch) head)
+          (git clone "config" "remote.origin.pushurl" "git@github.com:else/r.git")
+          (refuses "o/r, the PR's repository")
+          (git clone "config" "--unset" "remote.origin.pushurl")
+          (is (= head (on-origin))))
+        (testing "given a local branch that lost the PR's commit → false, a message, and origin's does not move"
+          (git clone "reset" "-q" "--hard" base)
+          (refuses "no longer has the commit")
+          (is (= head (on-origin))))))))
 
 (deftest ^{:stratum 2} test-a-submodule-is-left-alone
   (with-pr
@@ -283,5 +347,5 @@
               (is (not (str/includes? (git module "cat-file" "--batch-all-objects" "--batch-check") new)))))
           (commit! module "mine")
           (commit! clone "my submodule")
-          (is (= {:result true :printed ""} (printed-errors #(sut/push! clone pr-7 head-branch))))
+          (is (= {:result true :printed ""} (printed-errors #(sut/push! clone pr-7 (head-at (git clone "rev-parse" "HEAD~"))))))
           (is (= new (git library "rev-parse" "main"))))))))
