@@ -398,12 +398,13 @@
 (defn- ^{:stratum 0} open-pr-lookup
   "The gh command that finds the PR already open, `:pick`, which takes its
    URL from the output, and the messages for a PR it does not find. With a
-   `head-branch`, named `head` to gh, that is the one from it into `base`
-   (`pr-lookup/open-argv`), else the current branch's."
-  [{:keys [head-branch head base]}]
+   `head-branch`, named `head` to gh, that is the one from it in
+   `repository` into `base` (`pr-lookup/open-argv`), else the current
+   branch's."
+  [{:keys [head-branch repository base]}]
   (if head-branch
     {:argv       (pr-lookup/open-argv head-branch base)
-     :pick       (partial pr-lookup/open-url head)
+     :pick       (partial pr-lookup/open-url repository)
      :unresolved :pr/named-unresolved
      :none       :pr/named-not-listed}
     {:argv       ["gh" "pr" "view" "--json" "url" "--jq" ".url"]
@@ -771,14 +772,14 @@
   [worktree-path branch github-token]
   (or
    (validate-safe-branch-name branch)
-   (let [{:keys [stopped head]} (look-up-head worktree-path branch)]
+   (let [{:keys [stopped repository]} (look-up-head worktree-path branch)]
      (or
       stopped
       (try
         (let [r (shell/run-bounded (pr-lookup/lookup-argv branch)
                                    (gh-shell-opts worktree-path github-token))]
           (if (zero? (:exit r))
-            (result/shell-success {:pr (pr-lookup/parse-lookup head (get r :out ""))})
+            (result/shell-success {:pr (pr-lookup/parse-lookup repository (get r :out ""))})
             (result/shell-failure (get r :err "") (shell/stop-data r))))
         (catch Exception e
           (result/shell-failure (.getMessage e))))))))
@@ -948,7 +949,7 @@
      (or
       (validate-safe-branch-name base)
       (some-> head-branch validate-safe-branch-name)
-      (let [{:keys [stopped branch head]} (look-up-head worktree-path head-branch)]
+      (let [{:keys [stopped branch head repository]} (look-up-head worktree-path head-branch)]
         (or
          stopped
          (some-> branch validate-safe-branch-name)
@@ -964,7 +965,9 @@
                                        {:pr-url nil :pr-number nil}))
 
                (pr-already-exists? (get result :err ""))
-               (reuse-existing-pr! worktree-path {:head-branch head-branch :head head :base base} github-token)
+               (reuse-existing-pr! worktree-path
+                                   {:head-branch head-branch :head head :repository repository :base base}
+                                   github-token)
 
                ;; Interrupted mid-create, the PR may exist: :interrupted?
                ;; marks the outcome unknown.

@@ -36,17 +36,17 @@
    until there are no more."
   (str Integer/MAX_VALUE))
 
-(defn- ^{:stratum 0} from-head?
-  "True when a listed PR's head repository, its owner's `login` and `fork?`
-   as gh prints them, is the one `head`, a `head-ref`, names: its owner's
-   when it names an owner, else the base repository. gh lists a branch's
-   PRs by the branch name alone, so any fork's PR from a branch of that
-   name is listed too."
-  [head login fork?]
-  (let [[_ owner] (re-find #"^([^:]+):" (str head))]
-    (if owner
-      (.equalsIgnoreCase ^String owner login)
-      (= "false" fork?))))
+(defn- ^{:stratum 0} from-push-repository?
+  "True when a listed PR's head repository, its owner's `login`, its
+   `repo-name` and `fork?` as gh prints them, is `repository`, the
+   `<owner>/<name>` release pushes to, or the base repository when that is
+   nil. gh lists a branch's PRs by the branch name alone, so any other
+   repository's PR from a branch of that name is listed too, another of the
+   same owner's included."
+  [repository login repo-name fork?]
+  (if repository
+    (.equalsIgnoreCase ^String repository (str login "/" repo-name))
+    (= "false" fork?)))
 
 (def ^{:stratum 0} branch-argv
   "git command printing the checked-out branch. It prints nothing for a
@@ -55,15 +55,17 @@
 
 (def ^{:stratum 0} push-url-argv
   "git command printing every URL a push to origin goes to, one per line:
-   where release pushes its branch, so their owner is the PR head's owner."
+   where release pushes its branch, so the PR's head is in the repository
+   they name."
   ["git" "remote" "get-url" "--push" "--all" "origin"])
 
-(defn- ^{:stratum 0} url-owner
-  "The owner in an SSH or HTTPS URL of an `<owner>/<repo>` path, or nil."
+(defn- ^{:stratum 0} url-repository
+  "The `<owner>/<name>` an SSH or HTTPS URL of that path names, without a
+   `.git` suffix, or nil."
   [url]
   (some->> (push-auth/https-url url)
            second
-           (re-matches #"https://[^/]+/([A-Za-z0-9][A-Za-z0-9-]*)/[^/]+/?")
+           (re-matches #"https://[^/]+/([A-Za-z0-9][A-Za-z0-9-]*/[^/]+?)(?:\.git)?/?")
            second))
 
 (defn- ^{:stratum 0} stopped?
@@ -82,31 +84,32 @@
 (defn ^{:stratum 1} lookup-argv
   "gh command listing every PR, in any state, whose head is a branch named
    `branch`, in any fork: one tab-separated `number url state head-sha
-   head-owner fork?` line per PR, newest first, nothing when there is none.
-   No limit: other forks' PRs must not push the branch's own off the list."
+   head-owner head-name fork?` line per PR, newest first, nothing when there
+   is none. No limit: other forks' PRs must not push the branch's own off
+   the list."
   [branch]
   ["gh" "pr" "list" "--head" branch "--state" "all" "--limit" every-pr
-   "--json" "number,url,state,headRefOid,headRepositoryOwner,isCrossRepository"
-   "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login, .isCrossRepository]"
-               " | @tsv")])
+   "--json" "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository"
+   "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login, .headRepository.name,"
+               " .isCrossRepository] | @tsv")])
 
 (defn ^{:stratum 1} open-url
-  "The URL in `open-argv` output of the PR whose head is `head`, a
-   `head-ref` (`from-head?`). nil when the output has none."
-  [head output]
+  "The URL in `open-argv` output of the PR whose head is in `repository`
+   (`from-push-repository?`). nil when the output has none."
+  [repository output]
   (some (fn [line]
-          (let [[url login fork?] (str/split line #"\t")]
-            (when (from-head? head login fork?) url)))
+          (let [[url login repo-name fork?] (str/split line #"\t")]
+            (when (from-push-repository? repository login repo-name fork?) url)))
         (str/split-lines (str output))))
 
 (defn ^{:stratum 1} open-argv
   "gh command listing the open PRs into `base` whose head is a branch
-   named `branch`, in any fork: one tab-separated `url head-owner fork?`
-   line per PR, nothing when there is none."
+   named `branch`, in any fork: one tab-separated `url head-owner head-name
+   fork?` line per PR, nothing when there is none."
   [branch base]
   ["gh" "pr" "list" "--head" branch "--base" base "--limit" every-pr
-   "--json" "url,headRepositoryOwner,isCrossRepository"
-   "--jq" ".[] | [.url, .headRepositoryOwner.login, .isCrossRepository] | @tsv"])
+   "--json" "url,headRepositoryOwner,headRepository,isCrossRepository"
+   "--jq" ".[] | [.url, .headRepositoryOwner.login, .headRepository.name, .isCrossRepository] | @tsv"])
 
 (defn ^{:stratum 1} head-ref
   "The `gh pr create --head` value for `branch` pushed to `push-urls`, the
@@ -117,24 +120,36 @@
    different owners (a mirror beside the repository) do not say which one
    holds the PR head, so no owner is given."
   [push-urls branch]
-  (let [owners (distinct (keep url-owner (str/split-lines (str push-urls))))]
+  (let [owners (->> (str/split-lines (str push-urls))
+                    (keep url-repository)
+                    (map #(first (str/split % #"/")))
+                    distinct)]
     (if (= 1 (count owners))
       (str (first owners) ":" branch)
       branch)))
 
+(defn- ^{:stratum 1} push-repository
+  "The `<owner>/<name>` that `push-urls`, the output of `push-url-argv`,
+   name, or nil when they name none, or several: those do not say which one
+   holds the PR head."
+  [push-urls]
+  (let [repositories (distinct (keep url-repository (str/split-lines (str push-urls))))]
+    (when (= 1 (count repositories))
+      (first repositories))))
+
 (defn ^{:stratum 1} parse-lookup
-  "The PR of `head`, a `head-ref`, from `lookup-argv` output as {:pr-number
-   :pr-url :pr-state :pr-head-sha}: an open PR before a merged one before a
-   closed one, the newest within a state. A PR from another repository's
-   branch of the same name is not it (`from-head?`). nil when the output
-   lists none."
-  [head output]
+  "The PR whose head is in `repository`, from `lookup-argv` output, as
+   {:pr-number :pr-url :pr-state :pr-head-sha}: an open PR before a merged
+   one before a closed one, the newest within a state. A PR from another
+   repository's branch of the same name is not it
+   (`from-push-repository?`). nil when the output lists none."
+  [repository output]
   (->> (str/split-lines (str output))
        (keep (fn [line]
-               (let [[number url state head-sha login fork?] (str/split (str/trim line) #"\t")
+               (let [[number url state head-sha login repo-name fork?] (str/split (str/trim line) #"\t")
                      n (some-> number parse-long)]
                  (when (and n (not (str/blank? url)) (contains? state-order state)
-                            (from-head? head login fork?))
+                            (from-push-repository? repository login repo-name fork?))
                    {:pr-number n :pr-url url :pr-state state :pr-head-sha head-sha}))))
        ;; sort-by is stable, so gh's newest-first order holds within a state.
        (sort-by (comp state-order :pr-state))
@@ -145,11 +160,14 @@
 (defn ^{:stratum 2} head-from-lookups
   "The PR head from create-pr!'s two git lookups, the shell-results of
    `branch-argv` and `push-url-argv`. {:stopped r} when either was
-   interrupted or timed out: gh must not start. Else {:branch b :head h},
-   both nil when no branch was read."
+   interrupted or timed out: gh must not start. Else {:branch b :head h
+   :repository r}: the first two nil when no branch was read, the last nil
+   when the URLs do not name one repository."
   [branch-r url-r]
   (if-let [stopped (first (filter stopped? [branch-r url-r]))]
     {:stopped stopped}
-    (let [branch (lookup-output branch-r)]
-      {:branch branch
-       :head   (some->> branch (head-ref (lookup-output url-r)))})))
+    (let [branch    (lookup-output branch-r)
+          push-urls (lookup-output url-r)]
+      {:branch     branch
+       :head       (some->> branch (head-ref push-urls))
+       :repository (push-repository push-urls)})))

@@ -480,8 +480,8 @@
 ;;------------------------------------------------------ PR head by name
 (deftest ^{:stratum 1} create-pr-from-a-named-branch-test
   (testing "given a head branch that has a PR, and another branch checked out → that PR is the one reused, whatever other forks have"
-    (let [ours   "https://github.com/o/r/pull/7\to\tfalse\n"
-          forked "https://github.com/o/r/pull/8\tforker\ttrue\n"
+    (let [ours   "https://github.com/o/r/pull/7\to\tr\tfalse\n"
+          forked "https://github.com/o/r/pull/8\tforker\tr\ttrue\n"
           create (fn [listed]
                    (let [argvs (atom [])]
                      (with-redefs [shell/run-bounded (fn [argv _opts]
@@ -587,8 +587,9 @@
       (is (empty? gh-argvs)))))
 
 (deftest ^{:stratum 1} find-pr-takes-only-the-push-repositorys-pr-test
-  (let [listed (str "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\ttrue\n"
-                    "7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tfalse\n")
+  (let [listed (str "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n"
+                    "8\thttps://github.com/o/r/pull/8\tOPEN\tc\to\tr-release\ttrue\n"
+                    "7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n")
         find!  (fn [url-reply]
                  (let [calls (atom [])]
                    (with-redefs [shell/run-bounded (fn [argv opts]
@@ -596,8 +597,9 @@
                                                      (if (= "gh" (first argv)) (git-out listed) url-reply))]
                      [(git/find-pr! "/tmp/wt" "mf/x" nil) @calls])))
         found  (fn [url-reply] (get-in (first (find! url-reply)) [:pr :pr-number]))]
-    (testing "given a newer PR from another fork's branch of that name → the push repository's"
+    (testing "given newer PRs from other repositories' branches of that name → the push repository's"
       (is (= 7 (found (git-out "git@github.com:o/r.git\n"))))
+      (is (= 8 (found (git-out "git@github.com:o/r-release.git\n"))))
       (is (= 9 (found (git-out "git@github.com:forker/r.git\n")))))
     (testing "given no origin → the base repository's"
       (is (= 7 (found no-origin))))

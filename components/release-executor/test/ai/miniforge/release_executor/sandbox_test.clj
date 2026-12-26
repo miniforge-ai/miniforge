@@ -533,7 +533,7 @@
         (is (clojure.string/includes? cmd "--base main"))))))
 
 (deftest ^{:stratum 2} find-pr-takes-only-the-push-repositorys-pr-test
-  (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tfalse\n"
+  (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n"
         gh?    #(clojure.string/includes? (cmd-str %) "gh pr list")
         find!  (fn [url-reply]
                  (let [[exec cmds] (create-mock-executor

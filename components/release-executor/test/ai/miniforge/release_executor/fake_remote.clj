@@ -62,13 +62,13 @@
 (defn- ^{:stratum 0} pr-lines
   "gh's lines for the PRs whose head branch is named `branch`, newest
    first. A PR with a :fork-owner is from that owner's fork, the others
-   from the base repository, o's; like gh, it lists both."
+   from the base repository, o/r; like gh, it lists both."
   [prs branch]
   (->> prs
        (filter #(= branch (:head %)))
        reverse
        (map #(str (:number %) "\t" (:url %) "\t" (:state %) "\t" (:head-sha %)
-                  "\t" (:fork-owner % "o") "\t" (some? (:fork-owner %))))
+                  "\t" (:fork-owner % "o") "\tr\t" (some? (:fork-owner %))))
        (str/join "\n")))
 
 ;------------------------------------------------------------------------------ Layer 1

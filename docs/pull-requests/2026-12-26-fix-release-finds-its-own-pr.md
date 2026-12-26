@@ -18,23 +18,29 @@ name. The lookup did not read which repository a PR came from.
 
 ## Changes in Detail
 
-1. `pr_lookup.clj`: `lookup-argv` also asks for the head's owner and whether it is a fork, and has no limit, so
-   other PRs cannot push the release's own off the list. `parse-lookup` takes the head and keeps only its PRs.
-   `from-head?` is the test `open-url` already made, now shared by both.
+1. `pr_lookup.clj`: `lookup-argv` also asks for the head's repository and whether it is a fork, and has no limit, so
+   other PRs cannot push the release's own off the list. `parse-lookup` takes the `<owner>/<name>` that origin pushes
+   to (`push-repository`) and keeps only its PRs. `open-url`, which finds the PR a named branch already has, compared
+   the owner alone; it now makes the same test (`from-push-repository?`), so a PR from another repository of the same
+   owner is not taken either.
 2. `git.clj` and `sandbox.clj`: `find-pr!` reads origin's push URLs first (`look-up-head`), as `create-pr!` does.
-   A lookup stopped there is the result, and gh does not run.
+   Those git reads now stop at the deadline for a config listing, in either mode, since a FIFO in the config would
+   hold them with no end. A read stopped there is the result, and gh does not run.
 
 ## Known Limits
 
-1. With no owner in the push URLs, or several, only a PR from the base repository counts.
-2. `catalog/github.clj`'s `find-pr` reads one PR by branch name. Adoption checks the head repository, so it takes no
+1. With no repository in the push URLs, or several, only a PR from the base repository counts.
+2. GitHub follows a renamed repository's old URL, but this compares names. While origin still pushes to the old name,
+   the release's earlier PR is not found here. If it is open, `gh pr create` reports it and it is reused from there.
+3. `catalog/github.clj`'s `find-pr` reads one PR by branch name. Adoption checks the head repository, so it takes no
    other PR, but it can miss its own.
 
 ## Testing Plan
 
 1. `release_retry_test`: with another fork's PR on the branch name, open, closed or merged, the release opens its own
    and a retry finds it. A fork's merged PR does not stand for an empty release.
-2. `pr_lookup_test`, `sandbox_test`, `git_test`: the owner decides, in either mode.
+2. `pr_lookup_test`, `sandbox_test`, `git_test`: the repository decides, in either mode, between PRs of other owners
+   and of the same one. The reads of origin have the deadline, and a stopped one keeps gh from running.
 
 ## Deployment Plan
 

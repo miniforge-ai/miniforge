@@ -285,11 +285,11 @@
    A stopped lookup of the head is that result, and gh does not run."
   [executor env-id branch exec-opts]
   (or (commands/validate-safe-branch-name branch)
-      (let [{:keys [stopped head]} (look-up-head executor env-id branch exec-opts)]
+      (let [{:keys [stopped repository]} (look-up-head executor env-id branch exec-opts)]
         (or stopped
             (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
               (if (result/succeeded? r)
-                (result/shell-success {:pr (pr-lookup/parse-lookup head (:output r))})
+                (result/shell-success {:pr (pr-lookup/parse-lookup repository (:output r))})
                 r))))))
 
 (defn ^{:stratum 1} create-pr!
