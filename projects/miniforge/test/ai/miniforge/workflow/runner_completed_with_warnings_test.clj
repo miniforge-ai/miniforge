@@ -19,10 +19,12 @@
   "A run whose last phase completes it with warnings, as a DAG phase does
    when the checkout lacks work an earlier attempt finished
    (`execution-dag/record-combined-unavailable`), run through the whole
-   pipeline loop. The loop stops there and the run stays completed. Here,
+   pipeline loop. The loop stops there and the run stays completed, also
+   when the run's deadline passes during that phase. Here,
    not in the workflow component, because it runs the loop and its
    checkpoint writes, which take over 100 ms."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.workflow.checkpoint-root-support :as checkpoint-root-support]
    [ai.miniforge.workflow.context :as ctx]
@@ -55,6 +57,14 @@
 (def ^{:stratum 0} ^:private max-phases
   "The loop's runaway bound, as the workflow default sets it."
   50)
+
+(def ^{:stratum 0} ^:private start-ms
+  "The epoch millisecond the test clock reads until `warned-phase` runs."
+  1000000)
+
+(def ^{:stratum 0} ^:private limit-ms
+  "The run's time limit: any length, as the clock jumps to its end."
+  60000)
 
 (defn- ^{:stratum 0} no-environment [f]
   (with-redefs [runner-environment/acquire-execution-environment! (fn [& _] nil)]
@@ -95,6 +105,29 @@
               completed"
       (is (= 1 @entered)))
     (testing "given that run → its only error is the warning, not a runaway's"
+      (is (= [:dag-combined-output-unavailable] (mapv :type (:execution/errors result)))))))
+
+(def ^{:stratum 1} ^:private run-limit
+  "A governed run's :execution/time-limit, `limit-ms` from `start-ms`."
+  {:time-limit-ms limit-ms :deadline-ms (+ start-ms limit-ms)})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-run-completed-with-warnings-at-its-deadline-ends-the-loop
+  (reset! entered 0)
+  (let [workflow {:workflow/id :test :workflow/version "1.0.0"
+                  :workflow/pipeline [{:phase warned-phase}]}
+        context  (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/time-limit run-limit)
+        result   (with-redefs [clock/now-ms (fn [] (if (pos? @entered) (:deadline-ms run-limit) start-ms))]
+                   (runner-loop/execute-pipeline-loop (runner/build-pipeline workflow) context
+                                                      {} (atom {}) max-phases))]
+    (testing "given a last phase that completes the run with warnings as its
+              deadline passes → the run is completed with warnings, not failed"
+      (is (= :completed-with-warnings (:execution/status result))))
+    (testing "given that run → its phase ran once"
+      (is (= 1 @entered)))
+    (testing "given that run → its only error is the warning: no timeout, and
+              no runaway or retry bound"
       (is (= [:dag-combined-output-unavailable] (mapv :type (:execution/errors result)))))))
 
 (phase/register-phase-defaults! warned-phase {:phase warned-phase :agent :workflow-tester :gates []

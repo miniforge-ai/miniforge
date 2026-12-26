@@ -17,9 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-checkout
   "Checks out a PR in the operator's checkout, and pushes from it, with git
-   hooks off. A PR can add a hook file, and with a relative
-   `core.hooksPath` git would run it during `gh pr checkout` or a plain
-   `git push`. gh is used only to look things up.
+   hooks off. A PR can add a hook file, and with a relative `core.hooksPath`
+   git would run it during `gh pr checkout` or a plain `git push`.
 
    `pr` is what `pr-lifecycle/parse-pr-url` makes of the PR's URL: its
    `:owner`, `:repo` and `:number`. `head` is what `gh-pr-head` returns."
@@ -27,8 +26,8 @@
    [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
-   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]))
@@ -55,27 +54,60 @@
   [branch]
   (str "refs/heads/" branch))
 
-(defn- ^{:stratum 0} no-configured-hook?
-  "Whether the repository's own config at `dir` defines no hook: git runs
-   one even with `core.hooksPath` off. Prints what it found."
-  [dir]
-  (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
-    (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
-    true))
+(defn- ^{:stratum 0} commit-named
+  "What git takes for the commit `id` alone: a bare id can name a branch."
+  [id]
+  (str id "^{commit}"))
 
-(defn- ^{:stratum 0} commit-at
-  "The commit that `ref` names in `dir`, or nil after printing git's error."
-  [dir ref]
-  (some-> (command/run-or-report dir (command/git "rev-parse" ref)) str/trim))
+(defn- ^{:stratum 0} check-out!
+  "Run git's checkout with `args` in `dir`. It leaves submodules and ignored
+   files alone. Then check what other files or another branch can change:
+   which directory `dir` leads to, when it goes through a link, and the
+   config. Returns nil, after printing why, when any of this fails."
+  [dir & args]
+  (let [place (fs/canonicalize dir)]
+    (when (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args))
+      (let [now (fs/canonicalize dir)]
+        (if (= place now)
+          (command/safe-config? dir)
+          (display/print-error (messages/t :pr/checkout-other-directory {:path dir :now now})))))))
 
-(defn- ^{:stratum 0} on-branch?
-  "Whether `branch` is the one checked out in `dir`. Prints an error when
-   not, as when another git command switched it."
-  [dir branch]
-  (or (= branch (some-> (command/run-or-report dir (command/git "branch" "--show-current")) str/trim))
-      (display/print-error (messages/t :pr/checkout-switched {:branch branch}))))
+(defn- ^{:stratum 0} record!
+  "Move `dir`'s record of an origin branch, `ref`, from `old` to `commit`,
+   unless a fetch has moved it since."
+  [dir ref commit old]
+  (command/exits-zero? dir (command/git "update-ref" "--no-deref" ref commit old)))
+
+(defn- ^{:stratum 0} push-to-url!
+  "Push `refspec` from `dir` to `url` and nowhere else, if origin's `ref` is
+   still at `commit`. Returns nil, after printing why, when git did not."
+  [dir url refspec {:keys [ref commit]}]
+  (let [;; A remote for this command alone. After a push to origin, git also
+        ;; moves any ref that its config maps the branch to.
+        once    (str "miniforge-" (random-uuid))
+        ;; Git has applied its rewrite rules to this URL already. The last
+        ;; option, as the longest match, leaves it as it is.
+        options (mapcat #(vector "-c" (str % url))
+                        [(str "remote." once ".url=") (str "remote." once ".pushurl=") (str "url." url ".insteadOf=")])
+        run     #(command/run-or-report dir (apply command/git (concat options %&)))]
+    (if (= url (some-> (run "ls-remote" "--get-url" once) str/trim))
+      (run "push" "--no-recurse-submodules" "--no-follow-tags" (str "--force-with-lease=" ref ":" commit) once refspec)
+      (display/print-error (messages/t :pr/push-redirected)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} at-head?
+  "Whether `dir` is on the branch of `head`, at its commit. Prints if not."
+  [dir {:keys [branch commit]}]
+  (or (= [commit (branch-ref branch)]
+         (some-> (command/run-or-report dir (command/git "rev-parse" "HEAD" "--symbolic-full-name" "HEAD"))
+                 str/split-lines))
+      (display/print-error (messages/t :pr/checkout-moved {:branch branch}))))
+
+(defn- ^{:stratum 1} tracking-ref
+  "The full name of the ref that says where `branch` is on origin."
+  [branch]
+  (str "refs/remotes/" remote "/" branch))
 
 (defn ^{:stratum 1} gh-pr-head
   "What gh says about the head of `pr`: its `:branch`, its `:commit`, and
@@ -101,75 +133,62 @@
                                                               "GH_HOST" "github.com" "GH_REPO" (repository pr))))]
     (f)))
 
-(defn- ^{:stratum 1} remote-of-pr?
-  "Whether each URL that `dir` fetches from and pushes to as `remote` names
-   the repository of `pr`, whatever the case of its letters. Prints an error
-   when not."
+(defn- ^{:stratum 1} push-url
+  "The URL that `dir` pushes to as `remote`. Nil, after printing an error,
+   unless each URL it fetches from and pushes to names the repository of
+   `pr`, whatever the case of its letters."
   [dir pr]
-  (let [urls  #(some-> (command/run-or-report dir (apply command/git "remote" "get-url" "--all" %&))
-                       str/split-lines)
-        named (map github-repository (concat (urls remote) (urls "--push" remote)))]
-    (if (and (seq named) (every? #(.equalsIgnoreCase (repository pr) (str %)) named))
-      true
+  (let [urls   #(some-> (command/run-or-report dir (apply command/git "remote" "get-url" "--all" %&))
+                        str/split-lines)
+        pushed (urls "--push" remote)]
+    (if (and (seq pushed)
+             (every? #(.equalsIgnoreCase (repository pr) (str (github-repository %)))
+                     (concat pushed (urls remote))))
+      (first pushed)
       (display/print-error
        (messages/t :pr/checkout-other-remote {:remote remote :repository (repository pr)})))))
 
-(defn- ^{:stratum 1} push-moves-no-branch?
-  "Whether a push of `branch` from `dir` moves no local branch. After a push
-   git also moves the ref that the remote's config maps the branch to. Prints
-   an error when that is a local branch."
-  [dir branch]
-  (when-let [mapped (command/run-or-report
-                     ;; The upstream is that ref once the branch's remote is
-                     ;; the one pushed to, which config elsewhere can change.
-                     dir (command/git "-c" (str "branch." branch ".remote=" remote)
-                                      "for-each-ref" "--format=%(upstream)" (branch-ref branch)))]
-    (or (not (str/starts-with? mapped (branch-ref "")))
-        (display/print-error
-         (messages/t :pr/push-moves-branch {:remote remote :branch branch :mapped (str/trim mapped)})))))
-
-(defn- ^{:stratum 1} move-branch!
-  "Check out the local branch of `head` in `dir` and move it forward to the
-   PR's commit. Returns whether it is there, after printing why when it is
-   not. When git cannot move it, for an edit in the way, the branch can be
-   checked out where it was."
+(defn- ^{:stratum 1} movable?
+  "Whether `dir`'s local branch of `head` can be made at the PR's commit, or
+   move forward to it. Checks out one that is there, where it is. Prints why
+   when the branch cannot move."
   [dir {:keys [number]} {:keys [branch commit]}]
-  (let [run #(command/run-or-report dir (apply command/git %&))
-        ok? #(or % (display/print-error
-                    (messages/t :pr/checkout-diverged {:branch branch :n number})))]
-    (and (ok? (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" (branch-ref branch) commit)))
-         (run "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" branch "--")
-         ;; Config can apply to one branch only.
-         (no-configured-hook? dir)
-         (on-branch? dir branch)
-         ;; Unlike `checkout -B`, this never drops a commit the branch gained
-         ;; since the check above. It exits 0 when that is on top of the PR's.
-         (run "merge" "--ff-only" "--no-autostash" "--no-overwrite-ignore" commit)
-         (ok? (= commit (commit-at dir (branch-ref branch)))))))
+  (let [local (branch-ref branch)
+        is?   #(command/exits-zero? dir (apply command/git %&))]
+    (cond
+      ;; Git would move the branch it points to, or make that one.
+      (is? "symbolic-ref" "--quiet" local)
+      (display/print-error (messages/t :pr/checkout-alias {:branch branch}))
+
+      (not (is? "show-ref" "--verify" "--quiet" local))
+      true
+
+      (not (is? "merge-base" "--is-ancestor" local commit))
+      (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number}))
+
+      ;; Git refuses this for a branch that another worktree has.
+      :else
+      (check-out! dir branch "--"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} push!
   "Push `dir`'s local branch, which `checkout-pr!` checked out at `head`, to
-   the branch of that name in the repository of `pr`, and nothing else,
-   whatever git's config says. Returns whether git pushed, after printing
-   why when it did not.
-
-   It refuses when the local branch lost the commit of `head`, and when
-   origin's branch is no longer at that commit, moved or deleted."
+   the branch of that name in the repository of `pr`, and nothing else.
+   Returns whether git pushed, after printing why when not, as when either
+   branch no longer has the commit of `head`."
   [dir pr {:keys [branch commit]}]
-  (let [ref (branch-ref branch)
-        tip (when (and (no-configured-hook? dir)
-                       (remote-of-pr? dir pr)
-                       (push-moves-no-branch? dir branch))
-              (commit-at dir ref))]
-    (boolean (and tip
+  (let [ref  (branch-ref branch)
+        url  (when (command/safe-config? dir) (push-url dir pr))
+        ;; Unlike `rev-parse`, this finds no tag in the branch's place.
+        tip  (when url (some-> (command/run-or-report dir (command/git "show-ref" "--verify" "--hash" ref)) str/trim))
+        sent (and tip
                   ;; The lease turns off git's own check of this.
                   (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" commit tip))
                       (display/print-error (messages/t :pr/push-without-head {:branch branch})))
-                  (command/run-or-report dir (command/git "push" "--no-recurse-submodules" "--no-follow-tags"
-                                                          (str "--force-with-lease=" ref ":" commit)
-                                                          remote (str tip ":" ref)))))))
+                  (push-to-url! dir url (str (commit-named tip) ":" ref) {:ref ref :commit commit}))]
+    (when sent (record! dir (tracking-ref branch) tip commit))
+    (boolean sent)))
 
 (defn ^{:stratum 2} checkout-pr!
   "Check out `pr` in `dir` at the commit of `head`, on a local branch named
@@ -179,28 +198,31 @@
    It refuses a fork's PR, and one when origin is not its repository or
    origin's branch is not at that commit: a push would then miss the PR.
 
-   A local branch of that name moves forward to the commit, files included.
-   One with a commit the PR lacks is left as it is, and so is a file in the
-   way, ignored or not."
+   A local branch of that name with a commit the PR lacks is left as it is,
+   and so is a file in the way, ignored or not."
   [dir {:keys [number] :as pr} {:keys [branch commit fork?] :as head}]
-  (let [local    (branch-ref branch)
-        tracking (str "refs/remotes/" remote "/" branch)
-        run      #(command/run-or-report dir (apply command/git %&))]
-    (when (and (no-configured-hook? dir)
-               (remote-of-pr? dir pr)
-               ;; The empty refmap keeps the mappings in the remote's config
-               ;; from moving other branches.
-               (run "fetch" "--refmap=" "--no-tags" "--no-recurse-submodules" remote (str "+" local ":" tracking))
+  (let [local (branch-ref branch)
+        run   #(command/run-or-report dir (apply command/git %&))
+        known (when (and (command/safe-config? dir) (push-url dir pr))
+                (run "for-each-ref" "--format=%(objectname)" (tracking-ref branch)))]
+    (when (and known
+               ;; Moves no ref: a tracking ref can point to a branch, and the
+               ;; empty refmap keeps out the mappings in the remote's config.
+               (run "fetch" "--refmap=" "--no-tags" "--no-recurse-submodules" remote local)
                (or (and (false? fork?)
-                        (= commit (commit-at dir tracking)))
+                        (some #{(str commit "\t" local)} (str/split-lines (str (run "ls-remote" remote local)))))
                    (display/print-error
                     (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number})))
-               (if (command/exits-zero? dir (command/git "show-ref" "--verify" "--quiet" local))
-                 (move-branch! dir pr head)
-                 (run "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" "--no-track" "-b" branch commit))
-               (on-branch? dir branch)
+               (movable? dir pr head)
+               (check-out! dir "--detach" (commit-named commit))
+               ;; Makes the branch or moves it forward. Git refuses to drop a
+               ;; commit, or to move a branch that is checked out anywhere.
+               (run "fetch" "--no-tags" "--no-recurse-submodules" "." (str commit ":" local))
+               (check-out! dir branch "--")
+               (at-head? dir head)
                ;; Not `branch --set-upstream-to`: it refuses a clone that
                ;; tracks only its main branch.
                (run "config" (str "branch." branch ".remote") remote)
                (run "config" (str "branch." branch ".merge") local))
+      (record! dir (tracking-ref branch) commit (str/trim known))
       branch)))
