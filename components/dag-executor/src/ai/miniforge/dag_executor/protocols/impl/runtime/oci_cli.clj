@@ -41,10 +41,10 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout without-interrupt]]
+    :refer [default-acquisition-timeout-ms removing-unless-ok without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
-    :refer [bootstrap-workspace! recorded-remote remote-credential-env with-git-credentials
-            workspace-exec-fn workspace-opts]]
+    :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
+            with-git-credentials workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
             exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
@@ -54,7 +54,7 @@
     :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-    :refer [default-workdir security-gate-check]]
+    :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -112,11 +112,12 @@
         (result/ok {:available? false :reason (.getMessage e)}))))
 
   (acquire-environment! [this task-id env-config]
-    ;; Wrap in with-acquisition-timeout so a stuck daemon or hung image
-    ;; pull fails fast (default 120 s) instead of blocking the workflow
-    ;; indefinitely. Per-call override via env-config :acquisition-timeout-ms.
-    (with-acquisition-timeout
-      (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)
+    ;; Bounded so a stuck daemon or hung image pull fails fast (default
+    ;; 120 s, or env-config :acquisition-timeout-ms) instead of blocking the
+    ;; workflow indefinitely, and by env-config's :deadline-ms when that is
+    ;; sooner: an acquire running at the run's deadline stops then.
+    (acquire-by-deadline
+      env-config default-acquisition-timeout-ms (System/currentTimeMillis)
       (fn []
         ;; Lazy image build: a task image missing locally is built from its
         ;; bundled Dockerfile and never pulled, so a failed build ends the
@@ -124,11 +125,23 @@
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        (let [session-config (session-files/with-session-mount
+        ;; The image is built, its digest resolved (resolving pulls only a
+        ;; digest-pinned image that is not a task image) and its ENV read
+        ;; first, so the time left before a run's deadline is read after all
+        ;; three and the capsule stops by that deadline. With none left, at
+        ;; that read or after the gate, nothing launches.
+        (let [built (ensure-task-image! descriptor image)
+              digest (when (result/ok? built) (resolve-image-digest! descriptor image))
+              env (when digest (image-env descriptor digest))
+              session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
-              gate-result (result/and-then (ensure-task-image! descriptor image)
-                                           (fn [_] (security-gate-check descriptor image session-config
-                                                                        resolve-image-digest! image-env)))]
+              gate-result (result/and-then
+                           built
+                           (fn [_]
+                             (gate-before-deadline
+                              session-config #(System/currentTimeMillis)
+                              #(security-gate-check descriptor image %
+                                                    (constantly digest) (constantly env)))))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)
@@ -213,14 +226,16 @@
   (execute! [_this environment-id command opts]
     (try
       ;; The credential lookup runs within the call's deadline, and the
-      ;; command gets what is left of it.
-      (let [started (System/nanoTime)
-            until (exec-deadline started opts)]
-        (exec-in-container descriptor environment-id command
-                           (with-git-credentials
-                             opts (delay (remote-credential-env descriptor git-remotes environment-id until))
-                             (delay (container-git-count descriptor environment-id until)))
-                           started))
+      ;; command gets what is left of it. A refused token fails the command.
+      (let [started  (System/nanoTime)
+            until    (exec-deadline started opts)
+            cred-env (delay (remote-credential-env descriptor git-remotes environment-id until))]
+        (or (refused-credential (:git-credentials? opts) cred-env)
+            (exec-in-container descriptor environment-id command
+                               (with-git-credentials
+                                 opts cred-env
+                                 (delay (container-git-count descriptor environment-id until)))
+                               started)))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
@@ -282,14 +297,16 @@
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
-      (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id))))
+      (or (refused-credential (get opts :push? true) cred-env)
+          (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id)))))
 
   (restore-workspace! [_this environment-id opts]
     (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
-      (workspace/git-restore! exec! (workspace-opts opts git-remotes environment-id)))))
+      (or (refused-credential true cred-env)
+          (workspace/git-restore! exec! (workspace-opts opts git-remotes environment-id))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
