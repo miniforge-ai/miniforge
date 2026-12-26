@@ -29,9 +29,9 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
    [ai.miniforge.phase.interface.task-base :as task-base]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.implement-verify-output :as verify-output]
-   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.repo-index.interface :as repo-index]
@@ -75,23 +75,6 @@
   [input]
   (or (get-in input [:context :files-in-scope])
       (get-in input [:intent :scope])))
-
-(defn- ^{:stratum 0} load-files-from-capsule
-  "Read scope files from inside a task capsule via execute-fn.
-   Returns seq of {:path :content} maps, same shape as phase/load-files-in-scope."
-  [execute-fn executor env-id worktree-path files-in-scope]
-  (when (seq files-in-scope)
-    (->> files-in-scope
-         (keep (fn [path]
-                 (try
-                   (let [full-path (str worktree-path "/" path)
-                         result (execute-fn executor env-id (str "cat " (agent/shell-quote full-path))
-                                           {:workdir worktree-path})
-                         content (get-in result [:data :stdout])]
-                     (when (and content (zero? (get-in result [:data :exit-code] 1)))
-                       {:path path :content content}))
-                   (catch Exception _ nil))))
-         vec)))
 
 (defn ^{:stratum 0} resolve-review-feedback
   "Extract review feedback from phase results."
@@ -205,6 +188,19 @@
                      (seq failures) (assoc :failing-tests (mapv :test failures)))
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
+(defn ^{:stratum 0} resolve-existing-files
+  "Load existing files from cache, then the capsule for a governed run,
+   else the context pack or disk. A governed run reads them from the
+   capsule's checkout, confined to it (`capsule-checkout/load-files-in-scope`),
+   and never takes the pack's files: the pack indexes the host worktree,
+   which holds the base, not the checkout the agent edits."
+  [ctx pack-ctx worktree-path files-in-scope]
+  (or (get-in ctx [:execution/cached-files])
+      (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
+        (capsule-checkout/load-files-in-scope capsule files-in-scope {})
+        (or (:existing-files pack-ctx)
+            (phase/load-files-in-scope worktree-path files-in-scope)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} earlier-gate-failures
@@ -262,20 +258,6 @@
             (concat resume-ranges
                     [base-sha]
                     (branch-refs base-branch))))))
-
-(defn ^{:stratum 1} resolve-existing-files
-  "Load existing files from cache, context pack, capsule, or disk."
-  [ctx pack-ctx worktree-path files-in-scope]
-  (or (get-in ctx [:execution/cached-files])
-      (:existing-files pack-ctx)
-      ;; In governed mode, read files from inside the capsule
-      (when-let [execute-fn (get ctx :execution/execute-fn)]
-        (load-files-from-capsule execute-fn
-                                 (get ctx :execution/executor)
-                                 (get ctx :execution/environment-id)
-                                 (or (get ctx :execution/capsule-workdir) worktree-path)
-                                 files-in-scope))
-      (phase/load-files-in-scope worktree-path files-in-scope)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
