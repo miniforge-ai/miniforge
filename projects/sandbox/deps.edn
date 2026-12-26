@@ -10,4 +10,5 @@
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
+        ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
         ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}}
