@@ -1,0 +1,159 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-capsule-config-test
+  "The workspace git config check before a command with a credential in an
+   OCI capsule: the listing's parse, the allowlist, origin's URL, and the
+   locks the command runs with."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
+    :refer [recorded-clone-url]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as cc]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as git-cred]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
+   [ai.miniforge.dag-executor.result :as result]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private planted
+  "A value planted in refused entries. No refusal may hold it."
+  "planted-value-4242")
+
+(def ^{:stratum 0} ^:private failed-exit 128)
+
+(def ^{:stratum 0} ^:private container-count 2)
+
+(def ^{:stratum 0} ^:private timeout-ms 5000)
+
+(defn- ^{:stratum 0} lock-of
+  "The {key value} the GIT_CONFIG_* entries of ENV set, the last of each
+   key winning, as git applies them."
+  [env]
+  (into {} (git-cred/git-config-entries env)))
+
+(defn- ^{:stratum 0} entry
+  "One entry as `git config --list --show-scope -z` prints it: scope, NUL,
+   key, then LF and the value when it has one, then NUL."
+  ([scope k] (str scope \u0000 k \u0000))
+  ([scope k v] (str scope \u0000 k "\n" v \u0000)))
+
+(def ^{:stratum 0} ^:private cloned
+  "The config `git clone` and the bootstrap's `git config user.*` leave,
+   and entries in the scopes the capsule cannot write."
+  [["local" "core.repositoryformatversion" "0"]
+   ["local" "core.filemode" "true"]
+   ["local" "core.bare" "false"]
+   ["local" "core.logallrefupdates" "true"]
+   ["local" "remote.origin.url" recorded-clone-url]
+   ["local" "remote.origin.fetch" "+refs/heads/*:refs/remotes/origin/*"]
+   ["local" "branch.main.remote" "origin"]
+   ["local" "branch.main.merge" "refs/heads/main"]
+   ["local" "user.email" "miniforge@miniforge.ai"]
+   ["local" "user.name" "miniforge"]
+   ["system" "credential.helper" "store"]
+   ["command" "safe.directory" "/workspace"]])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} listed
+  "`listing-argv`'s execute! result for ENTRIES ([scope key value?])."
+  [entries]
+  (result/ok {:exit-code 0 :stdout (str/join (map #(apply entry %) entries))}))
+
+(deftest ^{:stratum 1} test-the-listing-runs-without-the-commands-env
+  (testing "given a command's opts with a credential in :env → the listing keeps its workdir and
+            timeout, and gets only the config file's env"
+    (let [opts (cc/listing-opts {:env {"GH_TOKEN" planted} :workdir "/workspace" :timeout-ms timeout-ms})]
+      (is (= "/workspace" (:workdir opts)))
+      (is (= timeout-ms (:timeout-ms opts)))
+      (is (= "/dev/null" (get-in opts [:env "GIT_CONFIG_GLOBAL"])))
+      (is (not (contains? (:env opts) "GH_TOKEN"))))))
+
+(deftest ^{:stratum 1} test-a-credentialed-command-runs-with-the-locks-last
+  (testing "given a command env with its own entry → that entry kept, the locks after it, and https alone allowed"
+    (let [env  (cc/locked-env {"GH_TOKEN" planted "GIT_CONFIG_COUNT" "1"
+                               "GIT_CONFIG_KEY_0" "push.default" "GIT_CONFIG_VALUE_0" "simple"}
+                              recorded-clone-url (delay (throw (ex-info "the container count is not read" {}))))
+          lock (lock-of env)]
+      (is (= ["push.default" "simple"] (first (git-cred/git-config-entries env))))
+      (is (= "/dev/null" (lock "core.hooksPath")))
+      (is (= "" (lock "credential.helper")))
+      (is (= "never" (lock "protocol.allow")))
+      (is (= "false" (lock "submodule.recurse")))
+      (is (= ["never" "never" "never" "never" "never" "always"]
+             (map #(lock (str "protocol." % ".allow")) ["ext" "file" "git" "ssh" "http" "https"])))
+      (is (= planted (get env "GH_TOKEN")))
+      (is (= "/dev/null" (get env "GIT_CONFIG_GLOBAL")))
+      (is (= "1" (get env "GIT_TRACE_REDACT")))))
+  (testing "given a command env with no count → the locks numbered after the container's own entries"
+    (let [env (cc/locked-env {"GH_TOKEN" planted} recorded-clone-url (delay container-count))]
+      (is (= "core.hooksPath" (get env (str "GIT_CONFIG_KEY_" container-count)))))))
+
+(deftest ^{:stratum 1} test-the-clone-urls-own-protocol-stays-allowed
+  (testing "given an SSH or a local-path clone → its protocol allowed, and the others not"
+    (let [ssh   (lock-of (cc/locked-env {} "git@github.com:o/r.git" (delay 0)))
+          local (lock-of (cc/locked-env {} "/srv/r.git" (delay 0)))]
+      (is (= ["always" "never"] [(ssh "protocol.ssh.allow") (ssh "protocol.file.allow")]))
+      (is (= ["always" "never"] [(local "protocol.file.allow") (local "protocol.ssh.allow")])))))
+
+(deftest ^{:stratum 1} test-the-z-listing-is-read-whole-or-not-at-all
+  (testing "given entries with a value, a multi-line value, and no value → each read as scope, key and value"
+    (is (= [{:scope "local" :key "user.name" :value "miniforge"}
+            {:scope "local" :key "alias.x" :value "!a\nb"}
+            {:scope "local" :key "core.bare" :value nil}]
+           (cc/parse-listing (str (entry "local" "user.name" "miniforge")
+                                  (entry "local" "alias.x" "!a\nb")
+                                  (entry "local" "core.bare"))))))
+  (testing "given no final NUL, an odd number of fields, or a blank scope or key → nil"
+    (doseq [out [(str "local" \u0000 "core.bare")
+                 (str "local" \u0000 "core.bare" \u0000 "local" \u0000)
+                 (entry "" "core.bare")
+                 (entry "local" "")]]
+      (is (nil? (cc/parse-listing out)) (pr-str out)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-cloned-workspace-config-passes
+  (testing "given only what git clone and the bootstrap write, plus system and command scope entries → nil"
+    (is (nil? (cc/workspace-config-failure (listed cloned) recorded-clone-url)))))
+
+(deftest ^{:stratum 2} test-a-listing-that-cannot-be-read-refuses-the-command
+  (testing "given no recorded clone URL → :no-remote"
+    (is (= :no-remote (get-in (cc/workspace-config-failure (listed cloned) nil) [:error :data :reason]))))
+  (testing "given a listing that exits non-zero → :unreadable, with its exit code and not its output"
+    (let [r (cc/workspace-config-failure (result/ok {:exit-code failed-exit :stdout planted :stderr planted})
+                                         recorded-clone-url)]
+      (is (= :unreadable (get-in r [:error :data :reason])))
+      (is (= failed-exit (get-in r [:error :data :exit-code])))
+      (is (not (str/includes? (pr-str r) planted)))))
+  (testing "given output not in git's -z form → :malformed, without the output"
+    (let [r (cc/workspace-config-failure (result/ok {:exit-code 0 :stdout planted}) recorded-clone-url)]
+      (is (= :malformed (get-in r [:error :data :reason])))
+      (is (not (str/includes? (pr-str r) planted)))))
+  (testing "given a listing the call's deadline stopped → its exit code without its output,
+            so the caller sees the timeout"
+    (let [r (cc/workspace-config-failure
+             (result/ok {:exit-code runtime-process/timeout-exit-code :stdout planted}) recorded-clone-url)]
+      (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
+      (is (not (str/includes? (pr-str r) planted)))))
+  (testing "given a listing that did not run → its own error"
+    (let [failed (result/err :exec-failed planted)]
+      (is (= failed (cc/workspace-config-failure failed recorded-clone-url))))))
+
+(comment (clojure.test/run-tests 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-capsule-config-test))
