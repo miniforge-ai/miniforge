@@ -55,7 +55,7 @@
    only the git sub-command and its arguments."
   [dir & args]
   (apply process/sh {:dir (str dir)}
-         "git" (concat (pr-lifecycle/hooks-disabled-git-args) args)))
+         "git" (concat pr-lifecycle/hooks-disabled-git-args args)))
 
 (defn ^{:stratum 0} gh-pr-cross-repository
   "Return true when PR `pr-number` in the repo at `dir` originates from a
