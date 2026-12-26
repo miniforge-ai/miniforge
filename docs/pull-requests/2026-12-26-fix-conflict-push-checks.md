@@ -24,12 +24,13 @@ Application: the `pr-lifecycle` component.
 
 ## Changes in Detail
 
-1. `checked_push.clj`: `push!` runs a new function, `check-origin`, before it runs git, and
-   again after the fix gates. A process at work in the checkout can change the config while
-   they run. `check-origin` makes the rebase's checks: the config names no program, no
-   transport helper runs that the operator's config does not allow, and no group of remotes
-   is named `origin`. A push to a repository on the same machine needs that config to
-   allow it too.
+1. `checked_push.clj`: `push!` runs a new function, `check-origin`, before it runs git,
+   after the fix gates, and right before git pushes. A process at work in the checkout can
+   change the config in between. `check-origin` makes the rebase's checks: the config names
+   no program, no transport helper runs that the operator's config does not allow, and no
+   group of remotes is named `origin`. A push to a repository on the same machine needs
+   that config to allow it too. `store-push/push!` takes the last check as `:before-push`,
+   which the fix loop does not give.
 2. This push runs with `push.negotiate`, which the rebase's does not. To negotiate, git
    starts a fetch, for which it applies URL rewrites to the push address once more. So
    `check-origin` also asks git for that address (`origin-config/negotiation-approved`).
@@ -47,8 +48,9 @@ Application: the `pr-lifecycle` component.
 ## Testing Plan
 
 1. `conflict_resolution_push_integration_test.clj`: five changes to the checkout's config,
-   made before the gates or while they run. A stub program shows whether git ran it. It
-   runs only when the global config allows it. A bundle in the config leaves no refs.
+   made before the gates, while they run, or while the push's store is made. A stub
+   program shows whether git ran it. It runs only when the global config allows it. A
+   bundle in the config leaves no refs.
 2. `branch_rebase_integration_test.clj`: the rebase's 30 tests cover the code that moved.
    Only the refusal's code changed in them.
 3. `git_repo_fixtures.clj` has the fixtures that both files now use.

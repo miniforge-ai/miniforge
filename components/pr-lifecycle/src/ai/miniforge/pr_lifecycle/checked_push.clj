@@ -114,7 +114,9 @@
                                       :branch        branch
                                       :expected      expected
                                       :shallow       parents
-                                      :objects       objects})))]
+                                      :objects       objects
+                                      ;; And once more: making the store takes time too.
+                                      :before-push   (partial check-origin worktree-path)})))]
     (if (dag/ok? pushed)
       pushed
       (left-in-place worktree-path sha pushed))))

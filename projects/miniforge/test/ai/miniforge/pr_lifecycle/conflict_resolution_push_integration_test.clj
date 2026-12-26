@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! with-global-config]]
    [ai.miniforge.pr-lifecycle.conflict-resolution :as conflict-resolution]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.fix-objects-fixtures :refer [fake-credential]]
    [babashka.fs :as fs]
@@ -196,7 +197,7 @@
           (is (= (:pr/head-sha pr) (on-origin repo))))))))
 
 (deftest ^{:stratum 2} only-the-operator-picks-what-the-push-runs-test
-  (doseq [[since gates?] [["the resolution's commit" false] ["the gates started" true]]
+  (doseq [[since step] [["the resolution's commit" :commit] ["the gates started" :gates] ["the push's store was made" :store]]
           [given global config expected]
           [["names the program that takes a push" {} (fn [_ program] {"remote.origin.receivepack" program}) [:git-program-refused false]]
            ["has a push need a transport helper" {} (fn [remote _] {"url.probe::.pushInsteadOf" remote}) [:git-program-refused false]]
@@ -206,13 +207,15 @@
     (testing (str "given a repository config that since " since " " given " → it runs only if the operator allows it")
       (with-conflict base-file
         (fn [{:keys [base worktree remote] :as repo}]
-          (let [marker    (str (fs/path base "program-ran"))
-                program   (str (fs/path base "git-remote-probe"))
-                change!   #(doseq [[k v] (config remote program)] (git! worktree "config" k v))
-                resolver  #(let [sha (resolution! %)] (when-not gates? (change!)) sha)
-                check-fix fix-loop/check-fix]
+          (let [marker       (str (fs/path base "program-ran"))
+                program      (str (fs/path base "git-remote-probe"))
+                change-at!   #(when (= step %) (doseq [[k v] (config remote program)] (git! worktree "config" k v)))
+                resolver     #(let [sha (resolution! %)] (change-at! :commit) sha)
+                check-fix    fix-loop/check-fix
+                write-store! fix-head/write-store!]
             (marker-script! program marker)
-            (with-redefs [fix-loop/check-fix (fn [& args] (when gates? (change!)) (apply check-fix args))]
+            (with-redefs [fix-loop/check-fix (fn [& args] (change-at! :gates) (apply check-fix args))
+                          fix-head/write-store! (fn [& args] (let [store (apply write-store! args)] (change-at! :store) store))]
               (let [result (with-global-config repo global #(resolve! repo resolver))]
                 (is (= expected [(get-in result [:error :code]) (fs/exists? marker)]))))))))))
 

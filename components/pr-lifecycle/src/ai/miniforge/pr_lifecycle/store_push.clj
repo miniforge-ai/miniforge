@@ -43,21 +43,24 @@
    push that needs an object the store lacks fails. The push carries a
    lease on commit `expected`, so origin takes it only while the branch
    is there: one moved or deleted meanwhile is refused. The store is
-   deleted afterwards.
+   deleted afterwards. `before-push`, when given, is called with the store
+   made, right before git pushes: a dag/err from it is returned, and
+   nothing is pushed.
    Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
    is true when the push hit its deadline or was interrupted (:timed-out?
    or :interrupted?): it may have reached origin. Either way git and its
    descendants were killed before the store is deleted."
-  [{:keys [worktree-path git-env git-args sha branch expected shallow objects]}]
+  [{:keys [worktree-path git-env git-args sha branch expected shallow objects before-push]}]
   (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
                   (catch Exception _ nil))]
     (try+
      (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env shallow objects))]
-       (let [push-result (release/push-commit! worktree-path sha branch nil git-args store expected)]
-         (if (schema/succeeded? push-result)
-           (dag/ok {:commit-sha sha :branch branch})
-           (dag/err :push-failed (:error push-result)
-                    {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
+       (dag/when-let-ok [_ (if before-push (before-push) (dag/ok store))]
+         (let [push-result (release/push-commit! worktree-path sha branch nil git-args store expected)]
+           (if (schema/succeeded? push-result)
+             (dag/ok {:commit-sha sha :branch branch})
+             (dag/err :push-failed (:error push-result)
+                      {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))}))))
        (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
      (finally (when dir
                 (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))
