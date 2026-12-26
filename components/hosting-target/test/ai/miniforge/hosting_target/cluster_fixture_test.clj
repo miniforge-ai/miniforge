@@ -6,7 +6,6 @@
    that has it. The suites are stand-ins here: they need a cluster."
   (:require
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
-   [ai.miniforge.agent-environment.interface :as environment]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.hosting-target.cluster-checks :as cluster-checks]
    [ai.miniforge.hosting-target.cluster-fixture :as sut]
@@ -31,12 +30,6 @@
   "What the fixture finds of `cluster`, over stand-in suites."
   [cluster kubectl suites]
   (stand-ins/call-with kubectl suites #(sut/run {:cluster-fixture/cluster cluster})))
-
-(deftest ^{:stratum 0} the-contract-suite-reports-the-checks-named-for-it-test
-  (testing "given the provider kept in memory, whose every check runs → the suite reports each check named, and no other"
-    (let [results (environment/run-conformance {:make-provider environment/fake-provider
-                                                :make-partial-provider environment/fake-provider})]
-      (is (= (:cluster-contract cluster-checks/suites) (map :check/id results))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -54,8 +54,9 @@ product changes.
 
 1. `cluster_fixture_test.clj`: how runs combine, answers that cannot be read, a cluster that
    cannot be named, and the contract suite's second provider.
-2. The names of the contract's checks are compared with what that suite reports on the
-   provider kept in memory.
+2. `cluster_contract_integration_test.clj`, in the `qualification` project: the names of the
+   contract's checks are compared with what that suite reports on the provider kept in
+   memory. It takes 0.2 to 0.5 seconds, too long for a component's test.
 3. A target file whose kubeconfig is not there fails every cluster check, with the reason in
    the report.
 4. The gate's own tests pass, unchanged.
