@@ -33,6 +33,9 @@
     (when (and (nil? more) (or (nil? id) (m/validate schema/Reference id)))
       (condp = target
         [:get "" false] [pages/listing {}]
+        [:get "catalog" false] [pages/catalog {}]
+        [:post "plans" false] [pages/plan! {}]
+        [:post "environments" false] [pages/create! {}]
         [:get "environments" true] [pages/detail {:id id}]
         [:get "operations" true] [pages/operation {:id id}]
         nil))))

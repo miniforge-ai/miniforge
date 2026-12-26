@@ -985,6 +985,17 @@
   :pr/respond-done            "\nDone: {comments} comment(s), {files} file(s) processed, {fixed} fixed{pushed}"
   :pr/respond-pushed          ", pushed"
 
+  ;; ---------- `pr-checkout` ns ----------
+  :pr/command-failed          "{program} failed: {error}"
+  :pr/checkout-config-hooks   "Git was not run, since it could run a hook. {error}"
+  :pr/checkout-config-file    "Git was not run, since it takes config from {file}, which a PR can change."
+  :pr/checkout-other-remote   "The URLs of the remote {remote} do not all name github.com's {repository}, the PR's repository."
+  :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
+  :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. It was left as it is."
+  :pr/checkout-moved          "Another git command moved {branch}, or switched away from it, during the checkout."
+  :pr/push-redirected         "Nothing was pushed. A URL rule in git's config sends a push to the PR's repository elsewhere."
+  :pr/push-without-head       "Nothing was pushed. Local branch {branch} no longer has the commit that was checked out."
+
   ;; ---------- `mf pr list` row format ----------
   :pr/list-row                "  #{number} {state-badge} {title} ({author})"
   :pr/list-state-badge        "[{state}]"

@@ -2,9 +2,10 @@
 ;; Author: Christopher Lester (christopher@miniforge.ai)
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
-;; How the portal's pages keep themselves current. The handler's `:settings`
-;; option overrides any of these. An unknown key, or a value that is not a
-;; whole number from 1 up to a day, makes the handler refuse to start.
+;; How the portal's pages keep themselves current, and what it accepts. The
+;; handler's `:settings` option overrides any of these. An unknown key, or a
+;; value outside the range `settings.clj` gives, makes the handler refuse to
+;; start.
 {:sandbox-admin/settings
  {;; The pause between readings while work is pending: short enough to watch
   ;; an operation progress.
@@ -17,4 +18,6 @@
   :refresh/timeout-ms 10000
   ;; An observation older than this is called stale. One dated further ahead
   ;; than this is not believed, because the clocks disagree.
-  :observation/stale-after-seconds 120}}
+  :observation/stale-after-seconds 120
+  ;; The largest form the portal reads. Its own forms are far smaller.
+  :form/max-bytes 16384}}

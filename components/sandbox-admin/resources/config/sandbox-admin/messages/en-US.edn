@@ -5,7 +5,7 @@
 {:sandbox-admin/messages
  {:app/name "Miniforge" :app/product "Environments" :app/title "{page} · Miniforge"
   :app/scope "{tenant} · signed in as {operator}"
-  :nav/label "Main" :nav/skip "Skip to content" :nav/environments "Environments"
+  :nav/label "Main" :nav/skip "Skip to content" :nav/environments "Environments" :nav/catalog "Catalog"
   :label/unknown "Unknown"
 
   :time/seconds "{n} s" :time/minutes "{n} min" :time/hours "{n} h" :time/days "{n} d"
@@ -27,19 +27,30 @@
   :verification/passed "Passed" :verification/failed "Failed" :verification/unrun "Not run"
   :isolation/shared-kernel "Shared kernel" :isolation/dedicated-kernel "Dedicated kernel"
   :isolation-level/requested "Requested: {level}" :isolation-level/observed "Observed: {level}" :isolation-level/unobserved "Observed: not verified yet"
+  :reach/private "Private"
+  :egress/none "No outbound access" :egress/restricted "Restricted outbound access"
   :data/empty "Empty dataset" :data/static "Fixed dataset" :data/synthetic "Synthetic dataset" :dataset/seed "seed {seed}"
+  :dataset/fixture "Fixture {value}" :dataset/schema "Schema version {value}" :dataset/generator "Generator version {value}" :dataset/clock "Clock fixed at {value}"
   :dataset/partial "The dataset is incomplete, so this environment is not ready."
 
   :column/environment "Environment" :column/owner "Owner" :column/lifetime "Lifetime" :column/status "Status"
   :column/definition "Definition" :column/isolation "Isolation" :column/data "Data" :column/cost "Cost"
-  :column/cleanup "Cleanup" :column/expires "Expires" :column/id "ID"
-  :column/requested "Requested" :column/changed "Last change" :column/reason "Reason" :column/elapsed "Elapsed"
+  :column/cleanup "Cleanup" :column/expires "Expires" :column/id "ID" :column/target "Target" :column/project "Project"
+  :column/limits "Limits" :column/network "Network" :column/preview "Preview"
+  :column/digest "Plan digest" :column/source "Source revision" :column/access "Access" :column/requested "Requested" :column/changed "Last change" :column/reason "Reason" :column/elapsed "Elapsed"
 
   :services/title "Services" :services/verification "Application check:"
   :detail/title "Details" :activity/title "Activity" :activity/none "No operations recorded."
   :preview/title "Previews" :preview/none "No preview has been shared." :preview/open "Open preview {id}"
+  :preview/eligible "Can be shared after a separate request" :preview/disabled "Disabled"
   :list/more "Next page"
-  :empty/environments "No environments" :empty/environments-help "Environments you can see appear here."
+  :empty/environments "No environments" :empty/environments-help "Create one from the catalog. Environments you can see appear here."
+  :empty/catalog "No definitions" :empty/catalog-help "Definitions published to your projects appear here."
+
+  :catalog/version "Version {version} · {project}" :catalog/review "Review plan" :catalog/review-named "Review plan for {id} in {project}"
+  :plan/title "Review plan" :plan/heading "{id} version {version}" :plan/back "Back to the catalog"
+  :plan/limits "{cpu} CPU millicores · {memory} MiB memory · {storage} MiB storage"
+  :plan/isolation-unavailable "This target cannot supply {level} isolation, so the environment cannot be created here."
 
   :verb/create "Create environment" :verb/reset "Reset data" :verb/clone "Clone" :verb/preview "Share preview"
   :verb/revoke-preview "Withdraw preview" :verb/destroy "Release environment" :verb/cancel "Cancel operation"
@@ -56,9 +67,13 @@
   :operation-help/uncertain "The work may have taken effect. The service is checking the provider before anything is retried."
 
   :refresh/lost "Connection lost. This page may be out of date."
+  :retry/help "An earlier send of this request may have been accepted. Sending it again uses the same request key, so it cannot take effect twice."
+  :retry/send "Send again" :problem/operation "Open the operation this request recorded"
 
-  :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in, then open this page again."
-  :problem/forbidden "Not allowed" :problem-help/forbidden "Your current access does not include this. Nothing was changed."
+  :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in from another tab, then continue here."
+  :problem/session-changed "Sign-in changed" :problem-help/session-changed "You have signed in again since this page was opened, so nothing was sent. Check the account above first."
+  :problem/other-caller "Made from another account" :problem-help/other-caller "This request belongs to another account, so it was not sent. To send it, sign in with that account from another tab, then reload this page."
+  :problem/forbidden "Not allowed" :problem-help/forbidden "Your current access does not include this."
   :problem/not-found "Not found" :problem-help/not-found "It does not exist, or your access does not include it."
   :problem/conflict "Changed since you reviewed it" :problem-help/conflict "Nothing was changed. Open it again and review its current state."
   :problem/unsatisfied "Cannot be satisfied" :problem-help/unsatisfied "The target cannot meet this definition. Nothing was created."

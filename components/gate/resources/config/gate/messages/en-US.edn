@@ -63,6 +63,10 @@
   :lint/timed-out
   "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped.\n{output}"
 
+  ;; Lint gate — a signal ended the run, such as an out-of-memory kill
+  :lint/killed
+  "The repository's {linter} check (`{command}`) was ended by a signal (exit {exit}) before it finished.\n{output}"
+
   ;; Lint gate — the run was interrupted (the phase is stopping)
   :lint/interrupted
   "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
@@ -114,6 +118,14 @@
   ;; Lint gate — the base's own findings, after the ones it lacks
   :lint/base-had
   "The task's base commit already reports these on the same files. They do not block; only the findings above, which the base lacks, do:\n{output}"
+
+  ;; Lint gate — a linter of the whole repository fails the same way at the task's base commit
+  :lint/repository-base-failed
+  "The repository's {linter} check fails, but it fails the same way at the task's base commit, so it does not block this change:\n{output}"
+
+  ;; Lint gate — the lines a whole-repository linter's base run shares, after the ones it lacks
+  :lint/repository-base-shared
+  "The task's base commit fails this check too, with these lines. They do not block; only the lines above, which the base run lacks, do:\n{output}"
 
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
