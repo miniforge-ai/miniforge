@@ -19,6 +19,7 @@ An agent with the same display name needs its own permission.
 ## Changes in Detail
 
 - Pin mappings and sets. Reject cycles, missing pins and includes that remove a creator restriction.
+- Bind one verified group to a bounded vector of typed sets. Count each binding against the work limit.
 - Match the tenant, issuer, group, project, object kind and optional object ID. An applicable denial wins.
 - Resolve humans through current controller records. Bind agents and services directly to principals.
 - Filter before counting or paging. Recheck each watch delivery. Keep cursors in protected server state.

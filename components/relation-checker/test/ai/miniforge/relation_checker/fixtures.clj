@@ -36,4 +36,4 @@
    :limits {:depth 2 :fan-out 2 :work 16}
    :sets {reader {:kind :sandbox/environment :includes #{} :allow #{:sandbox/read} :own #{} :deny #{}}
           developer {:kind :sandbox/environment :includes #{reader} :allow #{} :own #{:sandbox/exec} :deny #{}}}
-   :bindings {[tenant issuer "dev"] {:project project :set developer}}})
+   :bindings {[tenant issuer "dev"] [{:project project :set developer}]}})

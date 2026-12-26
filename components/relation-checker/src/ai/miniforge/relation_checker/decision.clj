@@ -55,5 +55,5 @@
       (not (contains? (get schema/actions (:kind target)) action)) :deny
       (or (nil? actor) (empty? groups)) :deny
       (some nil? bindings) :indeterminate
-      :else (verdict (map #(resolved (:set %)) (filter (partial applicable? policy target) bindings))
+      :else (verdict (map #(resolved (:set %)) (filter (partial applicable? policy target) (mapcat identity bindings)))
                      action (= actor (:creator target))))))

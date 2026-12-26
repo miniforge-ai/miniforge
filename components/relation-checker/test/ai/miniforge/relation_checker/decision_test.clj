@@ -91,7 +91,7 @@
                     (assoc-in [:sets pin] {:kind :sandbox/environment :includes #{}
                                            :allow #{} :own #{} :deny #{:sandbox/read}})
                     (assoc-in [:bindings [fixture/tenant fixture/issuer "blocked"]]
-                              {:set pin :project fixture/project :object (:id own)}))
+                              [{:set pin :project fixture/project :object (:id own)}]))
         decide (checker/activate blocked)
         current (update-in snapshot [:assignments [:tenant person]] conj [fixture/issuer "blocked"])]
     (is (= :deny (decide current alice :sandbox/read own)))
@@ -169,3 +169,34 @@
     (is (= :allow (discover snapshot alice :sandbox/discover project)))
     (is (= [project] (checker/visible discover snapshot alice objects)))
     (is (= {:total 1 :objects [project]} (checker/page discover snapshot alice objects 1 nil)))))
+
+(deftest ^{:stratum 2} one-group-across-resource-kinds
+  (let [project {:kind :sandbox/project :tenant fixture/tenant :id fixture/project :project fixture/project}
+        pin [:roles/creator 1]
+        policy (-> fixture/policy
+                   (assoc-in [:sets pin] {:kind :sandbox/project :includes #{} :allow #{:sandbox/create}
+                                          :own #{} :deny #{}})
+                   (assoc-in [:bindings [fixture/tenant fixture/issuer "dev"]]
+                             [{:project fixture/project :set pin}
+                              {:project fixture/project :set fixture/developer}]))
+        decide (checker/activate policy)]
+    (is (fn? decide))
+    (when (fn? decide)
+      (is (= :deny (decide snapshot alice :sandbox/create (assoc project :id foreign :project foreign))))
+      (is (= :deny (decide snapshot alice :sandbox/exec peer)))
+      (is (= :deny (decide snapshot worker :sandbox/exec own)))
+      (is (= :allow (decide snapshot alice :sandbox/create project)))
+      (is (= :allow (decide snapshot alice :sandbox/exec own))))))
+
+(deftest ^{:stratum 2} denial-within-one-group
+  (let [pin [:roles/block 1]
+        blocked {:project fixture/project :set pin :object (:id own)}
+        allowed {:project fixture/project :set fixture/developer}
+        policy (assoc-in fixture/policy [:sets pin] {:kind :sandbox/environment :includes #{}
+                                                     :allow #{} :own #{} :deny #{:sandbox/read}})]
+    (doseq [rules [[allowed blocked] [blocked allowed]]]
+      (let [decide (checker/activate (assoc-in policy [:bindings [fixture/tenant fixture/issuer "dev"]] rules))]
+        (is (fn? decide))
+        (when (fn? decide)
+          (is (= :deny (decide snapshot alice :sandbox/read own)))
+          (is (= :allow (decide snapshot alice :sandbox/read peer))))))))

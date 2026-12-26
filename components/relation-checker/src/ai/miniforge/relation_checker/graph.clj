@@ -52,12 +52,19 @@
                      (into resolved (map (fn [[pin role]] [pin (resolve-one resolved role)])) ready)
                      (dec levels) (- budget cost))))))
 
+(defn- ^{:stratum 1} valid-group? [sets width bindings]
+  (and (<= (count bindings) width)
+       (= (count bindings) (count (set bindings)))
+       (every? (partial valid-binding? sets) bindings)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} resolve-sets [{:keys [sets limits bindings]}]
-  (when (and (<= (+ (count sets) (count bindings)) (:work limits))
-             (every? (partial compatible? sets (:fan-out limits)) (vals sets))
-             (every? (partial valid-binding? sets) (vals bindings)))
-    (when-let [resolved (expand sets limits)]
-      (when (every? (fn [{:keys [allow own]}] (empty? (set/intersection allow own))) (vals resolved))
-        resolved))))
+  (let [groups (vals bindings)
+        cost (reduce + 0 (map count groups))]
+    (when (and (<= (+ (count sets) cost) (:work limits))
+               (every? (partial compatible? sets (:fan-out limits)) (vals sets))
+               (every? (partial valid-group? sets (:fan-out limits)) groups))
+      (when-let [resolved (expand sets (update limits :work - cost))]
+        (when (every? (fn [{:keys [allow own]}] (empty? (set/intersection allow own))) (vals resolved))
+          resolved)))))

@@ -32,8 +32,8 @@
            :wrong-kind (assoc-in fixture/policy [:sets fixture/reader :kind] :sandbox/project)
            :unknown-kind (assoc-in fixture/policy [:sets fixture/reader :kind] :job/run)
            :wrong-action (assoc-in fixture/policy [:sets fixture/reader :allow] #{:sandbox/create})
-           :unknown-binding (assoc-in fixture/policy [:bindings [fixture/tenant fixture/issuer "dev"] :set] [:roles/reader 2])
-           :no-scope (assoc-in fixture/policy [:bindings [fixture/tenant fixture/issuer "dev"] :project] nil)
+           :unknown-binding (assoc-in fixture/policy [:bindings [fixture/tenant fixture/issuer "dev"] 0 :set] [:roles/reader 2])
+           :no-scope (assoc-in fixture/policy [:bindings [fixture/tenant fixture/issuer "dev"] 0 :project] nil)
            :restriction (assoc-in fixture/policy [:sets fixture/reader :except] :weekends)
            :malformed (assoc fixture/policy :bindings {[:bad " " "dev"] {}})
            :depth (assoc-in fixture/policy [:limits :depth] 1)
@@ -45,3 +45,15 @@
 (deftest ^{:stratum 0} includes-cannot-remove-creator-restriction
   (let [wider (assoc-in fixture/policy [:sets fixture/reader :allow] #{:sandbox/exec})]
     (is (anomaly/anomaly? (checker/activate wider)))))
+
+(deftest ^{:stratum 0} bound-each-group-and-charge-every-binding
+  (let [a {:project fixture/project :set fixture/developer}
+        b (assoc a :object (random-uuid))
+        c (assoc a :object (random-uuid))
+        path [:bindings [fixture/tenant fixture/issuer "dev"]]
+        policy (assoc-in fixture/policy path [a b])]
+    (doseq [bad [[] [a a] [a b c] [a (dissoc b :project)] [a (assoc b :set [:roles/missing 1])]]]
+      (is (anomaly/anomaly? (checker/activate (assoc-in fixture/policy path bad)))))
+    ;; Three visits in round one and two in round two, plus both bindings.
+    (is (anomaly/anomaly? (checker/activate (assoc-in policy [:limits :work] 6))))
+    (is (fn? (checker/activate (assoc-in policy [:limits :work] 7))))))

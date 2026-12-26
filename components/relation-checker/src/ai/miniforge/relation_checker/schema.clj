@@ -69,7 +69,7 @@
             [:allow [:set :keyword]]
             [:own [:set :keyword]]
             [:deny [:set :keyword]]]]]
-   [:bindings [:map-of [:tuple :uuid Label Label] Binding]]])
+   [:bindings [:map-of [:tuple :uuid Label Label] [:vector {:min 1} Binding]]]])
 
 (def ^{:stratum 2} Query
   [:tuple Snapshot tenancy/Principal :keyword
