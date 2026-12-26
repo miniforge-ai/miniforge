@@ -59,7 +59,7 @@
                (= watermark revision) (<= issued confirmed-at now) (< now end)
                (or (= evaluation confirmed-for) (not require-current?))
                (or (not require-elevation?) (some? elevated-until))
-               (set/subset? groups allowed)
+               (set/subset? groups (into #{} allowed))
                custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature)
                (= assertion-sha256 (digest proof)))
       {:tenant tenant :audience audience

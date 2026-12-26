@@ -148,6 +148,8 @@
   (let [asserted (assertion custody facts)
         invalid-identity (assoc-in enrollment [:identity :identity/principal :principal/tenant-id] (random-uuid))]
     (doseq [config [invalid-identity
+                    (assoc-in enrollment [:sources [issuer subject] :allowed]
+                              (sorted-set-by String/CASE_INSENSITIVE_ORDER "Developers"))
                     (assoc-in enrollment [:identity :identity/principal :principal/kind] :agent-instance)
                     (assoc-in enrollment [:sources [issuer subject] :verification-keys] {"invalid" (byte-array 32)})]]
       (is (anomaly/anomaly? (federation/qualify evaluation config observation [asserted]))))
