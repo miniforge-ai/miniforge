@@ -28,11 +28,10 @@
    same numbers, is not counted a second time."
   #"(?m)^(\d+) failures?,\s*(\d+) errors?")
 
-(def ^{:stratum 0} line-start
-  "The start of a line, for a pattern's text, after the prefix that a workspace
-   tool can add: `web:test: `, `packages/web test: ` or `[web]: `. A skip reason
-   or a log message that quotes a runner has other text before it."
-  "(?m)^(?:(?:\\[[\\w@./:-]+\\]:?|[\\w@./:-]+(?: test[\\w:-]*)?:) +)?")
+(def ^{:stratum 0} own-summary-pattern
+  "The end of a clojure.test or Cargo summary: clojure.test's counts as in
+   `namespace-summary-pattern`, or Cargo's line for one test binary."
+  #"(?m)^(?:\d+ failures?,\s*\d+ errors?|test result: [^\n]*)")
 
 (def ^{:stratum 0} no-work-pattern
   "A change-aware runner's claim that the change has nothing to test, at the
@@ -102,12 +101,5 @@
    broken shared namespace fails every test namespace that requires it;
    five shows the pattern without flooding the implementer prompt."
   5)
-
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} own-summary-pattern
-  "The end of a clojure.test or Cargo summary: clojure.test's counts as in
-   `namespace-summary-pattern`, or Cargo's line for one test binary."
-  (re-pattern (str "(?m)^\\d+ failures?,\\s*\\d+ errors?|" line-start "test result: [^\\n]*")))
 
 (comment ::test-output-contract)

@@ -3,14 +3,19 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-software-factory.verify.runner-tally
   "Count the tests in the summaries of runners other than clojure.test."
-  (:require [ai.miniforge.phase-software-factory.verify.output-config :as config]
-            [clojure.string :as str]))
+  (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private color-code-pattern
   "A terminal color code, which a runner can print inside its summary."
   #"\u001b\[[0-9;]*m")
+
+(def ^{:stratum 0} ^:private workspace-line-pattern
+  "A line behind the prefix a workspace tool adds: `web:test: `,
+   `packages/web test: ` or `[@acme/ui]: `. A log label such as `Expected: ` or
+   `[info]: ` is not one."
+  #"(?m)^(\[(?!(?:trace|debug|info|warn|warning|error)\])[a-z\d@./_-]+\]:|(?:[\w@./-]+:|(?=[^ \n]*[./])[\w@./-]+ )test(?:[:-][\w:-]+)?:) (.*)$")
 
 ;; A format is a map of patterns. `:summary` matches the runner's own summary
 ;; lines, and the count patterns are read in those lines only. Summary and
@@ -26,12 +31,7 @@
 ;; Repeats are bounded, so a long line costs linear work.
 (def ^{:stratum 0} ^:private failed-cargo-binary-pattern
   "Cargo's line for a test binary that failed, crashed or did not build."
-  (re-pattern (str config/line-start "error: (?:doc)?test failed, to rerun")))
-
-(defn- ^{:stratum 0} line-pattern
-  "A pattern for a line that starts with what the regex `text` matches."
-  [text]
-  (re-pattern (str config/line-start text)))
+  #"(?m)^error: (?:doc)?test failed, to rerun")
 
 (defn- ^{:stratum 0} count-in
   "The numbers `pattern` captures in `text`, added up, or its matches counted
@@ -47,23 +47,23 @@
         broken? (boolean (some :broken? tallies))]
     (assoc counts :broken? broken?)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} outside-cargo-tests
+(defn- ^{:stratum 0} outside-cargo-tests
   "`text` without what Cargo's finished test binaries printed, from each one's
    `running N tests` to its summary. A binary that crashed has no summary, so
    what it printed stays."
   [text]
-  (->> (str/split text (line-pattern "running \\d+ tests?$"))
-       (map #(peek (str/split % (line-pattern "test result: ") -1)))
+  (->> (str/split text #"(?m)^running \d+ tests?$")
+       (map #(peek (str/split % #"(?m)^test result: " -1)))
        (str/join "\n")))
 
-(def ^{:stratum 1} ^:private cargo-format
+(def ^{:stratum 0} ^:private cargo-format
   "`cargo test --workspace` prints one summary per test binary, and the first
    is often a library with no unit tests."
-  {:summary  (line-pattern "test result: \\w+\\. \\d+ passed; \\d+ failed")
+  {:summary  #"(?m)^test result: \w+\. \d+ passed; \d+ failed"
    :passed   #"(\d+) passed"
    :failures #"(\d+) failed"})
+
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private runner-formats
   "One format per runner. Cargo's summaries are counted by `cargo-tally`, so
@@ -72,42 +72,42 @@
    ;; pytest: `=== 1 failed, 2 passed, 1 xfailed in 0.12s ===`; -q drops the
    ;; `=`. An xfailed test may never have run, so it is not counted. A run
    ;; stopped early names the exception between exclamation marks.
-   {:summary  (line-pattern "(?:=+ )?(?=[^\\n]{0,200}?\\d (?:x?passed|x?failed|errors?|skipped)\\b)(?:\\d+ [a-z]+(?: [a-z]+)?, ){0,12}\\d+ [a-z]+(?: [a-z]+)? in \\d+\\.\\d+ ?s(?:econds)?(?: \\([^)\\n]{1,40}\\))?(?: =+)?$")
+   {:summary  #"(?m)^(?:=+ )?(?=[^\n]{0,200}?\d (?:x?passed|x?failed|errors?|skipped)\b)(?:\d+ [a-z]+(?: [a-z]+)?, ){0,12}\d+ [a-z]+(?: [a-z]+)? in \d+\.\d+ ?s(?:econds)?(?: \((?:\d+ days?, )?[\d:]+\))?(?: =+)?$"
     :passed   #"(\d+) x?passed"
     :failures #"(\d+) failed"
     :errors   #"(\d+) errors?"
-    :broken   (line-pattern "(?:INTERNALERROR>|!+ (?:[\\w.]*Interrupted:|KeyboardInterrupt|_pytest\\.outcomes\\.Exit))")}
+    :broken   #"(?m)^(?:INTERNALERROR>|!+ (?:[\w.]*Interrupted:|KeyboardInterrupt|_pytest\.outcomes\.Exit))"}
    ;; Jest: `Tests:       1 failed, 2 passed, 3 total`. A suite that did not
    ;; load fails with no test counted.
-   {:summary  (line-pattern "Tests: +(?:\\d+ [a-z]+, ){0,6}\\d+ total$")
+   {:summary  #"(?m)^Tests: +(?:\d+ [a-z]+, ){0,6}\d+ total$"
     :passed   #"(\d+) passed"
     :failures #"(\d+) failed"
-    :broken   (line-pattern "Test Suites: +[1-9]\\d* failed, [^\\n]* total$")}
+    :broken   #"(?m)^Test Suites: +[1-9]\d* failed, [^\n]* total$"}
    ;; Vitest: `      Tests  1 failed | 2 passed (3)`. It pads each title to the
    ;; same width, which tells its `Errors` line from a linter's.
-   {:summary  (line-pattern "      Tests  (?:\\d+ [a-z]+(?: [a-z]+)? \\| ){0,6}\\d+ [a-z]+(?: [a-z]+)? \\(\\d+\\)$")
+   {:summary  #"(?m)^      Tests  (?:\d+ [a-z]+(?: [a-z]+)? \| ){0,6}\d+ [a-z]+(?: [a-z]+)? \(\d+\)$"
     :passed   #"(\d+) (?:passed|expected fail)"
     :failures #"(\d+) failed"
-    :broken   (line-pattern "(?: Test Files  [1-9]\\d* failed[^\\n]* \\(\\d+\\)|     Errors  [1-9]\\d* errors?)$")}
+    :broken   #"(?m)^(?: Test Files  [1-9]\d* failed[^\n]* \(\d+\)|     Errors  [1-9]\d* errors?)$"}
    ;; Go names a package's tests only under -v, or when one fails, and then the
    ;; package's own line, which ends with its time, `(cached)` or a reason such
    ;; as `[build failed]`. That line counts only when neither a named test nor
    ;; the warning that no test ran comes right before it. Text that a test's
    ;; setup prints can start the warning's line. A subtest's line is indented
    ;; and counts with its parent.
-   {:summary  (line-pattern "(?:--- (?:PASS|FAIL|SKIP): \\S+ \\(\\d+\\.\\d+s\\)|(?:ok  |FAIL|\\?   )\\t.*)$|testing: warning: no tests to run$")
-    :passed   #"--- PASS: "
-    :packages (re-pattern (str "(?<!(?:s\\)|to run)\\n)" config/line-start "ok  \\t\\S+\\t(?:\\d+\\.\\d+s|\\(cached\\))(?:\\tcoverage: .*| ?\\[.*\\])?(?<!\\[no tests to run\\])$"))
-    :failures #"--- FAIL: "
-    :broken   (line-pattern "FAIL\\t\\S+(?:\\t\\d+\\.\\d+s| \\[.*\\])$")}
+   {:summary  #"(?m)^(?:--- (?:PASS|FAIL|SKIP): \S+ \(\d+\.\d+s\)|(?:ok  |FAIL|\?   )\t.*)$|testing: warning: no tests to run$"
+    :passed   #"(?m)^--- PASS: "
+    :packages #"(?m)(?<!(?:s\)|to run)\n)^ok  \t\S+\t(?:\d+\.\d+s|\(cached\))(?:\tcoverage: .*| ?\[.*\])?(?<!\[no tests to run\])$"
+    :failures #"(?m)^--- FAIL: "
+    :broken   #"(?m)^FAIL\t\S+(?:\t\d+\.\d+s| \[.*\])$"}
    ;; Maven Surefire and Failsafe print one totals line per module. A class's
    ;; own line goes on to its elapsed time, so it is not counted again.
-   {:summary  (line-pattern "(?:\\[[A-Z]+\\] +)?Tests run: \\d+, Failures: \\d+, Errors: \\d+, Skipped: \\d+(?:, Flakes: \\d+)?[ \\t]*$")
+   {:summary  #"(?m)^(?:\[[A-Z]+\] +)?Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+(?:, Flakes: \d+)?[ \t]*$"
     :ran      #"run: (\d+)"
     :skipped  #"Skipped: (\d+)"
     :failures #"Failures: (\d+)"
     :errors   #"Errors: (\d+)"
-    :broken   (line-pattern "\\[INFO\\] BUILD FAILURE$")}])
+    :broken   #"(?m)^\[INFO\] BUILD FAILURE$"}])
 
 (defn- ^{:stratum 1} plain-text [output]
   (str/replace (str output) color-code-pattern ""))
@@ -133,6 +133,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} by-workspace
+  "What each workspace printed in `output`, as one text per prefix, without it.
+   Workspaces can run at once, so their lines can be mixed."
+  [output]
+  (->> (re-seq workspace-line-pattern (plain-text output))
+       (group-by second)
+       vals
+       (map #(str/join "\n" (map peek %)))))
+
 (defn ^{:stratum 2} cargo-tally
   "The tests Cargo's summaries count in `output`, or nil when it has none.
    `:broken?` is true when Cargo said a binary failed, not when a test printed
@@ -154,5 +163,4 @@
              seq
              total)))
 
-(comment
-  (tally "=== 2 passed, 1 skipped in 0.01s ==="))
+(comment (tally "=== 2 passed, 1 skipped in 0.01s ==="))

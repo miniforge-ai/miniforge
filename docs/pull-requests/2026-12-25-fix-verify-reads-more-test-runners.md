@@ -37,8 +37,11 @@ the `:tests-pass` gate fails a run that counted no tests.
 3. `go test` without `-v` prints no test counts, so verify counts packages. Its
    message and metrics name them apart from tests, and the `:tests-pass` gate
    (`gate/test.clj`) accepts either.
-4. The message for output that verify cannot read names the runners it reads.
-5. The user guide lists the runners, describes `:spec/test-command`, and says
+4. Tools such as Turborepo put a workspace's name before each line it prints.
+   Verify takes the name off and reads each workspace's lines on their own, so
+   workspaces that print at the same time are not mixed up.
+5. The message for output that verify cannot read names the runners it reads.
+6. The user guide lists the runners, describes `:spec/test-command`, and says
    how to use any other runner.
 
 ## Behavior changes for Cargo and clojure.test
@@ -60,6 +63,8 @@ the `:tests-pass` gate fails a run that counted no tests.
 7. A skipped pytest test whose reason says "nothing to test" no longer passes a
    run. Those words count only at the start of a line, after at most a mark or
    a tag such as `[info]`.
+8. A Cargo summary counts only at the start of a line, or behind a workspace's
+   name. Before, it counted anywhere in a line.
 
 ## Limits
 
@@ -75,8 +80,9 @@ the `:tests-pass` gate fails a run that counted no tests.
 5. A Vitest run that is set to ignore unhandled errors fails when it has one.
 6. Failing tests are named in the summary only for clojure.test. For other
    runners the implementer gets the counts and the start and end of the output.
-7. A summary is read behind the prefix that a tool such as Turborepo adds to a
-   line. clojure.test's is not.
+7. A workspace's name is recognized only in the forms `web:test:`,
+   `packages/web test:` and `[@acme/ui]:`, so that a log label does not pass
+   for one. Lines behind any other prefix are not read.
 8. A line that a pytest, Jest, Vitest, Go or Maven test prints counts if all of
    it looks like a summary. Text that only quotes one does not count.
 9. Verify reads stderr after stdout. A passing Clojure or Rust test that prints

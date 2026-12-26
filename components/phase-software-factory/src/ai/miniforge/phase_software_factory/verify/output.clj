@@ -206,7 +206,8 @@
   "Parse a test run's output. A test summary wins over a runner's no-work
    line: a multi-command run can print both, and the summary counts the
    tests that ran. A clojure.test run stopped before its first summary shows
-   only its failure headers, which count as one."
+   only its failure headers, which count as one. Each workspace's lines are
+   read on their own, and one with no summary is left out."
   [output exit-code]
   (let [cargo    (runner-tally/cargo-tally output)
         clojure? (clojure-summary? output)
@@ -219,11 +220,14 @@
         stopped? (and (not clojure?) (some pos? (header-counts later)))
         no-work? (re-find config/no-work-pattern output)
         others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
-        results  (cond-> own
-                   stopped? (conj (assoc (parse-unsummarized later exit-code) :output output))
+        prefixed (->> (runner-tally/by-workspace later)
+                      (map #(parse-test-output % exit-code))
+                      (remove (some-fn :parse-error? :no-tests?)))
+        results  (cond-> (into own prefixed)
+                   stopped? (conj (parse-unsummarized later exit-code))
                    others?  (conj (parse-tally others output exit-code)))]
     (cond
-      (seq results) (combined-result results)
+      (seq results) (assoc (combined-result results) :output output)
       no-work?      (parse-no-tests output exit-code)
       :else         (parse-unsummarized output exit-code))))
 
