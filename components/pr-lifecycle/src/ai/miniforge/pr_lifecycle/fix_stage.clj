@@ -298,16 +298,19 @@
      (dag/err :commit-failed (error-text (:throwable &throw-context))))))
 
 (defn ^{:stratum 2} move-head!
-  "Point HEAD (the branch it names, or HEAD itself when detached) at the
-   commit of a `commit-tree!` result, only while HEAD still names that
-   commit's parent: `git update-ref HEAD <commit> <parent>`, which git
-   checks under the ref's lock. Returns dag/ok of `built`, or dag/err
-   :commit-failed with git's own error when HEAD moved or git failed."
-  [worktree-path environment {:keys [commit-sha parent] :as built}]
+  "Point `branch`, or with nil HEAD (the branch it names, or HEAD itself
+   when detached), at the commit of a `commit-tree!` result, only while it
+   still names that commit's parent: `git update-ref <ref> <commit>
+   <parent>`, which git checks under the ref's lock. A symbolic ref put in
+   the place of `branch` is not followed. Returns dag/ok of `built`, or
+   dag/err :commit-failed with git's own error when the ref moved or git
+   failed."
+  [worktree-path environment branch {:keys [commit-sha parent] :as built}]
   (try+
-   (let [moved (git-result worktree-path environment nil
-                           "update-ref" "-m" (messages/system-t :fix/head-reflog)
-                           "HEAD" commit-sha parent)]
+   (let [target (if branch ["--no-deref" (str "refs/heads/" branch)] ["HEAD"])
+         moved  (apply git-result worktree-path environment nil
+                       "update-ref" "-m" (messages/system-t :fix/head-reflog)
+                       (concat target [commit-sha parent]))]
      (if (dag/ok? moved)
        (dag/ok built)
        (dag/err :commit-failed (messages/system-t :fix/head-not-recorded

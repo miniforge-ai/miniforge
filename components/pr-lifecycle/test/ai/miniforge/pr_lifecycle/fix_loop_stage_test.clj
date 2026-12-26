@@ -188,7 +188,7 @@
           ;; git's own message, untranslated
           c-locale (assoc (into {} (System/getenv)) "LC_ALL" "C")]
       (try
-        (let [moved (fix-stage/move-head! dir c-locale {:commit-sha other :parent other})]
+        (let [moved (fix-stage/move-head! dir c-locale nil {:commit-sha other :parent other})]
           (is (dag/err? moved))
           (is (str/includes? (fix-stage/failure-text moved) "cannot lock ref")))
         (is (= head (git! dir "rev-parse" "HEAD")))
@@ -235,7 +235,7 @@
                 other  (empty-tree-commit! dir head)
                 steps  (with-redefs [fix-stage/git-result (fn [& _] (throw thrown))]
                          [(fix-stage/commit-tree! dir (System/getenv) staged "fix: a")
-                          (fix-stage/move-head! dir (System/getenv) {:commit-sha other :parent head})])]
+                          (fix-stage/move-head! dir (System/getenv) nil {:commit-sha other :parent head})])]
             (fix-stage/discard-index! staged)
             (is (:lock staged))
             (doseq [step steps]

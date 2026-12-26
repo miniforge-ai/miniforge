@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [commit-text! git! marker-script! pushed-repo!]]
    [ai.miniforge.pr-lifecycle.fix-objects-fixtures :refer [fake-credential]]
+   [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -156,6 +157,40 @@
                              "commit-tree" (str base-ref "^{tree}") "-p" base-ref "-m" "moved")]
           (is (dag/ok? (:result (after-branch #(git! remote "update-ref" base-ref moved)
                                               #(open-pr! worktree artifact))))))))))
+
+(deftest ^{:stratum 2} another-branch-checked-out-meanwhile-is-left-alone-test
+  (doseq [[given step change! code]
+          [["checks out another branch at the same commit while the base is fetched" #'release/run-bounded
+            #(git! % "checkout" "-q" "other") :branch-not-checked-out]
+           ["checks out another branch at the same commit once the files are written" #'fix-loop/apply-fix-to-worktree
+            #(git! % "checkout" "-q" "other") nil]
+           ["makes the PR's branch a symbolic ref to another once the files are written" #'fix-loop/apply-fix-to-worktree
+            #(git! % "symbolic-ref" (str "refs/heads/" pr-branch) "refs/heads/other") nil]]]
+    (testing (str "given a process that " given
+                  " → that branch stays, and the PR's branch is where origin has it, or nothing is written")
+      (with-base
+        (fn [{:keys [worktree] :as repo}]
+          (git! worktree "branch" "other")
+          (let [base   (git! worktree "rev-parse" "HEAD")
+                opened (with-redefs-fn {step (comp (fn [result] (change! worktree) result) @step)}
+                         #(open-pr! worktree artifact))]
+            (is (= code (refused opened)))
+            (is (= base (git! worktree "rev-parse" "other")))
+            (is (= (if code [base nil false] [(on-origin repo) (on-origin repo) true])
+                   [(git! worktree "rev-parse" pr-branch) (on-origin repo) (fs/exists? (fs/path worktree "new" "b.txt"))]))))))))
+
+(deftest ^{:stratum 2} an-artifact-that-moves-origin-opens-no-pr-test
+  (doseq [[given setting] [["origin's push address" "[remote \"origin\"]\n\tpushurl = %2$s\n"]
+                           ["what origin's address stands for" "[url \"%2$s\"]\n\tinsteadOf = %1$s\n"]]]
+    (testing (str "given an artifact that changes " given " in a file that the checkout's config includes → no PR is opened, and neither repository gets the branch")
+      (with-base
+        (fn [{:keys [base worktree remote] :as repo}]
+          (let [elsewhere (str (fs/path base "elsewhere.git"))
+                shared    {:path "shared.gitconfig" :content (format setting remote elsewhere) :action :create}]
+            (git! base "clone" "-q" "--bare" remote elsewhere)
+            (git! worktree "config" "include.path" "../shared.gitconfig")
+            (is (= :remotes-changed (refused (open-pr! worktree {:code/files [shared]}))))
+            (is (= [nil nil] (map on-origin [repo {:remote elsewhere}])))))))))
 
 (deftest ^{:stratum 2} a-git-that-cannot-start-is-an-error-test
   (testing "given a worktree deleted before the base is fetched → the error is returned, not thrown"

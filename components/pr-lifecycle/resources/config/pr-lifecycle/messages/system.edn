@@ -229,6 +229,10 @@
   :origin-tip/unreadable
   "The tip of {branch} on origin cannot be read from {path}: {error}"
 
-  ;; first-push — a PR not opened from a HEAD that origin does not hold
+  ;; first-push — a PR not opened from commits or for a remote not checked
+  :first-push/branch-not-checked-out
+  "PR not opened: {path} has {ref} checked out, not {branch}. Nothing was written."
+  :first-push/remotes-changed
+  "PR not opened: the addresses of the remotes in {path} changed while its files were written. The commit stays there, not pushed."
   :first-push/unpublished-commits
   "PR not opened: HEAD in {path} has commits that {base} on origin does not, and the PR would carry them unchecked: [{commits}]"}}

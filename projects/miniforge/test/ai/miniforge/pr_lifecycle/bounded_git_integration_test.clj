@@ -74,7 +74,7 @@
           (let [staged (fix-stage/stage-files! root [{:path "a.txt" :action :modify}] env)
                 built  (fix-stage/commit-tree! root env staged "fix")]
             (is (nil? (:error staged)))
-            (is (dag/ok? (dag/when-let-ok [{commit :data} built] (fix-stage/move-head! root env commit))))
+            (is (dag/ok? (dag/when-let-ok [{commit :data} built] (fix-stage/move-head! root env nil commit))))
             (is (true? (git-dir/tracked-exactly? root (str (fs/path root "a.txt")))))))
         (is (= "changed" (git! root "show" "HEAD:a.txt")))
         (finally (fs/delete-tree base))))))
