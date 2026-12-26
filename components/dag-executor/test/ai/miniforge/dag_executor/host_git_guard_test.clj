@@ -84,7 +84,7 @@
                  "web.browser" "help.browser" "instaweb.httpd" "guitool.lint.cmd"
                  "trailer.sign.command" "trailer.sign.cmd" "imap.tunnel"
                  "sendemail.tocmd" "sendemail.work.cccmd" "sendemail.smtpserver"
-                 "tar.tar.xz.command"]]
+                 "tar.tar.xz.command" "hook.lint.command" "hook.command"]]
         (is (watched? k) k)))
     (testing "given a neighbouring key that runs nothing → not watched"
       (doseq [k ["core.autocrlf" "core.bare" "user.name" "remote.origin.url"
