@@ -224,17 +224,19 @@
           (is (= :push-failed (refused (open-pr! worktree artifact))))
           (is (= taken (on-origin repo))))))))
 
-(deftest ^{:stratum 2} a-hook-in-the-config-opens-no-pr-test
-  (doseq [[given agents? code] [["a hook in a file that the checkout's config includes" false :push-failed]
-                                ["an artifact that writes a hook to such a file" true :stage-failed]]]
-    (testing (str "given " given " → no PR is opened, and no git command ran the hook")
+(deftest ^{:stratum 2} a-program-in-the-config-opens-no-pr-test
+  (doseq [[named setting code] [["a hook" "[hook \"marker\"]\n\tevent = post-index-change\n\tcommand = " :push-failed]
+                                ["a filter" "[filter \"x\"]\n\tclean = " :rebase-failed]]
+          [given agents?] [["in a file that the checkout's config includes" false]
+                           ["that an artifact writes to such a file" true]]]
+    (testing (str "given " named " " given " → no PR is opened, and no git command ran it")
       (with-base
         (fn [{:keys [base worktree] :as repo}]
-          (let [marker (str (fs/path base "hook-ran"))
-                hook   (str "[hook \"marker\"]\n\tcommand = touch '" marker "'\n\tevent = post-index-change\n")
-                shared {:path "shared.gitconfig" :content hook :action :create}]
+          (let [marker (str (fs/path base "program-ran"))
+                shared {:path "shared.gitconfig" :content (str setting "touch '" marker "'\n") :action :create}]
+            (spit (str (fs/path worktree ".git" "info" "attributes")) "* filter=x\n")
             (git! worktree "config" "include.path" "../shared.gitconfig")
-            (when-not agents? (spit (str (fs/path worktree (:path shared))) hook))
+            (when-not agents? (spit (str (fs/path worktree (:path shared))) (:content shared)))
             (is (= code (refused (open-pr! worktree (if agents? {:code/files [shared]} artifact)))))
             (is (not (fs/exists? marker)))
             (is (nil? (on-origin repo)))

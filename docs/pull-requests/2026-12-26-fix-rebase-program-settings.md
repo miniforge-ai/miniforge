@@ -100,8 +100,9 @@ Application: the `pr-lifecycle` component.
    now stay at their commit until `git submodule update`, as they do without that
    setting.
 2. In a partial clone, a rebase fails when git lacks a version of a file that both sides
-   changed. Nothing has moved by then. This was so before: the replay has a repository
-   of its own, which fetches nothing.
+   changed, or one that a commit of the pull request wrote and a later one replaced.
+   Nothing has moved by then. This was so before: the replay has a repository of its own,
+   which fetches nothing.
 3. A signing program that the global config names by a path in the checkout, such as
    `./sign`, is not found. The rebase fails before anything moves. Name one by its full
    path or by a name on `PATH`.

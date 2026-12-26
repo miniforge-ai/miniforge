@@ -20,6 +20,7 @@
    wrote the files, so the commit is checked and pushed as a fix is."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.checked-push :as checked-push]
    [ai.miniforge.pr-lifecycle.fix-commit :as fix-commit]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
@@ -94,16 +95,18 @@
    and origin must not have it yet. It is pushed only while origin is
    pushed to the addresses it was when the base was read. A commit that is
    refused, or whose push fails, stays in the worktree. Nothing is written
-   while the checkout's config defines a hook.
+   while the checkout's own config defines a hook or picks a program, nor
+   committed when it does once the files, one of which it can include, are.
    Returns dag/ok {:commit-sha :branch}, or the dag/err of the step that
    failed: :git-failed when it threw, as when git cannot start."
   [{:keys [worktree-path branch base-branch artifact message logger]}]
   (try+
    (let [git-env (release/local-git-env)]
-     (dag/when-let-ok [_              (fix-stage/check-hooks worktree-path)
+     (dag/when-let-ok [_              (origin-config/checked worktree-path)
                        {before :data} (push-addresses worktree-path git-env)
                        {base :data}   (branch-point worktree-path git-env branch base-branch)
                        _              (fix-loop/apply-fix-to-worktree worktree-path artifact logger)
+                       _              (origin-config/checked worktree-path)
                        {commit :data} (fix-commit/commit! worktree-path branch message (:code/files artifact))
                        _              (same-origin worktree-path git-env before)]
        (checked-push/push! {:worktree-path worktree-path

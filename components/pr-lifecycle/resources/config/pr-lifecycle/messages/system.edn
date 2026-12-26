@@ -159,9 +159,9 @@
   :rebase/not-at-origin
   "{path} has {ref} at {head}, and not {branch} at {tip}, as origin has it. Its commits and files are left in place."
   :rebase/repository-programs
-  "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
+  "Git was stopped: the repository's own config in {path} sets {keys}. The programs that git runs here come only from the global or system config. To name one for this repository alone, use includeIf there."
   :rebase/repository-transport
-  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. A rebase runs one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it. Git's other limits on transports still apply."
+  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. Git runs one here only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it. Git's other limits on transports still apply."
   :rebase/local-destination
   "Not pushed: origin of {path} is a repository on this machine, whose hooks a push runs here. A rebase pushes to one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it."
   :rebase/origin-group
@@ -210,6 +210,8 @@
   "the files commit {sha} changes, or base's copies of them, cannot be read, do not match their ids, or include an entry the fix check does not take (a submodule, a mode git does not write, or a name git does not write or that is not UTF-8)"
   :fix/stage-head-unreadable
   "git cannot read the commit HEAD names"
+  :fix/index-has-changes
+  "the index already has staged changes; the commit takes only the files the agent wrote and will not include or discard them"
   :fix/index-uncompared
   "git cannot compare the index with the commit HEAD names"
   :fix/index-unfilled

@@ -224,8 +224,7 @@
                        (messages/system-t :fix/stage-head-unreadable)
 
                        (= 1 diff)
-                       (str "the index already has staged changes; the commit takes only"
-                            " the files the agent wrote and will not include or discard them")
+                       (messages/system-t :fix/index-has-changes)
 
                        (not (zero? diff))
                        (messages/system-t :fix/index-uncompared)
