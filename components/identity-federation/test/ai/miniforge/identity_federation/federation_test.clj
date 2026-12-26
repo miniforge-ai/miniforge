@@ -174,6 +174,7 @@
     (doseq [invalid [(assertion (signing/memory-custody) facts)
                      (assoc-in asserted [:signature :signature/key-id] "wrong")
                      (assoc asserted :signature nil)
+                     (update asserted :signature :signature/value)
                      (assoc asserted :signature (signing/sign custody facts))]]
       (is (anomaly/anomaly? (federation/qualify evaluation enrollment (confirmed observation invalid) [invalid]))))
     (is (anomaly/anomaly? (federation/qualify evaluation offline observation [asserted asserted])))
@@ -227,8 +228,7 @@
     (is (:snapshot (check [issuer "another"] rotated)))
     (is (anomaly/anomaly? (check [secondary subject] rotated)))
     (is (anomaly/anomaly? (check [secondary subject] (assoc fresh "alias" former))))
-    (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation
-                                               [(update signed :signature :signature/value)])))))
+    (is (not (m/validate schema/Assertion (update signed :signature :signature/value))))))
 
 (deftest ^{:stratum 2} current-confirmation-is-bound-to-an-evaluation
   (let [proof [(assertion custody (assoc facts :elevated-until 119))]
