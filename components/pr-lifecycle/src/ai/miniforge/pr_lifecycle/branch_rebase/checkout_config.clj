@@ -105,6 +105,14 @@
        (or (re-matches program-key k) (and (= "extensions.partialclone" k) (str/starts-with? (str v) "-")))
        (not (and (= "" v) (str/starts-with? k "credential.")))))
 
+(defn ^{:stratum 1} branch-includes
+  "The keys of the settings `found` by which the repository's own config
+   includes a file on some branches alone. `found` holds what such a file
+   says only while one of those branches is checked out."
+  [found]
+  (filter #(re-matches #"(?s)includeif\.onbranch:.*\.path" %)
+          (map :k (filter (comp repository-scopes :scope) found))))
+
 (defn ^{:stratum 1} operator-value
   "The value of key `k`, when the operator's config sets it and the
    repository's own, which git reads last, does not. Else nil."

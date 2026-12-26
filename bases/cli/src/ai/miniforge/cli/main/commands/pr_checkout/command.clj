@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -73,6 +74,18 @@
           (filter #(str/starts-with? (first %) "file:")
                   (partition 2 (str/split listed #"\u0000")))))
 
+(defn- ^{:stratum 0} safe-programs?
+  "Whether the repository's own config at `dir` gives git no program to run,
+   a hook counted, and has no file for some branches alone, whose settings
+   show only when git has written a branch's files. Prints what it found."
+  [dir]
+  (let [{:keys [data error] :as checked} (pr-lifecycle/checked-git-config (str dir))
+        by-branch (pr-lifecycle/branch-includes data)]
+    (cond
+      (dag/err? checked) (display/print-error (messages/t :pr/checkout-config-programs {:error (:message error)}))
+      (seq by-branch)    (display/print-error (messages/t :pr/checkout-config-branch {:keys (str/join ", " by-branch)}))
+      :else              true)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} in-work-tree
@@ -115,12 +128,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} safe-config?
-  "Whether the config at `dir` has no hook, which git runs even with
-   `core.hooksPath` off, no file that git opens through the work tree, and
-   no other directory for the work tree. Prints what it found."
+  "Whether the config at `dir` has no program but the operator's, no file
+   that git opens through the work tree, and no other directory for the
+   work tree. Prints what it found."
   [dir]
-  (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
-    (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
+  (when (safe-programs? dir)
     (let [run    #(run-or-report dir (apply git %&))
           top    (some-> (run "rev-parse" "--show-toplevel") str/trim-newline fs/canonicalize)
           listed (when top (run "config" "--list" "--show-origin" "-z"))

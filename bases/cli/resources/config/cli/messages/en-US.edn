@@ -987,7 +987,8 @@
 
   ;; ---------- `pr-checkout` ns ----------
   :pr/command-failed          "{program} failed: {error}"
-  :pr/checkout-config-hooks   "Stopped, since git could run a hook. {error}"
+  :pr/checkout-config-programs "Stopped, since git could run a program that the repository's own config picks. {error}"
+  :pr/checkout-config-branch  "Stopped, since the repository's own config sets {keys}. What a file for some branches says cannot be checked before git writes a branch's files. Put the include in git's global config."
   :pr/checkout-config-file    "Stopped, since git takes config from {file}, which a PR can change."
   :pr/checkout-config-work-tree "Stopped, since git's config puts the work tree at {path}."
   :pr/checkout-other-directory "Stopped, since {path} now leads to {now}."

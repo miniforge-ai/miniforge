@@ -18,7 +18,9 @@
 (ns ai.miniforge.cli.main.commands.pr-checkout
   "Checks out a PR in the operator's checkout, and pushes from it, with git
    hooks off. A PR can add a hook file, and with a relative `core.hooksPath`
-   git would run it during `gh pr checkout` or a plain `git push`.
+   git would run it during `gh pr checkout` or a plain `git push`. The same
+   goes for a program that the repository's own config names by a path, so
+   git runs only those that the global or system config names.
 
    `pr` is what `pr-lifecycle/parse-pr-url` makes of the PR's URL: its
    `:owner`, `:repo` and `:number`. `head` is what `gh-pr-head` returns."
