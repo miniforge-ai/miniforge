@@ -39,29 +39,29 @@
 (def ^{:private true :stratum 0} program-key
   "Matches the keys, as `git config --list` gives them, that name a program
    which a rebase's git commands could run: to reach origin, to ask for a
-   credential, to list or keep objects, to filter a file, or to sign. Git
-   LFS, as the operator's filter, runs those of its own keys here, a
-   transfer's arguments in a shell, and reads them in any case. The name
-   in the middle of a key can be empty. A remote's is an option to git
-   when it starts with -, and a server can add remotes under the last key."
+   credential, to list or keep objects, to filter a file, or to sign. The
+   name in the middle of a key can be empty."
   (re-pattern
    (str "(?is)"
         (str/join "|" ["core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)"
+                       ;; A remote's name that starts with - is an option to git.
                        "remote\\.(-.*|.*\\.(uploadpack|receivepack|vcs))"
                        "credential\\.(.*\\.)?helper"
                        "gc\\.recentobjectshook"
                        "filter\\..*\\.(clean|smudge|process)"
+                       ;; Git LFS, the operator's filter, reads its keys in any case and runs args in a shell.
                        "lfs\\.extension\\..*\\.(clean|smudge)"
                        "lfs\\.customtransfer\\..*\\.(path|args)"
                        "gpg\\.(.*\\.)?program"
                        "gpg\\.ssh\\.defaultkeycommand"
+                       ;; With this one, a server can add remotes.
                        "promisor\\.acceptfromserverurl"]))))
 
 (def ^{:private true :stratum 0} signature-keys
   "The keys of the settings that say who commits, and whether and with
    which program and key a commit is signed: all that a replay takes from
-   the checkout's config. Each is a whole key: git's -c ends a key at its
-   first `=`, which the middle part of one in a file can hold."
+   the checkout's config."
+  ;; Whole keys: git's -c ends a key at its first `=`, which the middle of a file's key can hold.
   #{"user.name" "user.email" "user.signingkey" "committer.name" "committer.email" "commit.gpgsign"
     "gpg.format" "gpg.program" "gpg.openpgp.program" "gpg.x509.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand"})
 

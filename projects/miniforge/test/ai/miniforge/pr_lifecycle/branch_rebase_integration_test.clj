@@ -400,16 +400,27 @@
 
 (deftest ^{:stratum 2} only-the-operator-allows-a-push-to-a-local-origin-test
   (doseq [[given address] [["a path" identity] ["a file:// address" #(str "file://" %)]]
-          [says value expected] [["does not allow it → its hook does not run" nil [:rebase-failed false]]
-                                 ["allows it → its hook runs" "user" [:push-failed true]]]]
+          [says config expected] [["does not allow it → its hook does not run" {} [:rebase-failed false]]
+                                  ["allows it → its hook runs" {"protocol.file.allow" "user"} [:push-failed true]]
+                                  ["allows it, and gives a group its name → its hook does not run"
+                                   {"protocol.file.allow" "user" "remotes.origin" "origin"} [:rebase-failed false]]]]
     (testing (str "given an origin that is " given " on this machine, and a global config that " says)
       (with-stale-repo "b.txt"
         (fn [{:keys [base worktree remote] :as repo}]
           (let [[_ ran?] (spy! (fs/path remote "hooks" "pre-receive"))]
             (git! worktree "config" "remote.origin.url" (address remote))
             (git! base "config" "--file" "global-config" "--unset" "protocol.file.allow")
-            (is (= expected [(get-in (with-global-config repo (if value {"protocol.file.allow" value} {}) #(rebase! repo)) [:error :code])
+            (is (= expected [(get-in (with-global-config repo config #(rebase! repo)) [:error :code])
                              (ran?)]))))))))
+
+(deftest ^{:stratum 2} a-push-rewrites-origins-address-once-test
+  (testing "given a push that would fetch first, from origin's address rewritten twice → the branch is rebased, and no transport helper runs"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [base worktree remote] :as repo}]
+        (let [[_ ran?] (spy! (fs/path base "git-remote-probe"))]
+          (doseq [[k v] {"push.negotiate" "true" "remote.origin.url" "once:" (str "url." remote ".insteadOf") "once:" "url.probe::.insteadOf" remote}]
+            (git! worktree "config" k (str v)))
+          (is (= [true false] [(dag/ok? (rebase! repo)) (ran?)])))))))
 
 (deftest ^{:stratum 2} the-replay-goes-through-no-address-test
   (doseq [[given instead] [["a transport helper" (constantly "fd::")]
@@ -528,10 +539,10 @@
           [["a config that has a rebase move the branches in its range" #(git! % "config" "rebase.updateRefs" "true") identity]
            ["a config that has a fetch of the base move it"
             #(git! % "config" "--add" "remote.origin.fetch" (str "+refs/heads/" base-branch ":refs/heads/stacked")) identity]
-           ["the config of a partial clone, without a file of the base, that has a fetch read a bundle first, and a push fetch"
+           ["the config of a partial clone, without a file of the base, that has a fetch read a bundle first"
             (fn [w]
               (git! w "bundle" "create" "-q" "../bundle" branch)
-              (doseq [[k v] {"push.negotiate" "true" "remote.origin.promisor" "true" "fetch.bundleURI" (str (fs/path (fs/parent w) "bundle"))}] (git! w "config" k v))
+              (doseq [[k v] {"remote.origin.promisor" "true" "fetch.bundleURI" (str (fs/path (fs/parent w) "bundle"))}] (git! w "config" k v))
               (lose-object! w (git! w "rev-parse" (str "origin/" base-branch ":base/b.txt")))) identity]
            ["a process that makes the branch a symbolic ref to the other during the replay" identity
             #(git! % "symbolic-ref" (str "refs/heads/" branch) "refs/heads/stacked")]]]

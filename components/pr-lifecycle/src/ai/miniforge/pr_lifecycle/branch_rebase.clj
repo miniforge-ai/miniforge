@@ -34,6 +34,7 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [slingshot.slingshot :refer [try+]]))
@@ -92,7 +93,8 @@
    [{objects :data} (replay/git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")
     {found :data} (origin-config/checked worktree-path)
     _approved (origin-config/push-approved worktree-path found)]
-   (let [push (release/push-commit! worktree-path sha branch nil fix-stage/fix-git-args
+   ;; To negotiate, a push starts a fetch, for which git rewrites origin's address once more.
+   (let [push (release/push-commit! worktree-path sha branch nil (conj git-dir/hooks-disabled-args "-c" "push.negotiate=false")
                                     {:objects objects} tip)]
      (if (schema/succeeded? push)
        (dag/ok sha)

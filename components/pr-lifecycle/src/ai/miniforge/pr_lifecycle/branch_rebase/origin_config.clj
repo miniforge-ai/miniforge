@@ -55,9 +55,9 @@
 (defn- ^{:stratum 1} fetch-addresses
   "dag/ok of the addresses that git can fetch from, with the config's url
    rewrites applied: origin's and those of each remote that the settings
-   `found` name. Git is asked for each by the remote's name: an address can
-   come from a file of its own, which no list shows."
+   `found` name."
   [worktree-path found]
+  ;; Asked by the remote's name: an address can come from a file of its own, which no list shows.
   (reduce (fn [{addresses :data} remote]
             (let [{address :data :as asked} (git worktree-path "ls-remote" "--get-url" "--" remote)]
               (if (dag/ok? asked) (dag/ok (conj addresses address)) (reduced asked))))
@@ -87,9 +87,13 @@
 (defn ^{:stratum 2} push-approved
   "dag/ok of the settings `found` while the operator's allow what a push to
    origin needs, else dag/err: a transport helper, or the file transport
-   for a repository on this machine, whose hooks git runs here."
+   for a repository on this machine, whose hooks git runs here. No group of
+   remotes may have origin's name: newer git pushes to the group instead."
   [worktree-path found]
-  (dag/when-let-ok [{listed :data} (git worktree-path "remote" "get-url" "--push" "--all" "origin")
+  (dag/when-let-ok [_no-group (if (some (comp #{"remotes.origin"} :k) found)
+                                (dag/err :rebase-failed (messages/system-t :rebase/origin-group {:path worktree-path}))
+                                (dag/ok found))
+                    {listed :data} (git worktree-path "remote" "get-url" "--push" "--all" "origin")
                     _helpers (approved worktree-path found :rebase/repository-transport
                                        (keep remote-address/helper (str/split-lines listed)))]
     (approved worktree-path found :rebase/local-destination

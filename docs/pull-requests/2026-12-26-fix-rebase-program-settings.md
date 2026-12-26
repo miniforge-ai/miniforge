@@ -58,12 +58,17 @@ Application: the `pr-lifecycle` component.
 10. A refusal names the settings without a user or password that an address in a
     setting's name holds.
 11. `fix_stage.clj` adds an empty `fetch.bundleURI` to the options of the component's git
-    calls, and the rebase's push now takes those options. With a bundle set, as `git clone
-    --bundle-uri` leaves it, git reads it before a fetch and makes refs from it. A push
-    can fetch too, and so can a command that writes files in a partial clone.
+    calls. With a bundle set, as `git clone --bundle-uri` leaves it, git reads it before a
+    fetch and makes refs from it. In a partial clone, a command that writes files can
+    fetch too.
 12. The name of a remote, or of a partial clone's remote, is refused when it starts with
     `-`. `promisor.acceptFromServerUrl`, by which a server can add remotes, is refused in
     the repository's own config.
+13. The push runs with `push.negotiate=false`. To negotiate, git starts a fetch, for which
+    it applies URL rewrites to origin's address a second time.
+14. The rebase is refused before its push when the config, in any scope, sets
+    `remotes.origin`. From 2.55 on, git pushes to a group of remotes before a remote of
+    the same name.
 
 ### Decisions
 
@@ -106,13 +111,15 @@ Application: the `pr-lifecycle` component.
    checkout's key, in three forms.
 4. Addresses that need a transport helper stop the rebase in 11 forms. Only the global
    config can allow one, and a stub helper shows when git runs it. The same goes for a
-   push to a local origin, whose hook shows when it runs.
+   push to a local origin, whose hook shows when it runs. A group named `origin` stops
+   the push.
 5. A submodule's own filter does not run.
 6. A rewrite of the replay's path changes nothing. A commit that the checkout lost is not
    asked of a promisor.
 7. A replay larger than the operator's limit for one pack still reaches the checkout.
 8. A config that names a bundle to fetch leaves no ref of it, in a partial clone that
-   lacks a file of the base and whose pushes fetch first.
+   lacks a file of the base. A config that has a push fetch first, and rewrites origin's
+   address twice, runs no transport helper.
 9. Weakened versions of the checks each failed a test. Git LFS's own use of the arguments
    was read in its documentation, not run.
 

@@ -81,10 +81,9 @@
 
 (defn- ^{:stratum 1} keep!
   "Give the repository of `worktree-path` the objects that the replay in
-   `dir`, on commit `base`, wrote. They go as a pack file on stdin: a fetch
-   would take `dir` through the url rewrites of the checkout's config.
-   Storing them runs no program, so that config is not checked here."
+   `dir`, on commit `base`, wrote. That runs no program."
   [worktree-path dir base]
+  ;; Not by a fetch, which would take `dir` through the url rewrites of the checkout's config.
   ;; pack.packSizeLimit could split the pack into several files.
   (let [packs (str (fs/path dir ".git" "replay"))]
     (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "-c" "pack.packSizeLimit=0"
