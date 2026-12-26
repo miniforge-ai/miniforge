@@ -150,6 +150,21 @@
     (is (refused? (context-write "cfg/session.json")))
     (is (refused? (context-write "kept/other.json")))
     (is (not (:isError (context-write "cfg/notes.md")))))
+  (testing "given one that leads to a config directory of another kind → a link in there is followed too"
+    (link! ".cursor/notes.json" "../cfg/noted.json")
+    (is (not (:isError (context-write "cfg/noted.json"))) "not protected as .cursor/notes.json")
+    (link! ".miniforge-session/cursor" "../.cursor")
+    (is (refused? (context-write "cfg/noted.json"))))
+  (testing "given one out of the worktree → a link there that leads back in is followed too"
+    (.mkdirs (file "away"))
+    (Files/createSymbolicLink (.toPath (file "away" "s.json")) (.toPath (file "repo" "cfg/back.json")) (no-attributes))
+    (link! ".miniforge-session/away" (str (file "away")))
+    (is (refused? (context-write "cfg/back.json"))))
+  (testing "given a tree too large to read there → every write is refused"
+    (run! #(.mkdirs (file "large" (str %))) (range 1001))
+    (link! ".miniforge-session/large" (str (file "large")))
+    (is (refused? (context-write "cfg/notes.md")))
+    (Files/delete (.toPath (file "repo" ".miniforge-session/large"))))
   (testing "given a dangling link out of the worktree → refused, and nothing made there"
     (link! "out.txt" (str (file "outside.txt")))
     (is (refused? (context-write "out.txt")))

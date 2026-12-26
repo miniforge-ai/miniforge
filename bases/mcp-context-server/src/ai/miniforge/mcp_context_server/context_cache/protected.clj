@@ -50,6 +50,12 @@
    which stops a loop of links."
   40)
 
+(def ^{:stratum 0} ^:private max-protected-dirs
+  "How many directories `linked-config?` reads below names that are
+   protected whole. miniforge's session directory has a handful, so a tree
+   past this is a link to somewhere else, and is not read to its end."
+  1000)
+
 (def ^{:stratum 0} ^:private git-dir-args
   "git command printing the git dir, the common dir and the hooks dir, one
    per line."
@@ -136,8 +142,10 @@
    `.claude` a link to `shared`, `shared/settings.json` is also
    `.claude/settings.json`, whether or not the file exists. A directory
    whose own name a pattern matches is protected whole, so entries are
-   followed all the way down in it, each directory in the worktree once."
-  [^Path root reached]
+   followed all the way down in it, wherever they lead, each directory
+   once. Also true past `max-protected-dirs` of those, when the rest cannot
+   be told."
+  [root reached]
   (let [{:keys [patterns paths]} @policy
         lower   #(.toLowerCase ^String % java.util.Locale/ROOT)
         entries (fn [dir] (map #(.getName ^File %) (.listFiles (io/file (str root) dir))))
@@ -146,12 +154,13 @@
         match?  (fn [p] (some #(re-find % p) patterns))]
     (loop [todo config, seen #{}]
       (when-let [[p & more] (seq todo)]
-        (let [end   (landing (io/file (str root) p))
-              tail  (below end reached)
-              down? (or (top? p) (and (match? p) (not (seen end)) (.startsWith end root)))]
+        (let [end    (landing (io/file (str root) p))
+              tail   (below end reached)
+              whole? (and (match? p) (not (seen end)) (.isDirectory (.toFile end)))]
           (or (and tail (match? (if (= "" tail) p (str p "/" tail))))
-              (recur (into more (when down? (map #(str p "/" %) (entries p))))
-                     (cond-> seen down? (conj end)))))))))
+              (< max-protected-dirs (count seen))
+              (recur (into more (when (or whole? (top? p)) (map #(str p "/" %) (entries p))))
+                     (cond-> seen whole? (conj end)))))))))
 
 (defn- ^{:stratum 1} protected-name?
   "True when `rel`, a path relative to the worktree, has a `.git` component
