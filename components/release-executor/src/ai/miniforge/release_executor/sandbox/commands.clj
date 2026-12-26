@@ -27,7 +27,9 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
+   [ai.miniforge.release-executor.sandbox.gh :as gh]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
 
@@ -206,10 +208,11 @@
 ;; Git / GH operations (mirrors git.clj)
 (defn ^{:stratum 1} check-gh-auth!
   "Check if gh CLI is available and authenticated inside the container.
-   Optional opts supports :env for injecting GH_TOKEN."
+   Optional opts supports :env for injecting GH_TOKEN, and the gh keys
+   for running outside the workspace (`gh/run-in-temp-dir`)."
   ([executor env-id] (check-gh-auth! executor env-id {}))
   ([executor env-id opts]
-   (let [r (exec! executor env-id "gh auth status" opts)]
+   (let [r (gh/run-in-temp-dir #(exec! executor env-id %1 %2) "gh auth status" opts)]
      (if (result/succeeded? r)
        {:available? true :authenticated? true :user "container-token"}
        {:available? true :authenticated? false :error (:error r)}))))
@@ -249,32 +252,35 @@
       (result/shell-failure (:error commit-r) {:commit-sha nil}))))
 
 (defn ^{:stratum 1} reuse-existing-pr!
-  "Resolve the PR already open for the current branch via gh pr view, so a
-   release retry reuses it instead of opening a duplicate. Falls back to a
-   failure carrying the `gh pr view` resolution error (not the original
-   create error) when it can't be resolved — see the comment below."
-  [executor env-id exec-opts _create-error]
-  (let [r (exec! executor env-id "gh pr view --json url --jq '.url'" exec-opts)]
-    (if-let [pr (and (result/succeeded? r) (parse-pr-ref (:output r "")))]
+  "Resolve the PR already open (`pr-lookup/open-pr-lookup` of `named`,
+   {:head-branch :head :base}), so a release retry reuses it instead of
+   opening a duplicate. The lookup runs against the repository
+   (`gh/run-against-repository`). Falls back to a failure carrying the
+   lookup's error (not the original create error) when it does not find
+   the PR, so retries are debuggable."
+  [executor env-id exec-opts named]
+  (let [{:keys [argv pick unresolved none]} (pr-lookup/open-pr-lookup named)
+        r   (gh/run-against-repository #(exec! executor env-id %1 %2) argv exec-opts)
+        out (pick (:output r ""))]
+    (if-let [pr (and (result/succeeded? r) (parse-pr-ref (str out)))]
       (result/shell-success pr)
-      ;; Surface the actual gh pr view resolution failure (its stderr, or the
-      ;; unparseable stdout when it exited 0 without a URL) — not the original
-      ;; "already exists" create error — so retries are debuggable.
-      (result/shell-failure (msg/t :pr/reuse-unresolved
-                                   {:error (or (not-empty (:error r))
-                                               (not-empty (str/trim (:output r "")))
-                                               (msg/t :pr/reuse-no-url))})
-                            {:pr-url nil :pr-number nil}))))
+      (result/shell-failure (msg/t unresolved
+                                   (assoc named :error (or (not-empty (:error r))
+                                                           (not-empty (str/trim (str out)))
+                                                           (msg/t none named))))
+                            (merge {:pr-url nil :pr-number nil}
+                                   (select-keys r [:timed-out? :interrupted?]))))))
 
 (defn ^{:stratum 1} edit-pr-body!
   "Update the body of an existing PR using gh CLI.
    Used to replace the initial stub body with the full PR doc content.
-   Secrets in `body` are replaced with the redaction marker first."
+   Secrets in `body` are replaced with the redaction marker first. The
+   edit runs against the repository (`gh/run-against-repository`)."
   ([executor env-id pr-number body] (edit-pr-body! executor env-id pr-number body {}))
   ([executor env-id pr-number body exec-opts]
    (let [escaped-body (str/replace (or (redaction/redact body) "") "'" "'\\''")
          cmd (str "gh pr edit " pr-number " --body '" escaped-body "'")]
-     (exec! executor env-id cmd exec-opts))))
+     (gh/run-against-repository #(exec! executor env-id %1 %2) cmd exec-opts))))
 
 (defn ^{:stratum 1} diff-stats
   "Get staged diff stats via executor. Mirrors git/diff-stats.

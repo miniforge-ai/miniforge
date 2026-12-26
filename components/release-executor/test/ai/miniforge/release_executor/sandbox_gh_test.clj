@@ -18,13 +18,18 @@
 (ns ai.miniforge.release-executor.sandbox-gh-test
   "Release's gh commands in the sandbox (`sandbox.gh`): outside the
    workspace each runs in a fresh directory without the gh keys and names
-   the recorded repository with -R."
+   the recorded repository with -R; the sandbox PR operations run
+   through it."
   (:require
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
+   [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.sandbox-gh-support
-    :refer [auth-cmd ceiling dir ok recording-exec token token-env]]
+    :refer [auth-cmd ceiling dir exit gh-calls joined ok recording-exec sandbox-executor token
+            token-env]]
    [ai.miniforge.release-executor.sandbox.gh :as gh]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -32,6 +37,22 @@
 (def ^{:stratum 0} ^:private repository
   "The repository the executor recorded at acquire, in gh's -R form."
   "github.com/o/r")
+
+(def ^{:stratum 0} ^:private branch
+  "The release branch, the PR's head."
+  "release/x")
+
+(def ^{:stratum 0} ^:private base
+  "The PR's base branch."
+  "main")
+
+(def ^{:stratum 0} ^:private env-id
+  "The sandbox's environment id."
+  "env-1")
+
+(def ^{:stratum 0} ^:private pr-url
+  "The URL gh prints for the PR it opens."
+  "https://github.com/o/r/pull/9")
 
 (def ^{:stratum 0} ^:private edit-cmd
   "A gh command about one repository."
@@ -43,6 +64,11 @@
   "The gh keys of an executor whose gh commands run outside the workspace,
    naming the repository it recorded at acquire."
   {:gh/outside-workspace? true :gh/repository repository})
+
+(defn- ^{:stratum 1} pr-opts
+  "create-pr!'s PR options into `base`, with EXTRA."
+  [& {:as extra}]
+  (merge {:title "T" :body "B" :base-branch base} extra))
 
 (deftest ^{:stratum 1} test-a-gh-command-in-the-workspace-runs-as-given
   (testing "given opts with no :gh/outside-workspace? → the command runs once, with the opts as given"
@@ -82,6 +108,61 @@
         (is (= (result/shell-failure (msg/t :gh/repository-unknown) {:type :gh-repository-unknown}) r)
             (pr-str malformed))
         (is (empty? @calls) (pr-str malformed))))))
+
+(deftest ^{:stratum 2} test-a-pr-outside-the-workspace-is-opened-against-the-repository
+  (testing "given a head branch outside the workspace → gh pr create runs in its own directory
+            with --head and -R, and the workspace's branch and push URLs are not read"
+    (let [calls (atom [])
+          ex    (sandbox-executor calls [["mktemp" (exit 0 dir)]
+                                         ["gh pr create" (exit 0 (str pr-url "\n"))]])
+          r     (sandbox/create-pr! ex env-id (pr-opts :head-branch branch) (merge outside token-env))
+          [create opts] (first (gh-calls @calls))]
+      (is (= 9 (:pr-number r)))
+      (is (str/ends-with? create (str "--base " base " --head " branch " -R " repository)))
+      (is (= dir (:workdir opts)))
+      (is (not-any? #(re-find #"--show-current|get-url" (first %)) @calls))))
+  (testing "given no head branch outside the workspace → refused before any command"
+    (let [calls (atom [])
+          r     (sandbox/create-pr! (sandbox-executor calls []) env-id (pr-opts) outside)]
+      (is (= (msg/t :pr/head-branch-required) (:error r)))
+      (is (empty? @calls))))
+  (testing "given gh saying the PR exists → the open PR from the head branch into the base is
+            listed against the repository, and the base repository's one reused"
+    (let [calls (atom [])
+          ex    (sandbox-executor calls [["mktemp" (exit 0 dir)]
+                                         ["gh pr create" {:exit-code 1 :stdout ""
+                                                          :stderr (str "a pull request for branch \"" branch
+                                                                       "\" already exists")}]
+                                         ["gh pr list" (exit 0 (str "https://github.com/f/r/pull/3\tf\ttrue\n"
+                                                                    "https://github.com/o/r/pull/8\to\tfalse\n"))]])
+          r     (sandbox/create-pr! ex env-id (pr-opts :head-branch branch) outside)]
+      (is (= 8 (:pr-number r)))
+      (is (= [(str (joined (pr-lookup/open-argv branch base)) " -R " repository)]
+             (map first (filter #(str/starts-with? (first %) "gh pr list") @calls)))))))
+
+(deftest ^{:stratum 2} test-a-pr-in-the-workspace-takes-the-head-branch-given
+  (testing "given a head branch in the workspace → the checked-out branch is not read, and --head
+            names it with the owner of origin's push URLs"
+    (let [calls (atom [])
+          ex    (sandbox-executor calls [[(joined pr-lookup/push-url-argv) (exit 0 "git@github.com:o/r.git\n")]
+                                         ["gh pr create" (exit 0 (str pr-url "\n"))]])]
+      (sandbox/create-pr! ex env-id (pr-opts :head-branch branch) token-env)
+      (is (not-any? #(str/includes? (first %) "--show-current") @calls))
+      (is (str/ends-with? (ffirst (gh-calls @calls)) (str "--head o:" branch))))))
+
+(deftest ^{:stratum 2} test-each-gh-lookup-and-edit-runs-outside-the-workspace
+  (testing "given opts outside the workspace → find-pr! and edit-pr-body! name the repository,
+            check-gh-auth! does not, and each runs in its own directory, removed after"
+    (let [calls (atom [])
+          ex    (sandbox-executor calls [["mktemp" (exit 0 dir)]])]
+      (sandbox/find-pr! ex env-id branch outside)
+      (sandbox/edit-pr-body! ex env-id 7 "body" outside)
+      (sandbox/check-gh-auth! ex env-id outside)
+      (let [[found edited checked] (gh-calls @calls)]
+        (is (every? #(= dir (:workdir (second %))) [found edited checked]))
+        (is (every? #(str/ends-with? (first %) (str "-R " repository)) [found edited]))
+        (is (= auth-cmd (first checked)))
+        (is (= 3 (count (filter #(str/starts-with? (first %) "rm -rf -- ") @calls))))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.release-executor.sandbox-gh-test))

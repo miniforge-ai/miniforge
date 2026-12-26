@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.sandbox-gh-support
   "Stand-ins shared by the tests of release's gh commands in the sandbox:
-   a recording exec function, and its test data."
+   recording exec functions and executors, and their test data."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.result :as result]
    [clojure.string :as str]))
 
@@ -49,6 +50,11 @@
   [output]
   (result/shell-success {:output output}))
 
+(defn ^{:stratum 0} exit
+  "An executor reply: CODE, and STDOUT."
+  [code stdout]
+  {:exit-code code :stdout stdout :stderr (if (zero? code) "" "failed")})
+
 (defn ^{:stratum 0} joined
   "COMMAND, a shell string or an argv vector, as one string."
   [command]
@@ -59,6 +65,11 @@
    command string CMD contains, else DEFAULT."
   [replies cmd default]
   (or (some (fn [[needle r]] (when (str/includes? cmd needle) r)) replies) default))
+
+(defn ^{:stratum 0} gh-calls
+  "The gh commands among CALLS."
+  [calls]
+  (filter #(str/starts-with? (first %) "gh ") calls))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -76,6 +87,16 @@
           r   (answer replies cmd (ok ""))]
       (swap! calls conj [cmd opts])
       (if (= :throw r) (throw (ex-info "gh stopped" {})) r))))
+
+(defn ^{:stratum 1} sandbox-executor
+  "An executor that records each [command opts] in CALLS and gives the
+   executor reply `answer` picks from REPLIES, else exit 0 with no output."
+  [calls replies]
+  (reify dag/TaskExecutor
+    (execute! [_ _env-id command opts]
+      (let [cmd (joined command)]
+        (swap! calls conj [cmd opts])
+        (dag/ok (answer replies cmd (exit 0 "")))))))
 
 (comment
   ((recording-exec (atom []) [["mktemp" (ok dir)]]) ["mktemp" "-d"] {}))

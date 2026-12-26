@@ -612,7 +612,7 @@
       (is (:success? result) "existing PR is reused as success")
       (is (= 7 (:pr-number result)))
       (is (= "https://github.com/org/repo/pull/7" (:pr-url result)))
-      (is (some #(clojure.string/includes? % "gh pr view") @cmds)
+      (is (some #(clojure.string/includes? (cmd-str %) "gh pr view") @cmds)
           "resolves the existing PR via gh pr view"))))
 
 (deftest ^{:stratum 2} create-pr-already-exists-but-unresolvable-fails-test
