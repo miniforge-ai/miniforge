@@ -27,6 +27,7 @@
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
    [ai.miniforge.sandbox-admission.delegation :as delegation]
+   [ai.miniforge.sandbox-admission.delegation-schema :as delegated]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -48,7 +49,8 @@
    delegation records and a recomputed execution context. Nil refuses.
    Retain the pool and claim for independent settlement."
   [context root child now]
-  (delegation/allocation context root child now))
+  (when (delegated/valid? [context root child now])
+    (delegation/allocation context root child now)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -57,13 +59,14 @@
    settlement fence throughout. Recheck relations, policy, lease and
    dispatch ownership separately. Only :held proves a reservation."
   [db context root child clock]
-  (if-let [allocation (when (fn? clock) (delegation/allocation context root child (clock)))]
+  (if-let [allocation (when (fn? clock) (execution-allocation context root child (clock)))]
     (with-store! db
       (fn [pinned]
         (anomaly/let-ok [result (reservation/held! pinned allocation)]
-          (if (= allocation (delegation/allocation context root child (clock)))
-            result
-            (registry/refusal :unauthorized :refused)))))
+          (let [now (clock)]
+            (if (and (instance? java.time.Instant now) (delegation/current? child now))
+              result
+              (registry/refusal :unauthorized :refused))))))
     (registry/refusal :unauthorized :refused)))
 
 (defn- ^{:stratum 1} change-reservation! [db basis request finish?]

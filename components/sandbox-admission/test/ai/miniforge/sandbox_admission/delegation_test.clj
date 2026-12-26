@@ -47,7 +47,7 @@
 
 (deftest ^{:stratum 1} require-an-unbroken-current-chain
   (let [[context root child now :as inputs] (example)
-        allocation #(apply delegation/allocation %)]
+        allocation #(apply api/execution-allocation %)]
     (doseq [i [1 2] field (keys (inputs i))]
       (is (nil? (allocation (update inputs i dissoc field))) (str i " " field)))
     (doseq [i [1 2]]
@@ -86,7 +86,7 @@
 
 (deftest ^{:stratum 1} even-consistent-substitutions-cannot-transfer-a-claim
   (let [[context root child now :as inputs] (example)
-        allocate #(apply delegation/allocation %)
+        allocate #(apply api/execution-allocation %)
         change (fn [field v]
                  (-> inputs (assoc-in [0 :recipient field] v) (assoc-in [2 :holder field] v)))
         original (allocate inputs)]
@@ -97,7 +97,7 @@
         (is (not= (get-in original [:claim :intent]) (get-in other [:claim :intent])))))
     (doseq [field [:request :attempt :task]]
       (let [order (update (:order child) field #(cond (uuid? %) (random-uuid) (int? %) (inc %) :else (apply str (repeat 64 "d"))))
-            other (delegation/allocation (assoc context :order order) root (assoc child :order order) now)]
+            other (api/execution-allocation (assoc context :order order) root (assoc child :order order) now)]
         (is (some? other))
         (is (not= (get-in original [:claim :intent]) (get-in other [:claim :intent])))))
     (is (nil? (allocate (assoc-in inputs [1 :issued] (.plusNanos now 1)))))
@@ -125,6 +125,12 @@
               db (fx/instrument (open) store/write-entry! confirm)]
           (is (anomaly/anomaly? (api/check-execution! db context root child #(deref time))))
           (is (= (:expires child) @time)))
+        (doseq [invalid [nil (anomaly/anomaly :fault "private clock" {})]]
+          (let [tick (atom now)
+                clock! #(first (reset-vals! tick invalid))
+                refused (api/check-execution! (open) context root child clock!)]
+            (is (anomaly/anomaly? refused))
+            (is (not= invalid refused))))
         (is (= :held (check (open))))
         (is (= [1] (rows)))
         (is (= :settled (api/settle! (open) pool claim)))
@@ -145,3 +151,13 @@
         (is (empty? (store/entries (:ledger replaced))))
         (is (.tryAcquire (:gate db) Integer/MAX_VALUE))
         (is (anomaly/anomaly? (api/check-execution! db context root child clock)))))))
+
+(deftest ^{:stratum 1} validate-before-deriving-a-claim
+  (let [inputs (example)
+        calls (atom 0)]
+    (with-redefs [delegation/allocation (fn [& _] (swap! calls inc) :called)]
+      (doseq [i (range (count inputs))]
+        (is (nil? (apply api/execution-allocation (assoc inputs i nil)))))
+      (is (zero? @calls))
+      (is (= :called (apply api/execution-allocation inputs)))
+      (is (= 1 @calls)))))
