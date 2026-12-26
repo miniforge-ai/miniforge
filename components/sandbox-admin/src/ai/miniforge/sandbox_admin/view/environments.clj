@@ -82,11 +82,11 @@
   [now {:keys [environmentId checks observedAt]}]
   (parts/panel (t :evidence/title)
                (if (seq checks)
-                 [:ul.rows (for [{:keys [check status evidenceRef missingReason]} checks
-                                 :let [shown (if (and (= "passed" status) (nil? evidenceRef)) "unproven" status)]]
-                             [:li (parts/announced (str environmentId "/evidence/" check) check (text/label :verification shown))
-                              [:span check [:small (if evidenceRef [:code evidenceRef] (or missingReason (t :evidence/missing)))]]
-                              (parts/tag :verification shown (text/stale? now observedAt))])]
+                 [:ul.rows (for [{:keys [scope check status evidenceRef missingReason]} checks
+                                 :let [shown (if (and (= "pass" status) (nil? evidenceRef)) "unproven" status)]]
+                             [:li (parts/announced (str environmentId "/evidence/" (pr-str [scope check])) scope check (text/label :check shown))
+                              [:span scope " · " check [:small (if evidenceRef [:code evidenceRef] (or missingReason (t :evidence/missing)))]]
+                              (parts/tag :check shown (text/stale? now observedAt))])]
                  [:p.muted (t :evidence/none)])))
 
 ;------------------------------------------------------------------------------ Layer 1

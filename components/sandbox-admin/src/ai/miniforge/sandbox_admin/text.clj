@@ -31,8 +31,8 @@
 
 (def ^{:private true :stratum 0} tones
   "The semantic color set each state uses, always beside its label."
-  {"ready" :ok "active" :ok "applied" :ok "passed" :ok "confirmed" :ok "healthy" :ok
-   "failed" :bad "seed-failed" :bad "refused" :bad "unhealthy" :bad
+  {"ready" :ok "active" :ok "applied" :ok "passed" :ok "pass" :ok "confirmed" :ok "healthy" :ok
+   "failed" :bad "fail" :bad "seed-failed" :bad "refused" :bad "unhealthy" :bad
    "expired" :warn "withdrawn" :warn "uncertain" :warn "pending" :warn "unknown" :warn "unrun" :warn "partial" :warn "unproven" :warn})
 
 (defn- ^{:stratum 0} seconds-between [^Instant start ^Instant end]

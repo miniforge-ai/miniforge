@@ -89,7 +89,7 @@
     [:services [:vector [:map [:name :string] [:status :string]]]]
     [:verification :string]
     [:checks {:optional true}
-     [:vector [:map [:check :string] [:status :string] [:evidenceRef {:optional true} schema/Reference] [:missingReason {:optional true} :string]]]]
+     [:vector [:map [:scope :string] [:check :string] [:status :string] [:evidenceRef {:optional true} [:string {:min 1}]] [:missingReason {:optional true} :string]]]]
     [:data schema/Data]
     [:previews [:vector [:map [:previewId schema/Reference] [:status :string] [:expiresAt schema/Time]
                          [:url {:optional true} :string]]]]

@@ -182,12 +182,15 @@
 
 (deftest ^{:stratum 1} evidence-is-shown-and-never-assumed
   (doseq [[checks texts] [[(:checks samples/environment) ["<code>ev-1</code>" "data-tone=\"ok\">Passed<" "Probe not installed" "Not run"]]
-                          [[{:check "schema" :status "passed"}] ["data-status=\"env-1/evidence/schema\" data-words=\"schema, Passed without evidence\"" "data-tone=\"warn\">Passed without evidence<" "No reason given"]]
+                          [[{:scope "data" :check "schema" :status "pass"} {:scope "network" :check "schema" :status "fail" :evidenceRef "report 7#2"}]
+                           ["data-words=\"data, schema, Passed without evidence\"" "data-words=\"network, schema, Failed\""
+                            "data-tone=\"warn\">Passed without evidence<" "No reason given" "data · schema" "data-tone=\"bad\">Failed<" "<code>report 7#2</code>"]]
                           [[] ["No checks have been reported."]]]
           :let [[_ app] (browser/opened (env-with :checks checks :verification "unrun"))
                 page (browser/visit app "/environments/env-1")]
           text texts]
-    (is (browser/shows? page text) text)))
+    (is (browser/shows? page text) text)
+    (is (apply distinct? (map second (re-seq #"data-status=\"([^\"]*)\"" (:body page)))) "each row is announced by itself")))
 
 (deftest ^{:stratum 1} actions-the-service-does-not-list-are-refused
   (let [[_ app] (browser/opened (env-with :actions ["clone"]))]

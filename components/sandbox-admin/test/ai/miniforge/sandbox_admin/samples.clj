@@ -53,7 +53,7 @@
    :revision 7 :leaseId "lease-1" :leaseGeneration 3 :cloneDestinations [apollo {:id "p-empty" :name "No definitions yet"}]
    :isolation {:requested "dedicated-kernel" :observed "dedicated-kernel"}
    :services [{:name "db" :status "healthy"} {:name "web" :status "healthy"}] :verification "passed"
-   :checks [{:check "schema" :status "passed" :evidenceRef "ev-1"} {:check "egress" :status "unrun" :missingReason "Probe not installed"}]
+   :checks [{:scope "data" :check "schema" :status "pass" :evidenceRef "ev-1"} {:scope "network" :check "egress" :status "unrun" :missingReason "Probe not installed"}]
    :data (:data definition) :cost {:status "estimated" :amountUsd 1.5} :operations []
    :previews [{:previewId "pv-1" :status "active" :expiresAt "2026-01-15T12:30:00Z" :url "https://pv-1.preview.test/"}]
    :actions ["clone" "preview" "revoke-preview" "reset" "destroy"]})

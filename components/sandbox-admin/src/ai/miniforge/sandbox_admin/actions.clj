@@ -48,7 +48,8 @@
 (defn ^{:stratum 0} input-error
   "Why the person's own input stops `verb` before anything is sent, or nil.
    A preview is held to the limit its page showed, so that a request sent before
-   the limit changed can be repeated. The service keeps its own limit."
+   the limit changed can be repeated. An edited form can name another limit: the
+   request goes out with the caller's own rights, and the service bounds it."
   [verb form]
   (case verb
     "destroy" (when (or (nil? (:reviewedName form)) (not= (:reviewedName form) (:confirmName form))) (t :confirm/name-mismatch))

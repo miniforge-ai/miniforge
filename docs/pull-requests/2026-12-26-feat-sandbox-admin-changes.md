@@ -22,7 +22,7 @@ The operator must see what will change first, and a lost reply must never cause 
 - Confirm each action on its own page. Release also needs the environment's name typed.
 - Send the revision and lease the operator reviewed. Refuse a changed environment instead of adopting its new lease.
 - Keep one request key per confirmation, so a repeated release shows the first one's operation.
-- Set the default and longest preview in `portal.edn`.
+- Set the default and longest preview the form offers in `portal.edn`. The service must enforce the real limit.
 
 What each new control is for:
 
@@ -36,8 +36,9 @@ What each new control is for:
 
 - `cloneDestinations` on an environment lists the projects this caller may clone it into.
 - `cancellable` on an operation says whether the service would accept a cancellation.
-- `checks` on an environment lists each check with its status and an `evidenceRef` or a `missingReason`, as
-  [N6](../../specs/normative/N6-delta-sandbox.md) words them. N5 requires redacted evidence on the detail screen.
+- `checks` on an environment lists each check by scope and name, with a status of `pass`, `fail` or `unrun` and an
+  `evidenceRef` or a `missingReason`, as in [N6](../../specs/normative/N6-delta-sandbox.md).
+  N5 requires redacted evidence on the detail screen.
 
 ## Testing Plan
 
