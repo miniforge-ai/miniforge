@@ -4,6 +4,10 @@
   :initial-attempt/refused "The controller could not confirm a new workflow attempt."
   :initial-attempt/unavailable "Workflow ownership is uncertain. Reconcile authority before retrying."
 
+  :workflow-continuation/resumed "Workflow resumed"
+  :workflow-continuation/refused "The controller could not authorize workflow continuation."
+  :workflow-continuation/uncertain "Reconcile workflow ownership and the journal before retrying."
+
   ;; full stop
   :full-stop/requested "Full stop requested for this workflow."
   :full-stop/refused "Full stop requires current authorization and verified approval for this run."

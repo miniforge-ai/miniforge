@@ -21,6 +21,9 @@
 (def ^{:stratum 0} Resumed
   [:map [:from-state :keyword] [:from-phase :keyword] [:skipping [:vector :keyword]]])
 
+(def ^{:stratum 0} Reference
+  [:map [:checkpoint/generation :uuid] [:checkpoint/digest [:re #"\A[0-9a-f]{64}\z"]]])
+
 (def ^{:stratum 0} Drift
   [:map [:expected-hash :string] [:actual-hash :string]])
 
@@ -52,8 +55,10 @@
     [:workflow/resumed
      [:and workflow/ScopeIdentity Resumed
       [:multi {:dispatch :event/version}
-       ["1.0.0" [:map [:from-phase [:not [:= :workflow/no-phase]]]]]
-       ["1.1.0" [:map [:from-phase :keyword]]]]]]
+       ["1.0.0" [:map [:from-phase [:not [:= :workflow/no-phase]]]
+                  [:checkpoint/reference {:optional true} [:not :any]]]]
+       ["1.1.0" [:map [:checkpoint/reference {:optional true} [:not :any]]]]
+       ["1.2.0" [:map [:checkpoint/reference {:optional true} Reference]]]]]]
     [:workflow/spec-hash-mismatch [:and workflow/Identity Drift]]])
 
 (comment ::workflow-recovery-contracts)
