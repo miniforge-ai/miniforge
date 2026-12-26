@@ -167,13 +167,24 @@
 
 (deftest ^{:stratum 0} an-operation-outside-the-callers-projects-looks-missing
   (let [[store app] (browser/opened samples/environment)
-        uri (get-in (browser/send! app "/environments/env-1/reset" (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))) [:headers "Location"])
-        fields (browser/hidden-fields (browser/visit app uri))]
-    (swap! store assoc :projects #{})
-    (is (= 404 (:status (browser/visit app uri))))
-    (doseq [[revision key] [[1 "current"] [9 "stale"]]]
-      (is (= 404 (:status (browser/send! app (str uri "/cancel") (assoc fields :key key :operationRevision revision)))) key))
-    (is (= 1 (count (:operations @store))))))
+        clone (assoc (browser/hidden-fields (browser/visit app "/environments/env-1/clone")) :destinationProject "p-apollo")
+        reset (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))
+        started (fn [uri form] (get-in (browser/send! app uri form) [:headers "Location"]))
+        [cloned changed :as uris] [(started "/environments/env-1/clone" clone) (started "/environments/env-1/reset" reset)]
+        cancels (mapv #(browser/hidden-fields (browser/visit app %)) uris)
+        cancelled (started (str changed "/cancel") (peek cancels))]
+    (swap! store #(-> % (assoc :projects #{}) (update :environments dissoc "env-1")))
+    (doseq [uri [cloned changed cancelled]]
+      (is (= 404 (:status (browser/visit app uri))) uri))
+    (doseq [[uri fields] (map vector uris cancels) [revision key] [[1 "current"] [9 "stale"]]]
+      (is (= 404 (:status (browser/send! app (str uri "/cancel") (assoc fields :key (str key (last uri)) :operationRevision revision)))) key))
+    (is (= 404 (:status (browser/send! app "/environments/env-1/clone" clone))) "nor does repeating the request reveal it")
+    (is (= 3 (count (:operations @store))))))
+
+(deftest ^{:stratum 0} an-expired-preview-is-not-counted-as-active
+  (doseq [[expires-at shown] [["2026-01-15T12:30:00Z" "<dd>1</dd>"] [samples/now "<dd>0</dd>"]] verb ["reset" "destroy"]
+          :let [[_ app] (browser/opened (update-in samples/environment [:previews 0] assoc :expiresAt expires-at))]]
+    (is (browser/shows? (browser/visit app (str "/environments/env-1/" verb)) shown) (str verb " " expires-at))))
 
 (deftest ^{:stratum 0} a-preview-is-recovered-after-its-limit-changed
   (let [store (rules/store samples/environment)

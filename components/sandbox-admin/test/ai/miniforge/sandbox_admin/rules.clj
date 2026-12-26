@@ -35,12 +35,17 @@
   [& environments]
   (atom {:environments (into {"env-hidden" (assoc samples/environment :environmentId "env-hidden" :name "secret-name" :project samples/hidden-project)}
                              (map (juxt :environmentId identity)) environments)
-         :operations {} :seen {} :calls [] :projects #{"p-apollo"} :plan samples/plan
+         :operations {} :owners {} :seen {} :calls [] :projects #{"p-apollo"} :plan samples/plan
          :capabilities {:target {:name "test-target" :mode "local"} :tenant {:id "t-1" :name "Test tenant"} :operator {:id "u-ada" :name "Ada"}}}))
 
 (defn ^{:stratum 0} visible [{:keys [environments projects]} id]
   (let [env (get environments id)]
     (when (contains? projects (get-in env [:project :id])) env)))
+
+(defn ^{:stratum 0} operation
+  "The operation, unless a project this caller may not use owns it."
+  [{:keys [operations owners projects]} id]
+  (when (contains? projects (get owners id)) (get operations id)))
 
 (defn ^{:stratum 0} verb-applied
   "What `verb` changes on environment `id`. A clone leaves its source alone."
@@ -53,19 +58,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} admit
-  "Record an operation on `environment-id` and answer 202 with it."
-  [state action environment-id]
+  "Record an operation on `environment-id`, owned by `project`, and answer 202
+   with it. The owner outlives the environment."
+  [state action project environment-id]
   (let [id (operation-id (inc (count (:operations state))))
         op (cond-> {:operationId id :operationRevision 1 :action action :state "admitted" :requestedAt samples/now :changedAt samples/now
                     :cancellable (not (#{"cancel" "revoke-preview" "destroy"} action))}
              environment-id (assoc :environmentId environment-id))]
-    [(assoc-in state [:operations id] op) (answer 202 {:operationId id})]))
-
-(defn ^{:stratum 1} operation
-  "The operation, unless its environment is one this caller may not see."
-  [{:keys [environments operations] :as state} id]
-  (let [{:keys [environmentId] :as op} (get operations id)]
-    (when-not (and (contains? environments environmentId) (nil? (visible state environmentId))) op)))
+    [(-> state (assoc-in [:operations id] op) (assoc-in [:owners id] project)) (answer 202 {:operationId id})]))
 
 (defn ^{:stratum 1} change-problem
   "Why `verb` cannot act on `env`, or nil. A target outside what the

@@ -71,7 +71,7 @@
   "What `verb` will affect, before the control that does it. The form returns
    the revision and lease shown here, so a changed environment is refused. A
    clone with nowhere to go has no such control."
-  [{:keys [scope csrf caller error] :as context} verb env hidden]
+  [{:keys [scope csrf caller error now] :as context} verb env hidden]
   (parts/page
    {:scope scope :title (t :confirm/title {:verb (text/label :verb verb) :name (:name env)}) :current :environments}
    (when error (parts/notice :bad error))
@@ -82,7 +82,7 @@
                              :column/preview (when-let [id (:previewId hidden)] [:code id])
                              :column/data (when (#{"reset" "destroy" "clone"} verb) (parts/data-summary (:data env)))
                              :column/previews (when (parts/destructive-verbs verb)
-                                                (count (filter #(= "active" (:status %)) (:previews env))))))
+                                                (count (for [{:keys [status expiresAt]} (:previews env) :when (and (= "active" status) (not (text/past? now expiresAt)))] status)))))
    (if (and (= "clone" verb) (empty? (:cloneDestinations env)))
      [:div.stack (parts/notice :warn (t :clone/no-destination)) [:div.cluster (keep-as-is env)]]
      (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :caller caller :hidden hidden}

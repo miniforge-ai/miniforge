@@ -31,7 +31,7 @@
 (defn- ^{:stratum 0} operation-page [& changes]
   (let [[store app] (browser/opened)
         op (merge samples/operation (apply hash-map changes))]
-    (swap! store assoc-in [:operations (:operationId op)] op)
+    (swap! store #(-> % (assoc-in [:operations (:operationId op)] op) (assoc-in [:owners (:operationId op)] "p-apollo")))
     (browser/visit app (str "/operations/" (:operationId op)))))
 
 (deftest ^{:stratum 0} hidden-and-missing-look-the-same
