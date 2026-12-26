@@ -18,8 +18,11 @@ for any other host, or for an origin whose host it cannot read or
 reads two ways; gh then authenticates as it does on its own. Every command that carries the
 token runs with `GH_REPO` set empty, which gh reads as unset, so gh
 picks the PR's repository among the checkout's remotes, all on
-github.com. `gh auth status` checks origin's host alone (`--hostname`)
-when the host is known, on the host and in the sandbox. This applies to
+github.com. On the host, every gh and git call runs with `GH_REPO` set
+empty, with or without the token. `gh auth status` checks origin's host
+alone (`--hostname`) when the host is known, on the host and in the
+sandbox. For an SSH origin on a host other than github.com, which gh
+reads through the user's ssh config, it runs with no `--hostname`. This applies to
 a token from any source, the profile's `:tokens :github` and
 `MINIFORGE_GIT_TOKEN` included.
 
@@ -80,12 +83,12 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `development/test/test_runner_test.clj` | `integration-classpath-roots`, the `:integration` paths the commit hook's test expects, adds the same path. |
 | `release_test_support.clj` | New `with-no-host-token` fixture: `config/resolve-token` returns nil, so a test does not read this host's token chain. |
 | `release_checking_commits_test.clj`, `release_committed_work_test.clj`, `release_file_scan_test.clj`, `release_resume_base_test.clj` | Use `with-no-host-token` for each test. |
-| `release_executor/push_auth.clj` | New `url-host`: the lowercased host of a URL `https-url` reads, or of an scp-like `host:path` with no user, or nil, also for a host with characters a DNS name does not have, for a one-letter host (a Windows drive), and for a URL with a scheme whose host `https-url` and `authority-host` read differently. New `authority-host`: a URL's host as RFC 3986 reads it, the authority ending at the first `/`, `?`, `#` or `\`. New `login-host`: github.com for `ssh.github.com`. New `remote-urls`: the URLs of `git remote -v` output. New `token-env`: `GH_TOKEN`, and `GH_REPO` set empty. |
+| `release_executor/push_auth.clj` | New `url-host`: the lowercased host of a URL `https-url` reads, or of an scp-like `host:path` with no user, or nil, also for a host with characters a DNS name does not have, for a one-letter host (a Windows drive), and for a URL with a scheme whose host `https-url` and `authority-host` read differently. New `authority-host`: a URL's host as RFC 3986 reads it, the authority ending at the first `/`, `?`, `#` or `\`. New `login-host`: github.com for `ssh.github.com`, and no host for an SSH address (`ssh-address?`: `ssh://`, or scp-like) on a host other than github.com. New `cleared-repo-env`: `GH_REPO` set empty. New `remote-urls`: the URLs of `git remote -v` output. New `token-env`: `GH_TOKEN`, with `cleared-repo-env`. |
 | `release_executor/core.clj` | New `step-scope-github-token`, first after `step-validate-inputs` in `prepare-release`: given a token, it reads origin's URL and, for a github.com origin, `git remote -v` (through `read-origin`, under `git/config-list-timeout-ms`, on the host and in the sandbox), sets `:pr-host` (`login-host` of origin's host), and drops `:github-token` unless origin's host and every listed URL are github.com. For a kept token an anomaly fails the release with its text and its data's `:type`, else its `:anomaly/type`. A read stopped at its deadline or interrupted fails the release as `:origin-read-stopped`. `gh-exec-opts` builds its env with `token-env`. `step-check-gh-auth` passes `:pr-host` on; for a host other than github.com its failure's hint is `:gh/auth-login-host-hint`. |
 | `release-executor/messages/en-US.edn` | `:gh/auth-login-host-hint`: `gh auth login --hostname <host>`, and `GH_HOST` for a login from `GH_ENTERPRISE_TOKEN` alone. |
 | `release_executor/pipeline.clj` | `execute-release-phase` and `publish-release` run `core/step-scope-github-token` after `core/step-validate-inputs`. PR #3401 moved them here from `core.clj`. |
 | `release_executor/publication.clj` | `publish-committed-release` runs `step-scope-github-token` too. |
-| `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. `git/gh-shell-opts` builds its env with `token-env`. `sandbox/exec!` marks an executor error `:pod-timeout` `:timed-out?` and `:pod-interrupted` `:interrupted?`. |
+| `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. `git/gh-shell-opts` builds its env with `cleared-repo-env` and `token-env`, so every host gh and git call clears `GH_REPO`, with or without a token. `sandbox/exec!` marks an executor error `:pod-timeout` `:timed-out?` and `:pod-interrupted` `:interrupted?`. |
 | `github_token_scope_test.clj` | New: github.com, `*.ghe.com`, GitHub Enterprise Server and hostless origins, on the host and in the sandbox; a refused token, by origin; a release with no token; a stopped read; and the scope step's place in each release entry point. The remote listing: a fork, a remote or pushurl on another host, a stopped listing; the cleared `GH_REPO`; an `ssh.github.com` origin; the hint for another host; a `?`, `#` or `\` before an `@github.com`; a pod lookup stopped during a read; an anomaly with no `:type` in its data. |
 | `core_sandbox_test.clj`, `step_update_pr_body_test.clj` | The token env they check includes `GH_REPO` set empty; the two tests are renamed to `test-gh-exec-opts-carry-the-token-with-gh-repo-cleared` and `test-the-pr-body-update-carries-the-token-env`. |
 | `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, the cleared `GH_REPO`, and `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`. |
@@ -104,8 +107,9 @@ sees no change, except that a stalled gh no longer blocks the phase.
 
 With a token, a release whose checkout has any remote URL off
 github.com, a remote at a local path included, now runs gh and the push
-without the token, on gh's own login. gh run with the token no longer
-reads an inherited `GH_REPO`.
+without the token, on gh's own login. gh on the host, with or without
+the token, and gh in the sandbox with it, no longer read an inherited
+`GH_REPO`.
 
 ### Known limits
 
@@ -121,8 +125,14 @@ The token a user sets is the profile's `:tokens :github` or
 `MINIFORGE_GIT_TOKEN`, through `config/resolve-token`, and it now
 applies only to github.com origins. The two configuration docs say so.
 
-gh resolves remote hosts through ssh config `Host` aliases; this check
-reads remote URLs as `git remote -v` lists them.
+This check reads remote URLs as `git remote -v` lists them. gh's login
+check for an SSH origin on a host other than github.com runs with no
+`--hostname`, since gh reads that host through ssh config.
+
+A sandbox release that the worktree executor runs, with no token, runs
+gh with the miniforge process's `GH_REPO`: that executor's commands
+inherit the host's environment, and only a command carrying the token
+clears it.
 
 `gh api` takes its host from gh's default host (`GH_HOST`, else its
 saved logins), not from the repository. The release runs no `gh api`;
@@ -262,15 +272,25 @@ Copilot's review of 58697a295d:
    failed the release as `:release/token-unresolved`, not its own type.
    It now fails with `:anomaly/type` then, and the fallback keyword is
    gone.
+4. Thread 5059547577: with no token, host-mode gh read an inherited
+   `GH_REPO`, so `gh pr create` could target another repository than
+   origin's while the login check named origin's host. `gh-shell-opts`
+   now clears `GH_REPO` on every host call (`cleared-repo-env`).
+5. An SSH origin on a host other than github.com gave that host as
+   `:pr-host`. gh reads it through ssh config, where it can be a `Host`
+   alias, so `gh auth status --hostname <alias>` found no login. Such an
+   origin now gives no `:pr-host`, and the login check runs with no
+   `--hostname`. `ssh.github.com` still maps to github.com.
 
 ### Size
 
-`bb pr-budget` counts 785 reportable lines against main, over its 600
+`bb pr-budget` counts 890 reportable lines against main, over its 600
 line limit. The PR counted 529 before the reviews of 50d28a1ed9 and
-e5dee03706. The last 256 lines fix review findings in this PR's own
-change, and about two thirds of them are tests.
+e5dee03706. The last 361 lines fix review findings in this PR's own
+change, from those reviews and the review of 58697a295d, and about two
+thirds of them are tests.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the last 256 lines fix review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: the last 361 lines fix review findings in this PR's own change.
 
 ## Testing Plan
 
@@ -419,6 +439,28 @@ Run with a temporary `MINIFORGE_HOME`:
     chosen; the gh fallback without `--hostname`; the scp form with no
     user not read; a one-letter scp host read as a host, which would
     read a Windows drive path as one. Each must be caught.
+25. For Copilot's review of 58697a295d, in `github-token-scope-test`:
+    `test-an-origin-with-no-host-gets-no-token` adds
+    `https://tenant.ghe.com?x=@github.com/o/r.git`, the same with `#`
+    and with `\` (item 1);
+    `test-each-origin-read-is-bounded-and-a-stopped-one-fails-the-release`
+    adds a pod lookup ending `:pod-timeout` or `:pod-interrupted`
+    (item 2); `test-a-token-anomaly-with-no-type-of-its-own-fails-with-the-anomaly-s-type`
+    (new, item 3); every host command's expected env has `GH_REPO` set
+    empty, and the no-token `create-pr!` case in `git-test` runs gh with
+    `GH_REPO` cleared (item 4);
+    `test-an-ssh-origin-on-another-host-checks-gh-s-login-for-every-host`
+    (new, item 5): `git@gh-work:o/r.git`, `gh-work:o/r.git`,
+    `ssh://git@gh-work/o/r.git`, `git@tenant.ghe.com:o/r.git` and
+    `ssh://git@ghes.example.com:22/o/r.git` get no token and no
+    `:pr-host`, and the login check has no `--hostname`.
+26. Source mutants for item 25, each run and restored: for items 1 to
+    3, `https-url` and `authority-host` agreeing always; the authority
+    ending only at `/`; the authority not ending at `\`; `:pod-timeout`
+    and `:pod-interrupted` each not marked; the fallback type in place
+    of `:anomaly/type`. For items 4 and 5, `GH_REPO` kept; the SSH form
+    not checked; `ssh.github.com` no longer mapped; `ssh://` not read
+    as SSH; the scp form not read as SSH. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -507,6 +549,24 @@ failed assertions; push URLs skipped, 2; `GH_REPO` not cleared, 12;
 the sandbox reads given no bound, 2; `ssh.github.com` not mapped, 3;
 the host hint never chosen, 2; the gh fallback without `--hostname`, 1;
 the scp form with no user not read, 7; a one-letter scp host read, 3.
+For items 1 to 3 of the review of 58697a295d: the release-executor
+test namespaces, `release-publish-test` and `release-test` ran 333
+tests and 1244 assertions, with 0 failures and 0 errors; each mutant
+of item 26 for them was caught: the two readings always agreeing, 21
+failed assertions; the authority ending only at `/`, 14; not at `\`,
+7; `:pod-timeout` not marked, 4; `:pod-interrupted` not marked, 4; the
+fallback type, 2. With items 4 and 5, the same namespaces ran 376
+tests and 1419 assertions, with 0 failures and 0 errors: `core-pipeline-test`
+69, `metadata-comprehensive-test` 66, `sandbox-test` 46, `release-test`
+35, `git-test` 29, `core-sandbox-test` 25, `github-token-scope-test` 19,
+`metadata-test` 18, `crash-matrix-test` 11, `release-retry-test` 9,
+`step-update-pr-body-test` 8, `shell-test` 7, `pr-body-test` 6,
+`release-publish-test` 6, `release-write-redaction-test` 5,
+`files-test` 5, `pr-lookup-test` 3, `timeouts-config-test` 2,
+`publication-test` 2, `pr-redaction-test` 2 and `git-env-test` 2. Each
+mutant of item 26 for them was caught: `GH_REPO` kept, 23 failed
+assertions; the SSH form not checked, 10; `ssh.github.com` not mapped,
+3; `ssh://` not read, 4; the scp form not read, 6.
 The new tests take 30 ms or less;
 `test-a-command-carrying-the-token-clears-gh-repo`, which runs `sh`, is
 the 30 ms one. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`

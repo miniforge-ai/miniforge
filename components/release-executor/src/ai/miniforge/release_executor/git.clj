@@ -89,21 +89,21 @@
 
 (defn- ^{:stratum 0} gh-shell-opts
   "shell/run-bounded option map for a remote git or gh call, injecting the
-   caller's `github-token` as GH_TOKEN, with GH_REPO cleared
-   (`push-auth/token-env`), so host-mode uses the same credential
-   the pipeline resolved — parity with sandbox's gh-exec-opts :env injection.
-   `worktree-path` may be nil (e.g. `gh auth status` needs no cwd). When no
-   token is supplied the call inherits the ambient environment. `extra-env`
+   caller's `github-token` as GH_TOKEN (`push-auth/token-env`), so
+   host-mode uses the same credential the pipeline resolved — parity with
+   sandbox's gh-exec-opts :env injection. GH_REPO is cleared with or
+   without a token (`push-auth/cleared-repo-env`), so an ambient GH_REPO
+   cannot point gh at another repository. `worktree-path` may be nil
+   (e.g. `gh auth status` needs no cwd). With no token the call inherits
+   the rest of the ambient environment. `extra-env`
    (the push fallback's `push-auth/retry-plan` env) is merged in. A call
    carrying a token runs with git's tracing variables removed
    (`shell/trace-env-var?`), so a trace cannot log the credential."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
   ([worktree-path github-token extra-env]
-   (let [env (merge (push-auth/token-env github-token) extra-env)]
-     (cond-> {}
-       worktree-path (assoc :dir (str worktree-path))
-       (seq env)     (assoc :extra-env env)
-       github-token  (assoc :no-trace? true)))))
+   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/token-env github-token) extra-env)}
+     worktree-path (assoc :dir (str worktree-path))
+     github-token  (assoc :no-trace? true))))
 
 (defn- ^{:stratum 0} branch-refspec
   "Full refspec pushing local `branch` to the same-named branch on the

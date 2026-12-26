@@ -90,14 +90,16 @@
                     process/shell (constantly {:exit 0 :out "" :err ""})]
         (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "sekret"))
       (is (= "sekret" (get-in @seen [:extra-env "GH_TOKEN"])))))
-  (testing "create-pr! omits :extra-env when no token (inherits ambient env)"
+  (testing "given no token → create-pr! runs gh with GH_REPO cleared and no GH_TOKEN, inheriting
+            the rest of the ambient env"
     (let [seen (atom :unset)]
       (with-redefs [shell/run-bounded (fn [_args opts]
                                         (reset! seen opts)
                                         {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
                     process/shell (constantly {:exit 0 :out "" :err ""})]
         (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} nil))
-      (is (nil? (:extra-env @seen)))))
+      (is (= {"GH_REPO" ""} (:extra-env @seen)))
+      (is (not (:no-trace? @seen)))))
   (testing "create-pr! rejects an unsafe base branch without shelling out"
     (let [called (atom false)]
       (with-redefs [shell/run-bounded (fn [args opts] (apply process/shell opts args))

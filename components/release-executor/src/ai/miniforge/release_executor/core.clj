@@ -460,7 +460,8 @@
 
 (defn ^{:stratum 1} step-scope-github-token
   "STATE with :pr-host, the host gh keeps the login for origin's URL under
-   (`push-auth/url-host`, then `push-auth/login-host`), and with its
+   (`push-auth/url-host`, then `push-auth/login-host`, which gives none
+   for an SSH address on a host other than github.com), and with its
    :github-token only for a PR on github.com (`push-auth/trusted-host`).
    gh applies GH_TOKEN to more hosts than github.com, and picks the PR's
    repository among the checkout's remotes, so the token is kept only
@@ -492,7 +493,8 @@
           (and (nil? (:github-token state)) (not (:create-pr? state))))
     state
     (let [url-r     (read-origin state ["git" "remote" "get-url" "origin"])
-          host      (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))
+          url       (when (result/succeeded? url-r) (str/trim (str (:output url-r))))
+          host      (some-> url push-auth/url-host)
           token     (:github-token state)
           remotes-r (when (and token (= push-auth/trusted-host host))
                       (read-origin state ["git" "remote" "-v"]))]
@@ -501,7 +503,7 @@
         (fail state :origin-read-stopped (:error url-r))
 
         (not= push-auth/trusted-host host)
-        (dissoc (assoc state :pr-host (push-auth/login-host host)) :github-token)
+        (dissoc (assoc state :pr-host (push-auth/login-host url host)) :github-token)
 
         (nil? token)
         (assoc state :pr-host host)

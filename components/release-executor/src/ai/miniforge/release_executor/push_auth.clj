@@ -32,7 +32,9 @@
    the token never appears in argv.
 
    It also reads the hosts of a checkout's remote URLs, and builds the
-   environment every command carrying the token runs with (`token-env`)."
+   environment every command carrying the token runs with (`token-env`),
+   and the one every host-mode gh and git call runs with
+   (`cleared-repo-env`)."
   (:require
    [clojure.string :as str]))
 
@@ -41,6 +43,19 @@
 (def ^{:stratum 0} trusted-host
   "The only host the token is sent to."
   "github.com")
+
+(def ^{:stratum 0} cleared-repo-env
+  "GH_REPO set empty, which gh reads as unset, so an ambient GH_REPO
+   cannot point gh, or a token, at another repository or host."
+  {"GH_REPO" ""})
+
+(defn ^{:stratum 0} ssh-address?
+  "True when URL is one of the SSH addresses `url-host` reads a host
+   from: an ssh:// URL, or an scp-like [user@]host:path, with no scheme,
+   whose host has two or more characters (one letter is a Windows
+   drive)."
+  [url]
+  (boolean (re-find #"(?i)^ssh://|^[^/:]{2,}:(?!//)" (str url))))
 
 (defn ^{:stratum 0} https-url
   "HTTPS form of a push URL — scp-style SSH (user@host:path),
@@ -89,13 +104,6 @@
        (.encodeToString (java.util.Base64/getEncoder)
                         (.getBytes (str "x-access-token:" token) "UTF-8"))))
 
-(defn ^{:stratum 0} token-env
-  "Environment for a command carrying TOKEN, or nil with none: GH_TOKEN,
-   and GH_REPO set empty, which gh reads as unset, so an ambient GH_REPO
-   cannot point gh, and the token, at another repository or host."
-  [token]
-  (when token {"GH_TOKEN" token "GH_REPO" ""}))
-
 (defn ^{:stratum 0} remote-urls
   "The URLs in OUTPUT, `git remote -v` output: a line per URL, the
    remote's name, a tab, the URL after insteadOf and pushInsteadOf, and
@@ -107,12 +115,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} token-env
+  "Environment for a command carrying TOKEN, or nil with none: GH_TOKEN,
+   with GH_REPO cleared (`cleared-repo-env`)."
+  [token]
+  (when token (assoc cleared-repo-env "GH_TOKEN" token)))
+
 (defn ^{:stratum 1} login-host
-  "The host gh keeps HOST's login under: github.com for ssh.github.com,
-   GitHub's SSH endpoint on port 443, as gh's own remote parsing maps it;
-   else HOST. For gh's login check only: the token's host stays HOST."
-  [host]
-  (get {"ssh.github.com" trusted-host} host host))
+  "The host gh keeps the login for URL, whose host is HOST, under:
+   github.com for ssh.github.com, GitHub's SSH endpoint on port 443, as
+   gh's own remote parsing maps it; else HOST. nil for an SSH address
+   (`ssh-address?`) on a host other than github.com: gh reads that host
+   through the user's ssh config, where it can be a Host alias for
+   another host, so no one host names its login. For gh's login check
+   only: the token's host stays HOST."
+  [url host]
+  (let [host (get {"ssh.github.com" trusted-host} host host)]
+    (when (or (= trusted-host host) (not (ssh-address? url))) host)))
 
 (defn ^{:stratum 1} url-host
   "The lowercased host of URL, for a form `https-url` reads and for an
