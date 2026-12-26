@@ -11,6 +11,7 @@
   :time/seconds "{n} s" :time/minutes "{n} min" :time/hours "{n} h" :time/days "{n} d"
   :time/left "{span} left" :time/expired "Expired"
   :time/observed "Observed {span} ago" :time/stale "Stale: last observed {span} ago" :time/never-observed "Not observed yet"
+  :cost/reported "${amount} reported" :cost/estimated "${amount} estimated" :cost/unknown "Unknown"
   :time/ahead "Observation time is ahead of this clock, so its age is unknown"
 
   :mode/local "Local" :mode/deployed "Deployed"
@@ -21,11 +22,40 @@
   :access/withdrawn "Access withdrawn" :access/none "No access"
   :cleanup/none "No cleanup due" :cleanup/pending "Cleanup pending" :cleanup/confirmed "Removal confirmed"
   :cleanup/unknown "Cleanup unconfirmed" :cleanup/failed "Cleanup failed"
+  :cleanup-help/debt "Resources may still exist and cost money until their removal is confirmed."
+  :service/healthy "Healthy" :service/unhealthy "Unhealthy" :service/starting "Starting" :service/stopped "Stopped"
+  :verification/passed "Passed" :verification/failed "Failed" :verification/unrun "Not run"
+  :isolation/shared-kernel "Shared kernel" :isolation/dedicated-kernel "Dedicated kernel"
+  :isolation-level/requested "Requested: {level}" :isolation-level/observed "Observed: {level}" :isolation-level/unobserved "Observed: not verified yet"
+  :data/empty "Empty dataset" :data/static "Fixed dataset" :data/synthetic "Synthetic dataset" :dataset/seed "seed {seed}"
+  :dataset/partial "The dataset is incomplete, so this environment is not ready."
 
   :column/environment "Environment" :column/owner "Owner" :column/lifetime "Lifetime" :column/status "Status"
+  :column/definition "Definition" :column/isolation "Isolation" :column/data "Data" :column/cost "Cost"
+  :column/cleanup "Cleanup" :column/expires "Expires" :column/id "ID"
+  :column/requested "Requested" :column/changed "Last change" :column/reason "Reason" :column/elapsed "Elapsed"
 
+  :services/title "Services" :services/verification "Application check:"
+  :detail/title "Details" :activity/title "Activity" :activity/none "No operations recorded."
+  :preview/title "Previews" :preview/none "No preview has been shared." :preview/open "Open preview {id}"
   :list/more "Next page"
   :empty/environments "No environments" :empty/environments-help "Environments you can see appear here."
+
+  :verb/create "Create environment" :verb/reset "Reset data" :verb/clone "Clone" :verb/preview "Share preview"
+  :verb/revoke-preview "Withdraw preview" :verb/destroy "Release environment" :verb/cancel "Cancel operation"
+
+  :operation-page/title "Operation" :operation-page/environment "Open environment"
+  :operation/admitted "Accepted" :operation/dispatching "In progress" :operation/applied "Completed" :operation/failed "Failed"
+  :operation/refused "Refused" :operation/cancelled "Cancelled" :operation/uncertain "Outcome unknown"
+  :operation-help/admitted "The request is accepted. Work has not started."
+  :operation-help/dispatching "The work has started. This page updates itself."
+  :operation-help/applied "The service confirmed the result."
+  :operation-help/failed "The work did not complete. Open the environment to see its state."
+  :operation-help/refused "Access or limits changed before the work started. Nothing was changed."
+  :operation-help/cancelled "The operation was cancelled."
+  :operation-help/uncertain "The work may have taken effect. The service is checking the provider before anything is retried."
+
+  :refresh/lost "Connection lost. This page may be out of date."
 
   :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in, then open this page again."
   :problem/forbidden "Not allowed" :problem-help/forbidden "Your current access does not include this. Nothing was changed."

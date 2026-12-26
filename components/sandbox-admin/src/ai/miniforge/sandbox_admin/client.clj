@@ -30,3 +30,7 @@
 
 (defn ^{:stratum 0} environments [session cursor]
   (wire/fetch session (cond-> "/v1/environments" cursor (str "?cursor=" cursor)) responses/Environments))
+
+(defn ^{:stratum 0} environment [session id] (wire/fetch session (str "/v1/environments/" id) responses/Environment))
+
+(defn ^{:stratum 0} operation [session id] (wire/fetch session (str "/v1/operations/" id) responses/Operation))
