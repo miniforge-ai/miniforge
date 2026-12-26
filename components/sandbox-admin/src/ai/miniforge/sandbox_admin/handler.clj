@@ -1,0 +1,68 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admin.handler
+  "The portal's Ring handler: one authenticated session per request, and
+   headers that keep pages private."
+  (:require
+   [ai.miniforge.sandbox-admin.answers :as answers]
+   [ai.miniforge.sandbox-admin.client :as client]
+   [ai.miniforge.sandbox-admin.pages :as pages]
+   [ai.miniforge.sandbox-admin.request :as request]
+   [clojure.java.io :as io]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} headers
+  {"Content-Type" "text/html; charset=utf-8"
+   "Cache-Control" "no-store"
+   "Referrer-Policy" "same-origin"
+   "X-Content-Type-Options" "nosniff"
+   "Content-Security-Policy" (str "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                  "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")})
+
+(def ^{:private true :stratum 0} assets
+  {"/assets/portal.css" "text/css; charset=utf-8"})
+
+(defn- ^{:stratum 0} page [{:keys [clock]} session {:keys [request-method uri query-string]}]
+  (let [scope (client/capabilities session)
+        context {:session session :now (clock) :query (request/fields query-string)
+                 :scope (when-not (client/problem scope) scope)}]
+    (cond
+      (client/problem scope) (answers/problem context (client/problem scope))
+      (= [:get "/"] [request-method uri]) (pages/listing context)
+      :else (answers/problem context :problem/not-found))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} asset [uri]
+  {:status 200 :headers {"Content-Type" (assets uri)} :body (slurp (io/resource (str "sandbox-admin/public" (subs uri 7))))})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} handler [{:keys [origin authenticate] :as opts}]
+  (let [host (subs origin (+ 3 (str/index-of origin "://")))]
+    (fn [{:keys [uri request-method] :as req}]
+      (let [own-host? (= host (get-in req [:headers "host"]))
+            session (when own-host? (authenticate req))]
+        (update (cond
+                  (not own-host?) (answers/problem {} :problem/forbidden)
+                  (and (= :get request-method) (assets uri)) (asset uri)
+                  (nil? session) (answers/problem {} :problem/signed-out)
+                  :else (page opts session req))
+                :headers #(merge headers %))))))

@@ -111,3 +111,19 @@
                         :link (fn [store parent child]
                                 (p/link (map-store held down?) parent child)
                                 (p/link store parent child))})}))
+
+(defn ^{:stratum 2} by-seen
+  "A target whose stores save, link and query as `faults` says. It is given
+   the atom that holds the artifacts, and `unseen?`: whether the store has
+   neither saved nor loaded the artifact held under an id."
+  [faults]
+  (let [held (atom {})
+        noting (fn [seen f id-of]
+                 (fn [store given] (let [answer (f store given)] (swap! seen conj (id-of given)) answer)))
+        store-with (fn [seen]
+                     (let [answers (faults held #(and (get @held %) (not (@seen %))))]
+                       (answering (map-store held (atom false))
+                                  (assoc answers
+                                         :save (noting seen (get answers :save p/save) :artifact/id)
+                                         :load (noting seen p/load-artifact identity)))))]
+    {:open #(store-with (atom #{}))}))
