@@ -16,6 +16,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.tenancy.interface :as tenancy]
@@ -96,12 +97,12 @@
                             :workflow-id           run-id
                             :skip-lifecycle-events true}))))
 
-(defn- ^{:stratum 1} stopped-in-acquisition
-  "Run `workflow` governed, with an acquisition that stops the run, moves
-   the clock past the deadline and returns ACQUIRED, an environment or
-   nil. Returns [result phase-ran? released], RELEASED being the
-   environment the run's cleanup was given."
-  [acquired]
+(defn- ^{:stratum 1} acquired-past-the-deadline
+  "Run `workflow` governed, with an acquisition that moves the clock past
+   the deadline and returns ACQUIRED, an environment or nil, and stops
+   the run first when STOP? is set. Returns [result phase-ran? released],
+   RELEASED being the environment the run's cleanup was given."
+  [acquired stop?]
   (let [now      (atom start-ms)
         control  (atom {:paused false :stopped false :adjustments {}})
         ran      (atom false)
@@ -109,7 +110,7 @@
     (with-redefs [clock/now-ms (fn [] @now)
                   environment/acquire-execution-environment!
                   (fn [_ _]
-                    (swap! control assoc :stopped true)
+                    (when stop? (swap! control assoc :stopped true))
                     (reset! now (+ start-ms (* 1000 (get-in workflow [:workflow/config :max-total-time-seconds]))))
                     acquired)
                   phase-step/execute-phase (fn [_ context _ _] (reset! ran true) context)
@@ -191,7 +192,7 @@
             :cancelled with the stop recorded, no timeout and no phase, and its
             environment is released"
     (let [env                      {:environment-id "env-1"}
-          [result ran? released]   (stopped-in-acquisition env)]
+          [result ran? released]   (acquired-past-the-deadline env true)]
       (is (= :cancelled (:execution/status result)))
       (is (some #(= :dashboard-stop (:type %)) (:execution/errors result)))
       (is (nil? (timeout-error result)))
@@ -199,10 +200,23 @@
       (is (= env released))))
   (testing "given a run stopped while its acquisition returned nothing after the deadline →
             it still ends :cancelled"
-    (let [[result ran?] (stopped-in-acquisition nil)]
+    (let [[result ran?] (acquired-past-the-deadline nil true)]
       (is (= :cancelled (:execution/status result)))
       (is (nil? (timeout-error result)))
       (is (false? ran?)))))
+
+(deftest ^{:stratum 2} test-a-capsule-returned-after-the-deadline-is-the-runs-evidence
+  (testing "given a capsule returned after the deadline → the run fails with its timeout,
+            its evidence names that capsule's runtime and image, and it is released"
+    (let [env                 {:environment-id       "env-1"
+                               :executor             (reify dag/TaskExecutor (executor-type [_] :docker))
+                               :environment-metadata {:image-digest "sha256:late"}}
+          [result _ released] (acquired-past-the-deadline env false)
+          output              (:execution/output result)]
+      (is (some? (timeout-error result)))
+      (is (= :docker (:evidence/runtime-class output)))
+      (is (= "sha256:late" (:evidence/image-digest output)))
+      (is (= env released)))))
 
 (deftest ^{:stratum 2} test-a-deadline-passed-in-acquisition-fails-the-run
   (testing "given a deadline passed in acquisition → run-pipeline returns the run failed with

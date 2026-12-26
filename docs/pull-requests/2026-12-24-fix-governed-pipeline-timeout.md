@@ -211,6 +211,22 @@ The seventh review found three more:
    stop, which wins over a passed deadline there. The environment is
    still released.
 
+The eighth review found two more:
+
+1. Thread 5059839941: a deadline that passed during an iteration's
+   checkpoint write, after its expiry check, reached the loop's guards
+   first. With `:max-phases 1`, or a phase at its retry limit, the run
+   failed `:max-phases-exceeded` or `:phase-retries-exhausted`, not with
+   its timeout. `runner-loop/execute-pipeline-loop` now checks the
+   deadline before the guards. A passed one gets one more iteration,
+   which starts no phase and records the timeout, or a stop made by then.
+2. Thread 5059839955: a run whose capsule came back after the deadline
+   failed without that capsule in its context, so its evidence had no
+   runtime class or image digest, and a resume kept its checkpoint's
+   environment. `runner-preparation/environment-context`, the
+   environment keys `assemble-initial-context` sets, now goes into the
+   timed-out context too.
+
 With the 6-hour default, `runner-defaults` names its fallback,
 `default-governed-time-limit-seconds`, and the new
 `runner-defaults-resource` checks defaults.edn against `defaults-schema`
@@ -234,7 +250,7 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 1155 reportable lines against main, where PR #3332 has
+This PR is 1239 reportable lines against main, where PR #3332 has
 merged, over the 600-line budget. Since the split, these commits added to it or changed it:
 
 1. The fourth review, 100 lines: the crash path in
@@ -264,8 +280,11 @@ merged, over the 600-line budget. Since the split, these commits added to it or 
 11. The seventh review, 205 lines in two commits: the Kubernetes probe, the run
     that acquires nothing, and a stop during acquisition, with their
     tests.
+12. The eighth review, 110 lines in two commits, 84 against main: a
+    deadline passed in a checkpoint write, and the environment of a run
+    timed out before it starts, with their tests.
 
-701 of the 1155 are tests, 384 of them in `runner-time-limit-test`.
+759 of the 1239 are tests, 414 of them in `runner-time-limit-test`.
 
 The parts that stand alone are already split out: the worktree
 executor as PR #3352, and the runtime probes as PR #3364. The rest
@@ -278,11 +297,11 @@ phase's exec throws, and without it the run reports
 correct this PR's limit logic, and belong with the code they fix.
 Only the probe deadlines, `with-probe-deadline` and the Kubernetes
 check, about 100 lines, could go to a new stacked PR, which would leave
-this one about 1055 and add a PR and a re-merge of PRs #3338 and #3339. The defaults check could also move to
+this one about 1139 and add a PR and a re-merge of PRs #3338 and #3339. The defaults check could also move to
 a PR of its own, about 136 lines, which would leave this one about
-1020, still over the budget.
+1103, still over the budget.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: eleven review fixes and the defaults check, each kept with its tests and code; the rename
+MINIFORGE_PR_BUDGET_OVERRIDE: thirteen review fixes and the defaults check, each kept with its tests and code; the rename
 adds no behavior
 
 ## Changes in Detail
@@ -292,8 +311,9 @@ adds no behavior
 | `workflow/runner_time_limit.clj` (new) | `with-run-time-limit` adds `:run-time-limit {:time-limit-ms :deadline-ms}` to a governed run's opts, keeping an earlier deadline already there. `expired?`, `deadline-passed?` and `limit-seconds` read it. `bound-wait-ms` cuts a wait to the time left. |
 | `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 21600`, 6 hours; `default-governed-time-limit-seconds` is the fallback when the file leaves the key out. |
 | `workflow/runner_defaults_resource.clj` (new) | `read-defaults` reads defaults.edn and checks it against `defaults-schema`, where the limit is a positive int. A value that fails it throws an `:invalid-input` anomaly with the catalog text `:runner/defaults-invalid`. The schema was in `runner-defaults`' docstring and the EDN header. |
-| `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`, with any environment acquired by then merged in for release. The context gets `:execution/time-limit`. A run that acquires nothing checks its deadline the same way. `resumed-or-new-context`, the restored or new context, is shared with `runner-session`. |
-| `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. That context is a resume's restored one, or a new one (`preparation/resumed-or-new-context`). It carries the requested `:execution/mode` and the `:execution/time-limit`, the keys `build-initial-context` sets. A run stopped by then gets that context without the timeout, so its first iteration records the stop. |
+| `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`, with any environment acquired by then merged in for release. The context gets `:execution/time-limit`. A run that acquires nothing checks its deadline the same way. `resumed-or-new-context`, the restored or new context, and `environment-context`, its executor, environment id and metadata, are shared with `runner-session`. |
+| `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. That context is a resume's restored one, or a new one (`preparation/resumed-or-new-context`). It carries the requested `:execution/mode` and the `:execution/time-limit`, the keys `build-initial-context` sets. It also takes the environment (`preparation/environment-context`), so its evidence names a capsule acquired by then. A run stopped by then gets that context without the timeout, so its first iteration records the stop. |
+| `workflow/runner_loop.clj` | `execute-pipeline-loop` checks the deadline before its phase-count and retry guards. A passed one gets one more iteration, which records the timeout or a stop. |
 | `workflow/runner_phase_step.clj` | `apply-backoff-if-retrying!` cuts the retry backoff to the time left (`time-limit/bound-wait-ms`). |
 | `workflow/checkpoint_store_records.clj` | `:execution/time-limit` joins `persisted-execution-keys`. |
 | `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:deadline-ms` in a governed run's env-config, and in its registry's `:docker` and `:kubernetes` configs for the probes that select the executor (`with-probe-deadline`). A worktree gets none. |
@@ -303,7 +323,7 @@ adds no behavior
 | `workflow/runner_outcome.clj` | `handle-pipeline-timeout`; `timeout-anomaly`; `capsule-deadline-ms`, which throws the timeout when the deadline has passed; `call-before-deadline`, which returns `[result nil]`, or `[result timeout]` when the deadline passed before or during the call: result is what the call returned after the deadline, or nil when it threw, with an acquisition failure's category as `:timeout/cause`. `pipeline-failure` gains an arity that adds keys to the execution error. |
 | `config/workflow/messages/en-US.edn` | `:status/pipeline-timeout`. |
 | `config/workflow/messages/system.edn` | `:runner/defaults-invalid`. |
-| `projects/miniforge/test/.../acquisition_deadline_test.clj` (new) | `run-pipeline` with a deadline that passes in acquisition, with an `:on-phase-complete` that throws after the deadline, with a stop during an acquisition that ends after the deadline, and with a run that acquires nothing past its deadline on input a phase refuses. |
+| `projects/miniforge/test/.../acquisition_deadline_test.clj` (new) | `run-pipeline` with a deadline that passes in acquisition, with an `:on-phase-complete` that throws after the deadline, with a stop during an acquisition that ends after the deadline, with a run that acquires nothing past its deadline on input a phase refuses, and with a capsule returned after the deadline. |
 
 Why the per-iteration check and not the earlier branch's future and
 deref: a deref that times out leaves the pipeline thread running against
@@ -434,7 +454,9 @@ Run with a temporary `MINIFORGE_HOME`:
    the limit while a resume takes its own. Also: the registry config
    carries the deadline, and a pipeline that throws after the deadline
    gives the timeout with the exception kept, while one that throws
-   before it, one under a stopped run, and a fatal error do not.
+   before it, one under a stopped run, and a fatal error do not. Also:
+   a deadline passed in a checkpoint write ends the loop with the
+   timeout, not a phase-count or retry guard, and a stop made then wins.
 2. `ai.miniforge.workflow.acquisition-deadline-test` (new, under
    `projects/miniforge/test`, because it runs `run-pipeline` and takes
    over 100 ms): the run ends `:failed` with the timeout, no phase
@@ -450,7 +472,9 @@ Run with a temporary `MINIFORGE_HOME`:
    `:cancelled` with the stop recorded, no timeout and no phase, and the
    environment is released. A fifth runs with `:skip-environment?` past
    its deadline, on input its phase refuses: it fails with its timeout,
-   not the refusal.
+   not the refusal. A sixth gets its capsule back after the deadline:
+   the run fails with its timeout, its evidence names the capsule's
+   runtime class and image digest, and the capsule is released.
 3. `ai.miniforge.dag-executor.kubernetes-run-deadline-test`: the
    availability check with no time left (unavailable, kubectl not run),
    with time left (kubectl bounded by it) and with no deadline, and an
@@ -554,6 +578,19 @@ check (5), `cluster-info` ignoring the time left (2), the executor
 giving `cluster-info` no deadline (2), the run that acquires nothing
 skipping the deadline (1 in the brick tests, 2 in the project test),
 and `initial-context` ignoring the stop (5).
+
+After the eighth review's fixes: the same brick tests, with
+`runner-pipeline-test`, `runner-extended-test`, `resume-restore-test`,
+`runner-test` and the `runner-environment` tests, pass, 3 runs of 3.
+The new loop test takes 6.8 ms warm, best of three, and the
+`environment-context` test under 3 ms. In `projects/miniforge`,
+`acquisition-deadline-test` and `runner-completed-with-warnings-test`
+pass; the late-capsule test takes 353 ms. Five source mutants, each
+caught: the loop without the deadline check before its guards (6
+failed assertions), the loop timing out without the iteration, so a
+stop loses (4), environment metadata preferring the checkpoint's (1),
+`environment-context` dropping the executor (5), and the timed-out
+context without the environment (2, in the project test).
 
 No test starts a real capsule.
 

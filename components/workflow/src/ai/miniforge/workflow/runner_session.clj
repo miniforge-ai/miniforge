@@ -26,14 +26,17 @@
     ;; The deadline passed in or before acquisition: the run fails with its
     ;; timeout, as one that passes later does, and starts no phase. Its
     ;; context carries the mode and limit `preparation/build-initial-context`
-    ;; would set, so its checkpoint and output name a governed run as one.
+    ;; would set, so its checkpoint and output name a governed run as one,
+    ;; and the environment, so they name a capsule acquired by then.
     ;; A resume's is its checkpoint's, so the timeout's checkpoint keeps
     ;; the saved artifacts and acting identity. A stop made by then wins,
     ;; as over a deadline passed between phases: the context is returned
     ;; without the timeout, and the first iteration records the stop.
-    (let [context (assoc (preparation/resumed-or-new-context workflow input opts)
-                         :execution/mode (get opts :execution-mode :local)
-                         :execution/time-limit (get opts :run-time-limit))]
+    (let [base    (preparation/resumed-or-new-context workflow input opts)
+          context (-> base
+                      (merge (preparation/environment-context base opts))
+                      (assoc :execution/mode (get opts :execution-mode :local)
+                             :execution/time-limit (get opts :run-time-limit)))]
       (if (stop-signal/stopped? control)
         context
         (outcome/handle-pipeline-timeout context
