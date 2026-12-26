@@ -17,9 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.implementer-session-cache-integration-test
   "The implementer's session seeds the context cache with whole bodies
-   only and evicts the truncated ones, so `context_read` reads a truncated
-   file from disk, even one an earlier phase cached cut. Starting a session
-   takes over 100 ms, so this runs with the integration tests."
+   only, so `context_read` reads a truncated file from disk, even one an
+   earlier phase cached cut. Starting a session takes over 100 ms, so this
+   runs with the integration tests."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.implementer.session :as impl-session]
@@ -60,18 +60,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-session-cache-holds-only-whole-bodies
-  (testing "given a whole file and a truncated one → the whole one is cached and the other evicted"
+  (testing "given a whole file and a truncated one → only the whole one is cached"
     (let [s (session/create-session! {})]
       (try
         (invoke-with-files! s [{:path "src/whole.clj" :content "whole"}
                                {:path "src/cut.clj" :content "cut" :truncated? true}])
-        (is (= {:files {"src/whole.clj" "whole"} :evict ["src/cut.clj"]} (seeded-cache s)))
+        (is (= {:files {"src/whole.clj" "whole"}} (seeded-cache s)))
         (finally (fs/delete-tree (:dir s))))))
-  (testing "given only truncated files → a cache with no bodies that evicts them"
+  (testing "given only truncated files → no cache file"
     (let [s (session/create-session! {})]
       (try
         (invoke-with-files! s [{:path "src/cut.clj" :content "cut" :truncated? true}])
-        (is (= {:files {} :evict ["src/cut.clj"]} (seeded-cache s)))
+        (is (not (fs/exists? (str (:dir s) "/context-cache.edn"))))
         (finally (fs/delete-tree (:dir s)))))))
 
 (deftest ^{:stratum 1} test-a-body-an-earlier-phase-cached-cut-is-read-whole

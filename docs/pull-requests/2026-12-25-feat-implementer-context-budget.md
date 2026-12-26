@@ -20,9 +20,10 @@ sheds: the Claude and Codex CLIs, marked `:context-tools? true` in llm's
 backends.edn. On any other backend the bodies stay inlined, and a prompt
 past the window is not sent. The codex pin stays inlined when the prompt sheds,
 as the planner keeps it. The session's context cache no longer holds
-truncated bodies, and drops any an earlier phase cached, so `context_read`
-reads such a file whole. The system prompt says which files it gives in
-full, and has the model read the others whole before changing them.
+truncated bodies, and a persisted entry is served only when it matches
+the file on disk at load, so a body an earlier phase cut is read whole.
+The system prompt says which files it gives in full, and has the model
+read the others whole before changing them.
 
 ## Motivation
 
@@ -113,20 +114,19 @@ full, and has the model read the others whole before changing them.
       of the budgeted prompt: the shed one when the bodies were shed.
 5. The context cache:
    1. `implementer.session/invoke-implementer-session` no longer seeds the
-      session's context cache with truncated bodies, and lists their paths
-      under the seed's `:evict`. The context server's `load-cache!` stamps
-      a seeded entry with the file's current mtime, and `read-through`
-      serves it as the current file.
-   2. mcp-context-server's `load-cache!` drops each `:evict` path from the
-      cross-phase cache before it merges the seed, so a body an earlier
-      phase cached cut is not served either.
-   3. `artifact-session/write-context-cache!` and
-      `write-capsule-context-cache!` take the paths to evict as a third
-      argument, write `:evict` when there are any, and write a file when
-      there are bodies or paths. `write-context-cache-for-session!` passes
-      them on; its two-argument form, which the planner and tester call,
-      evicts nothing and writes what it wrote before.
-   4. A `context_read` of a truncated file now reads it whole from disk,
+      session's context cache with truncated bodies. The context server's
+      `load-cache!` stamps a seeded entry with the file's current mtime,
+      and `read-through` serves it as the current file.
+   2. mcp-context-server's `load-cache!` keeps an entry of the cross-phase
+      cache only when it matches the file on disk at load
+      (`matches-disk?`): the path resolves under the source root, the file
+      exists, and its content, read as `read-through` reads it, equals the
+      cached body. Every other persisted entry is dropped, and a kept one
+      gets the file's current mtime; the stored mtimes are no longer read.
+      So a body an earlier phase cut is read whole, a file changed since is
+      read again, and a path with no file is not served. Seeded entries
+      load as before.
+   3. A `context_read` of a truncated file now reads it whole from disk,
       on both the shed and the full path. On a local Claude run the server
       reads the run's worktree since #3433, merged into this branch;
       before it, the whole file would have come from the user's checkout.
@@ -231,12 +231,12 @@ What the implement phase does with the bail, unchanged here:
       reload from the shipped file restores 50,000 and 0.5.
    2. `implementer_session_cache_integration_test.clj`, since starting a
       session took 334 ms: `invoke-implementer-session` with a whole file
-      and a truncated one writes a context cache that holds the whole one
-      and evicts the other, and with only truncated files writes one with
-      no bodies that evicts them. A second test persists a cut body at the
-      file's mtime in the cross-phase cache, runs the session with the
-      file truncated, loads the context server's cache from that session,
-      and reads the whole file through `context_read`.
+      and a truncated one writes a context cache that holds only the whole
+      one, and with only truncated files writes none. A second test
+      persists a cut body at the file's mtime in the cross-phase cache,
+      runs the session with the file truncated, loads the context server's
+      cache from that session, and reads the whole file through
+      `context_read`.
 4. Run through the shared JVM lock: the three new namespaces with the
    artifact-session link test, llm's interface, backend-for-model and
    governed-client tests, the implementer, implementer task-sections,
@@ -281,43 +281,40 @@ What the implement phase does with the bail, unchanged here:
 6. After the mutants were restored, each run had 0 failures. No test
    ran `gh`.
 7. For the two later review threads (Changes in Detail, items 5 and 9):
-   1. mcp-context-server's `context_cache_test.clj`: a cut body persisted
-      at the file's mtime is served when no seed evicts it, and the whole
-      file is read from disk when the seed evicts the path. 3.6 ms.
-   2. `artifact_session_capsule_test.clj`: a capsule session's cache
-      write carries a body and an evicted path, or an evicted path alone.
-      0.1 ms.
-   3. `artifact_session_extended_test.clj`: its four
-      `write-context-cache!` tests pass nil for the new argument.
-   4. `prompts_test.clj`: no implementer text says every file is given
+   1. mcp-context-server's `context_cache_test.clj`: a persisted body
+      that differs from the file, at the file's mtime, is read from the
+      file, as are one with no stored mtime and one with other content at
+      a later mtime than the file. One equal to the file is served from
+      the cache; stored at a later mtime, it is read again once the file
+      changes after load. A persisted path with no file is not cached, and
+      its read fails. The three tests take 67.2, 20.1 and 6.1 ms.
+   2. `prompts_test.clj`: no implementer text says every file is given
       in full; the prompt has a truncated or listed file read whole
       before a change, and lets that read come before the first write;
       the list it names is the one `context-budget/manifest-header`
       heads. 0.9 ms.
-   5. Through the shared JVM lock, before and after the mutants: the
+   3. Through the shared JVM lock, before and after the mutants: the
       mcp-context-server cache, additional and confinement tests, the
-      artifact-session, capsule, extended and capsule-files tests,
-      prompts, planner, tester, tester-workdir, implementer, implementer
-      extended, session-check and budget tests: 286 tests, 1422
-      assertions, 0 failures. The two project cache tests and the
-      window-load test: 3 tests, 6 assertions, 0 failures.
-   6. 15 more mutants, each written to disk, its namespaces reloaded, its
+      artifact-session, capsule, capsule-workdir, extended and
+      capsule-files tests, prompts, planner, tester, tester-workdir,
+      implementer, implementer extended, session-check and budget tests:
+      288 tests, 1429 assertions, 0 failures. The two project cache tests
+      (91.2 and 39.3 ms) with the window-load, context-read-root and
+      codex-session tests: 7 tests, 35 assertions, 0 failures.
+   4. 9 more mutants, each written to disk, its namespaces reloaded, its
       tests run, and restored. All were killed:
-      1. `load-cache!` ignoring `:evict`, against the context server's
-         test and again against the project test.
-      2. The capsule cache file without `:evict`.
-      3. The host cache file without `:evict`.
-      4. The capsule writer, then the host writer, writing nothing when
-         there are no bodies.
-      5. The dispatcher passing no paths to the capsule writer, then to
-         the host writer.
-      6. The session evicting nothing.
-      7. The session caching the truncated bodies as well.
-      8. The prompt saying again that every file is given in full.
-      9. The prompt dropping the read before a change.
-      10. The turn budget without the exception for those reads.
-      11. The prompt naming a list the manifest header does not head.
-      12. The manifest header reworded away from the prompt's name for it.
+      1. `load-cache!` keeping a persisted entry that differs from the
+         file, against the context server's test and again against the
+         project test.
+      2. `load-cache!` keeping a persisted entry's stored mtime.
+      3. The session caching the truncated bodies as well.
+      4. The prompt saying again that every file is given in full.
+      5. The prompt dropping the read before a change.
+      6. The turn budget without the exception for those reads.
+      7. The prompt naming a list the manifest header does not head.
+      8. The manifest header reworded away from the prompt's name for it.
+      The last five ran in the earlier run; the prompt has not changed
+      since.
 8. `bb test:graalvm` passes.
 9. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.
@@ -337,14 +334,14 @@ at startup.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 634 of 600 lines; the last 149 fix two review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: 624 of 600 lines; the last 139 fix two review findings in this PR's own change.
 
-1. `bb pr-budget` counts 634 reportable lines. Before the two later
+1. `bb pr-budget` counts 624 reportable lines. Before the two later
    review threads the PR had 485.
-2. The 149 lines are the eviction of truncated bodies an earlier phase
-   cached (Changes in Detail, item 5), with its tests in the context
-   server, the artifact session and projects/miniforge, and the
-   implementer prompt's re-read rule (item 9), with its test. Both fix
+2. The 139 lines are the check at load of what an earlier phase cached
+   (Changes in Detail, item 5), with its tests in the context server and
+   projects/miniforge, and the implementer prompt's re-read rule (item
+   9), with its test. Both fix
    defects in this PR's own change: without them the implementer could
    still read a cut body as the whole file, and its prompt told it not to
    read the files a shed left out. A separate PR would merge this one
@@ -363,14 +360,14 @@ MINIFORGE_PR_BUDGET_OVERRIDE: 634 of 600 lines; the last 149 fix two review find
    without context tools, and it seeds truncated bodies. The PR after
    this one gives it the same `:shed-count 0` change and seed filter.
    Until then the planner's own `context_read` serves the cut bodies it
-   seeded; this PR's eviction (Changes in Detail, item 5.2) keeps them
-   from the implementer.
+   seeded; this PR's check at load (Changes in Detail, item 5.2) keeps
+   them from later phases.
 4. #3384 adds a schema for backends.edn (Changes in Detail, item 7.3).
 5. A later PR makes the overflow bail end the phase at once, with its
    own verdict.
 6. #3433, now in main and merged into this branch, makes a host Claude
    session's context server read the run's worktree (Changes in Detail,
-   item 5.4).
+   item 5.3).
 
 ## Checklist
 
