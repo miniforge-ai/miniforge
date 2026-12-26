@@ -156,9 +156,9 @@
   "The tests that the summaries of every runner but Cargo count in `output`,
    added up, or nil when no runner reported in it. `:packages` counts the
    packages whose tests it could not count. `:broken?` is true when any runner,
-   Cargo included, said its run failed."
+   Cargo included, said its run failed. Workspaces' lines are left out."
   [output]
-  (let [text (plain-text output)]
+  (let [text (str/replace (plain-text output) workspace-line-pattern "")]
     (some->> runner-formats
              (keep (partial format-tally text))
              seq

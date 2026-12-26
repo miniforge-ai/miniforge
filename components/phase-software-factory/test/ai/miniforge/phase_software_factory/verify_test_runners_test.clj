@@ -211,7 +211,7 @@
             :verify/packages-passed {:package-count 1}]
            ["go test in a workspace, then no changed brick" "api:test: ok  \tacme/pay\t0.012s\nNo changed bricks\n"
             :verify/packages-passed {:package-count 1}]
-           ["go test, then pytest" "ok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n"
+           ["a workspace's Go warning, go test, then pytest" "a:test: testing: warning: no tests to run\nok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n"
             :verify/tests-and-packages-passed {:pass-count 2 :package-count 1}]]]
     (testing (str "given " given " → a package whose tests are not counted is counted, and named as one")
       (let [ctx (entered output 0)]

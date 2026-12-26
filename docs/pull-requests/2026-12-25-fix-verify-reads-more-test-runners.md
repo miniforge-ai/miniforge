@@ -135,5 +135,6 @@ None. The change takes effect with the next release.
 
 1. A passing run of each runner passes verify and the `:tests-pass` gate.
 2. A run with no counted test still fails the gate.
-3. The existing verify tests pass unchanged.
+3. The existing verify tests pass. Verify results that tests make by hand now
+   carry `:pass-count`, as real ones do.
 4. The user guide lists what verify reads.
