@@ -43,7 +43,8 @@
   (anomaly/anomaly type (translate code) {}))
 
 (defn- ^{:stratum 1} intact? [{:keys [actor request digest] :as record}]
-  (and (valid? record) (= digest (intent/fingerprint actor request))))
+  (and (valid? record) (= digest (intent/fingerprint actor request))
+       (= (:checksum record) (intent/fingerprint :immutable-record (dissoc record :checksum)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

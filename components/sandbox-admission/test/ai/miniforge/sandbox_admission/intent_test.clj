@@ -42,13 +42,13 @@
                      (assoc-in context [:principal :principal/kind] :agent-instance)
                      (assoc-in context [:principal :principal/tenant-id] (random-uuid))]]
           (is (anomaly/anomaly? (admission/record-create! db bad request))))
-        (is (empty? (store/entries db)))))))
+        (is (empty? (store/entries (:ledger db))))))))
 
 (deftest ^{:stratum 0} read-only-retry-after-restart
   (with-store
     (fn [open]
       (let [result (admission/record-create! (open) context request)
-            {:ledger/keys [entry revision]} (first (store/entries (open)))
+            {:ledger/keys [entry revision]} (first (store/entries (:ledger (open))))
             reader (assoc context :snapshot (snapshot ["status"]))
             retry #(admission/record-create! (open) %1 %2)]
         (is (uuid? (:operation-id result)))
@@ -76,9 +76,9 @@
           (is (= result (retry reconnected request)))
           (is (anomaly/anomaly? (retry changed request)))
           (is (anomaly/anomaly? (retry (assoc reconnected :snapshot (snapshot [])) request)))
-          (is (= (:session context) (get-in (first (store/entries (open))) [:ledger/entry :actor :session]))))
+          (is (= (:session context) (get-in (first (store/entries (:ledger (open)))) [:ledger/entry :actor :session]))))
         (is (anomaly/anomaly? (retry (assoc context :snapshot (snapshot ["create"])) request)))
-        (is (= 1 revision (:ledger/revision (first (store/entries (open))))))))))
+        (is (= 1 revision (:ledger/revision (first (store/entries (:ledger (open)))))))))))
 
 (deftest ^{:stratum 0} concurrent-same-key
   (with-store
@@ -88,7 +88,7 @@
         (is (= 1 conflicts))
         (is (uuid? (:operation-id a)))
         (is (= a b))
-        (is (= 1 (count (store/entries (open)))))))))
+        (is (= 1 (count (store/entries (:ledger (open))))))))))
 
 (deftest ^{:stratum 0} lost-write-acknowledgment
   (with-store
@@ -101,7 +101,7 @@
                              store/confirm-entry!)
             initial (admission/record-create! lost context request)
             after (admission/record-create! (open) context request)
-            records (store/entries (open))]
+            records (store/entries (:ledger (open)))]
         (is (anomaly/anomaly? initial))
         (is (anomaly/anomaly? (admission/record-create! (unconfirmed backing) context request)))
         (is (uuid? (:operation-id after)))
@@ -127,8 +127,9 @@
                         store/DurableLedger
                         (durable? [_] true)
                         store/ConfirmEntry
-                        (confirm-entry! [_ _ row] row))]
-    (is (= :invalid-input (:anomaly/type (admission/record-create! partial-store context request))))))
+                        (confirm-entry! [_ _ row] row))
+        db {:ledger partial-store :expected {:ledger/kind :file}}]
+    (is (= :invalid-input (:anomaly/type (admission/record-create! db context request))))))
 
 (defrecord ^{:stratum 0} WireRequest [key version project definition dataset plan-ref plan-digest])
 
@@ -149,6 +150,30 @@
         (is (uuid? (:operation-id (create owner))))
         (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open))
                                                                   (assoc owner :snapshot (snapshot [])) request))))))))
+
+(deftest ^{:stratum 0} replay-checks-generated-identifiers
+  (with-store
+    (fn [open]
+      (let [db (open)
+            created (admission/record-create! db context request)
+            {:ledger/keys [key revision entry]} (first (store/entries (:ledger db)))]
+        (is (uuid? (:operation-id created)))
+        (is (= 2 (:ledger/revision (store/write-entry! (:ledger db) key revision (assoc entry :operation-id (random-uuid))))))
+        (is (= :fault (:anomaly/type (admission/record-create! (open) context request))))))))
+
+(deftest ^{:stratum 0} never-adopt-a-replacement-store
+  (with-store
+    (fn [open]
+      (let [original (open)]
+        (is (uuid? (:operation-id (admission/record-create! original context request))))
+        (is (anomaly/anomaly? (admission/record-create! (:ledger original) context request)))
+        (is (anomaly/anomaly? (admission/record-create! (dissoc original :expected) context request)))
+        (with-store
+          (fn [replacement]
+            (let [other (:ledger (replacement))
+                  answer (admission/record-create! (assoc original :ledger other) context request)]
+              (is (= :anomalies.agent-environment/ledger-unavailable (anomaly/subtype answer)))
+              (is (empty? (store/entries other))))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

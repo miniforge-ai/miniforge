@@ -50,7 +50,7 @@
                      (assoc-in request [:units :count] 0) (assoc-in request [:units :slots] 0)
                      (update request :units dissoc :microusd)]]
           (is (anomaly/anomaly? (admission/reserve! (open) pool bad))))
-        (is (empty? (store/entries (open))))))))
+        (is (empty? (store/entries (:ledger (open)))))))))
 
 (deftest ^{:stratum 2} sibling-race-on-each-axis
   (doseq [[axis limit] [[:slots 1] [:count 1] [:microusd 7]]]
@@ -64,7 +64,7 @@
           (is (= 1 (count (filter #{:reserved} results))))
           (is (= :exhausted (:anomaly/type (admission/reserve! (open) base loser))))
           (is (= :existing (admission/reserve! (open) base winner)))
-          (is (= [1] (mapv :ledger/revision (store/entries (open))))))))))
+          (is (= [1] (mapv :ledger/revision (store/entries (:ledger (open)))))))))))
 
 (deftest ^{:stratum 2} reservation-cannot-move-or-be-refunded-twice
   (fixtures/with-store
@@ -78,7 +78,7 @@
         (is (anomaly/anomaly? (admission/reserve! (fixtures/unconfirmed (open)) pool a)))
         (doseq [field [:root :tenant :project]]
           (is (anomaly/anomaly? (admission/reserve! (open) (assoc pool field (random-uuid)) a))))
-        (is (= 1 (count (store/entries (open)))))
+        (is (= 1 (count (store/entries (:ledger (open))))))
         (doseq [bad [(assoc a :session (random-uuid)) (assoc a :operation (random-uuid))
                      (assoc a :principal (random-uuid)) (assoc a :grant (random-uuid))
                      (assoc-in a [:units :count] 2)]]
@@ -95,7 +95,20 @@
         (is (anomaly/anomaly? (reserve c)))
         (is (anomaly/anomaly? (reserve (assoc c :units {:slots 2 :count 1 :microusd 2}))))
         (is (= :reserved (reserve (assoc-in c [:units :microusd] 2))))
-        (is (= [4] (mapv :ledger/revision (store/entries (open)))))))))
+        (is (= [4] (mapv :ledger/revision (store/entries (:ledger (open))))))))))
+
+(deftest ^{:stratum 2} cannot-restart-with-an-empty-budget
+  (fixtures/with-store
+    (fn [open]
+      (let [db (open)
+            a (child)]
+        (is (= :reserved (admission/reserve! db pool a)))
+        (fixtures/with-store
+          (fn [other]
+            (let [swapped (assoc db :ledger (:ledger (other)))]
+              (is (anomaly/anomaly? (admission/reserve! swapped pool (child))))
+              (is (anomaly/anomaly? (admission/settle! swapped pool a)))
+              (is (empty? (store/entries (:ledger swapped)))))))))))
 
 (deftest ^{:stratum 2} exact-ceilings-and-overflow
   (fixtures/with-store
@@ -107,7 +120,7 @@
         (is (anomaly/anomaly? (admission/reserve! (open) root (child))))
         (is (= :settled (admission/settle! (open) root huge)))
         (is (anomaly/anomaly? (admission/reserve! (open) root (child))))
-        (is (= [2] (mapv :ledger/revision (store/entries (open)))))))))
+        (is (= [2] (mapv :ledger/revision (store/entries (:ledger (open))))))))))
 
 (deftest ^{:stratum 2} refuse-damaged-accounting
   (fixtures/with-store
@@ -115,11 +128,11 @@
       (let [a (child)
             db (open)]
         (is (= :reserved (admission/reserve! db pool a)))
-        (let [{:ledger/keys [entry key revision]} (first (store/entries db))]
-          (is (= {:ledger/revision 2} (store/write-entry! db key revision (update entry :settled conj (random-uuid)))))
+        (let [{:ledger/keys [entry key revision]} (first (store/entries (:ledger db)))]
+          (is (= {:ledger/revision 2} (store/write-entry! (:ledger db) key revision (update entry :settled conj (random-uuid)))))
           (is (anomaly/anomaly? (admission/reserve! (open) pool (child))))
           (is (anomaly/anomaly? (admission/settle! (open) pool a)))
-          (is (= [2] (mapv :ledger/revision (store/entries (open))))))))))
+          (is (= [2] (mapv :ledger/revision (store/entries (:ledger (open)))))))))))
 
 (deftest ^{:stratum 2} bound-retained-claims-even-after-settlement
   (fixtures/with-store
@@ -130,7 +143,7 @@
             key [:sandbox/reservations (:root root)]
             claims (into {} (map (juxt :operation identity)) children)
             account {:pool root :claims claims :settled (set (keys claims))}]
-        (is (= {:ledger/revision 1} (store/write-entry! db key nil account)))
+        (is (= {:ledger/revision 1} (store/write-entry! (:ledger db) key nil account)))
         (is (= :settled (admission/reserve! (open) root (first children))))
         (is (= :exhausted (:anomaly/type (admission/reserve! (open) root (child)))))
-        (is (= 1 (:ledger/revision (store/read-entry db key))))))))
+        (is (= 1 (:ledger/revision (store/read-entry (:ledger db) key))))))))

@@ -16,8 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.interface
-  "Standalone intent registration. No provision grant or workflow authority."
+  "Pass {:ledger file-store :expected original-identity} to every call.
+   Retain the enrollment identity separately. Never initialize a replacement on retry."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
@@ -31,15 +33,18 @@
 
 (def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
 
-(defn- ^{:stratum 0} supported? [db]
-  (and (satisfies? store/LedgerStore db) (ledger/durable? db) (satisfies? store/ConfirmEntry db)))
+(defn- ^{:stratum 0} reopen [{:keys [ledger expected]}]
+  (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
+           (satisfies? store/ConfirmEntry ledger) (= :file (:ledger/kind expected)))
+    (ledger/pin-store ledger expected)
+    (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} change-reservation! [db basis request finish?]
-  (if (and (supported? db) (account/valid? [basis request])
+  (if (and (account/valid? [basis request])
            (account/matches-pool? basis request) (not= (:grant request) (:root basis)))
-    (reservation/change! db basis request finish?)
+    (anomaly/let-ok [pinned (reopen db)] (reservation/change! pinned basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} record-create!
@@ -50,9 +55,9 @@
    them from the trusted plan. Replays require current operation read access.
    The operation reference grants no dispatch or delegated authority."
   [db context request]
-  (if (and (supported? db) (valid? [context request])
+  (if (and (valid? [context request])
            (= :human (get-in context [:principal :principal/kind])))
-    (core/record-create! db context request)
+    (anomaly/let-ok [pinned (reopen db)] (core/record-create! pinned context request))
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2

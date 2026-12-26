@@ -43,19 +43,26 @@
 (defn ^{:stratum 0} with-store [check]
   (let [dir (.toFile (Files/createTempDirectory "sandbox-create-" (make-array FileAttribute 0)))]
     (try
-      (check #(ledger/file-ledger (str dir)))
+      (let [open #(ledger/file-ledger (str dir))
+            expected (store/store-identity! (open) true)]
+        (check #(hash-map :ledger (open) :expected expected)))
       (finally (doseq [f (reverse (file-seq dir))] (Files/delete (.toPath f)))))))
 
-(defn ^{:stratum 0} instrument [backing write confirm]
-  (reify
-    store/DurableLedger
-    (durable? [_] true)
-    store/LedgerStore
-    (entries [_] (store/entries backing))
-    (read-entry [_ k] (store/read-entry backing k))
-    (write-entry! [_ k revision entry] (write backing k revision entry))
-    store/ConfirmEntry
-    (confirm-entry! [_ k row] (confirm backing k row))))
+(defn ^{:stratum 0} instrument [db write confirm]
+  (let [backing (:ledger db)]
+    (assoc db :ledger
+           (reify
+             store/PinnedStore
+             (store-identity! [_ _] (store/store-identity! backing false))
+             (probe-pinned! [_] (store/probe-pinned! backing))
+             store/DurableLedger
+             (durable? [_] true)
+             store/LedgerStore
+             (entries [_] (store/entries backing))
+             (read-entry [_ k] (store/read-entry backing k))
+             (write-entry! [_ k revision entry] (write backing k revision entry))
+             store/ConfirmEntry
+             (confirm-entry! [_ k row] (confirm backing k row))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

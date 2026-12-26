@@ -45,8 +45,13 @@ the opt-in and ledger integration checks, Polylith checks and full tests.
 
 ## Deployment Plan
 
-Use dedicated file ledgers controlled by the service. Require exact row confirmation
-on replay, including after an insert conflict. Stores without this capability are refused. The service must supply
+Use dedicated service-owned file ledgers. At initial enrollment only, call
+`store/store-identity!` with creation enabled and keep the returned identity
+separately in trusted storage. Supply `{:ledger file-store :expected saved-pin}`
+on every call. Refuse missing or replaced generations on recovery. Never take a
+pin from a client. Checksum the complete queued record for accidental corruption
+in addition to comparing the request digest. Require exact row confirmation
+on replay, including after an insert conflict. The service must supply
 verified context, plan inputs, parent limits and settlement evidence. Never accept
 these from a client. Keep provisioning disabled pending trusted grant issuance,
 current authority checks, provider fencing and reconciliation. Preserve ledgers

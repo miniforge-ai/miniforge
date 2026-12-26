@@ -59,14 +59,15 @@
    [:operation-id :uuid] [:task-id :uuid] [:environment-run :uuid] [:environment-task :uuid]
    [:attempt [:= 1]] [:correlation :uuid] [:request Request]
    [:actor [:map {:closed true} [:tenant :uuid] [:principal :uuid] [:session :uuid] [:caller :string]]]
-   [:person :uuid] [:digest :string] [:mapping-revision pos-int?] [:revision pos-int?]])
+   [:person :uuid] [:digest :string] [:checksum :string] [:mapping-revision pos-int?] [:revision pos-int?]])
 
 (defn ^{:stratum 1} queued [{:keys [snapshot] :as context} request]
-  (let [identity (actor context)]
-    {:domain :sandbox/standalone :action :sandbox/create :phase :queued
-     :operation-id (random-uuid) :task-id (random-uuid)
-     :environment-run (random-uuid) :environment-task (random-uuid)
-     :attempt 1 :correlation (random-uuid) :actor identity :request request
-     :person (get-in snapshot [:controllers (:principal identity)])
-     :mapping-revision (:mapping-revision snapshot) :revision (:revision snapshot)
-     :digest (fingerprint identity request)}))
+  (let [identity (actor context)
+        row {:domain :sandbox/standalone :action :sandbox/create :phase :queued
+             :operation-id (random-uuid) :task-id (random-uuid)
+             :environment-run (random-uuid) :environment-task (random-uuid)
+             :attempt 1 :correlation (random-uuid) :actor identity :request request
+             :person (get-in snapshot [:controllers (:principal identity)])
+             :mapping-revision (:mapping-revision snapshot) :revision (:revision snapshot)
+             :digest (fingerprint identity request)}]
+    (assoc row :checksum (fingerprint :immutable-record row))))
