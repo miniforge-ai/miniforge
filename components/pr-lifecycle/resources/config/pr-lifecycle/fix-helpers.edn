@@ -23,11 +23,22 @@
 ;; :stdin-roots are directories where an absolute script path can name the
 ;; process's own stdin (/dev/stdin, /dev/fd/0, /proc/self/fd/0); a script
 ;; there is refused.
+;;
+;; :project-runners are matched as :interpreters are, against every word,
+;; and refused whatever their arguments: they read their project's code or
+;; config from the directory they run in (bb.edn, deps.edn, package.json,
+;; Cargo.toml, a justfile), and git runs helpers in the worktree. Neither
+;; list can name every such program.
 {:fix-helpers/interpreters
  ["sh" "bash" "dash" "zsh" "ksh" "python[0-9.]*" "node" "deno" "bun"
   "perl[0-9.]*" "ruby[0-9.]*" "php[0-9.]*" "lua[0-9.]*" "Rscript" "pwsh"
   "tclsh[0-9.]*" "env" "nice" "nohup" "timeout" "xargs" "awk" "gawk" "mawk"
-  "nawk" "sed" "gsed" "make" "gmake" "expect" "osascript"]
+  "nawk" "sed" "gsed" "make" "gmake" "expect" "osascript" "java" "go"]
+
+ :fix-helpers/project-runners
+ ["bb" "clojure" "clj" "lein" "npm" "npx" "yarn" "pnpm" "corepack" "deno" "bun"
+  "cargo" "mvnw?" "gradlew?" "ant" "sbt" "rake" "bundle" "composer" "mix"
+  "dotnet" "just" "task" "poetry" "pipenv" "uvx?" "tox" "nox"]
 
  :fix-helpers/code-options
  {:short "cemrIMpsi"

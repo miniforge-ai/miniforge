@@ -64,10 +64,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} each-bypass-is-refused-test
-  (testing "shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin"
+(deftest ^{:stratum 1} test-each-way-around-the-helper-check-is-refused
+  (testing "given shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin → each refused"
     (let [base (layout!)
-          c (ctx base (str base "/bin"))]
+          c (ctx base (str base "/bin"))
+          _ (fs/create-sym-link (fs/path base "stdin") (fs/path "/dev/stdin"))]
       (try
         (doseq [[k v] [["filter.x.clean" "$PWD/scripts/x"]
                        ["filter.x.clean" "git-lfs filter-process $PWD/x"]
@@ -115,12 +116,49 @@
                        ["filter.x.clean" (str "python3 -i " base "/opt/tools/helper.py")]
                        ["filter.x.clean" (str "python3 - " base "/opt/tools/helper.py")]
                        ["filter.x.clean" (str "node --interactive " base "/opt/tools/helper.py")]
-                       ["filter.x.clean" "sh /dev/stdin"]]]
+                       ["filter.x.clean" "sh /dev/stdin"]
+                       ["filter.x.clean" (str "sh " base "/stdin")]
+                       ["filter.x.clean" (str base "/opt/gh ~nosuchuser/x")]
+                       ["filter.x.smudge" "scripts/x"]
+                       ["core.askpass" "scripts/x"]
+                       ["core.gitproxy" "scripts/x"]
+                       ["core.fsmonitor" "scripts/x"]
+                       ["gpg.program" "scripts/x"]
+                       ["gpg.ssh.defaultkeycommand" "scripts/x"]
+                       ["diff.external" "scripts/x"]
+                       ["diff.x.command" "scripts/x"]
+                       ["merge.x.driver" "scripts/x"]
+                       ["remote.origin.receivepack" "scripts/x"]
+                       ["remote.origin.uploadpack" "scripts/x"]
+                       ["remote.origin.pushurl" "ext::sh -c x"]
+                       ["url.ext::sh -c x.pushinsteadof" "https://example.invalid/"]]]
           (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} programs-outside-the-checkout-are-accepted-test
-  (testing "a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program; arguments outside; git booleans; keys that run nothing"
+(deftest ^{:stratum 1} test-each-listed-rule-refuses-a-helper
+  (testing "given each shell character alone; each code option and interpreter, with a script outside; each project runner, whatever its arguments → each refused"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))
+          gh (str base "/opt/gh ")
+          script (str " " base "/opt/tools/helper.py")]
+      (try
+        (doseq [v (concat (map #(str gh "a" % "b") "$`;|&()<>\n\r\\\"'*?[]{}")
+                          (map #(str "python3 -" % script) "cemrIMpsi")
+                          (map #(str "node --" % script) ["eval" "require" "import" "loader" "experimental-loader"
+                                                          "print" "rcfile" "init-file" "interactive"])
+                          (map #(str gh % " mod") ["sh" "bash" "dash" "zsh" "ksh" "python3.12" "node" "perl5" "ruby3"
+                                                   "php8" "lua5.4" "Rscript" "pwsh" "tclsh8.6" "env" "nice" "nohup"
+                                                   "timeout" "xargs" "awk" "gawk" "mawk" "nawk" "sed" "gsed" "make"
+                                                   "gmake" "expect" "osascript" "java" "go" "deno" "bun"])
+                          (map #(str gh % script) ["bb" "clojure" "clj" "lein" "npm" "npx" "yarn" "pnpm" "corepack"
+                                                   "deno" "bun" "cargo" "mvn" "gradlew" "ant" "sbt" "rake" "bundle"
+                                                   "composer" "mix" "dotnet" "just" "task" "poetry" "pipenv" "uvx"
+                                                   "tox" "nox"]))]
+          (is (sut/refused? c "filter.x.clean" v) (pr-str v)))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} test-programs-outside-the-checkout-are-accepted
+  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program; arguments outside; git booleans; keys that run nothing → each accepted"
     (let [base (layout!)
           c (ctx base (str base "/bin"))]
       (try
@@ -142,8 +180,8 @@
           (is (not (sut/refused? c k v)) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} an-unsafe-path-refuses-bare-names-test
-  (testing "an empty or relative PATH entry, or one in the worktree, refuses a bare name; an absolute program does not search PATH"
+(deftest ^{:stratum 1} test-an-unsafe-path-refuses-bare-names
+  (testing "given an empty or relative PATH entry, or one in the worktree → a bare name is refused, and an absolute program, which does not search PATH, is not"
     (let [base (layout!)]
       (try
         (doseq [path [(str base "/bin:") (str "bin:" base "/bin") (str base "/repo/scripts:" base "/bin")]]
@@ -151,8 +189,8 @@
         (is (not (sut/refused? (ctx base (str base "/bin:")) "filter.x.clean" (str base "/opt/gh"))))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} a-file-the-path-lookup-skips-hides-nothing-test
-  (testing "a file without execute permission, which the shell and git skip, hides neither a later link into the worktree nor a later program; when the shell's lookup and git's pick different files, the name resolves to none"
+(deftest ^{:stratum 1} test-a-file-the-path-lookup-skips-hides-nothing
+  (testing "given a file without execute permission, which the shell and git skip, ahead of a link into the worktree or a program → it hides neither; given lookups by the shell and git that pick different files → the name resolves to none"
     (let [base (layout!)
           dir #(str base "/" %)
           on #(ctx base (str/join ":" (map dir %)))]
@@ -161,6 +199,8 @@
         (run! #(spit (dir %) "") ["skipped/helper" "skipped/git-lfs"])
         (fs/create-sym-link (fs/path base "linked" "helper") (fs/path base "repo" "scripts" "x"))
         (is (sut/refused? (on ["skipped" "linked"]) "filter.x.clean" "helper"))
+        (fs/create-dirs (dir "dirs/helper"))
+        (is (sut/refused? (on ["dirs" "linked"]) "filter.x.clean" "helper") "a directory on PATH hides nothing")
         (is (nil? (sut/program-path (on ["skipped"]) false "helper")))
         (is (= (sut/real-path (dir "bin/git-lfs")) (sut/program-path (on ["skipped" "bin"]) false "git-lfs")))
         (spit (dir "first/git-lfs") "")
@@ -170,8 +210,8 @@
           (is (nil? (sut/program-path (on ["first" "bin"]) false "git-lfs"))))
         (finally (fs/delete-tree base))))))
 
-(deftest ^{:stratum 1} git-checks-the-owner-execute-bit-test
-  (testing "a file is owner-executable only with its owner execute bit; a missing file is not"
+(deftest ^{:stratum 1} test-git-reads-the-owner-execute-bit
+  (testing "given a file without, then with, its owner execute bit, and a missing file → owner-executable only with the bit"
     (let [base (layout!)
           f (io/file base "plain")]
       (try

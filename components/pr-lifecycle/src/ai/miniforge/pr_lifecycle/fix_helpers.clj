@@ -43,8 +43,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} helper-rules
-  "The interpreters and code options of
-   config/pr-lifecycle/fix-helpers.edn, read once."
+  "The rules of config/pr-lifecycle/fix-helpers.edn, read once."
   (delay (edn/read-string (slurp (io/resource "config/pr-lifecycle/fix-helpers.edn")))))
 
 (defn ^{:stratum 0} program-key?
@@ -172,11 +171,11 @@
    path (its absolute path when it does not exist), the real paths of it
    and its git dirs `git-dirs` (`roots`), the home directory and the PATH
    entries of `git-env`, git's exec path `exec-path` (nil when unknown),
-   the interpreters, code options and stdin roots of `helper-rules`, and
-   :unsafe-path?, true when a PATH entry is empty or relative, which git
-   and its helpers resolve in the worktree they run in, or lies in the
-   worktree or a git dir: a program found there is one a session can
-   write."
+   the interpreters, code options, stdin roots and project runners of
+   `helper-rules`, and :unsafe-path?, true when a PATH entry is empty or
+   relative, which git and its helpers resolve in the worktree they run
+   in, or lies in the worktree or a git dir: a program found there is one
+   a session can write."
   [worktree-path git-dirs git-env exec-path]
   (let [roots (vec (keep real-path (remove nil? (cons worktree-path git-dirs))))
         path  (str/split (str (get git-env "PATH")) #":" -1)
@@ -184,6 +183,7 @@
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
+     :project-runners (mapv re-pattern (:fix-helpers/project-runners @helper-rules))
      :worktree     (or (real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
      :roots        roots
      :home         home
@@ -283,9 +283,9 @@
    command, whose value is shell syntax, names a program that does not
    resolve outside the worktree and its git dirs, runs an interpreter
    that could load worktree code (`interpreter-refused?`, given every
-   word with the program it resolves to), or has a word naming a file
-   inside them. A blank value runs nothing; a git boolean where git takes one is
-   not a command."
+   word with the program it resolves to), has a word that is a project
+   runner, or has a word naming a file inside them. A blank value runs
+   nothing; a git boolean where git takes one is not a command."
   [ctx k value]
   (let [k (str k)
         bang? (str/starts-with? (str/trim (str value)) "!")
@@ -303,6 +303,8 @@
         (or (nil? resolved)
             (under? (:roots ctx) resolved)
             (interpreter-refused? ctx (cons program args) paths)
+            (boolean (some (fn [[w p]] (interpreter? (:project-runners ctx) w p))
+                           (map vector (cons program args) paths)))
             (boolean (some (partial inside-word? ctx) args)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
