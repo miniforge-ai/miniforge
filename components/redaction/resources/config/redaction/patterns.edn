@@ -101,10 +101,13 @@
   ;; quote character and backslash-escaped quotes are part of it. The
   ;; quotes may be escaped themselves, as in text that sits inside a
   ;; string literal or JSON string: GH_TOKEN=\"abc\". The value then runs
-  ;; to the next escaped quote, and not past a bare one, which ends the
-  ;; string around it. The possessive repeat (`++`) is on purpose: a
-  ;; plain one overflows the stack on a value of 50,000 characters.
-  "(?i)\\b[A-Za-z0-9_]*_(?:TOKEN|SECRET|PASSWORD|API_KEY)(?:\\\\?[\"'])?(?:=|:[ \\t]*)(?<q>\\\\?(?<c>[\"']))(?!\\$|\\[REDACTED\\]\\k<q>)(?<secret>(?:(?!\\k<q>)(?:\\\\{2}(?:\\\\{2}|\\\\[\"'])|\\\\.|(?!\\k<c>)[^\\\\\\n]))++)\\k<q>"
+  ;; to the next escaped quote, or to a bare one, which ends the string
+  ;; around it. In such a value a quote inside it is escaped again
+  ;; (`\\\"`), and so is a backslash; `\k<e>`, a backslash, matches only
+  ;; after an escaped opening quote. The possessive repeat (`++`) is on
+  ;; purpose: a plain one overflows the stack on a value of 50,000
+  ;; characters.
+  "(?i)\\b[A-Za-z0-9_]*_(?:TOKEN|SECRET|PASSWORD|API_KEY)(?:\\\\?[\"'])?(?:=|:[ \\t]*)(?<q>(?<e>\\\\)?(?<c>[\"']))(?!\\$|\\[REDACTED\\](?:\\k<q>|\\k<c>))(?<secret>(?:(?!\\k<q>)(?:\\k<e>\\\\(?:\\\\{2}|\\\\[\"'])|\\\\.|(?!\\k<c>)[^\\\\\\n]))++)(?:\\k<q>|\\k<c>)"
   ;; Unquoted value, or a quoted one whose closing quote was lost: runs
   ;; to whitespace or a quote, escaped or not.
   "(?i)\\b[A-Za-z0-9_]*_(?:TOKEN|SECRET|PASSWORD|API_KEY)(?:\\\\?[\"'])?(?:=|:[ \\t]*)(?:\\\\?[\"'])?(?!\\$|\\[REDACTED\\](?:\\\\?[\"']|\\s|$))(?<secret>(?:(?!\\\\[\"'])[^\\s'\"])++)"
@@ -113,7 +116,7 @@
   ;; `password = "hunter2hunter2"`, `self.api_key = 'abc...'`. Spaces
   ;; around `=` are allowed here because a quoted literal is required, so
   ;; `API_TOKEN = fetch()` and `password == "x"` still do not match.
-  "(?i)\\b[A-Za-z0-9_-]*(?:password|passwd|secret|api[_-]?key|token)[ \\t]*=[ \\t]*(?<q>\\\\?(?<c>[\"']))(?!\\$|\\[REDACTED\\]\\k<q>)(?<secret>(?:(?!\\k<q>)(?:\\\\{2}(?:\\\\{2}|\\\\[\"'])|\\\\.|(?!\\k<c>)[^\\\\\\n])){8,}+)\\k<q>"
+  "(?i)\\b[A-Za-z0-9_-]*(?:password|passwd|secret|api[_-]?key|token)[ \\t]*=[ \\t]*(?<q>(?<e>\\\\)?(?<c>[\"']))(?!\\$|\\[REDACTED\\](?:\\k<q>|\\k<c>))(?<secret>(?:(?!\\k<q>)(?:\\k<e>\\\\(?:\\\\{2}|\\\\[\"'])|\\\\.|(?!\\k<c>)[^\\\\\\n])){8,}+)(?:\\k<q>|\\k<c>)"
   ;; The password half of GitHub's x-access-token:<token> pair outside a
   ;; URL. Inside a URL the userinfo rule above has already removed it.
   "(?i)\\bx-access-token:(?!\\$|\\[REDACTED\\](?:\\\\?[\"']|[\\s@/]|$))(?<secret>(?:(?!\\\\[\"'])[^\\s@/'\"])++)"]}
