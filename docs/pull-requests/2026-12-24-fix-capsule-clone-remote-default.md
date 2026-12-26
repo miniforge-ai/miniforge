@@ -30,10 +30,10 @@ The error names the repository without a credential (`repo-name`), in
 its text and its `:repo` data. `git-remote` already strips userinfo
 from http(s) URLs, but not from an `ssh://user:password@` URL, a URL a
 remote helper wraps (`<transport>::<url>`), or any URL's query or
-fragment, which can hold a token. A URL with a scheme shows its host
-and path; a helper shows its transport, and its URL shown that way or
-`<address withheld>` for an opaque address; a local path shows as it
-is. An scp-like address is split where git splits it, at the first `:`
+fragment, which can hold a token. A URL with a scheme of git's own
+transports shows its host and path, and one with another scheme its
+scheme and `<address withheld>`; a helper shows its transport and
+`<address withheld>`; a local path shows as it is. An scp-like address is split where git splits it, at the first `:`
 outside the IPv6 brackets git allows, and shows `host:path` with no
 user. With no user and an `@` before the path's first `/`, as in
 `h:repo@v2:archive.git`, it is withheld: that spelling reads as
@@ -147,8 +147,8 @@ is: no system config and no `init.defaultBranch`.
       naming the repository.
    6. An empty bare remote: the typed error, with the catalog text.
    The component tests also cover `repo-name` for a helper wrapping a
-   URL with a password (helper, host and path), an opaque helper
-   address (withheld), a local path and an scp-like address with
+   URL and an opaque helper address (helper, and the address withheld),
+   a local path and an scp-like address with
    literal `@`, `?` and `#` (kept), and an scp-like address with
    `user:password@` (dropped); and `cloned-base-branch` keeping a
    branch name that ends in U+2003.
@@ -402,6 +402,49 @@ this change (3 failures); a mark before the last `@` shown (3); the
 query and fragment kept (6); the third slash kept (3); `file` read as
 the other schemes (1); `%40` shown (3); `%40` looked for in the whole
 address (2); the address left on several lines (10).
+
+### Sixth review's fixes, and `%40` before a query or fragment mark
+
+1. Thread 5062385778, a `?` or `#` before the userinfo's `@` in an
+   ssh:// URL: the commit above reads the authority before any cut and
+   withholds such an address.
+2. `url-name` looks for `%40` in the authority after its last literal
+   `@`, or in the whole authority when it has none, before any query or
+   fragment is cut. `ssh://bob:pw#x%40h/o/r.git` and its `?` form are
+   withheld; `https://h/o/r.git?x=%40`, with the `%40` after the first
+   `/`, still shows `h/o/r.git`. An address with no path whose query
+   holds `%40` is withheld.
+3. Thread 5062385794, helper addresses and other schemes: git passes a
+   remote helper's address to the helper as it is, and hands a URL of a
+   scheme it does not know to a helper named for that scheme. A helper
+   address now shows its transport and `<address withheld>`. A URL shows
+   its host and path only for a scheme in `url-schemes`, git's own
+   transports (http, https, ftp, ftps, ssh, git+ssh, ssh+git, git and
+   file), in any case; with another scheme it shows the scheme and
+   `<address withheld>`. The scheme pattern takes a leading digit, as
+   git's does.
+
+Tests: `test-a-remote-helper-s-address-is-withheld` (renamed from
+`test-a-remote-helper-address-is-shown-without-its-credential`) covers a
+helper wrapping a URL with a password, one wrapping a URL with a token
+in its path, and an opaque address. `test-a-url-of-another-scheme-shows-only-its-scheme`
+(new) covers `foo://` and `1foo://`, withheld, and `git+ssh`, `ssh+git`,
+`FTPS` and `git`, shown as host and path. The encoded-`@` test gains the
+two `%40` addresses and the query case. The line-separator test's
+U+2028 case uses an https URL, since a helper's address is now withheld
+whole.
+
+Results: the same 11 namespaces, 265 tests, 1287 assertions, 0
+failures, 0 errors; `capsule-clone-default-branch-test` now has 15, each
+under 1 ms. Mutants, each caught and restored: the scheme matched on the
+address cut at its first `?` or `#` (5 failures); a mark before the
+last `@` shown (3); the query and fragment kept (6); the third slash
+kept (3); `file` read as the other schemes (1); `%40` shown (5); `%40`
+looked for in the host cut at its first `?` or `#`, as before (2);
+`%40` looked for in the whole address (3); the address left on several
+lines (10); a helper's URL shown as before (2); a scheme that must start
+with a letter (1); every scheme shown as host and path (2); the scheme
+compared without its case folded (2).
 
 ## Deployment Plan
 

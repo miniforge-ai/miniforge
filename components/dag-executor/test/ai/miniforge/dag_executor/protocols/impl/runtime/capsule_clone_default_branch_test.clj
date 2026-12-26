@@ -51,15 +51,23 @@
         (is (= {:repo shown} (get-in r [:error :data])) url)
         (is (not (re-find #"4242|tok-|pass" (pr-str r))) url)))))
 
-(deftest ^{:stratum 0} test-a-remote-helper-address-is-shown-without-its-credential
-  (testing "given a helper wrapping a URL with a password → the helper, and
-            the URL's host and path"
-    (is (= "persistent-https::h/o/r.git"
-           (repo-address/repo-name "persistent-https::https://user:pw-4242@h/o/r.git?t=tok-4242"))))
-  (testing "given a helper with an opaque address → the helper, and the
-            address withheld"
-    (is (= (str "ext::" (messages/t :oci/address-withheld))
-           (repo-address/repo-name "ext::ssh -i key-4242 h %S o/r.git")))))
+(deftest ^{:stratum 0} test-a-remote-helper-s-address-is-withheld
+  (testing "given a helper wrapping a URL, or with an opaque address, which git
+            passes to the helper as it is → the helper, and the address withheld"
+    (doseq [[url transport] [["persistent-https::https://user:pw-4242@h/o/r.git?t=tok-4242" "persistent-https"]
+                             ["foo::https://h/tok-4242/r.git" "foo"]
+                             ["ext::ssh -i key-4242 h %S o/r.git" "ext"]]]
+      (is (= (str transport "::" (messages/t :oci/address-withheld)) (repo-address/repo-name url)) url))))
+
+(deftest ^{:stratum 0} test-a-url-of-another-scheme-shows-only-its-scheme
+  (testing "given a scheme git hands to a remote helper, one starting with a
+            digit included → the scheme, and the rest withheld"
+    (doseq [[url named] [["foo://h/tok-4242/r.git" "foo"] ["1foo://user:pw-4242@h/o/r.git" "1foo"]]]
+      (is (= (str named "://" (messages/t :oci/address-withheld)) (repo-address/repo-name url)) url)))
+  (testing "given a scheme of git's own transports, in any case → the host and path"
+    (doseq [url ["git+ssh://u:pw-4242@h/o/r.git" "ssh+git://u:pw-4242@h/o/r.git" "FTPS://u:pw-4242@h/o/r.git"
+                 "git://h/o/r.git"]]
+      (is (= "h/o/r.git" (repo-address/repo-name url)) url))))
 
 (deftest ^{:stratum 0} test-local-and-scp-paths-keep-their-literal-characters
   (testing "given a local path with @, ? and # → the path as it is"
@@ -90,8 +98,7 @@
             as its \\uXXXX escape"
     (doseq [[url shown] [["https://user:pw-4242@h/o\n/r.git" "h/o\\u000A/r.git"]
                          ["ssh://user:pw-4242@h/o/r.git\r" "h/o/r.git\\u000D"]
-                         ["persistent-https::https://user:pw-4242@h/o/r\u2028.git"
-                          "persistent-https::h/o/r\\u2028.git"]
+                         ["https://user:pw-4242@h/o/r\u2028.git" "h/o/r\\u2028.git"]
                          ["/tmp/o\u001b[2Kr" "/tmp/o\\u001B[2Kr"]
                          ["ext::ssh -i key-4242\nh %S o/r.git"
                           (str "ext::" (messages/t :oci/address-withheld))]

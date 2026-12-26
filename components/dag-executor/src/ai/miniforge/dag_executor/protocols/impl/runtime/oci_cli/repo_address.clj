@@ -78,6 +78,13 @@
       (messages/t :oci/address-withheld)
       (first (str/split (str (when-not at lead) host path) #"[?#]" 2)))))
 
+(def ^{:stratum 0} url-schemes
+  "The schemes of git's own transports, whose URLs carry a credential in
+   the userinfo, query or fragment that `url-name` drops. git hands any
+   other scheme's URL to a remote helper, which reads it in a form of its
+   own."
+  #{"http" "https" "ftp" "ftps" "ssh" "git+ssh" "ssh+git" "git" "file"})
+
 (defn ^{:stratum 0} single-line
   "S with each control character and Unicode line or paragraph separator
    written as its \\uXXXX escape, so a name shown in an error stays on one
@@ -89,26 +96,28 @@
 
 (defn ^{:stratum 1} shown-name
   "REPO-URL as text may show it, with no credential. A URL with a scheme
-   shows its host and path, with no scheme, userinfo, query or fragment
-   (`url-name`). An scp-like `[user@]host:path` shows as `scp-name` gives
-   it, and a local path as it is: `@`, `?` and `#` are literal in both. A
-   remote-helper address, `<transport>::<address>`, shows its transport
-   and its address, shown this way when it is a URL with a scheme, else
-   withheld, since an opaque address can hold anything. `git-remote`
-   strips userinfo from http(s) URLs only; an ssh:// URL or a helper's
-   URL can still carry a password, and any URL a token in its query.
-   Each pattern matches across line separators."
+   in `url-schemes` shows its host and path, with no scheme, userinfo,
+   query or fragment (`url-name`); with another scheme, which git, like
+   this, lets start with a digit, it shows its scheme and the rest
+   withheld. A remote-helper address, `<transport>::<address>`, shows its
+   transport and the address withheld: git passes the address to the
+   helper as it is, so any part of it can hold a credential. An scp-like
+   `[user@]host:path` shows as `scp-name` gives it, and a local path as
+   it is: `@`, `?` and `#` are literal in both. `git-remote` strips
+   userinfo from http(s) URLs only; an ssh:// URL can still carry a
+   password, and any URL a token in its query. Each pattern matches
+   across line separators."
   [repo-url]
   (let [url    (str repo-url)
         helper (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
-        scheme (re-matches #"(?is)([a-z][a-z0-9+.-]*)://(.*)" url)
+        scheme (re-matches #"(?is)([a-z0-9][a-z0-9+.-]*)://(.*)" url)
         scp    (scp-split url)]
     (cond
-      helper (let [[_ transport address] helper]
-               (str transport "::" (if (re-matches #"(?is)[a-z][a-z0-9+.-]*://.*" address)
-                                     (shown-name address)
-                                     (messages/t :oci/address-withheld))))
-      scheme (url-name (nth scheme 1) (nth scheme 2))
+      helper (str (nth helper 1) "::" (messages/t :oci/address-withheld))
+      scheme (let [[_ named rest] scheme]
+               (if (url-schemes (str/lower-case named))
+                 (url-name named rest)
+                 (str named "://" (messages/t :oci/address-withheld))))
       scp    (scp-name scp)
       :else  url)))
 
