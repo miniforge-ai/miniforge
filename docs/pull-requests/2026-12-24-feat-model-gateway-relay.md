@@ -10,8 +10,8 @@
 
 Adds the model gateway's relay: `relay!` sends a request the gateway accepted to the upstream with the
 credential header swapped in, then relays the response back to the capsule under N11-delta-2 §5.8.6 and
-§5.8.7. It builds on the pure rules in #3325 and is stacked on it. The HTTP server and entry point that call
-`relay!` come in the next PR.
+§5.8.7. It builds on the pure rules in #3325. The HTTP server and entry point that call `relay!` come in the
+next PR.
 
 ## Motivation
 
@@ -72,7 +72,7 @@ never looks complete, and a refused or failed response carries none of the upstr
       93 ms, except that ninth process at 87 to 189 ms and one run of another at 149 ms.
    2. babashka 1.13.231 in the gateway image, on a podman machine with 5 CPUs, four processes: cold 21 to 39 ms,
       warm 16 to 35 ms.
-   3. The JVM, through the shared queue: 30.7 ms, once, after the plain test run.
+   3. The JVM, through the shared queue: 30.7 ms and 37.7 ms, in two runs, each after the plain test run.
 
    On the host, the sweep's typical 45 to 70 ms passes 100 ms under the load the host usually has. The brick keeps one
    split per form, before its last byte, which `bb test:graalvm` runs under babashka too: 1.5 to 2.8 ms on the
@@ -80,6 +80,8 @@ never looks complete, and a refused or failed response carries none of the upstr
    388.8 ms on the JVM. The `:integration` alias of `projects/miniforge/deps.edn` gains the model gateway's test
    directory for the relay test's helpers, which are now public, and `test_runner_test`'s list of that alias's
    roots gains it too.
+7. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet adds the relay, which nothing
+   but its tests calls.
 
 ## Testing Plan
 
@@ -127,8 +129,9 @@ No runtime change: nothing loads the component yet.
 ## Related Issues/PRs
 
 1. #3315 — N11-delta-2 §5.8 spec.
-2. #3359 — defines an event's size without line terminators; it merges before this PR.
-3. #3325 — the gateway's request and response rules; this PR is stacked on it.
+2. #3359, merged — defines an event's size without line terminators, and put Annex A on main; each gateway PR
+   updates it for what it adds.
+3. #3325, merged — the gateway's request and response rules.
 4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
 
 ## Checklist
