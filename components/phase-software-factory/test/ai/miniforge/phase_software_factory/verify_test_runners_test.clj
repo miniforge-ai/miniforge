@@ -70,6 +70,7 @@
    ["go test -fuzz matched no target, in one directory and in a list"
     "testing: warning: no fuzz tests to fuzz\nPASS\nok  \ta/b\t0.01s\nok  \ta/c\t0.01s [no fuzz tests to fuzz]\n"]
    ["go test found no test files" "?   \tacme/pay\t[no test files]\n"]
+   ["Cargo and clojure.test found no test, then no changed brick" "test result: ok. 0 passed; 0 failed\nRan 0 tests containing 0 assertions.\n0 failures, 0 errors.\nNo changed bricks\n"]
    ["Maven skipped every test" "[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 2\n"]])
 
 (def ^{:stratum 0} ^:private unreadable-runs
@@ -170,7 +171,7 @@
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
    ["pytest, then Cargo with no tests" (str "=== 10 passed in 0.10s ===\n" empty-cargo-run) 10]
    ["Cargo whose test prints a clojure.test failure" (str clojure-failure cargo-run) 7]
-   ["pytest, then Jest" "=== 2 passed in 0.01s ===\nTests:       5 passed, 5 total\n" 7]
+   ["a workspace with nothing to test, pytest, then Jest" "docs:test: nothing to test\n=== 2 passed in 0.01s ===\nTests:       5 passed, 5 total\n" 7]
    ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\nTotal Errors 1 error, fixed\n" 2]])
 
 (def ^{:stratum 1} ^:private broken-runs
@@ -189,8 +190,7 @@
    ["Cargo, a test binary that crashed" (str cargo-run "running 1 test\n" cargo-crash)]
    ["Cargo crashed before any summary, then pytest passed" (str "running 1 test\n=== 2 passed in 0.01s ===\n" cargo-crash)]
    ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
-   ["Cargo crashed in one workspace while another ran its tests"
-    (str "a:test: running 7 tests\nb:test: " cargo-crash "a:test: " cargo-run)]
+   ["Cargo crashed in one workspace while another ran its tests" (str "a:test: running 7 tests\nb:test: " cargo-crash "a:test: " cargo-run)]
    ["pytest stopped, behind two prefixes" "=== 2 passed in 0.01s ===\napi:test: a/b test: !! Interrupted: 1 error !!\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed" (str cargo-run clojure-run cargo-crash)]
@@ -202,12 +202,12 @@
 (deftest ^{:stratum 1} test-a-run-without-tests-does-not-pass
   (doseq [[given output] untested-runs]
     (testing (str "given " given " → no test is counted and the gate fails")
-      (is (= 0 (:test-count (verify/parse-test-output output 0))))
+      (is (= [false 0] ((juxt :passed? :test-count) (verify/parse-test-output output 0))))
       (is (not (tests-pass? (entered output 0)))))))
 
 (deftest ^{:stratum 1} test-unreadable-output-does-not-pass
   (doseq [[given output] unreadable-runs]
-    (testing (str "given " given " and exit 0 → verify fails and says it could not count tests")
+    (testing (str "given " given " and exit 0 → verify fails and says it counted no test")
       (let [ctx (entered output 0)]
         (is (= [true output] ((juxt :parse-error? :output) (verify/parse-test-output output 0))))
         (is (str/starts-with? (get-in ctx [:phase :result :summary])
@@ -300,7 +300,7 @@
     (testing (str "given a passing " runner " run → verify and its gate pass with the tests counted")
       (let [parsed (verify/parse-test-output output 0)
             ctx    (entered output 0)]
-        (is (true? (:passed? parsed)))
+        (is (= [true nil] ((juxt :passed? :no-tests?) parsed)))
         (is (= tests (:test-count parsed)))
         (is (= output (:output parsed)) "the output is kept as printed")
         (is (= (messages/t :verify/tests-passed {:pass-count tests})

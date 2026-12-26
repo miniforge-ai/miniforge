@@ -126,6 +126,11 @@
   [text]
   (peek (str/split text config/own-summary-pattern -1)))
 
+(defn- ^{:stratum 0} conclusive?
+  "Whether a result shows a failure, or a test or a package that passed."
+  [{:keys [passed? test-count package-count] :or {package-count 0}}]
+  (or (not passed?) (pos? (+ test-count package-count))))
+
 (defn ^{:stratum 0} verify-passed-message
   "What passed. A package whose tests were not counted is called a package."
   [{:keys [test-count package-count] :or {test-count 0 package-count 0}}]
@@ -217,11 +222,8 @@
 (defn ^{:stratum 2} parse-test-output
   "Parse a test run's output. A test summary wins over a runner's no-work
    line: a multi-command run can print both, and the summary counts the
-   tests that ran. A clojure.test run stopped before its first summary shows
-   only its failure headers, which count as one. Each workspace's lines are
-   read on their own, and one with no summary is left out. Cargo and
-   clojure.test summaries count anywhere, other runners' only in `rest-text`.
-   Both texts are plain: colors are taken out once, as a log can be long."
+   tests that ran. Cargo and clojure.test summaries count anywhere in the `plain`
+   text, other runners' only in `rest-text`. A workspace's lines are read apart."
   ([output exit-code]
    (let [plain (runner-tally/plain-text output)] (parse-test-output output plain plain exit-code)))
   ([output plain rest-text exit-code]
@@ -236,18 +238,17 @@
          others   (runner-tally/tally later)
          stopped? (and (not clojure?) (some pos? (header-counts later)))
          no-work? (re-find config/no-work-pattern plain)
-         others?  (and others (or (not no-work?) (:broken? others) (some pos? (vals (dissoc others :broken?)))))
          rests    (runner-tally/by-workspace later)
          prefixed (for [[prefix text] (runner-tally/by-workspace plain)]
                     (parse-test-output text text (get rests prefix "") exit-code))
          idle?    (if (seq prefixed) (every? :no-tests? prefixed) no-work?)
          results  (cond-> (into own (remove (some-fn :parse-error? :no-tests?)) prefixed)
                     stopped? (conj (parse-unsummarized later exit-code))
-                    others?  (conj (parse-tally others output exit-code)))]
+                    others   (conj (parse-tally others output exit-code)))]
      (cond
-       (seq results) (combined-result results output exit-code)
-       idle?         (parse-no-tests output exit-code)
-       :else         (assoc (parse-unsummarized rest-text exit-code) :output output)))))
+       (some conclusive? results) (combined-result results output exit-code)
+       (and idle? (empty? own))   (parse-no-tests output exit-code)
+       :else (assoc (parse-unsummarized rest-text exit-code) :output output)))))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond

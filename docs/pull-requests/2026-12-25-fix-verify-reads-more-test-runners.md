@@ -17,8 +17,9 @@ Verify passes a run only when it can count tests, and it could count only
 clojure.test and Cargo. A passing pytest, Jest, Go or Maven run was marked
 failed and sent back to implement, which had nothing to fix.
 
-The rule itself stays. Exit 0 with no summary that verify can read fails, and
-the `:tests-pass` gate fails a run that counted no tests.
+The rule itself stays: exit 0 alone does not pass. Verify now applies it too, so
+it no longer rests on the `:tests-pass` gate alone. A run in which no test or
+package passed fails, unless its runner reported nothing to test.
 
 ## Changes in Detail
 
@@ -49,7 +50,7 @@ the `:tests-pass` gate fails a run that counted no tests.
    Verify takes the name off and reads each workspace's lines on their own, so
    workspaces that print at the same time are not mixed up. A workspace's Cargo
    or clojure.test summary counts wherever it is in the output.
-5. The message for output that verify cannot read names the runners it reads.
+5. The message for a run with no counted test names the runners verify reads.
 6. The user guide lists the runners, describes `:spec/test-command`, and says
    how to use any other runner.
 
@@ -90,6 +91,9 @@ the `:tests-pass` gate fails a run that counted no tests.
 10. A run that says "No changed bricks" fails if a workspace in it printed
     something else and no summary. It also fails if a runner in it reported an
     error, even when no test ran, as when a skipped test's teardown fails.
+11. A run whose summaries count 0 tests now fails in verify. Before, verify said
+    "All 0 test(s) passed", and only the `:tests-pass` gate failed the run. A
+    workflow that left that gate out went on.
 
 ## Limits
 
@@ -173,7 +177,7 @@ None. The change takes effect with the next release.
 ## Checklist
 
 1. A passing run of each runner passes verify and the `:tests-pass` gate.
-2. A run with no counted test still fails the gate.
+2. A run with no counted test fails verify, and still fails the gate.
 3. The existing verify tests pass. Verify results that tests make by hand now
    carry `:pass-count`, as real ones do.
 4. The user guide lists what verify reads.
