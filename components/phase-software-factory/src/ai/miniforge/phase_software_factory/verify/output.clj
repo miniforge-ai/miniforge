@@ -133,24 +133,22 @@
 (defn ^{:stratum 0} verify-passed-message
   "What passed. A package whose tests were not counted is called a package."
   [{:keys [test-count package-count] :or {test-count 0 package-count 0}}]
-  (let [tests (- test-count package-count)]
-    (messages/t (cond
-                  (zero? package-count) :verify/tests-passed
-                  (zero? tests)         :verify/packages-passed
-                  :else                 :verify/tests-and-packages-passed)
-                {:pass-count tests :package-count package-count})))
+  (messages/t (cond
+                (zero? package-count) :verify/tests-passed
+                (zero? test-count)    :verify/packages-passed
+                :else                 :verify/tests-and-packages-passed)
+              {:pass-count test-count :package-count package-count}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} parse-tally
   "The result of a run whose summaries `runner-tally` counted. These runners
-   count tests, not assertions, so both fields hold the tests. A package whose
-   tests are not counted counts as one, and `:package-count` tells how many."
+   count tests, not assertions, so both fields hold the tests. `:package-count`
+   holds the packages whose tests could not be counted."
   [{:keys [tests packages failures errors broken?]} output exit-code]
   (let [clean?  (and (zero? failures) (zero? errors))
-        passed? (and clean? (not broken?) (zero? exit-code))
-        ran     (+ tests packages)]
-    (cond-> (result/summary passed? ran ran failures errors output)
+        passed? (and clean? (not broken?) (zero? exit-code))]
+    (cond-> (result/summary passed? tests tests failures errors output)
       (pos? packages) (assoc :package-count packages)
       (and clean? (not passed?)) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
@@ -219,7 +217,7 @@
         later    (if (some (comp pos? :test-count) own) (after-last-summary output) output)
         others   (runner-tally/tally later)
         stopped? (and (not clojure?) (some pos? (header-counts later)))
-        no-work? (re-find (if others config/no-work-line-pattern config/no-work-pattern) output)
+        no-work? (re-find config/no-work-pattern output)
         others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
         results  (cond-> own
                    stopped? (conj (assoc (parse-unsummarized later exit-code) :output output))

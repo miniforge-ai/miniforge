@@ -113,6 +113,12 @@
       (is (false? (:passed? result)))
       (is (= :no-tests-ran (-> result :errors first :type))))))
 
+(deftest ^{:stratum 1} packages-without-a-test-count-pass-test
+  (testing "given a verify whose runner named packages, not tests → a pass that
+            counts packages, and no tests"
+    (is (= {:passed? true :test-count 0 :pass-count 0 :package-count 2}
+           (gate-test/check-tests-pass nil (verify-ctx (zero-test-result {:package-count 2})))))))
+
 (deftest ^{:stratum 1} runner-reported-nothing-to-test-passes-with-warning-test
   (testing "a change-aware runner that reports nothing to test (:no-tests?)
             passes, and the gate records that no test ran"

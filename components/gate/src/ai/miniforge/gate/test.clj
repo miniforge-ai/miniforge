@@ -53,7 +53,9 @@
   "Judge a test-bearing phase result. Fails on any failing test, on a phase
    :status :error with no failing tests (parse error, crashed or timed out
    test command), and on a success that counted no tests — a verify that
-   could not count its tests has not passed them. The one zero-test pass is
+   could not count its tests has not passed them. A package that passed
+   without a count of its tests (`:package-count`, as from `go test` without
+   -v) is evidence too. The one zero-test pass is
    a change-aware runner reporting nothing to test (`:no-tests?`), recorded
    as a :nothing-to-test warning, unless the task was reported already done
    (`:already-done-claim?`): a claim no test ran for is not verified. The
@@ -63,6 +65,8 @@
   (let [metrics    (:metrics result)
         fail-count (get metrics :fail-count 0)
         pass-count (get metrics :pass-count 0)
+        packages   (get metrics :package-count 0)
+        none-ran?  (zero? (+ pass-count packages))
         failures   (vec (get metrics :failures []))]
     (cond
       (pos? fail-count)
@@ -86,7 +90,7 @@
                               (messages/t :tests-pass/verify-error))
                  :failures failures}]}
 
-      (and (zero? pass-count) (:no-tests? metrics) (:already-done-claim? metrics))
+      (and none-ran? (:no-tests? metrics) (:already-done-claim? metrics))
       {:passed? false
        :pass-count 0
        :fail-count 0
@@ -94,14 +98,14 @@
                  :message (messages/t :tests-pass/claim-untested)
                  :failures failures}]}
 
-      (and (zero? pass-count) (:no-tests? metrics))
+      (and none-ran? (:no-tests? metrics))
       {:passed? true
        :test-count 0
        :pass-count 0
        :warnings [{:type :nothing-to-test
                    :message (messages/t :tests-pass/nothing-to-test)}]}
 
-      (zero? pass-count)
+      none-ran?
       {:passed? false
        :pass-count 0
        :fail-count 0
@@ -110,9 +114,10 @@
                  :failures failures}]}
 
       :else
-      {:passed? true
-       :test-count pass-count
-       :pass-count pass-count})))
+      (cond-> {:passed? true
+               :test-count pass-count
+               :pass-count pass-count}
+        (pos? packages) (assoc :package-count packages)))))
 
 (defn- ^{:stratum 0} check-artifact-test-results
   "Judge the legacy artifact-metadata shape; nil results fail."

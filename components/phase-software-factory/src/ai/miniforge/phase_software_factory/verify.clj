@@ -546,6 +546,9 @@
         metrics    (cond-> (phase/test-metrics pass-count
                                                 fail-count
                                                 (get test-results :output ""))
+                     ;; Packages that passed without a count of their tests.
+                     (:package-count test-results)
+                     (assoc :package-count (:package-count test-results))
                      (:parse-error? test-results)
                      (assoc :parse-error? true)
                      (:output-limit? test-results)

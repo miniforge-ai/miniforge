@@ -32,8 +32,8 @@
   "FAIL in (t1) (a_test.clj:3)\nexpected: 1\n")
 
 (def ^{:stratum 0} ^:private cargo-crash
-  "What Cargo prints to stderr, which verify reads after stdout, when a test
-   binary crashes."
+  "What Cargo prints when a test binary crashes. It goes to stderr, which verify
+   reads after stdout unless the command joins the two."
   "error: test failed, to rerun pass `--test crash`\n")
 
 (def ^{:stratum 0} ^:private compile-error
@@ -71,6 +71,12 @@
    ["pytest expected every test to fail, so may have run none" "=== 1 xfailed in 0.01s ===\n"]
    ["pytest skipped a test because it had `nothing to test`"
     "SKIPPED [1] test_a.py:3: nothing to test\n1 skipped in 0.01s\n"]
+   ["pytest skipped tests whose reasons, and a test's print, quote other runners"
+    (str "1 passed in 0.01s on the previous attempt\n"
+         "SKIPPED [1] a.py:3: Tests: 2 passed, 2 total\n"
+         "SKIPPED [1] a.py:4:       Tests  2 passed (2)\n"
+         "SKIPPED [1] a.py:5: Tests run: 2, Failures: 0, Errors: 0, Skipped: 0\n"
+         "SKIPPED [1] a.py:6: test result: ok. 2 passed; 0 failed\n4 skipped in 0.01s\n")]
    ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]
    ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
@@ -83,6 +89,7 @@
   "[case output] that no runner's summary matches."
   [["prose about tests" "All 12 tests passed, 3 packages in 0.5s\n"]
    ["a line shaped like pytest's" "3 packages in 0.50s\n"]
+   ["pytest -qq and its skip reason" "SKIPPED [1] test_a.py:3: nothing to test\n"]
    ["a Maven class line without the totals"
     "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in acme.ATest\n"]])
 
@@ -127,8 +134,13 @@
          "Snapshots:   0 total\nTime:        0.5 s\nRan all test suites.\n")
     5]
    ["Jest in two workspaces"
-    "web:test: Tests:       3 passed, 3 total\napi:test: Tests:       4 passed, 4 total\n"
-    7]
+    (str "web:test: Tests:       3 passed, 3 total\npackages/api test: Tests:       4 passed, 4 total\n"
+         "[@acme/ui]: Tests:       1 passed, 1 total\n")
+    8]
+   ["pytest whose tests quote other runners' failures"
+    (str "saw Test Suites: 1 failed, 1 total\nTest Suites: 1 failed\nsaw  Test Files  1 failed (1)\n"
+         "saw [INFO] BUILD FAILURE\n=== 2 passed in 0.01s ===\n")
+    2]
    ["Vitest"
     " Test Files  1 passed (1)\n      Tests  3 passed | 1 expected fail | 1 skipped (5)\n   Start at  10:00:00\n"
     4]
@@ -150,7 +162,7 @@
    ["Cargo, then clojure.test" (str cargo-run clojure-run) 12]
    ["clojure.test, then pytest" (str clojure-run "=== 2 passed in 0.01s ===\n") 7]
    ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
-   ["Cargo whose test prints Cargo's error" (str cargo-crash cargo-run) 7]
+   ["Cargo whose test prints Cargo's error" (str "running 7 tests\n" cargo-crash cargo-run) 7]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
    ["pytest, then Cargo with no tests" (str "=== 10 passed in 0.10s ===\n" empty-cargo-run) 10]
    ["Cargo whose test prints a clojure.test failure" (str clojure-failure cargo-run) 7]
@@ -187,7 +199,11 @@
    ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed"
-    (str cargo-run clojure-run cargo-crash)]])
+    (str cargo-run clojure-run cargo-crash)]
+   ["Cargo crashed, then clojure.test passed, with joined streams"
+    (str cargo-run "running 1 test\n" cargo-crash clojure-run)]
+   ["Cargo crashed, then its next binary passed, with joined streams"
+    (str "running 1 test\n" cargo-crash "running 7 tests\n" cargo-run)]])
 
 (deftest ^{:stratum 1} test-a-failing-run-fails-with-its-counts
   (doseq [[runner output exit-code failures errors] failing-runs
@@ -228,7 +244,8 @@
             :verify/tests-and-packages-passed {:pass-count 2 :package-count 1}]]]
     (testing (str "given " given " → a package whose tests are not counted is counted, and named as one")
       (let [ctx (entered output 0)]
-        (is (= (reduce + (vals counts)) (:test-count (verify/parse-test-output output 0))))
+        (is (= (merge {:pass-count 0} counts)
+               (select-keys (get-in ctx [:phase :result :metrics]) [:pass-count :package-count])))
         (is (= (messages/t message-key counts) (get-in ctx [:phase :result :summary])))
         (is (tests-pass? ctx))))))
 

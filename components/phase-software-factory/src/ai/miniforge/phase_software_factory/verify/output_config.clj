@@ -28,19 +28,18 @@
    same numbers, is not counted a second time."
   #"(?m)^(\d+) failures?,\s*(\d+) errors?")
 
-(def ^{:stratum 0} own-summary-pattern
-  "The end of a clojure.test or Cargo summary: clojure.test's counts as in
-   `namespace-summary-pattern`, or Cargo's line for one test binary."
-  #"(?m)^\d+ failures?,\s*\d+ errors?|test result: [^\n]*")
+(def ^{:stratum 0} line-start
+  "The start of a line, for a pattern's text, after the prefix that a workspace
+   tool can add: `web:test: `, `packages/web test: ` or `[web]: `. A skip reason
+   or a log message that quotes a runner has other text before it."
+  "(?m)^(?:(?:\\[[\\w@./:-]+\\]:?|[\\w@./:-]+(?: test[\\w:-]*)?:) +)?")
 
 (def ^{:stratum 0} no-work-pattern
-  "A change-aware runner's claim that the change has nothing to test."
-  #"(?i)No changed bricks|No changed or affected projects|nothing to test")
-
-(def ^{:stratum 0} no-work-line-pattern
-  "`no-work-pattern` at the start of a line, after at most a mark such as `✓`.
-   A skipped test's reason can hold the same words, further into its line."
-  #"(?im)^[^\w\n]{0,9}(?:No changed bricks|No changed or affected projects|nothing to test)")
+  "A change-aware runner's claim that the change has nothing to test, at the
+   start of a line, after at most color codes, marks such as `✓` and a tag such
+   as `[info]`. A skipped test's reason can hold the same words, further into
+   its line."
+  #"(?im)^(?:\u001b\[[\d;]*m|[^\w\n]){0,20}(?:\[\w+\] *)?(?:No changed bricks|No changed or affected projects|nothing to test)")
 
 (def ^{:stratum 0} failure-header-pattern
   "One clojure.test failure header: `FAIL in (test-name) (file:line)` or
@@ -103,5 +102,12 @@
    broken shared namespace fails every test namespace that requires it;
    five shows the pattern without flooding the implementer prompt."
   5)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} own-summary-pattern
+  "The end of a clojure.test or Cargo summary: clojure.test's counts as in
+   `namespace-summary-pattern`, or Cargo's line for one test binary."
+  (re-pattern (str "(?m)^\\d+ failures?,\\s*\\d+ errors?|" line-start "test result: [^\\n]*")))
 
 (comment ::test-output-contract)
