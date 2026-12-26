@@ -1,0 +1,61 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-http.handler
+  "API surface class 2. Handle one signed local request."
+  (:require
+   [ai.miniforge.sandbox-http.local :as local]
+   [ai.miniforge.sandbox-http.response :as response]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.io InputStream)
+   (java.nio.file Path)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} dispatch! [{:keys [owner path limit perform!]} raw]
+  (if (and (response/plain? raw) (instance? InputStream (:body raw)))
+    (let [bytes (.readNBytes ^InputStream (:body raw) (int (inc limit)))]
+      (if (> (alength bytes) limit)
+        (response/empty-reply 413)
+        (let [request (local/read-local owner path limit (assoc raw :body bytes))]
+          (if (int? request)
+            (response/empty-reply request)
+            (response/render request (perform! request))))))
+    (response/empty-reply 401)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} handle
+  "Supply a bounded raw request with header pairs, exact target and body stream.
+   The transport owns framing, timeouts and closing. The service must authorize
+   each request, fence delivery and supply only bounded, safe projections.
+   A 503 may follow an accepted mutation. Never dispatch an implicit retry."
+  [settings raw]
+  (try+
+    (let [{:keys [owner path limit perform!]} (when (response/plain? settings) settings)]
+      (if (and (response/plain? owner) (instance? Path path)
+               (pos-int? limit) (< limit Integer/MAX_VALUE) (fn? perform!))
+        (dispatch! settings raw)
+        (response/empty-reply 503)))
+    (catch InterruptedException _
+      (let [answer (response/empty-reply 503)]
+        (.interrupt (Thread/currentThread))
+        answer))
+    (catch Exception _ (response/empty-reply 503))))
+
+(comment (handle {} nil))

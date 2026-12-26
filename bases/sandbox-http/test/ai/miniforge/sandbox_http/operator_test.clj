@@ -38,10 +38,10 @@
      :identity/principal {:principal/id fixture/id :principal/tenant-id tenant
                           :principal/kind :human :principal/display-name "Owner"}}))
 
-(defn- ^{:stratum 0} permissions [mode]
+(defn ^{:stratum 0} permissions [mode]
   (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString mode))]))
 
-(defn- ^{:stratum 0} sign [credential {:keys [method target body] :as raw}]
+(defn ^{:stratum 0} sign [credential {:keys [method target body] :as raw}]
   (let [timestamp (str (.getEpochSecond (Instant/now)))
         digest (.digest (MessageDigest/getInstance "SHA-256") ^bytes body)
         request {:request/method method :request/target target
