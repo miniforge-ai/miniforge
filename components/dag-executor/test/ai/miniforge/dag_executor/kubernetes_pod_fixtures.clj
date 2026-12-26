@@ -17,13 +17,24 @@
                             {"serviceAccountToken" {"path" "token"}}]}})
 
 (def ^{:stratum 0} secret-placements
-  "Each way a pod spec can draw on a Secret, as `[key items]`: `items` to
-   add to the pod spec's `key` list. A volume shape goes in `volumes`; an
-   env or envFrom shape goes in a new container under each container key."
+  "Each way a pod spec can draw on a Secret or another credential, as
+   `[key items]`: `items` to add to the pod spec's `key` list. A volume
+   shape goes in `volumes`; an env or envFrom shape goes in a new container
+   under each container key. The volume types after the Secret ones can
+   hold a credential without naming a Secret; `futureKind` stands for one
+   Kubernetes has not added yet."
   (vec (for [[key item] [["volumes" {"name" "injected" "secret" {"secretName" "FAKE-secret"}}]
                          ["volumes" {"name" "injected"
                                      "projected" {"sources" [{"configMap" {"name" "public"}}
                                                              {"secret" {"name" "FAKE-secret"}}]}}]
+                         ["volumes" {"name" "injected"
+                                     "projected" {"sources" [{"podCertificate" {"signerName" "example.com/s"}}]}}]
+                         ["volumes" {"name" "injected" "csi" {"driver" "secrets-store.csi.k8s.io"}}]
+                         ["volumes" {"name" "injected" "hostPath" {"path" "/var/lib/kubelet/pods"}}]
+                         ["volumes" {"name" "injected" "persistentVolumeClaim" {"claimName" "public"}}]
+                         ["volumes" {"name" "injected" "ephemeral" {"volumeClaimTemplate" {}}}]
+                         ["volumes" {"name" "injected" "nfs" {"server" "example.com" "path" "/"}}]
+                         ["volumes" {"name" "injected" "futureKind" {}}]
                          ["env" {"name" "INJECTED" "valueFrom" {"secretKeyRef" {"name" "FAKE-secret" "key" "k"}}}]
                          ["envFrom" {"secretRef" {"name" "FAKE-secret"}}]]
              list-key   (if (= "volumes" key) ["volumes"] ["containers" "initContainers" "ephemeralContainers"])]
