@@ -53,10 +53,19 @@
       2 (when (and (= "--cursor" flag) (reference cursor)) (conj prefix cursor))
       nil)))
 
+(defn- ^{:stratum 1} events [id [flag cursor after n :as args]]
+  (case (count args)
+    0 [:events id]
+    4 (when (and (= "--cursor" flag) (reference cursor) (= "--after" after)
+                 (re-matches #"0|[1-9][0-9]{0,15}" n))
+        (let [position (parse-long n)]
+          (when (<= position 9007199254740991) [:events id cursor position])))
+    nil))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read-command [args input limit]
-  (when (and (vector? args) (<= 1 (count args) 4) (every? string? args)
+  (when (and (vector? args) (<= 1 (count args) 6) (every? string? args)
              (instance? InputStream input) (pos-int? limit) (< limit Integer/MAX_VALUE))
     (let [[name arg & more] args
           verb (verbs name)
@@ -69,7 +78,7 @@
         (:events :status :cancel)
         (when-let [id (operation-id arg)]
           (case verb
-            :events (page [verb id] more)
+            :events (events id more)
             :status (when-not (seq more) [verb id])
             :cancel (mutation [verb id] more input limit)))
         (:plan :create) (mutation [verb] (rest args) input limit)

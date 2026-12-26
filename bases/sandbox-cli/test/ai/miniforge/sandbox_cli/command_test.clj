@@ -35,7 +35,7 @@
                            [["list" "--cursor" "x"] [:list "x"]]
                            [["inspect" "demo"] [:inspect "demo"]]
                            [["status" (str id)] [:status id]]
-                           [["events" (str id) "--cursor" "x"] [:events id "x"]]
+                           [["events" (str id)] [:events id]]
                            [["activity" "demo"] [:activity "demo"]]]]
     (let [input (ByteArrayInputStream. payload)]
       (is (= expected (command/read-command args input 100)))
@@ -69,3 +69,12 @@
     (is (nil? (command/read-command ["plan" "--key" "abc"] input 4)))
     (is (= (- (alength payload) 5) (.available input))))
   (is (nil? (command/read-command ["plan" "--key" "abc"] (ByteArrayInputStream. (byte-array 0)) 4))))
+
+(deftest ^{:stratum 1} require-the-watermark-for-event-resumption
+  (let [prefix ["events" (str id) "--cursor" "--help"]
+        parse #(command/read-command % (ByteArrayInputStream. payload) 100)]
+    (is (nil? (parse prefix)))
+    (doseq [n ["-1" "00" "9007199254740992" "0.5" "1e2" " 5" "9223372036854775808"]]
+      (is (nil? (parse (conj prefix "--after" n)))))
+    (doseq [n [0 1 9007199254740991]]
+      (is (= [:events id "--help" n] (parse (conj prefix "--after" (str n))))))))
