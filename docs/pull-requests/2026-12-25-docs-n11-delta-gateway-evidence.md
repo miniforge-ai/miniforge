@@ -62,10 +62,17 @@ Three additions to N11-delta-2 §5.8, the model gateway, which #3315 specified, 
       acquires, as `mf run --sandbox` does.
    4. Forge credentials: `git-network-command?` is in `oci_cli/git_credentials.clj`, and `exec-in-pod` is in
       `protocols/impl/kubernetes_exec.clj` and reads only `:timeout-ms` from its options.
-   5. Registry: §8.1 now names three capabilities, not two.
+   5. Registry: §8.1 now names three capabilities, not two. Podman declares `:network-modes/isolated` with its
+      create options and qualification facts (#3316); the other two are not declared. `check-isolated` checks it,
+      and nothing but its tests calls it.
    6. Naming and release: the launch-attempt label of #3253. The environment record keeps `:container-id` and
       `:container-name`, not the launch-attempt id, and `release-environment!` removes the capsule by name.
-   7. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false`, and the executor checks that
+      `create-network!` and `remove-network!` exist (#3316), and no acquisition or release calls them.
+   7. Model gateway: what main holds and what has no caller yet. #3316's network functions in
+      `oci_cli/network.clj`; #3325's `components/model-gateway`, which the miniforge project lists and no brick
+      requires; and the gateway image, which `task-runner-images` lists (#3318), so `ensure-all-images!` builds it
+      by name when it is missing. No code creates a gateway or a gateway token, or reads the `:gateway` map.
+   8. Kubernetes: the dag-executor Job sets `automountServiceAccountToken: false`, and the executor checks that
       the server's Job and Pod still set it and project no service-account token (#3192).
       `agent-environment-kubernetes` creates NetworkPolicies for keyed namespaces (#2866) and for hosted placements
       (#3133), and `projects/job-service` also uses it.
@@ -103,7 +110,7 @@ Docs only. markdownlint passes. Each claim was checked against the code:
    2. http-kit's `server-stop!` with a 3 s `:timeout` returned after 1 ms while an `as-channel` response was
       still pending, and the client got no response. Stopping the server therefore does not wait for a relay,
       so the gateway counts its requests in flight itself.
-4. Each Annex A bullet, against main at `7597449ee`:
+4. Each Annex A bullet, against main at `8dc63aebcc`:
    1. Profiles: `build-security-args` adds `--network=none` only for `:none` and `:restricted`; `network-profiles`
       is unchanged; `--pids-limit` comes from the registry's `:defaults`. Unchanged.
    2. Governed default: `acquire-execution-environment!` builds an env-config of `:repo-url`, `:branch` and
@@ -117,21 +124,25 @@ Docs only. markdownlint passes. Each claim was checked against the code:
       `backend-credential-env`, with `:claude`'s two credential names. Unchanged.
    6. Open-egress warning: `open-egress?`, `warn-open-egress!`, `warn-acquired-egress!`,
       `warn-pre-acquired-egress!` and `format-warning-line`, and #3340's doc.
-   7. Model gateway: no source creates a gateway, network or token; no source reads a backend's `:gateway`.
-      #3311, merged, declares `:claude`'s `:gateway` map, which has no `:drain-ms` yet. #3318, merged, declares
-      the gateway image in `images.edn`, which no code runs as a sidecar yet. This PR adds that main has none of
-      the drain.
+   7. Model gateway: no source creates a gateway or a token, and no source reads a backend's `:gateway`.
+      `oci_cli/network.clj` (#3316) defines `create-network!`, `check-isolated` and `remove-network!`, and only
+      `network_test.clj` requires it. `components/model-gateway` (#3325) has `interface`, `redact`, `request` and
+      `response`; only `projects/miniforge/deps.edn` names it, and no source outside it requires it. #3311
+      declares `:claude`'s `:gateway` map, which has no `:drain-ms` yet. #3318 declares the gateway image in
+      `images.edn`, which no code runs as a sidecar yet; `task-runner-images` drops only `:default`, and
+      `ensure-all-images!` calls `ensure-image!` for each of its keys. This PR adds that main has none of the drain.
    8. Forge credentials: `gh-exec-opts` and its callers, `git-network-command?`, `bootstrap-workspace!`'s clone
       URL, and `exec-in-pod`'s argv, which holds no env.
    9. Proxy variables: `untrusted-env-blanks` and `create-container`'s `-e` for an untrusted plan. Unchanged.
    10. Backend data: `backends.edn` on main declares no credential hosts, and only `:claude`'s `:gateway` map,
        from #3311, declares auth header names and an upstream. Unchanged here.
-   11. Registry: `registry.edn`'s capability sets, and `descriptor/capable?`, used only for `:rootless` in
-       `plan_security.clj`.
+   11. Registry: `registry.edn`'s capability sets, where only Podman's holds a §8.1 capability,
+       `:network-modes/isolated`, with its `:isolated-network-create` and `:isolated-network-qualified` flags; and
+       `descriptor/capable?`, used for `:rootless` in `plan_security.clj` and in `check-isolated`.
    12. Naming and release: `container-name-for`, `attempt-label`, `remove-attempt-containers`,
        `release-environment!`, and the environment record `acquire-environment!` returns, whose metadata holds
-       `create-container`'s `:container-id` and `:container-name` but no attempt id. No network code is on main
-       (#3316 is open).
+       `create-container`'s `:container-id` and `:container-name` but no attempt id. `release-environment!` calls
+       no network function.
    13. Kubernetes: `kubernetes.clj`'s Job spec, `kubernetes_task_token.clj` and its two callers, and
        `agent-environment-kubernetes`' `room.clj`, `worker_policy.clj`, `worker_guard.clj`, `manifests.clj` and
        the projects whose deps name it. No source in either component creates a proxy pod or a node-isolation

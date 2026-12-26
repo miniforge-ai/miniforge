@@ -1679,13 +1679,19 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
-- **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
-  declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads it yet.
-  The map has no `:drain-ms` field yet. `images.edn` declares the gateway image, `:gateway`, built from
-  `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base and babashka 1.13.231, both pinned. Like the task
-  images, it is never pulled. No code runs it as a sidecar yet. No code implements the drain of §5.8.9 and §5.8.10
-  either: no gateway program handles the stop signal or writes the drained line, and no release stops a sidecar
-  before it reads the sidecar's output or checks the drained line and its count.
+- **Model gateway.** No code creates a gateway or a gateway token, and no acquisition creates an isolated
+  network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
+  isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
+  them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
+  (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
+  reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
+  declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
+  and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
+  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
+  implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
+  drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
+  its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
@@ -1703,16 +1709,21 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `:base-url-env` names the base-URL override. No backend declares §5.2's credential hosts. Only the `:claude`
   backend's `:gateway` map declares auth header names and an upstream, for the model gateway (§5.8.1).
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
-  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. None of §8.1's three capabilities
-  is declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
-  used only for the `:rootless` finding in `plan_security.clj`.
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, only
+  `:network-modes/isolated` is declared, for Podman, with its `:isolated-network-create` options and its
+  `:isolated-network-qualified` facts: rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44,
+  kernel 7.0.9-205.fc44.aarch64. `:network-modes/internal` and `:network-attach` are not declared. No acquisition
+  checks required capabilities before `acquire-environment!` yet: `check-isolated` (`oci_cli/network.clj`) checks
+  the capability and the facts, and nothing but its tests calls it. `descriptor/capable?` is used for the
+  `:rootless` finding in `plan_security.clj` and in `check-isolated`.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
   UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
   (`remove-attempt-containers`). The environment record keeps `:container-id` and `:container-name`, not the
   launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule
-  by its name. No code creates a network or a sidecar.
+  by its name. No acquisition creates a network and no release removes one: `create-network!` and
+  `remove-network!` (`oci_cli/network.clj`) have no caller yet. No code creates a sidecar.
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set
