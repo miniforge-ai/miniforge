@@ -99,7 +99,9 @@
     (fn [{:keys [origin clone marker base head]}]
       (git origin "update-ref" (str "refs/heads/refs/heads/" head-branch) base)
       (fs/create-sym-link (fs/path clone "link") "/dev/null")
-      (doseq [[given config pr pr-head says]
+      (fs/create-sym-link (str clone "-link") (fs/path clone "link"))
+      (doseq [:let [other-case (str/upper-case (str (fs/path clone "notes.txt")))]
+              [given config pr pr-head says]
               [["a branch origin does not have" nil pr-7 (assoc (head-at head) :branch "gone") "refs/heads/gone"]
                ["origin's branch is not at the PR's head, but one whose name ends in its name is" nil pr-7 (head-at base) "not at origin's branch"]
                ["a fork's branch, with origin's of that name at the same commit" nil pr-7 (assoc (head-at head) :fork? true) "not at origin's branch"]
@@ -109,7 +111,13 @@
                ["a hook in the repository's config" ["hook.mine.command" "true"] pr-7 (head-at head) "hook.mine.command"]
                ["config that includes a file of the work tree, which is not there yet" ["include.path" "../shared.gitconfig"] pr-7 (head-at head) "shared.gitconfig"]
                ["config that includes a file elsewhere through a link in the work tree" ["include.path" "../link"] pr-7 (head-at head) "/link"]
-               ["config that includes one for another branch" ["includeIf.onbranch:x.path" (str clone "/notes.txt")] pr-7 (head-at head) "notes.txt"]]]
+               ["config that includes a file elsewhere through a link elsewhere to that one" ["include.path" (str clone "-link")] pr-7 (head-at head) (str clone "/link")]
+               ["config that includes a file elsewhere by way of a directory of the work tree" ["include.path" "../sub/../../mine"] pr-7 (head-at head) "/sub/../../mine"]
+               ["config that puts the work tree elsewhere" ["core.worktree" (str origin)] pr-7 (head-at head) "work tree at"]
+               ["config that includes one for another branch" ["includeIf.onbranch:x.path" (str clone "/notes.txt")] pr-7 (head-at head) "notes.txt"]
+               ["config that includes a file of the work tree in other letter case" ["include.path" other-case] pr-7 (head-at head) "NOTES.TXT"]]
+              ;; Another file when case counts.
+              :when (or (not= other-case (second config)) (fs/exists? other-case))]
         (testing (str "given " given " → nil, and the reason")
           (when config (apply git clone "config" config))
           (refused nil says #(sut/checkout-pr! clone pr pr-head))
@@ -124,23 +132,32 @@
 (deftest ^{:stratum 2} test-a-pr-is-checked-out-without-running-a-hook
   (with-pr
     (fn [{:keys [origin clone marker base head]}]
-      (testing "given no local branch of the PR's name, one named like its commit, a remote that brings every tag, a record of origin's that points to another branch, and an include outside the work tree → it is made there, tracks origin's, no hook or tag comes with it, and the other branch stays"
+      (testing "given no local branch of the PR's name, one named like its commit, a remote that brings every tag, a record of origin's that points to another branch, and includes that lead back to .git and, for another branch, to a link to itself → it is made there, tracks origin's, no hook or tag comes with it, and the other branch stays"
         (git origin "update-ref" "refs/tags/theirs" head)
         (git clone "config" "remote.origin.tagOpt" "--tags")
         (git clone "update-ref" (str "refs/heads/" head) base)
         (git clone "symbolic-ref" (str "refs/remotes/origin/" head-branch) "refs/heads/main")
-        (git clone "config" "include.path" "more")
+        (git clone "config" "include.path" (str ".././../" (fs/file-name clone) "/.git/more"))
+        (fs/create-sym-link (str clone "-loop") (str clone "-loop"))
+        (git clone "config" "includeIf.onbranch:x.path" (str clone "-loop"))
         (is (= {:result head-branch :printed ""} (checkout clone head)))
         (is (= {:branch head-branch :commit head :upstream (str "origin/" head-branch) :notes "head"}
                (state clone)))
         (is (= [head base] (map #(git clone "rev-parse" %) ["@{upstream}" "main"])))
         (is (= "" (git clone "tag")))
         (is (not (fs/exists? marker))))
-      (testing "given process defaults that name another worktree, a .git that is a link, and the repository's name in another case → the same checkout"
+      (testing "given process defaults that name another worktree, a .git that is a link, a directory inside the clone, and the repository's name in another case → the same checkout"
+        (fs/create-dirs (fs/path clone "sub"))
         (fs/move (fs/path clone ".git") (str clone "-git"))
         (fs/create-sym-link (fs/path clone ".git") (str clone "-git"))
         (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GIT_WORK_TREE" "/else"})]
-          (is (= head-branch (sut/checkout-pr! clone (assoc pr-7 :owner "O") (head-at head)))))))))
+          (is (= head-branch (sut/checkout-pr! (fs/path clone "sub") (assoc pr-7 :owner "O") (head-at head))))))
+      (testing "given another work tree of the clone → the same checkout there"
+        (let [beside (str clone "-beside")]
+          (git clone "checkout" "-q" "main")
+          (git clone "worktree" "add" "-q" "--detach" beside)
+          (is (= {:result head-branch :printed ""} (checkout beside head)))
+          (is (= "main" (git clone "branch" "--show-current"))))))))
 
 (deftest ^{:stratum 2} test-a-branch-behind-the-pr-moves-forward
   (doseq [current ["main" head-branch]]
@@ -200,34 +217,33 @@
 (deftest ^{:stratum 2} test-config-that-a-checkout-brings-is-not-used
   (with-pr
     (fn [{:keys [clone base]}]
-      (let [file     #(fs/path clone %)
+      (let [file     #(str (fs/path clone %))
             tracking (str "refs/remotes/origin/" head-branch)
-            _        (spit (str (file "empty")) "")
-            _        (fs/create-sym-link (file "link") "/dev/null")
+            other    (str clone "-other")
+            _        (fs/create-dirs (fs/path other ".git"))
+            _        (run! #(spit (file %) "") ["filled" "moves"])
             main     (commit! clone "no config")
-            _        (spit (str (file "empty")) "[core]\n\tpager = theirs\n")
-            _        (fs/delete (file "link"))
-            _        (fs/create-sym-link (file "link") "empty")
+            _        (spit (file "filled") "[core]\n\tpager = theirs\n")
+            _        (spit (file "moves") (str "[core]\n\tworktree = " other "\n"))
             head     (commit! clone "config")]
         (git clone "push" "-q" "origin" (str head ":refs/heads/" head-branch) "-f")
         (git clone "reset" "-q" "--hard" main)
         (git clone "update-ref" tracking base)
-        (fs/create-sym-link (str clone "-link") (file "link"))
-        (spit (str (file ".git/on-branch")) "[hook \"mine\"]\n\tcommand = true\n")
-        (doseq [[given config says branches]
-                [["an include through a link elsewhere to one that the PR points into the work tree" ["include.path" (str clone "-link")] "empty" ["main"]]
-                 ["a hook on the PR's branch alone, which is not there yet" [(str "includeIf.onbranch:" head-branch ".path") "on-branch"] "hook.mine.command" [head-branch "main"]]
-                 ["a file for this work tree's config that is a link to one the PR fills" ["extensions.worktreeConfig" "true"] "empty" ["main"]]]]
-          (testing (str "given " given " → nil, its name, and no git command after that checkout")
+        (spit (file ".git/on-branch") "[hook \"mine\"]\n\tcommand = true\n")
+        (git clone "config" "extensions.worktreeConfig" "true")
+        (doseq [[given target on-branch says branches]
+                [["a hook on the PR's branch alone, which is not there yet" "/dev/null" "on-branch" "hook.mine.command" [head-branch "main"]]
+                 ["a file for this work tree's config that is a link to one the PR fills" "../filled" "none" "filled" ["main"]]
+                 ["the same, and the PR's file moves the work tree" "../moves" "none" (str "work tree at " (fs/canonicalize other)) ["main"]]]]
+          (testing (str "given " given " → nil, the reason, and no git command after that checkout")
             (git clone "checkout" "-q" "main")
             (git clone "update-ref" "-d" (str "refs/heads/" head-branch))
-            (when (= "extensions.worktreeConfig" (first config))
-              (fs/create-sym-link (file ".git/config.worktree") "../empty"))
-            (apply git clone "config" config)
+            (git clone "config" (str "includeIf.onbranch:" head-branch ".path") on-branch)
+            (fs/create-sym-link (file ".git/config.worktree") target)
             (refused nil says #(sut/checkout-pr! clone pr-7 (head-at head)))
+            (fs/delete (file ".git/config.worktree"))
             (is (= base (git clone "rev-parse" tracking)))
-            (is (= branches (str/split-lines (git clone "for-each-ref" "--format=%(refname:short)" "refs/heads"))))
-            (git clone "config" "--unset" (first config))))))))
+            (is (= branches (str/split-lines (git clone "for-each-ref" "--format=%(refname:short)" "refs/heads"))))))))))
 
 (deftest ^{:stratum 2} test-an-ignored-file-is-kept
   (doseq [[given local-at] [["no local branch" (constantly nil)] ["one behind the PR" :base] ["one at the PR's head" :head]]]

@@ -7,7 +7,7 @@
 # fix(cli): pr-checkout checks git's config again after each checkout
 
 **Branch:** `fix/pr-checkout-config-recheck`
-**Base:** `mf/create-aiminiforgeclimaincommandspr-chec-bd26ad8c` ([#3458](https://github.com/miniforge-ai/miniforge/pull/3458))
+**Base:** `main`
 
 ## Overview
 
@@ -19,7 +19,7 @@ one.
 
 Copilot's review of [#3458](https://github.com/miniforge-ai/miniforge/pull/3458)
 found four cases the first check cannot see. Each was reproduced with Git 2.48.1.
-That PR is at the size limit, and nothing calls the namespace before
+That PR was at the size limit, and nothing calls the namespace before
 [#3465](https://github.com/miniforge-ai/miniforge/pull/3465), so the fix is here.
 
 1. A config path can lead through a link in the work tree to a file elsewhere. The
@@ -32,6 +32,13 @@ That PR is at the size limit, and nothing calls the namespace before
 4. The local branch can be a symbolic ref. The fetch that moves it then moves the
    branch it points to, even when another work tree has that one checked out.
 
+The review of this PR found two more, reproduced the same way.
+
+1. The file of case 2 can set `core.worktree`. Git then reports another directory as
+   the work tree, and the check took that for the place a PR can write to.
+2. A path can enter the work tree through a link elsewhere and leave it again
+   through a link in it. Neither its first form nor its last is in the work tree.
+
 ## Changes in Detail
 
 1. **`check-out!`** checks the config after git's checkout, and fails when that
@@ -39,14 +46,18 @@ That PR is at the size limit, and nothing calls the namespace before
    next git command that could act on the config.
 2. **`movable?`** refuses a symbolic ref, also one whose target does not exist. It
    now answers for a missing branch too, which `checkout-pr!` asked separately.
-3. **`safe-config?`** looks at a config file's path as written and as resolved. A
-   path that goes directly through the work tree is refused before anything is
-   checked out. It leaves out `.git`, where a commit can have no file, so a
-   `.git` that is a link to a directory elsewhere still works.
-4. **Two messages** said that git was not run. The check now also runs after a
+3. **`safe-config?`** follows a config file's path one name at a time, links and `..`
+   included, as the system does. It refuses the path as soon as it goes through the
+   work tree. It leaves out `.git`, where a commit can have no file, so a `.git` that
+   is a link to a directory elsewhere still works.
+4. **It also refuses a moved work tree**: the directory that git reports has to be the
+   closest one with a `.git`. That does not depend on the config.
+5. **Two messages** said that git was not run. The check now also runs after a
    checkout, so they say "Stopped".
 
 ## Known limits
+
+A repository whose own config sets `core.worktree` to another directory is refused.
 
 When the check after a checkout refuses, the work tree stays at the PR's commit.
 Going back would need git to run with the config that was refused. That config
@@ -54,15 +65,17 @@ also applies to the operator's next git command there.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test.clj` covers the four cases, and a `.git` that is a
-   link. The new cases fail with #3458's code.
+1. `pr_checkout_integration_test.clj` covers the six cases, and what is allowed: a
+   `.git` that is a link, an include that leads back into `.git`, and another work
+   tree of the same clone. The tests fail with #3458's code, and those for the last
+   two cases also fail with the first commit of this PR.
 2. All 15 tests of the file pass under Babashka with Git 2.48.1.
-3. 14 changes that each break one part of this fix were tried. The tests caught
+3. 28 changes that each break one part of this fix were tried. The tests caught
    every one.
 
 ## Deployment Plan
 
-Merge after #3458 and before #3465.
+Merge before #3465, the first caller.
 
 ## Related Issues/PRs
 
