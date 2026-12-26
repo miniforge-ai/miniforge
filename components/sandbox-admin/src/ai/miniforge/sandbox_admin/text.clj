@@ -67,7 +67,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} label
-  "The catalog's word for `value` in `group`, e.g. `(label :state \"ready\")`."
+  "The catalog's word for `value` in `group`, e.g. `(label :state \"ready\")`.
+   A label group's prefix holds labels only, so that no value can name other copy."
   [group value]
   (let [k (keyword (name group) (str value))]
     (if (known? k) (t k) (t :label/unknown))))

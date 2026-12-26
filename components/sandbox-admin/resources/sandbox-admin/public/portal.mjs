@@ -11,11 +11,13 @@ async function reread() {
   const response = await fetch(location.href, {
     headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(Number(main().dataset.timeout))
   })
-  if (response.status >= 500) throw new Error('unavailable')
-  // Signed out or no longer allowed: show that whole page, header included.
-  if (!response.ok) return location.reload()
   const fresh = new DOMParser().parseFromString(await response.text(), 'text/html')
   const next = fresh.querySelector('#main')
+  // An answer the portal cannot read is no lost connection: waiting will not mend it.
+  const lasting = next?.dataset.problem === 'incompatible'
+  if (response.status >= 500 && !lasting) throw new Error('unavailable')
+  // That, signed out or no longer allowed: show the whole page, header included.
+  if (!response.ok) return location.reload()
   if (!next) throw new Error('incomplete')
   // Another session, tenant or target now answers: its header must match its page.
   if (!header(fresh)?.isEqualNode(header(document))) return location.reload()

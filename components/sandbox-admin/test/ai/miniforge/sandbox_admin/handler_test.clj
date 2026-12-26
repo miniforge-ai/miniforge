@@ -127,6 +127,13 @@
     (let [[_ app] (browser/opened env)]
       (is (browser/shows? (browser/visit app "/") text) text))))
 
+(deftest ^{:stratum 1} a-value-without-a-label-is-unknown
+  (doseq [[env text] [[(env-with :state "strange") ">Unknown<"] [(env-with :cleanup "debt") ">Unknown<"]
+                      [(env-with :data {:kind "partial"}) "Unknown"]
+                      [(assoc-in samples/environment [:isolation :observed] "unobserved") "Observed: Unknown"]]]
+    (let [[_ app] (browser/opened env)]
+      (is (browser/shows? (browser/visit app "/environments/env-1") text) (str text)))))
+
 (deftest ^{:stratum 1} each-problem-is-its-own-page
   (let [[store app] (browser/opened)]
     (is (browser/shows? (browser/visit app "/") "No environments"))
@@ -138,6 +145,7 @@
         (swap! store merge change)
         (let [page (browser/visit app "/")]
           (is (= status (:status page)) text)
-          (is (browser/shows? page text)))
+          (is (browser/shows? page text))
+          (is (= (= 502 status) (browser/shows? page "data-problem=\"incompatible\"")) "only this one is not worth waiting out"))
         (reset! store before)))
     (is (= 200 (:status (browser/visit app "/"))) "the page recovers when the service does")))

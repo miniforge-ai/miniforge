@@ -44,10 +44,10 @@
       (not-every? (comp parts/settled? :state) operations)))
 
 (defn- ^{:stratum 0} isolation-value [{:keys [requested observed]}]
-  (list (t :isolation/requested {:level (text/label :isolation requested)}) [:br]
+  (list (t :isolation-level/requested {:level (text/label :isolation requested)}) [:br]
         (if observed
-          (t :isolation/observed {:level (text/label :isolation observed)})
-          (t :isolation/unobserved))))
+          (t :isolation-level/observed {:level (text/label :isolation observed)})
+          (t :isolation-level/unobserved))))
 
 (defn- ^{:stratum 0} services [now {:keys [environmentId services verification observedAt]}]
   (parts/panel (t :services/title)
@@ -75,7 +75,7 @@
   "Resources that may still exist are named as such until confirmed gone."
   [{:keys [cleanup]}]
   (when-not (settled-cleanup cleanup)
-    (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup/debt))))
+    (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup-help/debt))))
 
 (defn- ^{:stratum 1} row [now {:keys [environmentId name project definition owner state access cleanup expiresAt observedAt]}]
   [:tr (parts/announced environmentId name (text/label :state state) (text/label :access access) (text/label :cleanup cleanup))
@@ -127,7 +127,7 @@
                  (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
-   (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))
+   (when (= "seed-failed" state) (parts/notice :bad (t :dataset/partial)))
    (services now env)
    (parts/panel (t :detail/title)
                 (parts/facts :column/definition definition
