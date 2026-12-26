@@ -41,7 +41,9 @@
 (def ^{:private true :stratum 0} assets
   {"/assets/portal.css" "text/css; charset=utf-8" "/assets/portal.mjs" "text/javascript; charset=utf-8"})
 
-(def ^{:private true :stratum 0} defaults {:refresh 3 :default-preview-minutes 30})
+(def ^{:private true :stratum 0} defaults
+  "`:refresh` seconds while work is pending; `:idle-refresh` keeps ages and lifetimes true."
+  {:refresh 3 :idle-refresh 60 :default-preview-minutes 30})
 
 ;------------------------------------------------------------------------------ Layer 1
 

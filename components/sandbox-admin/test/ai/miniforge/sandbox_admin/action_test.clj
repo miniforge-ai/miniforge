@@ -19,6 +19,7 @@
   "Changing environments and the evidence behind them, over the in-memory v1 service."
   (:require
    [ai.miniforge.sandbox-admin.browser :as browser]
+   [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
    [clojure.test :refer [deftest is testing]]))
 
@@ -136,6 +137,16 @@
       (let [page (browser/visit app "/environments/env-1/clone")]
         (is (browser/shows? page "no project you may clone"))
         (is (not (browser/shows? page "<form")))))))
+
+(deftest ^{:stratum 0} a-refused-change-links-the-operation-it-recorded
+  (let [recorded "00000000-0000-4000-8000-000000000009"
+        [store app] (browser/opened samples/environment)
+        reset (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))
+        uri (get-in (browser/send! app "/environments/env-1/reset" reset) [:headers "Location"])
+        cancel (browser/hidden-fields (browser/visit app uri))]
+    (swap! store assoc :refuse (rules/answer 422 {:operationId recorded}))
+    (doseq [[to form] [["/environments/env-1/reset" (assoc reset :key "again-1")] [(str uri "/cancel") cancel]]]
+      (is (browser/shows? (browser/send! app to form) (str "href=\"/operations/" recorded "\"")) to))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

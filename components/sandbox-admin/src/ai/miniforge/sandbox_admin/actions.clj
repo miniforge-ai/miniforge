@@ -26,7 +26,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} Key [:map [:key [:re #"\A[A-Za-z0-9_-]{1,128}\z"]]])
+(def ^{:private true :stratum 0} RequestKey [:re #"\A[A-Za-z0-9_-]{1,128}\z"])
 
 (def ^{:private true :stratum 0} max-preview-minutes 10080)
 
@@ -35,6 +35,8 @@
 (defn- ^{:stratum 0} invalid [] {:problem :problem/invalid})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:private true :stratum 1} Key [:map [:key RequestKey]])
 
 (def ^{:stratum 1} verbs
   "Each environment verb: whether it needs the lease, the extra form fields it
@@ -48,23 +50,23 @@
                      :arguments #(select-keys % [:previewId])}
    "destroy" {:fenced? false :fields [:map [:confirmName :string]] :arguments (constantly {:confirm true})}})
 
-(defn ^{:stratum 1} plan! [session form]
-  (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:project schema/Reference] [:definition [:string {:min 1}]]
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} plan! [session form]
+  (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:createKey RequestKey] [:project schema/Reference] [:definition [:string {:min 1}]]
                                                                [:definitionVersion [:string {:min 1}]]]) form)]
-    (client/plan! session key (dissoc f :key))
+    (client/plan! session key (dissoc f :key :createKey))
     (invalid)))
 
-(defn ^{:stratum 1} create! [session form]
+(defn ^{:stratum 2} create! [session form]
   (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:planRef schema/Reference] [:planDigest schema/Digest]]) form)]
     (client/create! session key (dissoc f :key))
     (invalid)))
 
-(defn ^{:stratum 1} cancel! [session id form]
+(defn ^{:stratum 2} cancel! [session id form]
   (if-let [{:keys [key operationRevision]} (request/accepted (mu/merge Key [:map [:operationRevision nat-int?]]) form)]
     (client/cancel! session key id operationRevision)
     (invalid)))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} reviewed
   "The hidden fields a confirmation carries for `verb`: the revision it shows,

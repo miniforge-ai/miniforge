@@ -19,9 +19,12 @@ A lost reply must never create two environments.
 
 ## Changes in Detail
 
-- Show the plan before creating: target, isolation, data, lifetime, limits, network, cost and pinned services.
+- Show the plan before creating: target, source revision, isolation, access, data, lifetime, limits, network, cost and
+  pinned services.
 - Withhold the create button when the target cannot supply the required isolation.
 - Keep one request key per form. Offer to send the same request again when its reply is lost.
+- Choose the create key before the plan is reviewed, so reviewing it again cannot create a second environment.
+- Link the operation the service recorded for a failed request.
 - Accept a change only from the portal's own Origin with the session's form token.
 
 What each new control is for:
@@ -33,13 +36,15 @@ What each new control is for:
 ### Response fields
 
 `responses.clj` states the fields these pages read from `GET /v1/definitions` and `POST /v1/plans`.
-N5 does not define them. The service in [#3167](https://github.com/miniforge-ai/miniforge/issues/3167) may choose others.
+N5 does not define them, but it requires the plan screen to show the source revision and access.
+The plan that `sandbox-definition` resolves today has no source revision, so the service must add one.
+The service in [#3167](https://github.com/miniforge-ai/miniforge/issues/3167) may choose others.
 
 ## Testing Plan
 
 Drive the flow over an in-memory service that keeps the N5 rules for keys and scope.
-Cover unavailable isolation, a changed plan, malformed forms, a lost reply, a second outage, a foreign Origin and a wrong
-token.
+Cover unavailable isolation, a changed plan, a repeated review, a recorded failure, malformed forms, a lost
+reply, a second outage, a foreign Origin and a wrong token.
 Complete the flow by keyboard in a browser at desktop width.
 
 The real API does not exist yet, so nothing here is tested against it.

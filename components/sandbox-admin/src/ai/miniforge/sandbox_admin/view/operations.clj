@@ -51,6 +51,9 @@
                    :hidden {:key (new-key) :operationRevision (:operationRevision op)}}
                   [:button (t :verb/cancel)]))]))
 
+(defn- ^{:stratum 0} keep-as-is [{:keys [environmentId]}]
+  [:a.button {:href (str "/environments/" environmentId)} (t :confirm/keep)])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} input-for [verb {:keys [name lifetimes cloneDestinations]}]
@@ -81,8 +84,9 @@
                              :column/previews (when (parts/destructive-verbs verb)
                                                 (count (filter #(= "active" (:status %)) (:previews env))))))
    (if (and (= "clone" verb) (empty? (:cloneDestinations env)))
-     (parts/notice :warn (t :clone/no-destination))
+     [:div.stack (parts/notice :warn (t :clone/no-destination)) [:div.cluster (keep-as-is env)]]
      (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :hidden hidden}
                  (input-for verb (assoc env :lifetimes (:default-preview-minutes context)))
-                 [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]))
-   [:p [:a.button {:href (str "/environments/" (:environmentId env))} (t :confirm/keep)]]))
+                 [:div.cluster
+                  [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]
+                  (keep-as-is env)]))))
