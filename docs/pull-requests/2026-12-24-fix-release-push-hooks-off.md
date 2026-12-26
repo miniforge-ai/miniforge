@@ -17,8 +17,8 @@ recursion, other protocols and outside config turned off.
 A command is credentialed when its opts carry `:git-credentials?` (the
 executor adds the recorded remote's credential) or `:credential-env?`
 (the caller put one in `:env`). `executor/credentialed?` reads both.
-The follow-up PR has the release set `:credential-env?` on each command
-it gives an `:env`.
+The follow-up, PR #3440, has the release set `:credential-env?` on
+each command it gives an `:env`.
 
 Before such a command, `execute!` runs
 `git config --list --show-scope -z` in the workspace, within the call's
@@ -117,8 +117,8 @@ the testing standard's names:
 
 1. The worktree executor runs in unisolated host mode, on the user's
    own checkout, and is unchanged.
-2. The Kubernetes executor is unchanged here. The follow-up PR has it
-   refuse a credentialed command.
+2. The Kubernetes executor is unchanged here. PR #3440 has it refuse a
+   credentialed command.
 3. The DAG's persist and restore run git through `workspace-exec-fn`,
    not `execute!`. A later PR applies the same check there.
 
@@ -158,7 +158,7 @@ Results on this PR's tree:
    CPU shown to the JVM, the run above passed.
 3. Mutants, all caught. `credentialed?` reading only `:git-credentials?`:
    6 failures, on this tree. The other six ran on the tree that also holds
-   the follow-up PR's changes, where the check's code and its test are
+   PR #3440's changes, where the check's code and its test are
    the same: the allowlist open, 55 failures and 17 errors; the origin
    check off, 2; every protocol allowed, 3; the listing given the
    command's env, 2; a timed-out listing refused, 1; `execute!` never
@@ -184,13 +184,12 @@ runs only after its workspace config passes the check.
 ## Related Issues/PRs
 
 1. PR #3368: Copilot's thread 5055286457 on it.
-2. The follow-up PR, branch `fix/release-credential-env`, stacked on
-   this one: the release sets `:credential-env?`, and the Kubernetes
-   executor refuses a credentialed command.
+2. PR #3440, branch `fix/release-credential-env`, stacked on this one:
+   the release sets `:credential-env?`, and the Kubernetes executor
+   refuses a credentialed command.
 3. PR #3405, merged: the Kubernetes executor refuses a task with a
-   repository to clone. The follow-up also changes `kubernetes.clj` and
-   the runtime catalog, and keeps both refusals and both catalog
-   entries when it merges main.
+   repository to clone. PR #3440 also changes `kubernetes.clj` and the
+   runtime catalog, and keeps both refusals and both catalog entries.
 4. PR #3379, merged and merged here from main: a refused git token
    fails the command before any git command runs.
 5. A later PR applies the check to the DAG's persist and restore.
