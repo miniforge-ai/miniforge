@@ -70,6 +70,10 @@ run verifies the work again. So a probe that cannot answer in time gives no.
       flag set, or that throws InterruptedException ends in InterruptedException with the flag set.
    4. `test-work-the-checks-did-not-see-is-not-one-task`: a change, a hidden index entry or another phase's
       commit gives false; when the tasks changed nothing, two probes run and it is true.
+   5. `test-an-error-or-a-wrapped-fatal-cause-propagates`, after Copilot's review: a probe that throws an Error, an
+      Error wrapped in an exception, or an InterruptedException wrapped in one rethrows that same cause
+      (`identical?`), and sets the thread's flag only for the interrupt, as `environment_release_test`'s
+      `release-preserves-critical-cause-and-interruption` checks.
 2. New `components/workflow/test/ai/miniforge/workflow/dag_one_task_config_test.clj`: the shipped value is the one
    loaded; no key, 0, -1, 1.5, a string or nil is refused.
 3. The DAG suites, with real git in `projects/miniforge/test`: `dag-combined-output-integration-test` (its
@@ -78,7 +82,8 @@ run verifies the work again. So a probe that cannot answer in time gives no.
    failing-git case.
 4. Mutants, each to fail the new tests: the deadline dropped, the interrupt flag not checked, the calling
    environment inherited, optional locks on, hooks on, a non-zero exit read, a fatal cause swallowed, and a 0 ms
-   deadline accepted.
+   deadline accepted. After Copilot's review: the catch rethrows only an InterruptedException, and it rethrows
+   only a direct Error or InterruptedException, not a wrapped one.
 5. `poly check`.
 
 ### Results
@@ -99,6 +104,10 @@ On main f1b015294e with this change:
 6. release-executor's 19 test namespaces on its own classpath (`clojure -M:test` in
    `components/release-executor`), after the deps.edn change: 334 tests, 1096 assertions, 0 failures.
 7. stratum-lint: no finding, and its autofix changed nothing. clj-kondo: no error or warning.
+8. After Copilot's review of e7132d62c8, on e7132d62c8 with the new test: the two new namespaces, 7 tests, 64
+   assertions, 0 failures; the new test is under 3 ms. The code already rethrew a wrapped cause
+   (`resource-cleanup/fatal-cause` walks the cause chain), so only the test is new. The interrupt-only mutant
+   fails 4 assertions and the direct-only mutant 3, all in the new test; with the source restored, 0 failures.
 
 ## Deployment Plan
 

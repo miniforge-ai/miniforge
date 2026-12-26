@@ -18,7 +18,8 @@
 (ns ai.miniforge.workflow.dag-one-task-test
   "`dag-one-task`'s git probes run bounded, with hooks off and without the
    calling repository's environment: a probe past its deadline, a git that
-   fails or cannot start counts as no, and an interrupt propagates. git is
+   fails or cannot start counts as no, and an interrupt or an Error
+   propagates, wrapped or not. git is
    stubbed at `release-executor/run-bounded`; the real-git cases are in
    projects/miniforge/test (dag-combined-output-integration-test)."
   (:require
@@ -115,6 +116,21 @@
           (let [{:keys [thrown flag?]} (clearing-interrupt #(sut/verified-tree? "/w" task-sha base))]
             (is (instance? InterruptedException thrown))
             (is (true? flag?))))))))
+
+(deftest ^{:stratum 2} test-an-error-or-a-wrapped-fatal-cause-propagates
+  (let [{:keys [base task-sha]} checkout]
+    (doseq [[label cause throwable] [["an Error" (Error. "fixture fatal probe") identity]
+                                     ["an Error wrapped in an exception" (Error. "fixture fatal probe")
+                                      #(Exception. "fixture wrapper" %)]
+                                     ["an interrupt wrapped in an exception"
+                                      (InterruptedException. "fixture interrupted probe")
+                                      #(Exception. "fixture wrapper" %)]]]
+      (testing (str "given a status probe that throws " label " → that cause rethrown, and the flag
+                set only for an interrupt")
+        (with-redefs [release-executor/run-bounded (answering "status" #(throw (throwable cause)))]
+          (let [{:keys [thrown flag?]} (clearing-interrupt #(sut/verified-tree? "/w" task-sha base))]
+            (is (identical? cause thrown))
+            (is (= (instance? InterruptedException cause) flag?))))))))
 
 (deftest ^{:stratum 2} test-work-the-checks-did-not-see-is-not-one-task
   (let [{:keys [base task-sha answers]} checkout]
