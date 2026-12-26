@@ -22,6 +22,7 @@
    unfinished one. Reads are stubbed; nothing runs."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-fixtures :refer [ended exited host-ctx]]
+            [ai.miniforge.gate.lint]
             [ai.miniforge.gate.lint.base :as base]
             [ai.miniforge.gate.lint.check :as check]
             [ai.miniforge.gate.lint.command :as command]
@@ -29,6 +30,7 @@
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check :as stale]
             [ai.miniforge.subprocess.interface :as subprocess]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,7 +51,11 @@
 
 (def ^{:stratum 0} from-failed-read {:type :lint-run :check/from-failed-read true})
 
-(deftest ^{:stratum 0} test-lint-marks-the-errors-a-failed-read-made
+(def ^{:stratum 0} kondo {:id :kondo :command ["clj-kondo"] :extensions ["clj"]})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-lint-marks-the-errors-a-failed-read-made
   (let [lint (fn [decl changed]
                (with-redefs [git-change/resolve-base (constantly "base")
                              declaration/declaration (constantly decl)
@@ -63,17 +69,39 @@
   (let [outcome (fn [export listed]
                   (with-redefs [git-change/run (constantly listed)
                                 command/run-linter (constantly (exited 0 ""))]
-                    (:check/from-failed-read
-                     (base/outcome host-ctx "base" (delay export) {:id :kondo :command ["clj-kondo"]} ["src/a.clj"]
-                                   (exited 1 "src/a.clj:1:1: bad")))))]
+                    (map :check/from-failed-read
+                         (base/outcome host-ctx "base" (delay export) kondo ["src/a.clj"]
+                                       (exited 1 "src/a.clj:1:1: bad")))))]
     (testing "given a linter's findings and no base export → its error is marked"
-      (is (true? (outcome nil "100644 blob 0123\tsrc/a.clj"))))
+      (is (= [true] (outcome nil "100644 blob 0123\tsrc/a.clj"))))
     (testing "given a base listing git cannot read → marked"
-      (is (true? (outcome {:tree "/t"} nil))))
+      (is (= [true] (outcome {:tree "/t"} nil))))
     (testing "given the base exported and listed → not marked"
-      (is (nil? (outcome {:tree "/t"} "100644 blob 0123\tsrc/a.clj"))))))
+      (is (= [nil] (outcome {:tree "/t"} "100644 blob 0123\tsrc/a.clj"))))))
 
-;------------------------------------------------------------------------------ Layer 1
+(deftest ^{:stratum 1} test-a-finding-on-a-file-the-base-lacks-is-not-marked
+  (let [entries (fn [out]
+                  (with-redefs [git-change/run (fn [_ argv] (when-not (some #{"src/old.clj"} argv) ""))]
+                    (base/outcome host-ctx "base" (delay nil) kondo ["src/old.clj" "src/new.clj"] (exited 1 out))))]
+    (testing "given findings on a file the base lacks and on one whose base listing git cannot read → an unmarked error with the first, then a marked error with the second"
+      (let [[sure other :as all] (entries "src/old.clj:1:1: old finding\nsrc/new.clj:2:1: new finding")]
+        (is (= 2 (count all)))
+        (is (= [["src/new.clj"] nil] ((juxt :files :check/from-failed-read) sure)))
+        (is (str/includes? (:message sure) "new finding"))
+        (is (not (str/includes? (:message sure) "old finding")))
+        (is (true? (:check/from-failed-read other)))
+        (is (str/includes? (:message other) "old finding"))
+        (is (not (str/includes? (:message other) "new finding")))))
+    (testing "given findings only on a file the base lacks while another file's base listing fails → one unmarked error"
+      (is (= [nil] (map :check/from-failed-read (entries "src/new.clj:2:1: new finding")))))
+    (testing "given findings only on the file whose base listing fails → one marked error"
+      (is (= [true] (map :check/from-failed-read (entries "src/old.clj:1:1: old finding"))))))
+  (testing "given findings on a file the base lacks and on one it holds, every read done → one unmarked error with both"
+    (with-redefs [git-change/run (fn [_ argv] (if (some #{"src/old.clj"} argv) "100644 blob 0123\tsrc/old.clj" ""))
+                  command/run-linter (constantly (exited 0 ""))]
+      (let [all (base/outcome host-ctx "base" (delay {:tree "/t"}) kondo ["src/old.clj" "src/new.clj"]
+                              (exited 1 "src/old.clj:1:1: old finding\nsrc/new.clj:2:1: new finding"))]
+        (is (= [[["src/old.clj" "src/new.clj"] nil]] (map (juxt :files :check/from-failed-read) all)))))))
 
 (deftest ^{:stratum 1} test-an-unfinished-check-keeps-only-what-completed-reads-found
   (let [slow (fn [argv _] (if (some #{"slow"} argv) (ended :timed-out) (exited 0 "")))
@@ -90,6 +118,15 @@
       (with-redefs [stale/check-stale-references (finding-check [{:type :stale-reference}])
                     subprocess/run-bounded slow]
         (is (= [:stale-references-git-unfinished] (types ((:check (registry/get-gate :stale-references)) {} host-ctx))))))
+    (testing "given the :lint gate with findings on a file the base lacks and on one whose base listing does not finish → the unfinished error and the error for the first"
+      (with-redefs [git-change/resolve-base (constantly "base")
+                    declaration/declaration (constantly {:status :declared :linters [kondo]})
+                    declaration/changed-paths (constantly ["src/old.clj" "src/new.clj"])
+                    command/run-linter (constantly (exited 1 "src/old.clj:1:1: old finding\nsrc/new.clj:2:1: new finding"))
+                    subprocess/run-bounded (fn [argv _] (if (some #{"src/old.clj"} argv) (ended :timed-out) (exited 0 "")))]
+        (let [result ((:check (registry/get-gate :lint)) {} host-ctx)]
+          (is (= [:lint-git-unfinished :lint-failed] (types result)))
+          (is (= ["src/new.clj"] (:files (second (:errors result))))))))
     (testing "given a check marked per run whose reads finished → its error, unmarked"
       (with-redefs [subprocess/run-bounded (constantly (exited 0 ""))]
         (is (= [{:type :stale-reference}]

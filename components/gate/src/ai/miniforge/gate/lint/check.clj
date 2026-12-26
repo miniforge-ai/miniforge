@@ -74,10 +74,11 @@
                                                           :errors (pr-str errors)})}
                  (= :unreadable status) (assoc :check/from-failed-read true))]}))
 
-(defn- ^{:stratum 0} linter-entry
+(defn- ^{:stratum 0} linter-entries
   "LINTER run over the changed PATHS it names: nil when it names none of
-   them or passed, else its gate error, or a warning when the base tree
-   (EXPORT, a delay) already reports all its findings."
+   them or passed, else its gate errors (`lint-base/outcome`), or a
+   warning when the base tree (EXPORT, a delay) already reports all its
+   findings."
   [ctx base export paths linter]
   (let [files (declaration/linter-paths linter paths)
         run   (when (seq files) (command/run-linter ctx linter files))]
@@ -96,7 +97,7 @@
   [ctx base {:keys [linters] :as decl} named]
   (let [changed     (declaration/changed-paths ctx base)
         paths       (if (and changed named) (filterv #{named} changed) changed)
-        entries     (lint-base/with-base-tree ctx base #(into [] (keep (partial linter-entry ctx base % paths)) linters))
+        entries     (lint-base/with-base-tree ctx base #(into [] (mapcat (partial linter-entries ctx base % paths)) linters))
         lint-errors (into [] (remove lint-base/base-finding?) entries)
         warnings    (filterv lint-base/base-finding? entries)
         uncovered   (uncovered-error decl paths)
