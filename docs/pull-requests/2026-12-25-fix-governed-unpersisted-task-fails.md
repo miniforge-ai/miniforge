@@ -73,7 +73,8 @@ reports `:on-remote? true`, which clears the set as a push does.
    A pushing persist of a clean worktree still runs `ls-remote` first. When the remote branch is at HEAD it returns
    `{:no-changes? true :on-remote? true}` with HEAD as `:commit-sha`, where `:commit-sha` was nil; otherwise it
    pushes. A failed `ls-remote`, or a HEAD that cannot be read, is `:persist-pending-failed`, so the boundary does
-   not read it as nothing to do.
+   not read it as nothing to do. A failed `git add -A` is the error, and no other command runs after it, pushing or
+   held; a pushing persist ran `ls-remote` after one before.
 2. `dag_task_execution.clj`:
    1. New `unpushed-work-anomaly`. For a completed run in governed mode with `:execution/unpublished-phases`, it
       returns `{:anomaly/category :anomalies/dag-task-work-not-pushed}` with a catalog message
@@ -82,6 +83,12 @@ reports `:on-remote? true`, which clears the set as a push does.
       `:task-commit-sha` from `:execution/pushed-sha`, and `workflow-result->dag-result` passes it on.
    3. `workflow-result->dag-result` already passes any `:anomaly/category` map through as the error's message,
       and keeps it under `:merge/anomaly`. So the new anomaly reaches the DAG's result with no change there.
+   4. The failure carries `:rate-limited? false`, which `workflow-result->dag-result` and the DAG's batch loop
+      already honor. Its message names the branch and phases, and the DAG's rate-limit check reads only text, so a
+      branch such as `task/rate-limit` would otherwise pause the DAG as if the provider had throttled it.
+   5. Release opens its pull request on its own branch before the task branch's last persist. When that persist
+      fails or is held, the failure carries the pull request (`:pr-info`), and `workflow-result->dag-result` copies
+      it into the error's data.
 3. `runner_environment.clj`:
    1. New `track-pushed` sets `:execution/pushed-sha` to the commit a boundary persist pushed, or to HEAD when it
       found the branch already there (`:on-remote?`). A held commit (`:pushed? false`), a skipped or a failed
@@ -102,6 +109,8 @@ reports `:on-remote? true`, which clears the set as a push does.
    starts with an empty set, since no DAG task starts from a checkpoint: `task-sub-opts` passes no resume options,
    and a resumed parent runs each unfinished task fresh. A future DAG-task resume would need to decide what to
    carry.
+7. `dag_finalize.clj`, `task-failure`: a failed task's entry in `:task-failures` carries the pull request its
+   failure names. It stays out of `:pr-infos`, which observe and the PR train read as delivered work.
 
 The check sits where a DAG task is judged done, not in the runner. A run's FSM reaches `:completed` inside the
 phase step, before that step's boundary persist runs, and a terminal state is not rewritten
@@ -129,6 +138,10 @@ held commit.
       6. A held commit and a later pushing boundary that finds the branch already at HEAD: done, with that commit.
       7. A held commit and a later boundary that pushes: done, with the later commit.
       8. Local mode with a held and an unpersisted phase: done, as before.
+      9. A held last boundary on `task/rate-limit`: the message alone reads as a rate limit, the task's
+         result is judged no rate limit, and a one-task plan fails instead of pausing.
+      10. Release opened a PR and its boundary persist was held, or failed: the task fails with that PR on its
+          failure and on its `:task-failures` entry, and `:pr-infos` leaves it out.
    2. `runner_environment_persist_test`:
       1. `track-pushed` records a pushed commit and a HEAD found on the remote, and keeps the last one for a held
          commit, the local tier's nothing to do, a rejected and a skipped persist.
@@ -143,7 +156,8 @@ held commit.
    1. `workspace_test`, with a stubbed exec-fn: a held persist, with changes and with a clean worktree, runs no
       `ls-remote` and no push. With a clean worktree it reports HEAD held back and commits nothing; a HEAD that
       cannot be read is `:persist-pending-failed`. A pushing persist of a clean worktree with the branch at HEAD:
-      `:no-changes?` and `:on-remote?`, with HEAD.
+      `:no-changes?` and `:on-remote?`, with HEAD. A failed `git add -A`, pushing or held: the add error, and no
+      other command.
    2. `oci_cli_test`: a held capsule persist, with changes and with a clean worktree, resolves no git credential
       and runs no `ls-remote`.
 3. Mutants, each run against the two namespaces above:
@@ -163,8 +177,15 @@ held commit.
    14. A held persist at the last pushed commit adds its phase.
    15. A held persist at any commit adds nothing.
    16. `track-pushed` does not record a HEAD found on the remote.
+   17. A pushing persist runs `ls-remote` after a failed stage.
+   18. A persist reads HEAD after a failed stage.
+   19. The unpushed-work failure without `:rate-limited? false`.
+   20. `workflow-result->dag-result` drops a failed task's `:pr-info`.
+   21. The unpushed-work failure without the PR.
+   22. `task-failure` drops the PR.
+   23. `aggregate-results` adds a failed task's PR to `:pr-infos`.
 
-   Mutants 9 to 16 run against `workspace_test`, `oci_cli_test`, `runner_environment_persist_test` and
+   Mutants 9 to 23 run against `workspace_test`, `oci_cli_test`, `runner_environment_persist_test` and
    `dag_task_execution_test`.
 4. The workflow namespaces whose tests run a phase step, a boundary persist or a DAG task. Results are under Results
    below.
@@ -200,6 +221,14 @@ held commit.
       13 and 2 failures or errors, in that order.
    4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
       warning.
+6. After Copilot's review of bb1b85b6f8:
+   1. The 13 namespaces of item 5.1 with `dag_finalize_test`, `runner_dag_context_test`,
+      `configurable_dag_stop_test` and `dag_orchestrator_test`: 347 tests, 1117 assertions, no failure.
+   2. The new tests take 0.1 ms to 8.7 ms each, warm.
+   3. Mutants 17 to 23 each fail tests, out of 130 tests in the four namespaces they run against: 1, 2, 3, 4, 4, 2
+      and 2 failures, in that order.
+   4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+      warning.
 
 ## Deployment Plan
 
@@ -224,6 +253,8 @@ scan to fail to read the capsule checkout at the last boundaries while the persi
 2. For that PR: a task's release pushes its own pull request branch, not the task's branch. Dependents resolve and
    pin the task's branch, `task/<environment-id>`, so `:task-commit-sha` is the last commit pushed there, never the
    release push's.
+3. #3428, a separate PR from main, lists in the CLI summary the pull requests a failed DAG's finished tasks
+   opened. A failed task's own pull request, which this PR keeps on its `:task-failures` entry, is not among them.
 
 ## Checklist
 
@@ -236,4 +267,6 @@ scan to fail to read the capsule checkout at the last boundaries while the persi
 - [x] A held persist runs no remote command; with a clean worktree it reports HEAD held back
 - [x] A held persist at the commit the run last put on the branch adds no unpublished phase
 - [x] A pushing persist that finds the branch at HEAD clears the unpublished phases
+- [x] A failed `git add` runs no further command
+- [x] Unpushed work is never judged a rate limit, and a PR release opened before it is on the failure
 - [ ] Every Copilot finding fixed or answered

@@ -220,6 +220,34 @@
       (is (= [:implement :release] (:execution/unpublished-phases anomaly)))
       (is (str/includes? (get-in result [:error :message]) "implement, release")))))
 
+(deftest ^{:stratum 1} test-unpushed-work-is-no-rate-limit
+  (testing "given a held last boundary on a branch whose name reads as a
+            rate limit → the task fails, judged no rate limit, and the DAG
+            fails instead of pausing"
+    (let [result (task-result (-> completed-governed-run
+                                  (assoc :execution/task-branch "task/rate-limit")
+                                  (boundary :release (dag/ok {:persisted? true :pushed? false :commit-sha commit-2}))))
+          dag-result (run-one-task-plan result)]
+      (is (resilience/rate-limit-error? result) "the message alone reads as a rate limit")
+      (is (false? (get-in result [:error :data :rate-limited?])))
+      (is (not (:paused? dag-result)))
+      (is (= 1 (:tasks-failed dag-result))))))
+
+(deftest ^{:stratum 1} test-a-pr-opened-before-an-unpushed-end-is-on-the-failure
+  (doseq [[label persist] {"held"   (dag/ok {:persisted? true :pushed? false :commit-sha commit-2})
+                           "failed" (dag/err :persist-push-failed "rejected")}]
+    (testing (str "given release opened a PR and its boundary persist " label
+                  " → the task fails with that PR on its failure, and :pr-infos leaves it out")
+      (let [result (task-result (-> completed-governed-run
+                                    (assoc-in [:execution/phase-results :release :result :output :workflow/pr-info]
+                                              {:pr-number 7})
+                                    (boundary :release persist)))
+            dag-result (run-one-task-plan result)]
+        (is (dag/err? result))
+        (is (= 7 (get-in result [:error :data :pr-info :pr-number])))
+        (is (= [7] (map #(get-in % [:pr-info :pr-number]) (:task-failures dag-result))))
+        (is (nil? (:pr-infos dag-result)))))))
+
 (deftest ^{:stratum 1} test-a-held-boundary-with-nothing-new-is-judged-by-the-pushed-commit
   (testing "given a last boundary held with nothing new to commit, which
             git-persist! reports as HEAD held back → done when HEAD is the

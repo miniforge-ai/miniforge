@@ -135,7 +135,8 @@
                (if anomaly (:anomaly/message anomaly) error)
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
                  anomaly (assoc :merge/anomaly anomaly)
-                 (false? (:rate-limited? wf-result)) (assoc :rate-limited? false))))))
+                 (false? (:rate-limited? wf-result)) (assoc :rate-limited? false)
+                 (:pr-info wf-result) (assoc :pr-info (:pr-info wf-result)))))))
 
 (defn ^{:stratum 0} runs-sub-workflow?
   "True when a task in CONTEXT runs its sub-workflow through
@@ -209,9 +210,12 @@
         ;; project_dogfood_findings_2026_05_12.md → "Stale verifier feedback".
         (cond
           ;; Its work is not on the remote: done would hand dependents and
-          ;; the PR a branch without it.
+          ;; the PR a branch without it. The run wrote this message, not a
+          ;; provider, so its phase and branch names are no rate limit. A PR
+          ;; release opened before that still exists, so the failure names it.
           unpushed
-          (dag-plan/workflow-failure unpushed metrics)
+          (cond-> (assoc (dag-plan/workflow-failure unpushed metrics) :rate-limited? false)
+            pr-info (assoc :pr-info pr-info))
 
           (phase/succeeded? result)
           (cond-> (dag-plan/workflow-success (last artifacts) metrics)

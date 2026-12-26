@@ -57,9 +57,13 @@
     (get-in result [:error :data :metrics])))
 
 (defn- ^{:stratum 0} task-failure
+  "A failed task's id and message, and the PR it opened before it failed,
+   if any. That PR stays out of :pr-infos, which lists delivered work."
   [[task-id result]]
-  {:task-id task-id
-   :message (:anomaly/message (dag/unwrap-anomaly result))})
+  (let [pr-info (get-in result [:error :data :pr-info])]
+    (cond-> {:task-id task-id
+             :message (:anomaly/message (dag/unwrap-anomaly result))}
+      pr-info (assoc :pr-info pr-info))))
 
 (defn- ^{:stratum 0} task-failure-text
   [failure]
