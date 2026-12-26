@@ -45,8 +45,9 @@
 (defn ^{:stratum 1} record-create!
   "Persist one standalone human create intent in a durable store with exact row confirmation.
    The service supplies the authenticated operator, session, current checker
-   and assignments. Resolve project, definition and dataset IDs from the
-   trusted plan, never from the wire. Replays require current read access.
+   and assignments. For creation, supply authoritative project, definition
+   and dataset objects in :targets, including creators where present. Resolve
+   them from the trusted plan. Replays require current operation read access.
    The operation reference grants no dispatch or delegated authority."
   [db context request]
   (if (and (supported? db) (valid? [context request])

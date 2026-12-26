@@ -27,15 +27,17 @@
 
 (def ^{:stratum 0} Context
   [:map {:closed true}
-   [:principal tenancy/Principal] [:caller [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]]
-   [:session :uuid] [:checker fn?] [:snapshot :map]])
+   [:principal tenancy/Principal] [:caller [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]]]
+   [:session :uuid] [:checker fn?] [:snapshot :map]
+   [:targets {:optional true} [:map {:closed true} [:project :map] [:definition :map] [:dataset :map]]]])
 
 (def ^{:stratum 0} Request
-  [:map {:closed true}
-   [:key [:re #"\A[a-zA-Z0-9_-]{1,128}\z"]] [:version [:= "1.0"]]
-   [:project :uuid] [:definition :uuid] [:dataset :uuid]
-   [:plan-ref [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]]
-   [:plan-digest [:re #"\A[0-9a-f]{64}\z"]]])
+  [:and [:fn (complement record?)]
+   [:map {:closed true}
+    [:key [:and :string [:re #"\A[a-zA-Z0-9_-]{1,128}\z"]]] [:version [:= "1.0"]]
+    [:project :uuid] [:definition :uuid] [:dataset :uuid]
+    [:plan-ref [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]]]
+    [:plan-digest [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]])
 
 (defn ^{:stratum 0} key-for [{:keys [principal caller]} request]
   [:sandbox/standalone (:principal/tenant-id principal) caller :sandbox/create (:key request)])

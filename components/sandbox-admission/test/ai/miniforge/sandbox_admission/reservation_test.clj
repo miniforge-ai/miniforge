@@ -43,6 +43,7 @@
   (fixtures/with-store
     (fn [open]
       (let [request (child)]
+        (is (= :invalid-input (:anomaly/type (admission/reserve! (open) pool (update request :intent #(StringBuilder. ^String %))))))
         (is (anomaly/anomaly? (admission/reserve! (ledger/memory-ledger) pool request)))
         (doseq [bad [(dissoc request :session) (assoc request :name "worker") (assoc request :grant (:root pool))
                      (assoc-in request [:units :microusd] -1) (assoc-in request [:units :microusd] 1.5)

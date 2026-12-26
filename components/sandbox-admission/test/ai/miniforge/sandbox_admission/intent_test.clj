@@ -18,9 +18,10 @@
 (ns ai.miniforge.sandbox-admission.intent-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.relation-checker.interface :as checker]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
-   [ai.miniforge.sandbox-admission.fixtures :refer [context instrument race request snapshot unconfirmed with-store]]
+   [ai.miniforge.sandbox-admission.fixtures :as fx :refer [context instrument race request snapshot unconfirmed with-store]]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [clojure.test :refer [deftest is]]))
 
@@ -56,10 +57,11 @@
         (is (= :queued (:phase entry)))
         (is (not-any? #(contains? entry %) [:workflow :grant :signed-identity]))
         (is (= 4 (count (set (map entry [:operation-id :task-id :environment-run :environment-task])))))
-        (is (= result (retry reader (into (sorted-map) request))))
+        (is (= result (retry (dissoc reader :targets) (into (sorted-map) request))))
         (let [changed (assoc request :plan-ref "different")
               revoked (assoc reader :snapshot (snapshot []))]
           (is (= :conflict (:anomaly/type (retry reader changed))))
+          (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open)) revoked request))))
           (is (= :not-found (:anomaly/type (retry revoked changed))))
           (is (= :not-found (:anomaly/type (retry revoked request))))
           (is (= (dissoc (retry revoked request) :anomaly/at)
@@ -127,3 +129,32 @@
                         store/ConfirmEntry
                         (confirm-entry! [_ _ row] row))]
     (is (= :invalid-input (:anomaly/type (admission/record-create! partial-store context request))))))
+
+(defrecord ^{:stratum 0} WireRequest [key version project definition dataset plan-ref plan-digest])
+
+(deftest ^{:stratum 0} authoritative-creators
+  (with-store
+    (fn [open]
+      (let [policy (-> fx/policy
+                       (update-in [:sets [:orders/plan 1]] assoc :allow #{} :own #{:sandbox/plan})
+                       (update-in [:sets [:orders/use 1]] assoc :allow #{} :own #{:sandbox/use}))
+            owner (-> context
+                      (assoc :checker (checker/activate policy))
+                      (assoc-in [:targets :definition :creator] [:tenant fx/person])
+                      (assoc-in [:targets :dataset :creator] [:tenant fx/person]))
+            create #(admission/record-create! (open) % request)]
+        (doseq [k [:definition :dataset]]
+          (is (anomaly/anomaly? (create (assoc-in owner [:targets k :id] (random-uuid)))))
+          (is (anomaly/anomaly? (create (assoc-in owner [:targets k :creator] [:tenant (random-uuid)])))))
+        (is (uuid? (:operation-id (create owner))))
+        (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open))
+                                                                  (assoc owner :snapshot (snapshot [])) request))))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} refuse-non-data-before-fingerprinting
+  (with-store
+    (fn [open]
+      (doseq [bad [(map->WireRequest request) (update request :plan-ref #(StringBuilder. ^String %))
+                   (update request :key #(StringBuilder. ^String %))]]
+        (is (= :invalid-input (:anomaly/type (admission/record-create! (open) context bad))))))))

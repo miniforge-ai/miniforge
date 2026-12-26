@@ -22,12 +22,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} permits? [{:keys [checker snapshot principal]} record action kind id]
+(defn- ^{:stratum 0} permits? [{:keys [checker snapshot principal targets]} record action kind id]
   (let [target {:tenant (get-in record [:actor :tenant]) :kind kind
                 :project (get-in record [:request :project]) :id id}]
-    (= :allow (checker snapshot principal action
-                       (cond-> target
-                         (= kind :sandbox/operation) (assoc :creator [:tenant (:person record)]))))))
+    (if (= kind :sandbox/operation)
+      (= :allow (checker snapshot principal action (assoc target :creator [:tenant (:person record)])))
+      (let [object (get targets (keyword (name kind)))]
+        (and (= target (dissoc object :creator))
+             (= :allow (checker snapshot principal action object)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

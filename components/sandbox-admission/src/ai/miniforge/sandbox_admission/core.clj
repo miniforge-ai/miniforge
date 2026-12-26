@@ -27,8 +27,11 @@
 
 (defn ^{:stratum 0} record-create! [db context request]
   (let [k (intent/key-for context request)]
-    (anomaly/let-ok [stored (registry/confirmed-read! db k)
-                     record (if (= store/absent stored)
-                              (registry/insert! db k context request)
-                              (:ledger/entry stored))]
-      (registry/existing context request record))))
+    (anomaly/let-ok [stored (store/read-entry db k)]
+      (if (= store/absent stored)
+        (let [result (registry/insert! db k context request)]
+          (if (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+            (anomaly/let-ok [winner (store/read-entry db k)]
+              (registry/existing! db k context request winner))
+            result))
+        (registry/existing! db k context request stored)))))

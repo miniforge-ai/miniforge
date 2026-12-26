@@ -45,7 +45,7 @@
 (def ^{:private true :stratum 1} claim
   [:map {:closed true} [:root :uuid] [:tenant :uuid] [:project :uuid]
    [:operation :uuid] [:grant :uuid] [:principal :uuid] [:session :uuid]
-   [:intent [:re #"\A[0-9a-f]{64}\z"]] [:units units]])
+   [:intent [:and :string [:re #"\A[0-9a-f]{64}\z"]]] [:units units]])
 
 (defn ^{:stratum 1} within? [account]
   (let [limits (get-in account [:pool :units])]
@@ -54,7 +54,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(def ^{:stratum 2} valid? (m/validator [:tuple pool claim]))
+(def ^{:stratum 2} valid?
+  (m/validator [:and [:tuple pool claim]
+                [:fn (fn [[basis request]]
+                       (not-any? record? [basis request (:units basis) (:units request)]))]]))
 
 (def ^{:stratum 2} well-formed?
   (m/validator [:map {:closed true} [:pool pool] [:claims [:map-of :uuid claim]] [:settled [:set :uuid]]]))

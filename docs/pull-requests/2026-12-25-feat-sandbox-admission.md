@@ -27,6 +27,9 @@ not spend the same capacity twice, even after the service restarts.
   exposing an operation reference or intent conflict. A fresh login cannot change
   the original session or initiate another effect through replay.
   A missing key and an unreadable operation return the same refusal to a revoked caller.
+  Check read permission before attempting confirmation. On first use the service
+  supplies authoritative target descriptors with creators. Compare tenant, kind,
+  project and object ID to the queued intent before applying creator-only grants.
 - Account for a single level of child claims under an immutable parent budget.
   Conditional writes protect spend, concurrency and counts. A losing writer must
   reread before retrying. Release only slots after independent confirmation.
