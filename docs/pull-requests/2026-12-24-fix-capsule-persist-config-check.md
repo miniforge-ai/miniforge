@@ -14,8 +14,10 @@ credentialed command, and run the command with the locks. This PR has
 the same check also cover persist and restore.
 
 1. A new function in `capsule_git.clj`, `config-checked-exec`, holds the
-   check: it runs the config listing, returns the refusal in place of
-   the command, and otherwise runs the command with `locked-env`.
+   check. It first refuses an env that names another repository or the
+   system config (`selector-env-failure`, from #3387). Then it runs the
+   config listing and returns any refusal in place of the command.
+   Otherwise it runs the command with `locked-env`.
 2. `execute!`'s credentialed branch calls it, with the same arguments as
    before.
 3. `workspace-exec-fn`, the exec-fn persist and restore run git through,
@@ -36,7 +38,7 @@ locks.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | New `config-checked-exec`; `workspace-exec-fn` calls it for a network command with a credential. |
+| `oci_cli/capsule_git.clj` | New `config-checked-exec`, with #3387's `selector-env-failure` first; `workspace-exec-fn` calls it for a network command with a credential. |
 | `runtime/oci_cli.clj` | `execute!`'s credentialed branch calls `config-checked-exec`. |
 | `runtime/oci_cli_test.clj` | Two new tests; two persist and restore tests get a clean listing in their fixture. |
 
@@ -80,6 +82,24 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    seven namespaces and `capsule-merge-test`: 205 tests, 966 assertions,
    0 failures, 0 errors. The Podman test took 4475 ms and left no
    `mf-capsule-config-` container.
+4. After merging #3440's head ac3fa43d35, which brings in #3387 at
+   505ea25897 and main at 4aedcdd063, there was one conflict, in
+   `oci_cli.clj`:
+   1. The `ns` requires. Main's acquisition refer stays, since it no
+      longer names `with-acquisition-timeout`. #3387's `capsule-config`
+      refer goes, since `execute!` here calls `config-checked-exec`.
+   2. `execute!`'s credentialed branch. #3387 added
+      `selector-env-failure` before the listing. It now runs first
+      inside `config-checked-exec`, so persist and restore's network
+      commands get it too.
+
+   The seven namespaces, `capsule-merge-test`, and the dag-executor
+   and release-executor namespaces #3387 and #3440 test: 402 tests,
+   1985 assertions, 0 failures, 0 errors. The Podman test took
+   14503 ms, on a busy host, and left no `mf-capsule-config-`
+   container. A mutant, `config-checked-exec` without
+   `selector-env-failure`, was caught: 2 failures, in
+   `test-a-selector-env-stops-the-command-before-the-listing`.
 
 ## Deployment Plan
 
