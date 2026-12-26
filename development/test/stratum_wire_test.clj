@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns stratum-wire-test
   (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [stratum.policy :as policy]
             [stratum.wire :as wire])
@@ -33,10 +34,12 @@
 
 (deftest ^{:stratum 0} test-explicit-transport
   (let [revision (:stratum/revision @policy/settings)
-        [bin flag deps & entry] (policy/command revision nil)
+        [bin config-flag config root-flag root deps-flag deps & entry] (policy/command revision nil)
         dependency (get-in (edn/read-string deps) [:deps 'io.github.miniforge-ai/stratum-lint])]
-    (testing "given no socket → the original pinned dependency reaches the same interface"
-      (is (= ["bb" "-Sdeps"] [bin flag]))
+    (testing "given no socket → the pinned dependency reaches the same interface, and nothing of the checkout does"
+      (is (= ["bb" "--config" "--deps-root" "-Sdeps"] [bin config-flag root-flag deps-flag]))
+      (is (= {} (edn/read-string (slurp config))))
+      (is (.isAbsolute (io/file root)) "one root for every checkout")
       (is (= {:git/sha revision :deps/root "clojure"} dependency))
       (is (= policy/entry entry)))
     (testing "given an empty setting → never fall back to a private clone"
