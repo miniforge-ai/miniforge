@@ -63,12 +63,12 @@
 
 (defn ^{:stratum 1} change-problem
   "Why `verb` cannot act on `env`, or nil. A target outside what the
-   environment lists looks missing."
+   environment lists looks missing, before any conflict is revealed."
   [env verb {:keys [expectedRevision leaseId leaseGeneration arguments]}]
   (cond
     (nil? env) (answer 404 {})
     (not-any? #{verb} (:actions env)) (answer 403 {})
-    (not= expectedRevision (:revision env)) (answer 409 {})
-    (and (fenced verb) (not= [leaseId leaseGeneration] [(:leaseId env) (:leaseGeneration env)])) (answer 409 {})
     (and (= "clone" verb) (not-any? #{(:destinationProject arguments)} (map :id (:cloneDestinations env)))) (answer 404 {})
-    (and (= "revoke-preview" verb) (not-any? #{(:previewId arguments)} (map :previewId (:previews env)))) (answer 404 {})))
+    (and (= "revoke-preview" verb) (not-any? #{(:previewId arguments)} (map :previewId (:previews env)))) (answer 404 {})
+    (not= expectedRevision (:revision env)) (answer 409 {})
+    (and (fenced verb) (not= [leaseId leaseGeneration] [(:leaseId env) (:leaseGeneration env)])) (answer 409 {})))

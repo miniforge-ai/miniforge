@@ -160,8 +160,9 @@
         uri "/environments/env-1/"
         clone (browser/hidden-fields (browser/visit app (str uri "clone")))
         withdraw (browser/hidden-fields (browser/visit app (str uri "revoke-preview?preview=pv-1")))]
-    (is (= 404 (:status (browser/send! app (str uri "clone") (assoc clone :destinationProject "p-hidden")))))
-    (is (= 404 (:status (browser/send! app (str uri "revoke-preview") (assoc withdraw :previewId "pv-other")))))
+    (doseq [[stale key] [[{} "fresh"] [{:expectedRevision 6} "stale"]]]
+      (is (= 404 (:status (browser/send! app (str uri "clone") (merge clone stale {:key (str key "-1") :destinationProject "p-hidden"})))) key)
+      (is (= 404 (:status (browser/send! app (str uri "revoke-preview") (merge withdraw stale {:key (str key "-2") :previewId "pv-other"})))) key))
     (is (empty? (:operations @store)))))
 
 (deftest ^{:stratum 0} a-preview-is-recovered-after-its-limit-changed
