@@ -29,6 +29,8 @@
   (case [kind (some? id)]
     ["capabilities" false] (rules/answer 200 (:capabilities state))
     ["environments" false] (rules/answer 200 {:environments (filterv #(rules/visible state (:environmentId %)) (vals (:environments state)))})
+    ["environments" true] (if-let [env (rules/visible state id)] (rules/answer 200 env) (rules/answer 404 {}))
+    ["operations" true] (if-let [op (get-in state [:operations id])] (rules/answer 200 op) (rules/answer 404 {}))
     (rules/answer 404 {})))
 
 ;------------------------------------------------------------------------------ Layer 1

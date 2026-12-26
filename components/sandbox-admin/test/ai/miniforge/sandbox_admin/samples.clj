@@ -26,8 +26,17 @@
 
 (def ^{:stratum 0} hidden-project {:id "p-hidden" :name "Hidden project"})
 
+(def ^{:stratum 0} operation
+  {:operationId "00000000-0000-4000-8000-000000000001" :action "reset" :state "admitted" :environmentId "env-1"
+   :requestedAt "2026-01-15T11:59:00Z" :changedAt "2026-01-15T11:59:10Z"})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} environment
   {:environmentId "env-1" :name "checkout-fix" :project apollo :definition "billing-app 1.4.0" :owner {:name "Ada"}
-   :state "ready" :access "active" :cleanup "none" :expiresAt "2026-01-15T14:00:00Z" :observedAt "2026-01-15T11:59:30Z"})
+   :state "ready" :access "active" :cleanup "none" :expiresAt "2026-01-15T14:00:00Z" :observedAt "2026-01-15T11:59:30Z"
+   :isolation {:requested "dedicated-kernel" :observed "dedicated-kernel"}
+   :services [{:name "db" :status "healthy"} {:name "web" :status "healthy"}] :verification "passed"
+   :data {:kind "synthetic" :profile "small" :seed 42} :cost {:status "estimated" :amountUsd 1.5} :operations []
+   :previews [{:previewId "pv-1" :status "active" :expiresAt "2026-01-15T12:30:00Z" :url "https://pv-1.preview.test/"}]
+   :actions ["clone" "preview" "revoke-preview" "reset" "destroy"]})
