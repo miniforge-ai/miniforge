@@ -148,7 +148,7 @@
    list that config: the listing fails, is interrupted, or runs past
    `ai.miniforge.release-executor.git/config-list-timeout-ms`. At
    `expected` git does not check that the commit descends from it; the
-   caller pushes only a commit whose one parent is `expected`.
+   caller pushes only a commit whose one parent is `expected`, or its rebase.
    Args: [worktree-path sha branch github-token git-args store expected].
    Returns {:success? bool :error string}"
   git/push-commit!)

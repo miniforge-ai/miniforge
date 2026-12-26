@@ -60,7 +60,8 @@
    opts' carry the run's timeout as :execution/timed-out-before-start
    (`outcome/call-before-deadline`): the run then fails with it and starts
    no phase. An environment acquired by then is still returned, and merged
-   into opts', so the run releases it."
+   into opts', so the run releases it. A run that acquires nothing, with
+   none left, carries the timeout the same way."
   [workflow input opts]
   (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
@@ -69,9 +70,11 @@
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
-    (do (when (and (:executor opts) (:environment-id opts))
-          (env/warn-pre-acquired-egress! opts))
-        [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))])
+    (let [opts        (time-limit/with-run-time-limit workflow opts (clock/now-ms))
+          [_ timeout] (outcome/call-before-deadline (get opts :run-time-limit) (constantly nil))]
+      (when (and (:executor opts) (:environment-id opts))
+        (env/warn-pre-acquired-egress! opts))
+      [nil (cond-> opts timeout (assoc :execution/timed-out-before-start timeout))])
     (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           run-limit (get opts :run-time-limit)
           repo-url (get opts :repo-url (get input :repo-url))

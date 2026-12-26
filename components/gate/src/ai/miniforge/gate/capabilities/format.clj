@@ -61,12 +61,11 @@
 (defn ^{:stratum 2} check-format
   "Format capability — performs a pure formatting check.
 
-   The existing :format gate repairs via LSP and intentionally reports pass for
-   check-only mode. Policy enforcement needs a check that cannot silently pass,
-   so this capability accepts either an injected pure `:format-check-fn` in the
-   context or an artifact-provided `:artifact/formatted-content` expectation.
-   Without either, the capability returns a violation naming the missing check
-   contract."
+   The :format gate runs no formatter and always passes. Policy enforcement
+   needs a check that cannot silently pass, so this capability accepts either
+   an injected pure `:format-check-fn` in the context or an artifact-provided
+   `:artifact/formatted-content` expectation. Without either, the capability
+   returns a violation naming the missing check contract."
   [artifact context]
   (let [result (or (injected-format-result artifact context)
                    (artifact-format-result artifact))]
