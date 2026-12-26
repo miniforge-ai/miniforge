@@ -66,7 +66,8 @@ before any container exists, so every refusal happens with nothing to clean up.
 ## Testing Plan
 
 1. `gateway-test`: token form and uniqueness; the sidecar argv's hardening, single tmpfs and single bind, no
-   env and no secret; the delivery argv; readiness and evidence from stdout; every refusal, naming the variable
+   env and no secret; the whole delivery command, with `umask 077`, the temp file in the tmpfs and the rename into
+   place; readiness and evidence from stdout; every refusal, naming the variable
    and not printing the value; the launch env counting only under a trusted plan; an `https` override replacing
    the upstream; the capsule env; the launch plan at each trust level holding the token, the URL and a blanked
    image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order;
