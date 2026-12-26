@@ -27,12 +27,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} parse-repository-coordinates
+  "The GitHub owner and repository of the remote URL in `output`. The host
+   and the .git at its end are read in any letter case."
   [output]
-  (let [remote-url (str/trim output)
-        parts (re-find #"github\.com(?::\d+)?[:/]([^/]+)/([^/]+)/?$" remote-url)
-        owner (nth parts 1 nil)
-        repo (some-> (nth parts 2 nil) (str/replace #"\.git$" ""))]
-    (if (and owner (seq repo))
+  (let [[_ owner repo] (re-find #"(?i)github\.com(?::\d+)?(?::/?|/)([^/]+)/([^/]+?)(?:\.git)?/?$"
+                                (str/trim output))]
+    (if (and owner repo)
       (dag/ok {:owner owner :repo repo})
       (dag/err :invalid-remote
                "Could not parse GitHub owner/repository from origin remote"))))

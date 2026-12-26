@@ -31,7 +31,7 @@ checkout. With a relative `core.hooksPath`, both ran hook files the PR brought.
 | `messages/en-US.edn` | The reason for that refusal. |
 | `pr_respond_test.clj`, `execution_mode_test.clj` | They stub `pr-checkout`. |
 | `pr_checkout_integration_test.clj` | A test of the refusal. |
-| `pr_lifecycle/github_review_threads.clj` | The repository of the review threads comes from `git remote get-url origin`, not from the raw `remote.origin.url`. |
+| `pr_lifecycle/github_review_threads.clj` | The repository of the review threads comes from `git remote get-url origin`, not from the raw `remote.origin.url`. Its parser takes each form of a GitHub URL that `pr-checkout` accepts, such as `GitHub.com` or `git@github.com:/o/r`. |
 | `github_review_threads_integration_test.clj` | New: that look-up with an origin whose URL git rewrites. |
 
 `pr-respond-cmd` moves up a layer in the file, since it no longer calls another
@@ -70,8 +70,9 @@ why the command refuses a fork's PR.
 ## Testing Plan
 
 1. `pr_respond_test` and `execution_mode_test` pass under Babashka: 5 tests, 23
-   assertions. So do `github_test` and the new look-up test, which fails with the old
-   look-up. CI runs them on the JVM.
+   assertions. So do `github_test`, with a new test of the forms of a GitHub URL, and
+   the new look-up test. Both new tests fail on the old look-up. CI runs them on the
+   JVM.
 2. All 17 tests of `pr_checkout_integration_test` pass on the merge with `main`. They
    check out and push against real local repositories.
 3. The new one, `test-a-branch-that-git-reads-as-an-option-is-refused`, fails without
