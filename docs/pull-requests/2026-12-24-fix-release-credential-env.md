@@ -93,6 +93,11 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
       test's I/O guard stops the `kubectl` call;
    3. the Kubernetes executor never refusing: 1 error in the Kubernetes
       test, from the same guard.
+3. After merging #3387's head 9e64acb0e0, which brings in main at
+   730ebcdb06: the six namespaces and `oci-cli-test`, 248 tests, 936
+   assertions, 0 failures, 0 errors. The Podman test ran against both
+   local images in 2781 ms, with 16 assertions, and left no
+   `mf-capsule-config-` container.
 
 ## Deployment Plan
 
