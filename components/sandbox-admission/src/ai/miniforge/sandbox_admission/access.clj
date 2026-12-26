@@ -32,7 +32,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} readable? [context record]
-  (and (= (intent/actor context) (:actor record))
+  ;; A new login can recover the ID for this human. The queued session
+  ;; remains immutable and never transfers its authority to the reader.
+  (and (= (dissoc (intent/actor context) :session) (dissoc (:actor record) :session))
        (= (:person record) (get-in context [:snapshot :controllers (get-in record [:actor :principal])]))
        (permits? context record :sandbox/read :sandbox/operation (:operation-id record))))
 

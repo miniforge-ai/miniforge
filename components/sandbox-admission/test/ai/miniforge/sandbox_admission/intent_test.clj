@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-admission.intent-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.fixtures :refer [context request snapshot with-journal]]
    [ai.miniforge.sandbox-admission.interface :as admission]
@@ -25,14 +26,89 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} create-requires-authority-and-survives-restart
+(deftest ^{:stratum 0} no-operation-without-authority
   (with-journal
     (fn [open]
-      (let [reader (assoc context :snapshot (snapshot ["status"]))
-            record #(admission/record-create! (open) % request)]
-        (is (anomaly/anomaly? (record reader)))
-        (is (empty? (store/entries (open))))
-        (let [result (record context)]
-          (is (uuid? (:operation-id result)))
-          (is (= result (record reader)))
-          (is (= [1] (mapv :ledger/revision (store/entries (open))))))))))
+      (let [db (open)]
+        (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
+                     (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :dataset)
+                     (assoc request :project (random-uuid))]]
+          (is (anomaly/anomaly? (admission/record-create! db context bad))))
+        (doseq [names [["status"] ["plan" "use" "status"] ["create" "use" "status"]
+                       ["create" "plan" "status"] ["create" "plan" "use"]]]
+          (is (anomaly/anomaly? (admission/record-create! db (assoc context :snapshot (snapshot names)) request))))
+        (doseq [bad [(assoc context :grant {}) (dissoc context :session)
+                     (assoc-in context [:principal :principal/kind] :agent-instance)
+                     (assoc-in context [:principal :principal/tenant-id] (random-uuid))]]
+          (is (anomaly/anomaly? (admission/record-create! db bad request))))
+        (is (empty? (store/entries db)))))))
+
+(deftest ^{:stratum 0} read-only-retry-after-restart
+  (with-journal
+    (fn [open]
+      (let [result (admission/record-create! (open) context request)
+            {:ledger/keys [entry revision]} (first (store/entries (open)))
+            reader (assoc context :snapshot (snapshot ["status"]))
+            retry #(admission/record-create! (open) %1 %2)]
+        (is (uuid? (:operation-id result)))
+        (is (= #{:operation-id} (set (keys result))))
+        (is (= :sandbox/standalone (:domain entry)))
+        (is (= :queued (:phase entry)))
+        (is (not-any? #(contains? entry %) [:workflow :grant :signed-identity]))
+        (is (= 4 (count (set (map entry [:operation-id :task-id :environment-run :environment-task])))))
+        (is (= result (retry reader (into (sorted-map) request))))
+        (let [changed (assoc request :plan-ref "different")
+              revoked (assoc reader :snapshot (snapshot []))]
+          (is (= :conflict (:anomaly/type (retry reader changed))))
+          (is (= :not-found (:anomaly/type (retry revoked changed))))
+          (is (= :not-found (:anomaly/type (retry revoked request)))))
+        (let [reconnected (assoc reader :session (random-uuid))
+              impostor (random-uuid)
+              actor (get-in context [:principal :principal/id])
+              person (get-in context [:snapshot :controllers actor])
+              changed (-> reconnected
+                          (assoc-in [:principal :principal/id] impostor)
+                          (assoc-in [:snapshot :controllers] {impostor person}))]
+          (is (= result (retry reconnected request)))
+          (is (anomaly/anomaly? (retry changed request)))
+          (is (anomaly/anomaly? (retry (assoc reconnected :snapshot (snapshot [])) request)))
+          (is (= (:session context) (get-in (first (store/entries (open))) [:ledger/entry :actor :session]))))
+        (is (anomaly/anomaly? (retry (assoc context :snapshot (snapshot ["create"])) request)))
+        (is (= 1 revision (:ledger/revision (first (store/entries (open))))))))))
+
+(deftest ^{:stratum 0} concurrent-same-key
+  (with-journal
+    (fn [open]
+      (let [gate (promise)
+            calls (mapv (fn [_] (future @gate (admission/record-create! (open) context request))) (range 2))]
+        (deliver gate true)
+        (let [[a b] (mapv deref calls)]
+          (is (uuid? (:operation-id a)))
+          (is (= a b))
+          (is (= 1 (count (store/entries (open))))))))))
+
+(deftest ^{:stratum 0} lost-write-acknowledgment
+  (with-journal
+    (fn [open]
+      (let [backing (open)
+            lost (reify
+                   store/DurableLedger
+                   (durable? [_] true)
+                   store/LedgerStore
+                   (entries [_] (store/entries backing))
+                   (read-entry [_ k] (store/read-entry backing k))
+                   (write-entry! [_ k revision entry]
+                     (anomaly/let-ok [_ (store/write-entry! backing k revision entry)]
+                       (anomaly/anomaly :timeout "No reply" {}))))
+            initial (admission/record-create! lost context request)
+            after (admission/record-create! (open) context request)
+            records (store/entries (open))]
+        (is (anomaly/anomaly? initial))
+        (is (uuid? (:operation-id after)))
+        (is (= 1 (count records)))
+        (is (= (:operation-id after) (get-in records [0 :ledger/entry :operation-id])))
+        (is (= 1 (get-in records [0 :ledger/revision])))))))
+
+(deftest ^{:stratum 0} refuse-ephemeral-or-missing-storage
+  (doseq [store [nil (ledger/memory-ledger)]]
+    (is (anomaly/anomaly? (admission/record-create! store context request)))))
