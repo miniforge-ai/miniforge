@@ -22,13 +22,14 @@
    `git push`. gh is used only to look things up.
 
    `pr` is what `pr-lifecycle/parse-pr-url` makes of the PR's URL: its
-   `:owner`, `:repo` and `:number`."
+   `:owner`, `:repo` and `:number`. `head` is what `gh-pr-head` returns."
   (:require
    [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
+   [cheshire.core :as json]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,10 +43,11 @@
   [{:keys [owner repo]}]
   (str owner "/" repo))
 
-(defn- ^{:stratum 0} url-repository
-  "The last two names in the remote URL `url`, as `owner/repo`."
+(defn- ^{:stratum 0} github-repository
+  "The `owner/repo` that the remote URL `url` names on github.com, or nil
+   when its host is another or an SSH alias."
   [url]
-  (second (re-find #"([^/:]+/[^/]+?)(?:\.git)?/?$" url)))
+  (second (re-matches #"(?i)(?:(?:https|ssh)://(?:[^@/]+@)?(?:ssh\.)?github\.com(?::\d+)?/|(?:[^@/:]+@)?github\.com:/?)([^/]+/[^/]+?)(?:\.git)?/?" url)))
 
 (defn- ^{:stratum 0} branch-ref
   "The full name of `branch`, on origin and in a checkout."
@@ -62,24 +64,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} ask-gh
-  "gh's answer for `field` of `pr`, or nil after printing its error. The
-   repository is given in full, so GH_REPO, GH_HOST and the remotes at
-   `dir` do not choose another."
-  [dir pr field]
-  (some-> (command/run-or-report dir ["gh" "pr" "view" (str (:number pr))
-                                      "--repo" (str "github.com/" (repository pr))
-                                      "--json" field "--jq" (str "." field)])
-          str/trim))
+(defn ^{:stratum 1} gh-pr-head
+  "What gh says about the head of `pr`: its `:branch`, its `:commit`, and
+   `:fork?`, whether the branch is in another repository. Nil when gh
+   fails, after printing its error. The repository is given in full, so
+   GH_REPO, GH_HOST and the remotes at `dir` do not choose another."
+  [dir {:keys [number] :as pr}]
+  (when-let [out (command/run-or-report dir ["gh" "pr" "view" (str number)
+                                             "--repo" (str "github.com/" (repository pr))
+                                             "--json" "headRefName,headRefOid,isCrossRepository"])]
+    (let [{:keys [headRefName headRefOid isCrossRepository]} (json/parse-string out true)]
+      {:branch headRefName :commit headRefOid :fork? isCrossRepository})))
 
 (defn- ^{:stratum 1} remote-of-pr?
   "Whether each URL that `dir` fetches from and pushes to as `remote` names
-   the repository of `pr`, in any case, as on GitHub. Prints an error when
-   not."
+   the repository of `pr`, whatever the case of its letters. Prints an error
+   when not."
   [dir pr]
   (let [urls  #(some-> (command/run-or-report dir (apply command/git "remote" "get-url" "--all" %&))
                        str/split-lines)
-        named (map url-repository (concat (urls remote) (urls "--push" remote)))]
+        named (map github-repository (concat (urls remote) (urls "--push" remote)))]
     (if (and (seq named) (every? #(.equalsIgnoreCase (repository pr) (str %)) named))
       true
       (display/print-error
@@ -87,65 +91,51 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} gh-pr-cross-repository
-  "Whether the head branch of `pr` is in another repository (a fork's PR),
-   as gh tells it: true, false, or nil when gh fails or answers neither."
-  [dir pr]
-  (get {"true" true "false" false} (ask-gh dir pr "isCrossRepository")))
-
-(defn ^{:stratum 2} gh-pr-head-branch
-  "The head branch of `pr`, as gh names it, or nil when gh fails or names
-   none."
-  [dir pr]
-  (not-empty (ask-gh dir pr "headRefName")))
-
 (defn ^{:stratum 2} checkout-pr!
-  "Check out `pr` in `dir` on a local branch named for its head branch
-   `branch`, with that branch on origin as its upstream. Returns the branch
-   name, or nil when it could not, after printing why.
+  "Check out `pr` in `dir` at the commit of `head`, on a local branch named
+   for its branch, with that branch on origin as its upstream. Returns the
+   branch name, or nil when it could not, after printing why.
 
    It refuses when origin is not the PR's repository, and when origin's
-   branch is not at the PR's head, as for a fork's PR: a push would then
-   miss the PR.
+   branch is not at that commit, as for a fork's PR: a push would then miss
+   the PR.
 
-   A local branch of that name moves forward to the PR's head, files
-   included. One with a commit the PR's head lacks is left as it is:
-   `git merge --ff-only` calls a branch that is ahead up to date, and a
-   push would publish that commit."
-  [dir {:keys [number] :as pr} branch]
+   A local branch of that name moves forward to the commit, files included.
+   One with a commit the PR lacks is left as it is."
+  [dir {:keys [number] :as pr} {:keys [branch commit]}]
   (let [local    (branch-ref branch)
         tracking (str "refs/remotes/" remote "/" branch)
         run      #(command/run-or-report dir (apply command/git %&))
         yes?     #(command/exits-zero? dir (apply command/git %&))]
     (when (and (no-configured-hook? dir)
                (remote-of-pr? dir pr)
-               (run "fetch" remote (str "refs/pull/" number "/head") (str "+" local ":" tracking))
-               (or (some->> (run "rev-parse" "FETCH_HEAD" tracking) str/split-lines (apply =))
+               ;; The empty refmap keeps the mappings in the remote's config
+               ;; from moving other branches.
+               (run "fetch" "--refmap=" "--no-recurse-submodules" remote (str "+" local ":" tracking))
+               (or (= commit (some-> (run "rev-parse" tracking) str/trim))
                    (display/print-error
-                    (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number})))
-               (cond
-                 (not (yes? "show-ref" "--verify" "--quiet" local))
-                 (run "checkout" "--no-track" "-b" branch tracking)
-
-                 (yes? "merge-base" "--is-ancestor" local tracking)
-                 (and (run "checkout" branch "--")
-                      (run "merge" "--ff-only" tracking))
-
-                 :else
-                 (display/print-error
-                  (messages/t :pr/checkout-diverged {:branch branch :n number})))
-               ;; Not `branch --set-upstream-to`: it refuses a clone that
-               ;; tracks only its main branch.
-               (run "config" (str "branch." branch ".remote") remote)
-               (run "config" (str "branch." branch ".merge") local))
-      branch)))
+                    (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number}))))
+      (let [exists? (yes? "show-ref" "--verify" "--quiet" local)]
+        (when (and (or (not exists?)
+                       (yes? "merge-base" "--is-ancestor" local commit)
+                       (display/print-error
+                        (messages/t :pr/checkout-diverged {:branch branch :n number})))
+                   ;; -B moves the branch and the files, or neither. It drops
+                   ;; commits only the branch has, hence the check above.
+                   (run "checkout" "--no-recurse-submodules" "--no-track" (if exists? "-B" "-b") branch commit)
+                   ;; Not `branch --set-upstream-to`: it refuses a clone that
+                   ;; tracks only its main branch.
+                   (run "config" (str "branch." branch ".remote") remote)
+                   (run "config" (str "branch." branch ".merge") local))
+          branch)))))
 
 (defn ^{:stratum 2} push!
   "Push `dir`'s local branch `branch` to the branch of that name in the
-   repository of `pr`, whatever `push.default` or `remote.pushDefault` say.
-   Returns whether git pushed, after printing why when it did not."
+   repository of `pr`, and nothing else, whatever git's config says. Returns
+   whether git pushed, after printing why when it did not."
   [dir pr branch]
   (let [refspec (str (branch-ref branch) ":" (branch-ref branch))]
     (boolean (and (no-configured-hook? dir)
                   (remote-of-pr? dir pr)
-                  (command/run-or-report dir (command/git "push" remote refspec))))))
+                  (command/run-or-report dir (command/git "push" "--no-recurse-submodules" "--no-follow-tags"
+                                                          remote refspec))))))
