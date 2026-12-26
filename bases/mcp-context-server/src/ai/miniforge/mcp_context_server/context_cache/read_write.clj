@@ -118,8 +118,9 @@
    2. this phase's PRE-POPULATED cache at <artifact-dir>/context-cache.edn —
       the orchestrator's curated, just-read file set. Merged ON TOP (wins).
 
-   Every entry is stamped with its file's current mtime, so a later
-   change on disk is detected as stale and re-read on access.
+   An inherited entry keeps the mtime its file had before the check read
+   it, and a seeded entry the mtime its file has at load. A change on disk
+   after that is newer, so it is detected as stale and re-read on access.
 
    Entries whose path lands outside source-root are dropped: a cache
    persisted before reads were confined can still hold them, and a fresh
@@ -130,11 +131,20 @@
    (try
      (let [persistent (state/read-cache-edn (state/persistent-cache-path source-root))
            prepop     (state/read-cache-edn (str artifact-dir "/context-cache.edn"))
-           inherited  (into {} (filter matches-disk?) (get persistent :files {}))
+           checked    (into {}
+                            (keep (fn [[path :as entry]]
+                                    (let [mtime (file-mtime path)]
+                                      (when (and mtime (matches-disk? entry))
+                                        [path mtime]))))
+                            (get persistent :files {}))
+           inherited  (select-keys (get persistent :files {}) (keys checked))
+           seeded     (get prepop :files {})
            files      (into {}
                             (filter (comp some? state/resolve-source-path key))
-                            (merge inherited (get prepop :files {})))
-           mtimes     (reduce-kv (fn [m p _] (assoc m p (file-mtime p))) {} files)]
+                            (merge inherited seeded))
+           mtimes     (reduce-kv (fn [m p _]
+                                   (assoc m p (if (contains? seeded p) (file-mtime p) (get checked p))))
+                                 {} files)]
        (swap! state/cache-state assoc :files files :mtimes mtimes)
        (when (seq files)
          (binding [*out* *err*]

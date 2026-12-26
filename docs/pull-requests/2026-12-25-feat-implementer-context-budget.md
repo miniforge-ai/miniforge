@@ -124,8 +124,9 @@ read the others whole before changing them.
       and its bytes are the cached body in UTF-8. The check reads at most
       one byte past the body's length, so an entry for a large file costs
       the load no more than its cached body. Every other persisted entry,
-      one with no content included, is dropped, and a kept one gets the
-      file's current mtime. `save-cache!` no longer writes
+      one with no content included, is dropped. A kept one keeps the mtime
+      its file had before the check read it, so a change made during the
+      load is newer and is read again. `save-cache!` no longer writes
       mtimes, and `load-cache!` no longer reads them.
       So a body an earlier phase cut is read whole, a file changed since is
       read again, and a path with no file is not served. Seeded entries
@@ -309,8 +310,10 @@ What the implement phase does with the bail, unchanged here:
       file. An entry with no content does not stop the load serving one
       beside it that equals its file. A persisted entry whose path is a
       link out of the source root, equal to its target, is dropped, and
-      the load reads nothing through it. The five tests take 7.1, 5.3,
-      6.1, 10.8 and 2.1 ms.
+      the load reads nothing through it. A file changed after the load's
+      check read it, with an mtime a minute ahead, is read again; an entry
+      whose file has no mtime before the check is dropped. The six tests
+      take 7.1, 5.3, 6.1, 10.8, 2.1 and 3.2 ms.
    2. `tool_policy_test.clj`: the hook refuses a Write, an Edit, a
       `context_write` and a `context_edit` of
       `.miniforge/context-cache.edn`, and two shell commands that write
@@ -338,7 +341,7 @@ What the implement phase does with the bail, unchanged here:
       failures. After main was merged in, the wider set with
       `context_edit_test`: 380 tests, 2051 assertions, 0 failures; the
       project set: 7 tests, 36 assertions, 0 failures.
-   5. 20 more mutants, each written to disk, its namespaces reloaded, its
+   5. 23 more mutants, each written to disk, its namespaces reloaded, its
       tests run, and restored. All were killed:
       1. `load-cache!` keeping a persisted entry that differs from the
          file, against the context server's test and again against the
@@ -363,8 +366,15 @@ What the implement phase does with the bail, unchanged here:
       17. The turn budget without the exception for those reads.
       18. The prompt naming a list the manifest header does not head.
       19. The manifest header reworded away from the prompt's name for it.
+      20. `load-cache!` stamping a kept entry with the mtime after its
+          check.
+      21. `load-cache!` taking an entry's mtime after the check.
+      22. `load-cache!` keeping an entry with no mtime before the check.
       After main was merged in, all of them ran again against the merged
-      tree; mutant 14 ran only there.
+      tree; mutant 14 ran only there. After the mtime order changed,
+      mutants 1 (against the context server's test), 2, 3, 9 to 13 and
+      20 to 22 ran again: 11 of 11 killed, and the four mcp-context-server
+      namespaces gave 69 tests, 313 assertions, 0 failures.
 8. `bb test:graalvm` passes.
 9. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.
@@ -384,19 +394,20 @@ at startup.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 720 of 600 lines; the last 235 fix two review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: 762 of 600 lines; the last 277 fix three review findings in this PR's own change.
 
-1. `bb pr-budget` counts 720 reportable lines. Before the two later
+1. `bb pr-budget` counts 762 reportable lines. Before the three later
    review threads the PR had 485.
-2. The 235 lines are the check at load of what an earlier phase cached
+2. The 277 lines are the check at load of what an earlier phase cached
    and the tool policy's refusal of the cache file (Changes in Detail,
    items 5.2 and 5.4), with their tests in the context server, the agent
    and projects/miniforge, and the implementer prompt's re-read rule
-   (item 9), with its test. Both fix
-   defects in this PR's own change: without them the implementer could
-   still read a cut body as the whole file, and its prompt told it not to
-   read the files a shed left out. A separate PR would merge this one
-   with both open.
+   (item 9), with its test, and the mtime the check at load keeps (item
+   5.2), with its test. All three fix defects in this PR's own change:
+   without them the implementer could still read a cut body as the whole
+   file, its prompt told it not to read the files a shed left out, and a
+   file changed during the load could be served as its older cached body.
+   A separate PR would merge this one with them open.
 3. Each commit stays under the 200-line commit budget.
 
 ## Related Issues/PRs

@@ -20,7 +20,8 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [ai.miniforge.mcp-context-server.context-cache :as cache]))
+            [ai.miniforge.mcp-context-server.context-cache :as cache]
+            [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -247,6 +248,22 @@
   [dir path]
   (cache/load-cache! (str dir "/no-prepop") dir)
   (cache/handle-context-read {"path" path}))
+
+(defn- ^{:stratum 0} load-while-changing!
+  "Load the cache for source root `dir` with no seed. Right after the
+   load's check has read the file `path`, write `text` to it, a minute
+   ahead, as an edit made during the load would."
+  [dir path text]
+  (let [f                 (io/file dir path)
+        real-input-stream io/input-stream]
+    (with-redefs [io/input-stream
+                  (fn [x & opts]
+                    (let [old (with-open [^java.io.InputStream in (apply real-input-stream x opts)]
+                                (.readAllBytes in))]
+                      (spit f text)
+                      (is (.setLastModified f (+ (System/currentTimeMillis) 60000)) "precondition")
+                      (java.io.ByteArrayInputStream. old)))]
+      (cache/load-cache! (str dir "/no-prepop") dir))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -589,6 +606,21 @@
           (spit f "new")
           (is (.setLastModified f (+ (System/currentTimeMillis) 60000)) "precondition"))
         (is (= "new" (read-text (cache/handle-context-read {"path" "src/a.clj"}))))))))
+
+(deftest ^{:stratum 2} test-a-file-changed-during-the-load-check-is-read-again
+  (testing "given a persisted entry equal to the file, and the file changed after the load's check read it → the changed file"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/a.clj" "old" "old" (constantly nil))
+        (load-while-changing! dir "src/a.clj" "new")
+        (is (= "new" (read-text (cache/handle-context-read {"path" "src/a.clj"})))))))
+  (testing "given a persisted entry equal to the file, and no mtime for the file before the check → dropped at load"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/a.clj" "old" "old" (constantly nil))
+        (with-redefs-fn {#'read-write/file-mtime (constantly nil)}
+          #(cache/load-cache! (str dir "/no-prepop") dir))
+        (is (not (contains? (:files @cache/cache-state) "src/a.clj")))))))
 
 (deftest ^{:stratum 2} test-the-load-reads-a-file-only-to-its-cached-length
   (testing "given a persisted 4-byte body of a 64 KiB file → load reads 5 bytes of it and drops the entry"
