@@ -16,7 +16,9 @@ at the deadline gets SIGTERM, then SIGKILL once it has had 200 ms
 its lock files on SIGTERM, and in tests it exited 11 to 57 ms after
 one. Every strict provisioning git takes its options from one helper,
 `deadline/git-options`, so each gets that wait, the two submodule calls
-included. Before this, one call could end up to about 2 s past the
+included. Both waits are for every process in the stopped tree, not only
+the direct child, so a wrapper that exits at once on SIGTERM does not cut
+short a descendant git's 200 ms. Before this, one call could end up to about 2 s past the
 deadline while holding `worktree-lock`. Every other caller of the
 shared runner keeps its current policy.
 
@@ -44,8 +46,8 @@ task's provisioning waits through the overrun as well.
 | File | Change |
 |------|--------|
 | `runtime/oci_cli/process.clj` | `run-runtime-timed`'s first argument may be `{:timeout-ms n :strict? true}` as well as a number, with an optional `:term-grace-ms` (0 when not given). A strict timed call reads output only until the deadline (`await-output!`'s new strict arity) and stops a running process with `destroy-process-tree-by!`, passing it `:term-grace-ms`. A number, or a map without `:strict?`, behaves as before. |
-| `runtime/process.clj` | `settle-drains!` gains a floor arity: the least wait after the exit, `graceful-shutdown-ms` by default, and 0 for a strict call. New `destroy-process-tree-by!`: the wait after SIGTERM is the time left before the deadline, capped at `graceful-shutdown-ms` and at least the floor it is given. The wait after SIGKILL stays `graceful-shutdown-ms`. |
-| `runtime/process_shutdown.clj` | `stop!` gains an arity that takes separate SIGTERM and SIGKILL waits. The 2-arity is unchanged. |
+| `runtime/process.clj` | `settle-drains!` gains a floor arity: the least wait after the exit, `graceful-shutdown-ms` by default, and 0 for a strict call. New `destroy-process-tree-by!`: the wait after SIGTERM is the time left before the deadline, capped at `graceful-shutdown-ms` and at least the floor it is given. The wait after SIGKILL stays `graceful-shutdown-ms`. Both waits are for the whole tree (`:tree`). |
+| `runtime/process_shutdown.clj` | `stop!` gains an arity that takes separate SIGTERM and SIGKILL waits and what they wait for: `:child`, the direct child alone, as the 2-arity does, or `:tree`, every descendant snapshotted before SIGTERM too, against the same two deadlines. `wait-once!` waits on a descendant through its `ProcessHandle`'s `onExit`. The 2-arity is unchanged. |
 | `worktree.clj` | `run-git` passes its leading options map to `run-runtime-timed` whole, so `:strict?` reaches it. `resolve-branch-sha` takes `run-git`'s options map (BOUND) in place of a timeout. |
 | `worktree/deadline.clj` | New `git-options`: a provisioning git's options for a timeout. Under a deadline they add `:strict? true` and `:term-grace-ms` from config; without one they hold only the timeout. `git-bound` replaces `timeout-ms`: `git-options` with the time left, at least 1 ms, or nil without a deadline. `add-git` and the base lookup use it. `timeout-ms` had no other caller. |
 | `worktree.edn`, `worktree/config.clj` | New `:git-term-grace-ms 200`, validated with the submodule timeout. `git-term-grace-ms` reads it. The comment names the locks it is for. |
@@ -111,6 +113,23 @@ With the wait, git exited 11 to 57 ms after SIGTERM. The 200 ms
 setting leaves room above that, and bounds the overrun to a small
 fixed number.
 
+### Review fixes
+
+Copilot's review of 0510991e07:
+
+1. Thread 5057270116: `stop!` waited only for the direct child, so a
+   wrapper that exited at once on SIGTERM brought the SIGKILL while a
+   descendant git could still be removing its locks. On the strict path
+   (`destroy-process-tree-by!`) both waits are now for every snapshotted
+   descendant too, against the same deadlines. Other callers keep
+   waiting for the child alone.
+2. Thread 5057270132: the early-exit test could see the shell's exit 0,
+   since the JVM may close an inherited pipe when the parent exits
+   before the read starts. A new test stalls the read with
+   `oci-output-fixtures/stalled-call!` and requires 124 by the bound.
+   The real-descendant test now takes 124 or 0, and still requires the
+   call to end in under 900 ms. Its name changed with its assertions.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`, with git configured as CI's is,
@@ -133,10 +152,11 @@ because the project tests measure time.
       keeps its name.
 2. Project, `strict-deadline-integration-test`, with real processes and
    a 300 ms strict bound:
-   1. `test-a-strict-call-stops-reading-at-its-deadline-after-an-early-exit`:
+   1. `test-a-strict-call-with-a-descendant-holding-stdout-ends-by-its-deadline`,
+      renamed from `test-a-strict-call-stops-reading-at-its-deadline-after-an-early-exit`:
       a shell that exits at once while its `sleep` holds stdout. The
-      call returns 124 in under 900 ms. A call without the strict bound
-      reads until 1 s after the exit.
+      call returns 124, or 0 when the pipe closed with the shell, in
+      under 900 ms.
    2. `test-a-strict-call-kills-a-child-ignoring-sigterm-at-its-deadline`:
       a shell that ignores SIGTERM. The call returns 124 in under 900 ms,
       and the shell is gone. A call without the strict bound waits 1 s
@@ -155,10 +175,24 @@ because the project tests measure time.
       submodule's gitdir holds its lock, past a 2 s bound from
       `git-options`. The call returns 124 and no `*.lock` is left under
       the common dir's `.git`, the submodule gitdirs included.
+   6. `test-a-strict-call-stops-a-stalled-read-at-its-deadline`: a
+      command that exits at once, with its read stalled
+      (`oci-output-fixtures/stalled-call!`). The call returns 124 in
+      under 900 ms. A call without the strict bound reads until 1 s
+      after the exit.
+   7. `test-a-provisioning-call-keeps-the-sigterm-wait-for-a-descendant`:
+      under `git-bound`, a shell that exits at once on SIGTERM, and its
+      descendant that holds a lock file and takes 50 ms after SIGTERM to
+      remove it. The call returns 124, and the descendant removed the
+      lock and wrote its marker. The test signals nothing itself: the
+      stop's SIGKILL ends the descendant if its wait is cut short.
 3. Component, `process-strict-stop-test` (new):
    `destroy-process-tree-by!` asks `stop!` for the floor after SIGTERM
    once the deadline has passed, 0 with no floor, the graceful wait
-   with a minute left, and the time left between the two.
+   with a minute left, and the time left between the two. New
+   `test-a-call-stopped-at-its-deadline-waits-for-every-descendant`: it
+   asks for `:tree`. The stub of `stop!` takes the new argument; the
+   other tests keep their names.
 4. The touched namespaces: `process-strict-stop-test`, `oci-cli-test`, `oci-cli-fake-runtime-test`,
    `oci-output-integration-test`, `deadline-command-integration-test`,
    `worktree-test`, `worktree-locked-entry-test`, `executor-test` and
@@ -182,6 +216,12 @@ because the project tests measure time.
    10. `git-options` without `:term-grace-ms` (`worktree-test`;
        `strict-deadline-integration-test` is run five times with it to
        measure how often the real-git tests catch it).
+   11. `stop!` waiting for the child alone under `:tree`
+       (`strict-deadline-integration-test`).
+   12. `destroy-process-tree-by!` asking for `:child`
+       (`process-strict-stop-test`, `strict-deadline-integration-test`).
+   13. The strict read keeping the 1 s floor, against the stalled-read
+       test (`strict-deadline-integration-test`).
 6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
@@ -212,6 +252,19 @@ map, 2 failed; the status's own map, 2 failed; `git-options` without
 still passed 5 of 5 runs, so they do not catch it; the trace above left
 a lock in 1 of 5 such runs. The unit test is what requires the wait.
 clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: clean.
+
+After Copilot's review of 0510991e07: the twelve namespaces above ran
+188 tests and 703 assertions, 0 failures and 0 errors. The new project
+tests take 629 ms (descendant's SIGTERM wait) and 313 ms (stalled read);
+the new unit test takes under 1 ms. `strict-deadline-integration-test`
+passed 3 more runs of its 7 tests. Mutants 11 to 13 were caught: the
+child alone under `:tree`, 2 failed; `:child` from
+`destroy-process-tree-by!`, 3 failed; the 1 s read floor, 4 failed.
+clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` moved the
+stop test's `stop-waits` helper and the new test up one layer, since the
+helper reads the file's other helpers; it passes after that.
+After that run, the two earlier stop tests take named defs for their
+numbers; their assertions are the same.
 
 ## Deployment Plan
 

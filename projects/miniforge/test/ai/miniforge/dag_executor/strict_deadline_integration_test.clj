@@ -22,8 +22,10 @@
    grace for a child still running at it beyond the bound's
    :term-grace-ms. A call without it allows up to 1000 ms more for each.
    With provisioning's bound (`deadline/git-bound`), a git stopped at it
-   has that wait to remove its lock files."
-  (:require [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as runtime]
+   has that wait to remove its lock files, a descendant git too after the
+   process that started it exits."
+  (:require [ai.miniforge.dag-executor.oci-output-fixtures :as output]
+            [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as runtime]
             [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci]
             [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
             [ai.miniforge.dag-executor.protocols.impl.worktree.deadline :as deadline]
@@ -51,6 +53,23 @@
    git's signal handler removes its lock files. Its descendant ignores
    SIGTERM, so the shell's wait ends only by the signal."
   "trap 'sleep 0.05; rm -f \"$1\"; exit 143' TERM; : > \"$1\"; (trap '' TERM; exec sleep 5) & wait")
+
+(def ^{:stratum 0 :private true} descendant-lock-script
+  "Run `descendant-cleaning-script` ($3) in the background and exit at once
+   on SIGTERM, as a wrapper does that leaves the git it started to clean up."
+  "sh -c \"$3\" descendant \"$1\" \"$2\" & trap 'exit 0' TERM; wait")
+
+(def ^{:stratum 0 :private true} descendant-cleaning-script
+  "Hold a lock file at $1 until SIGTERM, then take 50 ms to remove it and
+   mark $2, as git's signal handler removes its lock files. The stop's
+   SIGKILL ends it if its wait is cut short, so the test kills nothing."
+  "trap 'sleep 0.05; rm -f \"$1\"; : > \"$2\"; exit 143' TERM; : > \"$1\"; sleep 5 & wait")
+
+(def ^{:stratum 0 :private true} early-exit-exits
+  "A strict call's exit with a descendant holding stdout: 124 at its
+   deadline, or the shell's 0 when the JVM closed the inherited pipe at
+   the shell's exit."
+  #{124 0})
 
 (defn- ^{:stratum 0} pausing-hook
   "A reference-transaction hook that creates MARKER and outlives the bound
@@ -114,6 +133,21 @@
         (is (= 124 (:exit reply)))
         (is (not (fs/exists? lock)))))))
 
+(deftest ^{:stratum 1 :integration true} test-a-provisioning-call-keeps-the-sigterm-wait-for-a-descendant
+  (testing "given a wrapper under provisioning's bound that exits at once on
+            SIGTERM, and a descendant that takes 50 ms to remove its lock →
+            a timeout, with the descendant's cleanup done"
+    (fs/with-temp-dir [directory {}]
+      (let [lock    (str (fs/path directory "held.lock"))
+            cleaned (str (fs/path directory "cleaned"))
+            reply   (oci/run-runtime-timed (deadline/git-bound (+ (System/currentTimeMillis) bound-ms))
+                                           (runtime/make-descriptor {:executable "/bin/sh"})
+                                           "-c" descendant-lock-script "strict-fixture"
+                                           lock cleaned descendant-cleaning-script)]
+        (is (= 124 (:exit reply)))
+        (is (fs/exists? cleaned))
+        (is (not (fs/exists? lock)))))))
+
 (deftest ^{:stratum 1 :integration true} test-a-git-stopped-at-a-provisioning-bound-leaves-no-lock
   (testing "given `git worktree add -b` paused holding the task branch's ref lock
             past provisioning's bound → a timeout, and no *.lock left in the
@@ -162,12 +196,24 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2 :integration true} test-a-strict-call-stops-reading-at-its-deadline-after-an-early-exit
+(deftest ^{:stratum 2 :integration true} test-a-strict-call-stops-a-stalled-read-at-its-deadline
+  (testing "given a child that has exited and a read that never ends → a timeout
+            at the bound, not up to 1000 ms past it"
+    (let [descriptor (runtime/make-descriptor {:executable "/bin/sh"})
+          started    (System/nanoTime)
+          reply      (output/stalled-call!
+                      #(apply oci/run-runtime-timed {:timeout-ms bound-ms :strict? true} descriptor %))
+          elapsed-ms (quot (- (System/nanoTime) started) 1000000)]
+      (is (= 124 (:exit reply)))
+      (is (< elapsed-ms ceiling-ms) (str elapsed-ms " ms")))))
+
+(deftest ^{:stratum 2 :integration true} test-a-strict-call-with-a-descendant-holding-stdout-ends-by-its-deadline
   (testing "given a child that exits at once while its descendant holds stdout →
-            a timeout at the bound, not up to 1000 ms past the exit"
+            a timeout at the bound, or the child's exit when the pipe closed
+            with it, either before the bound plus the scheduling margin"
     (fs/with-temp-dir [directory {}]
       (let [{:keys [reply elapsed-ms]} (strict-call! directory held-pipe-script)]
-        (is (= 124 (:exit reply)))
+        (is (contains? early-exit-exits (:exit reply)) (pr-str (:exit reply)))
         (is (< elapsed-ms ceiling-ms) (str elapsed-ms " ms"))))))
 
 (deftest ^{:stratum 2 :integration true} test-a-strict-call-kills-a-child-ignoring-sigterm-at-its-deadline
