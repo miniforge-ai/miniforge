@@ -39,6 +39,13 @@ The lookup's output is split on newlines and only empty lines are
 dropped. Trimming it also dropped non-ASCII whitespace, which git
 allows at the end of a branch name.
 
+The runtime CLI's output is decoded as UTF-8, so a default branch whose
+name is not valid UTF-8 comes back with U+FFFD in place of its invalid
+bytes, a name the clone does not have. A looked-up name holding U+FFFD
+fails the bootstrap with `:capsule-default-branch-not-utf8` and the
+catalog text `:oci/default-branch-not-utf8`, which names the repository
+and no part of the branch name, and says to name the branch.
+
 ## Motivation
 
 A governed run of a repository whose default branch is not "main"
@@ -56,9 +63,9 @@ checked out costs one local git command and no network.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the branch the clone checked out, else the typed error. `repo-name`: the repository for the error, with no credential. `bootstrap-workspace!` uses them and no longer defaults to "main". |
-| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, and `:oci/helper-address-withheld` for an opaque helper address. |
-| `capsule_clone_default_branch_test.clj` (new) | Seven tests of the functions. |
+| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `repo-name`: the repository for the error, with no credential. `bootstrap-workspace!` uses them and no longer defaults to "main". |
+| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, `:oci/default-branch-not-utf8`, and `:oci/helper-address-withheld` for an opaque helper address. |
+| `capsule_clone_default_branch_test.clj` (new) | Nine tests of the functions. |
 | `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. |
 | `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config. |
 
@@ -84,6 +91,18 @@ git 2.54:
    text also gives the step for an empty repository.
 7. A branch ending in U+2003 (an em space): `check-ref-format` accepts
    it, the clone checks it out, and the lookup prints its exact bytes.
+8. A default branch named `caf` followed by the byte 0xE9, which is not
+   UTF-8, in a reftable repository: the clone checks it out, and the
+   lookup's output decodes to `caf` and U+FFFD. `rev-parse` of that
+   decoded name exits 1. Loose refs on APFS refuse the name ("Illegal
+   byte sequence"), so only a reftable repository can hold it there.
+
+### Known limits
+
+1. A valid UTF-8 branch name that holds U+FFFD itself is refused as not
+   UTF-8 too, since the decoded name cannot tell the two apart. Such a
+   name is rare. Naming the branch in the run's `:branch` avoids the
+   lookup, and so the refusal.
 
 ## Testing Plan
 
@@ -234,6 +253,29 @@ caught: the helper pattern on one line, 4 failures; the scheme pattern,
 6; the helper-URL check, 1; the scp fallback, 2; no strict scp match, 1.
 clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
 changes no file.
+
+### Main merge and the not-UTF-8 refusal
+
+Merging main f1f06d68fb conflicted in `bootstrap-workspace!`. The merge
+keeps this PR's `clone-command`, and main's cond, which returns
+git-auth's `:git-token-invalid` refusal before any command runs. The
+merge ran `capsule-clone-default-branch-test`, its integration test,
+`oci-cli-fake-runtime-test`, `oci-cli-test`, `oci-cli-security-gate-test`
+and `session-mount-test`: 137 tests with 587 assertions, 0 failures and
+0 errors. A mutant that drops the refused-token clause was caught with
+2 failures.
+
+`test-a-default-branch-name-that-is-not-utf-8-is-refused` (new) stubs
+the lookup's stdout as `caf`, U+FFFD and a newline. That is what the
+runtime CLI's decode gives for the reftable case above. CI's git version
+is not pinned, so the test does not build a reftable repository. The
+error names the repository and holds no part of the name. A named branch
+holding U+FFFD is the base, since it is not looked up.
+With the refusal, the same six namespaces ran 138 tests with 590
+assertions, 0 failures and 0 errors; the new test takes under 1 ms. A
+mutant without the refusal was caught with 2 failures, both in the new
+test. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes
+and changes no file.
 
 ## Deployment Plan
 

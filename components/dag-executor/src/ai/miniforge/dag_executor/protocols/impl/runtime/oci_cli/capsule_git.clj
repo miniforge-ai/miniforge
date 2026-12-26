@@ -158,6 +158,11 @@
    nothing when HEAD is detached or names a branch that does not exist."
   ["for-each-ref" "--format=%(if)%(HEAD)%(then)%(refname:lstrip=2)%(end)" "refs/heads/"])
 
+(def ^{:stratum 0} decode-replacement
+  "U+FFFD, the character a UTF-8 decode puts in place of bytes that are
+   not UTF-8, as the runtime CLI's output is decoded."
+  "\uFFFD")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} cloned-base-branch
@@ -170,7 +175,14 @@
    is an error naming the repository by its `repo-name`, in its text and
    its data. Only empty lines of the lookup's output are dropped, not
    whitespace: git allows a branch name to end in non-ASCII whitespace,
-   such as U+2003."
+   such as U+2003.
+
+   A branch name that is not valid UTF-8 reaches here decoded, with
+   `decode-replacement` in place of its bytes: a name the clone does not
+   have. A looked-up name holding that character is refused, with an
+   error naming the repository and no part of the name. A valid name
+   that holds U+FFFD itself is refused too; a run that names its branch
+   is not looked up."
   [branch listed repo-url]
   (let [checked-out (when (result/ok? listed)
                       (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))
@@ -178,6 +190,10 @@
     (cond
       branch               (result/ok (str branch))
       (result/err? listed) listed
+      (some-> checked-out (str/includes? decode-replacement))
+      (result/err :capsule-default-branch-not-utf8
+                  (messages/t :oci/default-branch-not-utf8 {:repo repo})
+                  {:repo repo})
       checked-out          (result/ok checked-out)
       :else                (result/err :capsule-default-branch-unresolved
                                        (messages/t :oci/default-branch-unresolved {:repo repo})

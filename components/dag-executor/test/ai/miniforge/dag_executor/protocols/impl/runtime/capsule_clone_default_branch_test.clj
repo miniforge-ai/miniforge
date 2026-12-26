@@ -92,6 +92,14 @@
        (= (messages/t :oci/default-branch-unresolved {:repo shown-repo}) (get-in r [:error :message]))
        (= {:repo shown-repo} (get-in r [:error :data]))))
 
+(defn- ^{:stratum 1} not-utf8?
+  "True when R is the error for a clone of `repo-url` whose default
+   branch name is not valid UTF-8."
+  [r]
+  (and (= :capsule-default-branch-not-utf8 (get-in r [:error :code]))
+       (= (messages/t :oci/default-branch-not-utf8 {:repo shown-repo}) (get-in r [:error :message]))
+       (= {:repo shown-repo} (get-in r [:error :data]))))
+
 (deftest ^{:stratum 1} test-the-clone-names-a-branch-only-when-one-is-given
   (testing "given a branch → the clone checks it out"
     (is (= ["git" "clone" "--branch" "feature" "--" repo-url "/work"]
@@ -119,6 +127,18 @@
            (capsule-git/cloned-base-branch nil (result/ok {:stdout "\nrelease\u2003\n\n"}) repo-url))))
   (testing "given no name and a lookup that prints no branch → an error naming the repository, not \"main\""
     (is (unresolved? (capsule-git/cloned-base-branch nil (result/ok {:stdout "\n\n"}) repo-url)))))
+
+(deftest ^{:stratum 2} test-a-default-branch-name-that-is-not-utf-8-is-refused
+  (testing "given no name and a lookup printing `caf\\xe9` as a UTF-8 decode
+            gives it, with U+FFFD for the byte → the not-UTF-8 error, naming
+            the repository and no part of the name"
+    (let [r (capsule-git/cloned-base-branch nil (result/ok {:stdout (str "caf" capsule-git/decode-replacement "\n")})
+                                            repo-url)]
+      (is (not-utf8? r) (pr-str r))
+      (is (not (re-find #"caf" (pr-str r))))))
+  (testing "given a named branch holding U+FFFD → it is the base, since it is not looked up"
+    (is (= (result/ok (str "caf" capsule-git/decode-replacement))
+           (capsule-git/cloned-base-branch (str "caf" capsule-git/decode-replacement) nil repo-url)))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.dag-executor.protocols.impl.runtime.capsule-clone-default-branch-test))

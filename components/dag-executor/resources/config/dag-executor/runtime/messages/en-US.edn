@@ -43,6 +43,7 @@
   :oci/output-limit          "Runtime command output passed the {bytes}-byte capture limit — process stopped"
   :oci/command-failed        "Command failed"
   :oci/default-branch-unresolved "The run names no branch, and the HEAD of {repo} is not on a branch it has, so its clone has no base branch. Name the branch to start from, or, if the repository is empty, push a first commit to it."
+  :oci/default-branch-not-utf8 "The run names no branch, and the name of the branch the HEAD of {repo} is on is not valid UTF-8, so it cannot be given back to git. Name the branch to start from."
   :oci/helper-address-withheld "<address withheld>"
   :oci/command-failed-detail "{prefix}: {command}{stderr}"
   :oci/bootstrap-failed      "Workspace bootstrap failed"
