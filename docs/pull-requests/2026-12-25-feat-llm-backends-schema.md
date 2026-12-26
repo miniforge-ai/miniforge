@@ -26,35 +26,66 @@ gateway refuses.
 1. `llm-client/backend-schema`, new:
    1. `EnvName` and `HeaderName`: a variable name in upper case, and a header name in lower case, as the gateway's
       server reports it.
-   2. `Route`: a closed map of `:method`, `:path` and an optional `:local {:status 204}`. Every HEAD route must
+   2. `EventName`: an event name with no CR or LF. The gateway writes it as one line of the event that ends a
+      cut stream (§5.8.7 item 4). A line end in it would add frames.
+   3. `Route`: a closed map of `:method`, `:path` and an optional `:local {:status 204}`. Every HEAD route must
       be `:local`, which `test-every-head-route-is-local-and-every-local-answer-is-a-204` already required of the
-      data.
-   3. `Gateway`: the closed `:gateway` map with every §5.8.1 field required. The `:upstream` is `https://` and a
-      host, with no path.
-   4. `invalid-path`: the path of the first refused value in the whole file, or nil. The file is a map of backend
+      data. The path holds no `?` or `#`. The gateway matches a route against the request path only (§5.8.5),
+      so such a route could never match.
+   4. `Gateway`: the closed `:gateway` map with every §5.8.1 field required except `:drain-ms`, which is
+      optional and a positive integer.
+      1. `:upstream` parses as a URL with a host and an optional port from 1 to 65535. Its scheme is `https`
+         in lower case only, so `HTTPS://` is refused. It has no user info, path, query or fragment. The relay
+         appends each request's path and query to it. A string that does not parse is refused, and the check
+         returns false for it rather than throwing.
+      2. `:auth-headers` holds the client header's name and the credential header. The gateway removes only the
+         listed headers before it forwards a request, so an unlisted client header would carry the capsule's
+         token upstream. The refusal's path is `[... :gateway :auth-headers]`.
+      3. `:stream-interrupted`'s `:data` is a map whose `:error`, when present, is a map or nil. The gateway puts
+         its message at `[:data :error :message]` with `assoc-in`, which throws for any other value.
+   5. `invalid-path`: the path of the first refused value in the whole file, or nil. The file is a map of backend
       keywords to backend maps, each with an optional `Gateway`.
 2. `llm-client/settings`: `load-backend-data` validates the data it reads and throws the anomaly with the path.
    It already threw an `:anomalies/not-found` anomaly for a missing file. Both run when the namespace loads, so a
    bad file fails at startup and never mid-run.
 3. The message `:backends.system/invalid` in the llm catalog.
 
-`:drain-ms` is not in the schema yet. It reaches backends.edn with #3376, the gateway drain PR stacked on #3348,
-which adds its schema entry, with its default, if this PR lands first.
+`:drain-ms` is in the schema, but this PR does not set it in backends.edn. #3376, the gateway drain PR, adds
+`:drain-ms 5000` to the `:claude` backend's `:gateway` map and falls back to its own default when the field is
+absent. The two PRs work in either merge order: the field is optional here, and a file that carries it loads.
 
 ## Testing Plan
 
 1. JVM tests:
    1. The shipped backends.edn is valid.
-   2. Each refused value is named by its path: a missing field, an `http://` upstream, an unknown field, an
-      upper-case header name, a HEAD route that is not local, a local answer other than 204, a provider selector
-      that is not a variable name, and a backend key that is not a keyword.
-   3. Loading a file with an `http://` upstream throws `:anomalies/incorrect` with `:backends/path`
-      `[:claude :gateway :upstream]` and the path in its message. The test redefines `io/resource` for
-      `llm/backends.edn` only, so the llm message catalog, a delay that loads through `io/resource`, still loads
-      its own file whichever test forces it first.
-   4. The existing gateway declaration tests and the llm interface tests pass.
-2. Mutants, each failing the tests: no check at load, an open `:gateway` map, no HEAD check, and an upstream
-   regex that allows `http://`.
+   2. Each refused value is named by its path:
+      1. a missing field, an unknown field and an upper-case header name;
+      2. a provider selector that is not a variable name, and a backend key that is not a keyword;
+      3. an upstream that is `http://` or `HTTPS://`, has no host, or has a port that is not a number or is
+         past 65535;
+      4. an upstream with user info, a path, a query or a fragment, and one that does not parse;
+      5. `:auth-headers` without the client header or without the credential header;
+      6. a route path with a query or a fragment, a HEAD route that is not local, and a local answer other
+         than 204;
+      7. an event name with a CR or an LF, and an `:error` that is a string;
+      8. a `:drain-ms` of zero.
+   3. Each accepted value passes: an upstream with a port, `:data` with no `:error` or a nil one, and
+      `:drain-ms 5000`.
+   4. The upstream check returns false, and does not throw, for an upstream that does not parse.
+   5. Loading a file with an `http://` upstream throws `:anomalies/incorrect`. The anomaly holds
+      `[:claude :gateway :upstream]` under `:backends/path` and in its message. Loading a file whose `:gateway`
+      map carries `:drain-ms 5000` returns it. The tests redefine `io/resource` for `llm/backends.edn` only. The
+      llm message catalog, a delay that loads through `io/resource`, then loads its own file whichever test
+      forces it first.
+   6. The existing gateway declaration tests and the llm interface tests pass.
+2. Mutants, each failing the tests:
+   1. no check at load, an open `:gateway` map, no HEAD check, and an upstream check that allows `http://`;
+   2. each upstream URL check removed in turn, and a scheme compared without case;
+   3. no catch for a string that does not parse, and the upstream regex this PR first had;
+   4. an event name of any string, `:data` of any map, and an `:error` that may not be nil;
+   5. the route path regex this PR first had;
+   6. no `:auth-headers` check, a check of one header only, and the refusal without its own path;
+   7. no `:drain-ms` field, a `:drain-ms` of any integer, and a required `:drain-ms`.
 
 ## Deployment Plan
 
@@ -64,8 +95,10 @@ startup and names the value.
 ## Related Issues/PRs
 
 1. #3311: the `:claude` backend's `:gateway` map, which this schema covers.
-2. #3376, the gateway drain PR, stacked on #3348, which adds `:drain-ms` and its schema entry.
-3. N11-delta-2 §5.8.1: the declaration's fields.
+2. #3376, the gateway drain PR, which sets `:drain-ms` in backends.edn.
+3. #3330, the gateway's server, whose `interrupted-event` writes the event name and puts the message at
+   `[:data :error :message]`.
+4. N11-delta-2 §5.8.1: the declaration's fields.
 
 ## Checklist
 
