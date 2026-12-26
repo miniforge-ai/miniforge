@@ -71,6 +71,18 @@
 (defn- ^{:stratum 0} timeout-error [result]
   (some #(when (= :pipeline-timeout (:type %)) %) (:execution/errors result)))
 
+(defn- ^{:stratum 0} worktree-env-config
+  "The env-config a local acquisition given OPTS records for its worktree."
+  [opts]
+  (let [seen (atom nil)
+        fns  {:create-registry (constantly :registry)
+              :select-exec     (constantly ::worktree)
+              :executor-type   (constantly :worktree)}]
+    (with-redefs [environment/dag-executor-fns (constantly fns)
+                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
+      (environment/acquire-execution-environment! :wf (assoc opts :execution-mode :local)))
+    @seen))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} loop-through-a-late-checkpoint
@@ -310,17 +322,13 @@
         (is (= :anomalies.executor/timeout (:anomaly/category thrown)))
         (is (= :pipeline-timeout (:execution/error-type thrown)))))))
 
-(deftest ^{:stratum 2} test-a-worktree-gets-no-deadline
-  (let [seen (atom nil)
-        fns  {:create-registry (constantly :registry)
-              :select-exec     (constantly ::worktree)
-              :executor-type   (constantly :worktree)}]
-    (with-redefs [environment/dag-executor-fns (constantly fns)
-                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
-      (environment/acquire-execution-environment! :wf {:execution-mode :local
-                                                       :deadline-ms    (:deadline-ms run-limit)}))
-    (is (some? @seen))
-    (is (not (contains? @seen :deadline-ms)))))
+(deftest ^{:stratum 2} test-a-worktree-gets-the-runs-deadline-only-when-the-run-has-one
+  (testing "given a local run with a deadline, as a DAG task's run inherits → its worktree's env-config carries it"
+    (is (= (:deadline-ms run-limit) (:deadline-ms (worktree-env-config {:deadline-ms (:deadline-ms run-limit)})))))
+  (testing "given a local run with none → the env-config has no :deadline-ms"
+    (let [config (worktree-env-config {})]
+      (is (some? config))
+      (is (not (contains? config :deadline-ms))))))
 
 (deftest ^{:stratum 2} test-a-local-run-has-no-deadline
   (with-redefs [clock/now-ms (constantly Long/MAX_VALUE)

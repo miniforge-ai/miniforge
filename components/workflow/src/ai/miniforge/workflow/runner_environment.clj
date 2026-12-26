@@ -601,11 +601,14 @@
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
                              repo-path (assoc :repo-path repo-path)
-                             ;; A governed run's deadline: the capsule's
-                             ;; executor gives it the time left at launch,
-                             ;; so it stops itself by then (N11 §2.2). A
-                             ;; worktree has no keep-alive to bound.
-                             (and deadline-ms (= :governed mode))
+                             ;; The run's deadline, when it has one (N11
+                             ;; §2.2). A capsule's executor gives it the
+                             ;; time left at launch, so it stops itself by
+                             ;; then. A local run has one only when its
+                             ;; caller gave it one, as a parent run does
+                             ;; its child, and its worktree executor gets
+                             ;; it too.
+                             deadline-ms
                              (assoc :deadline-ms deadline-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode

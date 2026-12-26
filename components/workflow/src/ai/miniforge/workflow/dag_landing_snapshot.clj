@@ -1,0 +1,71 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-landing-snapshot
+  "What the paths a landing writes held before it, so that a landing
+   stopped part-way can put them back (`dag-combined-output/land!`).
+   `git apply --check` passing does not make the apply after it all or
+   nothing: the run's deadline can end it, or a write can fail, after it
+   has written some files. Putting them back runs in-process, with no git
+   step, so the passed deadline does not stop it."
+  (:require
+   [ai.miniforge.workflow.dag-landing-state :as landing-state]
+   [babashka.fs :as fs]
+   [slingshot.slingshot :refer [try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} clear!
+  "Remove what PATH, under ROOT, holds now when it is not STATE: a file, a
+   link (not its target), or an empty directory. Nothing beyond a link or
+   for a missing path. An IOException, as for a directory with files in
+   it, leaves the path as it is."
+  [root [path state]]
+  (let [now (landing-state/path-state root path)]
+    (when-not (or (= state now) (#{:absent :beyond-link} (:kind now)))
+      (try+ (fs/delete (fs/path root path))
+            (catch java.io.IOException _ nil)))))
+
+(defn ^{:stratum 0} snapshot
+  "The `dag-landing-state/path-state` of each of PATHS, relative to ROOT,
+   and of each directory above one, by path."
+  [root paths]
+  (into {} (map (fn [path] [path (landing-state/path-state root path)]))
+        (distinct (mapcat #(conj (landing-state/ancestors-of %) %) paths))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} restore!
+  "Put SNAPSHOT, from `snapshot` under ROOT, back. First what each path
+   holds that it did not is removed, deepest first, so a directory the
+   landing made is empty when it goes (`clear!`). Then each missing path
+   is written, shallowest first, so its directories are back before it
+   (`dag-landing-state/write-state!`). Nothing is read or written through
+   a link. Returns the paths that do not hold their recorded state, which
+   may hold part of the landing; empty when every one came back."
+  [root snapshot]
+  (run! #(clear! root %) (sort-by (comp - landing-state/depth key) snapshot))
+  (doseq [[path state] (sort-by (comp landing-state/depth key) snapshot)]
+    (when (= :absent (:kind (landing-state/path-state root path)))
+      (try+ (landing-state/write-state! (fs/path root path) state)
+            (catch java.io.IOException _ nil))))
+  (into []
+        (comp (remove (fn [[path state]] (= state (landing-state/path-state root path))))
+              (map key))
+        (sort-by key snapshot)))
+
+(comment ::dag-landing-snapshot)

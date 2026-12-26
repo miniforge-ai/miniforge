@@ -132,6 +132,7 @@
   :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"
   :dag/combined-does-not-apply "The tasks' combined changes do not apply to the run's checkout, which is left as it was: {error}"
   :dag/combined-landing-failed "Could not copy the tasks' combined changes into the run's checkout: {error}"
+  :dag/combined-landing-partial "Copying the tasks' combined changes stopped part-way, and these paths in the run's checkout could not be put back, so they may hold part of the changes: {paths}. {error}"
   :dag/combined-submodule-change "The tasks' combined changes move the submodule revision of {paths}, which cannot land uncommitted; the run's checkout is left as it was."
   :dag/combined-unavailable   "Phases after the plan's tasks check the run's checkout without the work of {tasks}: those tasks finished in an earlier attempt, so this run has no branch for them."
 

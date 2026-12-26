@@ -1,0 +1,170 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-landing-snapshot-test
+  "A landing's snapshot puts back the files, links, directories and absent
+   paths it recorded, whatever a landing stopped part-way left there, and
+   writes nothing through a link."
+  (:require
+   [ai.miniforge.workflow.dag-landing-snapshot :as sut]
+   [ai.miniforge.workflow.dag-landing-state :as landing-state]
+   [babashka.fs :as fs]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} script-permissions
+  "An executable file's permissions, so a test can tell they came back."
+  "rwxr-xr-x")
+
+(def ^{:stratum 0} untouched-time
+  "A modification time, in epoch milliseconds, no write in a test leaves."
+  1000000)
+
+(defn ^{:stratum 0} with-root
+  "(F root) for ROOT, a new temp directory, deleted after."
+  [f]
+  (let [root (fs/create-temp-dir {:prefix "dag-landing-snapshot-"})]
+    (try (f root) (finally (fs/delete-tree root)))))
+
+(defn ^{:stratum 0} write!
+  "Write TEXT to PATH under ROOT, making its directories."
+  [root path text]
+  (let [file (fs/path root path)]
+    (fs/create-dirs (fs/parent file))
+    (spit (fs/file file) text)))
+
+(defn ^{:stratum 0} content
+  "PATH's text under ROOT, or nil when it does not exist."
+  [root path]
+  (let [file (fs/path root path)]
+    (when (fs/exists? file {:nofollow-links true}) (slurp (fs/file file)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-snapshot-puts-back-what-a-stopped-landing-changed
+  (testing "given a landing stopped after it rewrote, deleted, added and re-pointed paths →
+            each comes back as the snapshot recorded it"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        (write! root "bin/run.sh" "#!/bin/sh\n")
+        (fs/set-posix-file-permissions (fs/path root "bin/run.sh") script-permissions)
+        (write! root "gone/only.txt" "only\n")
+        (fs/create-sym-link (fs/path root "link") "kept.txt")
+        (let [before (sut/snapshot root ["kept.txt" "bin/run.sh" "gone/only.txt" "link" "new/added.txt"])]
+          (write! root "kept.txt" "half-written")
+          (fs/set-posix-file-permissions (fs/path root "bin/run.sh") "rw-r--r--")
+          (fs/delete-tree (fs/path root "gone"))
+          (fs/delete (fs/path root "link"))
+          (fs/create-sym-link (fs/path root "link") "bin/run.sh")
+          (write! root "new/added.txt" "added\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "before\n" (content root "kept.txt")))
+          (is (= script-permissions (fs/posix->str (fs/posix-file-permissions (fs/path root "bin/run.sh")))))
+          (is (= "only\n" (content root "gone/only.txt")))
+          (is (= "kept.txt" (str (fs/read-link (fs/path root "link")))))
+          (is (nil? (content root "new/added.txt")))))))
+  (testing "given directories a landing made where a file was → they go, and the file comes back"
+    (with-root
+      (fn [root]
+        (write! root "entry" "file\n")
+        (let [before (sut/snapshot root ["entry" "entry/sub/inside.txt"])]
+          (fs/delete (fs/path root "entry"))
+          (write! root "entry/sub/inside.txt" "inside\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "file\n" (content root "entry")))))))
+  (testing "given a directory a landing replaced with a link to one outside the checkout →
+            nothing outside is written or removed, and the directory and its files come back"
+    (with-root
+      (fn [root]
+        (with-root
+          (fn [outside]
+            (write! root "dir/file.txt" "inside\n")
+            (write! outside "file.txt" "outside\n")
+            (write! outside "added.txt" "outside added\n")
+            (let [before (sut/snapshot root ["dir/file.txt" "dir/added.txt"])]
+              (fs/delete-tree (fs/path root "dir"))
+              (fs/create-sym-link (fs/path root "dir") outside)
+              (is (= [] (sut/restore! root before)))
+              (is (fs/directory? (fs/path root "dir") {:nofollow-links true}))
+              (is (= "inside\n" (content root "dir/file.txt")))
+              (is (nil? (content root "dir/added.txt")))
+              (is (= ["outside\n" "outside added\n"]
+                     [(content outside "file.txt") (content outside "added.txt")]))))))))
+  (testing "given a link a landing left where a directory was, in a directory that cannot be
+            changed → nothing is written through it, and the paths at and under it are named"
+    (with-root
+      (fn [root]
+        (with-root
+          (fn [outside]
+            (write! root "a/dir/file.txt" "inside\n")
+            (write! outside "file.txt" "outside\n")
+            (let [before (sut/snapshot root ["a/dir/file.txt" "a/dir/added.txt"])
+                  parent (fs/path root "a")]
+              (fs/delete-tree (fs/path root "a/dir"))
+              (fs/create-sym-link (fs/path root "a/dir") outside)
+              (fs/set-posix-file-permissions parent "r-xr-xr-x")
+              (try
+                ;; A process that may write anywhere (root) cannot see the case.
+                (when-not (fs/writable? parent)
+                  (is (= ["a/dir" "a/dir/added.txt" "a/dir/file.txt"] (sut/restore! root before)))
+                  (is (= "outside\n" (content outside "file.txt")))
+                  (is (nil? (content outside "added.txt"))))
+                (finally (fs/set-posix-file-permissions parent "rwxr-xr-x")))))))))
+  (testing "given a directory a landing replaced with a file → the directory and its files come back"
+    (with-root
+      (fn [root]
+        (write! root "dir/file.txt" "inside\n")
+        (let [before (sut/snapshot root ["dir/file.txt"])]
+          (fs/delete-tree (fs/path root "dir"))
+          (write! root "dir" "a file\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "inside\n" (content root "dir/file.txt")))))))
+  (testing "given a path the landing left as it was → it is not written again"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        (fs/set-last-modified-time (fs/path root "kept.txt") untouched-time)
+        (let [before (sut/snapshot root ["kept.txt"])]
+          (is (= [] (sut/restore! root before)))
+          (is (= untouched-time (fs/file-time->millis (fs/last-modified-time (fs/path root "kept.txt")))))))))
+  (testing "given a path that cannot be put back → it is returned, and the others still come back"
+    (with-root
+      (fn [root]
+        (write! root "blocked" "file\n")
+        (write! root "kept.txt" "before\n")
+        (let [before (sut/snapshot root ["blocked" "kept.txt"])]
+          (fs/delete (fs/path root "blocked"))
+          (write! root "blocked/not-in-the-snapshot.txt" "left\n")
+          (write! root "kept.txt" "half-written")
+          (is (= ["blocked"] (sut/restore! root before)))
+          (is (= "before\n" (content root "kept.txt"))))))))
+
+(deftest ^{:stratum 1} test-a-restored-file-is-never-written-through-a-link
+  (testing "given a link where a recorded file is to be written → the write is refused,
+            and the link's target is not made"
+    (with-root
+      (fn [root]
+        (write! root "recorded.txt" "recorded\n")
+        (let [state (landing-state/own-state (fs/path root "recorded.txt"))
+              link  (fs/path root "link")]
+          (fs/create-sym-link link (fs/path root "target.txt"))
+          (is (thrown? java.io.IOException (landing-state/write-state! link state)))
+          (is (nil? (content root "target.txt"))))))))
+
+(comment ::dag-landing-snapshot-test)
