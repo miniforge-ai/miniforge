@@ -31,7 +31,7 @@
 
 (def ^{:stratum 0} refused-gates
   "Registered gates reviewed and left refused in a governed run."
-  #{:behavioral :coverage :tests-pass :test :format :stale-references
+  #{:behavioral :coverage :tests-pass :test :format :load :stale-references
     :policy-pack :policy-review :policy-verify :precommit-discipline
     :quality-check :release-ready :review-approved
     :deploy-healthy :health-check :provision-validated

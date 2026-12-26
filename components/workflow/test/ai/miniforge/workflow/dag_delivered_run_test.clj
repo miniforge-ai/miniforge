@@ -245,11 +245,21 @@
     (let [[result ran] (run-phases (after-dag nil {:execution/dag-one-task? true} {}) {} 10)]
       (is (= [:verify :review :release :done] ran))
       (is (= :completed (:execution/status result)))))
-  (testing "given a governed run, whose tasks do not get its mode → verify runs"
+  (testing "given a governed run with a one-task DAG landing → verify is refused before it starts, not skipped"
     (let [[result ran] (run-phases (after-dag pr-infos {:execution/dag-one-task? true :execution/mode :governed} {})
                                    {} 10)]
-      (is (= [:verify :done] ran))
-      (is (= :completed (:execution/status result))))))
+      (is (= [] ran))
+      (is (= :failed (:execution/status result)))
+      (is (= [:governed-host-read-refused] (mapv :type (:execution/errors result))))
+      (is (= :verify (get-in result [:execution/governed-refusal :phase])))
+      (is (not (get-in result [:execution/phase-results :verify :result :output :skipped])))))
+  (testing "given a governed run, whose tasks do not get its mode → its verify is entered, not skipped"
+    (let [ran      (atom [])
+          [result] (lifecycle/execute-phase-lifecycle
+                    (interceptor ran {} {:phase :verify :skip-after-dag? :one-task})
+                    (after-dag pr-infos {:execution/dag-one-task? true :execution/mode :governed} {}))]
+      (is (= [:verify] @ran))
+      (is (not (get-in result [:phase :result :output :skipped]))))))
 
 (deftest ^{:stratum 2} a-phase-that-ran-ends-the-one-task-skip-test
   (let [run-in-order (fn [before]
