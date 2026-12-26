@@ -74,8 +74,25 @@
       (is (= 124 (:exit (worktree/run-git {:timeout-ms timeout-ms} "-C" "/tmp/worktree" "submodule" "update"))))
       (is (= [{:timeout-ms timeout-ms} {:runtime/executable "git"} "-C" "/tmp/worktree" "submodule" "update"] @seen)))))
 
+(def ^{:stratum 0 :private true} minute-ms 60000)
+
+(def ^{:stratum 0 :private true} background-work-off
+  "The `-c` options every strict provisioning git carries: no automatic gc
+   or maintenance and no fsmonitor."
+  #{["-c" "gc.auto=0"] ["-c" "maintenance.auto=false"] ["-c" "core.fsmonitor=false"]})
+
+(defn- ^{:stratum 0} git-argv
+  "The argv `worktree/run-git` gives the owned process runner for BOUND and
+   ARGS, after the bound and the descriptor."
+  [bound & args]
+  (let [seen (atom nil)]
+    (with-redefs [timed-process/run-runtime-timed (fn [& call] (reset! seen (vec (drop 2 call))) {:exit 0 :out "" :err ""})]
+      (apply worktree/run-git bound args)
+      @seen)))
+
 (deftest ^{:stratum 0} test-a-provisioning-bound-is-the-time-left-and-strict
-  (let [grace-ms (get (config/load-config-resource settings/resource-path) :git-term-grace-ms)]
+  (let [grace-ms   (get (config/load-config-resource settings/resource-path) :git-term-grace-ms)
+        git-config (get (config/load-config-resource settings/resource-path) :strict-git-config)]
     (testing "given a deadline a minute out → at most a minute, at least 1 ms,
               strict, with the configured SIGTERM wait"
       (let [{:keys [timeout-ms strict? term-grace-ms]} (deadline/git-bound (+ (System/currentTimeMillis) 60000))]
@@ -84,7 +101,7 @@
         (is (= grace-ms term-grace-ms))
         (is (pos-int? term-grace-ms))))
     (testing "given a deadline already passed → 1 ms, since the runner reads 0 as no bound"
-      (is (= {:timeout-ms 1 :strict? true :term-grace-ms grace-ms}
+      (is (= {:timeout-ms 1 :strict? true :term-grace-ms grace-ms :git-config git-config}
              (deadline/git-bound (- (System/currentTimeMillis) 1000)))))
     (testing "given no deadline → no bound"
       (is (nil? (deadline/git-bound nil))))))
@@ -992,6 +1009,16 @@
           (is (= [["rev-parse" "main"]] @calls)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-strict-provisioning-git-runs-with-gc-maintenance-and-fsmonitor-off
+  (testing "given a provisioning git under a deadline → each setting as a `-c`
+            option, all before `-C` and the subcommand"
+    (let [argv    (git-argv (deadline/git-bound (+ (System/currentTimeMillis) minute-ms)) "-C" "/tmp/worktree" "status")
+          options (vec (take-while #(not= "-C" %) argv))]
+      (is (= background-work-off (set (map vec (partition 2 options)))) (pr-str argv))
+      (is (= ["-C" "/tmp/worktree" "status"] (subvec argv (count options))))))
+  (testing "given a provisioning git with no deadline → no `-c` option"
+    (is (= ["-C" "/tmp/worktree" "status"] (git-argv (deadline/git-options minute-ms nil) "-C" "/tmp/worktree" "status")))))
 
 (deftest ^{:stratum 1} test-provisioning-git-under-a-deadline-is-strict-with-the-sigterm-wait
   (let [grace-ms   (get (config/load-config-resource settings/resource-path) :git-term-grace-ms)
