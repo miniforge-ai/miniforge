@@ -57,3 +57,44 @@
     ;; Three visits in round one and two in round two, plus both bindings.
     (is (anomaly/anomaly? (checker/activate (assoc-in policy [:limits :work] 6))))
     (is (fn? (checker/activate (assoc-in policy [:limits :work] 7))))))
+
+(deftest ^{:stratum 0} identify-publisher-errors-without-returning-assignments
+  (let [binding [:bindings [fixture/tenant fixture/issuer "dev"]]
+        policy fixture/policy
+        missing [:roles/missing 4]
+        project {:kind :sandbox/project :includes #{} :allow #{} :deny #{} :own #{}}
+        location {:group-index 0 :binding-index 0}
+        include [:sets fixture/reader :includes]]
+    (doseq [[invalid diagnostic]
+            [[(update policy :sets dissoc fixture/reader) {:reason :missing-pin :pin fixture/reader}]
+             [(assoc-in policy include #{fixture/developer}) {:reason :cycle}]
+             [(assoc-in policy include #{fixture/reader fixture/developer missing})
+              {:reason :limit :limit :fan-out :pin fixture/reader}]
+             [(assoc-in policy [:sets fixture/reader] project)
+              {:reason :incompatible-kind :pin fixture/reader :included-by fixture/developer}]
+             [(-> policy (assoc-in [:sets fixture/developer] project)
+                  (assoc-in (into binding [0 :object]) (random-uuid)))
+              (assoc location :reason :invalid-binding :pin fixture/developer)]
+             [(assoc-in policy [:limits :depth] 1) {:reason :limit :limit :depth}]
+             [(assoc-in policy [:limits :work] 3) {:reason :limit :limit :work}]
+             [(assoc-in policy [:limits :work] 0) {:reason :invalid-limit :limit :work}]
+             [(assoc-in policy [:sets fixture/reader :allow] #{:sandbox/create})
+              {:reason :invalid-action :pin fixture/reader}]
+             [(assoc-in policy [:sets fixture/reader :allow] #{:sandbox/exec})
+              {:reason :creator-widening :pin fixture/developer}]
+             [(assoc-in policy (into binding [0 :set]) missing)
+              (assoc location :reason :missing-pin :pin missing)]
+             [(assoc-in policy (into binding [0 :project]) nil) (assoc location :reason :invalid-binding)]
+             [(assoc-in policy [:bindings [fixture/tenant fixture/issuer "second"]]
+                        [{:project fixture/project :set fixture/reader} {:project nil :set fixture/developer}])
+              {:reason :invalid-binding :group-index 1 :binding-index 1}]
+             [(update-in policy binding #(conj % (first %))) {:reason :duplicate-binding :group-index 0}]
+             [(assoc-in policy binding (vec (repeat 3 (first (get-in policy binding)))))
+              {:reason :limit :limit :fan-out :group-index 0}]
+             [(assoc-in policy [:sets fixture/reader :unexpected] "private") {:reason :invalid-set :pin fixture/reader}]
+             [nil {:reason :invalid-policy}]]]
+      (let [failure (checker/activate invalid)]
+        (is (= :invalid-input (:anomaly/type failure)))
+        (is (= diagnostic (select-keys (:anomaly/data failure) (keys diagnostic))))
+        (is (not-any? #{fixture/tenant fixture/project fixture/issuer "dev" "private"}
+                      (tree-seq coll? seq failure)))))))

@@ -32,6 +32,18 @@
 
 (def ^{:private true :stratum 0} valid-query? (m/validator schema/Query))
 
+(defn- ^{:stratum 0} invalid-shape [policy]
+  ;; Never forward raw Malli errors. Map keys may contain issuer and group labels.
+  (let [[section k i] (-> (m/explain schema/Policy policy) :errors first :in)]
+    (case section
+      :sets (cond-> {:reason :invalid-set} (m/validate schema/Pin k) (assoc :pin k))
+      :limits (cond-> {:reason :invalid-limit} (#{:work :fan-out :depth} k) (assoc :limit k))
+      :bindings (cond-> {:reason :invalid-binding}
+                  (and (map? (:bindings policy)) (contains? (:bindings policy) k))
+                  (assoc :group-index (.indexOf (vec (keys (:bindings policy))) k))
+                  (nat-int? i) (assoc :binding-index i))
+      {:reason :invalid-policy})))
+
 (defn- ^{:stratum 0} bounded? [{:keys [work fan-out]} snapshot]
   (let [assignments (:assignments snapshot)
         controllers (:controllers snapshot)]
@@ -85,11 +97,14 @@
 
 (defn ^{:stratum 2} activate
   "Compile a trusted policy revision or return an invalid-input anomaly.
+   Keep diagnostics private to the publisher. Group and binding indexes are
+   zero-based in the submitted map iteration order and binding vector.
    The returned function takes a current tenant snapshot, authenticated principal,
    action and stored object. Only :allow permits a relationship check to pass.
    :deny and :indeterminate both withhold access. The identity adapter must supply
    complete verified memberships and current controller bindings at each use."
   [policy]
-  (if-let [resolved (and (m/validate schema/Policy policy) (graph/resolve-sets policy))]
-    (evaluator policy resolved)
-    (anomaly/anomaly :invalid-input (translate :invalid-policy) {})))
+  (let [result (if (m/validate schema/Policy policy) (graph/resolve-sets policy) (invalid-shape policy))]
+    (if-let [resolved (:resolved result)]
+      (evaluator policy resolved)
+      (anomaly/anomaly :invalid-input (translate :invalid-policy) result))))
