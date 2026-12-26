@@ -118,18 +118,6 @@
   [output]
   (peek (str/split (runner-tally/plain-text output) config/own-summary-pattern -1)))
 
-(defn- ^{:stratum 0} combined-result
-  "One result for a run, from those of each summary in its output. The first
-   that counted a failure, or else that failed outside any test, decides its
-   verdict and details. What ran and the counted failures are added up."
-  [results]
-  (let [failed  (remove :passed? results)
-        counted (remove :uncounted-error? failed)
-        add-up  (fn [ks rs] (apply merge-with + (map #(select-keys % ks) rs)))]
-    (merge (first (concat counted failed results))
-           (add-up [:test-count :pass-count :assertion-count :package-count] results)
-           (add-up [:fail-count :error-count] counted))))
-
 (defn ^{:stratum 0} verify-passed-message
   "What passed. A package whose tests were not counted is called a package."
   [{:keys [test-count package-count] :or {test-count 0 package-count 0}}]
@@ -150,7 +138,23 @@
         passed? (and clean? (not broken?) (zero? exit-code))]
     (cond-> (result/summary passed? tests tests failures errors output)
       (pos? packages) (assoc :package-count packages)
-      (and clean? (not passed?)) (uncounted-exit-result exit-code (compile-error/listed output)))))
+      (and clean? (not passed?)) (uncounted-exit-result exit-code nil))))
+
+(defn- ^{:stratum 1} combined-result
+  "One result for a run, from those of each summary in its output. The first
+   that counted a failure, or else that failed outside any test, decides its
+   verdict and details. What ran and the counted failures are added up. A
+   compile error counts anywhere in `output`, as it has no summary."
+  [results output exit-code]
+  (let [failed  (remove :passed? results)
+        counted (remove :uncounted-error? failed)
+        add-up  (fn [ks rs] (apply merge-with + (map #(select-keys % ks) rs)))
+        result  (merge (first (concat counted failed results))
+                       (add-up [:test-count :pass-count :assertion-count :package-count] results)
+                       (add-up [:fail-count :error-count] counted)
+                       {:output output})]
+    (cond-> result
+      (:uncounted-error? result) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-no-tests [output exit-code]
   (cond-> (assoc (result/summary (zero? exit-code) 0 0 0 0 output) :no-tests? true)
@@ -170,6 +174,8 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
+      ;; No summary counts the tests of the namespace these headers are in.
+      clean-failure? (assoc :pass-count tests)
       (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized
@@ -220,7 +226,7 @@
          later    (if (some (comp pos? :test-count) own) (after-last-summary rest-output) rest-output)
          others   (runner-tally/tally later)
          stopped? (and (not clojure?) (some pos? (header-counts later)))
-         no-work? (re-find config/no-work-pattern output)
+         no-work? (re-find config/no-work-pattern (runner-tally/plain-text output))
          others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
          rests    (runner-tally/by-workspace later)
          prefixed (for [[prefix text] (runner-tally/by-workspace output)]
@@ -230,7 +236,7 @@
                     stopped? (conj (parse-unsummarized later exit-code))
                     others?  (conj (parse-tally others output exit-code)))]
      (cond
-       (seq results) (assoc (combined-result results) :output output)
+       (seq results) (combined-result results output exit-code)
        idle?         (parse-no-tests output exit-code)
        :else         (parse-unsummarized later exit-code)))))
 

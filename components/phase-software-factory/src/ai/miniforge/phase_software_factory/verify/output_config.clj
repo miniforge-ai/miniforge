@@ -35,10 +35,10 @@
 
 (def ^{:stratum 0} no-work-pattern
   "A change-aware runner's claim that the change has nothing to test, at the
-   start of a line, after at most color codes, symbols such as `✓` and a tag
-   such as `[info]`. A skipped test's reason can hold the same words, further into
-   its line."
-  #"(?im)^(?:\u001b\[[\d;]*m|[\h\p{So}ℹ\uFE0F]){0,20}(?:\[\w+\] *)?(?:No changed bricks|No changed or affected projects|nothing to test)")
+   start of a line without its color codes, after at most symbols such as `✓` and
+   tags such as `[info]`. A skipped test's reason can hold the same words, further
+   into its line."
+  #"(?im)^(?:\[\w+\]|[\h\p{So}ℹ\uFE0F]){0,20}(?:No changed bricks|No changed or affected projects|nothing to test)")
 
 (def ^{:stratum 0} failure-header-pattern
   "One clojure.test failure header: `FAIL in (test-name) (file:line)` or

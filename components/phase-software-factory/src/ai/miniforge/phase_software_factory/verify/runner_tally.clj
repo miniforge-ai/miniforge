@@ -29,7 +29,8 @@
 ;; catches a failure that no test reports when the command hides the exit code,
 ;; and needs no summary, because a runner can stop before it prints one.
 ;; `:packages` matches a line that stands for a package whose tests are not
-;; counted.
+;; counted. `:repeated` matches a line for an error in a test that the summary
+;; also counts as passed or failed.
 ;; Repeats are bounded, so a long line costs linear work.
 (def ^{:stratum 0} ^:private failed-cargo-binary-pattern
   "Cargo's line for a test binary that failed, crashed or did not build."
@@ -78,6 +79,7 @@
     :passed   #"(\d+) x?passed"
     :failures #"(\d+) failed"
     :errors   #"(\d+) errors?"
+    :repeated #"(?m)^_+ ERROR at teardown of "
     :broken   #"(?m)^(?:INTERNALERROR>|!+ (?:[\w.]*Interrupted:|KeyboardInterrupt|_pytest\.outcomes\.Exit))"}
    ;; Jest: `Tests:       1 failed, 2 passed, 3 total`. A suite that did not
    ;; load fails with no test counted.
@@ -117,7 +119,7 @@
 (defn- ^{:stratum 1} format-tally
   "What one format finds in `text`, or nil when `text` has neither a summary
    line nor a line that says the run failed."
-  [text {:keys [summary passed ran skipped failures errors broken packages]}]
+  [text {:keys [summary passed ran skipped failures errors repeated broken packages]}]
   (let [lines   (when summary (re-seq summary text))
         broken? (pos? (count-in broken text))]
     (when (or lines broken?)
@@ -126,7 +128,8 @@
             errored   (count-in errors summaries)
             tests     (if ran
                         (- (count-in ran summaries) (count-in skipped summaries))
-                        (+ (count-in passed summaries) failed errored))]
+                        (- (+ (count-in passed summaries) failed errored)
+                           (min errored (count-in repeated text))))]
         {:tests    tests
          :packages (count-in packages summaries)
          :failures failed

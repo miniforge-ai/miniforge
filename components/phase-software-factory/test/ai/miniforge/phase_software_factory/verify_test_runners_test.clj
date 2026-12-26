@@ -98,18 +98,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private failing-runs
-  "[runner output exit-code failures errors] for runs with a failing test."
+  "[runner output exit-code passed failures errors] for runs with a failing test."
   [["pytest"
     (str "FAILED test_fail.py::test_x - assert 1 == 2\nERROR test_fail.py::test_y - RuntimeError: boom\n"
          "==================== 1 failed, 1 xfailed, 1 error in 0.02s =====================\n")
-    1 1 1]
-   ["pytest, broken import" "!!!! Interrupted: 1 error during collection !!!!\n=== 1 error in 0.05s ===\n" 2 0 1]
-   ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 1 0]
-   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 2 0]
-   ["go test" "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\ta/pay\t0.012s\nok  \ta/web\t0.010s\nFAIL\n" 1 1 0]
-   ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 3 0]
-   ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 1 0]
-   ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1]])
+    1 0 1 1]
+   ["pytest, a setup and a teardown that failed"
+    "___ ERROR at setup of test_a ___\n___ ERROR at teardown of test_b ___\n=== 2 passed, 2 errors in 0.04s ===\n" 1 1 0 2]
+   ["pytest, broken import" "!!!! Interrupted: 1 error during collection !!!!\n=== 1 error in 0.05s ===\n" 2 0 0 1]
+   ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 2 1 0]
+   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 1 2 0]
+   ["go test" "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\ta/pay\t0.012s\nok  \ta/web\t0.010s\nFAIL\n" 1 0 1 0]
+   ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 1 3 0]
+   ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 6 1 0]
+   ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1 1]])
 
 (def ^{:stratum 1} ^:private passing-runs
   "[runner output tests-counted] for runs that exited 0."
@@ -122,7 +124,7 @@
    ["pytest, over a minute" "=== 40 passed, 3 warnings in 90061.21s (1 day, 1:01:01) ===\n" 40]
    ["pytest, expected failures" "=== 1 passed, 1 xfailed, 1 xpassed in 0.02s ===\n" 2]
    ["pytest 4" "=== 3 passed in 0.12 seconds ===\n" 3]
-   ["pytest whose test prints a banner" "!!! setup complete !!!\n=== 2 passed in 0.01s ===\n" 2]
+   ["pytest whose test prints banners" "!!! setup complete !!!\n_ ERROR at teardown of x _\n=== 2 passed in 0.01s ===\n" 2]
    ["Jest" "Test Suites: 1 passed, 1 total\nTests:       1 skipped, 2 todo, 5 passed, 8 total\nSnapshots:   0 total\n" 5]
    ["clojure.test, then six workspaces"
     (str clojure-run "docs:test: 3 links\nweb:test: Tests:       3 passed, 3 total\npackages/api test: Tests:       4 passed, 4 total\n"
@@ -232,23 +234,24 @@
         (is (= (when-not (zero? exit-code) exit-code) (:exit-code parsed)))))))
 
 (deftest ^{:stratum 1} test-a-compile-error-after-another-runners-summary-is-listed
-  (testing "given `cargo test && bb test` whose Clojure code does not compile → the compile error"
-    (let [parsed (verify/parse-test-output (str cargo-run compile-error "\n") 1)]
-      (is (true? (:uncounted-error? parsed)))
-      (is (= [compile-error] (:compile-errors parsed))))))
+  (doseq [[given before] [["cargo test" cargo-run] ["a workspace's Jest run" "web:test: Tests:       3 passed, 3 total\n"]]]
+    (testing (str "given " given ", then `bb test` whose Clojure code does not compile → the compile error")
+      (let [parsed (verify/parse-test-output (str before compile-error "\n") 1)]
+        (is (true? (:uncounted-error? parsed)))
+        (is (= [compile-error] (:compile-errors parsed)))))))
 
 (deftest ^{:stratum 1} test-a-run-with-nothing-to-test-passes
   (doseq [[given output]
           [["every Jest test skipped, then no changed brick" "Tests:       2 skipped, 2 total\n✓ No changed bricks\n"]
            ["two workspaces with no changed brick" "a:test: No changed bricks\nb:test: No changed bricks\n"]
-           ["a runner that says so within a line, and no summary" "[info] nothing to test\n"]]]
+           ["a runner that says so after a colored tag, and no summary" "\u001b[34m[info]\u001b[0m nothing to test\n"]]]
     (testing (str "given " given " → a pass")
       (is (true? (:no-tests? (verify/parse-test-output output 0))))
       (is (tests-pass? (entered output 0))))))
 
 (deftest ^{:stratum 1} test-printed-text-does-not-hide-a-stopped-clojure-run
-  (doseq [before    ["1 passed in 0.02s\n" cargo-run]
-          exit-code [killed-exit 0]]
+  (doseq [[before exit-code] [["1 passed in 0.02s\n" killed-exit] ["1 passed in 0.02s\n" 0]
+                              [cargo-run killed-exit] [cargo-run 0] [clojure-run killed-exit]]]
     (testing (str "given a clojure.test run stopped after a failure, and exit " exit-code " → that failure")
       (let [output (str before clojure-failure)
             parsed (verify/parse-test-output output exit-code)]
@@ -271,12 +274,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-failing-run-fails-with-its-counts
-  (doseq [[runner output exit-code failures errors] failing-runs
+  (doseq [[runner output exit-code passed failures errors] failing-runs
           exit [exit-code 0]]
     (testing (str "given a failing " runner " run that exited " exit " → verify and its gate fail")
       (let [parsed (verify/parse-test-output output exit)]
         (is (false? (:passed? parsed)))
-        (is (= [failures errors] ((juxt :fail-count :error-count) parsed)))
+        (is (= [passed failures errors] ((juxt :pass-count :fail-count :error-count) parsed)))
         (is (not (:uncounted-error? parsed)))
         (is (not (tests-pass? (entered output exit))))))))
 

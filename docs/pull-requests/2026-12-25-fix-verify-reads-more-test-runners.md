@@ -33,7 +33,8 @@ the `:tests-pass` gate fails a run that counted no tests.
    another runner's output as data, before its own runner's summary. So when
    such a test ran, other runners' output counts only after the last whole
    clojure.test or Cargo summary. So does a clojure.test failure that no
-   clojure.test summary follows.
+   clojure.test summary follows. A run that failed outside any test lists the
+   compile errors found anywhere in its output.
 3. `go test` without `-v` prints no test counts, so verify counts packages. Its
    message and metrics name them apart from tests, and the `:tests-pass` gate
    (`gate/test.clj`) accepts either.
@@ -62,9 +63,9 @@ the `:tests-pass` gate fails a run that counted no tests.
 6. When both Cargo and clojure.test ran, their tests are added up. Before, only
    Cargo's were counted.
 7. A skipped pytest test whose reason says "nothing to test" no longer passes a
-   run. Those words count only at the start of a line, after at most a symbol
-   such as `✓` or a tag such as `[info]`. After a quote or a bracket they do
-   not count.
+   run. Those words count only at the start of a line. Symbols such as `✓` and
+   tags such as `[info]` can come first, in color or not. A quote or a bracket
+   cannot.
 8. A Cargo or clojure.test summary counts only at the start of a line, or
    behind a workspace's name. Before, Cargo's line and clojure.test's
    `Ran N tests` counted anywhere in a line. Cargo's line must also be
@@ -72,7 +73,8 @@ the `:tests-pass` gate fails a run that counted no tests.
 9. The `:pass-count` metric of a failing run leaves out the failures. Before,
    it held every test that ran. It is worked out for each runner on its own.
    clojure.test counts failed assertions, not tests, so for it the metric is
-   the fewest tests that passed.
+   the fewest tests that passed. So it is for a pytest test that fails in its
+   body and again in its teardown.
 10. A run that says "No changed bricks" fails if a workspace in it printed
     something else and no summary.
 
@@ -101,6 +103,10 @@ the `:tests-pass` gate fails a run that counted no tests.
 9. Verify reads stderr after stdout. A passing Clojure or Rust test that prints
    another runner's failure to stderr therefore fails the run. So does one in a
    workspace that prints a failure line with a workspace's name in front.
+10. pytest counts a test that passes and then fails in its teardown as one
+    passed and one error. Verify counts it once, as failed. Under `--tb=no`
+    pytest does not say where an error was, so there it counts as two tests, one
+    of them passed. The run fails either way.
 
 ## Testing Plan
 
@@ -108,7 +114,8 @@ the `:tests-pass` gate fails a run that counted no tests.
    unreadable output for these runners, through verify and the `:tests-pass`
    gate, and output that mixes runners.
 2. pytest 7.2 and Cargo were run through verify: passing, failing, skipped,
-   colored, crashed, stopped early and with a hidden exit code.
+   colored, crashed, stopped early and with a hidden exit code. pytest was also
+   run with errors in setup and teardown.
 3. The Jest, Vitest, Go and Maven formats come from each project's reporter
    source. Those tools were not run.
 4. Three sets of 40,000 random command lines over all these runners, with known
