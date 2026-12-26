@@ -26,7 +26,9 @@
    [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -51,6 +53,13 @@
   "The full name of `branch`, on origin and in a checkout."
   [branch]
   (str "refs/heads/" branch))
+
+(defn- ^{:stratum 0} plain-name?
+  "Whether git takes `branch`, the branch of PR `number`, for a name. It
+   reads one that starts with a dash as an option. Prints if not."
+  [branch number]
+  (or (not (str/starts-with? branch "-"))
+      (display/print-error (messages/t :pr/checkout-branch-name {:branch branch :n number}))))
 
 (defn- ^{:stratum 0} commit-named
   "What git takes for the commit `id` alone: a bare id can name a branch."
@@ -119,6 +128,18 @@
     (let [{:keys [headRefName headRefOid isCrossRepository]} (json/parse-string out true)]
       {:branch headRefName :commit headRefOid :fork? isCrossRepository})))
 
+(defn ^{:stratum 1} in-repository-of
+  "Call `f`, and have each gh command it runs ask about the repository of
+   `pr`. gh otherwise goes by GH_REPO, GH_HOST and the remotes, and the
+   repository those name can have a PR of the same number. The commands also
+   start without the variables that bind git to another repository."
+  [pr f]
+  (binding [process/*defaults* (-> process/*defaults*
+                                   (assoc :env (release/local-git-env))
+                                   (update :extra-env #(assoc (release/without-repository-env %)
+                                                              "GH_HOST" "github.com" "GH_REPO" (repository pr))))]
+    (f)))
+
 (defn- ^{:stratum 1} push-url
   "The URL that `dir` pushes to as `remote`. Nil, after printing an error,
    unless each URL it fetches from and pushes to names the repository of
@@ -183,13 +204,14 @@
 
    It refuses a fork's PR, and one when origin is not its repository or
    origin's branch is not at that commit: a push would then miss the PR.
+   It refuses a branch whose name git reads as an option, too.
 
    A local branch of that name with a commit the PR lacks is left as it is,
    and so is a file in the way, ignored or not."
   [dir {:keys [number] :as pr} {:keys [branch commit fork?] :as head}]
   (let [local (branch-ref branch)
         run   #(command/run-or-report dir (apply command/git %&))
-        known (when (and (command/safe-config? dir) (push-url dir pr))
+        known (when (and (plain-name? branch number) (command/safe-config? dir) (push-url dir pr))
                 (run "for-each-ref" "--format=%(objectname)" (tracking-ref branch)))]
     (when (and known
                ;; Moves no ref: a tracking ref can point to a branch, and the

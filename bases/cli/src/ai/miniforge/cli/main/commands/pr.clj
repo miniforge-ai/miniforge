@@ -26,6 +26,7 @@
    [ai.miniforge.cli.app-config :as app-config]
    [ai.miniforge.config.interface :as config-interface]
    [ai.miniforge.cli.main.display :as display]
+   [ai.miniforge.cli.main.commands.pr-checkout :as pr-checkout]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.pr-monitor :as pr-monitor]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
@@ -131,30 +132,12 @@
       (not (every? true? (mapv print-repo-prs! repos)))
       (shared/exit! 1))))
 
-(defn- ^{:stratum 1} checkout-pr! [pr-number]
-  (let [r (sh! "gh" "pr" "checkout" (str pr-number))]
-    (when (zero? (:exit r))
-      (str/trim (:out (sh! "git" "branch" "--show-current"))))))
-
-(defn- ^{:stratum 1} push! []
-  (zero? (:exit (sh! "git" "push"))))
-
 (defn- ^{:stratum 1} gh-pr-head-sha
   "The head commit of `pr-number` via the GitHub CLI, or nil on failure."
   [pr-number]
   (let [r (sh! "gh" "pr" "view" (str pr-number) "--json" "headRefOid" "--jq" ".headRefOid")]
     (when (zero? (:exit r))
       (not-empty (str/trim (:out r))))))
-
-(defn- ^{:stratum 1} gh-pr-cross-repository
-  "Whether `pr-number`'s head branch is in another repository than this
-   one (a fork's PR), via the GitHub CLI: true, false, or nil when gh fails
-   or answers neither. It names the PR the way `checkout-pr!` does, so it
-   asks about the PR that would be checked out."
-  [pr-number]
-  (let [r (sh! "gh" "pr" "view" (str pr-number) "--json" "isCrossRepository" "--jq" ".isCrossRepository")]
-    (when (zero? (:exit r))
-      (get {"true" true "false" false} (str/trim (:out r))))))
 
 (defn- ^{:stratum 1} gh-pr-base-ref
   "Resolve the base-branch ref for `pr-number` via the GitHub CLI.
@@ -166,6 +149,68 @@
       (let [base-name (str/trim (:out r))]
         (when (seq base-name)
           (str "origin/" base-name))))))
+
+(defn ^{:stratum 1} pr-respond-cmd
+  "Check out the PR at `url`, fix its review comments in this checkout, and
+   push. Runs local only: refused, before anything is checked out, when
+   `--execution-mode` or the config asks for governed execution, since the
+   governed flow does not push to the PR branch yet. Also refused before
+   checkout for a PR whose branch is in another repository, a fork's, or
+   when gh cannot tell: the local fix run is not isolated and uses the
+   checkout's own content, such as the lint commands its
+   `.miniforge/config.edn` declares, which run on this host."
+  [opts]
+  (let [{:keys [url]} opts
+        mode (execution-mode/resolve-mode opts (config-interface/user-config-requires-governed?))]
+    (cond
+      (not url)
+      (display/print-error (messages/t :pr/respond-usage {:command (app-config/command-string "pr respond <pr-url>")}))
+
+      (contains? mode :unknown)
+      (do (display/print-error (messages/t :workflow-runner/unknown-execution-mode
+                                           {:mode (pr-str (:unknown mode))}))
+          (shared/exit! 1))
+
+      (not= {:execution-mode :local} mode)
+      (do (display/print-error (messages/t :pr/respond-governed-unsupported))
+          (shared/exit! 1))
+
+      :else
+      (let [{:keys [number] :as pr} (pr-lifecycle/parse-pr-url url)
+            cwd (working-dir)]
+        (when-not number
+          (display/print-error (messages/t :pr/respond-bad-url))
+          (shared/exit! 1))
+        (let [{:keys [fork?] :as head} (pr-checkout/gh-pr-head cwd pr)]
+          (when-not (false? fork?)
+            (display/print-error (messages/t (if (nil? fork?)
+                                               :pr/respond-fork-unknown
+                                               :pr/respond-fork-refused)
+                                             {:number number}))
+            (shared/exit! 1))
+          (display/print-info (messages/t :pr/respond-checkout {:number number}))
+          (let [branch (pr-checkout/in-repository-of pr #(pr-checkout/checkout-pr! cwd pr head))]
+            (when-not branch
+              (display/print-error (messages/t :pr/respond-checkout-failed))
+              (shared/exit! 1))
+            (display/print-info (messages/t :pr/respond-on-branch {:branch branch}))
+            (let [run-fix (fn [spec run-opts]
+                            (workflow-runner/run-workflow-from-spec! spec (merge {:quiet true} run-opts)))
+                  push    #(pr-checkout/push! cwd pr head)
+                  result  (pr-checkout/in-repository-of
+                           pr #(pr-lifecycle/respond-to-comments! url cwd run-fix push opts))]
+              (if (anomaly/anomaly? result)
+                (do
+                  (display/print-error (:anomaly/message result))
+                  (shared/exit! 1))
+                (display/print-info
+                 (messages/t :pr/respond-done
+                             {:comments (:comments-found result)
+                              :files    (:files-processed result)
+                              :fixed    (count (filter :succeeded? (:fixes result)))
+                              :pushed   (if (:pushed? result)
+                                          (messages/t :pr/respond-pushed)
+                                          "")}))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -268,66 +313,3 @@
            (messages/t :pr/review-usage
                        {:command (app-config/command-string "pr review <pr-url>")}))
           (shared/exit! 1)))))
-
-(defn ^{:stratum 2} pr-respond-cmd
-  "Check out the PR at `url`, fix its review comments in this checkout, and
-   push. Runs local only: refused, before anything is checked out, when
-   `--execution-mode` or the config asks for governed execution, since the
-   governed flow does not push to the PR branch yet. Also refused before
-   checkout for a PR whose branch is in another repository, a fork's, or
-   when gh cannot tell: the local fix run is not isolated and uses the
-   checkout's own content, such as the lint commands its
-   `.miniforge/config.edn` declares, which run on this host."
-  [opts]
-  (let [{:keys [url]} opts
-        mode (execution-mode/resolve-mode opts (config-interface/user-config-requires-governed?))]
-    (cond
-      (not url)
-      (display/print-error (messages/t :pr/respond-usage {:command (app-config/command-string "pr respond <pr-url>")}))
-
-      (contains? mode :unknown)
-      (do (display/print-error (messages/t :workflow-runner/unknown-execution-mode
-                                           {:mode (pr-str (:unknown mode))}))
-          (shared/exit! 1))
-
-      (not= {:execution-mode :local} mode)
-      (do (display/print-error (messages/t :pr/respond-governed-unsupported))
-          (shared/exit! 1))
-
-      :else
-      (let [{:keys [number]} (pr-lifecycle/parse-pr-url url)]
-        (when-not number
-          (display/print-error (messages/t :pr/respond-bad-url))
-          (shared/exit! 1))
-        (let [cross-repository (gh-pr-cross-repository number)]
-          (when-not (false? cross-repository)
-            (display/print-error (messages/t (if (nil? cross-repository)
-                                               :pr/respond-fork-unknown
-                                               :pr/respond-fork-refused)
-                                             {:number number}))
-            (shared/exit! 1)))
-        (display/print-info (messages/t :pr/respond-checkout {:number number}))
-        (let [branch (checkout-pr! number)]
-          (when-not branch
-            (display/print-error (messages/t :pr/respond-checkout-failed))
-            (shared/exit! 1))
-          (display/print-info (messages/t :pr/respond-on-branch {:branch branch}))
-          (let [cwd (System/getProperty "user.dir")
-                result (pr-lifecycle/respond-to-comments!
-                        url cwd
-                        (fn [spec run-opts]
-                          (workflow-runner/run-workflow-from-spec! spec (merge {:quiet true} run-opts)))
-                        push!
-                        opts)]
-            (if (anomaly/anomaly? result)
-              (do
-                (display/print-error (:anomaly/message result))
-                (shared/exit! 1))
-              (display/print-info
-               (messages/t :pr/respond-done
-                           {:comments (:comments-found result)
-                            :files    (:files-processed result)
-                            :fixed    (count (filter :succeeded? (:fixes result)))
-                            :pushed   (if (:pushed? result)
-                                        (messages/t :pr/respond-pushed)
-                                        "")})))))))))
