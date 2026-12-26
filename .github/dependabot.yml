@@ -1,0 +1,30 @@
+# Once a month, Dependabot looks for new versions of the GitHub Actions in the
+# workflows and composite actions, and of the task images' base images.
+# Clojure deps.edn and bb.edn files, .github/tool-versions.json and the
+# Dockerfile ARG pins are formats Dependabot cannot read. The standards
+# submodule is moved by bump-standards.yml.
+version: 2
+updates:
+  # A root directory alone covers .github/workflows, not the composite actions
+  # under .github/actions, so each one is listed.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/cache-clojure-deps
+      - /.github/actions/setup-catalog-runtime
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /components/dag-executor/resources/executor/docker
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    ignore:
+      # Every workflow and both Java images run Java 21. A new Java major is
+      # a change someone makes on purpose, not a monthly bump.
+      - dependency-name: "*eclipse-temurin"
+        update-types: ["version-update:semver-major"]
