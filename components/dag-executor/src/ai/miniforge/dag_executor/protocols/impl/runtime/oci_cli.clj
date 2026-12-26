@@ -43,7 +43,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
     :refer [default-acquisition-timeout-ms removing-unless-ok without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
-    :refer [listing-argv listing-opts locked-env workspace-config-failure]]
+    :refer [listing-argv listing-opts locked-env selector-env-failure workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
             with-git-credentials workspace-exec-fn workspace-opts]]
@@ -241,7 +241,8 @@
                 ;; Untrusted code writes the workspace's config, and git reads
                 ;; it with the credential in its environment: check it first.
                 (let [clone-url (some-> git-remotes deref (get-in [environment-id :clone-url]))]
-                  (or (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
+                  (or (selector-env-failure (:env opts))
+                      (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
                       (exec! command (update opts :env locked-env clone-url git-count))))
                 (exec! command opts)))))
       (catch Exception e
