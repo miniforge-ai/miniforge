@@ -30,7 +30,9 @@
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-worktree]
    [ai.miniforge.phase.interface :as phase]
-   [ai.miniforge.release-executor.interface :as release-executor]))
+   [ai.miniforge.release-executor.interface :as release-executor])
+  (:import
+   (java.util Arrays Base64)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,13 +60,20 @@
 
 (defn ^{:stratum 0} stub-execute-fn
   "Executor stub: `responses` maps a command prefix (\"git status\", or
-   \"if [\" for the capsule reader's guarded cat) to the result `execute!`
+   \"sh -c\" for the capsule reader's guarded read) to the result `execute!`
    returns for it."
   [responses]
   (fn [_executor _env-id command _opts]
     (some (fn [[prefix result]]
             (when (str/starts-with? command prefix) result))
           responses)))
+
+(defn ^{:stratum 0} head-b64
+  "The first `n` bytes of `content` (a string's UTF-8, or bytes) in base64,
+   as the capsule reader's `head -c n` returns them."
+  [content n]
+  (let [^bytes b (if (string? content) (.getBytes ^String content "UTF-8") content)]
+    (.encodeToString (Base64/getEncoder) (Arrays/copyOf b (int (min (alength b) n))))))
 
 (defn ^{:stratum 0} local-sh-execute-fn
   "Executor stand-in that runs a string command with `sh -c` in the
@@ -162,7 +171,7 @@
     (let [result (scan-capsule (stub-execute-fn {"git status" {:ok? true
                                                                :data {:exit-code 0
                                                                       :stdout "?? src/feature.clj\u0000"}}
-                                                 "if ["       {:ok? true
+                                                 "sh -c"      {:ok? true
                                                                :data {:exit-code 1
                                                                       :stdout ""
                                                                       :stderr "cat: src/feature.clj: Permission denied"}}})
@@ -182,9 +191,9 @@
     (let [result (scan-capsule (stub-execute-fn {"git status" {:ok? true
                                                                :data {:exit-code 0
                                                                       :stdout "?? src/feature.clj\u0000 D src/old.clj\u0000"}}
-                                                 "if ["       {:ok? true
+                                                 "sh -c"      {:ok? true
                                                                :data {:exit-code 0
-                                                                      :stdout "(ns feature)"}}})
+                                                                      :stdout (head-b64 "(ns feature)" 13)}}})
                                "/workspace")]
       (is (= [{:path "src/feature.clj" :content "(ns feature)" :action :create}
               {:path "src/old.clj" :content "" :action :delete}]

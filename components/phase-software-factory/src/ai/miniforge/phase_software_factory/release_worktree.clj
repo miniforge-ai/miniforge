@@ -28,6 +28,7 @@
             [clojure.string :as str]
             [ai.miniforge.agent.interface :as agent]
             [ai.miniforge.phase.interface.task-base :as task-base]
+            [ai.miniforge.phase-software-factory.capsule-reads-config :as capsule-reads]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.phase-software-factory.release-scan :as release-scan]
             [ai.miniforge.release-executor.interface :as release-executor]))
@@ -95,17 +96,20 @@
     {:status status :path path}))
 
 (defn- ^{:stratum 0} scan-io
-  "The git runner, file reader and root a scan uses: in the capsule's
-   checkout for a governed run (`capsule`, from capsule-target), else on
-   the host in `worktree-path`."
+  "The git runner, file reader, root and read limits a scan uses: in the
+   capsule's checkout for a governed run (`capsule`, from capsule-target),
+   within capsule-reads.edn's limits, else on the host in `worktree-path`,
+   with none."
   [worktree-path capsule]
   (if-let [{:keys [execute-fn executor env-id workdir]} capsule]
-    {:run  (release-scan/capsule-runner execute-fn executor env-id workdir)
-     :read (release-scan/capsule-reader execute-fn executor env-id workdir)
-     :root workdir}
-    {:run  (release-scan/host-runner worktree-path)
-     :read (release-scan/host-reader worktree-path)
-     :root worktree-path}))
+    {:run    (release-scan/capsule-runner execute-fn executor env-id workdir)
+     :read   (release-scan/capsule-reader execute-fn executor env-id workdir)
+     :root   workdir
+     :limits capsule-reads/reads}
+    {:run    (release-scan/host-runner worktree-path)
+     :read   (release-scan/host-reader worktree-path)
+     :root   worktree-path
+     :limits nil}))
 
 (defn- ^{:stratum 0} porcelain-z-entries
   "Parse `git status --porcelain -z` output into [status path] pairs.
@@ -243,7 +247,8 @@
    governed path (iter-23 empty-diff regression).
 
    Returns a `:release/git-status-failed` anomaly when `git status` or a
-   file's `cat` fails in the capsule, rather than `[]` or empty content."
+   file's read fails in the capsule, rather than `[]` or empty content. The
+   files are read within capsule-reads.edn's limits (`release-scan/read-entries`)."
   [execute-fn executor env-id workdir]
   (let [run                   (release-scan/capsule-runner execute-fn executor env-id workdir)
         read-file             (release-scan/capsule-reader execute-fn executor env-id workdir)
@@ -253,7 +258,7 @@
                                    (map porcelain-scan-entry))]
     (if failure
       (release-scan/git-status-failed workdir failure)
-      (release-scan/read-entries read-file workdir entries))))
+      (release-scan/read-entries read-file workdir entries capsule-reads/reads))))
 
 (defn- ^{:stratum 1} release-files-result
   "Return release file data, the failed scan's own anomaly when `dirty` is
@@ -281,14 +286,14 @@
    iteration's commits are still unreleased. Runs in the capsule for a
    governed run (`capsule`, from capsule-target), else on the host."
   [ctx worktree-path capsule]
-  (let [{:keys [run read root]} (scan-io worktree-path capsule)
+  (let [{:keys [run read root limits]} (scan-io worktree-path capsule)
         shas                    (base-shas run root (release-bases ctx))
         entries                 (if (anomaly/anomaly? shas)
                                   shas
                                   (release-scan/first-base-diff run root shas))]
     (if (anomaly/anomaly? entries)
       entries
-      (release-scan/read-entries read root entries))))
+      (release-scan/read-entries read root entries limits))))
 
 (defn ^{:stratum 2} dirty-scan
   "The worktree's dirty files: in the capsule's checkout for a governed run
