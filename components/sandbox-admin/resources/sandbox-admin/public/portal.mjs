@@ -34,15 +34,20 @@ async function reread() {
 }
 
 let timer
+let reading = false
 
+// One reading at a time, so that an older answer never replaces a newer one.
 async function refresh() {
+  if (reading) return
   if (!document.hidden) {
+    reading = true
     try {
       await reread()
       connection.hidden = true
     } catch {
       connection.hidden = false
     }
+    reading = false
   }
   schedule()
 }

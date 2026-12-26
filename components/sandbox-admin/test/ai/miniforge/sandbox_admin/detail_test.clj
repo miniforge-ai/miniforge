@@ -54,7 +54,9 @@
     (is (browser/shows? page "data-status=\"env-1\" data-words=\"Ready, Access active\"") "the refresh module announces a change of this")
     (is (browser/shows? page "data-refresh=\"60\"") "a settled page is reread slowly, so its ages stay true")
     (is (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh=\"60\""))
-    (is (browser/shows? (browser/visit (second (browser/opened samples/environment)) "/") "data-refresh=\"60\""))))
+    (let [listed (browser/visit (second (browser/opened samples/environment)) "/")]
+      (is (browser/shows? listed "data-refresh=\"60\""))
+      (is (browser/shows? listed "data-status=\"env-1\" data-words=\"checkout-fix, Ready, Access active, No cleanup due\"")))))
 
 (deftest ^{:stratum 1} what-was-not-observed-is-not-claimed
   (doseq [[changes text] [[{:isolation {:requested "dedicated-kernel"}} "Observed: not verified yet"]

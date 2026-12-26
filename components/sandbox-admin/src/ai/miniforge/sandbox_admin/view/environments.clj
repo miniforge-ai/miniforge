@@ -75,7 +75,7 @@
     (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup/debt))))
 
 (defn- ^{:stratum 1} row [now {:keys [environmentId name project definition owner state access cleanup expiresAt observedAt]}]
-  [:tr
+  [:tr (parts/announced environmentId name (text/label :state state) (text/label :access access) (text/label :cleanup cleanup))
    [:th {:scope "row"} [:a {:href (str "/environments/" environmentId)} name]
     [:small (:name project) " · " definition]]
    [:td.environments__owner {:data-label (t :column/owner)} (:name owner)]
