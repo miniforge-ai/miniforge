@@ -1,0 +1,60 @@
+{:spec/title "Judge verdicts can be kept between runs"
+
+ :spec/description
+ "The LLM judge's answers live in an atom for the length of one run, as
+  `{[rule path content] violations}` (`semantic-analyzer/judge.clj`). A scan of
+  a whole repository takes many passes, and without a lasting record each pass
+  pays for every file again.
+
+  Add a ledger to `semantic-analyzer`: a directory of EDN files that holds
+  verdicts, each for one file content and one rule text. It answers which rules
+  a file is still due for. When a file or a rule changes, the file is due again,
+  and that is how a changed rule reaches old code. The scan and the runs use it
+  in later specs. The design is in
+  `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/verdict_ledger.clj"
+          "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/interface.clj"
+          "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/prompts.clj"
+          "components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/limits.clj"
+          "components/semantic-analyzer/resources/config/semantic-analyzer/limits.edn"
+          "components/semantic-analyzer/resources/config/semantic-analyzer/messages/en-US.edn"
+          "components/semantic-analyzer/test/ai/miniforge/semantic_analyzer/verdict_ledger_test.clj"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one"
+  "`ledger-dir` gives the directory for a repository key: `verdicts/<first 16 characters of the key's sha256>` in the Miniforge home directory. Every other function takes the directory as an argument, and tests use a temp directory"
+  "One EDN file per judged path, named by the sha256 of the path (`config/sha256-hex`). It holds the path and `{[content-sha rule-sha] verdict}`"
+  "`rule-sha` is the sha256 of the rule's block in the batched prompt, as `prompts/batched-rules-block` renders it for that one rule. A change the judge would not see does not make a file due"
+  "A verdict holds the rule id, the time, the judge's model as the caller names it, and the findings: line, quoted code, message and grade. No findings is a verdict too"
+  "A violation with `:semantic/judge-failure` is not a verdict. A rule that has one for a file is not recorded for it"
+  "Recording a path replaces its verdicts of the same content and rule, and drops those of other contents that are older than the days set in `limits.edn`, 30"
+  "Write with `config.interface.file/update-config!`, which reads, merges and replaces the file under a lock: two processes may record different rules for the same path. It refuses a file that holds no EDN map. Then `write-config!` replaces that file"
+  "A file that cannot be read or is not one EDN map counts as no verdict, so its path is due. Return problems as anomalies, not exceptions"
+  "The interface docstring says that a gate must not read the ledger: a local run's agent can write to it"
+  "Do not change `judge.clj`, `core.clj` or `changed_files.clj`"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["After a verdict for a path, content and rule is recorded, that rule is not due for the path, and its findings are read back equal"
+  "Another content, and the same rule with other knowledge content, are due"
+  "A rule whose file globs change, and nothing else, is not due"
+  "A judge failure leaves its rule due, and the other rules of the same answer are recorded"
+  "Recording a new content keeps a verdict of the old one that is 29 days old and drops one that is 31 days old"
+  "A ledger file that holds no EDN map makes its path due, and the next record replaces it"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:token-conservation :correctness}
+  :theme :policy-enforcement
+  :rationale "A pass over a whole repository costs too much to repeat for files and rules that did not change."
+  :blocks ["scan-judges-the-repo.spec.edn" "run-verdicts-in-ledger.spec.edn"]
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
