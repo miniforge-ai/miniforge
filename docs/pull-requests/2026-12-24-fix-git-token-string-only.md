@@ -47,13 +47,25 @@ a number from `profile.edn` becomes the token.
 | `oci_cli/git_credentials.clj` | `git-auth` returns `{:user :token}` for a string token, nil for none, or the `:git-token-invalid` error. `git-credential-env` builds no env without a string token. |
 | `oci_cli/capsule_git.clj` | `bootstrap-workspace!` returns a refused token's error before running `git --version` or the clone. `remote-credential-env`, for persist, restore and release's in-capsule fetch and push, returns that error. `refused-credential` (new) gives a caller the error when the call needs a credential, and forces the lookup only then. |
 | `oci_cli.clj` | `execute!` with `:git-credentials?`, `persist-workspace!` when it pushes, and `restore-workspace!` return `refused-credential`'s error before any git command. A persist with `:push? false` still resolves no token. |
-| `runtime/messages/en-US.edn` | `:oci/git-token-invalid`. |
+| `runtime/messages/en-US.edn` | `:oci/git-token-invalid`: the git command is refused and does not run. |
 | `oci_cli_test.clj` | `git-auth-test`, renamed `test-a-remote-credential-is-a-string-token-for-its-host-or-none`, gains the refusal cases. New tests: the bootstrap refusal, and one each for `execute!`, persist and restore refusing a token a later resolution refuses. |
 
 ### Known limits
 
 `git-credential-env`'s string check covers a case `git-auth` already
 refuses. It keeps the rule where the header is built.
+
+### Review fixes
+
+Copilot's review of d147ea5d4a:
+
+1. Thread 5057758645: `:oci/git-token-invalid` said the clone does not
+   use the token. The error also fails a credentialed `execute!`, a
+   pushing persist and restore, and nothing runs in any of them. The text
+   now says the git command is refused and does not run.
+2. Thread 5057758667: the PR description's Known limits and Deployment
+   Plan still described persist, restore, fetch and push running without
+   a credential. The description now matches this document.
 
 ## Testing Plan
 
@@ -129,4 +141,4 @@ resolution fails that command with the same error.
 1. [x] User-facing text in the message catalog.
 2. [x] The refusal is a typed error, returned, not thrown.
 3. [x] The error names the host kind, never the value.
-4. [ ] Results recorded above.
+4. [x] Results recorded above.
