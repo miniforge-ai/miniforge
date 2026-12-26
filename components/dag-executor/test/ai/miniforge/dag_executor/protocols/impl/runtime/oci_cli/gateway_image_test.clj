@@ -92,6 +92,22 @@
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
                                                                  :executable   "/opt/other/podman"})))))))))
 
+(deftest ^{:stratum 1} test-an-image-already-tagged-with-the-gateways-name-is-never-used
+  (testing "given an image tagged with the gateway's name before the first call → the build's id, and no lookup by name"
+    (let [calls  (atom [])
+          looked (atom [])
+          build  (fake-build calls 0 id)]
+      (with-redefs [process/run-runtime-timed
+                    (fn [timeout descriptor & args]
+                      (if (= ["image" "inspect"] (take 2 args))
+                        (do (swap! looked conj (nth args 2))
+                            {:exit 0 :out (str "sha256:" (apply str (repeat 64 "c"))) :err ""})
+                        (apply build timeout descriptor args)))]
+        (is (= {:image id :built? true} (:data (ensure! podman))) "the first call builds whatever the store holds")
+        (is (= {:image id :built? false} (:data (ensure! podman))))
+        (is (= 1 (count @calls)))
+        (is (= [id] @looked) "the only lookup is of the build's own id")))))
+
 (deftest ^{:stratum 1} test-a-kept-id-the-store-no-longer-holds-is-built-again
   (let [calls   (atom [])
         present (atom true)]

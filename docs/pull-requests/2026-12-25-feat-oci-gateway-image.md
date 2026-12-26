@@ -8,10 +8,10 @@
 
 ## Overview
 
-Adds the model gateway sidecar's image (N11-delta-2 §8.3): a bundled Dockerfile with the JDK base and babashka,
-its `:gateway` entry in `images.edn`, and `oci-cli.gateway-image`, which builds the image with the runtime's
-`--iidfile` option and returns the id the build wrote. Stacked on #3334. Nothing calls it yet: the sidecar
-lifecycle that runs the image comes in the next PR.
+Adds `oci-cli.gateway-image`, which builds the model gateway sidecar's image (N11-delta-2 §8.3) from its bundled
+Dockerfile with the runtime's `--iidfile` option and returns the id the build wrote. `task-runner-images` now leaves
+the gateway image out, so `ensure-all-images!` no longer builds it by name. Stacked on #3334. Nothing calls
+`ensure-image!` yet: the sidecar lifecycle that runs the image comes in the next PR.
 
 ## Motivation
 
@@ -19,16 +19,20 @@ The sidecar holds the provider key, so what it runs must be what the executor bu
 nothing: a registry image, or one pulled, can carry the same name. The executor therefore runs the sidecar only
 from the id its own build wrote, as §8.3 requires.
 
+PR #3318 listed the gateway image in `task-runner-images`, so `ensure-all-images!` built it by name like a task
+image. Acceptance item 42 requires the sidecar to run the id the executor's own build produced, never an image found by
+name, so only the executor's build may be run. This PR therefore takes the image out of `task-runner-images`.
+
 ## Changes in Detail
 
-1. `executor/docker/Dockerfile.task-gateway`, new: `FROM` the eclipse-temurin 21 JDK digest that
-   `Dockerfile.task-runner-clojure` pins, babashka 1.13.231 downloaded and checked against the same pinned sums
-   that file uses, `USER 1000:1000`, nothing else.
-2. `runtime/images.edn`: `:gateway`, `docker.io/miniforge/task-gateway:latest`.
-3. `runtime/images.clj`: `task-runner-images` leaves out `:gateway` as it does `:default`. No capsule runs the
-   gateway image, so it is not an `:image-type` choice, and `ensure-all-images!` does not build it by name.
-   The file gets stratum labels, and `image`, `dockerfile` and `default-image` read the loaded map directly
-   so that it stays within three layers. Behavior is unchanged.
+1. `executor/docker/Dockerfile.task-gateway`, from #3318: its header says the executor builds the image itself,
+   from this file alone, and runs only the id its build wrote, in place of the manual `podman build` line.
+2. `runtime/images.edn`: the `:gateway` comment says the same, and that `task-runner-images` leaves it out.
+3. `runtime/images.clj`: `task-runner-images` leaves out `:gateway` as it does `:default`, reversing #3318. No
+   capsule runs the gateway image, so it is not an `:image-type` choice, and `ensure-all-images!` does not build it
+   by name.
+   The file also gets stratum labels, and `image`, `dockerfile` and `default-image` read the loaded map directly
+   so that it stays within three layers; they return what they did before.
 4. `oci-cli/gateway_image.clj`, new:
    1. `ensure-image!`: the gateway image's id for the descriptor's runtime. The first call builds it and keeps
       the id, keyed by the runtime kind, its executable and the sha256 of the Dockerfile. A later call reuses
@@ -86,8 +90,11 @@ from the id its own build wrote, as §8.3 requires.
       the removal's message under `:cleanup`.
    8. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
       and its user is 1000:1000.
-2. `dockerfile-pins-test` reads the gateway Dockerfile as well and finds its download pinned and checked.
-   `images-test`: `:gateway` is fully qualified and is not a task runner.
+   9. Acceptance item 42, the build side: with an image already tagged with the gateway's name, the first call
+      still builds and returns the build's id, and the only lookup is of that id. The next PR's sidecar runs it.
+2. `dockerfile-pins-test` reads the gateway Dockerfile through `images/entry`, finds its download pinned and
+   checked, and keeps #3318's check of one babashka version across images. `images-test`: `:gateway` is fully
+   qualified and has its Dockerfile, and a test fails if it goes back into `task-runner-images`.
 3. `oci-cli-image-test`, `executor-test` and `interface-test` pass unchanged, with the tests above, on the JVM.
 4. By hand on Podman 5.8.3: the bundled Dockerfile, copied alone into a new context and built with `--iidfile`,
    writes `sha256:<id>`. `run --pull=never <id> bb --version` prints babashka v1.13.231, and the default user is
@@ -103,14 +110,17 @@ from the id its own build wrote, as §8.3 requires.
 
 ## Deployment Plan
 
-No runtime change: nothing calls `ensure-image!` yet.
+No change for capsules: nothing calls `ensure-image!` yet, and nothing calls `ensure-all-images!`, the one
+build path that read the gateway entry from `task-runner-images`.
 
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 and §8.3 spec.
 2. #3334: the gateway's topology and sidecar gate. This PR is stacked on it.
-3. #3325, #3329 and #3330: the gateway program the image runs.
-4. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+3. #3318, merged: the gateway image's Dockerfile and `:gateway` entry. This PR takes the entry out of
+   `task-runner-images`.
+4. #3325, #3329 and #3330: the gateway program the image runs.
+5. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
 
 ## Checklist
 

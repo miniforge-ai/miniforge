@@ -1633,8 +1633,10 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
 - **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
   declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads it yet.
   `images.edn` declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin
-  21 JDK base and babashka 1.13.231, both pinned. Like the task images, it is never pulled. No code runs it as a
-  sidecar yet.
+  21 JDK base and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
+  `ensure-all-images!` does not build it. `ensure-image!` (`oci_cli/gateway_image.clj`) builds it from the
+  Dockerfile alone with `--iidfile` and keeps the id the build wrote, per runtime kind, executable and Dockerfile
+  sha256, reusing it only while `image inspect` finds that id. No code runs it as a sidecar yet.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
