@@ -20,8 +20,8 @@
    program key (`program-key?`) names a command git runs; its value is
    refused when the shell would read more into it than words
    (`shell-syntax?`), when its program does not resolve to a file
-   outside the worktree and its git dirs (`program-path`), when the
-   program is an interpreter that could load worktree code
+   outside the worktree and its git dirs (`helper-paths/program-path`),
+   when the program is an interpreter that could load worktree code
    (`interpreter-refused?`), when a word is a project runner, which reads
    its project from the directory it runs in, or when another word names
    an existing file inside them (`inside-word?`). A remote or insteadOf
@@ -33,14 +33,10 @@
    and runs no program: it judges where a program is and what its words
    name, not what the program does once it runs."
   (:require
+   [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]])
-  (:import
-   (java.io File)
-   (java.nio.file Files LinkOption)
-   (java.nio.file.attribute PosixFilePermission)))
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -108,16 +104,6 @@
   [value]
   (remove str/blank? (str/split (str/replace-first (str/trim (str value)) #"^!" "") #"\s+")))
 
-(defn ^{:stratum 0} expand-home
-  "`word` with a leading `~` expanded to `home`; nil for `~user`, which
-   is not resolved."
-  [home word]
-  (cond
-    (= "~" word)                    home
-    (str/starts-with? word "~/")    (str home (subs word 1))
-    (str/starts-with? word "~")     nil
-    :else                           word))
-
 (defn ^{:stratum 0} option-value
   "`word` without a leading `--option=` or one-letter `-x` prefix: what
    a path joined to an option leaves."
@@ -141,31 +127,6 @@
   (boolean (or (and (re-matches #"-[^-].*" arg) (some #(str/includes? (subs arg 1) (str %)) short))
                (some #(re-matches (re-pattern (str "--\\Q" % "\\E(=.*)?")) arg) long))))
 
-(defn ^{:stratum 0} real-path
-  "The real path of file `f`, links resolved and, on a case-insensitive
-   file system, in the case on disk; nil when it does not exist."
-  [f]
-  (try+
-   (str (.toRealPath (.toPath (io/file f)) (make-array LinkOption 0)))
-   (catch Exception _ nil)))
-
-(defn ^{:stratum 0} under?
-  "True when real path `p` is one of `roots` or below one."
-  [roots p]
-  (boolean (and p (some #(or (= p %) (str/starts-with? p (str % "/"))) roots))))
-
-(defn ^{:stratum 0} owner-executable?
-  "True when file `f` has its owner execute bit, the test git's own PATH
-   lookup makes; the shell's asks instead whether this process may
-   execute it, which is the answer on a file system without POSIX
-   permissions. False when `f` cannot be read."
-  [f]
-  (try+
-   (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
-              PosixFilePermission/OWNER_EXECUTE)
-   (catch UnsupportedOperationException _ (.canExecute (io/file f)))
-   (catch Exception _ false)))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} context
@@ -179,54 +140,26 @@
    in, or lies in the worktree or a git dir: a program found there is one
    a session can write."
   [worktree-path git-dirs git-env exec-path]
-  (let [roots (vec (keep real-path (remove nil? (cons worktree-path git-dirs))))
+  (let [roots (vec (keep helper-paths/real-path (remove nil? (cons worktree-path git-dirs))))
         path  (str/split (str (get git-env "PATH")) #":" -1)
         home  (or (get git-env "HOME") (System/getProperty "user.home"))]
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
      :project-runners (mapv re-pattern (:fix-helpers/project-runners @helper-rules))
-     :worktree     (or (real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
+     :worktree     (or (helper-paths/real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
      :roots        roots
      :home         home
      :path         path
      :exec-path    exec-path
-     :unsafe-path? (boolean (some #(or (not (str/starts-with? % "/")) (under? roots (real-path %))) path))}))
+     :unsafe-path? (boolean (some #(or (not (str/starts-with? % "/"))
+                                       (helper-paths/under? roots (helper-paths/real-path %)))
+                                  path))}))
 
 (defn ^{:stratum 1} program-entries
   "The entries of config `entries` whose key is a `program-key?`, by key."
   [entries]
   (into (sorted-map) (filter (comp program-key? key)) entries))
-
-(defn ^{:stratum 1} program-path
-  "The real path of the program `word` names, the first word of a helper
-   command, as git finds it: for a credential helper that is neither a
-   `!` command nor an absolute path (`credential?`), only
-   `git-credential-<word>`, never `<word>` itself; otherwise `~`
-   expanded, an absolute path as it is, a path with a `/` from the
-   worktree, which is the directory git runs helpers in, and a bare name.
-   A name is looked up on git's exec path, then PATH, as the first
-   regular file this process may execute, which the shell runs, when it
-   is also the first with its owner execute bit, which git's own lookup
-   runs (`owner-executable?`): a file either skips does not hide the one
-   that runs. Nil when it resolves to no file, when the two lookups pick
-   different files, and for a name when PATH is unsafe (`context`), since
-   a session could put the program there."
-  [{:keys [worktree home path exec-path unsafe-path?]} credential? word]
-  (let [on-path (fn [n]
-                  (when-not unsafe-path?
-                    (let [files (filter #(.isFile ^File %)
-                                        (map #(io/file % n) (remove nil? (cons exec-path path))))
-                          run (first (filter #(.canExecute ^File %) files))]
-                      (when (= run (first (filter owner-executable? files)))
-                        (some-> run real-path)))))]
-    (if (and credential? (not (str/starts-with? word "/")))
-      (on-path (str "git-credential-" word))
-      (when-let [w (expand-home home word)]
-        (cond
-          (str/starts-with? w "/") (real-path w)
-          (str/includes? w "/")    (real-path (io/file worktree w))
-          :else                    (on-path w))))))
 
 (defn ^{:stratum 1} interpreter-refused?
   "True when a word of a helper command, `words`, is an interpreter or
@@ -254,10 +187,10 @@
               (some #{"-"} args)
               (empty? plain)
               (some (fn [arg]
-                      (let [w (expand-home home arg)
-                            p (when (and w (str/starts-with? w "/")) (real-path w))]
-                        (or (nil? p) (under? roots p)
-                            (under? stdin-roots w) (under? stdin-roots p))))
+                      (let [w (helper-paths/expand-home home arg)
+                            p (when (and w (str/starts-with? w "/")) (helper-paths/real-path w))]
+                        (or (nil? p) (helper-paths/under? roots p)
+                            (helper-paths/under? stdin-roots w) (helper-paths/under? stdin-roots p))))
                     plain))))))
 
 (defn ^{:stratum 1} inside-word?
@@ -270,9 +203,10 @@
   (let [stripped (option-value word)]
     (boolean
      (some (fn [candidate]
-             (let [w (expand-home home candidate)]
+             (let [w (helper-paths/expand-home home candidate)]
                (or (nil? w)
-                   (under? roots (real-path (if (str/starts-with? w "/") w (io/file worktree w)))))))
+                   (helper-paths/under? roots (helper-paths/real-path
+                                               (if (str/starts-with? w "/") w (io/file worktree w)))))))
            (distinct (remove str/blank? [word stripped (second (str/split stripped #"=" 2))]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -300,10 +234,10 @@
       (or (nil? program) (switch-value? k value)) false
       (shell-syntax? value)                       true
       :else
-      (let [resolved (program-path ctx (credential-lookup? k value) program)
-            paths (cons resolved (map (partial program-path ctx false) args))]
+      (let [resolved (helper-paths/program-path ctx (credential-lookup? k value) program)
+            paths (cons resolved (map (partial helper-paths/program-path ctx false) args))]
         (or (nil? resolved)
-            (under? (:roots ctx) resolved)
+            (helper-paths/under? (:roots ctx) resolved)
             (interpreter-refused? ctx (cons program args) paths)
             (boolean (some (fn [[w p]] (interpreter? (:project-runners ctx) w p))
                            (map vector (cons program args) paths)))

@@ -1,0 +1,103 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-helper-paths
+  "Where the files a helper command names are, as git finds them, for
+   `fix-helpers`: real paths and the file a program word runs
+   (`program-path`). Reads the file system and runs no program."
+  (:require
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.io File)
+   (java.nio.file Files LinkOption)
+   (java.nio.file.attribute PosixFilePermission)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} expand-home
+  "`word` with a leading `~` expanded to `home`; nil for `~user`, which
+   is not resolved."
+  [home word]
+  (cond
+    (= "~" word)                    home
+    (str/starts-with? word "~/")    (str home (subs word 1))
+    (str/starts-with? word "~")     nil
+    :else                           word))
+
+(defn ^{:stratum 0} real-path
+  "The real path of file `f`, links resolved and, on a case-insensitive
+   file system, in the case on disk; nil when it does not exist."
+  [f]
+  (try+
+   (str (.toRealPath (.toPath (io/file f)) (make-array LinkOption 0)))
+   (catch Exception _ nil)))
+
+(defn ^{:stratum 0} under?
+  "True when real path `p` is one of `roots` or below one."
+  [roots p]
+  (boolean (and p (some #(or (= p %) (str/starts-with? p (str % "/"))) roots))))
+
+(defn ^{:stratum 0} owner-executable?
+  "True when file `f` has its owner execute bit, the test git's own PATH
+   lookup makes; the shell's asks instead whether this process may
+   execute it, which is the answer on a file system without POSIX
+   permissions. False when `f` cannot be read."
+  [f]
+  (try+
+   (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
+              PosixFilePermission/OWNER_EXECUTE)
+   (catch UnsupportedOperationException _ (.canExecute (io/file f)))
+   (catch Exception _ false)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} program-path
+  "The real path of the program `word` names, the first word of a helper
+   command, as git finds it: for a credential helper that is neither a
+   `!` command nor an absolute path (`credential?`), only
+   `git-credential-<word>`, never `<word>` itself; otherwise `~`
+   expanded, an absolute path as it is, a path with a `/` from the
+   worktree, which is the directory git runs helpers in, and a bare name.
+   A name is looked up on git's exec path, then PATH, as the first
+   regular file this process may execute, which the shell runs, when it
+   is also the first with its owner execute bit, which git's own lookup
+   runs (`owner-executable?`): a file either skips does not hide the one
+   that runs. Nil when it resolves to no file, when the two lookups pick
+   different files, and for a name when PATH is unsafe
+   (`fix-helpers/context`), since a session could put the program there."
+  [{:keys [worktree home path exec-path unsafe-path?]} credential? word]
+  (let [on-path (fn [n]
+                  (when-not unsafe-path?
+                    (let [files (filter #(.isFile ^File %)
+                                        (map #(io/file % n) (remove nil? (cons exec-path path))))
+                          run (first (filter #(.canExecute ^File %) files))]
+                      (when (= run (first (filter owner-executable? files)))
+                        (some-> run real-path)))))]
+    (if (and credential? (not (str/starts-with? word "/")))
+      (on-path (str "git-credential-" word))
+      (when-let [w (expand-home home word)]
+        (cond
+          (str/starts-with? w "/") (real-path w)
+          (str/includes? w "/")    (real-path (io/file worktree w))
+          :else                    (on-path w))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (program-path {:worktree "." :home (System/getProperty "user.home") :path ["/usr/bin"]} false "git")
+  :leave-this-here)

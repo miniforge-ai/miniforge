@@ -23,6 +23,7 @@
    in a temp layout stand in for PATH, git's exec path and the home
    directory."
   (:require
+   [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -201,13 +202,13 @@
         (is (sut/refused? (on ["skipped" "linked"]) "filter.x.clean" "helper"))
         (fs/create-dirs (dir "dirs/helper"))
         (is (sut/refused? (on ["dirs" "linked"]) "filter.x.clean" "helper") "a directory on PATH hides nothing")
-        (is (nil? (sut/program-path (on ["skipped"]) false "helper")))
-        (is (= (sut/real-path (dir "bin/git-lfs")) (sut/program-path (on ["skipped" "bin"]) false "git-lfs")))
+        (is (nil? (helper-paths/program-path (on ["skipped"]) false "helper")))
+        (is (= (helper-paths/real-path (dir "bin/git-lfs")) (helper-paths/program-path (on ["skipped" "bin"]) false "git-lfs")))
         (spit (dir "first/git-lfs") "")
         (.setExecutable (io/file (dir "first/git-lfs")) true)
-        (is (= (sut/real-path (dir "first/git-lfs")) (sut/program-path (on ["first" "bin"]) false "git-lfs")))
-        (with-redefs [sut/owner-executable? #(not (str/starts-with? (str %) (dir "first")))]
-          (is (nil? (sut/program-path (on ["first" "bin"]) false "git-lfs"))))
+        (is (= (helper-paths/real-path (dir "first/git-lfs")) (helper-paths/program-path (on ["first" "bin"]) false "git-lfs")))
+        (with-redefs [helper-paths/owner-executable? #(not (str/starts-with? (str %) (dir "first")))]
+          (is (nil? (helper-paths/program-path (on ["first" "bin"]) false "git-lfs"))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-git-reads-the-owner-execute-bit
@@ -216,8 +217,8 @@
           f (io/file base "plain")]
       (try
         (spit f "")
-        (is (not (sut/owner-executable? f)))
+        (is (not (helper-paths/owner-executable? f)))
         (.setExecutable f true)
-        (is (sut/owner-executable? f))
-        (is (not (sut/owner-executable? (io/file base "missing"))))
+        (is (helper-paths/owner-executable? f))
+        (is (not (helper-paths/owner-executable? (io/file base "missing"))))
         (finally (fs/delete-tree base))))))
