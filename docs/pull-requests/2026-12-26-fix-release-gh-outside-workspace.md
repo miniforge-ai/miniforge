@@ -135,6 +135,12 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
       `runner_preparation.clj`: the checkpoint's metadata over the fresh
       one.
 3. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
+4. After merging #3496 at deed8dc548: the sixteen namespaces, with
+   #3496's `oci-cli-capsule-config-test` 21, `oci-cli-test` 83,
+   `oci-cli-security-gate-test` 39, `capsule-config-integration-test` 1
+   and `capsule-path-integration-test` 1, ran 413 tests and 1772
+   assertions, with 0 failures and 0 errors. The 21 mutants of item 2
+   were each caught again, and no test container was left.
 
 ## Deployment Plan
 
