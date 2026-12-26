@@ -12,6 +12,7 @@
   :time/left "{span} left" :time/expired "Expired"
   :time/observed "Observed {span} ago" :time/stale "Stale: last observed {span} ago" :time/never-observed "Not observed yet"
   :cost/reported "${amount} reported" :cost/estimated "${amount} estimated" :cost/unknown "Unknown"
+  :time/ahead "Observation time is ahead of this clock, so its age is unknown"
 
   :mode/local "Local" :mode/deployed "Deployed"
   :state/admitted "Admitted" :state/provisioning "Provisioning" :state/seeding "Loading data" :state/verifying "Verifying"
@@ -27,7 +28,7 @@
   :isolation/shared-kernel "Shared kernel" :isolation/dedicated-kernel "Dedicated kernel"
   :isolation/requested "Requested: {level}" :isolation/observed "Observed: {level}" :isolation/unobserved "Observed: not verified yet"
   :data/empty "Empty dataset" :data/static "Fixed dataset" :data/synthetic "Synthetic dataset" :data/seed "seed {seed}"
-  :data/partial "The dataset is incomplete, so this environment is not ready. "
+  :data/partial "The dataset is incomplete, so this environment is not ready."
 
   :column/environment "Environment" :column/owner "Owner" :column/lifetime "Lifetime" :column/status "Status"
   :column/definition "Definition" :column/isolation "Isolation" :column/data "Data" :column/cost "Cost"

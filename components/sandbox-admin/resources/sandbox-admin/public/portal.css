@@ -35,7 +35,7 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 .skip, .offscreen { position: absolute; left: -100vw; }
 .skip:focus { left: var(--space-2); top: var(--space-2); padding: var(--space-2); background: var(--surface); }
 .muted { color: var(--muted); }
-.cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.cluster { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
 
 .masthead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2) var(--space-6); padding: var(--space-3) var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border); }
 .masthead__brand { display: flex; align-items: center; gap: var(--space-2); color: inherit; text-decoration: none; font-size: 1.125rem; }
@@ -64,7 +64,8 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 
 .environments { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); margin-bottom: var(--space-4); }
 .environments th, .environments td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
-.environments th { overflow-wrap: anywhere; }
+.environments th, .environments__owner { overflow-wrap: anywhere; }
+.environments__owner { min-width: 8rem; }
 .environments thead th { overflow-wrap: normal; color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
 
 @media (max-width: 40rem) {

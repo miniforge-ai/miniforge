@@ -62,7 +62,9 @@
                           [{:state "seed-failed" :verification "unrun"} "dataset is incomplete"]
                           [{:state "admitted"} "data-refresh=\"3\""]
                           [{:state "provisioning"} "data-refresh=\"3\""]
-                          [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]]]
+                          [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]
+                          [{:observedAt "2026-01-15T11:00:00Z" :access "expired"} "data-tone=\"neutral\">Access expired<"]
+                          [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]]]
     (is (browser/shows? (detail-of (merge samples/environment changes)) text) text)))
 
 (deftest ^{:stratum 1} only-an-active-web-preview-is-linked

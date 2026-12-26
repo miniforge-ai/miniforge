@@ -30,8 +30,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} Options
+  "`:origin` as a browser writes it: lower case, and no port when it is the
+   scheme's default. Any other spelling would never match a request."
   [:map {:closed true}
-   [:origin [:re #"\Ahttps?://[^/?#@\s]+\z"]]
+   [:origin [:re #"\A(?!http://.*:80\z|https://.*:443\z)https?://[^/?#@\sA-Z]+\z"]]
    [:authenticate fn?]
    [:clock {:optional true} fn?]])
 

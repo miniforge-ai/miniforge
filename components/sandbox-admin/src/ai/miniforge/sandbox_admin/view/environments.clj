@@ -65,15 +65,15 @@
   [:tr
    [:th {:scope "row"} [:a {:href (str "/environments/" environmentId)} name]
     [:small (:name project) " · " definition]]
-   [:td {:data-label (t :column/owner)} (:name owner)]
+   [:td.environments__owner {:data-label (t :column/owner)} (:name owner)]
    [:td {:data-label (t :column/lifetime)} (text/until now expiresAt)]
    [:td {:data-label (t :column/status)}
     (parts/tag :state state (text/stale? now observedAt))
-    (when (not= "active" access) (parts/tag :access access))
-    (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup))
+    (when (not= "active" access) (parts/tag :access access (text/stale? now observedAt)))
+    (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup (text/stale? now observedAt)))
     [:small (text/age now observedAt)]]])
 
-(defn- ^{:stratum 1} previews [now {:keys [previews actions]}]
+(defn- ^{:stratum 1} previews [now {:keys [previews actions observedAt]}]
   (when (or (seq previews) (actions "preview"))
     (parts/panel (t :preview/title)
                  (if (seq previews)
@@ -83,7 +83,7 @@
                                     [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open)]
                                     previewId)
                             [:small (text/until now expiresAt)]]
-                       (parts/tag :access status)])]
+                       (parts/tag :access status (text/stale? now observedAt))])]
                    [:p.muted (t :preview/none)]))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -106,7 +106,7 @@
   (parts/page
    {:scope scope :title (:name env) :current :environments
     :refresh (when (#{"admitted" "provisioning" "seeding" "verifying" "releasing"} state) refresh)}
-   [:p.cluster (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access)
+   [:p.cluster (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))

@@ -66,6 +66,11 @@
     (is (browser/shows? page "href=\"/?cursor=page-2\""))
     (is (not (browser/shows? page "No environments")))))
 
+(deftest ^{:stratum 0} a-service-field-is-never-taken-for-a-problem
+  (let [[store app] (browser/opened (assoc samples/environment :problem true))]
+    (swap! store assoc-in [:capabilities :problem] "problem/forbidden")
+    (is (= 200 (:status (browser/visit app "/"))))))
+
 (deftest ^{:stratum 0} service-text-cannot-become-markup
   (let [[_ app] (browser/opened (assoc samples/environment :name "<img src=x onerror=alert(1)>"))
         page (browser/visit app "/")]
@@ -82,7 +87,10 @@
     (is (= 404 (:status (browser/visit app "/assets/../secret"))))))
 
 (deftest ^{:stratum 0} options-are-checked
-  (is (anomaly/anomaly? (portal/handler {:origin "portal.test" :authenticate (constantly nil)}))))
+  (doseq [origin ["portal.test" "http://portal.test:80" "https://portal.test:443" "https://Portal.test"]]
+    (is (anomaly/anomaly? (portal/handler {:origin origin :authenticate (constantly nil)})) origin))
+  (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443"]]
+    (is (fn? (portal/handler {:origin origin :authenticate (constantly nil)})) origin)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -93,6 +101,11 @@
                       [(env-with :cleanup "failed") "Cleanup failed"]
                       [(env-with :observedAt "2026-01-15T11:00:00Z") "Stale: last observed 1 h ago"]
                       [(env-with :observedAt "2026-01-15T11:00:00Z") "data-tone=\"neutral\">Ready<"]
+                      [(env-with :observedAt "2026-01-15T11:00:00Z" :access "expired") "data-tone=\"neutral\">Access expired<"]
+                      [(env-with :observedAt "2026-01-15T11:00:00Z" :cleanup "failed") "data-tone=\"neutral\">Cleanup failed<"]
+                      [(env-with :observedAt "2026-01-15T13:00:00Z") "ahead of this clock"]
+                      [(env-with :observedAt "2026-01-15T13:00:00Z") "data-tone=\"neutral\">Ready<"]
+                      [(env-with :observedAt "2026-01-15T12:00:30Z") "Observed 0 s ago"]
                       [(env-with :expiresAt samples/now) "Expired"]
                       [(dissoc samples/environment :observedAt) "Not observed yet"]]]
     (let [[_ app] (browser/opened env)]
@@ -103,7 +116,7 @@
     (is (browser/shows? (browser/visit app "/") "No environments"))
     (doseq [[change status text] [[{:outage true} 503 "Service unreachable"] [{:status 403} 403 "Not allowed"]
                                   [{:status 503} 503 "Service unavailable"] [{:status 500} 503 "Service unavailable"]
-                                  [{:status 401} 401 "Sign in required"] [{:capabilities {}} 502 "Incompatible service"]
+                                  [{:status 401} 401 "Sign in required"] [{:status 406} 502 "Incompatible service"] [{:capabilities {}} 502 "Incompatible service"]
                                   [{:environments {"env-1" (env-with :expiresAt "2026-13-45T00:00:00Z")}} 502 "Incompatible service"]]]
       (let [before @store]
         (swap! store merge change)
