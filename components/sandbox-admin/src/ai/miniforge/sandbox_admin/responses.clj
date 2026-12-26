@@ -72,10 +72,13 @@
    EnvironmentSummary
    [:map
     [:revision nat-int?]
+    [:cloneDestinations {:optional true} [:vector schema/Named]]
     [:leaseId {:optional true} schema/Reference] [:leaseGeneration {:optional true} pos-int?]
     [:isolation [:map [:requested :string] [:observed {:optional true} :string]]]
     [:services [:vector [:map [:name :string] [:status :string]]]]
     [:verification :string]
+    [:checks {:optional true}
+     [:vector [:map [:check :string] [:status :string] [:evidenceRef {:optional true} schema/Reference] [:missingReason {:optional true} :string]]]]
     [:data schema/Data]
     [:previews [:vector [:map [:previewId schema/Reference] [:status :string] [:expiresAt schema/Time]
                          [:url {:optional true} :string]]]]

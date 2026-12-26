@@ -24,7 +24,8 @@
   :cleanup/unknown "Cleanup unconfirmed" :cleanup/failed "Cleanup failed"
   :cleanup/debt "Resources may still exist and cost money until their removal is confirmed."
   :service/healthy "Healthy" :service/unhealthy "Unhealthy" :service/starting "Starting" :service/stopped "Stopped"
-  :verification/passed "Passed" :verification/failed "Failed" :verification/unrun "Not run"
+  :verification/passed "Passed" :verification/failed "Failed" :verification/unrun "Not run" :verification/unproven "Passed without evidence"
+  :evidence/title "Evidence" :evidence/none "No checks have been reported." :evidence/missing "No reason given"
   :isolation/shared-kernel "Shared kernel" :isolation/dedicated-kernel "Dedicated kernel"
   :isolation/requested "Requested: {level}" :isolation/observed "Observed: {level}" :isolation/unobserved "Observed: not verified yet"
   :egress/none "No outbound access" :egress/restricted "Restricted outbound access"
@@ -47,7 +48,7 @@
   :empty/catalog "No definitions" :empty/catalog-help "Definitions published to your projects appear here."
 
   :catalog/version "Version {version} · {project}" :catalog/review "Review plan" :catalog/review-named "Review plan for {id} in {project}"
-  :clone/destination "Destination project"
+  :clone/destination "Destination project" :clone/no-destination "There is no project you may clone this environment into."
   :plan/title "Review plan" :plan/heading "{id} version {version}" :plan/back "Back to the catalog"
   :plan/limits "{cpu} CPU millicores · {memory} MiB memory · {storage} MiB storage"
   :plan/isolation-unavailable "This target cannot supply {level} isolation, so the environment cannot be created here."

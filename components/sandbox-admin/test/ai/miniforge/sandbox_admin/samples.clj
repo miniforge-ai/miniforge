@@ -50,9 +50,10 @@
 (def ^{:stratum 2} environment
   {:environmentId "env-1" :name "checkout-fix" :project apollo :definition "billing-app 1.4.0" :owner {:name "Ada"}
    :state "ready" :access "active" :cleanup "none" :expiresAt "2026-01-15T14:00:00Z" :observedAt "2026-01-15T11:59:30Z"
-   :revision 7 :leaseId "lease-1" :leaseGeneration 3
+   :revision 7 :leaseId "lease-1" :leaseGeneration 3 :cloneDestinations [apollo {:id "p-empty" :name "No definitions yet"}]
    :isolation {:requested "dedicated-kernel" :observed "dedicated-kernel"}
    :services [{:name "db" :status "healthy"} {:name "web" :status "healthy"}] :verification "passed"
+   :checks [{:check "schema" :status "passed" :evidenceRef "ev-1"} {:check "egress" :status "unrun" :missingReason "Probe not installed"}]
    :data (:data definition) :cost {:status "estimated" :amountUsd 1.5} :operations []
    :previews [{:previewId "pv-1" :status "active" :expiresAt "2026-01-15T12:30:00Z" :url "https://pv-1.preview.test/"}]
    :actions ["clone" "preview" "revoke-preview" "reset" "destroy"]})

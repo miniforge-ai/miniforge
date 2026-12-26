@@ -29,12 +29,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} confirmation [{:keys [session] :as context} env verb hidden]
-  (let [listed (when (= "clone" verb) (client/definitions session))]
-    (if-let [kind (client/problem listed)]
-      (answers/problem context kind)
-      {:status (if (:error context) 400 200)
-       :body (operations/confirm context verb env hidden (distinct (map :project (:definitions listed))))})))
+(defn- ^{:stratum 0} confirmation [context env verb hidden]
+  {:status (if (:error context) 400 200) :body (operations/confirm context verb env hidden)})
 
 (defn ^{:stratum 0} listing [{:keys [session query] :as context} _]
   (answers/shown context (client/environments session (:cursor (request/accepted [:map [:cursor {:optional true} schema/Reference]] query)))

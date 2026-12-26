@@ -18,6 +18,7 @@ The operator must see what will change first, and a lost reply must never cause 
 
 ## Changes in Detail
 
+- Show the evidence for each check. A pass without evidence is not shown as a pass.
 - Confirm each action on its own page. Release also needs the environment's name typed.
 - Send the revision and lease the operator reviewed. Refuse a changed environment instead of adopting its new lease.
 - Keep one request key per confirmation, so a repeated release shows the first one's operation.
@@ -27,6 +28,15 @@ What each new control is for:
 1. The buttons on an environment are the actions the service lists for this caller.
 2. "Keep as is" leaves a confirmation without changing anything.
 3. "Cancel operation" appears while the service says the operation can still be cancelled.
+
+### Response fields
+
+`responses.clj` proposes these, because N5 does not define them:
+
+- `cloneDestinations` on an environment lists the projects this caller may clone it into.
+- `cancellable` on an operation says whether the service would accept a cancellation.
+- `checks` on an environment lists each check with its status and an `evidenceRef` or a `missingReason`, as
+  [N6](../../specs/normative/N6-delta-sandbox.md) words them. N5 requires redacted evidence on the detail screen.
 
 ## Testing Plan
 

@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.action-test
-  "Changing environments, over the in-memory v1 service."
+  "Changing environments and the evidence behind them, over the in-memory v1 service."
   (:require
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.samples :as samples]
@@ -112,7 +112,41 @@
     (is (= 303 (:status (browser/send! app (str uri "/cancel") (browser/hidden-fields (browser/visit app uri))))))
     (is (= {:operationRevision 1} (get-in (last (browser/changes store)) [:body :arguments])))))
 
+(deftest ^{:stratum 0} only-cancellable-work-can-be-cancelled
+  (let [[store app] (browser/opened samples/environment)
+        started (browser/send! app "/environments/env-1/reset" (browser/hidden-fields (browser/visit app "/environments/env-1/reset")))
+        uri (get-in started [:headers "Location"])
+        fields (browser/hidden-fields (browser/visit app uri))
+        _ (is (browser/shows? (browser/visit app uri) "/cancel\""))
+        cancellation (get-in (browser/send! app (str uri "/cancel") fields) [:headers "Location"])]
+    (is (not (browser/shows? (browser/visit app cancellation) "/cancel\"")) "a cancellation cannot be cancelled")
+    (is (= 409 (:status (browser/send! app (str cancellation "/cancel") (assoc fields :key "other-1")))))
+    (swap! store update-in [:operations (subs uri 12)] assoc :state "applied" :cancellable false)
+    (is (not (browser/shows? (browser/visit app uri) "/cancel\"")))
+    (is (= 409 (:status (browser/send! app (str uri "/cancel") (assoc fields :key "other-2")))))))
+
+(deftest ^{:stratum 0} clone-offers-the-projects-the-service-allows
+  (let [[store app] (browser/opened samples/environment)
+        page (browser/visit app "/environments/env-1/clone")
+        cloned (browser/send! app "/environments/env-1/clone" (assoc (browser/hidden-fields page) :destinationProject "p-empty"))]
+    (is (browser/shows? page "No definitions yet") "a project needs no definitions to be a destination")
+    (is (not (browser/shows? (browser/visit app (get-in cloned [:headers "Location"])) "/environments/env-1")) "the source is not the clone")
+    (doseq [without [#(assoc % :cloneDestinations []) #(dissoc % :cloneDestinations)]]
+      (swap! store update-in [:environments "env-1"] without)
+      (let [page (browser/visit app "/environments/env-1/clone")]
+        (is (browser/shows? page "no project you may clone"))
+        (is (not (browser/shows? page "<form")))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} evidence-is-shown-and-never-assumed
+  (doseq [[checks texts] [[(:checks samples/environment) ["<code>ev-1</code>" "data-tone=\"ok\">Passed<" "Probe not installed" "Not run"]]
+                          [[{:check "schema" :status "passed"}] ["data-tone=\"warn\">Passed without evidence<" "No reason given"]]
+                          [[] ["No checks have been reported."]]]
+          :let [[_ app] (browser/opened (env-with :checks checks :verification "unrun"))
+                page (browser/visit app "/environments/env-1")]
+          text texts]
+    (is (browser/shows? page text) text)))
 
 (deftest ^{:stratum 1} actions-the-service-does-not-list-are-refused
   (let [[_ app] (browser/opened (env-with :actions ["clone"]))]

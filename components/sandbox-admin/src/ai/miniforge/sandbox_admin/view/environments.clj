@@ -68,6 +68,18 @@
                      (parts/tag :operation state)])]
                  [:p.muted (t :activity/none)])))
 
+(defn- ^{:stratum 0} evidence
+  "Each check with its evidence reference, or why there is none. As in N6, a
+   pass without evidence is not shown as one."
+  [now {:keys [checks observedAt]}]
+  (parts/panel (t :evidence/title)
+               (if (seq checks)
+                 [:ul.rows (for [{:keys [check status evidenceRef missingReason]} checks]
+                             [:li [:span check [:small (if evidenceRef [:code evidenceRef] (or missingReason (t :evidence/missing)))]]
+                              (parts/tag :verification (if (and (= "passed" status) (nil? evidenceRef)) "unproven" status)
+                                         (text/stale? now observedAt))])]
+                 [:p.muted (t :evidence/none)])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} cleanup-notice
@@ -150,5 +162,6 @@
                                               (text/label :cleanup cleanup)]
                              :column/expires [:time {:datetime expiresAt} expiresAt]
                              :column/id [:code (:environmentId env)]))
+   (evidence now env)
    (previews now env)
    (activity env)))

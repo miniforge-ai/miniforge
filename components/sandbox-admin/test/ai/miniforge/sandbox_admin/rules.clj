@@ -53,7 +53,8 @@
   "Record an operation on `environment-id` and answer 202 with it."
   [state action environment-id]
   (let [id (operation-id (inc (count (:operations state))))
-        op (cond-> {:operationId id :operationRevision 1 :action action :state "admitted" :requestedAt samples/now :changedAt samples/now :cancellable true}
+        op (cond-> {:operationId id :operationRevision 1 :action action :state "admitted" :requestedAt samples/now :changedAt samples/now
+                    :cancellable (not (#{"cancel" "revoke-preview" "destroy"} action))}
              environment-id (assoc :environmentId environment-id))]
     [(assoc-in state [:operations id] op) (answer 202 {:operationId id})]))
 

@@ -53,21 +53,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} input-for [verb {:keys [name lifetimes]} projects]
+(defn- ^{:stratum 1} input-for [verb {:keys [name lifetimes cloneDestinations]}]
   (case verb
     "destroy" (field "confirmName" (t :confirm/type-name) {:spellcheck "false"} (t :confirm/type-name-help {:name name}))
     "preview" (field "lifetimeMinutes" (t :preview/minutes) {:type "number" :min 1 :value lifetimes} (t :preview/minutes-help))
     "clone" [:div.stack [:label {:for "destinationProject"} (t :clone/destination)]
              [:select#destinationProject {:name "destinationProject"}
-              (for [{:keys [id name]} projects] [:option {:value id} name])]]
+              (for [{:keys [id name]} cloneDestinations] [:option {:value id} name])]]
     nil))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} confirm
   "What `verb` will affect, before the control that does it. The form returns
-   the revision and lease shown here, so a changed environment is refused."
-  [{:keys [scope csrf error] :as context} verb env hidden projects]
+   the revision and lease shown here, so a changed environment is refused. A
+   clone with nowhere to go has no such control."
+  [{:keys [scope csrf error] :as context} verb env hidden]
   (parts/page
    {:scope scope :title (t :confirm/title {:verb (text/label :verb verb) :name (:name env)}) :current :environments}
    (when error (parts/notice :bad error))
@@ -79,8 +80,9 @@
                              :column/data (when (#{"reset" "destroy" "clone"} verb) (parts/data-summary (:data env)))
                              :column/previews (when (parts/destructive-verbs verb)
                                                 (count (filter #(= "active" (:status %)) (:previews env))))))
-   (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :hidden hidden}
-               (input-for verb (assoc env :lifetimes (:default-preview-minutes context)) projects)
-               [:div.cluster
-                [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]
-                [:a.button {:href (str "/environments/" (:environmentId env))} (t :confirm/keep)]])))
+   (if (and (= "clone" verb) (empty? (:cloneDestinations env)))
+     (parts/notice :warn (t :clone/no-destination))
+     (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :hidden hidden}
+                 (input-for verb (assoc env :lifetimes (:default-preview-minutes context)))
+                 [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]))
+   [:p [:a.button {:href (str "/environments/" (:environmentId env))} (t :confirm/keep)]]))
