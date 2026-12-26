@@ -137,14 +137,14 @@
 
 (defn ^{:stratum 2} invoke-implementer-session
   "Session body for the implementer: cache the existing files, build
-   mcp-opts, call the LLM. A truncated body is not cached, so
-   `context_read` reads that file whole from disk; the cache serves what
-   it holds as the current file."
+   mcp-opts, call the LLM. A truncated body is not cached, and is evicted
+   from what earlier phases cached, so `context_read` reads that file
+   whole from disk; the cache serves what it holds as the current file."
   [session llm-client user-prompt effective-system-prompt config context on-chunk
    existing-files working-dir]
-  (when-let [whole (seq (remove :truncated? existing-files))]
-    (let [files-map (into {} (map (fn [f] [(:path f) (:content f)]) whole))]
-      (artifact-session/write-context-cache-for-session! session files-map)))
+  (let [{cut true whole false} (group-by (comp boolean :truncated?) existing-files)
+        files-map (into {} (map (juxt :path :content)) whole)]
+    (artifact-session/write-context-cache-for-session! session files-map (map :path cut)))
   (let [budget-usd (budget/resolve-cost-budget-usd :implementer config context)
         max-turns (get @impl-prompt/implementer-prompt-data :prompt/max-turns 10)
         resume-id (read-session-checkpoint working-dir)

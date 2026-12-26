@@ -228,6 +228,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} persist-cut-body!
+  "Write `whole` to `path` under `dir`, and a persisted cache holding only
+   `cut` for it at the file's own mtime, as a phase that cached a truncated
+   body leaves it: not stale, since the file has not changed."
+  [dir path whole cut]
+  (let [f      (io/file dir path)
+        stored (io/file dir ".miniforge" cache-file-name)]
+    (io/make-parents f)
+    (spit f whole)
+    (io/make-parents stored)
+    (spit stored (pr-str {:files {path cut} :mtimes {path (.lastModified f)}}))))
+
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
     (with-temp-dir
@@ -481,5 +493,21 @@
         (let [f (io/file (str dir "/context-reads.edn"))]
           (is (.exists f))
           (is (= 2 (count (edn/read-string (slurp f))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-an-evicted-path-is-read-from-disk-not-the-persisted-cache
+  (with-temp-dir
+    (fn [dir]
+      (let [path "src/cut.clj" whole "head\ntail" cut "head"]
+        (persist-cut-body! dir path whole cut)
+        (testing "given a persisted cut body of an unchanged file and no eviction → the cut body"
+          (cache/load-cache! (str dir "/no-prepop") dir)
+          (is (= cut (read-text (cache/handle-context-read {"path" path})))))
+        (testing "given a seed that evicts the path → the whole file from disk"
+          (cache/reset-state!)
+          (spit (io/file dir cache-file-name) (pr-str {:files {} :evict [path]}))
+          (cache/load-cache! dir dir)
+          (is (= whole (read-text (cache/handle-context-read {"path" path})))))))))
 
 (use-fixtures :each with-clean-cache)

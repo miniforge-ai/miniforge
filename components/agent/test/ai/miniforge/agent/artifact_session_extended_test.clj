@@ -151,7 +151,7 @@
       (try
         (let [files {"src/core.clj" "(ns core)"
                      "src/util.clj" "(ns util)"}]
-          (session/write-context-cache! s files)
+          (session/write-context-cache! s files nil)
           (let [cache-path (str (:dir s) "/context-cache.edn")
                 content (edn/read-string (slurp cache-path))]
             (is (map? content))
@@ -163,7 +163,7 @@
   (testing "does not write file when files map is empty"
     (let [s (session/create-session!)]
       (try
-        (session/write-context-cache! s {})
+        (session/write-context-cache! s {} nil)
         (let [cache-path (str (:dir s) "/context-cache.edn")]
           (is (not (.exists (io/file cache-path)))))
         (finally
@@ -173,7 +173,7 @@
   (testing "does not write file when files is nil"
     (let [s (session/create-session!)]
       (try
-        (session/write-context-cache! s nil)
+        (session/write-context-cache! s nil nil)
         (let [cache-path (str (:dir s) "/context-cache.edn")]
           (is (not (.exists (io/file cache-path)))))
         (finally
@@ -183,7 +183,7 @@
   (testing "returns session for threading"
     (let [s (session/create-session!)]
       (try
-        (let [result (session/write-context-cache! s {"a.clj" "content"})]
+        (let [result (session/write-context-cache! s {"a.clj" "content"} nil)]
           (is (= (:dir s) (:dir result))))
         (finally
           (session/cleanup-session! s))))))

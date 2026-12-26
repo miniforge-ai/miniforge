@@ -118,21 +118,23 @@
    Arguments:
    - session - Session map from create-session!
    - files   - Map of {relative-path content-string}
+   - evict   - Paths whose bodies cached by earlier phases the server
+               drops, so it reads them from disk, or nil
 
    Returns: session (for threading)"
-  [session files]
-  (when (seq files)
+  [session files evict]
+  (when (or (seq files) (seq evict))
     (let [path (str (:dir session) "/context-cache.edn")]
-      (spit path (pr-str {:files files}))))
+      (spit path (pr-str (cond-> {:files files} (seq evict) (assoc :evict (vec evict)))))))
   session)
 
 (defn ^{:stratum 0} write-capsule-context-cache!
   "Write context cache EDN inside the capsule via executor.
    Capsule variant of write-context-cache! for governed mode."
-  [session files]
-  (when (seq files)
+  [session files evict]
+  (when (or (seq files) (seq evict))
     (let [path    (str (:dir session) "/context-cache.edn")
-          content (pr-str {:files files})]
+          content (pr-str (cond-> {:files files} (seq evict) (assoc :evict (vec evict))))]
       ((:exec! session) (:executor session) (:environment-id session)
                         (str "cat > " (file-artifacts/shell-quote path) " << 'CACHEEOF'\n" content "\nCACHEEOF")
                         {:workdir (:workdir session)})))
@@ -711,11 +713,13 @@
 
 (defn ^{:stratum 1} write-context-cache-for-session!
   "Write context cache to the appropriate location based on session type.
-   Dispatches to capsule or host variant based on :capsule? flag."
-  [session files]
-  (if (:capsule? session)
-    (write-capsule-context-cache! session files)
-    (write-context-cache! session files)))
+   Dispatches to capsule or host variant based on :capsule? flag. `evict`
+   names paths whose bodies cached by earlier phases the server drops."
+  ([session files] (write-context-cache-for-session! session files nil))
+  ([session files evict]
+   (if (:capsule? session)
+     (write-capsule-context-cache! session files evict)
+     (write-context-cache! session files evict))))
 
 (defn ^{:stratum 1} create-capsule-session!
   "Create an artifact session inside a task capsule.
@@ -827,7 +831,7 @@
 
    Usage:
      (with-artifact-session [session]
-       (artifact-session/write-context-cache! session files-map)
+       (artifact-session/write-context-cache! session files-map nil)
        (call-llm ... {:mcp-config (:mcp-config-path session)}))"
   [[session-sym] & body]
   `(let [session# (-> (create-session!) write-mcp-config!)

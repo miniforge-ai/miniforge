@@ -63,7 +63,10 @@
       detected as stale and re-read on access (no stale cross-phase content).
    2. this phase's PRE-POPULATED cache at <artifact-dir>/context-cache.edn —
       the orchestrator's curated, just-read file set. Merged ON TOP (wins)
-      and stamped with current disk mtimes.
+      and stamped with current disk mtimes. Its `:evict` paths drop what
+      the persistent cache holds for them, so they are read from disk: an
+      earlier phase can have cached a body cut short, whose file is
+      unchanged and so not stale.
 
    Entries whose path lands outside source-root are dropped: a cache
    persisted before reads were confined can still hold them, and a fresh
@@ -75,9 +78,10 @@
      (let [persistent (state/read-cache-edn (state/persistent-cache-path source-root))
            prepop     (state/read-cache-edn (str artifact-dir "/context-cache.edn"))
            pre-files  (get prepop :files {})
+           inherited  (apply dissoc (get persistent :files {}) (get prepop :evict))
            files      (into {}
                             (filter (comp some? state/resolve-source-path key))
-                            (merge (get persistent :files {}) pre-files))
+                            (merge inherited pre-files))
            ;; persistent entries keep stored mtimes (stale ones re-read);
            ;; pre-pop entries were just read fresh → stamp current mtime.
            pre-mtimes (reduce-kv (fn [m p _] (assoc m p (file-mtime p))) {} pre-files)

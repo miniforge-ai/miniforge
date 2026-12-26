@@ -19,6 +19,7 @@
   "Tests for capsule-aware artifact sessions (N11 §6.3-6.4).
    Verifies with-session dispatches correctly between host and capsule modes."
   (:require
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.test :refer [deftest testing is]]
@@ -109,6 +110,21 @@
           (session/cleanup-session! s))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} capsule-cache-written
+  "The context cache a capsule session writes for `files` and `evict`,
+   read back from the heredoc of the one command it runs."
+  [files evict]
+  (let [log     (atom [])
+        exec!   (mock-execute! log)
+        session {:dir            "/workspace/.miniforge-session"
+                 :capsule?       true
+                 :exec!          exec!
+                 :executor       :mock
+                 :environment-id "env-test"
+                 :workdir        capsule-workdir}]
+    (session/write-context-cache-for-session! session files evict)
+    (some-> (first @log) str/split-lines second edn/read-string)))
 
 (defn- ^{:stratum 1} mock-execute-with-artifact!
   "Mock executor that records commands and returns artifact EDN for cat
@@ -463,6 +479,14 @@
           artifact (session/read-capsule-worktree-artifact s :implement)]
       (is (= :already-implemented (:status artifact)))
       (is (= "already there" (:summary artifact))))))
+
+(deftest ^{:stratum 2} test-a-capsule-cache-write-carries-the-evicted-paths
+  (testing "given a body and an evicted path → the capsule's cache file holds both"
+    (is (= {:files {"src/foo.clj" "(ns foo)"} :evict ["src/cut.clj"]}
+           (capsule-cache-written {"src/foo.clj" "(ns foo)"} ["src/cut.clj"]))))
+  (testing "given only an evicted path → the capsule's cache file holds no bodies and evicts it"
+    (is (= {:files {} :evict ["src/cut.clj"]}
+           (capsule-cache-written {} ["src/cut.clj"])))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
