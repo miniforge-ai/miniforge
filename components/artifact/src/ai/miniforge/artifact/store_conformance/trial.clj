@@ -20,19 +20,18 @@
   "The fields that hold an artifact's links."
   [:artifact/parents :artifact/children])
 
-(defn ^{:stratum 0} using
-  "What `f` answers for the store `open` opens, which is closed after."
-  [open f]
-  (let [store (open)]
-    (try (f store) (finally (p/close store)))))
+(defn ^{:stratum 0} closing
+  "What `f` answers for `store`, and what closing it answers after. It is
+   closed once, when `f` throws too."
+  [store f]
+  (let [closed (volatile! nil)
+        answer (try (f store) (finally (vreset! closed (p/close store))))]
+    [answer @closed]))
 
-(defn ^{:stratum 0} found
-  "How often a query of `store` for `criteria` finds each of `ids`, or nil
-   when its answer is not a vector."
-  [store criteria ids]
-  (let [answer (p/query store criteria)]
-    (when (vector? answer)
-      (mapv #(get (frequencies (map :artifact/id answer)) % 0) ids))))
+(defn- ^{:stratum 0} named?
+  "Whether `criteria` names `row`, an artifact a query found."
+  [criteria row]
+  (and (some? (:artifact/id row)) (= criteria (select-keys row (keys criteria)))))
 
 (defn ^{:stratum 0} saved-ids
   "Save each of `artifacts` in `store`: the ids it returns."
@@ -40,6 +39,11 @@
   (mapv #(p/save store %) artifacts))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} using
+  "What `f` answers for the store `open` opens, which is closed after."
+  [open f]
+  (first (closing (open) f)))
 
 (defn ^{:stratum 1} artifact
   "A new artifact with `fields` over the usual ones."
@@ -56,6 +60,19 @@
           artifact link-fields))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} found
+  "How often a query of `store` for `criteria` finds each of `artifacts`.
+   Nil when its answer is not a vector, or holds one that `criteria` does
+   not name, or one of `artifacts` other than as it is here."
+  [store criteria artifacts]
+  (let [answer (p/query store criteria)
+        ours (into {} (map (juxt :artifact/id comparable)) artifacts)
+        times (frequencies (map :artifact/id answer))]
+    (when (and (vector? answer)
+               (every? (partial named? criteria) answer)
+               (every? #(= (comparable %) (get ours (:artifact/id %) (comparable %))) answer))
+      (mapv #(get times (:artifact/id %) 0) artifacts))))
 
 (defn ^{:stratum 2} holds?
   "Whether `store` loads `artifact` as it is here, each link listed once."

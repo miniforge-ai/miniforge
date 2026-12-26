@@ -28,8 +28,8 @@ Domain, in the `artifact` component.
    nine checks.
    1. An artifact that was never saved is not there.
    2. A saved artifact loads as it was saved, one with a nil field included.
-   3. A second save replaces everything but the links.
-   4. A query finds what matches, once each, in a vector.
+   3. A second save returns the id too, and replaces everything but the links.
+   4. A query finds what matches and nothing else, once each and whole, in a vector.
    5. A link is listed once on both sides, however often it is made.
    6. A refused link changes nothing.
    7. A store opened next has every change that `close` confirmed.
@@ -52,10 +52,11 @@ Domain, in the `artifact` component.
 
 ## Testing Plan
 
-1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 17
+1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 21
    stores, each broken in one way, fail the checks of that fault and no others.
 2. The project test: each bundled store passes every check it has the hooks for.
-3. No result repeats an artifact's content.
+3. No result repeats an artifact's content, or what a store answered.
+4. Each store that a check opens is closed once, when a save or a link throws too.
 
 ## Deployment Plan
 

@@ -19,8 +19,8 @@
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [id (random-uuid)
-            detail {:nothing? (nil? (p/load-artifact store id)) :found (t/found store {:artifact/id id} [id])}]
+      (let [{:artifact/keys [id] :as artifact} (t/artifact {})
+            detail {:nothing? (nil? (p/load-artifact store id)) :found (t/found store {:artifact/id id} [artifact])}]
         [(= {:nothing? true :found [0]} detail) detail]))))
 
 (defn ^{:stratum 0} read-back
@@ -35,8 +35,8 @@
         [(= {:ids? true :read? [true true]} detail) detail]))))
 
 (defn ^{:stratum 0} save-replaces
-  "A second save replaces the artifact, a field it no longer has included.
-   Its links are the ones both saves gave it."
+  "A second save returns the id too, and replaces the artifact, a field it
+   no longer has included. Its links are the ones both saves gave it."
   [{:keys [open]}]
   (t/using open
     (fn [store]
@@ -46,24 +46,25 @@
             after (-> (assoc before :artifact/content "again" :artifact/parents [parent-2])
                       (dissoc :artifact/metadata :artifact/children))
             merged (assoc after :artifact/parents [parent-1 parent-2] :artifact/children [child])
-            _ (t/saved-ids store [before after])
-            detail {:replaced? (t/holds? store merged)}]
-        [(:replaced? detail) detail]))))
+            ids? (= (repeat 2 (:artifact/id before)) (t/saved-ids store [before after]))
+            detail {:ids? ids? :replaced? (t/holds? store merged)}]
+        [(= {:ids? true :replaced? true} detail) detail]))))
 
 (defn ^{:stratum 0} queries-match
-  "A query finds each artifact whose fields equal all that it names, once,
-   and no other. One that names none finds every artifact."
+  "A query finds each artifact whose fields equal all that it names, once
+   and whole, and no other. One that names none finds every artifact."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [ids (t/saved-ids store [(t/artifact {}) (t/artifact {:artifact/type :spec}) (t/artifact {:artifact/version "2.0.0"})])
+      (let [artifacts [(t/artifact {}) (t/artifact {:artifact/type :spec}) (t/artifact {:artifact/version "2.0.0"})]
+            _ (t/saved-ids store artifacts)
             queries [[{} [1 1 1]]
-                     [{:artifact/id (first ids)} [1 0 0]]
+                     [{:artifact/id (:artifact/id (first artifacts))} [1 0 0]]
                      [{:artifact/type :code} [1 0 1]]
                      [{:artifact/version "1.0.0"} [1 1 0]]
                      [{:artifact/type :code :artifact/version "2.0.0"} [0 0 1]]
                      [{:artifact/type :spec :artifact/version "2.0.0"} [0 0 0]]]
-            found (mapv (fn [[criteria _]] (t/found store criteria ids)) queries)]
+            found (mapv (fn [[criteria _]] (t/found store criteria artifacts)) queries)]
         [(= (map peek queries) found) {:found found}]))))
 
 (defn ^{:stratum 0} links-both-sides
@@ -73,8 +74,9 @@
   (t/using open
     (fn [store]
       (let [[parent child] [(t/artifact {}) (t/artifact {})]
-            [parent-id child-id] (t/saved-ids store [parent child])
-            linked (vec (repeatedly 2 #(p/link store parent-id child-id)))
+            [parent-id child-id] (map :artifact/id [parent child])
+            _ (t/saved-ids store [parent child])
+            linked (vec (repeatedly 2 #(true? (p/link store parent-id child-id))))
             detail {:linked linked
                     :parent? (t/holds? store (assoc parent :artifact/children [child-id]))
                     :child? (t/holds? store (assoc child :artifact/parents [parent-id]))}]
@@ -86,38 +88,41 @@
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [artifact (t/artifact {})
-            [id] (t/saved-ids store [artifact])
+      (let [{:artifact/keys [id] :as artifact} (t/artifact {})
+            _ (t/saved-ids store [artifact])
             missing (random-uuid)
-            answers (mapv (fn [[parent child]] (p/link store parent child)) [[id missing] [missing id] [id id]])
-            detail {:answers answers :kept? (t/holds? store artifact) :missing? (nil? (p/load-artifact store missing))}]
-        [(= {:answers [false false false] :kept? true :missing? true} detail) detail]))))
+            pairs [[id missing] [missing id] [id id]]
+            refused (mapv (fn [[parent child]] (false? (p/link store parent child))) pairs)
+            detail {:refused refused :kept? (t/holds? store artifact) :missing? (nil? (p/load-artifact store missing))}]
+        [(= {:refused [true true true] :kept? true :missing? true} detail) detail]))))
 
 (defn ^{:stratum 0} changes-outlive-the-store
   "Once `close` returns true, a store opened next has every save and link,
    and its queries find them."
   [{:keys [open]}]
-  (let [store (open)
-        [parent child] [(t/artifact {}) (t/artifact {:artifact/type :spec})]
-        [parent-id child-id :as ids] (t/saved-ids store [parent child])
-        linked (p/link store parent-id child-id)
-        closed (p/close store)]
+  (let [[parent child] [(t/artifact {}) (t/artifact {:artifact/type :spec})]
+        [parent-id child-id] (map :artifact/id [parent child])
+        parent-linked (assoc parent :artifact/children [child-id])
+        child-linked (assoc child :artifact/parents [parent-id])
+        [linked closed] (t/closing (open)
+                          (fn [store]
+                            (t/saved-ids store [parent child])
+                            (p/link store parent-id child-id)))]
     (t/using open
       (fn [reopened]
-        (let [detail {:linked linked :closed closed
-                      :parent? (t/holds? reopened (assoc parent :artifact/children [child-id]))
-                      :child? (t/holds? reopened (assoc child :artifact/parents [parent-id]))
-                      :found (t/found reopened {:artifact/type :spec} ids)}]
-          [(= {:linked true :closed true :parent? true :child? true :found [0 1]} detail) detail])))))
+        (let [detail {:linked? (true? linked) :closed? (true? closed)
+                      :parent? (t/holds? reopened parent-linked) :child? (t/holds? reopened child-linked)
+                      :found (t/found reopened {:artifact/type :spec} [parent-linked child-linked])}]
+          [(= {:linked? true :closed? true :parent? true :child? true :found [0 1]} detail) detail])))))
 
 (defn- ^{:stratum 0} confirmed?
-  "Whether `store` saves `artifact` and then says that it kept it."
+  "Whether `store` saves `artifact` and then says that it kept it. It is
+   closed when the save throws too."
   [store artifact]
   ;; Plain try (dewey 211, exemption 1): this component has no slingshot
   ;; dependency.
   (try
-    (p/save store artifact)
-    (true? (p/close store))
+    (true? (peek (t/closing store #(p/save % artifact))))
     (catch Exception _ false)))
 
 (defn ^{:stratum 0} others-refused

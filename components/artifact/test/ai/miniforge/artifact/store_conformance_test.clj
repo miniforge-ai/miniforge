@@ -10,6 +10,7 @@
    [ai.miniforge.artifact.interface.protocols.artifact-store :as p]
    [ai.miniforge.artifact.store-targets :as tg :refer [checks outcomes relate! target]]
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -17,6 +18,20 @@
 (def ^{:private true :stratum 0} hook-checks
   "The checks that need a hook."
   #{:check/lost-change-is-not-confirmed :check/save-refused-to-others})
+
+(def ^{:private true :stratum 0} secret
+  "What no result may repeat."
+  "canary-secret")
+
+(defn- ^{:stratum 0} throwing
+  "A store's call that throws, whatever it is given."
+  [& _]
+  (throw (ex-info "storage is down" {})))
+
+(defn- ^{:stratum 0} counting
+  "`open`, which adds each store it opens to the count in `opened`."
+  [open opened]
+  (fn [] (swap! opened inc) (open)))
 
 (defn- ^{:stratum 0} saving
   "A target whose stores save what `change` makes of an artifact."
@@ -27,6 +42,13 @@
   "A `save` that keeps the fields the new artifact no longer has."
   [store {:artifact/keys [id] :as artifact}]
   (p/save store (merge (p/load-artifact store id) artifact)))
+
+(defn- ^{:stratum 0} silent-on-replacing
+  "A `save` that returns nothing when it replaces an artifact."
+  [store {:artifact/keys [id] :as artifact}]
+  (let [held (p/load-artifact store id)
+        saved (p/save store artifact)]
+    (when-not held saved)))
 
 (defn- ^{:stratum 0} linking
   "A target whose stores link, and then do `also` with the parent and the
@@ -65,15 +87,22 @@
    checks it must fail."
   [["loads an empty artifact where there is none" #(loading (fn [a] (or a {})))
     #{:check/unsaved-artifact-absent :check/refused-link-changes-nothing :check/save-refused-to-others}]
-   ["finds one artifact more than it holds" #(querying (fn [found] (conj found (first found))))
+   ["finds one artifact twice" #(querying (fn [found] (into found (take 1 found))))
+    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
+   ["finds one that no query names" #(querying (fn [found] (conj found {:artifact/id (random-uuid) :artifact/type :other})))
+    #{:check/unsaved-artifact-absent :check/queries-find-what-matches :check/changes-outlive-the-store}]
+   ["finds ids alone" #(querying (partial mapv (fn [a] (select-keys a [:artifact/id]))))
+    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
+   ["finds artifacts without their content" #(querying (partial mapv (fn [a] (dissoc a :artifact/content))))
     #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
    ["finds a sequence, not a vector" #(querying seq)
     #{:check/unsaved-artifact-absent :check/queries-find-what-matches :check/changes-outlive-the-store}]
    ["queries by type alone" #(target {:query (fn [store criteria] (p/query store (select-keys criteria [:artifact/type])))})
     #{:check/queries-find-what-matches}]
    ["returns the artifact from a save" #(target {:save (fn [store artifact] (p/save store artifact) artifact)})
-    #{:check/artifacts-read-back :check/queries-find-what-matches :check/links-listed-on-both-sides
-      :check/changes-outlive-the-store}]
+    #{:check/artifacts-read-back :check/save-replaces-all-but-links}]
+   ["returns nothing from a save that replaces" #(target {:save silent-on-replacing})
+    #{:check/save-replaces-all-but-links}]
    ["drops a field that is nil" #(saving (fn [a] (into {} (remove (comp nil? val)) a)))
     #{:check/artifacts-read-back}]
    ["keeps fields a save no longer has" #(target {:save merging})
@@ -106,10 +135,22 @@
     (is (= {:check/passed (set/difference checks hook-checks) :check/unrun hook-checks}
            (outcomes #(select-keys (target {}) [:open]))))))
 
-(deftest ^{:stratum 1} no-detail-holds-an-artifact-test
-  (testing "given an artifact with a secret in it → no result repeats it"
-    (let [make-target #(saving (fn [a] (assoc a :artifact/content "canary-secret")))]
-      (is (not (re-find #"canary-secret" (pr-str (sut/run-store-conformance {:make-target make-target}))))))))
+(deftest ^{:stratum 1} no-detail-holds-what-a-store-answers-test
+  (doseq [[given make-target] {"an artifact with a secret in it"
+                               #(saving (fn [a] (assoc a :artifact/content secret)))
+                               "a store that answers each call with a secret"
+                               #(target {:save (constantly secret) :load (constantly {:artifact/content secret})
+                                         :query (constantly [secret]) :link (constantly secret) :close (constantly secret)})}]
+    (testing (str "given " given " → no result repeats it")
+      (is (not (str/includes? (pr-str (sut/run-store-conformance {:make-target make-target})) secret))))))
+
+(deftest ^{:stratum 1} each-store-is-closed-once-test
+  (doseq [[given via] {"keeps its promises" {} "throws from a save" {:save throwing} "throws from a link" {:link throwing}}]
+    (testing (str "given a store that " given " → each one a check opens is closed, once")
+      (let [[opened closed] [(atom 0) (atom [])]
+            close (fn [store] (swap! closed conj store) (p/close store))]
+        (outcomes #(update (target (assoc via :close close)) :open counting opened))
+        (is (= {1 @opened} (frequencies (vals (frequencies @closed)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
