@@ -63,6 +63,10 @@
   :lint/timed-out
   "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped.\n{output}"
 
+  ;; Lint gate — a signal ended the run, such as an out-of-memory kill
+  :lint/killed
+  "The repository's {linter} check (`{command}`) was ended by a signal (exit {exit}) before it finished.\n{output}"
+
   ;; Lint gate — the run was interrupted (the phase is stopping)
   :lint/interrupted
   "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
