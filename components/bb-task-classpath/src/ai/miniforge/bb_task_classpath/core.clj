@@ -30,7 +30,7 @@
 
    Layer 0: spec extraction, child-program generation, and the lines a
             failed check prints
-   Layer 1: one task's check
+   Layer 1: one task's check, and the lines it prints
    Layer 2: checking every task"
   (:require [ai.miniforge.bb-task-classpath.messages :as msg]
             [ai.miniforge.bb-task-classpath.remedy :as remedy]
@@ -75,18 +75,20 @@
        (str/join " ")))
 
 (defn ^{:stratum 0} failure-lines
-  "The lines check-all! prints for a task whose entry namespaces did not
-   load: a header, the captured output with paths relative to REPO-ROOT,
-   and, when that output names a namespace a brick under REPO-ROOT holds,
-   the :extra-paths entries the task lacks that would put it on the
-   task's classpath."
-  [repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
+  "The lines check-all! prints under REPORT for a task whose entry
+   namespaces did not load: a header, the captured output with paths
+   relative to REPO-ROOT (under :findings, only its lines that name the
+   cause), and, when that output names a namespace a brick under
+   REPO-ROOT holds, the :extra-paths entries the task lacks that would put
+   it on the task's classpath."
+  [report repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
   (let [paths     (some->> (remedy/missing-resource (str out "\n" err))
                            (remedy/extra-paths-for repo-root)
                            (remove (set listed)))
-        path-list (str/join " " (map pr-str paths))]
+        path-list (str/join " " (map pr-str paths))
+        shown     (if (= :findings report) (mapcat remedy/cause-lines) (remove str/blank?))]
     (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
-                  (comp (remove str/blank?) (map #(remedy/without-root repo-root %)))
+                  (comp shown (map #(remedy/without-root repo-root %)))
                   [out err])
       (seq paths) (conj (msg/system :log/extra-paths-remedy
                                     {:task task :file bb-edn-path :paths path-list})))))
@@ -99,21 +101,32 @@
                                  (shell/sh "bb" "-e" (load-program spec)))]
     (assoc spec :exit exit :out out :err err)))
 
+(defn ^{:stratum 1} task-lines
+  "The lines check-all! prints under REPORT for one task's check RESULT:
+   failure-lines when its entry namespaces did not load; else none under
+   :findings, and a line naming the task otherwise. A :findings report
+   lists only failures, so a task that loads, or a fix to one of two
+   failing tasks, adds no line the report at the task's base lacks."
+  [report repo-root bb-edn-path {:keys [task exit] :as result}]
+  (cond
+    (not (zero? exit))   (failure-lines report repo-root bb-edn-path result)
+    (= :findings report) []
+    :else                [(msg/system :log/entry-namespaces-loaded {:task task})]))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-all!
   "Load-check every bb.edn task declaring both :extra-paths and
    :requires (a task relying solely on root :requires has no entry
-   namespaces of its own to check). Prints one line per task (plus,
-   on failure, the captured output and any :extra-paths entries to add)
-   and returns a process exit code: 0 when
-   every entry namespace loads, 1 otherwise."
-  [{:keys [repo-root bb-edn-path]
-    :or   {repo-root "." bb-edn-path "bb.edn"}}]
+   namespaces of its own to check). Prints each task's task-lines under
+   :report: by default one line per task plus, on failure, the captured
+   output and any :extra-paths entries to add; under :findings, the lint
+   gate's report, only the tasks that fail, each with the lines of its
+   output that name the cause. Returns a process exit code: 0 when every
+   entry namespace loads, 1 otherwise."
+  [{:keys [repo-root bb-edn-path report]
+    :or   {repo-root "." bb-edn-path "bb.edn" report :full}}]
   (let [bb-edn  (edn/read-string (slurp (io/file repo-root bb-edn-path)))
         results (mapv (partial check-task! repo-root) (check-specs bb-edn))]
-    (doseq [{:keys [task exit] :as result} results]
-      (if (zero? exit)
-        (println "✓" task)
-        (run! println (failure-lines repo-root bb-edn-path result))))
+    (run! println (mapcat (partial task-lines report repo-root bb-edn-path) results))
     (if (every? (comp zero? :exit) results) 0 1)))

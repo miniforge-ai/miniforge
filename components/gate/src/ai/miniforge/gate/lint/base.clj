@@ -24,7 +24,8 @@
    too, numbers aside, so a tool failure the base lacks still denies.
    A linter declared `:scope :repository` checks the whole repository, so
    its report names no changed file: the base run must fail too, and print
-   every line the change's run does, as often."
+   every line the change's run does, as often and unchanged. Such a linter
+   prints only what fails, without source positions or timings."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.finding :as finding]
@@ -48,12 +49,6 @@
        "if GIT_INDEX_FILE=\"$d/index\" " (shell-quote/command-line (git-change/git-argv "read-tree")) " \"$1\""
        " && GIT_INDEX_FILE=\"$d/index\" " (shell-quote/command-line (git-change/git-argv "checkout-index" "-a"))
        " --prefix=\"$d/tree/\"; then printf '%s' \"$d\"; else rm -rf -- \"$d\"; exit 1; fi"))
-
-(defn- ^{:stratum 0} numbers-as-n
-  "LINE with each run of digits as N, so a summary's timing and counts do
-   not tell runs apart."
-  [line]
-  (str/replace line #"\d+" "N"))
 
 (defn- ^{:stratum 0} printed-paths
   "FILES as a linter may print them: as given, or with the `./` that
@@ -139,13 +134,13 @@
 
 (defn ^{:stratum 1} line-key
   "LINE as the head and base runs compare it: [path message] when it is a
-   finding on one of the PRINTED paths, else the line with its numbers as
-   N."
+   finding on one of the PRINTED paths, else the line with each run of
+   digits as N, so a summary's timing and counts do not tell runs apart."
   [printed line]
   (let [[_ path message] (re-matches finding-line line)]
     (if (contains? printed path)
       [path message]
-      (numbers-as-n line))))
+      (str/replace line #"\d+" "N"))))
 
 (defn ^{:stratum 1} export!
   "BASE's tree, written where CTX's checkout is, as {:dir d :tree t}: T
@@ -208,7 +203,7 @@
    :repository`: FILES only decided that it ran. It runs again in the base
    tree (EXPORT, a delay), given the FILES that BASE holds as regular
    files. A warning when that run failed too and printed each of RUN's
-   lines at least as often, numbers aside; else an error showing the lines
+   lines, unchanged, at least as often; else an error showing the lines
    the base run lacks, then the ones it shares. A run that did not end on
    its own keeps every line, and so does one whose base run passed."
   [ctx base export linter files run]
@@ -216,7 +211,7 @@
         base-files (when (finished? run) (filterv (partial base-has? ctx base) files))
         base-ran   (when base-files (base-run ctx export linter base-files))
         base-lines (when (and base-ran (not (finding/passed? base-ran))) (output-lines base-ran))
-        {:keys [kept excused]} (split-by-base numbers-as-n (frequencies (map numbers-as-n base-lines)) lines)]
+        {:keys [kept excused]} (split-by-base identity (frequencies base-lines) lines)]
     (cond
       (and (seq excused) (empty? kept)) (base-warning :lint/repository-base-failed linter files excused)
       (seq excused) (base-noted :lint/repository-base-shared (finding/run-error linter files (kept-run run kept)) excused)

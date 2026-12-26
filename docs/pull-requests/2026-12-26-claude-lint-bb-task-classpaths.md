@@ -39,7 +39,7 @@ On the round where the doctor command still required the component directly,
    `.clj`, `.cljc`, `.bb` or `.edn` file. The task ignores the file arguments and
    checks every task, because a new require anywhere in a task's load chain can
    break it. The time limit is 120 s. It is declared `:scope :repository`
-   (item 6).
+   (item 6) and prints the report of item 7.
 2. **`tasks/lint/bb.edn`** gets the `lint:bb-classpaths` task and puts the
    component's `src` and `resources` on its `:paths`.
 3. **The report names the entries to add.** A new `remedy` namespace reads the
@@ -63,12 +63,25 @@ On the round where the doctor command still required the component directly,
    Clojure or EDN file. A linter may now declare `:scope :repository` (the
    default is `:changed-files`). For such a linter, `lint.base/repository-outcome`
    runs it again in the base tree and warns instead of denying when that run
-   also fails and prints each of the change's lines at least as often, numbers
-   aside. Otherwise the denial shows the lines the base run lacks, then the
+   also fails and prints each of the change's lines, unchanged, at least as
+   often. Otherwise the denial shows the lines the base run lacks, then the
    lines it shares. A base run that passes, or a change's run that a signal
    ended, still denies with the whole report. The existing comparison and its
    messages are unchanged; `base-warning` and `base-noted` now take their
    message key.
+7. **The gate's report lists only what fails.** `check-all!` takes
+   `:report :findings`, which `lint:bb-classpaths` passes. A task that loads
+   prints nothing. A failed task prints its header, the lines of Babashka's
+   report that start with `Message:`, and the remedy line. The source
+   positions and stack trace are left out, because an edit to any file in the
+   require chain moves them, and a failure already on main would then differ
+   from the base run's. A passing task's line is left out for the same
+   reason: a change that fixes one of two failing tasks, or adds a task that
+   loads, would otherwise print a line the base lacks. With neither, the gate
+   compares lines exactly, so a different missing namespace is a new failure
+   even when it differs only in a digit. `bb check:bb-classpaths` still
+   prints the whole report (`:report :full`, the default), and its line for a
+   task that loads now comes from the catalog too.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
 same remedy line.
@@ -77,22 +90,30 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  5 tests, 18 assertions, 0 failures. New tests cover the missing-namespace
+  6 tests, 22 assertions, 0 failures. New tests cover the missing-namespace
   pattern, the brick search (component with and without `resources`, a base, an
-  absent namespace), the remedy line, entries the task already lists, and
-  relative paths.
+  absent namespace), the remedy line, entries the task already lists, relative
+  paths, the `:findings` report's lines for a failed task, and a task that
+  loads, which only the full report names.
 - The failing round's tree with this change applied: `lint:bb-classpaths` exits
   1 and prints
   `Add to the :extra-paths of task miniforge in bb.edn:
   "components/tech-version-predicates/src"
   "components/tech-version-predicates/resources"`, with no absolute paths in the
   output. With those two entries added to that tree's `bb.edn`, it exits 0.
+- A copy of this branch's tree whose `cli/color.clj` requires a namespace no
+  brick holds: `lint:bb-classpaths` exits 1 and prints two lines, the
+  `miniforge` task's header and Babashka's `Message:` line, with no line for
+  the tasks that load. `bb check:bb-classpaths` prints the whole report.
 - A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 4.9 s.
 - `bb check:bb-classpaths` in the workspace exits 0.
 - A new gate test runs a repository-wide stand-in linter. With a base that
-  already fails and an unrelated edit, the gate passes with a warning. With a
-  passing base, the gate denies. With a failing base and one more failure, the
-  denial shows only the new line, and lists the shared line after it.
+  already fails and an unrelated edit, the gate passes with a warning, and so
+  it does when the base fails two ways and the change fixes one. With a
+  passing base, the gate denies. With a failing base and a failure that
+  differs from it only in a digit, the gate denies. With a failing base and
+  one more failure, the denial shows only the new line, and lists the shared
+  line after it.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.
 
@@ -123,5 +144,7 @@ miniforge from a checkout that includes this change.
 - [x] Report lines from the system catalog
 - [x] Base comparison for a linter of the whole repository, with a regression
       test
+- [x] Gate report of failures only, compared line for line, with regression
+      tests
 - [x] Tests for each new function
 - [x] Reproduction against the failing round

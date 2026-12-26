@@ -22,7 +22,8 @@
 
    Layer 0: the names Babashka and the workspace use, and taking a
             checkout's path out of a report
-   Layer 1: the missing namespace, and the bricks that hold it"
+   Layer 1: the lines that name a failure's cause, the missing namespace,
+            and the bricks that hold it"
   (:require [clojure.java.io :as io]
             [clojure.string :as str]))
 
@@ -33,6 +34,13 @@
    the .bb file first (`Could not locate a/b_c/d.bb, a/b_c/d.clj or
    ...`), so the group is the classpath path without an extension."
   #"Could not locate (\S+?)\.bb,")
+
+(def ^{:stratum 0} cause-line-pattern
+  "How Babashka's error report starts the line that names a failure's
+   cause (`Message:  Could not locate ...`). Its other lines give source
+   positions, the code around them and the stack, which an edit elsewhere
+   in those files changes."
+  #"^Message:\s")
 
 (def ^{:stratum 0} brick-kinds
   "Workspace directories whose subdirectories are bricks with their own
@@ -52,6 +60,11 @@
                ""))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cause-lines
+  "The lines of OUTPUT that name a failure's cause."
+  [output]
+  (filterv #(re-find cause-line-pattern %) (str/split-lines (str output))))
 
 (defn ^{:stratum 1} missing-resource
   "The classpath path, without its extension, of the namespace OUTPUT

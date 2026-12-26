@@ -49,7 +49,9 @@
    appended. Exit 0 passes; anything else denies with its output. Its
    `:scope` is `:changed-files` (the default) when it reports findings on
    the paths it is given, or `:repository` when it checks the whole
-   repository and the paths only decide that it runs."
+   repository and the paths only decide that it runs. A `:repository`
+   linter's lines are compared unchanged with its run at the task's base,
+   so it prints only what fails, without source positions or timings."
   [:map {:closed true}
    [:id :keyword]
    [:extensions [:vector {:min 1} [:string {:min 1}]]]

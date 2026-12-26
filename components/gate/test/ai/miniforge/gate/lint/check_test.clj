@@ -102,12 +102,22 @@
   {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
 
 (def ^{:stratum 0} broken-marker
-  "The file whose presence fails the repository-wide stand-in."
+  "The file whose presence fails the repository-wide stand-in, which
+   prints the namespace it holds as one a task cannot load."
   "BROKEN")
 
-(def ^{:stratum 0} broken-line
-  "The line the repository-wide stand-in prints for `broken-marker`."
-  "task cli: BROKEN")
+(def ^{:stratum 0} missing-namespace
+  "The namespace `broken-marker` holds at a base that fails the check."
+  "version1/interface")
+
+(def ^{:stratum 0} other-missing-namespace
+  "A namespace that differs from `missing-namespace` only in a digit."
+  "version2/interface")
+
+(def ^{:stratum 0} broken-prefix
+  "How the repository-wide stand-in starts the line it prints for
+   `broken-marker`, before the namespace that file holds."
+  "task cli: cannot load ")
 
 (def ^{:stratum 0} worse-marker
   "A second file whose presence fails the repository-wide stand-in."
@@ -132,6 +142,10 @@
     (is (= :lint-skipped (-> result :warnings first :type)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} broken-line
+  "The line the repository-wide stand-in prints for `missing-namespace`."
+  (str broken-prefix missing-namespace))
 
 (defn ^{:stratum 1} executor-failing
   "`host-executor`, except that every git SUBCOMMAND exits 128."
@@ -229,13 +243,11 @@
 (def ^{:stratum 1} repository-base
   "Base-commit files of a repo that declares a stand-in for a linter of the
    whole repository, repo.sh, as :scope :repository: it ignores the paths
-   it is given, prints a summary whose number changes each run, and fails
-   with a line of its own while `broken-marker`, or `worse-marker`, is in
-   the tree."
+   it is given and, like such a linter, prints only what fails: a line of
+   its own while `broken-marker`, or `worse-marker`, is in the tree."
   {".miniforge/config.edn" (declaration-edn ["sh" "repo.sh"] :scope :repository)
    "repo.sh"               (str "status=0\n"
-                               "echo \"checked in $$ms\"\n"
-                               "if [ -e " broken-marker " ]; then echo \"" broken-line "\"; status=1; fi\n"
+                               "if [ -e " broken-marker " ]; then echo \"" broken-prefix "$(cat " broken-marker ")\"; status=1; fi\n"
                                "if [ -e " worse-marker " ]; then echo \"" worse-line "\"; status=1; fi\n"
                                "exit $status\n")
    "src/narrow.clj"        "(ns narrow)\n"})
@@ -471,19 +483,35 @@
 
 (deftest ^{:stratum 2} test-a-repository-linter-compares-its-whole-report-with-the-base
   (testing "given a base that already fails the check, and an unrelated edit → passes with a warning"
-    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker ""))
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace))
           base   (git-fixture/head-of dir)
           _      (write! dir unrelated-edit)
           result (check dir base)]
       (is (= [true nil :lint-base-findings] (outcome result)))
       (is (str/includes? (-> result :warnings first :message) broken-line))))
+  (testing "given a base that fails the check two ways, and a change that fixes one → passes with a warning"
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace worse-marker ""))
+          base   (git-fixture/head-of dir)
+          _      (write! dir unrelated-edit)
+          _      (.delete (File. ^String dir ^String worse-marker))
+          result (check dir base)]
+      (is (= [true nil :lint-base-findings] (outcome result)))
+      (is (str/includes? (-> result :warnings first :message) broken-line))
+      (is (not (str/includes? (-> result :warnings first :message) worse-line)))))
   (testing "given a base that passes the check, and a change that fails it → denied"
     (let [dir  (git-fixture/temp-git-repo repository-base)
           base (git-fixture/head-of dir)
-          _    (write! dir (assoc unrelated-edit broken-marker ""))]
+          _    (write! dir (assoc unrelated-edit broken-marker missing-namespace))]
       (is (= [false :lint-failed nil] (outcome (check dir base))))))
+  (testing "given a base that fails the check, and a change whose failure differs only in a digit → denied"
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace))
+          base   (git-fixture/head-of dir)
+          _      (write! dir (assoc unrelated-edit broken-marker other-missing-namespace))
+          result (check dir base)]
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) other-missing-namespace))))
   (testing "given a base that fails the check, and a change that fails it one more way → denied for that line only"
-    (let [dir           (git-fixture/temp-git-repo (assoc repository-base broken-marker ""))
+    (let [dir           (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace))
           base          (git-fixture/head-of dir)
           _             (write! dir (assoc unrelated-edit worse-marker ""))
           message       (-> (check dir base) :errors first :message)
