@@ -131,6 +131,20 @@
           (is interrupted?))
         (finally (Thread/interrupted))))))
 
+(deftest ^{:stratum 1} test-a-task-with-parents-to-merge-is-refused-before-provider-io
+  (with-redefs [shell/sh reject-io! command/run! reject-io! client/wait-for-pod-ready reject-io!]
+    (let [parents [{:branch "task/p1" :commit-sha (apply str (repeat 40 "a"))}
+                   {:branch "task/p2" :commit-sha (apply str (repeat 40 "b"))}]
+          error (:error (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                                       {:branch "task/p1" :workspace/merge-parents parents}))]
+      (is (= :merge-parents-unsupported (:code error)))
+      (is (= parents (get-in error [:data :merge/parents])))
+      (is (= :merge-parents-unsupported
+             (get-in (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                                    {:workspace/merge-parents :task})
+                     [:error :code]))
+          "a value that is not a list is refused too, not thrown on"))))
+
 (deftest ^{:stratum 1} test-a-task-with-a-repository-to-clone-is-refused-before-provider-io
   (testing "given a :repo-url → refused as :repo-url-unsupported before any Job is created or the cluster is
             called, and the URL is not echoed"
