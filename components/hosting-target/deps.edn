@@ -1,5 +1,7 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+ :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/agent-environment-kubernetes {:local/root "../agent-environment-kubernetes"}
+        ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/artifact {:local/root "../artifact"}
         ai.miniforge/audit-sink {:local/root "../audit-sink"}
         ai.miniforge/ledger-store {:local/root "../ledger-store"}

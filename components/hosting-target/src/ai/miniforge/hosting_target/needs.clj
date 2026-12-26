@@ -7,6 +7,8 @@
   (:require
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.audit-sink.interface :as audit-sink]
+   [ai.miniforge.hosting-target.cluster-checks :as cluster-checks]
+   [ai.miniforge.hosting-target.cluster-fixture :as cluster-fixture]
    [ai.miniforge.ledger-store.interface :as ledger-store]
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.runtime-signing.interface :as signing]))
@@ -16,9 +18,8 @@
 (def ^{:stratum 0} needs
   "The contract's needs, in its order. `:need/run` runs the need's fixture
    with the options an adapter gives, and `:need/checks` names the checks it
-   reports. A need without `:need/run` has no fixture here yet. Its one check
-   is never run, so no target passes before the suite covers every need."
-  [{:need/id :cluster :need/checks [:check/conformance]}
+   reports."
+  [{:need/id :cluster :need/run cluster-fixture/run :need/checks cluster-checks/checks}
    {:need/id :image-registry
     :need/run registry-scope/run-conformance
     :need/checks [:check/probe-answers :check/own-prefix-allowed
