@@ -359,6 +359,17 @@
       (store/current dir id)
       (invalid :store/invalid store-schema/LookupArguments args))))
 
+(defn ^{:stratum 1} confirmed-issuance!
+  "Confirm the unrevoked issuance file and its ancestry, then require the same
+   current record. Returns that grant or an anomaly. For dispatch, hold
+   with-admission! across this call, authorization and handoff. This does
+   not authenticate the signature or check scope, expiry or spend."
+  [dir id]
+  (let [args [dir id]]
+    (if (valid-input? store-schema/LookupArguments args)
+      (store/confirmed-issuance! dir id)
+      (invalid :store/invalid store-schema/LookupArguments args))))
+
 (defn ^{:stratum 1} revoke-stored!
   "API surface class 1: persist revocation without changing issued scope.
    Sequential retries return the first revocation. Concurrent writers may return
