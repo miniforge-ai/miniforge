@@ -48,8 +48,9 @@ The review of this PR found two more, reproduced the same way.
    now answers for a missing branch too, which `checkout-pr!` asked separately.
 3. **`safe-config?`** follows a config file's path one name at a time, links and `..`
    included, as the system does. It refuses the path as soon as it goes through the
-   work tree. It leaves out `.git`, where a commit can have no file, so a `.git` that
-   is a link to a directory elsewhere still works.
+   work tree. It follows 40 links, as many as Linux does. It leaves out `.git`, where
+   a commit can have no file, so a `.git` that is a link to a directory elsewhere
+   still works.
 4. **It also refuses a moved work tree**: the directory that git reports has to be the
    closest one with a `.git`. That does not depend on the config.
 5. **Two messages** said that git was not run. The check now also runs after a
@@ -68,9 +69,10 @@ also applies to the operator's next git command there.
 1. `pr_checkout_integration_test.clj` covers the six cases, and what is allowed: a
    `.git` that is a link, an include that leads back into `.git`, and another work
    tree of the same clone. The tests fail with #3458's code, and those for the last
-   two cases also fail with the first commit of this PR.
+   two cases also fail with the first commit of this PR. The one with a path of
+   exactly 40 links fails with the second.
 2. All 15 tests of the file pass under Babashka with Git 2.48.1.
-3. 28 changes that each break one part of this fix were tried. The tests caught
+3. 30 changes that each break one part of this fix were tried. The tests caught
    every one.
 
 ## Deployment Plan

@@ -31,6 +31,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private linux-link-limit
+  "The number of links after which Linux gives up opening a path."
+  40)
+
 (defn- ^{:stratum 0} printed-errors
   "`(run)`'s result and what it printed on stderr."
   [run]
@@ -63,6 +67,15 @@
       (is (nil? (#'sut/github-repository url))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} link-chain!
+  "Make links `path`0 to `path`n, each to the next and the last one to
+   `target`, as many as Linux follows. Returns the first."
+  [path target]
+  (let [links (mapv #(str path %) (range linux-link-limit))]
+    (doseq [[link to] (map vector links (concat (map fs/file-name (rest links)) [target]))]
+      (fs/create-sym-link link to))
+    (first links)))
 
 (defn- ^{:stratum 1} checkout
   "`checkout-pr!` in `clone` of the PR at `commit`, and what it printed."
@@ -100,7 +113,9 @@
       (git origin "update-ref" (str "refs/heads/refs/heads/" head-branch) base)
       (fs/create-sym-link (fs/path clone "link") "/dev/null")
       (fs/create-sym-link (str clone "-link") (fs/path clone "link"))
-      (doseq [:let [other-case (str/upper-case (str (fs/path clone "notes.txt")))]
+      (doseq [:let [other-case (str/upper-case (str (fs/path clone "notes.txt")))
+                    top        (fs/canonicalize clone)
+                    chain      (link-chain! (str top "-chain") (str (fs/file-name top) "/notes.txt"))]
               [given config pr pr-head says]
               [["a branch origin does not have" nil pr-7 (assoc (head-at head) :branch "gone") "refs/heads/gone"]
                ["origin's branch is not at the PR's head, but one whose name ends in its name is" nil pr-7 (head-at base) "not at origin's branch"]
@@ -115,6 +130,7 @@
                ["config that includes a file elsewhere by way of a directory of the work tree" ["include.path" "../sub/../../mine"] pr-7 (head-at head) "/sub/../../mine"]
                ["config that puts the work tree elsewhere" ["core.worktree" (str origin)] pr-7 (head-at head) "work tree at"]
                ["config that includes one for another branch" ["includeIf.onbranch:x.path" (str clone "/notes.txt")] pr-7 (head-at head) "notes.txt"]
+               ["config that includes one behind as many links as Linux follows, for another branch" ["includeIf.onbranch:x.path" chain] pr-7 (head-at head) "notes.txt"]
                ["config that includes a file of the work tree in other letter case" ["include.path" other-case] pr-7 (head-at head) "NOTES.TXT"]]
               ;; Another file when case counts.
               :when (or (not= other-case (second config)) (fs/exists? other-case))]

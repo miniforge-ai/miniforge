@@ -84,14 +84,15 @@
     (let [[name & more] names
           place         (fs/path dir (str name))]
       (cond
-        (or (nil? name) (= max-links links)) nil
+        (nil? name)                          nil
         (#{"." ".."} name)                   (recur (fs/canonicalize place) more links)
         ;; Git lets no commit have a file under `.git`.
         (and (= top dir) (not= ".git" name)) (apply fs/path dir names)
-        (fs/sym-link? place)                 (let [target (fs/read-link place)]
-                                               (recur (if (fs/absolute? target) (fs/root target) dir)
-                                                      (concat (map str (fs/components target)) more)
-                                                      (inc links)))
+        (fs/sym-link? place)                 (when (< links max-links)
+                                               (let [target (fs/read-link place)]
+                                                 (recur (if (fs/absolute? target) (fs/root target) dir)
+                                                        (concat (map str (fs/components target)) more)
+                                                        (inc links))))
         :else                                (recur (fs/canonicalize place) more links)))))
 
 (defn ^{:stratum 1} exits-zero?
