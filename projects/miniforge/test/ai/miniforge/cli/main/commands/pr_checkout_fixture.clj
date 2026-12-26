@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-checkout-fixture
   "Local repositories for the PR checkout tests: a bare origin that holds a
-   PR's head, and a clone of it whose `core.hooksPath` is a directory the
-   PR adds hooks to."
+   PR's head, and a clone of it whose `core.hooksPath` is a directory that
+   holds a hook and that the PR adds hooks to."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -30,11 +30,16 @@
   "The PR's head branch."
   "feature/hooks")
 
+(def ^{:stratum 0} pr-7
+  "The PR, as `parse-pr-url` gives it. Its origin is at `o/r.git`."
+  {:owner "o" :repo "r" :number 7})
+
 (defn ^{:stratum 0} git
-  "What git prints for `args` in `dir`, with the repository's own config.
-   Throws when git fails."
+  "What git prints for `args` in `dir`, with hooks off. Throws when git
+   fails."
   [dir & args]
-  (str/trim (:out (apply process/shell {:dir dir :out :string :err :string} "git" args))))
+  (str/trim (:out (apply process/shell {:dir dir :out :string :err :string}
+                         "git" "-c" "core.hooksPath=/dev/null" args))))
 
 (defn- ^{:stratum 0} write-hook!
   "Write an executable git hook `name` in `dir` that creates `marker`."
@@ -59,22 +64,24 @@
 
 (defn ^{:stratum 2} with-pr
   "Call `f` with an origin whose main is at `:base`, and whose PR 7 is one
-   commit ahead at `:head` and adds hooks that create `:marker`; and a
-   `:clone` of it, on main."
+   commit ahead at `:head`; and a `:clone` of it, on main, from before the
+   PR. Main has a hook that git runs whenever it moves a ref, a fetch
+   included, and the PR adds more. Each creates `:marker`."
   [f]
   (let [root   (str (fs/create-temp-dir {:prefix "pr-checkout"}))
         path   #(str (fs/path root %))
-        origin (path "origin.git") author (path "author") clone (path "clone") marker (path "hook-ran")]
+        origin (path "o/r.git") author (path "author") clone (path "clone") marker (path "hook-ran")]
     (try
       (git root "init" "-q" "--bare" "-b" "main" origin)
       (git root "init" "-q" "-b" "main" author)
       (git author "remote" "add" "origin" origin)
+      (write-hook! author "reference-transaction" marker)
       (let [base (commit! author "base")
             _    (git author "push" "-q" "origin" "main")
+            _    (git root "clone" "-q" origin clone)
             _    (run! #(write-hook! author % marker) ["post-checkout" "post-merge" "pre-push"])
             head (commit! author "head")]
         (git author "push" "-q" "origin" "HEAD:refs/pull/7/head" (str "HEAD:refs/heads/" head-branch))
-        (git root "clone" "-q" origin clone)
         (git clone "config" "core.hooksPath" ".githooks")
         (f {:origin origin :clone clone :marker marker :base base :head head}))
       (finally (fs/delete-tree root)))))

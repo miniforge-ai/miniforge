@@ -30,15 +30,24 @@ hook.
 
 | File | Change |
 |------|--------|
-| `cli/main/commands/pr_checkout.clj` | `checkout-pr!`, `push!` and `gh-pr-cross-repository`. |
-| `cli/messages/en-US.edn` | Three messages. |
+| `cli/main/commands/pr_checkout.clj` | `checkout-pr!`, `push!`, `gh-pr-cross-repository` and `gh-pr-head-branch`. |
+| `cli/main/commands/pr_checkout/command.clj` | Runs git with hooks off, and gh, and prints their errors. |
+| `cli/messages/en-US.edn` | Five messages. |
 | `pr_checkout_fixture.clj`, `pr_checkout_integration_test.clj` | Tests against a real bare origin and a clone of it. |
 | `work/pr-checkout-hooks-off.spec.edn` | The spec. The last of the three PRs files it under `work/done/`. |
 
-`checkout-pr!` fetches `refs/pull/<n>/head` into the branch's remote-tracking
-ref, makes the local branch or fast-forwards it, and sets its upstream. Every git
-command starts with pr-lifecycle's `hooks-disabled-git-args`. gh only answers
-questions.
+`checkout-pr!` fetches `refs/pull/<n>/head` and origin's branch, makes the local
+branch or fast-forwards it, and sets its upstream. `push!` pushes that branch to
+origin's branch of the same name, by full name. gh only answers questions.
+
+Both refuse, and say why, in these cases:
+
+1. The repository's own config defines a hook. Git 2.54 and later run those even
+   with `core.hooksPath` off.
+2. A fetch or push URL of origin is not the repository in the PR's URL.
+
+`checkout-pr!` also refuses when origin's branch is not at the PR's head, as for a
+fork's PR or a branch made anew after a merge.
 
 The review changed these things in what Miniforge wrote:
 
@@ -48,27 +57,33 @@ The review changed these things in what Miniforge wrote:
    now checked out and merged with `--ff-only`.
 2. A failure said only that the checkout failed. It now prints git's or gh's own
    error.
-3. The tests build repositories and take over 100 ms each, so they moved to the
-   integration tests. They cover the two cases above, a force-pushed PR, a local
-   edit in the way, and gh's answers.
+3. `git push` followed the user's defaults, so with `remote.pushDefault` it went to
+   another remote.
+4. gh and git could look at different repositories. gh now gets the repository from
+   the PR's URL, and origin must be that one.
+5. An inherited `GIT_DIR` could point git elsewhere. Commands now start from
+   `release/local-git-env`.
+6. The PR's head was written over the ref for origin's branch. That ref now only
+   takes origin's branch.
+7. The tests build repositories and take about a second each, so they moved to the
+   integration tests.
 
 ## Known limits
 
-1. A fork's PR has no branch on origin, so `checkout-pr!` must not get one.
-   `mf pr respond` refuses it first, and the third PR has `mf pr policy-respond`
-   do the same.
-2. `git fetch` and `git push` use the operator's git credentials for origin, where
+1. When origin is the operator's fork, the commands refuse the PR, where
+   `gh pr checkout` found the right remote.
+2. A hook in the operator's global git config still runs. That config is theirs, not
+   the PR's, and `release/config-hooks-failure` leaves it alone everywhere.
+3. `git fetch` and `git push` use the operator's git credentials for origin, where
    `gh pr checkout` could use gh's.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test`: 7 tests, 39 assertions, pass under Babashka.
+1. `pr_checkout_integration_test`: 9 tests, 80 assertions, pass under Babashka.
    CI runs them on the JVM.
-2. Nine breakages each fail a test: hooks left on, the branch moved without a
-   merge, a branch ahead not told apart, no upstream, a fetch that refuses a
-   force-pushed PR, git's error not printed, a missing directory that throws, a
-   failed command taken for done, and gh's answer misread.
-3. Against the code Miniforge wrote, 8 of the assertions fail.
+2. Nineteen breakages each fail a test. They include hooks left on for the fetch
+   alone, each refusal left out, a plain push, the inherited environment, the
+   branch moved without a merge, and an error not printed.
 
 ## Deployment Plan
 
