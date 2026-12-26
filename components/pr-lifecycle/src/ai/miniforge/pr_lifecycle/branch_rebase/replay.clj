@@ -24,9 +24,11 @@
    interrupted, leaves nothing in the checkout to take back."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -41,10 +43,20 @@
   ["-c" "core.sparseCheckout=true" "-c" "core.sparseCheckoutCone=false" "-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
 (defn ^{:stratum 0} git
-  "`fix-stage/git-result` of `args` in `dir`: dag/ok of git's trimmed
-   output, or dag/err with its error."
+  "`fix-stage/git-result` of `args` in `dir`, which reads only the objects
+   the repository has: dag/ok of git's trimmed output, or dag/err."
   [dir & args]
-  (apply fix-stage/git-result dir (release/local-git-env) nil args))
+  (apply fix-stage/git-result dir (checkout-config/own-objects-env) nil args))
+
+(defn- ^{:stratum 0} piped
+  "`git <args>` in `dir`, given `in` on stdin: dag/ok of the bytes it
+   writes, or dag/err with its error."
+  [dir in & args]
+  (let [{:keys [exit out err]} (bounded-git/run dir (fix-stage/git-env (checkout-config/own-objects-env) nil)
+                                                (concat fix-stage/fix-git-args args) {:in in :out :bytes})]
+    (if (zero? exit)
+      (dag/ok out)
+      (dag/err :git-failed (redaction/redact (str/trim (str err)))))))
 
 (defn ^{:stratum 0} commit-of
   "Names commit `sha` and nothing else: git takes a bare id for a branch
@@ -57,23 +69,25 @@
   [branch]
   (str "refs/heads/" branch))
 
-(defn- ^{:stratum 0} keep!
-  "Fetch HEAD of the replay's repository `dir` into `worktree-path`, as a
-   local path whatever address the config's url rewrites make of it."
-  [worktree-path dir]
+(defn ^{:stratum 0} checkout-git
+  "`fix-stage/git-result` of `args` in the checkout `worktree-path`,
+   refused while the repository's own config defines a hook or picks a
+   program (`origin-config/checked`). In a partial clone git can fetch the
+   objects of the files it writes."
+  [worktree-path & args]
   (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
-    (fix-stage/git-result worktree-path (assoc (release/local-git-env) "GIT_ALLOW_PROTOCOL" "file") nil
-                          "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")))
+    (apply fix-stage/git-result worktree-path (release/local-git-env) nil args)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} checkout-git
-  "`git` of `args` in the checkout `worktree-path`, refused while the
-   repository's own config defines a hook or picks a program
-   (`origin-config/checked`)."
-  [worktree-path & args]
-  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
-    (apply git worktree-path args)))
+(defn- ^{:stratum 1} keep!
+  "Give the repository of `worktree-path` the objects that the replay in
+   `dir`, on commit `base`, wrote. They go as a pack on stdin: a fetch
+   would take `dir` through the url rewrites of the checkout's config.
+   Storing them runs no program, so that config is not checked here."
+  [worktree-path dir base]
+  (dag/when-let-ok [{pack :data} (piped dir (str "HEAD\n^" base "\n") "pack-objects" "-q" "--revs" "--local" "--stdout")]
+    (piped worktree-path pack "unpack-objects" "-q")))
 
 (defn- ^{:stratum 1} repository!
   "Make `dir`, an empty directory, a repository that reads the objects of
@@ -107,7 +121,7 @@
                        _replayed (apply git dir (concat replay-args (checkout-config/signature-args worktree-path settings)
                                                         ["rebase" "--merge" (commit-of base)]))
                        {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
-                       _kept (keep! worktree-path dir)]
+                       _kept (keep! worktree-path dir base)]
        (dag/ok sha))
      (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
 

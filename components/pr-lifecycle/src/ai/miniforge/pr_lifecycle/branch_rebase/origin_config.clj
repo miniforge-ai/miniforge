@@ -41,15 +41,12 @@
   "The values of protocol.<name>.allow with which git uses that transport."
   #{"always" "user"})
 
-(defn- ^{:stratum 0} addresses
-  "dag/ok of the addresses that git can fetch from and push to, with the
-   config's url rewrites applied: origin's, which need not come from the
-   config, and those of each remote in it."
-  [worktree-path]
-  (let [git (partial fix-stage/git-result worktree-path (release/local-git-env) nil)]
-    (dag/when-let-ok [{origin :data} (git "ls-remote" "--get-url" "origin")
-                      {listed :data} (git "remote" "--verbose")]
-      (dag/ok (cons origin (map #(str/replace-first % #"^[^\t]*\t" "") (str/split-lines listed)))))))
+(defn- ^{:stratum 0} remote-name
+  "The remote that a setting is of, or names as the promisor, or nil."
+  [{:keys [k v]}]
+  (if (= "extensions.partialclone" k)
+    (not-empty v)
+    (second (re-matches #"(?s)remote\.(.+)\.[^.]*" k))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,6 +57,19 @@
   (let [[_ transport separator] (re-find #"^([A-Za-z0-9][A-Za-z0-9+.-]*):(:|//)" address)]
     (when-not (and (= "//" separator) (git-transports transport))
       transport)))
+
+(defn- ^{:stratum 1} addresses
+  "dag/ok of the addresses that git can fetch from and push to, with the
+   config's url rewrites applied: origin's and those of each remote that
+   the settings `found` name. Git is asked for each by the remote's name:
+   an address can come from a file of its own, which no list shows."
+  [worktree-path found]
+  (let [git     (partial fix-stage/git-result worktree-path (release/local-git-env) nil)
+        fetched (mapv (partial git "ls-remote" "--get-url" "--")
+                      (distinct (cons "origin" (keep remote-name found))))]
+    (or (first (remove dag/ok? fetched))
+        (dag/when-let-ok [{listed :data} (git "remote" "--verbose")]
+          (dag/ok (into (mapv :data fetched) (map #(str/replace-first % #"^[^\t]*\t" "")) (str/split-lines listed)))))))
 
 (defn- ^{:stratum 1} allowed?
   "Whether the operator's config allows git to use `transport`."
@@ -74,7 +84,7 @@
    dag/err."
   [worktree-path]
   (dag/when-let-ok [{found :data} (checkout-config/checked worktree-path)
-                    {named :data} (addresses worktree-path)]
+                    {named :data} (addresses worktree-path found)]
     (if-let [refused (first (remove (partial allowed? found) (keep helper named)))]
       (dag/err :rebase-failed (messages/system-t :rebase/repository-transport {:path worktree-path :helper refused}))
       (dag/ok found))))

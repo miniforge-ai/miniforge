@@ -41,17 +41,17 @@
    which a rebase's git commands could run: to reach origin, to ask for a
    credential, to list or keep objects, to filter a file, or to sign. Git
    LFS, as the operator's filter, runs those of its own keys here, and
-   reads them in any case."
+   reads them in any case. The name in the middle of a key can be empty."
   (re-pattern
    (str "(?is)"
         (str/join "|" ["core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)"
-                       "remote\\..+\\.(uploadpack|receivepack|vcs)"
-                       "credential\\.(.+\\.)?helper"
+                       "remote\\..*\\.(uploadpack|receivepack|vcs)"
+                       "credential\\.(.*\\.)?helper"
                        "gc\\.recentobjectshook"
-                       "filter\\..+\\.(clean|smudge|process)"
-                       "lfs\\.extension\\..+\\.(clean|smudge)"
-                       "lfs\\.customtransfer\\..+\\.path"
-                       "gpg\\.(.+\\.)?program"
+                       "filter\\..*\\.(clean|smudge|process)"
+                       "lfs\\.extension\\..*\\.(clean|smudge)"
+                       "lfs\\.customtransfer\\..*\\.path"
+                       "gpg\\.(.*\\.)?program"
                        "gpg\\.ssh\\.defaultkeycommand"]))))
 
 (def ^{:private true :stratum 0} signature-keys
@@ -61,6 +61,12 @@
    first `=`, which the middle part of one in a file can hold."
   #{"user.name" "user.email" "user.signingkey" "committer.name" "committer.email" "commit.gpgsign"
     "gpg.format" "gpg.program" "gpg.openpgp.program" "gpg.x509.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand"})
+
+(defn ^{:stratum 0} own-objects-env
+  "The environment of a git command that reads only the objects a
+   repository has: in a partial clone git asks no remote for one it lacks."
+  []
+  (assoc (release/local-git-env) "GIT_NO_LAZY_FETCH" "1"))
 
 (defn- ^{:stratum 0} settings
   "The settings in `listed`, the output of `git config --null --show-scope

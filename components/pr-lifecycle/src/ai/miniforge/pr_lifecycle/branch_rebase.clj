@@ -28,6 +28,7 @@
    (`branch-rebase.origin-config`)."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
@@ -68,7 +69,7 @@
    which origin has there, else a dag/err. A worktree on another branch is
    refused too: it is not the pull request's."
   [worktree-path branch sha]
-  (let [{:keys [head ref]} (fix-head/state worktree-path (release/local-git-env) branch)]
+  (let [{:keys [head ref]} (fix-head/state worktree-path (checkout-config/own-objects-env) branch)]
     (if (= [sha (replay/branch-ref branch)] [head ref])
       (dag/ok sha)
       (dag/err :branch-not-at-origin
