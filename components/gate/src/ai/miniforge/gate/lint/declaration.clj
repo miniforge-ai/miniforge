@@ -108,10 +108,11 @@
       (vec (sort (distinct (concat (nul-separated tracked) (nul-separated untracked))))))))
 
 (defn ^{:stratum 1} deleted-paths
-  "Every path the checkout deleted against BASE, sorted, or nil when git
-   cannot list them."
+  "Every path the checkout deleted against BASE, including the old path of
+   each file it moved, sorted, or nil when git cannot list them. Rename
+   detection would list a moved file only at its new path."
   [ctx base]
-  (some->> (git-change/run ctx (git-change/git-argv "diff" "-z" "--name-only"
+  (some->> (git-change/run ctx (git-change/git-argv "diff" "-z" "--name-only" "--no-renames"
                                                     "--diff-filter=D" base "--"))
            nul-separated
            sort

@@ -96,10 +96,11 @@ On the round where the doctor command still required the component directly,
 10. **A deletion runs a linter of the whole repository.** The gate lists
     changed files with `--diff-filter=ACMRT`, which leaves deletions out, so
     a change that only deleted a namespace a task requires never ran the
-    classpath check. `declaration/deleted-paths` lists the deleted files, and
-    a `:scope :repository` linter now runs when a deleted file matches its
-    extensions. A `:changed-files` linter is still given only files that
-    exist.
+    classpath check. `declaration/deleted-paths` lists the deleted files,
+    with rename detection off so that a file moved to another extension is
+    listed where it was, and a `:scope :repository` linter now runs when a
+    deleted file matches its extensions. A `:changed-files` linter is still
+    given only files that exist.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
 same remedy line.
@@ -134,7 +135,8 @@ same remedy line.
   differs from it only in a digit, the gate denies. With a failing base and
   one more failure, the denial shows only the new line, and lists the shared
   line after it. A change that only deletes a file a task requires is
-  denied, and so is a check killed in both trees after the same lines. A
+  denied, as is one that renames it to an extension no linter covers, and
+  so is a check killed in both trees after the same lines. A
   `:changed-files` linter is not given a deleted file.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.

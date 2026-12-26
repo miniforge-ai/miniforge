@@ -136,6 +136,11 @@
   "A namespace file a task the repository-wide stand-in checks requires."
   "src/narrow.clj")
 
+(def ^{:stratum 0} renamed-file
+  "Where a change moves `required-file`: a path whose extension no
+   declared linter covers."
+  "src/narrow.txt")
+
 (def ^{:stratum 0} killed-exit
   "The exit code a linter SIGKILL ended reports: 128 plus 9."
   137)
@@ -552,6 +557,14 @@
     (let [dir    (git-fixture/temp-git-repo repository-base)
           base   (git-fixture/head-of dir)
           _      (.delete (File. ^String dir ^String required-file))
+          result (check dir base)]
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) required-missing-line))))
+  (testing "given a base that passes the check, and a committed rename of a file a task requires to an extension no linter covers → denied"
+    (let [dir    (git-fixture/temp-git-repo repository-base)
+          base   (git-fixture/head-of dir)
+          _      (.delete (File. ^String dir ^String required-file))
+          _      (git-fixture/persist-attempt! dir {renamed-file (get repository-base required-file)})
           result (check dir base)]
       (is (= [false :lint-failed nil] (outcome result)))
       (is (str/includes? (-> result :errors first :message) required-missing-line))))
