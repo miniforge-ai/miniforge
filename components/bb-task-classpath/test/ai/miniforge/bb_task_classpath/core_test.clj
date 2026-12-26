@@ -44,6 +44,10 @@
                     [babashka.fs :as fs])
       :task        (eb/extract-artifact-from-file nil)}}})
 
+(def ^{:stratum 0} killed-exit
+  "The exit code of a check SIGKILL ended: 128 plus 9."
+  137)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} check-specs-test
@@ -76,3 +80,12 @@
     (testing "requires every entry namespace"
       (is (= '(require (quote ai.miniforge.mcp-context-server.main))
              (nth forms 2))))))
+
+(deftest ^{:stratum 1} exit-code-test
+  (let [exit-of (fn [& exits] (sut/exit-code (mapv #(hash-map :exit %) exits)))]
+    (testing "0 when every task loads"
+      (is (zero? (exit-of 0 0))))
+    (testing "1 when a task fails to load"
+      (is (= 1 (exit-of 0 1))))
+    (testing "a check a signal ended gives its code, so the caller sees the checks did not finish"
+      (is (= killed-exit (exit-of 1 killed-exit 0))))))

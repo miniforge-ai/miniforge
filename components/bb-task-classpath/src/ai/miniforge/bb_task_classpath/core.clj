@@ -27,9 +27,12 @@
    fresh Babashka process and requires its entry namespaces — load
    only, no task execution.
 
-   Layer 0: pure spec extraction + child-program generation
-   Layer 1: subprocess execution and reporting"
-  (:require [clojure.edn :as edn]
+   Layer 0: spec extraction, child-program generation, and the exit of a
+            check a signal ended
+   Layer 1: one task's check, and the exit code of every check
+   Layer 2: checking every task"
+  (:require [ai.miniforge.bb-task-classpath.messages :as msg]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]))
@@ -69,6 +72,10 @@
        (map pr-str)
        (str/join " ")))
 
+(def ^{:stratum 0} first-signal-exit
+  "The lowest exit code of a process a signal ended: 128 plus the signal."
+  128)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-task!
@@ -77,22 +84,33 @@
                                  (shell/sh "bb" "-e" (load-program spec)))]
     (assoc spec :exit exit :out out :err err)))
 
+(defn ^{:stratum 1} exit-code
+  "check-all!'s exit code for the check RESULTS: 0 when every task's entry
+   namespaces load; the highest exit of a check a signal ended, so a
+   caller sees that the checks did not all finish; else 1."
+  [results]
+  (let [highest (reduce max 0 (map :exit results))]
+    (cond
+      (zero? highest)                 0
+      (<= first-signal-exit highest) highest
+      :else                           1)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-all!
   "Load-check every bb.edn task declaring both :extra-paths and
    :requires (a task relying solely on root :requires has no entry
    namespaces of its own to check). Prints one line per task (plus
-   captured output on failure) and returns a process exit code: 0 when
-   every entry namespace loads, 1 otherwise."
+   captured output on failure) and returns exit-code's code for the
+   checks."
   [{:keys [repo-root bb-edn-path]
     :or   {repo-root "." bb-edn-path "bb.edn"}}]
   (let [bb-edn  (edn/read-string (slurp (io/file repo-root bb-edn-path)))
         results (mapv (partial check-task! repo-root) (check-specs bb-edn))]
     (doseq [{:keys [task exit out err]} results]
       (if (zero? exit)
-        (println "✓" task)
-        (do (println "✗" task "— entry namespaces failed to load (exit" (str exit ")"))
+        (println (msg/system :log/entry-namespaces-loaded {:task task}))
+        (do (println (msg/system :log/entry-namespaces-failed {:task task :exit exit}))
             (doseq [s [out err] :when (not (str/blank? s))]
               (println s)))))
-    (if (every? (comp zero? :exit) results) 0 1)))
+    (exit-code results)))
