@@ -29,10 +29,6 @@
   "A timeouts.edn every key of which `Timeouts` takes, each at its least."
   {:gate/capsule-read-timeout-ms 1 :gate/git-timeout-ms 1 :gate/cleanup-timeout-ms 1})
 
-(def ^{:stratum 0} ^:private run-bounded-keys
-  "The deadlines `subprocess/run-bounded` turns into nanoseconds."
-  [:gate/git-timeout-ms :gate/cleanup-timeout-ms])
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-shipped-deadlines-are-the-ones-loaded
@@ -41,9 +37,9 @@
     (is (every? pos-int? (map sut/timeouts (keys valid))))))
 
 (deftest ^{:stratum 1} test-a-missing-key-or-a-bad-value-is-refused
-  (testing "given every key at its least, or a run-bounded deadline at Integer/MAX_VALUE → taken"
+  (testing "given every key at its least, or one deadline at Integer/MAX_VALUE → taken"
     (is (= valid (sut/configured-timeouts valid)))
-    (doseq [k run-bounded-keys]
+    (doseq [k (keys valid)]
       (is (= Integer/MAX_VALUE (get (sut/configured-timeouts (assoc valid k Integer/MAX_VALUE)) k)) (str k))))
   (testing "given one key left out → refused"
     (doseq [k (keys valid)]
@@ -52,6 +48,6 @@
     (doseq [k   (keys valid)
             bad [0 -1 1.5 "60000" nil]]
       (is (thrown? Exception (sut/configured-timeouts (assoc valid k bad))) (pr-str k bad))))
-  (testing "given a run-bounded deadline past Integer/MAX_VALUE → refused"
-    (doseq [k run-bounded-keys]
+  (testing "given one deadline past Integer/MAX_VALUE → refused"
+    (doseq [k (keys valid)]
       (is (thrown? Exception (sut/configured-timeouts (assoc valid k (inc Integer/MAX_VALUE)))) (str k)))))

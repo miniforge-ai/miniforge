@@ -30,13 +30,12 @@
   "config/gate/timeouts.edn")
 
 (def ^{:stratum 0} Timeouts
-  "Every deadline is required, a positive whole number of milliseconds.
-   The read and cleanup deadlines of `git-change/run` and
-   `git-change/cleanup!` are at most Integer/MAX_VALUE (about 24 days):
-   `subprocess/run-bounded` turns them into nanoseconds, which must stay a
-   long."
+  "Every deadline is required, a positive whole number of milliseconds
+   and at most Integer/MAX_VALUE (about 24 days): `subprocess/run-bounded`
+   and the executors' `environment-deadline/call-deadline` turn it into
+   nanoseconds, which must stay a long."
   [:map
-   [:gate/capsule-read-timeout-ms [:int {:min 1}]]
+   [:gate/capsule-read-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]
    [:gate/git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]
    [:gate/cleanup-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
