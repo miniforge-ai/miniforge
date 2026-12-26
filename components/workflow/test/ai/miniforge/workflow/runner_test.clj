@@ -35,7 +35,8 @@
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-environment :as runner-environment]
-   [ai.miniforge.workflow.context :as ctx]))
+   [ai.miniforge.workflow.context :as ctx]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,7 +69,7 @@
   [f]
   (let [worktree (isolation/temp-root!)
         sink (atom [])]
-    (try
+    (try+
       (with-redefs-fn {#'runner-environment/env-logger
                        (log/create-logger {:min-level :debug
                                            :output #(swap! sink conj %)})}

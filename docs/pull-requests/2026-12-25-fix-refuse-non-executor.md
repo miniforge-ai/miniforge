@@ -68,7 +68,8 @@ The check makes the run fail at its start instead.
    7. `governed_egress_warning_integration_test` (project): the `--sandbox` path's prepared executor is a stub
       `TaskExecutor` instead of `:capsule`.
 7. `runner_preparation_test`: new `test-a-run-handed-a-non-executor-is-refused-before-it-runs`, for a keyword and a
-   map.
+   map. It catches the refusal with slingshot `try+`, selecting `:anomalies/incorrect`, and reads the anomaly's own
+   keys. `runner_test`'s `with-persist-log` also uses `try+` (rule 211).
 
 None of the changed tests uses a real repository. The promotion tests already ran in a plain temp directory. The
 governed-egress project test keeps its git calls for the stubbed worktree, as before.
@@ -104,6 +105,12 @@ governed-egress project test keeps its git calls for the stubbed worktree, as be
    1. No refusal: 6 failures, all in the new refusal test, out of 8 tests in `runner_preparation_test`.
    2. The stub's persist throwing: 3 failures, one in each of the three runner tests.
 6. stratum-lint and clj-kondo: as in Testing Plan item 6.
+7. After Copilot's review of b5d5acdeee (the two tests caught with a plain `try`):
+   1. `runner_preparation_test` and `runner_test`: 42 tests, 128 assertions, no failure. The refusal test takes
+      0.5 ms, warm.
+   2. Mutants, run against `runner_preparation_test` (8 tests): no refusal, 6 failures; the refusal raised as
+      `:anomalies/forbidden`, 1 failure.
+   3. stratum-lint check, then `--fix` on a copy: no finding. clj-kondo: no error or warning.
 
 ## Deployment Plan
 
