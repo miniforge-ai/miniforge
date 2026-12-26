@@ -120,6 +120,16 @@
     (is (= "h/o/r.git" (repo-address/repo-name "https://bob:p%40ss-4242@h/o/r.git")))
     (is (= "h/o%40x/r.git" (repo-address/repo-name "ssh://h/o%40x/r.git")))))
 
+(deftest ^{:stratum 0} test-a-query-or-fragment-mark-before-the-userinfo-withholds-the-address
+  (testing "given a ? or # in the authority before its last @, which git's ssh
+            parser reads as part of the userinfo → withheld"
+    (doseq [url ["ssh://bob:pw-4242#x@h/o/r.git" "https://bob:pw-4242?x@h/o/r.git"
+                 "ssh:///bob:pw-4242#x@h/o/r.git"]]
+      (is (= (messages/t :oci/address-withheld) (repo-address/repo-name url)) url)))
+  (testing "given an @ in a query or fragment after the authority → the host and path"
+    (doseq [url ["https://h/o/r.git?x=@y" "https://u:pw-4242@h/o/r.git#a@b"]]
+      (is (= "h/o/r.git" (repo-address/repo-name url)) url))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} unresolved?

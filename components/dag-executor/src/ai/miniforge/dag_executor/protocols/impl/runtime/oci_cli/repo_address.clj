@@ -53,17 +53,29 @@
       (str (if at (subs host-part (inc at)) host-part) ":" path))))
 
 (defn ^{:stratum 0} url-name
-  "The part after `<scheme>://` of a URL, REST, as text may show it, with
-   no userinfo. git's HTTP transport takes https:/// as https://, so for a
-   scheme other than file a slash before the authority is dropped with
-   it; a file:/// path keeps its own. An authority that still holds
-   `%40` is withheld: git decodes percent escapes in an ssh:// URL before
-   it reads the user, so the `%40` can end a password."
+  "The part after `<scheme>://` of a URL, REST, as text may show it: its
+   host and path, with no userinfo, query or fragment. The authority is
+   REST up to its first `/`, read before any query or fragment is cut,
+   and its userinfo runs through its last `@`. A `?` or `#` before that
+   `@` makes parsers disagree on where the userinfo ends (git's ssh
+   parser reads neither as a mark), so the address is withheld. git's
+   HTTP transport takes https:/// as https://, so for a scheme other than
+   file a slash before the authority is dropped with the userinfo; a
+   file:/// path keeps its own. A host that holds `%40` is withheld: git
+   decodes percent escapes in an ssh:// URL before it reads the user, so
+   the `%40` can end a password."
   [scheme rest]
-  (let [shown (str/replace-first rest (if (= "file" (str/lower-case scheme)) #"^[^/]*@" #"^/?[^/]*@") "")]
-    (if (re-find #"(?i)%40" (first (str/split shown #"/" 2)))
+  (let [[_ lead authority path] (re-matches (if (= "file" (str/lower-case scheme))
+                                              #"(?s)()([^/]*)(.*)"
+                                              #"(?s)(/?)([^/]*)(.*)")
+                                            rest)
+        at   (str/last-index-of authority "@")
+        mark (some->> [(str/index-of authority "?") (str/index-of authority "#")] (remove nil?) seq (apply min))
+        host (if at (subs authority (inc at)) authority)]
+    (if (or (and at mark (< mark at))
+            (re-find #"(?i)%40" (first (str/split host #"[?#]" 2))))
       (messages/t :oci/address-withheld)
-      shown)))
+      (first (str/split (str (when-not at lead) host path) #"[?#]" 2)))))
 
 (defn ^{:stratum 0} single-line
   "S with each control character and Unicode line or paragraph separator
@@ -88,7 +100,7 @@
   [repo-url]
   (let [url    (str repo-url)
         helper (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
-        scheme (re-matches #"(?is)([a-z][a-z0-9+.-]*)://(.*)" (first (str/split url #"[?#]" 2)))
+        scheme (re-matches #"(?is)([a-z][a-z0-9+.-]*)://(.*)" url)
         scp    (scp-split url)]
     (cond
       helper (let [[_ transport address] helper]

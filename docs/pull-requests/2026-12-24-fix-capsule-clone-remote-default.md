@@ -378,6 +378,31 @@ the path too (1); the address left on several lines (10).
 `capsule-clone-default-branch-test` alone after that case: 13 tests, 67
 assertions, 0 failures.
 
+### The authority before the query and fragment
+
+`url-name` now reads the authority from the whole part after
+`<scheme>://`, up to its first `/`, before any query or fragment is cut;
+`shown-name` matches the scheme on the whole address. The userinfo runs
+through the authority's last `@`. A `?` or `#` before that `@` is read
+differently by different parsers (git's ssh parser takes neither as a
+mark), so the address is withheld. Otherwise the userinfo is dropped,
+then the query and fragment are cut. The `%40` check reads the host,
+the authority after its userinfo.
+
+`test-a-query-or-fragment-mark-before-the-userinfo-withholds-the-address`
+(new) covers `ssh://bob:pw#x@h/o/r.git`, `https://bob:pw?x@h/o/r.git`
+and the `ssh:///` form, all withheld, and `https://h/o/r.git?x=@y` and a
+fragment holding an `@`, shown as `h/o/r.git`.
+
+Results: the same 11 namespaces, 264 tests, 1277 assertions, 0
+failures, 0 errors; `capsule-clone-default-branch-test` now has 14, and
+the new test takes under 1 ms. Mutants, each caught and restored: the
+scheme matched on the address cut at its first `?` or `#`, as before
+this change (3 failures); a mark before the last `@` shown (3); the
+query and fragment kept (6); the third slash kept (3); `file` read as
+the other schemes (1); `%40` shown (3); `%40` looked for in the whole
+address (2); the address left on several lines (10).
+
 ## Deployment Plan
 
 A run that names its branch is unchanged. A governed run that names
