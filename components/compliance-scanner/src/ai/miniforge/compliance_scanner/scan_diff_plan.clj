@@ -148,11 +148,12 @@
     (mapv not-auto-fixable-unless-declared enriched)))
 
 (defn ^{:stratum 1} git-diff
-  "Run git diff and return the output string."
+  "Run git diff and return the output string. The lines are the files' own:
+   no diff or text conversion program that git's config names runs."
   [repo-path since-ref]
   (when (safe-git-ref? since-ref)
     (try
-      (let [proc (start-diff-process repo-path ["git" "diff" (str since-ref "..HEAD")])
+      (let [proc (start-diff-process repo-path ["git" "diff" "--no-ext-diff" "--no-textconv" (str since-ref "..HEAD")])
             out  (slurp (.getInputStream proc))]
         (.waitFor proc)
         (when-not (str/blank? out) out))

@@ -28,10 +28,12 @@
    Layer 2: review-needs predicate"
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github :as github]
    [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
@@ -74,11 +76,12 @@
   "Run a git subcommand from `repo` with no hook
    (`git-dir/hooks-disabled-args`) and return DAG result. Args are the
    trailing args after `git -C <repo>`. A relative `core.hooksPath` names
-   a directory in a working tree, so a hook there can be PR content."
+   a directory in a working tree, so a hook there can be PR content. No
+   variable that names another repository reaches git."
   [repo & args]
   (try
     (let [r (apply process/shell
-                   {:dir (str repo)
+                   {:dir (str repo) :env (release/local-git-env)
                     :out :string :err :string :continue true}
                    "git" (concat git-dir/hooks-disabled-args ["-C" (str repo)] args))]
       (if (zero? (:exit r))
@@ -97,6 +100,15 @@
   (let [sha (:pr/sha pr)]
     (and (string? sha)
          (not (contains? (or existing-shas #{}) sha)))))
+
+(defn- ^{:stratum 0} config-checked
+  "dag/ok while git runs no program at `dir` but the operator's
+   (`origin-config/checked`), else dag/err with the reason."
+  [dir]
+  (let [{:keys [error] :as checked} (origin-config/checked (str dir))]
+    (if (dag/ok? checked)
+      checked
+      (dag/err :review-config-refused (:message error)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -139,17 +151,20 @@
    can check it out without racing FETCH_HEAD. Ref shape is
    `refs/miniforge-review/pr-<n>`. Returns DAG result."
   [base-repo pr-number]
-  (git-sh base-repo "fetch" "origin"
-          (str "+refs/pull/" pr-number "/head:refs/miniforge-review/pr-" pr-number)))
+  (dag/when-let-ok [_checked (config-checked base-repo)]
+    (git-sh base-repo "fetch" "origin"
+            (str "+refs/pull/" pr-number "/head:refs/miniforge-review/pr-" pr-number))))
 
 (defn ^{:stratum 1} add-pr-worktree!
-  "Create a detached-HEAD worktree at `sha` rooted under `tmp-dir`.
-   Returns DAG result with `:worktree-path`."
+  "Create a detached-HEAD worktree at `sha` rooted under `tmp-dir`. Its
+   files are written last, once the config is checked there: the config can
+   include a file for that worktree alone. Returns DAG result with
+   `:worktree-path`."
   [base-repo sha tmp-dir]
-  (let [r (git-sh base-repo "worktree" "add" "--detach" (str tmp-dir) sha)]
-    (if (dag/ok? r)
-      (dag/ok {:worktree-path (str tmp-dir)})
-      r)))
+  (dag/when-let-ok [_added (git-sh base-repo "worktree" "add" "--detach" "--no-checkout" (str tmp-dir) sha)
+                    _checked (config-checked tmp-dir)
+                    _written (git-sh tmp-dir "reset" "--quiet" "--hard" "--no-recurse-submodules")]
+    (dag/ok {:worktree-path (str tmp-dir)})))
 
 (defn ^{:stratum 1} remove-pr-worktree!
   "Best-effort cleanup of a previously-added ephemeral worktree.
