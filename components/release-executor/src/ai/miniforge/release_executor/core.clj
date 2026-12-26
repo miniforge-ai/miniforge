@@ -89,6 +89,14 @@
   [result]
   (boolean (or (:timed-out? result) (:interrupted? result))))
 
+(defn- ^{:stratum 0} trusted-remotes?
+  "True when REMOTES-R, the result of `git remote -v`, succeeded and lists
+   at least one URL, each on `push-auth/trusted-host`: whichever remote gh
+   picks for the PR, and wherever a push goes, the host is github.com."
+  [remotes-r]
+  (let [urls (when (result/succeeded? remotes-r) (push-auth/remote-urls (:output remotes-r)))]
+    (boolean (and (seq urls) (every? #(= push-auth/trusted-host (push-auth/url-host %)) urls)))))
+
 (defn ^{:stratum 0} extract-code-artifacts
   "Extract code artifacts from workflow artifacts (used for PR metadata generation)."
   [workflow-artifacts]
@@ -452,41 +460,53 @@
 (defn ^{:stratum 1} step-scope-github-token
   "STATE with :pr-host, the host gh keeps the login for origin's URL under
    (`push-auth/url-host`, then `push-auth/login-host`), and with its
-   :github-token only when origin's own host is github.com
-   (`push-auth/trusted-host`). gh applies GH_TOKEN to more hosts than
-   github.com, so the token is set for gh and the push only when the PR
-   goes there; any other host uses gh's own per-host login. An origin
+   :github-token only for a PR on github.com (`push-auth/trusted-host`).
+   gh applies GH_TOKEN to more hosts than github.com, and picks the PR's
+   repository among the checkout's remotes, so the token is kept only
+   when origin's host and every URL `git remote -v` lists (each remote's
+   fetch and push URLs, after insteadOf and pushInsteadOf) are on
+   github.com. Any other host uses gh's own per-host login. An origin
    that cannot be read, or a URL with no host `url-host` reads, gives no
    :pr-host and no token.
 
    A token that is an anomaly, as the release phase gives a refused one,
-   fails the release with its type and text when the host is github.com,
-   where it would be used, and is dropped for any other host. The read
-   is bounded by `git/config-list-timeout-ms`, on the host and in the
-   sandbox, and one stopped at that deadline or interrupted fails the
-   release.
+   fails the release with its type and text when it would be kept, and
+   is dropped otherwise. Each read is bounded by
+   `git/config-list-timeout-ms`, on the host and in the sandbox, and one
+   stopped at that deadline or interrupted fails the release.
 
    STATE with no :github-token and no PR to open (:create-pr? false) is
    returned as it is, and no URL is read. A PR needs the read, token or
    not: `step-check-gh-auth` checks gh's login for :pr-host alone, and
    without one for every host gh has a login for. A token needs it with
    or without a PR, so that a state leaving this step holds a token only
-   for a github.com origin. Every step that uses the token runs only
+   for a github.com checkout. Every step that uses the token runs only
    with a PR, and the release phase resolves no token without one, but
    a caller of the executor can pass one."
   [state]
   (if (or (failed? state)
           (and (nil? (:github-token state)) (not (:create-pr? state))))
     state
-    (let [url-r (read-origin state ["git" "remote" "get-url" "origin"])
-          host  (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))
-          token (:github-token state)]
+    (let [url-r     (read-origin state ["git" "remote" "get-url" "origin"])
+          host      (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))
+          token     (:github-token state)
+          remotes-r (when (and token (= push-auth/trusted-host host))
+                      (read-origin state ["git" "remote" "-v"]))]
       (cond
         (stopped? url-r)
         (fail state :origin-read-stopped (:error url-r))
 
         (not= push-auth/trusted-host host)
         (dissoc (assoc state :pr-host (push-auth/login-host host)) :github-token)
+
+        (nil? token)
+        (assoc state :pr-host host)
+
+        (stopped? remotes-r)
+        (fail state :origin-read-stopped (:error remotes-r))
+
+        (not (trusted-remotes? remotes-r))
+        (dissoc (assoc state :pr-host host) :github-token)
 
         (anomaly/anomaly? token)
         (fail state (get-in token [:anomaly/data :type] :release/token-unresolved) (:anomaly/message token))

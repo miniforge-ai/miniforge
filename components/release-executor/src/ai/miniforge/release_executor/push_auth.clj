@@ -29,7 +29,9 @@
 
    The settings travel as GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n /
    GIT_CONFIG_VALUE_n (git 2.31+): nothing is written to .git/config and
-   the token never appears in argv."
+   the token never appears in argv.
+
+   It also reads the hosts of a checkout's remote URLs."
   (:require
    [clojure.string :as str]))
 
@@ -75,6 +77,15 @@
   (str "Authorization: Basic "
        (.encodeToString (java.util.Base64/getEncoder)
                         (.getBytes (str "x-access-token:" token) "UTF-8"))))
+
+(defn ^{:stratum 0} remote-urls
+  "The URLs in OUTPUT, `git remote -v` output: a line per URL, the
+   remote's name, a tab, the URL after insteadOf and pushInsteadOf, and
+   (fetch) or (push). nil when a line has another form."
+  [output]
+  (let [urls (map #(second (re-matches #"[^\t]+\t(.+) \((?:fetch|push)\)" %))
+                  (remove str/blank? (str/split-lines (str output))))]
+    (when (every? some? urls) urls)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
