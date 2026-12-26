@@ -119,16 +119,16 @@
   (peek (str/split output config/own-summary-pattern -1)))
 
 (defn- ^{:stratum 0} combined-result
-  "One result for a run, from those of each summary in its output. Its verdict
-   and failures are those of the first that counted a failure, or else that
-   failed outside any test. Its counts of what ran add up all of them."
+  "One result for a run, from those of each summary in its output. The first
+   that counted a failure, or else that failed outside any test, decides its
+   verdict and details. What ran and the counted failures are added up."
   [results]
-  (let [failed   (remove :passed? results)
-        counted  (remove :uncounted-error? failed)
-        deciding (first (concat counted failed results))
-        ran      (apply merge-with +
-                        (map #(select-keys % [:test-count :assertion-count :package-count]) results))]
-    (merge deciding ran)))
+  (let [failed  (remove :passed? results)
+        counted (remove :uncounted-error? failed)
+        add-up  (fn [ks rs] (apply merge-with + (map #(select-keys % ks) rs)))]
+    (merge (first (concat counted failed results))
+           (add-up [:test-count :assertion-count :package-count] results)
+           (add-up [:fail-count :error-count] counted))))
 
 (defn ^{:stratum 0} verify-passed-message
   "What passed. A package whose tests were not counted is called a package."
@@ -207,29 +207,32 @@
    line: a multi-command run can print both, and the summary counts the
    tests that ran. A clojure.test run stopped before its first summary shows
    only its failure headers, which count as one. Each workspace's lines are
-   read on their own, and one with no summary is left out."
-  [output exit-code]
-  (let [cargo    (runner-tally/cargo-tally output)
-        clojure? (clojure-summary? output)
-        own      (cond-> []
-                   cargo    (conj (parse-tally cargo output exit-code))
-                   clojure? (conj (parse-clojure output exit-code)))
-        ;; With no Rust or Clojure test run, none can have printed.
-        later    (if (some (comp pos? :test-count) own) (after-last-summary output) output)
-        others   (runner-tally/tally later)
-        stopped? (and (not clojure?) (some pos? (header-counts later)))
-        no-work? (re-find config/no-work-pattern output)
-        others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
-        prefixed (->> (runner-tally/by-workspace later)
-                      (map #(parse-test-output % exit-code))
-                      (remove (some-fn :parse-error? :no-tests?)))
-        results  (cond-> (into own prefixed)
-                   stopped? (conj (parse-unsummarized later exit-code))
-                   others?  (conj (parse-tally others output exit-code)))]
-    (cond
-      (seq results) (assoc (combined-result results) :output output)
-      no-work?      (parse-no-tests output exit-code)
-      :else         (parse-unsummarized output exit-code))))
+   read on their own, and one with no summary is left out. Cargo and
+   clojure.test summaries count anywhere, other runners' only in `rest-output`."
+  ([output exit-code] (parse-test-output output output exit-code))
+  ([output rest-output exit-code]
+   (let [cargo    (runner-tally/cargo-tally output)
+         clojure? (clojure-summary? output)
+         own      (cond-> []
+                    cargo    (conj (parse-tally cargo output exit-code))
+                    clojure? (conj (parse-clojure output exit-code)))
+         ;; With no Rust or Clojure test run, none can have printed.
+         later    (if (some (comp pos? :test-count) own) (after-last-summary rest-output) rest-output)
+         others   (runner-tally/tally later)
+         stopped? (and (not clojure?) (some pos? (header-counts later)))
+         no-work? (re-find config/no-work-pattern output)
+         others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
+         rests    (runner-tally/by-workspace later)
+         prefixed (for [[prefix text] (runner-tally/by-workspace output)]
+                    (parse-test-output text (get rests prefix "") exit-code))
+         idle?    (or no-work? (and (seq prefixed) (every? :no-tests? prefixed)))
+         results  (cond-> (into own (remove (some-fn :parse-error? :no-tests?)) prefixed)
+                    stopped? (conj (parse-unsummarized later exit-code))
+                    others?  (conj (parse-tally others output exit-code)))]
+     (cond
+       (seq results) (assoc (combined-result results) :output output)
+       idle?         (parse-no-tests output exit-code)
+       :else         (parse-unsummarized later exit-code)))))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond

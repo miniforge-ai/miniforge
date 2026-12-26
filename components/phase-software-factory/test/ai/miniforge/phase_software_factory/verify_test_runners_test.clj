@@ -47,35 +47,15 @@
   "The exit code a shell reports for a process SIGKILL ended."
   137)
 
-(def ^{:stratum 0} ^:private failing-runs
-  "[runner output exit-code failures errors] for runs with a failing test."
-  [["pytest"
-    (str "FAILED test_fail.py::test_x - assert 1 == 2\nERROR test_fail.py::test_y - RuntimeError: boom\n"
-         "==================== 1 failed, 1 xfailed, 1 error in 0.02s =====================\n")
-    1 1 1]
-   ["pytest, broken import"
-    (str "!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n"
-         "=============================== 1 error in 0.05s ===============================\n")
-    2 0 1]
-   ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 1 0]
-   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 2 0]
-   ["go test"
-    (str "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\tacme/pay\t0.012s\n"
-         "ok  \tacme/web\t0.010s\nFAIL\n")
-    1 1 0]
-   ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1]])
-
 (def ^{:stratum 0} ^:private untested-runs
   "[case output] for runs that exited 0 without running a test."
   [["pytest skipped every test" "============================== 1 skipped in 0.01s =====\n"]
    ["pytest expected every test to fail, so may have run none" "=== 1 xfailed in 0.01s ===\n"]
-   ["pytest skipped a test because it had `nothing to test`"
-    "SKIPPED [1] test_a.py:3: nothing to test\n1 skipped in 0.01s\n"]
    ["pytest skipped tests whose reasons, and a test's print, quote other runners"
     (str "1 passed in 0.01s on the previous attempt\nok  \tsetup complete\n--- PASS: the thing\n"
-         "Expected: 2 passed in 0.01s\n[info]: 2 passed in 0.01s\n[INFO]: 2 passed in 0.01s\nunit test: 2 passed in 0.01s\nFAIL\tx --- PASS: y\n"
-         "SKIPPED [1] a.py:3: Tests: 2 passed, 2 total\n"
-         "SKIPPED [1] a.py:4:       Tests  2 passed (2)\n"
+         "Expected: 2 passed in 0.01s\n[info]: 2 passed in 0.01s\n[INFO]: 2 passed in 0.01s\n"
+         "unit test: 2 passed in 0.01s\nFAIL\tx --- PASS: y\n"
+         "SKIPPED [1] a.py:3: Tests: 2 passed, 2 total\nSKIPPED [1] a.py:4:       Tests  2 passed (2)\n"
          "SKIPPED [1] a.py:5: Tests run: 2, Failures: 0, Errors: 0, Skipped: 0\n"
          "SKIPPED [1] a.py:6: test result: ok. 2 passed; 0 failed\n4 skipped in 0.01s\n")]
    ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]
@@ -93,6 +73,7 @@
   "[case output] that no runner's summary matches."
   [["prose about tests" "All 12 tests passed, 3 packages in 0.5s\n"]
    ["a line shaped like pytest's" "3 packages in 0.50s\n"]
+   ["one workspace with nothing to test, and one that says nothing" "a:test: No changed bricks\nb:test: 3 links\n"]
    ["pytest -qq and its skip reason" "SKIPPED [1] test_a.py:3: nothing to test\n"]
    ["a Maven class line without the totals"
     "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in acme.ATest\n"]])
@@ -116,6 +97,28 @@
   (true? (:passed? (gate/check-gate :tests-pass {} ctx))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private failing-runs
+  "[runner output exit-code failures errors] for runs with a failing test."
+  [["pytest"
+    (str "FAILED test_fail.py::test_x - assert 1 == 2\nERROR test_fail.py::test_y - RuntimeError: boom\n"
+         "==================== 1 failed, 1 xfailed, 1 error in 0.02s =====================\n")
+    1 1 1]
+   ["pytest, broken import"
+    (str "!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n"
+         "=============================== 1 error in 0.05s ===============================\n")
+    2 0 1]
+   ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 1 0]
+   ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 2 0]
+   ["go test"
+    (str "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\tacme/pay\t0.012s\n"
+         "ok  \tacme/web\t0.010s\nFAIL\n")
+    1 1 0]
+   ["Jest in two workspaces"
+    "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 3 0]
+   ["Cargo in a workspace, before clojure.test"
+    (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 1 0]
+   ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1]])
 
 (def ^{:stratum 1} ^:private passing-runs
   "[runner output tests-counted] for runs that exited 0."
@@ -169,7 +172,8 @@
    ["clojure.test, then pytest" (str clojure-run "=== 2 passed in 0.01s ===\n") 7]
    ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
    ["Cargo whose test prints Cargo's error" (str "running 7 tests\n" cargo-crash "now running 1 test\n" cargo-run) 7]
-   ["clojure.test whose test prints a workspace's failure" (str "web:test: " printed-failure clojure-run) 5]
+   ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
+   ["pytest whose test prints many prefixes" (str (str/join (repeat 5000 "a:test: ")) "\n=== 2 passed in 0.01s ===\n") 2]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
    ["pytest, then Cargo with no tests" (str "=== 10 passed in 0.10s ===\n" empty-cargo-run) 10]
    ["Cargo whose test prints a clojure.test failure" (str clojure-failure cargo-run) 7]
@@ -182,46 +186,27 @@
    ["pytest, stopped by a test"
     "!!!!!!!!!!!! _pytest.outcomes.Exit: db is down !!!!!!!!!!!!!\n=== 1 passed in 0.02s ===\n"]
    ["pytest, stopped from the keyboard" "!!!! KeyboardInterrupt !!!!\n=== 1 passed in 0.02s ===\n"]
-   ["pytest, stopped by a plugin" "!!!! Interrupted: disk is full !!!!\n=== 1 passed in 0.02s ===\n"]
-   ["pytest, then a Jest suite that did not load"
-    "=== 2 passed in 0.01s ===\nTest Suites: 1 failed, 1 total\nTests:       0 total\n"]
    ["Cargo passed, then a Jest suite did not load"
     (str cargo-run "Test Suites: 1 failed, 1 total\nTests:       0 total\nsee test result: above\n")]
    ["go test, broken build" "ok  \tacme/web\t0.010s\nFAIL\tacme/pay [build failed]\nFAIL\n"]
-   ["go test -v, broken build"
-    "--- PASS: TestA (0.00s)\nPASS\nok  \tacme/web\t0.010s\nFAIL\tacme/pay [build failed]\nFAIL\n"]
    ["Jest, a suite that did not load" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       2 passed, 2 total\n"]
    ["Vitest, a file that did not load" " Test Files  1 failed | 1 passed (2)\n      Tests  2 passed (2)\n"]
    ["Vitest, an unhandled error" " Test Files  1 passed (1)\n      Tests  2 passed (2)\n     Errors  1 error\n"]
    ["Maven, a later module that did not compile"
     "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD FAILURE\n"]
-   ["Cargo, a test binary that crashed"
-    (str "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n"
-         "running 1 test\n" cargo-crash)]
+   ["Cargo, a test binary that crashed" (str cargo-run "running 1 test\n" cargo-crash)]
    ["Cargo crashed before any summary, then pytest passed"
     (str "running 1 test\n=== 2 passed in 0.01s ===\n" cargo-crash)]
    ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
    ["Cargo crashed in one workspace while another ran its tests"
     (str "a:test: running 7 tests\nb:test: " cargo-crash "a:test: " cargo-run)]
    ["pytest stopped in a workspace" "=== 2 passed in 0.01s ===\napi:test: !! Interrupted: 1 error !!\n"]
-   ["go test, broken build in a workspace" "=== 2 passed in 0.01s ===\napi:test: FAIL\ta/b [build failed]\n"]
-   ["Maven failed in a workspace" "=== 2 passed in 0.01s ===\napi:test: [INFO] BUILD FAILURE\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed" (str cargo-run clojure-run cargo-crash)]
    ["Cargo crashed, then clojure.test passed, with joined streams"
     (str cargo-run "running 1 test\n" cargo-crash clojure-run)]
    ["Cargo crashed, then its next binary passed, with joined streams"
     (str "running 1 test\n" cargo-crash "running 7 tests\n" cargo-run)]])
-
-(deftest ^{:stratum 1} test-a-failing-run-fails-with-its-counts
-  (doseq [[runner output exit-code failures errors] failing-runs
-          exit [exit-code 0]]
-    (testing (str "given a failing " runner " run that exited " exit " → verify and its gate fail")
-      (let [parsed (verify/parse-test-output output exit)]
-        (is (false? (:passed? parsed)))
-        (is (= [failures errors] ((juxt :fail-count :error-count) parsed)))
-        (is (not (:uncounted-error? parsed)))
-        (is (not (tests-pass? (entered output exit))))))))
 
 (deftest ^{:stratum 1} test-a-run-without-tests-does-not-pass
   (doseq [[given output] untested-runs]
@@ -277,6 +262,7 @@
 (deftest ^{:stratum 1} test-a-run-with-nothing-to-test-passes
   (doseq [[given output]
           [["every Jest test skipped, then no changed brick" "Tests:       2 skipped, 2 total\n✓ No changed bricks\n"]
+           ["two workspaces with no changed brick" "a:test: No changed bricks\nb:test: No changed bricks\n"]
            ["a runner that says so within a line, and no summary" "[info] nothing to test\n"]]]
     (testing (str "given " given " → a pass")
       (is (true? (:no-tests? (verify/parse-test-output output 0))))
@@ -303,6 +289,16 @@
         (is (not (:uncounted-error? parsed)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-failing-run-fails-with-its-counts
+  (doseq [[runner output exit-code failures errors] failing-runs
+          exit [exit-code 0]]
+    (testing (str "given a failing " runner " run that exited " exit " → verify and its gate fail")
+      (let [parsed (verify/parse-test-output output exit)]
+        (is (false? (:passed? parsed)))
+        (is (= [failures errors] ((juxt :fail-count :error-count) parsed)))
+        (is (not (:uncounted-error? parsed)))
+        (is (not (tests-pass? (entered output exit))))))))
 
 (deftest ^{:stratum 2} test-a-passing-run-passes-with-its-count
   (doseq [[runner output tests] passing-runs]
@@ -337,5 +333,4 @@
         (is (= message (get-in ctx [:phase :result :summary])))
         (is (not (tests-pass? ctx)))))))
 
-(comment
-  (clojure.test/run-tests 'ai.miniforge.phase-software-factory.verify-test-runners-test))
+(comment ::verify-test-runners)

@@ -29,7 +29,7 @@ the `:tests-pass` gate fails a run that counted no tests.
    it also catches a runner that stopped before it printed one.
 2. `verify/output.clj` uses the table in place of `parse-cargo`. The output can
    hold several summaries. Any failure among them fails the run, and the tests
-   they count are added up. A Clojure or Rust test can print another runner's
+   and failures they count are added up. A Clojure or Rust test can print another runner's
    output as data, before its own runner's summary. So when such a test ran,
    other runners' output counts only after the last clojure.test or Cargo
    summary. So does a clojure.test failure that no clojure.test summary
@@ -39,7 +39,8 @@ the `:tests-pass` gate fails a run that counted no tests.
    (`gate/test.clj`) accepts either.
 4. Tools such as Turborepo put a workspace's name before each line it prints.
    Verify takes the name off and reads each workspace's lines on their own, so
-   workspaces that print at the same time are not mixed up.
+   workspaces that print at the same time are not mixed up. A workspace's Cargo
+   or clojure.test summary counts wherever it is in the output.
 5. The message for output that verify cannot read names the runners it reads.
 6. The user guide lists the runners, describes `:spec/test-command`, and says
    how to use any other runner.
@@ -97,12 +98,15 @@ the `:tests-pass` gate fails a run that counted no tests.
    colored, crashed, stopped early and with a hidden exit code.
 3. The Jest, Vitest, Go and Maven formats come from each project's reporter
    source. Those tools were not run.
-4. Two sets of 40,000 random command lines over all these runners, with known
-   outcomes, were compared with `main`. No passing run fails. No failed run
+4. Three sets of 40,000 random command lines over all these runners, with known
+   outcomes, were compared with `main`. In one set, workspaces printed at the
+   same time. No passing run fails. No failed run
    passes that `main` fails. The failed runs that pass on both are those of
    limit 3, and a clojure.test run that stopped early after a clean namespace.
-5. The slowest input tried, 10 MB of log lines, took 5.4 s to read under
-   Babashka on a heavily loaded machine. `main` took 1.4 s.
+5. Reading time grows in line with the size of the output. Under Babashka on a
+   heavily loaded machine, 10 MB of log lines took 5.4 s, and 1.4 s on `main`.
+   The slowest input tried, 5 MB of log lines from one workspace, took 2.6 s
+   alone and 7.2 s beside other checks.
 
 ## Deployment Plan
 

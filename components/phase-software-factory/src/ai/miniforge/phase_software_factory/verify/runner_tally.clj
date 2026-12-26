@@ -134,13 +134,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} by-workspace
-  "What each workspace printed in `output`, as one text per prefix, without it.
-   Workspaces can run at once, so their lines can be mixed."
+  "What each workspace printed in `output`: prefix to text without the prefix.
+   Workspaces can run at once, so their lines can be mixed. A line with a second
+   prefix is left out, so what this returns holds no workspaces."
   [output]
-  (->> (re-seq workspace-line-pattern (plain-text output))
-       (group-by second)
-       vals
-       (map #(str/join "\n" (map peek %)))))
+  (update-vals (->> (re-seq workspace-line-pattern (plain-text output))
+                    (remove #(re-find workspace-line-pattern (peek %)))
+                    (group-by second))
+               #(str/join "\n" (map peek %))))
 
 (defn ^{:stratum 2} cargo-tally
   "The tests Cargo's summaries count in `output`, or nil when it has none.
