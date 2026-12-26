@@ -29,11 +29,11 @@ the `:tests-pass` gate fails a run that counted no tests.
    it also catches a runner that stopped before it printed one.
 2. `verify/output.clj` uses the table in place of `parse-cargo`. The output can
    hold several summaries. Any failure among them fails the run, and the tests
-   and failures they count are added up. A Clojure or Rust test can print another runner's
-   output as data, before its own runner's summary. So when such a test ran,
-   other runners' output counts only after the last clojure.test or Cargo
-   summary. So does a clojure.test failure that no clojure.test summary
-   follows.
+   and failures they count are added up. A Clojure or Rust test can print
+   another runner's output as data, before its own runner's summary. So when
+   such a test ran, other runners' output counts only after the last whole
+   clojure.test or Cargo summary. So does a clojure.test failure that no
+   clojure.test summary follows.
 3. `go test` without `-v` prints no test counts, so verify counts packages. Its
    message and metrics name them apart from tests, and the `:tests-pass` gate
    (`gate/test.clj`) accepts either.
@@ -64,8 +64,14 @@ the `:tests-pass` gate fails a run that counted no tests.
 7. A skipped pytest test whose reason says "nothing to test" no longer passes a
    run. Those words count only at the start of a line, after at most a mark or
    a tag such as `[info]`.
-8. A Cargo summary counts only at the start of a line, or behind a workspace's
-   name. Before, it counted anywhere in a line.
+8. A Cargo or clojure.test summary counts only at the start of a line, or
+   behind a workspace's name. Before, Cargo's line and clojure.test's
+   `Ran N tests` counted anywhere in a line.
+9. The `:pass-count` metric of a failing run leaves out the failures. Before,
+   it held every test that ran. clojure.test counts failed assertions, not
+   tests, so for it the metric is the fewest tests that passed.
+10. A run that says "No changed bricks" fails if a workspace in it printed
+    something else and no summary.
 
 ## Limits
 

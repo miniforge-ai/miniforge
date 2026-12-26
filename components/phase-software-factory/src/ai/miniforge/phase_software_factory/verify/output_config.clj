@@ -19,7 +19,7 @@
    namespace; the run's totals are the SUM over every match, never the
    first match alone (series 8, 2026-09-04: the first namespace's
    `Ran 3 tests` stood in for a 911-namespace run)."
-  #"Ran (\d+) tests? containing (\d+) assertions?")
+  #"(?m)^Ran (\d+) tests? containing (\d+) assertions?")
 
 (def ^{:stratum 0} namespace-summary-pattern
   "clojure.test's per-namespace `F failures, E errors.` line, anchored to
@@ -28,10 +28,9 @@
    same numbers, is not counted a second time."
   #"(?m)^(\d+) failures?,\s*(\d+) errors?")
 
-(def ^{:stratum 0} own-summary-pattern
-  "The end of a clojure.test or Cargo summary: clojure.test's counts as in
-   `namespace-summary-pattern`, or Cargo's line for one test binary."
-  #"(?m)^(?:\d+ failures?,\s*\d+ errors?|test result: [^\n]*)")
+(def ^{:stratum 0} cargo-summary-pattern
+  "Cargo's summary of one test binary."
+  #"(?m)^test result: \w+\. \d+ passed; \d+ failed")
 
 (def ^{:stratum 0} no-work-pattern
   "A change-aware runner's claim that the change has nothing to test, at the
@@ -101,5 +100,11 @@
    broken shared namespace fails every test namespace that requires it;
    five shows the pattern without flooding the implementer prompt."
   5)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} own-summary-pattern
+  "A whole clojure.test or Cargo summary, made of the patterns that count it."
+  (re-pattern (str ran-tests-pattern "\\.\\s+" namespace-summary-pattern "|" cargo-summary-pattern)))
 
 (comment ::test-output-contract)

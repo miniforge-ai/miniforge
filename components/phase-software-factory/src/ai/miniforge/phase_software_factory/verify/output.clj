@@ -116,7 +116,7 @@
    prints before its runner's summary, so what looks like another runner's
    output counts only after it, where a later command printed it."
   [output]
-  (peek (str/split output config/own-summary-pattern -1)))
+  (peek (str/split (runner-tally/plain-text output) config/own-summary-pattern -1)))
 
 (defn- ^{:stratum 0} combined-result
   "One result for a run, from those of each summary in its output. The first
@@ -225,7 +225,7 @@
          rests    (runner-tally/by-workspace later)
          prefixed (for [[prefix text] (runner-tally/by-workspace output)]
                     (parse-test-output text (get rests prefix "") exit-code))
-         idle?    (or no-work? (and (seq prefixed) (every? :no-tests? prefixed)))
+         idle?    (if (seq prefixed) (every? :no-tests? prefixed) no-work?)
          results  (cond-> (into own (remove (some-fn :parse-error? :no-tests?)) prefixed)
                     stopped? (conj (parse-unsummarized later exit-code))
                     others?  (conj (parse-tally others output exit-code)))]

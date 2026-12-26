@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-software-factory.verify.runner-tally
   "Count the tests in the summaries of runners other than clojure.test."
-  (:require [clojure.string :as str]))
+  (:require [ai.miniforge.phase-software-factory.verify.output-config :as config]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,13 +55,13 @@
    what it printed stays."
   [text]
   (->> (str/split text #"(?m)^running \d+ tests?$")
-       (map #(peek (str/split % #"(?m)^test result: " -1)))
+       (map #(peek (str/split % config/cargo-summary-pattern -1)))
        (str/join "\n")))
 
 (def ^{:stratum 0} ^:private cargo-format
   "`cargo test --workspace` prints one summary per test binary, and the first
    is often a library with no unit tests."
-  {:summary  #"(?m)^test result: \w+\. \d+ passed; \d+ failed"
+  {:summary  config/cargo-summary-pattern
    :passed   #"(\d+) passed"
    :failures #"(\d+) failed"})
 
@@ -110,7 +111,7 @@
     :errors   #"Errors: (\d+)"
     :broken   #"(?m)^\[INFO\] BUILD FAILURE$"}])
 
-(defn- ^{:stratum 1} plain-text [output]
+(defn ^{:stratum 1} plain-text [output]
   (str/replace (str output) color-code-pattern ""))
 
 (defn- ^{:stratum 1} format-tally
