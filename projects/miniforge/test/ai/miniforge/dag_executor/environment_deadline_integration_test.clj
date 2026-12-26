@@ -559,5 +559,25 @@
     (is (= {:exit-code 3 :stdout "out\n" :stderr "err\n"}
            (select-keys (:data reply) [:exit-code :stdout :stderr])))))
 
+(deftest ^{:stratum 2} exec-in-pod-runs-in-the-callers-workdir-test
+  (let [dir     (temp-dir)
+        cli     (str (kubectl-running-on-host dir))
+        workdir (doto (io/file dir "checkout") .mkdirs)
+        marker  (io/file dir "ran")
+        ;; Long enough not to end a command that starts under load.
+        deadline-ms 30000]
+    (doseq [[label opts] [["a deadline" {:timeout-ms deadline-ms}] ["no deadline" {}]]]
+      (testing (str "given a workdir and " label " → the command runs in it")
+        (let [reply (kubernetes-exec/exec-in-pod cli "ns" "p" "pwd -P" (assoc opts :workdir (str workdir))
+                                                 (System/nanoTime))]
+          (is (= {:exit-code 0 :stdout (str (.getCanonicalPath workdir) "\n")}
+                 (select-keys (:data reply) [:exit-code :stdout]))))))
+    (testing "given a missing workdir → exit 1, and the command does not run"
+      (let [reply (kubernetes-exec/exec-in-pod cli "ns" "p" (str "touch '" marker "'")
+                                               {:timeout-ms deadline-ms :workdir (str (io/file dir "missing"))}
+                                               (System/nanoTime))]
+        (is (= 1 (:exit-code (:data reply))))
+        (is (not (.exists marker)))))))
+
 (comment
   (run-supervised (temp-dir) short-deadline-ms ["sleep" "5"]))

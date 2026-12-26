@@ -3,14 +3,16 @@
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.dag-executor.exec-argv-test
   "`exec-argv` gives the host argv that runs a command in an environment
-   the way `execute!` runs it, for a caller that runs the process itself.
-   No process is started here."
+   the way `execute!` runs it, for a caller that runs the process itself;
+   the Kubernetes workspace commands run in the caller's workdir. No process
+   is started here."
   (:require
    [ai.miniforge.dag-executor.interface :as dag-exec]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
@@ -30,6 +32,23 @@
 
 (defn- ^{:stratum 0} podman-executor []
   (oci-cli/create-oci-cli-executor {:runtime-kind :podman :image "test:latest"}))
+
+(deftest ^{:stratum 0} test-kubernetes-persist-and-restore-run-git-in-the-callers-workdir
+  (let [executor (kubernetes/create-kubernetes-executor {:namespace "capsules"})
+        workdirs (atom [])]
+    (with-redefs [client/get-pod-for-job (fn [& _] (result/ok {:pod-name "pod-1"}))
+                  kubernetes-exec/exec-in-pod (fn [_kubectl _ns _pod _command opts _started]
+                                                (swap! workdirs conj (get opts :workdir ::absent))
+                                                (result/ok {:exit-code 1 :stdout "" :stderr "stop here"}))]
+      (doseq [[label persist!] [["persist" proto/persist-workspace!] ["restore" proto/restore-workspace!]]]
+        (testing (str "given " label " with a workdir → git runs in it")
+          (reset! workdirs [])
+          (persist! executor "job-1" {:branch "task/a" :workdir "/workspace/checkout"})
+          (is (= ["/workspace/checkout"] (distinct @workdirs))))
+        (testing (str "given " label " without one → in the Pod's working directory, not a default path")
+          (reset! workdirs [])
+          (persist! executor "job-1" {:branch "task/a"})
+          (is (= [nil] (distinct @workdirs))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -111,6 +130,10 @@
         (is (= [(client/executable nil) "exec" "pod-8" "-n" "capsules" "-c" "task" "--" "claude" "-p"]
                (argv-of "job-8" {})))
         (is (nil? @until-seen)))
+      (testing "given a workdir → the command runs in it, as execute!"
+        (is (= [(client/executable nil) "exec" "pod-8" "-n" "capsules" "-c" "task" "--"
+                "sh" "-c" kubernetes-exec/run-in-workdir "sh" "/workspace/checkout" "claude" "-p"]
+               (argv-of "job-8" {:workdir "/workspace/checkout"}))))
       (testing "given a job with no pod → the lookup's error"
         (is (= :pod-not-found (get-in (proto/exec-argv executor "job-2" ["claude"] {}) [:error :code]))))
       (testing "given an empty env map → not refused"

@@ -295,7 +295,8 @@
             (let [pod-name (get-in pod-result [:data :pod-name])]
               (swap! pod-cache assoc environment-id pod-name)
               (result/ok {:argv (kubernetes-exec/exec-argv (client/executable kubectl-path) namespace
-                                                           pod-name (some-> until env-deadline/budget-ms) command)}))
+                                                           pod-name (some-> until env-deadline/budget-ms)
+                                                           (:workdir opts) command)}))
             pod-result)))
       (catch InterruptedException interrupted
         (.interrupt (Thread/currentThread))
@@ -369,14 +370,14 @@
         (result/ok {:status :unknown :error (.getMessage e)}))))
 
   ;; K8s persistence: git push (same as Docker). Fleet tier will use object store.
+  ;; Without a :workdir, git runs in the Pod's working directory, which is
+  ;; the environment's workdir (`build-job-spec`).
   (persist-workspace! [this environment-id opts]
-    (let [exec! (fn [cmd] (proto/execute! this environment-id cmd
-                                          {:workdir (get opts :workdir (resources/default-workdir))}))]
+    (let [exec! (fn [cmd] (proto/execute! this environment-id cmd {:workdir (get opts :workdir)}))]
       (workspace/git-persist! exec! opts)))
 
   (restore-workspace! [this environment-id opts]
-    (let [exec! (fn [cmd] (proto/execute! this environment-id cmd
-                                          {:workdir (get opts :workdir (resources/default-workdir))}))]
+    (let [exec! (fn [cmd] (proto/execute! this environment-id cmd {:workdir (get opts :workdir)}))]
       (workspace/git-restore! exec! opts))))
 
 ;------------------------------------------------------------------------------ Layer 2
