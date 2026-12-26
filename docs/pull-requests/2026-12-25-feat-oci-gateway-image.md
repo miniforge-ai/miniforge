@@ -39,7 +39,10 @@ name, so only the executor's build may be run. This PR therefore takes the image
       the id only once `present?` finds it with `image inspect`. The image can be removed (`rmi`, a prune), or
       the runtime can reach another store, such as rootless and rootful Podman or another connection, which the
       descriptor does not name. A miss drops the id and builds again. A failed build is not kept, so the next
-      acquisition builds again.
+      acquisition builds again. A build's id, from its own build or one it joined, is returned only once `present?`
+      finds it in the store the runtime reaches then, since the runtime can have moved to another store during the
+      build. Otherwise the acquisition fails with `:egress/gateway-image-failed`, and the next one finds the kept id
+      missing and builds again.
    2. `claim!` starts or joins the build under one lock, so one build runs per key at a time, on its own thread. It
       starts one only when the key's entry is still the one the caller found missing; when another build stored an
       entry after the caller's lookup, the caller checks that entry instead. Each build stores a new map, so this
@@ -55,12 +58,15 @@ name, so only the executor's build may be run. This PR therefore takes the image
       the iidfile and removes the directory. A throw before that removes it through `resource-cleanup`'s
       `after-failure!` and propagates, the removal's own failure suppressed on it. A removal that fails after the
       build returned keeps the build's result, success or failure, with the removal's message under `:cleanup`;
-      an Error or interrupt from the removal propagates.
+      an Error or interrupt from the removal propagates. A build an interrupt ended (exit 130, the flag set again)
+      throws an `InterruptedException` with the flag still set, which `claim!` propagates, and is no build failure.
    4. `image-id`: the `sha256:<64 hex>` id in iidfile text. Podman 5.8.3 writes the prefixed form, and a bare
       id is prefixed.
    5. A build that fails, or writes no id, fails with `:egress/gateway-image-failed` before anything else of
       the launch exists.
-5. `runtime/messages/en-US.edn`: the build failure messages.
+   6. `present?`: an `image inspect` an interrupt ended throws the same way, so an interrupted acquisition keeps the
+      kept id and starts no build.
+5. `runtime/messages/en-US.edn`: the build failure messages, the store refusal's reason and the interrupt's message.
 6. `components/dag-executor/deps.edn` adds `resource-cleanup`, which `gateway_image.clj` and the existing
    `worktree/boundary/submodules.clj` require. The workspace's `:dev` and `:test` aliases put every component on
    the classpath, which hid the missing entry. resource-cleanup depends only on slingshot, so no cycle forms.
@@ -94,7 +100,11 @@ name, so only the executor's build may be run. This PR therefore takes the image
    8. The gateway Dockerfile's `FROM` and babashka `ARG`s equal the clojure image's. It has no `COPY` or `ADD`,
       and its user is 1000:1000.
    9. Acceptance item 42, the build side: with an image already tagged with the gateway's name, the first call
-      still builds and returns the build's id, and the only lookup is of that id. The next PR's sidecar runs it.
+      still builds and returns the build's id, and every lookup is of that id. The next PR's sidecar runs it.
+   10. An `image inspect` an interrupt ends propagates the interrupt, its flag set, keeps the kept id and starts no
+       build. A build an interrupt ends throws the interrupt, its flag set, and removes its directory. A build that
+       ran in one store and is joined from another, after the runtime moved, is refused; the next call in the new
+       store builds there and gets the id. The fake build now puts its image in the store, as a real one does.
 2. `dockerfile-pins-test` reads the gateway Dockerfile through `images/entry`, finds its download pinned and
    checked, and keeps #3318's check of one babashka version across images. `images-test`: `:gateway` is fully
    qualified and has its Dockerfile, and a test fails if it goes back into `task-runner-images`.
@@ -117,6 +127,8 @@ name, so only the executor's build may be run. This PR therefore takes the image
    gives up after 5 s, so a wait that gives up fails its test. The one poll left, for the build thread's `BLOCKED`
    state in the claim-lock test, is bounded at 5000 reads a millisecond apart, since no event signals a thread's
    state.
+8. Each of the review fixes' mutants failed the tests: the interrupt check dropped from `present?`, or from `build!`,
+   and a completed build's id returned without `present?`.
 
 ## Deployment Plan
 

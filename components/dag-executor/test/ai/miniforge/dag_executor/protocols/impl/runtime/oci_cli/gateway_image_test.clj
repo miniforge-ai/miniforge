@@ -39,8 +39,9 @@
 (defn- ^{:stratum 0} fake-build
   "A `run-runtime-timed` that records each build's args and the context's
    files, and writes `iid-text` to the `--iidfile` path when given one. An
-   `image inspect` finds an image when `present` holds true, and a build
-   first waits up to 5 s on `gate` when given one."
+   `image inspect` finds an image when `present` holds true, which a build
+   that exits 0 sets, as a build puts its image in the store. A build first
+   waits up to 5 s on `gate` when given one."
   ([calls exit iid-text] (fake-build calls exit iid-text (atom true) nil))
   ([calls exit iid-text present gate]
    (fn [_timeout _descriptor & args]
@@ -51,7 +52,15 @@
          (swap! calls conj {:args (vec args) :context (sort (map #(.getName ^java.io.File %) (.listFiles ctx)))})
          (when iid-text
            (spit (second (drop-while #(not= "--iidfile" %) args)) iid-text))
+         (when (zero? exit) (reset! present true))
          {:exit exit :out "" :err (if (zero? exit) "" "FAKE build error\n")})))))
+
+(defn- ^{:stratum 0} interrupted-command
+  "A `run-runtime-timed` an interrupt ends, as the real one returns: exit
+   130 with the thread's interrupt flag set again."
+  [& _]
+  (.interrupt (Thread/currentThread))
+  {:exit 130 :out "" :err "FAKE interrupted"})
 
 (defn- ^{:stratum 0} ensure!
   "`ensure-image!` with a wait no fake build outlasts."
@@ -106,7 +115,7 @@
         (is (= {:image id :built? true} (:data (ensure! podman))) "the first call builds whatever the store holds")
         (is (= {:image id :built? false} (:data (ensure! podman))))
         (is (= 1 (count @calls)))
-        (is (= [id] @looked) "the only lookup is of the build's own id")))))
+        (is (= [id id] @looked) "every lookup is of the build's own id: once it ends, then on reuse")))))
 
 (deftest ^{:stratum 1} test-a-kept-id-the-store-no-longer-holds-is-built-again
   (let [calls   (atom [])
@@ -194,6 +203,68 @@
       (is (empty? @gateway-image/builds))
       (ensure! podman)
       (is (= 2 @starts) "the next acquisition builds again"))))
+
+(deftest ^{:stratum 1} test-an-interrupted-lookup-propagates-and-keeps-the-id
+  (let [calls (atom [])]
+    (with-redefs [process/run-runtime-timed (fake-build calls 0 id)]
+      (ensure! podman))
+    (let [kept     @gateway-image/built-ids
+          [e flag] (with-redefs [process/run-runtime-timed interrupted-command]
+                     [(try (ensure! podman) nil (catch InterruptedException e e)) (Thread/interrupted)])]
+      (testing "given an image inspect an interrupt ends → the interrupt propagates, its flag set"
+        (is (instance? InterruptedException e))
+        (is flag))
+      (testing "given the same lookup → the kept id stays and no build starts"
+        (is (= kept @gateway-image/built-ids))
+        (is (empty? @gateway-image/builds))
+        (is (= 1 (count @calls)))))))
+
+(deftest ^{:stratum 1} test-an-interrupted-build-propagates-and-removes-its-directory
+  (let [dirs     (atom [])
+        [e flag] (with-redefs [process/run-runtime-timed (fn [t d & args]
+                                                           (swap! dirs conj (.getParentFile (io/file (last args))))
+                                                           (apply interrupted-command t d args))]
+                   [(try (gateway-image/build! podman (.getBytes "FROM scratch\n")) nil
+                         (catch InterruptedException e e))
+                    (Thread/interrupted)])]
+    (testing "given a build an interrupt ends → it throws the interrupt, its flag set, not a build failure"
+      (is (instance? InterruptedException e))
+      (is flag))
+    (testing "given the same build → its context directory is removed"
+      (is (= 1 (count @dirs)))
+      (is (not (.exists ^java.io.File (first @dirs)))))))
+
+(deftest ^{:stratum 1} test-a-joined-build-from-another-store-is-refused-then-built-there
+  (let [store          (atom :a)
+        stores         (atom #{})
+        builds-run     (atom 0)
+        gate           (promise)
+        claim          gateway-image/claim!
+        claims         (atom 0)
+        second-claimed (promise)]
+    (with-redefs [process/run-runtime-timed (fn [_t _d & args]
+                                              (if (= ["image" "inspect"] (take 2 args))
+                                                {:exit (if (@stores @store) 0 1) :out "" :err ""}
+                                                (let [in @store]
+                                                  (when (= 1 (swap! builds-run inc)) (deref gate 5000 nil))
+                                                  (spit (second (drop-while #(not= "--iidfile" %) args)) id)
+                                                  (swap! stores conj in)
+                                                  {:exit 0 :out "" :err ""})))
+                  gateway-image/claim!      (fn [k kept build]
+                                              (let [f (claim k kept build)]
+                                                (when (= 2 (swap! claims inc)) (deliver second-claimed true))
+                                                f))]
+      (is (= :egress/gateway-image-building (get-in (gateway-image/ensure-image! podman 10) [:error :code]))
+          "the first acquisition leaves its build running in store a")
+      (reset! store :b)
+      (let [joined (future (ensure! podman))]
+        (deref second-claimed 5000 nil)
+        (deliver gate true)
+        (testing "given a build that ran in store a, joined from store b → refused, since b lacks its id"
+          (is (= :egress/gateway-image-failed (get-in (deref joined 5000 nil) [:error :code]))))
+        (testing "given the next acquisition in store b → it builds there and gets the id"
+          (is (= {:image id :built? true} (:data (ensure! podman))))
+          (is (= 2 @builds-run)))))))
 
 (deftest ^{:stratum 1} test-an-error-in-the-build-propagates-and-is-not-kept
   (with-redefs [process/run-runtime-timed (fn [& _] (throw (AssertionError. "FAKE fatal")))]
