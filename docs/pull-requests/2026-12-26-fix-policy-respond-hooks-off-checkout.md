@@ -31,15 +31,19 @@ repository.
 |------|--------|
 | `cli/main/commands/pr_policy_respond.clj` | Its own `checkout-pr!` is gone. A new step asks gh about the PR's head, refuses a fork's PR and one gh cannot tell about, and passes the head to `pr-checkout`. |
 | `messages/en-US.edn` | Two refusals. The checkout messages no longer name `gh pr checkout`. |
-| `pr_policy_respond_test.clj` | Covers the refusals, the arguments of the checkout, a failed checkout, the summary's commit, and a step that throws. |
+| `pr_policy_respond_test.clj` | Covers the refusals, the arguments of the checkout, the repository gh asks about, a failed checkout, the summary's commit, and a step that throws. |
 | `typed_defaults_test.clj` | Its test of the summary's commit moves to the file above. |
 | `work/` | The spec moves to `work/done/`. |
 
 The file had four layers, and the limit is three. The commit text is now part of
 `print-summary!`, which takes one layer out.
 
-The outer catch is now slingshot's `try+` (rule 211), and it also catches an
-`Error`, as `mf pr review` does.
+The outer catch is now slingshot's `try+` (rule 211). As before, a JVM `Error` is
+thrown on.
+
+gh reads and answers the comments in the repository of the PR's URL, through the
+`in-repository-of` of #3465. With `GH_REPO` or `GH_HOST` naming another repository,
+the command would otherwise check out one PR and answer the comments of another.
 
 ## Known limits
 
@@ -51,9 +55,9 @@ it does with hooks defined in git config, and with `push.default`, belongs to #2
 
 ## Testing Plan
 
-1. `pr_policy_respond_test` (5 tests, 21 assertions) and `typed_defaults_test` pass
+1. `pr_policy_respond_test` (5 tests, 22 assertions) and `typed_defaults_test` pass
    under Babashka. CI runs them on the JVM.
-2. Eleven deliberate breakages of the command each fail a test.
+2. Fourteen deliberate breakages of the command each fail a test.
 3. #3458 tests the checkout itself against real repositories, with a PR that brings
    a hook.
 

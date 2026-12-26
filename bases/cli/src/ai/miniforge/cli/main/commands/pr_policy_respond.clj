@@ -33,7 +33,9 @@
    The PR is checked out through `pr-checkout`, with git hooks off. It
    prints git's or gh's own error before the one the command ends on. A
    fork's PR is refused before that, as `pr respond` does: the command
-   pushes to the PR's branch, which is not in this repository."
+   pushes to the PR's branch, which is not in this repository. The
+   comments are read and answered in the PR's repository too, whatever gh
+   would choose."
   (:require
    [clojure.string :as str]
    [ai.miniforge.cli.main.commands.pr-checkout :as pr-checkout]
@@ -143,22 +145,23 @@
   "Step 5: hand off to the deterministic responder. Its DAG-result
    becomes `:result` on the ctx — the finalize step decides whether
    to render summary or failure."
-  [{:keys [error cwd number comments] :as ctx}]
+  [{:keys [error cwd pr number comments] :as ctx}]
   (if error
     ctx
     (assoc ctx :result
-           (pr-lifecycle/respond-to-policy-comments! cwd number comments))))
+           (pr-checkout/in-repository-of
+            pr #(pr-lifecycle/respond-to-policy-comments! cwd number comments)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} pr-policy-fetch-comments!
   "Step 4: pull every PR comment via pr-lifecycle."
-  [{:keys [error cwd number branch] :as ctx}]
+  [{:keys [error cwd pr number branch] :as ctx}]
   (if error
     ctx
     (do
       (display/print-info (messages/t :pr/policy-respond-on-branch {:branch branch}))
-      (if-let [comments (fetch-comments cwd number)]
+      (if-let [comments (pr-checkout/in-repository-of pr #(fetch-comments cwd number))]
         (assoc ctx :comments comments)
         (assoc ctx :error {:kind :fetch-failed :n number})))))
 
@@ -182,9 +185,9 @@
 
    Any step may attach `:error {:kind ... :n? ...}` to the ctx — later
    steps then short-circuit and `pr-policy-finalize!` prints the
-   one the command ends on. Anything thrown is caught here and
-   rendered as the generic `pr/policy-respond-failed` message with
-   `:code \"exception\"`."
+   one the command ends on. Anything thrown but a JVM `Error` is caught
+   here and rendered as the generic `pr/policy-respond-failed` message
+   with `:code \"exception\"`."
   [opts]
   (try+
     (-> {:opts opts}
@@ -194,6 +197,7 @@
         pr-policy-fetch-comments!
         pr-policy-respond!
         pr-policy-finalize!)
+    (catch Error fatal (throw fatal))
     (catch Object caught
       (display/print-error
        (messages/t :pr/policy-respond-failed
