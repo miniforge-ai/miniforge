@@ -101,6 +101,8 @@
   (testing "an owner/repo URL in any push form → <owner>:<branch>"
     (doseq [url ["git@github.com:o-1/r.git"
                  "github.com:o-1/r.git"
+                 "git@x:o-1/r.git"
+                 "git+ssh://git@github.com/o-1/r.git"
                  "ssh://git@github.com/o-1/r.git"
                  "ssh://git@ssh.github.com:443/o-1/r.git"
                  "https://ghe.example.com:8443/o-1/r.git"

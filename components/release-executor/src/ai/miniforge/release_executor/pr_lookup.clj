@@ -61,12 +61,12 @@
 (defn- ^{:stratum 0} url-repository
   "The `<owner>/<name>` that a git URL of that path names, without a `.git`
    suffix, or nil. Any host and port will do, and scp-style SSH needs no
-   user, since ssh's own config can give one. A one-letter host is a
-   Windows drive, as git reads it. An owner can hold a `_`: a managed
-   user's login does."
+   user, since ssh's own config can give one. A lone letter before the `:`
+   is then a Windows drive, as git reads it. An owner can hold a `_`: a
+   managed user's login does."
   [url]
-  (some->> (or (re-matches #"(?i)(?:https?|ssh|git)://[^/]+/(.+)" (str url))
-               (re-matches #"(?:[^@/]+@)?[^@:/]{2,}:/?([^/].*)" (str url)))
+  (some->> (or (re-matches #"(?i)(?:https?|ssh|git|git\+ssh|ssh\+git)://[^/]+/(.+)" (str url))
+               (re-matches #"(?:[^@/]+@[^@:/]+|[^@:/]{2,}):/?([^/].*)" (str url)))
            second
            (re-matches #"([A-Za-z0-9][A-Za-z0-9_-]*/[^/]+?)(?:\.git)?/?")
            second))
