@@ -36,7 +36,9 @@
    "Content-Security-Policy" (str "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                   "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")})
 
-(def ^{:private true :stratum 0} refresh-seconds 3)
+(def ^{:private true :stratum 0} refresh-seconds
+  "`:refresh` while work is pending; `:idle-refresh` keeps ages and lifetimes true."
+  {:refresh 3 :idle-refresh 60})
 
 (def ^{:private true :stratum 0} assets
   {"/assets/portal.css" "text/css; charset=utf-8" "/assets/portal.mjs" "text/javascript; charset=utf-8"})
@@ -45,8 +47,8 @@
 
 (defn- ^{:stratum 1} page [{:keys [clock]} session {:keys [request-method uri query-string]}]
   (let [scope (client/capabilities session)
-        context {:session session :now (clock) :query (request/fields query-string)
-                 :scope (when-not (client/problem scope) scope) :refresh refresh-seconds}
+        context (merge refresh-seconds {:session session :now (clock) :query (request/fields query-string)
+                                        :scope (when-not (client/problem scope) scope)})
         [respond params] (routes/route request-method uri)]
     (cond
       (client/problem scope) (answers/problem context (client/problem scope))

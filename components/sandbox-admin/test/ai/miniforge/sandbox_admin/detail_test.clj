@@ -52,8 +52,9 @@
                   "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/" "Open preview pv-1"]]
       (is (browser/shows? page text) text))
     (is (browser/shows? page "data-status=\"env-1\" data-words=\"Ready, Access active\"") "the refresh module announces a change of this")
-    (is (not (browser/shows? page "data-refresh")) "a settled page is not reread")
-    (is (not (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh")))))
+    (is (browser/shows? page "data-refresh=\"60\"") "a settled page is reread slowly, so its ages stay true")
+    (is (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh=\"60\""))
+    (is (browser/shows? (browser/visit (second (browser/opened samples/environment)) "/") "data-refresh=\"60\""))))
 
 (deftest ^{:stratum 1} what-was-not-observed-is-not-claimed
   (doseq [[changes text] [[{:isolation {:requested "dedicated-kernel"}} "Observed: not verified yet"]

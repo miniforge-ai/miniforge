@@ -101,9 +101,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} listing [{:keys [now scope]} {:keys [environments nextCursor]}]
+(defn ^{:stratum 2} listing [{:keys [now scope idle-refresh]} {:keys [environments nextCursor]}]
   (parts/page
-   {:scope scope :title (t :nav/environments) :current :environments}
+   {:scope scope :title (t :nav/environments) :current :environments :refresh idle-refresh}
    (cond
      (seq environments)
      [:table.environments
@@ -115,10 +115,10 @@
    (when nextCursor [:p [:a {:href (str "/?cursor=" nextCursor)} (t :list/more)]])))
 
 (defn ^{:stratum 2} detail
-  [{:keys [now scope refresh]} {:keys [state access expiresAt project owner definition isolation data cost cleanup observedAt] :as env}]
+  [{:keys [now scope refresh idle-refresh]} {:keys [state access expiresAt project owner definition isolation data cost cleanup observedAt] :as env}]
   (parts/page
    {:scope scope :title (:name env) :current :environments
-    :refresh (when (pending? env) refresh)}
+    :refresh (if (pending? env) refresh idle-refresh)}
    [:p.cluster [:span (parts/announced (:environmentId env) (text/label :state state) (text/label :access access))
                  (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]

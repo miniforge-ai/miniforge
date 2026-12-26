@@ -19,6 +19,7 @@ An operator needs to tell a requested property from an observed one, and a finis
 
 - Add the environment page and the operation page, and link the list to the first.
 - Reread a page every three seconds while its work is pending. Keep focus and announce a change of state.
+- Reread a settled environment and the list every minute, and when their tab comes back into view, so that ages stay true.
 - Say so when the connection is lost. Reload the whole page when access ends.
 
 What each part of the pages is for:
