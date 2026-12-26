@@ -54,10 +54,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} repository-coordinates
+  "The GitHub owner and repository of origin's URL, once git has applied
+   the URL rules in its config, as it does when it fetches."
   [run-command worktree-path]
   (dag/when-let-ok
    [result (run-command
-            ["git" "config" "--get" "remote.origin.url"] worktree-path)]
+            ["git" "remote" "get-url" "origin"] worktree-path)]
     (parse-repository-coordinates (get (:data result) :output ""))))
 
 (defn- ^{:stratum 1} review-comment-root-id

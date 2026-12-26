@@ -15,7 +15,7 @@ which runs git with hooks off. Second of three PRs for #3059. `checkout-pr!` als
 refuses a branch whose name git would read as an option.
 
 Miniforge wrote this PR from the spec `pr-checkout-hooks-off.spec.edn`. The review
-changed five things (see Changes in Detail).
+changed six things (see Changes in Detail).
 
 ## Motivation
 
@@ -31,6 +31,8 @@ checkout. With a relative `core.hooksPath`, both ran hook files the PR brought.
 | `messages/en-US.edn` | The reason for that refusal. |
 | `pr_respond_test.clj`, `execution_mode_test.clj` | They stub `pr-checkout`. |
 | `pr_checkout_integration_test.clj` | A test of the refusal. |
+| `pr_lifecycle/github_review_threads.clj` | The repository of the review threads comes from `git remote get-url origin`, not from the raw `remote.origin.url`. |
+| `github_review_threads_integration_test.clj` | New: that look-up with an origin whose URL git rewrites. |
 
 `pr-respond-cmd` moves up a layer in the file, since it no longer calls another
 function of that layer. Its body changes only where it calls `pr-checkout`, which
@@ -54,6 +56,10 @@ The review changed these things in what Miniforge wrote:
 5. The checkout gives git the branch by its short name. Git's own commands do not
    make a branch whose name starts with a dash, but a push can. `git checkout` would
    take such a name for an option.
+6. The checkout goes by origin's URL after the URL rules in git's config
+   (`insteadOf`), but the look-up of a comment's thread went by the URL as written.
+   With an origin like `gh:o/r`, the comment was answered and its thread stayed open.
+   Both now go by the URL after the rules.
 
 ## Known limits
 
@@ -64,7 +70,8 @@ why the command refuses a fork's PR.
 ## Testing Plan
 
 1. `pr_respond_test` and `execution_mode_test` pass under Babashka: 5 tests, 23
-   assertions. CI runs them on the JVM.
+   assertions. So do `github_test` and the new look-up test, which fails with the old
+   look-up. CI runs them on the JVM.
 2. All 17 tests of `pr_checkout_integration_test` pass on the merge with `main`. They
    check out and push against real local repositories.
 3. The new one, `test-a-branch-that-git-reads-as-an-option-is-refused`, fails without
