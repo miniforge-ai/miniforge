@@ -40,6 +40,14 @@
   (anomaly/anomaly :invalid-input "The GitHub token from :execution/opts is not a non-blank string"
                    {:type :release/invalid-token :token/source :execution/opts}))
 
+(def ^{:stratum 0} ^:private ghes-host
+  "A GitHub Enterprise Server host."
+  "ghes.example.com")
+
+(def ^{:stratum 0} ^:private ghes-origin
+  "An origin on `ghes-host`."
+  "https://ghes.example.com/o/r.git")
+
 (defn- ^{:stratum 0} step-order
   "The steps RUN-RELEASE reaches before its first failure, in order: the
    input check, the token scope, the gh check and the prepared check are
@@ -68,9 +76,10 @@
 
 (defn- ^{:stratum 0} sandbox-release
   "Scope and check a sandbox release whose origin is ORIGIN-URL (nil: no
-   origin), with GITHUB-TOKEN, `token` when not given. Returns the state
-   and each [command opts] the executor ran."
-  [origin-url & {:keys [github-token] :or {github-token token}}]
+   origin), with GITHUB-TOKEN, `token` when not given, opening a PR
+   unless CREATE-PR? is false. Returns the state and each [command opts]
+   the executor ran."
+  [origin-url & {:keys [github-token create-pr?] :or {github-token token create-pr? true}}]
   (let [calls (atom [])
         exec  (reify dag/TaskExecutor
                 (executor-type [_] :mock)
@@ -80,7 +89,7 @@
                             {:exit-code (if origin-url 0 2) :stdout (str origin-url "\n") :stderr ""}
                             {:exit-code 0 :stdout "Logged in" :stderr ""}))))
         state (-> {:executor exec :environment-id "env" :worktree-path "/tmp/wt"
-                   :create-pr? true :github-token github-token}
+                   :create-pr? create-pr? :github-token github-token}
                   core/step-validate-inputs
                   core/step-scope-github-token
                   core/step-check-gh-auth)]
@@ -88,20 +97,26 @@
 
 (defn- ^{:stratum 0} host-release
   "Scope and check a host release whose origin is ORIGIN-URL (nil: no
-   origin), with GITHUB-TOKEN, `token` when not given. Returns the state
-   and the [argv opts] `gh auth status` ran with."
-  [origin-url & {:keys [github-token] :or {github-token token}}]
-  (let [seen (atom nil)]
-    (with-redefs [git/exec!         (fn [_ _] (if origin-url
-                                                {:success? true :output origin-url}
-                                                {:success? false :output "" :error "No such remote"}))
+   origin), with GITHUB-TOKEN, `token` when not given, opening a PR
+   unless CREATE-PR? is false, and URL-READ, when given, as the result of
+   reading origin's URL. Returns the state, the [argv opts] `gh auth
+   status` ran with, and the timeout of each read of origin's URL."
+  [origin-url & {:keys [github-token url-read create-pr?] :or {github-token token create-pr? true}}]
+  (let [seen  (atom nil)
+        reads (atom [])]
+    (with-redefs [git/bounded-exec! (fn [_ _ timeout-ms]
+                                      (swap! reads conj timeout-ms)
+                                      (or url-read
+                                          (if origin-url
+                                            {:success? true :output origin-url}
+                                            {:success? false :output "" :error "No such remote"})))
                   fs/which          (constantly "/usr/bin/gh")
                   shell/run-bounded (fn [argv opts] (reset! seen [argv opts]) {:exit 0 :out "Logged in" :err ""})]
-      (let [state (-> {:worktree-path "/tmp/wt" :create-pr? true :github-token github-token}
+      (let [state (-> {:worktree-path "/tmp/wt" :create-pr? create-pr? :github-token github-token}
                       core/step-validate-inputs
                       core/step-scope-github-token
                       core/step-check-gh-auth)]
-        [state @seen]))))
+        [state @seen @reads]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -195,5 +210,37 @@
         (is (nil? (:github-token state)) (pr-str url))
         (is (some? argv) (pr-str url))
         (is (nil? (:extra-env opts)) (pr-str url))))))
+
+(deftest ^{:stratum 1} test-a-pr-release-with-no-token-checks-its-origins-login
+  (testing "given a PR to open, no token and a GitHub Enterprise Server origin →
+            origin's URL is read, and gh's login is checked for that host alone"
+    (let [[state calls] (sandbox-release ghes-origin :github-token nil)]
+      (is (some #(str/includes? (first %) "get-url") calls))
+      (is (= ghes-host (:pr-host state)))
+      (is (= (str "gh auth status --hostname " ghes-host) (first (auth-call calls)))))
+    (let [[state [argv] reads] (host-release ghes-origin :github-token nil)]
+      (is (= [git/config-list-timeout-ms] reads))
+      (is (= ghes-host (:pr-host state)))
+      (is (= ["gh" "auth" "status" "--hostname" ghes-host] argv)))))
+
+(deftest ^{:stratum 1} test-a-release-with-no-token-and-no-pr-reads-no-origin
+  (testing "given no token and no PR to open → origin's URL is not read, and no
+            :pr-host is set"
+    (let [[state calls] (sandbox-release ghes-origin :github-token nil :create-pr? false)]
+      (is (not-any? #(str/includes? (first %) "get-url") calls))
+      (is (not (contains? state :pr-host))))
+    (let [[state _ reads] (host-release ghes-origin :github-token nil :create-pr? false)]
+      (is (empty? reads))
+      (is (not (contains? state :pr-host))))))
+
+(deftest ^{:stratum 1} test-a-stopped-origin-read-fails-the-release
+  (testing "given a host read of origin's URL stopped at its deadline or interrupted →
+            the release fails with the read's error, and gh is not checked"
+    (doseq [stop [:timed-out? :interrupted?]]
+      (let [[state [argv] reads] (host-release "https://github.com/o/r.git"
+                                               :url-read {:success? false :output "" :error (name stop) stop true})]
+        (is (= [git/config-list-timeout-ms] reads) (pr-str stop))
+        (is (= {:type :origin-read-stopped :message (name stop)} (:failure state)) (pr-str stop))
+        (is (nil? argv) (pr-str stop))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.release-executor.github-token-scope-test))

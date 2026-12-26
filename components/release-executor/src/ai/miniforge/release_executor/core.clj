@@ -445,16 +445,29 @@
 
    A token that is an anomaly, as the release phase gives a refused one,
    fails the release with its type and text when the host is github.com,
-   where it would be used, and is dropped for any other host."
+   where it would be used, and is dropped for any other host. On the
+   host, the read is bounded by `git/config-list-timeout-ms`, and one
+   stopped at that deadline or interrupted fails the release.
+
+   STATE with no :github-token and no PR to open (:create-pr? false) is
+   returned as it is, and no URL is read. A token needs the read, since
+   the push uses it with or without a PR. A PR needs it too, token or
+   not: `step-check-gh-auth` checks gh's login for :pr-host alone, and
+   without one for every host gh has a login for."
   [state]
-  (if (failed? state)
+  (if (or (failed? state)
+          (and (nil? (:github-token state)) (not (:create-pr? state))))
     state
     (let [url-r (if (:host-mode? state)
-                  (git/exec! (:worktree-path state) ["git" "remote" "get-url" "origin"])
+                  (git/bounded-exec! (:worktree-path state) ["git" "remote" "get-url" "origin"]
+                                     git/config-list-timeout-ms)
                   (sandbox/exec! (:executor state) (:environment-id state) "git remote get-url origin"))
           host  (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))
           token (:github-token state)]
       (cond
+        (or (:timed-out? url-r) (:interrupted? url-r))
+        (fail state :origin-read-stopped (:error url-r))
+
         (not= push-auth/trusted-host host)
         (dissoc (assoc state :pr-host host) :github-token)
 
