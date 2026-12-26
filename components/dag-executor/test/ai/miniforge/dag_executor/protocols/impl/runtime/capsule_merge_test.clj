@@ -97,12 +97,15 @@
 
 (defn- ^{:stratum 1} bootstrap-fake
   "exec-in-container for a bootstrap: clone and config succeed, the
-   workspace's `rev-parse HEAD` gives `head-after`, and the rest is `git`'s."
-  [calls git head-after]
+   lookup of the checked-out branch prints `default` (main unless given),
+   the branch a clone with no --branch checks out, the workspace's
+   `rev-parse HEAD` gives `head-after`, and the rest is `git`'s."
+  [calls git head-after & {:keys [default] :or {default "main"}}]
   (fn [_d _c cmd _opts _started]
     (swap! calls conj cmd)
     (cond
       (some #{"clone" "config"} cmd) (ok 0 "")
+      (some #{"for-each-ref"} cmd) (ok 0 (str default "\n"))
       (= ["rev-parse" "HEAD"] (take-last 2 cmd)) (ok 0 (str head-after "\n"))
       :else (git cmd))))
 
@@ -298,6 +301,32 @@
                                                   :workspace/merge-parents [main p2]})]
           (is (= [main p2] (get-in r [:data :merged-parents])))
           (is (= "main" (get-in r [:data :base-branch]))))))))
+
+(deftest ^{:stratum 2} test-a-bootstrap-naming-no-branch-merges-into-the-remote-s-default
+  (let [develop {:branch "develop" :commit-sha (sha "a")}
+        boot    (fn [calls parents]
+                  (with-redefs [oci-git/resolve-git-token   (fn [_url _opts] nil)
+                                oci-ctr/container-git-count (fn [_ _ _] 0)
+                                oci-ctr/exec-in-container   (bootstrap-fake calls (fake-git) (sha "f")
+                                                                            :default "develop")]
+                    (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
+                                                     {:repo-url "https://github.com/o/r.git"
+                                                      :workspace/merge-parents parents})))]
+    (testing "given no :branch, a remote whose default is develop, and develop
+              as the first parent → the merge runs into develop, the
+              :base-branch"
+      (let [r (boot (atom []) [develop p2])]
+        (is (= [develop p2] (get-in r [:data :merged-parents])) (pr-str r))
+        (is (= "develop" (get-in r [:data :base-branch])))))
+    (testing "given no :branch, a default of develop, and another first parent
+              → :merge-parent-invalid naming develop as the checked-out
+              branch, and no merge"
+      (let [calls (atom [])
+            r     (boot calls [p1 p2])]
+        (is (= :merge-parent-invalid (get-in r [:error :code])))
+        (is (= (messages/t :oci/merge-first-parent-mismatch {:first "task/p1" :branch "develop"})
+               (get-in r [:error :message])))
+        (is (not-any? #(some #{"merge"} %) @calls))))))
 
 (deftest ^{:stratum 2} test-bootstrap-returns-the-merge-s-error
   (testing "given a merge that conflicts → the bootstrap's error is the

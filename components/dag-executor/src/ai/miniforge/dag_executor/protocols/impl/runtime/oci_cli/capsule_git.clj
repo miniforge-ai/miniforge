@@ -262,7 +262,9 @@
    With `:workspace/merge-parents`, every parent of a DAG task, the
    clone's branch is the first, and `capsule-merge/merge-parents!` merges
    the others after the git identity is set, so :base-sha is the merge
-   commit and the result carries :merged-parents. Those parents with no
+   commit and the result carries :merged-parents. The clone's branch is
+   the base branch, looked up first when the run names none, so the first
+   parent must be the remote's default then. Those parents with no
    repo-url to clone are an error, not a no-op."
   [descriptor container-name workdir env-config]
   (if-let [{:keys [repo-url https-url] :as remote} (git-remote env-config)]
@@ -274,7 +276,7 @@
                                     :error-prefix (messages/t :oci/bootstrap-failed)
                                     :sanitize? true)
           clone-cmd (clone-command branch clone-url workdir)
-          result (-> (cond
+          base   (-> (cond
                        (result/err? auth) auth
                        auth (credential-git-check (exec! ["git" "--version"]))
                        :else (result/ok nil))
@@ -286,25 +288,25 @@
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"]))
                      (chain-container-command
-                      ;; The branch the clone checked out, its default included.
-                      #(capsule-merge/merge-parents! descriptor container-name workdir
-                                                     (assoc env-config :branch branch))))]
-      (if (result/err? result)
-        result
-        (let [base  (cloned-base-branch branch
-                                        (when-not branch
-                                          (exec! (into ["git" "-C" workdir] checked-out-branch-command)))
-                                        repo-url)
-              sha-r (when (result/ok? base) (exec! ["git" "-C" workdir "rev-parse" "HEAD"]))]
-          (cond
-            (result/err? base) base
-            ;; RESULT is merge-parents!'s, the last step: nil data, or
-            ;; the parents it merged.
-            (result/ok? sha-r) (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
-                                 (result/ok (merge (cond-> {:base-branch (:data base) :clone-url clone-url}
-                                                     (seq base-sha) (assoc :base-sha base-sha))
-                                                   (:data result))))
-            :else sha-r))))
+                      #(cloned-base-branch branch
+                                           (when-not branch
+                                             (exec! (into ["git" "-C" workdir] checked-out-branch-command)))
+                                           repo-url)))
+          merged (chain-container-command
+                  base
+                  ;; The branch the clone checked out, its default included.
+                  #(capsule-merge/merge-parents! descriptor container-name workdir
+                                                 (assoc env-config :branch (:data base))))
+          sha-r  (when (result/ok? merged) (exec! ["git" "-C" workdir "rev-parse" "HEAD"]))]
+      (cond
+        (result/err? merged) merged
+        ;; MERGED is merge-parents!'s result: nil data, or the parents it
+        ;; merged.
+        (result/ok? sha-r) (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
+                             (result/ok (merge (cond-> {:base-branch (:data base) :clone-url clone-url}
+                                                 (seq base-sha) (assoc :base-sha base-sha))
+                                               (:data merged))))
+        :else sha-r))
     (if (capsule-merge/parents-given? env-config)
       (result/err :merge-parents-without-repo (messages/t :oci/merge-parents-without-repo)
                   {:merge/parents (:workspace/merge-parents env-config)})
