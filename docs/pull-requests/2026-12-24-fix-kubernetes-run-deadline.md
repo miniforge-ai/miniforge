@@ -15,10 +15,12 @@ run must end by:
 1. Past the deadline it returns `:timeout`, with catalog text, and
    creates no Job.
 2. Before it, the Job's `activeDeadlineSeconds` is the time left,
-   rounded up to whole seconds, so it is at least 1. A task that sets
-   its own `:resources/timeout-seconds` gets that instead when it is
-   sooner. The executor's packaged 3600 applies only when the run has no
-   deadline, so a 6-hour governed run's Job lives 6 hours. This bounds
+   rounded up to whole seconds, so it is at least 1. A
+   `:resources/timeout-seconds` someone set, the task's own or the one
+   in the operator's executor config, gives the Job that instead when it
+   is sooner. The executor's packaged 3600 applies only when the run has
+   no deadline and neither is set, so a 6-hour governed run's Job lives
+   6 hours. This bounds
    the Job near the run's deadline, not at it; the limits are under
    Changes in Detail.
 3. The Job's creation request, the wait for its pod to be ready, and
@@ -27,9 +29,11 @@ run must end by:
    bound. So a later step gets only what the earlier ones left. Sooner
    settings are kept; the poll interval is unchanged.
 
-Without `:deadline-ms` nothing changes. N11 §5.3's default for
+Without `:deadline-ms` nothing changes: the task's timeout, else the
+operator's, else 3600. N11 §5.3's default for
 `:resources/timeout-seconds` now reads "the time left before the run's
-deadline; 3600 when the run has none".
+deadline, or the executor's configured timeout when sooner; without a
+deadline, the executor's configured timeout, else 3600".
 
 ## Motivation
 
@@ -50,14 +54,14 @@ PR #3332 reads.
 
 | File | Change |
 |------|--------|
-| `kubernetes_run_deadline.clj` (new) | `now-ms`, `ms-left`, `passed-result`, `bounded-resources`, `bounded-config` and `step-config`, the settings for a step that starts now. `bounded-resources` gives the Job the time left, or the task's own timeout when it set one and that is sooner. |
-| `kubernetes_settings.clj` | `task-resources` takes the time left and tells a task's `:resources/timeout-seconds` from the executor's packaged one (`bounded-resources`). |
-| `kubernetes.clj` | `acquire-environment!` refuses past the deadline, builds the Job from `task-resources`' bounded resources, and gives each step `step-config`'s settings when it starts. |
+| `kubernetes_run_deadline.clj` (new) | `now-ms`, `ms-left`, `passed-result`, `bounded-resources`, `bounded-config` and `step-config`, the settings for a step that starts now. `bounded-resources` gives the Job the time left, or the soonest timeout someone set, the task's or the operator's, when that is sooner. |
+| `kubernetes_settings.clj` | `task-resources` takes the time left and the operator's budget, and passes `bounded-resources` the timeouts the task and the operator set, so the packaged one is not among them. |
+| `kubernetes.clj` | `acquire-environment!` refuses past the deadline, builds the Job from `task-resources`' bounded resources, and gives each step `step-config`'s settings when it starts. The executor keeps `:operator-budget`, the `:resources/timeout-seconds` of the operator's config, apart from the packaged defaults it merges in. |
 | `interface.clj` | `create-kubernetes-executor`'s docstring says how the lifetime follows the run's deadline. |
 | `executor/kubernetes/job-template.yaml` | `activeDeadlineSeconds` is a placeholder for the value above, listed with the others. |
 | `specs/normative/N11-task-capsule-isolation.md` | §5.3's default for `:resources/timeout-seconds`. |
 | `runtime/messages/en-US.edn` | `:kubernetes/deadline-passed`. |
-| `kubernetes_run_deadline_test.clj` (new) | Eight tests. |
+| `kubernetes_run_deadline_test.clj` (new) | Ten tests. |
 
 The Job's `activeDeadlineSeconds` is set from the time left when the
 Job is built. Kubernetes counts it from the Job's `status.startTime`,
@@ -97,6 +101,12 @@ Run with a temporary `MINIFORGE_HOME`:
       Job 21600 s; with a task's 60 s, 60 s, with or without a
       deadline.
    7. `bounded-config` with the deadline passed gives 1 ms, not 0.
+   8. `acquire-environment!` with an operator's executor timeout: 120 s
+      under 6 h left gives 120 s; 7200 s over 90.5 s left gives 91 s;
+      a task's 60 s under the operator's 120 s gives 60 s.
+   9. Without a deadline: a task's 7200 s over the operator's 120 s
+      gives 7200 s; the operator's 120 s alone gives 120 s; neither
+      gives the packaged 3600.
 2. The dag-executor's other Kubernetes test namespaces and
    `executor-test`, unchanged.
 3. Mutants: the deadline ignored; the Job's deadline not cut, or
@@ -138,6 +148,19 @@ ran 8 tests and 32 assertions, with 0 failures and 0 errors, and the
 three mutants rerun on it were caught (2, 3 and 2 failed assertions).
 The new tests take 42 ms or less. clj-kondo reports nothing on the
 changed files, and `bb lint:stratum-files` passes on them.
+
+After the operator's timeout caps the Job too:
+`kubernetes-run-deadline-test`, `kubernetes-job-creation-test`,
+`kubernetes-readiness-test`, `kubernetes-admission-test`,
+`kubernetes-session-mount-test`, `exec-argv-test`, `interface-test` and
+`environment-deadline-integration-test` ran 103 tests and 583
+assertions, with 0 failures and 0 errors. The six mutants were caught:
+the operator's value read from the settings merged with the packaged
+defaults, 1 failed assertion; the operator's value ignored, 1; the
+task's ignored, 2; `max` for `min`, 6; the caps ignored, 4; the
+operator's value ahead of the task's without a deadline, 1. The two new
+tests take 6 ms each. clj-kondo reports nothing on the changed files,
+and `bb lint:stratum-files` passes on them.
 
 ## Deployment Plan
 

@@ -64,6 +64,24 @@
 
 (def ^{:stratum 0} ^:private long-task {:resources/timeout-seconds 7200})
 
+(def ^{:stratum 0} ^:private short-operator
+  "An operator's executor timeout: later than `short-task`'s, sooner than
+   6 h."
+  {:resources/timeout-seconds 120})
+
+(def ^{:stratum 0} ^:private long-operator
+  "An operator's executor timeout later than 90.5 s."
+  {:resources/timeout-seconds 7200})
+
+(def ^{:stratum 0} ^:private no-timeouts
+  "The timeouts set when neither the task nor the operator set one."
+  [])
+
+(defn- ^{:stratum 0} timeouts-of
+  "The timeouts BUDGETS set, as `bounded-resources` takes them."
+  [& budgets]
+  (mapv :resources/timeout-seconds budgets))
+
 (def ^{:stratum 0} ^:private start-ms
   "The clock `acquired` starts at."
   10000)
@@ -74,7 +92,8 @@
    on by TAKES-MS's entry for it (:create, :ready or :retain). Returns
    the result and what each step was given."
   ([env-config] (acquired env-config (System/currentTimeMillis) {}))
-  ([env-config now-ms takes-ms]
+  ([env-config now-ms takes-ms] (acquired env-config now-ms takes-ms {}))
+  ([env-config now-ms takes-ms operator]
    (let [seen  (atom {})
          clock (atom now-ms)
          took! (fn [step] (swap! clock + (get takes-ms step 0)))]
@@ -92,7 +111,8 @@
                                        (swap! seen assoc :retain-timeout-ms timeout-ms)
                                        (took! :retain)
                                        (result/ok {:environment-id "capsule"}))]
-       (let [acquired (executor/acquire-environment! (kubernetes/create-kubernetes-executor {:namespace "capsules"})
+       (let [acquired (executor/acquire-environment! (kubernetes/create-kubernetes-executor
+                                                      (merge {:namespace "capsules"} operator))
                                                      (random-uuid) env-config)]
          [acquired @seen])))))
 
@@ -101,16 +121,17 @@
 (deftest ^{:stratum 1} test-the-job-deadline-is-the-time-left-or-a-sooner-task-timeout
   (testing "given no task timeout and 6 h, 90.5 s or 1 ms left → the time left,
             rounded up to whole seconds, not the packaged 3600"
-    (is (= {:resources/timeout-seconds six-hours-seconds} (run-deadline/bounded-resources packaged false six-hours-ms)))
-    (is (= {:resources/timeout-seconds part-second-seconds} (run-deadline/bounded-resources packaged false part-second-ms)))
-    (is (= {:resources/timeout-seconds one-second} (run-deadline/bounded-resources packaged false one-ms))))
+    (is (= {:resources/timeout-seconds six-hours-seconds} (run-deadline/bounded-resources packaged no-timeouts six-hours-ms)))
+    (is (= {:resources/timeout-seconds part-second-seconds} (run-deadline/bounded-resources packaged no-timeouts part-second-ms)))
+    (is (= {:resources/timeout-seconds one-second} (run-deadline/bounded-resources packaged no-timeouts one-ms))))
   (testing "given a task timeout sooner than the time left → the task's timeout"
-    (is (= short-task (run-deadline/bounded-resources short-task true part-second-ms))))
+    (is (= short-task (run-deadline/bounded-resources short-task (timeouts-of short-task) part-second-ms))))
   (testing "given a task timeout later than the time left → the time left"
-    (is (= {:resources/timeout-seconds part-second-seconds} (run-deadline/bounded-resources long-task true part-second-ms))))
+    (is (= {:resources/timeout-seconds part-second-seconds}
+           (run-deadline/bounded-resources long-task (timeouts-of long-task) part-second-ms))))
   (testing "given no deadline → unchanged, with or without a task timeout"
-    (is (= packaged (run-deadline/bounded-resources packaged false nil)))
-    (is (= short-task (run-deadline/bounded-resources short-task true nil)))))
+    (is (= packaged (run-deadline/bounded-resources packaged no-timeouts nil)))
+    (is (= short-task (run-deadline/bounded-resources short-task (timeouts-of short-task) nil)))))
 
 (deftest ^{:stratum 1} test-each-request-and-the-pod-wait-are-cut-to-the-time-left
   (testing "given 4 s left → each of the three bounds is 4 s, and the poll
@@ -167,6 +188,31 @@
     (let [[acquired seen] (acquired {:resources short-task})]
       (is (result/ok? acquired))
       (is (= (:resources/timeout-seconds short-task) (:deadline-seconds seen))))))
+
+(deftest ^{:stratum 1} test-an-operator-timeout-caps-the-job-under-a-deadline
+  (testing "given 6 h left and an operator timeout of 120 s → 120 s"
+    (let [[acquired seen] (acquired {:deadline-ms (+ start-ms six-hours-ms)} start-ms {} short-operator)]
+      (is (result/ok? acquired))
+      (is (= (:resources/timeout-seconds short-operator) (:deadline-seconds seen)))))
+  (testing "given 90.5 s left and an operator timeout of 7200 s → the time left"
+    (let [[_ seen] (acquired {:deadline-ms (+ start-ms part-second-ms)} start-ms {} long-operator)]
+      (is (= part-second-seconds (:deadline-seconds seen)))))
+  (testing "given 6 h left, an operator timeout of 120 s and a task timeout of 60 s → 60 s"
+    (let [[_ seen] (acquired {:deadline-ms (+ start-ms six-hours-ms) :resources short-task} start-ms {}
+                             short-operator)]
+      (is (= (:resources/timeout-seconds short-task) (:deadline-seconds seen))))))
+
+(deftest ^{:stratum 1} test-without-a-deadline-the-task-then-the-operator-then-3600-applies
+  (testing "given no deadline, an operator timeout of 120 s and a task timeout of
+            7200 s → the task's 7200 s"
+    (let [[_ seen] (acquired {:resources long-task} start-ms {} short-operator)]
+      (is (= (:resources/timeout-seconds long-task) (:deadline-seconds seen)))))
+  (testing "given no deadline and an operator timeout of 120 s alone → 120 s"
+    (let [[_ seen] (acquired {} start-ms {} short-operator)]
+      (is (= (:resources/timeout-seconds short-operator) (:deadline-seconds seen)))))
+  (testing "given no deadline and neither → the packaged 3600"
+    (let [[_ seen] (acquired {} start-ms {} {})]
+      (is (= (:resources/timeout-seconds packaged) (:deadline-seconds seen))))))
 
 (deftest ^{:stratum 1} test-without-a-deadline-the-configured-bounds-apply
   (testing "given no deadline → 3600 s for the Job and the configured bounds"

@@ -20,15 +20,18 @@
 (defn ^{:stratum 0} task-resources
   "The task's budget, else the executor's, validated, with the Job's
    :resources/timeout-seconds for a run LEFT-MS before its deadline (nil:
-   none). A timeout the task sets is told from the executor's packaged
-   one, so only the task's own can be sooner than the time left
+   none). SETTINGS are the effective executor settings, the packaged
+   defaults with the operator's merged in. OPERATOR is the budget the
+   operator's executor config set, kept apart from the packaged one, so a
+   timeout the task or the operator set is told from the packaged 3600:
+   only those can be sooner than the time left
    (`run-deadline/bounded-resources`)."
-  [settings overrides left-ms]
+  [settings operator overrides left-ms]
   (let [effective (when (or (nil? overrides) (map? overrides))
                     (merge (select-keys settings [:resources/timeout-seconds]) overrides))]
     (if (m/validate spec/CapsuleBudget effective)
       (result/ok (run-deadline/bounded-resources
-                  effective (contains? overrides :resources/timeout-seconds) left-ms))
+                  effective (keep :resources/timeout-seconds [overrides operator]) left-ms))
       (result/err :invalid-capsule-deadline (messages/t :kubernetes/invalid-deadline)))))
 
 ;------------------------------------------------------------------------------ Layer 1

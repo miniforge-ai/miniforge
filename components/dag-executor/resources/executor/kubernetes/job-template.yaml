@@ -10,8 +10,8 @@
 # - {{ENV_VARS}} - Environment variables (injected as array)
 # - {{RESOURCES}} - Resource limits/requests
 # - {{ACTIVE_DEADLINE_SECONDS}} - The time left before the run's deadline, or
-#   the task's :resources/timeout-seconds when sooner; 3600 when the run has
-#   no deadline (N11 §5.3)
+#   the task's or the operator's :resources/timeout-seconds when sooner;
+#   without a deadline, the task's, else the operator's, else 3600 (N11 §5.3)
 
 apiVersion: batch/v1
 kind: Job

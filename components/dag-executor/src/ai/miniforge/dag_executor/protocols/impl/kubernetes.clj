@@ -199,7 +199,7 @@
 ;; ============================================================================
 ;; KubernetesExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 1} KubernetesExecutor [config namespace image kubectl-path
+(defrecord ^{:stratum 1} KubernetesExecutor [config operator-budget namespace image kubectl-path
                                ;; Runtime state: job-name -> pod-name mapping
                                pod-cache]
   proto/TaskExecutor
@@ -217,7 +217,7 @@
     ;; and the pod's observation, each by the time left when it starts
     ;; (N11 §2.2); past it no Job is created.
     (let [left (run-deadline/ms-left env-config (run-deadline/now-ms))
-          effective (settings/task-resources config (:resources env-config) left)
+          effective (settings/task-resources config operator-budget (:resources env-config) left)
           job-name (str job-prefix (subs (str task-id) 0 task-id-width))
           workdir (get env-config :workdir (resources/default-workdir))
           job-spec (build-job-spec job-name namespace image workdir
@@ -381,6 +381,8 @@
             effective (:data configured)]
         (map->KubernetesExecutor
          {:config effective
+          ;; What the operator set, apart from the packaged defaults.
+          :operator-budget (select-keys config [:resources/timeout-seconds])
           :namespace (get config :namespace (:namespace packaged))
           :image (get config :image (:image packaged))
           :kubectl-path (:kubectl-path config)

@@ -448,8 +448,8 @@
    :resources/timeout-seconds sets the positive signed-64-bit capsule lifetime
    (default 3600); a task may override it under its :resources map. Under a
    run's deadline (env-config :deadline-ms) the lifetime is the time left,
-   or the task's own timeout when that is sooner; 3600 applies only when the
-   run has no deadline.
+   or the task's or this config's timeout when that is sooner; the packaged
+   3600 applies only when the run has no deadline and neither is set.
    :kubernetes/creation-request-timeout-ms sets the HTTP timeout and shared encoding,
    native submission/capture and receipt-admission deadline (30000). Synchronous
    encoding/parsing is not preempted; an elapsed budget cannot admit the result.
