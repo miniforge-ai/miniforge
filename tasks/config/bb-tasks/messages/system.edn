@@ -22,4 +22,5 @@
   :release-notes/not-looked-up "not looked up"
   :dogfood/no-cli-needed "no CLI needed"
   :dogfood/unknown-backend "not a backend miniforge run accepts"
-  :dogfood/kanban-moves-uncommitted "Kanban moves (uncommitted): {paths}"}}
+  :dogfood/kanban-moves-uncommitted "Kanban moves (uncommitted): {paths}"
+  :task-image/no-dockerfile "{file} has no Dockerfile for the {key} task image."}}

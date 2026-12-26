@@ -21,11 +21,12 @@ hand.
 
 ## Changes in Detail
 
-1. `.github/workflows/ci.yml`, `test` job: a step before "Project integration tests" builds the `:minimal` image
-   of `runtime/images.edn`, named and located by that file: `docker.io/miniforge/task-runner:latest` from
-   `executor/docker/Dockerfile.task-runner`, with the Dockerfile's directory as the build context. That is the
-   command the executor's `build-image!` runs. The Dockerfile's base is alpine:3.19 pinned by digest. Its Claude
-   Code and Codex downloads are pinned by version and sha256.
+1. `.github/workflows/ci.yml`, `test` job: a step before "Project integration tests" runs
+   `bb image:build-minimal`, which builds the `:minimal` image of `runtime/images.edn`, named and located by that
+   file: `docker.io/miniforge/task-runner:latest` from `executor/docker/Dockerfile.task-runner`, with the
+   Dockerfile's directory as the build context. That is the command the executor's `build-image!` runs. The step
+   only runs the task and keeps its log (rule 740). The Dockerfile's base is alpine:3.19 pinned by digest. Its
+   Claude Code and Codex downloads are pinned by version and sha256.
 2. The step runs unless the job was cancelled, as the integration step does, and a failed build fails the job.
    Its output goes to `task-image-build.log`, which the job's log artifact now includes.
 3. Two cases of `kubernetes_pod_images_test` still skip, since their images are neither built nor pulled here: its
@@ -36,11 +37,16 @@ hand.
    reaches the host's own address and not its loopback, so the capsule's clone was refused. Elsewhere it stays
    127.0.0.1: on macOS the Podman machine forwards that name to the Mac's loopback, and a wider listener would
    open the test's server to the LAN and can raise the firewall's incoming-connection prompt mid-run.
+5. `tasks/task_image.clj`, new, and its `bb.edn` task `image:build-minimal`: `build-command` gives the Podman
+   argv for an images.edn entry, or nil for one with no Dockerfile; `build!` prints Podman's version and runs it,
+   and for a key with no Dockerfile prints the bb-task catalog's `:task-image/no-dockerfile` and exits 1.
 
 ## Testing Plan
 
-1. The workflow parses as YAML, and the step's `bb -e` gives `docker.io/miniforge/task-runner:latest` and an
-   existing Dockerfile path.
+1. The workflow parses as YAML. `development/test/task_image_test.clj`: the shipped images.edn gives the
+   `:minimal` argv above, whose Dockerfile exists, and the `:default` entry and an absent key give none.
+   `bb image:build-minimal` with a stub `podman` on `PATH` ran `podman --version` and then that argv, and
+   `build!` for `:default` printed the catalog message and exited 1.
 2. This PR's CI runs are the first Linux runs of these three tests; each run's `integration-output.log` shows
    whether each ran or skipped, and whether it passed. Locally, on macOS with rootful Podman 5.8.3, the image is
    present and the tests run.
