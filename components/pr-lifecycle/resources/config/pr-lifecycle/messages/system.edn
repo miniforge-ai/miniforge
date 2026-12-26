@@ -134,6 +134,8 @@
   "Not rebased: the tip of {branch} on origin cannot be read from {path}: {error}"
   :rebase/not-at-origin
   "Not rebased: {branch} is at {tip} on origin, and {path} has {ref} at {head}, so a push could carry commits no gate read. They are left in place."
+  :rebase/worktree-behind
+  "Rebased: origin has {branch} at {sha}. {path} could not move to it and must be brought up to date by hand: {error}"
 
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading

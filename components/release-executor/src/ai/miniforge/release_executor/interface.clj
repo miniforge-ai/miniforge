@@ -153,6 +153,13 @@
    Returns {:success? bool :error string}"
   git/push-commit!)
 
+(def ^{:stratum 0} config-hooks-failure
+  "Nil when the repository's own config sets no hook key, else a failure
+   that names the keys, or says why git could not list that config: the
+   check `push-commit!` makes, for a caller that runs git before it.
+   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+  git/config-hooks-failure)
+
 (def ^{:stratum 0} remote-branch-sha!
   "The commit origin's branch names, via `git <git-args> ls-remote`.
    Args: [worktree-path branch github-token & [git-args]].
