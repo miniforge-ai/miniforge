@@ -88,16 +88,17 @@
   (when (and (m/validate Options options) (m/validate placement/Plan plan)
              (m/validate env/Lease lease) (string? id)
              (= binding (worker/bind acting lease spend-grant config attempt)))
-    (when-let [authority (model/hosted-authority {:environment environment :generate! generate!
-                                                  :credential-ttl-seconds credential-ttl-seconds})]
-      (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
-                       live (env/active-lease pinned acting lease)
-                       launched ((:reconcile-launch! authority) binding (:model-profile options) (:gateway-url options))]
-        (when (and (:environment/lease live) launched)
-          (when-let [hosted (model/hosted-authority {:environment pinned :generate! generate!
-                                                     :credential-ttl-seconds credential-ttl-seconds})]
-            (launch/start-worker! (assoc options :environment pinned :authority hosted)
-                                  plan lease id binding (volatile! nil))))))))
+    (anomaly/let-ok [authority (model/hosted-authority {:environment environment :generate! generate!
+                                                        :credential-ttl-seconds credential-ttl-seconds})]
+      (when authority
+        (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
+                         live (env/active-lease pinned acting lease)
+                         launched ((:reconcile-launch! authority) binding (:model-profile options) (:gateway-url options))]
+          (when (and (:environment/lease live) launched)
+            (when-let [hosted (model/hosted-authority {:environment pinned :generate! generate!
+                                                       :credential-ttl-seconds credential-ttl-seconds})]
+              (launch/start-worker! (assoc options :environment pinned :authority hosted)
+                                    plan lease id binding (volatile! nil)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

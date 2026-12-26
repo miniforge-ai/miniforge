@@ -9,6 +9,9 @@
 # - {{WORKDIR}} - Working directory inside container
 # - {{ENV_VARS}} - Environment variables (injected as array)
 # - {{RESOURCES}} - Resource limits/requests
+# - {{ACTIVE_DEADLINE_SECONDS}} - The time left before the run's deadline, or
+#   the task's or the operator's :resources/timeout-seconds when sooner;
+#   without a deadline, the task's, else the operator's, else 3600 (N11 §5.3)
 
 apiVersion: batch/v1
 kind: Job
@@ -23,8 +26,8 @@ metadata:
     miniforge.ai/task-id: "{{TASK_ID}}"
     miniforge.ai/created-by: dag-executor
 spec:
-  # N11 §5.3 default task budget also bounds a Job whose receipt was lost.
-  activeDeadlineSeconds: 3600
+  # The task budget (N11 §5.3) also bounds a Job whose receipt was lost.
+  activeDeadlineSeconds: "{{ACTIVE_DEADLINE_SECONDS}}"
   # Cleanup completed jobs after 5 minutes
   ttlSecondsAfterFinished: 300
   # No retries - we handle retries at the DAG scheduler level

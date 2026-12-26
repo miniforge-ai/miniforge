@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.mcp-context-server.interface
   "Public API for the MCP context server component.
 
@@ -27,7 +26,9 @@
   (:require [ai.miniforge.mcp-context-server.server :as server]
             [ai.miniforge.mcp-context-server.tools :as tools]))
 
-(defn start-server
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} start-server
   "Start the MCP context server.
 
    Reads JSON-RPC 2.0 messages from stdin, writes responses to stdout.
@@ -36,7 +37,8 @@
    Arguments:
    - artifact-dir — directory path for context cache and miss tracking
    - source-root — read-side filesystem fallback root
-   - workdir — write target for context_write (the agent's worktree)"
+   - workdir — write target for context_write and context_edit (the agent's
+     worktree)"
   ([artifact-dir]
    (server/run-server artifact-dir nil))
   ([artifact-dir source-root]
@@ -44,7 +46,7 @@
   ([artifact-dir source-root workdir]
    (server/run-server artifact-dir source-root workdir)))
 
-(defn handle-tool-call
+(defn ^{:stratum 0} handle-tool-call
   "Invoke a tool handler directly (for testing without JSON-RPC).
 
    Arguments:
@@ -56,20 +58,20 @@
   [tool-name params]
   (tools/handle-tool-call tool-name params))
 
-(defn tool-definitions
+(defn ^{:stratum 0} tool-definitions
   "List of MCP tool definitions registered by this component."
   []
   (tools/tool-definitions))
 
-(defn tool-registry
+(defn ^{:stratum 0} tool-registry
   "Full tool registry map (tool-name → tool config)."
   []
   (tools/tool-registry))
 
-(def register-tool!
+(def ^{:stratum 0} register-tool!
   "Register a new tool at runtime. See tools/register-tool! for details."
   tools/register-tool!)
 
-(def register-handler!
+(def ^{:stratum 0} register-handler!
   "Register a direct handler function (no artifact). See tools/register-handler!."
   tools/register-handler!)

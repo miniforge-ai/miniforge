@@ -25,6 +25,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
     :refer [listing-argv listing-opts locked-env workspace-config-failure]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
@@ -195,7 +196,12 @@
    fall back to when no token resolves later (`workspace-exec-fn`); a
    token refused later fails them (`refused-credential`).
    A token `git-auth` refuses, one that is not a string, fails the
-   bootstrap with its :git-token-invalid error before any command runs."
+   bootstrap with its :git-token-invalid error before any command runs.
+   With `:workspace/merge-parents`, every parent of a DAG task, the
+   clone's branch is the first, and `capsule-merge/merge-parents!` merges
+   the others after the git identity is set, so :base-sha is the merge
+   commit and the result carries :merged-parents. Those parents with no
+   repo-url to clone are an error, not a no-op."
   [descriptor container-name workdir env-config]
   (if-let [{:keys [repo-url https-url] :as remote} (git-remote env-config)]
     (let [branch    (get env-config :branch "main")
@@ -216,13 +222,23 @@
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.email" "miniforge@miniforge.ai"]))
                      (chain-container-command
-                      #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"])))]
+                      #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"]))
+                     (chain-container-command
+                      ;; The branch the clone checked out, its default included.
+                      #(capsule-merge/merge-parents! descriptor container-name workdir
+                                                     (assoc env-config :branch branch))))]
       (if (result/err? result)
         result
         (let [sha-r (exec! ["git" "-C" workdir "rev-parse" "HEAD"])]
           (if (result/ok? sha-r)
             (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
-              (result/ok (cond-> {:base-branch (str branch) :clone-url clone-url}
-                           (seq base-sha) (assoc :base-sha base-sha))))
+              ;; RESULT is merge-parents!'s, the last step: nil data, or
+              ;; the parents it merged.
+              (result/ok (merge (cond-> {:base-branch (str branch) :clone-url clone-url}
+                                  (seq base-sha) (assoc :base-sha base-sha))
+                                (:data result))))
             sha-r))))
-    (result/ok nil)))
+    (if (capsule-merge/parents-given? env-config)
+      (result/err :merge-parents-without-repo (messages/t :oci/merge-parents-without-repo)
+                  {:merge/parents (:workspace/merge-parents env-config)})
+      (result/ok nil))))

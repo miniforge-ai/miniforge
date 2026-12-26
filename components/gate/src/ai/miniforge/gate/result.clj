@@ -58,7 +58,7 @@
 ;;------------------------------------------------------------------------------ Rich Comment
 (comment
   (passed? {:passed? true})
-  (passed? (response/success {:formattable-files []}))
+  (passed? (response/success {}))
   (passed? (response/error "boom"))
   (errors (response/error "boom"))
 
