@@ -31,8 +31,9 @@ Infrastructure: the `release-executor` component.
 2. `pr_lookup.clj`: `open-argv` lists the open PRs from a branch of that name into the
    requested base. `gh` matches the name in every fork, so `open-url` picks the PR from
    the head's own owner. When the head names no owner, it picks the one from the base
-   repository.
-3. When none matches, the error says that no PR was found, and does not show another fork's.
+   repository. The listing has no limit that could leave that PR out.
+3. When none matches, the error says so. It names `gh pr list`, the head and the base, and
+   does not show another fork's PR.
 4. Callers that give no `:head-branch` see no change. They still reuse a PR through
    `gh pr view`.
 
@@ -43,9 +44,10 @@ Infrastructure: the `release-executor` component.
 2. `git_test.clj`: with another branch checked out, the PR of the named branch and base is
    reused. When only a fork has one, the call fails. A blank name fails too, and `gh` does
    not run.
-3. Eight weakened versions of the code each failed a test.
+3. Ten weakened versions of the code each failed a test.
 4. By hand: the listing command, run by the real `gh` on a branch of this repository, gave
-   its PR in the form that the tests use.
+   its PR in the form that the tests use. On a public repository where 226 PRs share a
+   branch name, a limit of 100 listed 100 of them. The limit used here listed all 226.
 
 ## Deployment Plan
 

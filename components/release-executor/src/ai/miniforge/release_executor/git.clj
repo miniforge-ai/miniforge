@@ -395,6 +395,22 @@
     (catch Exception e
       (result/shell-failure (.getMessage e) {:output ""}))))
 
+(defn- ^{:stratum 0} open-pr-lookup
+  "The gh command that finds the PR already open, `:pick`, which takes its
+   URL from the output, and the messages for a PR it does not find. With a
+   `head-branch`, named `head` to gh, that is the one from it into `base`
+   (`pr-lookup/open-argv`), else the current branch's."
+  [{:keys [head-branch head base]}]
+  (if head-branch
+    {:argv       (pr-lookup/open-argv head-branch base)
+     :pick       (partial pr-lookup/open-url head)
+     :unresolved :pr/named-unresolved
+     :none       :pr/named-not-listed}
+    {:argv       ["gh" "pr" "view" "--json" "url" "--jq" ".url"]
+     :pick       identity
+     :unresolved :pr/reuse-unresolved
+     :none       :pr/reuse-no-url}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validate-commit-sha
@@ -676,26 +692,22 @@
                                (exec! worktree-path pr-lookup/push-url-argv)))
 
 (defn- ^{:stratum 1} reuse-existing-pr!
-  "Resolve the PR already open, so a release retry reuses it instead of
-   opening a duplicate: the one from `head-branch`, named `head` to gh,
-   into `base` (`pr-lookup/open-argv`), else the current branch's, via gh
-   pr view.
+  "Resolve the PR already open (`open-pr-lookup` of `named`), so a release
+   retry reuses it instead of opening a duplicate.
    Falls back to a failure carrying that lookup's error (not the original
    create error) when it does not find the PR — so retries are
    debuggable."
-  [worktree-path {:keys [head-branch head base]} github-token]
+  [worktree-path named github-token]
   (try
-    (let [r   (shell/run-bounded (if head-branch
-                                   (pr-lookup/open-argv head-branch base)
-                                   ["gh" "pr" "view" "--json" "url" "--jq" ".url"])
-                                 (gh-shell-opts worktree-path github-token))
-          out (cond->> (get r :out "") head-branch (pr-lookup/open-url head))]
+    (let [{:keys [argv pick unresolved none]} (open-pr-lookup named)
+          r   (shell/run-bounded argv (gh-shell-opts worktree-path github-token))
+          out (pick (get r :out ""))]
       (if-let [pr (and (zero? (:exit r)) (parse-pr-ref (str out)))]
         (result/shell-success pr)
-        (result/shell-failure (msg/t :pr/reuse-unresolved
-                                     {:error (or (not-empty (str/trim (get r :err "")))
-                                                 (not-empty (str/trim (str out)))
-                                                 (msg/t :pr/reuse-no-url))})
+        (result/shell-failure (msg/t unresolved
+                                     (assoc named :error (or (not-empty (str/trim (get r :err "")))
+                                                             (not-empty (str/trim (str out)))
+                                                             (msg/t none named))))
                               (merge {:pr-url nil :pr-number nil} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))

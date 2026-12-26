@@ -485,9 +485,11 @@
           [missed]                     (create forked)]
       (is (= 7 (:pr-number reused)))
       (is (= "o:named" (last created)))
-      (is (= ["--head" "named" "--base" "release"] (subvec looked-up 3 7)))
+      (is (= ["--head" "named" "--base" "release" "--limit" (str Integer/MAX_VALUE)] (subvec looked-up 3 9))
+          "gh filters no owner, so a limit could leave out this branch's PR")
       (is (false? (:success? missed)))
-      (is (not (str/includes? (:error missed) "/pull/8")) "another fork's PR is not reported as this branch's"))))
+      (is (str/ends-with? (:error missed) "via gh pr list: it shows none open from o:named into release")
+          "the error names the command that ran, and no other fork's PR"))))
 
 (deftest ^{:stratum 1} create-pr-refuses-a-blank-head-branch-test
   (testing "given a head branch with a blank name → an error, and gh does not run: it would take the branch checked out"

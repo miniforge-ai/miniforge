@@ -40,14 +40,10 @@
    "--json" "number,url,state,headRefOid"
    "--jq" ".[] | [.number, .url, .state, .headRefOid] | @tsv"])
 
-(defn ^{:stratum 0} open-argv
-  "gh command listing the open PRs into `base` whose head is a branch
-   named `branch`, in any fork: one tab-separated `url head-owner fork?`
-   line per PR, nothing when there is none."
-  [branch base]
-  ["gh" "pr" "list" "--head" branch "--base" base "--limit" "100"
-   "--json" "url,headRepositoryOwner,isCrossRepository"
-   "--jq" ".[] | [.url, .headRepositoryOwner.login, .isCrossRepository] | @tsv"])
+(def ^{:private true :stratum 0} every-pr
+  "A gh --limit that no listing reaches: gh reads one page after another
+   until there are no more."
+  (str Integer/MAX_VALUE))
 
 (defn ^{:stratum 0} open-url
   "The URL in `open-argv` output of the PR whose head is `head`, a
@@ -92,6 +88,15 @@
     (not-empty (str/trim (get r :output "")))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} open-argv
+  "gh command listing the open PRs into `base` whose head is a branch
+   named `branch`, in any fork: one tab-separated `url head-owner fork?`
+   line per PR, nothing when there is none."
+  [branch base]
+  ["gh" "pr" "list" "--head" branch "--base" base "--limit" every-pr
+   "--json" "url,headRepositoryOwner,isCrossRepository"
+   "--jq" ".[] | [.url, .headRepositoryOwner.login, .isCrossRepository] | @tsv"])
 
 (defn ^{:stratum 1} head-ref
   "The `gh pr create --head` value for `branch` pushed to `push-urls`, the
