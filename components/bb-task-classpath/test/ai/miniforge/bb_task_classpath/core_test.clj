@@ -296,13 +296,17 @@
     (testing "under :findings, output with no line that names a cause is shown whole, each line after the task's name"
       (is (= [failed-header (task-cause startup-error)] (findings-of startup-error)))
       (is (not= (findings-of startup-error) (findings-of other-startup-error))))
-    (testing "under :findings, a message that spans lines is one cause line, which a change to any of them changes"
+    (testing "under :findings, a message that spans lines is one cause line, which a change to any of them, or to where they break, changes"
       (is (= [failed-header
               (task-cause (str spanning-message-start escaped-newline spanning-message-rest))
               location-line]
              (findings-of spanning-message-error)))
       (is (not= (findings-of spanning-message-error)
-                (findings-of (str/replace spanning-message-error spanning-message-rest changed-message-rest)))))
+                (findings-of (str/replace spanning-message-error spanning-message-rest changed-message-rest))))
+      (is (not= (findings-of spanning-message-error)
+                (findings-of (str/replace spanning-message-error
+                                          (str spanning-message-start "\n" spanning-message-rest)
+                                          (str spanning-message-start escaped-newline spanning-message-rest))))))
     (testing "while the task lacks one of the entries, names every one, so a partial repair prints what the base printed"
       (is (= (findings-of missing-namespace-report)
              (findings-for missing-namespace-report [holding-resources]))))

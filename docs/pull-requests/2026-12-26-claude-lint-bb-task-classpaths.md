@@ -67,8 +67,9 @@ On the round where the doctor command still required the component directly,
    prints nothing. A failed task prints its header, its cause lines, and the
    remedy line. Its cause lines are one line for each message in Babashka's
    report, and the file each `Location:` line names. A message that spans
-   lines is joined into one line, with `\n` between its lines, so a change to
-   any of them changes the line. The file is kept without its line and
+   lines is joined into one line, with `\n` between its lines and each
+   backslash of its own doubled, so a change to any of them, or to where
+   they break, changes the line. The file is kept without its line and
    column, so the same message from another file is another failure. The
    source positions and stack trace are left out, because an edit to any
    file in the require chain moves them, and a failure already on main would
@@ -101,18 +102,19 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  7 tests, 34 assertions, 0 failures. New tests cover the missing-namespace
+  7 tests, 35 assertions, 0 failures. New tests cover the missing-namespace
   pattern, the brick search (component with and without `resources`, a base, an
   absent namespace), the remedy line, a task that lists one or both entries, relative
   paths, the `:findings` report's lines for a failed task, two tasks with the
   same cause, the same message from another file, a moved position, output
-  with no message, a message that spans lines, a task that loads, which only
-  the full report names, and the exit code of a check a signal ended. With
-  the task name taken off the cause line, the killed exit turned back into 1,
-  the location lines left out, the position kept, a multi-line message cut
-  to its first line, the fallback to the whole output removed, the remedy cut
-  to the entries the task lacks, or the remedy kept once the task lists them
-  all, a new test fails.
+  with no message, a message that spans lines or spells out a `\n` on one
+  line, a task that loads, which only the full report names, and the exit
+  code of a check a signal ended. With the task name taken off the cause
+  line, the killed exit turned back into 1, the location lines left out, the
+  position kept, a multi-line message cut to its first line, a message's own
+  backslashes left as they are, the fallback to the whole output removed,
+  the remedy cut to the entries the task lacks, or the remedy kept once the
+  task lists them all, a new test fails.
 - The failing round's tree with this change applied: `lint:bb-classpaths` exits
   1 and prints
   `Task miniforge in bb.edn needs these in its :extra-paths:

@@ -64,6 +64,12 @@
    printed string shows for a newline."
   "\\n")
 
+(def ^{:stratum 0} message-escapes
+  "How a message line's own backslashes print in its cause line: doubled,
+   so a message that holds a backslash and `n` never reads as one that
+   spans two lines."
+  {\\ "\\\\"})
+
 (def ^{:stratum 0} brick-kinds
   "Workspace directories whose subdirectories are bricks with their own
    src and resources directories."
@@ -85,9 +91,10 @@
 
 (defn ^{:stratum 1} message-line
   "The message LINES start with, as one line: its first line, then the
-   lines before the report's next field, joined by `line-break`, so a
-   change to any of them changes the line. Blank lines at its end are the
-   report's, not the message's."
+   lines before the report's next field, each escaped by
+   `message-escapes` and joined by `line-break`, so a change to any of
+   them, or to where they break, changes the line. Blank lines at its end
+   are the report's, not the message's."
   [lines]
   (->> (rest lines)
        (take-while #(not (re-find message-end-pattern %)))
@@ -95,6 +102,7 @@
        reverse
        (drop-while str/blank?)
        reverse
+       (map #(str/escape % message-escapes))
        (str/join line-break)))
 
 (defn ^{:stratum 1} location-file
