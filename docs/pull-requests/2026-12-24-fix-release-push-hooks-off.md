@@ -54,7 +54,9 @@ protocol but https and the clone URL's own, a remote helper's included.
 They reach the gits the command starts through its env, a submodule's
 included. Its env turns off outside config (`GIT_CONFIG_GLOBAL=/dev/null`,
 `GIT_SSH_COMMAND="ssh -F /dev/null"`, and `GH_CONFIG_DIR` at a path that
-does not exist) and git tracing.
+does not exist) and git tracing, and sets `PATH` to root-owned
+directories only, so the listing and the command do not use the PATH
+the task sets.
 
 The allowlist, the locks and the env are data in one place,
 `capsule-git-config.edn`, checked against a Malli schema when it loads
@@ -87,7 +89,7 @@ gets the check, whichever caller runs it.
 
 | File | Change |
 |------|--------|
-| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols, the refused selector variables and the env. |
+| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols, the refused selector variables and the env, `PATH` included. |
 | `runtime/oci_cli/capsule_config_rules.clj` (new) | Reads capsule-git-config.edn and checks it against its Malli schema (`checked`). |
 | `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `stopped-listing`, `selector-env-failure`, `workspace-config-failure`, `locked-env`. |
 | `runtime/oci_cli.clj` | `execute!` refuses a selector env, then runs the listing and the check before a credentialed command, after #3379's token refusal. |
@@ -98,6 +100,7 @@ gets the check, whichever caller runs it.
 | `oci_cli_test_support.clj` | `after-clean-listing` answers the listing for tests of a credentialed command. |
 | `oci_cli_test.clj`, `oci_cli_safe_workdir_test.clj`, `oci_cli_fake_runtime_test.clj` | See below. |
 | `environment_deadline_integration_test.clj` (project test) | `execute-with-credentials` answers the listing. |
+| `capsule_path_integration_test.clj` (new, project test) | On Podman, in each task image: a git placed first in the capsule's `PATH` is not run by the listing or by a credentialed command. |
 | `release_executor/sandbox/git_env.clj`, `image_git_version_test.clj`, `hook_free_env_integration_test.clj` | Removed. |
 | `release_executor/sandbox/commands.clj`, `sandbox_test.clj`, `core_pipeline_test.clj` | Back to main's. |
 
@@ -134,15 +137,16 @@ the testing standard's names:
 
 ### Size
 
-The PR has 713 reportable lines, over the 600 budget. It had 577
+The PR has 812 reportable lines, over the 600 budget. It had 577
 before review. The fix for Copilot's thread 5058763981 added
 `stopped-listing` and its tests (621). The fixes for threads
 5059902830, 5059902858 and 5059902869, and the config's schema, added
-92. It is one change: the config check, its locks, and a test for each
+92. The trusted `PATH` and its tests, for thread 5061819885, added 99.
+It is one change: the config check, its locks, and a test for each
 config it refuses. Moving the tests or the review fixes to another PR
 would leave this one's code untested or with the findings open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes took it from 577 to 713.
+MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes took it from 577 to 812.
 
 ## Testing Plan
 
@@ -327,6 +331,59 @@ check, 2.
 The merge of main conflicted in `oci_cli.clj`'s ns: #3332 drops
 `with-acquisition-timeout` from the acquisition refer, and this PR adds
 the capsule-config refer. The merge keeps both changes.
+
+### The trusted PATH
+
+Copilot's review of 505ea25897:
+
+1. Thread 5061819885: `capsule-git-config.edn`'s `:env` sets `PATH` to
+   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, for
+   the listing and the credentialed command. Both run under the
+   in-container supervisor, so its `sh` is found there too, as are git,
+   ssh (through `GIT_SSH_COMMAND`) and gh. The value is merged after the
+   caller's env, and the exec's env sets it over the capsule's own.
+
+Checked by hand, in both task images as uid 1000: each of those
+directories that exists is root-owned and not writable, and so are
+`sh`, `git`, `ssh` and `gh` as they resolve (`gh` is only in
+task-runner-clojure, at `/usr/local/bin/gh`). task-runner has no
+`/usr/local/sbin`, and `/usr/local` is not writable. The images' own
+`PATH` also names `/opt/miniforge/bin` and, in task-runner-clojure,
+`/opt/java/openjdk/bin`; both are root-owned and not writable, and the
+trusted `PATH` leaves them out, since none of these programs is there.
+An image that keeps git, ssh or gh only outside these directories
+cannot run a credentialed command.
+
+Tests:
+
+1. `test-the-listing-and-a-credentialed-command-find-programs-only-on-the-trusted-path`
+   (new, `oci-cli-capsule-config-test`): a command env whose `PATH`
+   starts with a workspace directory still gives the listing and the
+   command the trusted `PATH`.
+2. `test-a-git-planted-first-in-the-capsule-path-is-never-run` (new,
+   project test): on Podman, in each task image, a capsule whose `PATH`
+   starts with a directory holding a git that prints a clean listing.
+   A credentialed command in a clean workspace runs with the image's
+   git, and one in a workspace that sets `core.hooksPath` is refused;
+   that git never runs.
+3. Mutant: no `PATH` in the file.
+4. `test-the-credential-env-follows-the-containers-git-config`
+   (`oci-cli-test`) now expects the rules' `PATH` in the credentialed
+   command's env, not the container's.
+
+Results: `oci-cli-test` 80, `release-executor.sandbox-test` 46,
+`oci-cli-security-gate-test` 37, `release-executor.git-test` 31,
+`environment-deadline-integration-test` 24,
+`oci-cli-capsule-config-test` 20, `oci-cli-fake-runtime-test` 9,
+`session-mount-test` 7, `release-executor.pr-lookup-test` 4,
+`oci-cli-safe-workdir-test` 3, `task-image-healthcheck-integration-test`
+1, `keep-alive-path-integration-test` 1 and
+`capsule-path-integration-test` 1: 264 tests, 0 failures, 0 errors,
+with `oci-cli-test` run again after item 4's change (80 tests, 278
+assertions). The first run failed item 4's test once, on the `PATH`
+it asserted was absent. The Podman test takes 6548 ms over both images
+and leaves no `mf-capsule-path-` container; the unit test under 1 ms.
+The mutant was caught by both new tests, 8 failures.
 
 ## Deployment Plan
 
