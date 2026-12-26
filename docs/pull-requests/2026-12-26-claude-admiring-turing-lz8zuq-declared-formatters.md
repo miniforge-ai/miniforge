@@ -52,7 +52,7 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 | Git cannot list the changed files, or the check for links cannot run | Denies (`:format-unlisted-changes`) |
 | A changed path is a symbolic link, passes through one, is hard-linked, or is not a regular file | No formatter is given it |
 | A formatter exits nonzero | Denies (`:format-failed`) with its output; the formatters after it still run |
-| A formatter times out, is interrupted, cannot start, or is stopped for writing more output than the gate keeps | Denies (`:format-failed`), marked `:check/unfinished`: implement ends the run rather than retry, as for `:lint`'s first three |
+| A formatter times out, is interrupted, cannot start, or is stopped for writing more output than the gate keeps | Denies (`:format-failed`), marked `:check/unfinished`, as `:lint` marks its first three. Implement ends the run when every failed gate's errors are unfinished (`phase.interface.gate/unfinished-reason`); otherwise it returns the other findings to the implementer |
 | Every formatter that covers a changed file exits 0 | Passes |
 
 - Formatters run in declared order, each over the changed files whose extension it lists, so each sees what the one
