@@ -5,8 +5,9 @@
  :release-executor/default-timeout-ms 300000
 
  ;; The listing of the repository's config before a push, and the
- ;; `git remote get-url` calls. Each is local, but the config, or a file it
- ;; includes, can be a FIFO no process writes, and git waits on it with no
- ;; end. Such a call takes milliseconds; 30 seconds leaves room for a loaded
+ ;; `git remote get-url` and `git branch --show-current` calls that find
+ ;; where a push goes or a PR comes from. Each is local, but the config, or
+ ;; a file it includes, can be a FIFO no process writes, and git waits on it
+ ;; with no end. Such a call takes milliseconds; 30 seconds leaves room for a loaded
  ;; machine and still ends a blocked read.
  :release-executor/config-list-timeout-ms 30000}

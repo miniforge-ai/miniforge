@@ -36,14 +36,17 @@
 
 (defn- ^{:stratum 0} capture-host-gh
   "Call `f` with the host backend's gh process captured; returns each argv.
-   gh starts through shell/run-bounded, which uses process/process.
-   process/shell runs only local git, which prints no branch here, so
+   gh and create-pr!'s git lookups start through shell/run-bounded, which
+   uses process/process. git prints no branch here and is not returned, so
    create-pr! runs gh without --head."
   [f]
   (let [calls (atom [])
-        ok    {:exit 0 :out "https://github.com/o/r/pull/7\n" :err ""}]
-    (with-redefs [process/shell   (constantly {:exit 0 :out "" :err ""})
-                  process/process (fn [_opts & args] (swap! calls conj (vec args)) (delay ok))]
+        reply (fn [out] (delay {:exit 0 :out out :err ""}))]
+    (with-redefs [process/process (fn [_opts & args]
+                                    (if (= "git" (first args))
+                                      (reply "")
+                                      (do (swap! calls conj (vec args))
+                                          (reply "https://github.com/o/r/pull/7\n"))))]
       (f))
     @calls))
 

@@ -24,55 +24,102 @@
 
 (deftest ^{:stratum 0} parse-lookup-test
   (testing "no PRs"
-    (is (nil? (pr-lookup/parse-lookup "")))
-    (is (nil? (pr-lookup/parse-lookup nil))))
+    (is (nil? (pr-lookup/parse-lookup "o/r" "")))
+    (is (nil? (pr-lookup/parse-lookup "o/r" nil))))
   (testing "one PR"
     (is (= {:pr-number 7 :pr-url "https://github.com/o/r/pull/7" :pr-state "OPEN"
             :pr-head-sha "abc"}
-           (pr-lookup/parse-lookup "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\n"))))
+           (pr-lookup/parse-lookup "o/r" "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\to\tr\tfalse\n"))))
   (testing "open before merged before closed, newest first within a state"
     (is (= 9 (:pr-number (pr-lookup/parse-lookup
-                          (str "10\thttps://x/pull/10\tCLOSED\n"
-                               "9\thttps://x/pull/9\tMERGED\n"
-                               "8\thttps://x/pull/8\tMERGED\n")))))
+                          "o/r"
+                          (str "10\thttps://x/pull/10\tCLOSED\ta\to\tr\tfalse\n"
+                               "9\thttps://x/pull/9\tMERGED\tb\to\tr\tfalse\n"
+                               "8\thttps://x/pull/8\tMERGED\tc\to\tr\tfalse\n")))))
     (is (= 3 (:pr-number (pr-lookup/parse-lookup
-                          (str "5\thttps://x/pull/5\tCLOSED\n"
-                               "3\thttps://x/pull/3\tOPEN\n"))))))
+                          "o/r"
+                          (str "5\thttps://x/pull/5\tCLOSED\ta\to\tr\tfalse\n"
+                               "3\thttps://x/pull/3\tOPEN\tb\to\tr\tfalse\n"))))))
   (testing "lines that are not a PR are ignored"
-    (is (nil? (pr-lookup/parse-lookup "warning: something\nabc\tdef\tOPEN\n")))))
+    (is (nil? (pr-lookup/parse-lookup "o/r" "warning: something\nabc\tdef\tOPEN\n")))))
+
+(deftest ^{:stratum 0} parse-lookup-takes-only-the-push-repositorys-pr-test
+  (let [line    (fn [n state login repo-name fork?]
+                  (str n "\thttps://github.com/o/r/pull/" n "\t" state "\tsha-" n "\t" login "\t" repo-name
+                       "\t" fork? "\n"))
+        ours    (line 5 "CLOSED" "o" "r" false)
+        forked  (line 9 "OPEN" "forker" "r" true)
+        sibling (line 7 "OPEN" "o" "r-release" true)
+        lost    (line 8 "OPEN" "" "" true)
+        others  (str forked lost sibling)
+        found   (fn [repository output] (:pr-number (pr-lookup/parse-lookup repository output)))]
+    (testing "given other repositories' open PRs beside the push repository's closed one → its own"
+      (is (= 5 (found "o/r" (str others ours))))
+      (is (= 5 (found "O/R" (str others ours))) "GitHub ignores the case of an owner and a name")
+      (is (= 5 (found nil (str others ours))) "no push repository named: the base repository's"))
+    (testing "given a release pushed to a fork, of another owner or the same → that fork's PR"
+      (is (= 9 (found "forker/r" (str others ours))))
+      (is (= 7 (found "o/r-release" (str others ours)))))
+    (testing "given only other repositories' PRs → nil"
+      (doseq [repository ["o/r" nil]]
+        (is (nil? (found repository others)) (pr-str repository))))
+    (testing "given a line without its head's repository → nil"
+      (doseq [repository ["o/r" nil]]
+        (is (nil? (found repository "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\n")) (pr-str repository))))))
+
+(deftest ^{:stratum 0} lookup-argv-reads-every-prs-repository-test
+  (let [argv (pr-lookup/lookup-argv "mf/x")
+        flag (fn [f] (second (drop-while #(not= f %) argv)))]
+    (is (= "mf/x" (flag "--head")))
+    (is (= "all" (flag "--state")))
+    (testing "other forks' PRs cannot push the branch's own past the limit"
+      (is (= (str Integer/MAX_VALUE) (flag "--limit"))))
+    (testing "each line ends with the head's owner, its name and whether it is a fork"
+      (is (re-find #"headRepositoryOwner,headRepository,isCrossRepository$" (flag "--json")))
+      (is (re-find #"\.headRepositoryOwner\.login, \.headRepository\.name, \.isCrossRepository\] \| @tsv$"
+                   (flag "--jq"))))))
 
 (deftest ^{:stratum 0} open-url-test
-  (let [ours   "https://github.com/o/r/pull/7\to\tfalse"
-        forked "https://github.com/o/r/pull/8\tforker\ttrue"
-        lost   "https://github.com/o/r/pull/9\t\ttrue"
-        listed (str lost "\n" forked "\n" ours "\n")]
-    (testing "given PRs from forks with the same branch name → the one from the head's own owner"
-      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "o:mf/x" listed)))
-      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "O:mf/x" listed)) "GitHub ignores the case of a login")
-      (is (= "https://github.com/o/r/pull/8" (pr-lookup/open-url "forker:mf/x" listed))))
-    (testing "given a head that names no owner → the one from the base repository"
-      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "mf/x" listed))))
-    (testing "given only other forks' PRs, or none → nil"
-      (doseq [output [(str lost "\n" forked) "" nil]
-              head   ["o:mf/x" "mf/x"]]
-        (is (nil? (pr-lookup/open-url head output)) (pr-str head output))))))
+  (let [ours    "https://github.com/o/r/pull/7\to\tr\tfalse"
+        forked  "https://github.com/o/r/pull/8\tforker\tr\ttrue"
+        lost    "https://github.com/o/r/pull/9\t\t\ttrue"
+        sibling "https://github.com/o/r/pull/10\to\tr-release\ttrue"
+        listed  (str sibling "\n" lost "\n" forked "\n" ours "\n")]
+    (testing "given PRs from other repositories with the same branch name → the one from the push repository"
+      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "o/r" listed)))
+      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url "O/R" listed)) "GitHub ignores case")
+      (is (= "https://github.com/o/r/pull/8" (pr-lookup/open-url "forker/r" listed)))
+      (is (= "https://github.com/o/r/pull/10" (pr-lookup/open-url "o/r-release" listed))))
+    (testing "given no push repository → the one from the base repository"
+      (is (= "https://github.com/o/r/pull/7" (pr-lookup/open-url nil listed))))
+    (testing "given only other repositories' PRs, or none → nil"
+      (doseq [output     [(str sibling "\n" lost "\n" forked) "" nil]
+              repository ["o/r" nil]]
+        (is (nil? (pr-lookup/open-url repository output)) (pr-str repository output))))))
 
 (deftest ^{:stratum 0} head-ref-test
   (testing "an owner/repo URL in any push form → <owner>:<branch>"
     (doseq [url ["git@github.com:o-1/r.git"
+                 "github.com:o-1/r.git"
+                 "git@x:o-1/r.git"
+                 "git+ssh://git@github.com/o-1/r.git"
                  "ssh://git@github.com/o-1/r.git"
+                 "ssh://git@ssh.github.com:443/o-1/r.git"
+                 "https://ghe.example.com:8443/o-1/r.git"
                  "https://github.com/o-1/r.git"
                  "https://github.com/o-1/r.git/"
                  "https://x-access-token@github.com/o-1/r"]]
       (is (= "o-1:mf/x" (pr-lookup/head-ref url "mf/x")) url)))
   (testing "several push URLs that name one owner → <owner>:<branch>"
     (is (= "o:mf/x" (pr-lookup/head-ref "git@github.com:o/r.git\nhttps://github.com/o/r.git\n" "mf/x")))
+    (is (= "o:mf/x" (pr-lookup/head-ref "git@github.com:o/r.git\nhttps://github.com/O/r.git\n" "mf/x"))
+        "GitHub ignores the case of an owner")
     (is (= "o:mf/x" (pr-lookup/head-ref "/srv/mirror/r.git\ngit@github.com:o/r.git\n" "mf/x"))))
   (testing "push URLs that name different owners → the bare branch"
     (is (= "mf/x" (pr-lookup/head-ref "git@mirror.example.com:mirror-owner/r.git\ngit@github.com:o/r.git\n"
                                       "mf/x"))))
   (testing "no owner to read → the bare branch"
-    (doseq [url [nil "" "/srv/git/r.git" "file:///srv/git/r.git"
+    (doseq [url [nil "" "/srv/git/r.git" "file:///srv/git/r.git" "file://host/git/r.git" "C:/git/r.git" "../git/r.git"
                  "https://github.com/o/group/r.git" "https://github.com/-o/r.git"]]
       (is (= "mf/x" (pr-lookup/head-ref url "mf/x")) (pr-str url)))))
 
@@ -80,10 +127,23 @@
   (let [read-ok   (fn [output] {:success? true :output output :error ""})
         branch-r  (read-ok "mf/x\n")
         url-r     (read-ok "git@github.com:o/r.git\n")]
-    (testing "given a branch and origin's URL → the branch and its <owner>:<branch> head"
-      (is (= {:branch "mf/x" :head "o:mf/x"} (pr-lookup/head-from-lookups branch-r url-r))))
+    (testing "given a branch and origin's URL → the branch, its <owner>:<branch> head and the repository"
+      (is (= {:branch "mf/x" :head "o:mf/x" :repository "o/r"} (pr-lookup/head-from-lookups branch-r url-r))))
     (testing "given no branch printed (detached HEAD) → no branch, no head"
-      (is (= {:branch nil :head nil} (pr-lookup/head-from-lookups (read-ok "") url-r))))
+      (is (= {:branch nil :head nil :repository "o/r"} (pr-lookup/head-from-lookups (read-ok "") url-r))))
+    (testing "given push URLs in any form that name one repository → it, without the .git suffix"
+      (doseq [urls ["git@github.com:o/r.git\nhttps://github.com/o/r\n" "ssh://git@github.com/o/r.git/"
+                    "/srv/mirror/r.git\ngit@github.com:o/r.git\n"]]
+        (is (= "o/r" (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) urls)))
+    (testing "given an SSH URL with no user, or a managed user's fork → that repository"
+      (doseq [[url repository] [["github.com:forker/r.git\n" "forker/r"] ["git@github.com:dev_corp/r.git\n" "dev_corp/r"]]]
+        (is (= repository (:repository (pr-lookup/head-from-lookups branch-r (read-ok url)))) url)))
+    (testing "given push URLs that differ in letter case alone → one repository, as first written"
+      (is (= "forker/r" (:repository (pr-lookup/head-from-lookups
+                                      branch-r (read-ok "git@github.com:forker/r.git\nhttps://github.com/Forker/R\n"))))))
+    (testing "given push URLs that name several repositories, or none → no repository"
+      (doseq [urls ["git@github.com:o/r.git\ngit@github.com:o/r-mirror.git\n" "/srv/git/r.git" ""]]
+        (is (nil? (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) (pr-str urls))))
     (testing "given an interrupted or timed-out lookup → {:stopped <that result>}"
       (let [interrupted {:success? false :output "" :error "cancelled" :interrupted? true}
             timed-out   {:success? false :output "" :error "deadline" :timed-out? true}]
