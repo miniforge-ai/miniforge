@@ -161,12 +161,14 @@
       (is (= :lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type))))))
 
 (deftest ^{:stratum 1} test-a-linter-that-cannot-start-denies
-  (testing "given a command that cannot start → denied"
-    (let [dir  (git-fixture/temp-git-repo
-                {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
-          base (git-fixture/head-of dir)]
-      (write! dir {"src/wide.clj" wide-src})
-      (is (false? (:passed? (check dir base)))))))
+  (testing "given a command that cannot start → denied as a check that never finished"
+    (let [dir    (git-fixture/temp-git-repo
+                  {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
+          base   (git-fixture/head-of dir)
+          _      (write! dir {"src/wide.clj" wide-src})
+          result (check dir base)]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :check/unfinished) "could not start")))))
 
 (deftest ^{:stratum 1} test-an-empty-config-declares-nothing
   (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" ""})
@@ -203,6 +205,18 @@
                                "echo \"linted in $$ms\"\n"
                                "exit $status\n")
    "src/narrow.clj"        "(ns narrow)\n"})
+
+(deftest ^{:stratum 1} test-a-capsule-without-the-linter-denies-as-unfinished
+  (let [dir   (git-fixture/temp-git-repo
+               {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
+        base  (git-fixture/head-of dir)
+        _     (write! dir {"src/wide.clj" wide-src})
+        error (-> (check dir base {:execution/execute-fn      (host-executor dir (atom []))
+                                   :execution/capsule-workdir dir})
+                  :errors first)]
+    (testing "given a linter the capsule does not have → denied, marked as a check that never finished"
+      (is (= :lint-failed (:type error)))
+      (is (str/includes? (str (:check/unfinished error)) "could not start")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -303,7 +317,7 @@
         [command opts] (last (filter #(str/starts-with? (first %) "'sh' 'lint.sh'") @calls))]
     (testing "given an executor → the linter runs through it, in the capsule workdir"
       (is (false? (:passed? result)))
-      (is (= "'sh' 'lint.sh' 'src/wide.clj'" command))
+      (is (str/starts-with? command "'sh' 'lint.sh' 'src/wide.clj' "))
       (is (= dir (:workdir opts)))
       (is (pos-int? (:timeout-ms opts))))
     (testing "its output reaches the denial"

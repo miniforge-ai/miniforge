@@ -193,6 +193,8 @@
   :env/network-access-local-only "Refused: workflow {workflow-id} runs governed, and its LLM client gives the Codex agent network access ([:llm :codex :network-access?] is true). That setting applies to local runs only."
   :env/skip-conflict        "Refused: workflow {workflow-id} was asked to run without an execution environment (:skip-environment?), but {option} needs one."
   :env/release-failed       "Environment release failed: {error}"
+  :env/open-egress          "Governed capsule {capsule} has open egress: its network is not restricted, so it can reach any host."
+  :env/egress-unconfirmed   "Governed capsule {capsule} does not report its egress, so it could not be confirmed as restricted: it may reach any host."
   :env/persist-message      "{phase} phase completed"
   :env/persist-failed       "Workspace persist failed: {error}"
   :env/persist-skipped      "Workspace persist skipped at {phase}: {reason}"
