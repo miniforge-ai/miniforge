@@ -17,6 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.delegation-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.interface :as api]
    [ai.miniforge.sandbox-admission.delegation :as delegation]
    [ai.miniforge.sandbox-admission.fixtures :as fx]
    [clojure.test :refer [deftest is]])
@@ -100,3 +103,45 @@
     (is (nil? (allocate (assoc-in inputs [1 :issued] (.plusNanos now 1)))))
     (is (nil? (allocate (assoc-in inputs [2 :issued] (.minusNanos now 1)))))
     (is (nil? (allocate (assoc-in inputs [2 :depth] 1.0))))))
+
+(deftest ^{:stratum 1} checking-a-claim-never-reserves-or-reactivates
+  (fx/with-store
+    (fn [open]
+      (let [[context root child now] (example)
+            {:keys [pool claim]} (api/execution-allocation context root child now)
+            clock (constantly now)
+            check #(api/check-execution! % context root child clock)
+            rows #(mapv :ledger/revision (store/entries (:ledger (open))))]
+        (is (anomaly/anomaly? (check (open))))
+        (is (= [] (rows)))
+        (is (= :reserved (api/reserve! (open) pool claim)))
+        (is (= :existing (api/reserve! (open) pool claim)))
+        (is (anomaly/anomaly? (check (fx/unconfirmed (open)))))
+        (doseq [denied [(assoc root :active? false) (assoc root :depth 0) (assoc root :expires (.plusSeconds now 17))]]
+          (is (anomaly/anomaly? (api/check-execution! (open) context denied child clock))))
+        (is (anomaly/anomaly? (api/check-execution! (open) context root (assoc child :active? false) clock)))
+        (let [time (atom now)
+              confirm (fn [& args] (reset! time (:expires child)) (apply store/confirm-entry! args))
+              db (fx/instrument (open) store/write-entry! confirm)]
+          (is (anomaly/anomaly? (api/check-execution! db context root child #(deref time))))
+          (is (= (:expires child) @time)))
+        (is (= :held (check (open))))
+        (is (= [1] (rows)))
+        (is (= :settled (api/settle! (open) pool claim)))
+        (is (anomaly/anomaly? (check (open))))
+        (is (= [2] (rows)))))))
+
+(deftest ^{:stratum 1} no-reservation-transfer-across-fresh-sessions-or-store-replacement
+  (fx/with-replacement
+    (fn [db replaced]
+      (let [[context root child now] (example)
+            {:keys [pool claim]} (api/execution-allocation context root child now)
+            clock (constantly now)
+            other (assoc (:recipient context) :session (random-uuid))]
+        (is (= :reserved (api/reserve! db pool claim)))
+        (is (anomaly/anomaly? (api/check-execution! db (assoc context :recipient other)
+                                                    root (assoc child :holder other) clock)))
+        (is (anomaly/anomaly? (api/check-execution! replaced context root child clock)))
+        (is (empty? (store/entries (:ledger replaced))))
+        (is (.tryAcquire (:gate db) Integer/MAX_VALUE))
+        (is (anomaly/anomaly? (api/check-execution! db context root child clock)))))))
