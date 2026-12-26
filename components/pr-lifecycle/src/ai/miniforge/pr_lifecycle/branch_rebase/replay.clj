@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.branch-rebase.replay
   "Replay a branch's commits on another commit, in a repository made for
-   it that reads the checkout's objects and not its config. No merge
-   driver or filter that the checkout names runs there, and no process at
-   work in the checkout moves its HEAD. A replay that stops, or is
-   interrupted, leaves nothing in the checkout to take back."
+   it that reads the checkout's objects, and of its config only what says
+   who commits and how a commit is signed. No merge driver or filter that
+   the checkout names runs there, and no process at work in the checkout
+   moves its HEAD. A replay that stops, or is interrupted, leaves nothing
+   in the checkout to take back."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -33,9 +34,9 @@
 
 (def ^{:private true :stratum 0} signature-settings
   "Matches the settings, as `git config --null` lists them, that say who
-   commits, and whether and with which key a commit is signed: all that a
-   replay takes from the checkout's config."
-  #"(?s)(user\.(name|email|signingkey)|committer\.(name|email)|commit\.gpgsign|gpg\.format)(\n.*)?")
+   commits, and whether and with which program and key a commit is signed:
+   all that a replay takes from the checkout's config."
+  #"(?s)(user\.(name|email|signingkey)|committer\.(name|email)|commit\.gpgsign|gpg\..+?)(\n.*)?")
 
 (def ^{:private true :stratum 0} replay-args
   "Global git options for the replay's repository. Its sparse checkout
@@ -60,6 +61,19 @@
   [branch]
   (str "refs/heads/" branch))
 
+(defn- ^{:stratum 0} option
+  "`setting`, a name and a value as `git config --null` lists them, as git's
+   -c takes it: one with no value has no `=`, and is true. Git looks for a
+   key, and for a program whose name has a `/`, from the top of the
+   checkout. One that is a file there gets its full path."
+  [worktree-path setting]
+  (let [[k v]    (str/split setting #"\n" 2)
+        program? (re-matches #"gpg\.(.+\.)?program" k)
+        path?    (and v (if program? (str/includes? v "/") (= "user.signingkey" k)))
+        file     (when path? (fs/absolutize (fs/path worktree-path v)))
+        value    (if (and file (fs/regular-file? file)) (str file) v)]
+    (cond-> k value (str "=" value))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checkout-git
@@ -72,10 +86,10 @@
 (defn- ^{:stratum 1} signature-args
   "dag/ok of the global git options that give the replay the
    `signature-settings` of `worktree-path`, or dag/err when git cannot
-   list them. A setting with no value has no `=`, and is true."
+   list them."
   [worktree-path]
   (dag/when-let-ok [{settings :data} (git worktree-path "config" "--null" "--list")]
-    (dag/ok (mapcat (fn [setting] ["-c" (str/replace-first setting "\n" "=")])
+    (dag/ok (mapcat (fn [setting] ["-c" (option worktree-path setting)])
                     (filter (partial re-matches signature-settings) (str/split settings #"\u0000"))))))
 
 (defn- ^{:stratum 1} repository!
