@@ -988,7 +988,9 @@
   :pr/checkout-fetch-failed   "pr checkout: refs/pull/#{n}/head not found on origin"
   :pr/checkout-no-head-ref    "pr checkout: could not resolve head branch for PR #{n}"
   :pr/checkout-diverged       "pr checkout: local branch {branch} has commits the PR head lacks"
-  :pr/checkout-failed         "pr checkout: failed for PR #{n}"
+  :pr/checkout-failed                   "pr checkout: failed for PR #{n}"
+  :pr/cross-repository-check-failed     "pr checkout: could not determine cross-repository status for PR #{n}"
+  :pr/push-failed                       "pr push: unexpected failure during git push"
   :pr/respond-pushed          ", pushed"
 
   ;; ---------- `mf pr list` row format ----------

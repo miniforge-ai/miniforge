@@ -28,7 +28,7 @@
 
    Layers:
    - Stratum 0: git! helper, gh-pr-cross-repository
-   - Stratum 1: push!, checkout-pr!
+   - Stratum 1: checkout-pr!, push!
 
    State/concurrency: none. All functions operate on a git working directory
    supplied by the caller, who is responsible for serialising concurrent git
@@ -72,7 +72,10 @@
          "true"  true
          "false" false
          nil)))
-   (catch Object _ nil)))
+   (catch Object _
+     (display/print-error
+      (messages/t :pr/cross-repository-check-failed {:n pr-number}))
+     nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -85,10 +88,11 @@
    - If the branch exists but is NOT an ancestor (diverged): return nil.
 
    After placing the branch at FETCH_HEAD, checks it out and sets its
-   upstream to `origin/<head-branch>`.  A remote tracking ref
-   `refs/remotes/origin/<head-branch>` is written from FETCH_HEAD before
-   the upstream is set so that `--set-upstream-to` and subsequent `git push`
-   both resolve the ref without a separate fetch.
+   upstream to `origin/<head-branch>` via direct git config writes.
+   A remote tracking ref `refs/remotes/origin/<head-branch>` is written
+   from the fetched SHA before the upstream is set, so that
+   `git rev-parse @{upstream}` and `git push` both work without an
+   additional fetch.
 
    Returns the branch name on success, nil on any failure.
 
@@ -99,13 +103,33 @@
    (let [fetch-ref (str "refs/pull/" pr-number "/head")
          fetch-r   (git! dir "fetch" "origin" fetch-ref)]
      (if-not (zero? (:exit fetch-r))
-       (do (display/print-error (messages/t :pr/checkout-fetch-failed {:n pr-number}))
+       (do (display/print-error
+            (messages/t :pr/checkout-fetch-failed {:n pr-number}))
            nil)
        (if-let [head-branch (gh-head-ref-name-fn pr-number)]
-         (let [;; Materialise the remote tracking ref from FETCH_HEAD so that
-               ;; --set-upstream-to, git push, and @{upstream} all resolve it.
-               _          (git! dir "update-ref"
-                                (str "refs/remotes/origin/" head-branch) "FETCH_HEAD")
+         (let [;; Resolve FETCH_HEAD to its SHA explicitly so update-ref does
+               ;; not need to do symbolic FETCH_HEAD resolution itself.
+               sha-r      (git! dir "rev-parse" "FETCH_HEAD")
+               fetch-sha  (when (zero? (:exit sha-r))
+                            (str/trim (str (:out sha-r ""))))
+               ;; Materialise refs/remotes/origin/<branch> so that
+               ;; @{upstream} can be resolved by git rev-parse.
+               _          (when (and fetch-sha (not (str/blank? fetch-sha)))
+                            (git! dir "update-ref"
+                                  (str "refs/remotes/origin/" head-branch)
+                                  fetch-sha))
+               ;; set-up! uses direct git config writes rather than
+               ;; --set-upstream-to, which requires the remote tracking ref
+               ;; to already exist and be resolvable.
+               set-up!    (fn []
+                            (let [rc (git! dir "config"
+                                           (str "branch." head-branch ".remote")
+                                           "origin")
+                                  rm (when (zero? (:exit rc))
+                                       (git! dir "config"
+                                             (str "branch." head-branch ".merge")
+                                             (str "refs/heads/" head-branch)))]
+                              (and rm (zero? (:exit rm)))))
                branch-at? (fn [n] (zero? (:exit (git! dir "rev-parse" "--verify"
                                                        (str "refs/heads/" n)))))
                ancestor?  (fn [r] (zero? (:exit (git! dir "merge-base"
@@ -115,11 +139,8 @@
              (and exists? (ancestor? (str "refs/heads/" head-branch)))
              (let [ff (git! dir "update-ref"
                             (str "refs/heads/" head-branch) "FETCH_HEAD")
-                   co (when (zero? (:exit ff)) (git! dir "checkout" head-branch))
-                   up (when (and co (zero? (:exit co)))
-                        (git! dir "branch" "--set-upstream-to"
-                              (str "origin/" head-branch) head-branch))]
-               (if (and up (zero? (:exit up)))
+                   co (when (zero? (:exit ff)) (git! dir "checkout" head-branch))]
+               (if (and co (zero? (:exit co)) (set-up!))
                  head-branch
                  (do (display/print-error
                       (messages/t :pr/checkout-failed {:n pr-number}))
@@ -132,11 +153,8 @@
 
              :else
              (let [br (git! dir "branch" head-branch "FETCH_HEAD")
-                   co (when (zero? (:exit br)) (git! dir "checkout" head-branch))
-                   up (when (and co (zero? (:exit co)))
-                        (git! dir "branch" "--set-upstream-to"
-                              (str "origin/" head-branch) head-branch))]
-               (if (and up (zero? (:exit up)))
+                   co (when (zero? (:exit br)) (git! dir "checkout" head-branch))]
+               (if (and co (zero? (:exit co)) (set-up!))
                  head-branch
                  (do (display/print-error
                       (messages/t :pr/checkout-failed {:n pr-number}))
@@ -154,4 +172,6 @@
   [dir]
   (try+
    (zero? (:exit (git! dir "push")))
-   (catch Object _ false)))
+   (catch Object _
+     (display/print-error (messages/t :pr/push-failed))
+     false)))
