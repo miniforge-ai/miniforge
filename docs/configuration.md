@@ -212,8 +212,9 @@ commit, so an edit in the task's worktree does not change them.
 
 - Each `:command` runs from the repository root, with the changed files whose extension the entry lists appended.
   `:timeout-ms` (default 5 minutes) and `:max-runs` (default 3) are optional.
-- A command that cannot start where the checkout is, or never finishes, ends the run instead of returning the change to
-  the implementer, since it found nothing wrong with the change. Declare only tools the run's environment has.
+- A command that cannot start where the checkout is, or reaches its deadline on every run, ends the run instead of
+  returning the change to the implementer, since it found nothing wrong with the change. Declare only tools the run's
+  environment has.
 - The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its
   files in place, and the phase's commit keeps what it wrote. A formatter is not given a changed path that is a
   symbolic link, passes through one, or is a file with more than one hard link. A formatter that exits nonzero denies

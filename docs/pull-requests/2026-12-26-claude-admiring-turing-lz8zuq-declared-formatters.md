@@ -91,7 +91,9 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
   The check's output is NUL-separated, so a name ending in a carriage return is not read as another file's. Once a
   path is a regular file and not a link, `realpath` and `find` have no reason to fail on it, so either failing ends
   the check nonzero and the gate denies: a `find` without `-links` cannot let changes through unformatted.
-  `:lint` does not write, and is unchanged.
+  `:lint` still gives its linters every changed path, links included, and a declared linter can rewrite too: this
+  repository's `.miniforge/config.edn` runs stratum-lint with `--fix`. That predates this PR; giving `:lint` the same
+  check is a separate change.
 - A linter stopped for its output printed findings until then, so `:lint` keeps that a failure to repair. A
   formatter's output is not what it found, so `:format` marks the same ending unfinished. Each error kind now holds
   its own set of unfinished endings (`:unfinished`).
