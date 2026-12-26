@@ -328,6 +328,20 @@
       (is (seq one))
       (is (= #{} (set/intersection one other))))))
 
+(deftest ^{:stratum 2} the-host-is-asked-for-once-and-first-test
+  (testing "given a registry that is slow to give its host → no check asks twice, nor once the lifetime of a credential has started"
+    (let [checks (atom [])
+          timed (fn []
+                  (let [steps (atom [])]
+                    (swap! checks conj steps)
+                    (answering (target) {:probe (fn [answer] (swap! steps conj [:probe (Instant/now)]) answer)
+                                         :ask (fn [scope] (swap! steps conj [:issue (:scope/expires-at scope)]) scope)})))
+          _ (outcomes timed)
+          asking (filter (partial some (comp #{:probe} first)) (map deref @checks))]
+      (is (= 8 (count asking)))
+      (doseq [[[_ ^Instant asked] & after] asking]
+        (is (every? (fn [[step ^Instant ends]] (and (= :issue step) (not (.isBefore ends (.plusSeconds asked a/short-lifetime-seconds))))) after))))))
+
 (deftest ^{:stratum 2} no-check-uses-a-prefix-that-is-not-the-runs-test
   (testing "given a registry that gives every run a working credential for one fixed prefix → each check that pushes fails, and nothing is pushed or pulled"
     (let [used (atom [])

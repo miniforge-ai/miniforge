@@ -300,6 +300,7 @@ Where miniforge sends the events it must keep outside its own process.
    hash. A function can have the Malli schema of its settings in its metadata,
    as `:adapter/settings-schema`. Settings that do not match it stop the command
    before any check, with an error that names the key.
+   With a schema, the function gets an empty map when the file gives no settings.
 3. An owner's adapters must be on the classpath. An owner who keeps them in
    their own project runs `ai.miniforge.hosting-target.interface` from there.
    Its arguments are the command that repeats the run, the target file last.

@@ -11,8 +11,10 @@
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.owner :as owner]
    [ai.miniforge.hosting-target.runs :as runs]
+   [ai.miniforge.hosting-target.target :as target]
+   [babashka.fs :as fs]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,7 +39,19 @@
       (is (str/includes? err told))))
   (is (= 2 (binding [*err* (java.io.StringWriter.)] (sut/qualify! ["bb" "qualify" "no/such/file.edn"])))))
 
+(defn- ^{:stratum 0} settings-of
+  "The settings that `adapter` gets from a target file that gives none."
+  [adapter]
+  (fs/with-temp-dir [directory {}]
+    (let [file (str (fs/path directory "target.edn"))]
+      (spit file (runs/target {:key-custody [adapter nil]}))
+      (get-in (target/read-target file) [:target/adapters :key-custody :adapter/settings]))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} an-adapter-gets-the-settings-that-were-checked-test
+  (testing "given a target file without settings → an adapter with a schema gets the empty map that passed it, and one without gets nil"
+    (is (= [{} nil] (map settings-of [`owner/strict `owner/key-custody])))))
 
 (deftest ^{:stratum 1} each-need-declares-the-checks-its-fixture-reports-test
   (doseq [{:need/keys [id run checks]} needs/needs :when run]

@@ -68,12 +68,16 @@
   [credential scope]
   (not (.isAfter ^Instant (:credential/expires-at credential) (:scope/expires-at scope))))
 
+(defn ^{:stratum 0} host
+  "The host that `registry` gives. It may ask the registry, so a check
+   calls this once, before the lifetime of any credential starts."
+  [registry]
+  (:registry/host (protocol/probe registry)))
+
 (defn ^{:stratum 0} run-prefix?
-  "Whether `credential`'s prefix is that of the run `scope` names, on the
-   host `registry` gives."
-  [registry credential scope]
-  (= (:credential/prefix credential)
-     (schema/run-prefix (:registry/host (protocol/probe registry)) scope)))
+  "Whether `credential`'s prefix is that of the run `scope` names on `host`."
+  [host credential scope]
+  (= (:credential/prefix credential) (schema/run-prefix host scope)))
 
 (def ^{:stratum 0} not-the-runs
   "What a check finds when `issued` gives it no credentials to push with."
@@ -105,11 +109,11 @@
 
 (defn ^{:stratum 1} issued
   "The credentials that `registry` gives for `scopes`, in order. Nil when
-   one is not for its own run: what it pushes could replace an image that
-   the registry held before the checks."
-  [registry scopes]
+   one is not for its own run on `host`: what it pushes could replace an
+   image that the registry held before the checks."
+  [registry host scopes]
   (let [credentials (mapv (partial protocol/issue! registry) scopes)]
-    (when (every? true? (map (partial run-prefix? registry) credentials scopes))
+    (when (every? true? (map (partial run-prefix? host) credentials scopes))
       credentials)))
 
 (defn ^{:stratum 1} false-credentials

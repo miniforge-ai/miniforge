@@ -61,19 +61,22 @@
    The function is the target owner's, so it is found only when a file
    names it. A name that holds anything else is refused before any check,
    and so are settings that do not match the Malli schema that the function
-   may have as its `:adapter/settings-schema`, in its metadata."
-  [{adapter-name :adapter/name :adapter/keys [settings] :as adapter}]
+   may have as its `:adapter/settings-schema`, in its metadata. A function
+   with a schema gets an empty map when the file gives no settings."
+  [{adapter-name :adapter/name :as adapter}]
   ;; Plain try (dewey 211, exemption 1): this component has no slingshot
   ;; dependency, and the catch wants the Throwable, which try+ unwraps
   ;; for an ex-info.
   (try
     (let [open (requiring-resolve adapter-name)
-          problems (some-> open meta :adapter/settings-schema (m/explain (or settings {})))]
+          schema (some-> open meta :adapter/settings-schema)
+          given (cond->> adapter schema (merge {:adapter/settings {}}))
+          problems (some-> schema (m/explain (:adapter/settings given)))]
       (cond
         (nil? open) (refused :target/no-adapter {:adapter adapter-name})
         (not (fn? @open)) (refused :target/not-a-function {:adapter adapter-name})
         problems (refused :target/settings-invalid {:adapter adapter-name :problems (described problems)})
-        :else (assoc adapter :adapter/open open)))
+        :else (assoc given :adapter/open open)))
     (catch Exception e
       (refused :target/not-loaded {:adapter adapter-name :type (class-name e)}))))
 

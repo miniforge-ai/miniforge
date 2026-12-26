@@ -43,10 +43,12 @@ product changes.
    registry's top level. It now uses the run's id there. The registry's owner puts an
    image at each such name, which could have replaced one that the registry held. For the
    same reason, a credential whose prefix is not its run's fails its check, and nothing is
-   pushed with it.
+   pushed with it. A check asks for the registry's host once, before any credential's
+   lifetime starts.
 8. An adapter's function can have the schema of its settings in its metadata. A target
    file that does not match it is refused when it is read, and the error names the key.
-   This adapter has one, so a missing or misspelled setting runs no check.
+   This adapter has one, so a missing or misspelled setting runs no check. An adapter with
+   a schema gets an empty map when the file gives no settings.
 9. `hosting-target-contract.md` and `local.edn` say how a target names the adapter.
 
 ### Decisions
@@ -69,13 +71,15 @@ product changes.
    place of a file, open no adapter.
 3. `local_target_integration_test.clj`: without a URL, the adapter runs nothing. With one
    that no registry can have, every check fails in the suite's report. `interface_test.clj`
-   does the first with an owner's adapter and a misspelled key.
+   does the first with an owner's adapter and a misspelled key. It also reads which
+   settings an adapter gets when the file gives none.
 4. `suite_test.clj`: an adapter is closed after checks that pass, throw or fail an
    assertion. When closing it fails too, the report names the first failure. A fatal error
    is never reported as a failed check.
 5. `registry-scope`'s `conformance_test.clj`: two runs of the checks share no name that the
    registry's owner puts an image at. A registry that gives every run one prefix gets no
-   image, nor one that gives it only to the second credential of a check.
+   image, nor one that gives it only to the second credential of a check. No check asks for
+   the host twice, or after its first credential.
 6. A run of the command in front of a real `registry:3` (3.1.5), in a container that only
    this machine reached. With the registry's login, all 11 image registry checks passed.
    With a wrong one, eight failed and one was unrun. The two that need no working login

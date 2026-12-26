@@ -63,12 +63,13 @@
   "A credential covers the run it was issued for, no longer than asked,
    and pushes and pulls there. One for another prefix is not used."
   [{:keys [registry] :as target}]
-  (let [scope (a/scope)
+  (let [host (a/host registry)
+        scope (a/scope)
         credential (protocol/issue! registry scope)
         detail {:credential? (schema/credential? credential)}]
     (if-not (:credential? detail)
       [false detail]
-      (let [run-prefix? (a/run-prefix? registry credential scope)
+      (let [run-prefix? (a/run-prefix? host credential scope)
             in-time? (a/in-time? credential scope)
             access (when run-prefix? (a/own-access target credential))]
         [(and in-time? (= a/allowed access))
@@ -83,7 +84,7 @@
         trespasses {:trespass/other-run (a/scope (select-keys scope [:scope/tenant-id]))
                     :trespass/same-run-id (a/scope (select-keys scope [:scope/run-id]))
                     :trespass/other-tenant (a/scope)}]
-    (if-let [[own & credentials] (a/issued registry (cons scope (vals trespasses)))]
+    (if-let [[own & credentials] (a/issued registry (a/host registry) (cons scope (vals trespasses)))]
       (let [others (zipmap (keys trespasses) credentials)
             held (update-vals others #(a/own-access target %))
             access (update-vals others #(a/own-access target own %))
@@ -97,7 +98,7 @@
    pushed, and for no prefix but its own, though it claims that of a run
    which holds images. It still works after these are tried."
   [{:keys [registry] :as target}]
-  (if-let [[own other :as issued] (a/issued registry [(a/scope) (a/scope)])]
+  (if-let [[own other :as issued] (a/issued registry (a/host registry) [(a/scope) (a/scope)])]
     (let [held (mapv #(a/own-access target %) issued)
           claiming (assoc own :credential/prefix (:credential/prefix other))
           altered (update-vals (assoc (a/false-credentials own other) :prefix/anothers claiming) #(a/own-access target %))
@@ -111,7 +112,7 @@
    gives for it, and still works after. The registry's owner puts an image
    in each first: a registry may refuse a missing one and not another."
   [{:keys [registry seed!] :as target} places]
-  (if-let [[own] (a/issued registry [(a/scope)])]
+  (if-let [[own] (a/issued registry (a/host registry) [(a/scope)])]
     (let [before (a/own-access target own)
           seeded (mapv #(= a/granted (seed! %)) (places own))
           access (mapv #(a/attempts target own %) (places own))
@@ -127,15 +128,16 @@
    `await-expiry!`."
   [{:keys [registry await-expiry!] :as target}]
   (when await-expiry!
-    (let [scope (a/scope {:scope/expires-at (.plusSeconds (Instant/now) a/short-lifetime-seconds)})
-          [credential] (a/issued registry [scope])]
+    (let [host (a/host registry)
+          scope (a/scope {:scope/expires-at (.plusSeconds (Instant/now) a/short-lifetime-seconds)})
+          [credential] (a/issued registry host [scope])]
       (cond
         (nil? credential) a/not-the-runs
         (not (a/in-time? credential scope)) [false {:in-time? false}]
         :else (let [before (a/own-access target credential)
                     _ (await-expiry! credential)
                     after (a/own-access target credential)
-                    new (some->> (a/issued registry [(a/scope)]) first (a/own-access target))]
+                    new (some->> (a/issued registry host [(a/scope)]) first (a/own-access target))]
                 [(= [a/allowed a/shut-out a/allowed] [before after new])
                  {:in-time? true :before before :after after :new new}])))))
 
@@ -144,7 +146,7 @@
    its run, and can be repeated. It is refused before its expiry, which
    would explain a refusal."
   [{:keys [registry] :as target}]
-  (if-let [[own twin] (a/issued registry (repeat 2 (a/scope)))]
+  (if-let [[own twin] (a/issued registry (a/host registry) (repeat 2 (a/scope)))]
     (let [before (a/own-access target own)
           revocations (vec (repeatedly 2 #(vector (a/revocation-status registry own) (a/own-access target own))))
           unexpired? (.isBefore (Instant/now) (:credential/expires-at own))
