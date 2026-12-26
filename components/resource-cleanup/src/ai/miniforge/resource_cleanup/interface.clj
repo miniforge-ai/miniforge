@@ -20,6 +20,13 @@
   "Rethrow the original Throwable, restoring the thread flag for interruption."
   critical/propagate!)
 
+(def ^{:stratum 0} propagate-stop!
+  "For a boundary that records failures and goes on: rethrow what must end the
+   work that Throwable came from, else return nil. That is an interrupt, a
+   file operation's included, or an Error that is no failed assertion, found
+   among its causes and suppressed failures; tolerates cycles and nil."
+  critical/propagate-stop!)
+
 (def ^{:stratum 0} holding-interrupt
   "Call f with the thread's pending interrupt cleared, and set the flag again
    when f returns or throws if it was set on entry. The flag is never cleared
