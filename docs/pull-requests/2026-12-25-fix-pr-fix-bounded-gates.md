@@ -116,7 +116,8 @@ linter's `:timeout-ms`.
    namespace `git-change-watch`). `git-change/run` adds to that set the ending of each call that did not exit:
    `:timed-out`, `:overflowed` or `:interrupted` (`noted`). Lint's removal of its base export does not count: it runs
    through `git-change/cleanup!`, outside the watch (Changes 5). When the set is not empty after the check, the gate
-   denies with one error, `:lint-git-unfinished` or `:stale-references-git-unfinished`, whatever the check found. Its
+   denies with an error, `:lint-git-unfinished` or `:stale-references-git-unfinished`, and the check's errors that a
+   completed read found (4.4). Its
    message is the catalog's `:lint/git-unfinished` or `:stale-references/git-unfinished`, with the reasons from
    `:git-change/*`; it tells the operator that the gate's verdict is unknown and how the command ended, so the denial is
    not read as a finding. The same text is its `:check/unfinished`. That is PR #3356's marker: the implement and verify
@@ -131,6 +132,14 @@ linter's `:timeout-ms`.
    3. stale-references' reads take the gate's context and pass only the watch on (`git-change/watch-only`):
       `repo/git` and `after-content` still run in this process's directory, and `change-base` still resolves the
       base in the worktree.
+   4. An error a failed or unfinished read made is marked `:check/from-failed-read` where the read fails, and
+      `git-change/checked` keeps only the unmarked errors beside the unfinished one, so a finding a completed read made,
+      such as lint's uncovered paths, still asks the implementer for a repair. Lint marks its error for changed files
+      it could not list (`:lint-unlisted-changes`), for a declaration git cannot read (`:lint-declaration` from
+      `:unreadable`), and for a linter's findings when the base export or a `base-has?` listing returned nil, so the
+      base was not compared (`lint-base/outcome`; `base-has?` now returns nil for a listing git cannot read).
+      stale-references marks its errors per run, not per read: when any of its watched calls ended without exiting,
+      `git-change/marked-per-run` marks every error (`git-change-watch/unfinished?`), so the gate denies as before.
 5. `no-secrets`' `snapshot-tree` removes its index copy and the `<copy>.lock` that a `git add` killed there can leave,
    and `lint.base/remove!` deletes the export. Each runs under `resource-cleanup/holding-interrupt`, so the removal
    still runs after an interrupt and the flag is set again afterwards. `gate` now depends on `resource-cleanup`.
@@ -369,10 +378,30 @@ linter's `:timeout-ms`.
     miniforge project's 11 gate namespaces, as `bb test:integration` runs them, 67 tests, no failures. With the
     `run-bounded` stub taken out of the GitHub-replies test (GM1) it fails 6 assertions, and with the failed-reply log
     test stubbing `process/shell` in its place (GM2) it fails 1.
+17. The failed-read marks (Changes 4.4), from Copilot's review of 28a29e81fc:
+    1. `git-failed-read-test` (brick): a check whose read did not finish keeps its unmarked error beside the
+       unfinished one and drops its marked one; with only marked errors it gives the unfinished error alone;
+       stale-references, as registered, gives the unfinished error alone for a reference found in such a run, and a
+       check marked per run keeps its error unmarked when its reads finished. Lint marks the unlisted-changes error, an
+       unreadable declaration's error but not an invalid one's, and a linter's error when the base export or the base
+       listing returned nil, but not when both read.
+    2. `unfinished-repair-integration-test` (project): beside a linter error a timed-out base export marked, the
+       uncovered paths a completed read found leave no unfinished reason, and `phase.interface.gate/code-failures`
+       names them for the repair; an unfinished listing whose only error is marked gives an unfinished reason, on
+       which implement ends `:implement/check-unfinished`.
+    3. Under babashka, 14 mutants, all killed: `checked` keeping marked errors (FR1, also by the project test) or
+       dropping every error of the check (FR2, both tests); the unlisted-changes error (FR3) or an unreadable
+       declaration's (FR4) not marked, or every declaration error marked (FR4b); a failed base export (FR5) or base
+       listing (FR6) not marked, or a failed listing read as no file (FR7); `marked-per-run` marking nothing (FR8) or
+       every run (FR9), stale-references registered without it (FR10), and `unfinished?` always false (FR11).
+    4. On the JVM: the gate brick's test namespaces with `phase.interface.gate-test` and `unfinished-check-test`, 45
+       namespaces, 429 tests, 1954 assertions passing, 0 failures. `git-failed-read-test` over 6 passes took 183 ms at
+       most on the first and 38 ms at most after, so it stays in the brick. The miniforge project's gate namespaces,
+       with `unfinished-repair-integration-test`: 68 tests, 265 assertions, 0 failures.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1177/600 reportable lines, 449 source and 728 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1338/600 reportable lines, 504 source and 834 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
 1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
@@ -391,6 +420,11 @@ defect this PR's deadline opens, so landing the deadline without it would put th
 6. Review fixes to this PR's own tests, 33: renames to testing/standards' `test-<behavior>` names with given → outcome
    testing forms (17, 16b3f64ec), `git-fixtures`' type hints (4), the shared gate-test fixtures and the capsule stdout
    read's name (4), and the `exited` factory with four more renames (8).
+7. The main merge, 6 (Testing Plan 16): `gh_output_test`'s stubs moved to `release/run-bounded`, the seam this PR puts
+   `run-gh-command` on, so main's tests of it stub the call it makes.
+8. The failed-read marks, 155: 55 source and 100 test (Changes 4.4). An unfinished denial dropped the errors
+   that completed reads found, such as lint's uncovered paths, so implement ended unfinished where it should have
+   asked for their repair.
 
 ## Standards Review
 
