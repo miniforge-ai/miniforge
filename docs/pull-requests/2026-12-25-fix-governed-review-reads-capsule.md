@@ -37,10 +37,12 @@ cut: neither phase works on part of a file.
    `:kubernetes/max-output-bytes`, the most bytes the Kubernetes provider keeps from one file read out of an agent
    environment, for the same reason: a larger file fails instead of filling the heap. The largest file tracked in
    this repository on 2026-12-25 is 512,457 bytes.
-2. `capsule_reads_config.clj` (new): `CapsuleReads`, a malli schema in which the key is required and is a positive
-   whole number. `reads` loads the file and checks it with `m/coerce` when the namespace loads, so a bad value stops
-   the phases loading. No value is set in code. This follows `gate/timeouts-config` from #3394. The component's
-   `deps.edn` adds `ai.miniforge/config`.
+2. `capsule_reads_config.clj` (new): `CapsuleReads`, a malli schema in which the key is required and is a whole
+   number from 1 to `Integer/MAX_VALUE`. No Java String or byte array holds more, so a larger cap would mean nothing,
+   and the reader asks `head -c` for one byte past the cap, which at `Long/MAX_VALUE` would overflow. #3406, not
+   yet merged, gives the gate timeouts the same bound. `reads` loads the file and checks it with `m/coerce` when the
+   namespace loads, so a bad value stops the phases loading. No value is set in code. This follows
+   `gate/timeouts-config` from #3394. The component's `deps.edn` adds `ai.miniforge/config`.
 3. `capsule_checkout.clj`: `rehydrate-files` is `agent/rehydrate-files` for a governed run. Each recorded path, with
    its action, is read from the capsule's checkout with `read-file-head` (#3394's `gate/capsule-file-head`, which
    reads only a regular file that resolves inside the checkout, under a deadline) at the cap. A deletion is not read.
@@ -87,7 +89,8 @@ merges main.
       that fails or times out (`{:ok? false}`), exits nonzero for the file, or throws gives an `:unavailable`
       anomaly naming the file, as a missing file does. The same read answered gives the file.
 2. `capsule_reads_config_test`: the shipped file's checked values are the ones loaded, and the cap is a positive
-   whole number; a missing key, 0, -1, 1.5, a string and nil are refused.
+   whole number; a missing key, 0, -1, 1.5, a string and nil are refused. A cap of `Integer/MAX_VALUE` is taken; one
+   more, and `Long/MAX_VALUE`, are refused.
 3. `release_committed_work_test`: its tests, with the read stub in Changes 9.
 4. JVM, `projects/miniforge`, `capsule_checkout_shell_integration_test`. A local shell in a temporary directory stands
    in for the capsule, so the reader's real script runs. Each test spawns a shell per read, so they sit with the
@@ -120,16 +123,17 @@ merges main.
    8. M7b, the cap is not checked.
    9. M7c, the cap is counted in characters, not bytes.
    10. M8, release reads the host in a governed run.
+   11. M9, the cap has no upper bound.
 6. With the release, review, task-base and implement suites listed in the results.
 7. stratum-lint check, then `--fix` on a copy. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (15 namespaces): 180 tests, 784 assertions, 0 failures, 0 errors.
-2. The new component tests take 0.2–0.9 ms, and the changed release test 92.0 ms. The four new shell
-   tests take 126–244 ms, so they sit in `projects/miniforge/test`.
-3. Mutants: all 10 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6,
-   M3 5, M4 4, M5 6, M6 12, M7a 6, M7b 8, M7c 1, M8 3.
+1. The listed suites with the new tests (15 namespaces): 181 tests, 787 assertions, 0 failures, 0 errors.
+2. The new component tests take 0.2–0.6 ms, and the changed release test 83.6 ms. The four new shell
+   tests take 128–256 ms, so they sit in `projects/miniforge/test`.
+3. Mutants: all 11 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
+   M4 4, M5 6, M6 12, M7a 6, M7b 8, M7c 1, M8 3, M9 2.
 4. stratum-lint: no finding before or after `--fix` on a copy. clj-kondo: no error or warning.
 
 ## Deployment Plan

@@ -36,3 +36,11 @@
                    {:capsule/max-file-bytes 1.5} {:capsule/max-file-bytes "16777216"}
                    {:capsule/max-file-bytes nil}]]
       (is (thrown? Exception (sut/configured-reads reads)) (pr-str reads)))))
+
+(deftest ^{:stratum 0} test-a-cap-past-the-largest-java-array-is-refused
+  (testing "given a cap of Integer/MAX_VALUE → taken"
+    (is (= {:capsule/max-file-bytes (long Integer/MAX_VALUE)}
+           (sut/configured-reads {:capsule/max-file-bytes (long Integer/MAX_VALUE)}))))
+  (testing "given a cap one past Integer/MAX_VALUE, or Long/MAX_VALUE → refused"
+    (doseq [cap [(inc (long Integer/MAX_VALUE)) Long/MAX_VALUE]]
+      (is (thrown? Exception (sut/configured-reads {:capsule/max-file-bytes cap})) (str cap)))))
