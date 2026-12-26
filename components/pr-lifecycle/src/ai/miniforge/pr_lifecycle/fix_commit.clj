@@ -58,3 +58,6 @@
       (not (dag/ok? committed)) (fix-stage/abandon-index! staged committed)
       install-error             (dag/err :index-update-failed install-error)
       :else                     committed)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (commit! "/path/to/worktree" "fix: a typo" [{:path "a.txt" :action :modify}]))
