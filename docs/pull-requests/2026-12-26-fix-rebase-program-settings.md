@@ -37,7 +37,8 @@ Application: the `pr-lifecycle` component.
    `always` or `user`. The repository's own config must then leave that key alone, since
    git would use its value. `foo` can be empty: git runs `git-remote-` for `::x`. URL
    rewrites count. Git is asked for each remote's address by name, since one can come from a
-   file under `.git/remotes`. `remote_address.clj`, also new, reads the addresses.
+   file under `.git/remotes`. The first lookup that fails ends the check.
+   `remote_address.clj`, also new, reads the addresses.
 4. The checks come right before each git command in the checkout that could run a program:
    the lookup of each branch, the fetches, the moves of the branch and files, and the
    push. `branch_rebase.clj` and `replay.clj` call them, and the check for hooks that was
@@ -57,7 +58,10 @@ Application: the `pr-lifecycle` component.
 10. A refusal names the settings without a user or password that an address in a
     setting's name holds.
 11. The fetch of the base sets `fetch.bundleURI` to nothing. With one set, as `git clone
-    --bundle-uri` leaves it, git reads that bundle first and makes refs from it.
+    --bundle-uri` leaves it, git reads that bundle first and makes refs from it. The
+    commands that write files do the same, since git fetches for them in a partial clone.
+12. The name of a remote, or of a partial clone's remote, is refused when it starts with
+    `-`.
 
 ### Decisions
 
@@ -79,14 +83,18 @@ Application: the `pr-lifecycle` component.
 1. With `submodule.recurse` on, a rebase used to move the submodules' files too. They
    now stay at their commit until `git submodule update`, as they do without that
    setting.
+2. In a partial clone, a rebase fails when git lacks a file of the base in a folder that
+   the pull request changes. Nothing has moved by then. This was so before: the replay
+   has a repository of its own, which fetches nothing.
 
 ## Testing Plan
 
 `branch_rebase_integration_test.clj`, on real repositories:
 
-1. Each of 23 settings in the repository's own config stops the rebase before anything
+1. Each of 24 settings in the repository's own config stops the rebase before anything
    moves, and its program does not run. Each is tried with a program and with a blank.
-   A setting in the worktree's config or an included file stops it too.
+   A setting in the worktree's config or an included file stops it too, as does the
+   name in `extensions.partialClone`.
 2. A filter named while origin is asked, during the replay, before the push or after it
    does not run. Nor does a hook, also when it is defined just before the base is fetched.
 3. A signing program that the global config names for that checkout alone signs with the
@@ -98,7 +106,8 @@ Application: the `pr-lifecycle` component.
 6. A rewrite of the replay's path changes nothing. A commit that the checkout lost is not
    asked of a promisor.
 7. A replay larger than the operator's limit for one pack still reaches the checkout.
-8. A config that names a bundle to fetch leaves no ref of it.
+8. A config that names a bundle to fetch leaves no ref of it, in a partial clone that
+   lacks a file of the base.
 9. Weakened versions of the checks each failed a test. Git LFS's own use of the arguments
    was read in its documentation, not run.
 

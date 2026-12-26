@@ -24,6 +24,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} only-windows-has-drives-test
-  (testing "given one letter before an address's colon → it is a host that ssh reaches, or on Windows a drive of this machine"
-    (is (= [nil "file"] (for [windows? [false true]]
-                          (with-redefs [fs/windows? (constantly windows?)] (remote-address/local-transport "c:/repos/project.git")))))))
+  (testing "given one letter before an address's colon → on Windows it is a drive of this machine, unless it names a helper, and elsewhere a host that ssh reaches"
+    (is (= [["file" nil nil] [nil nil nil]]
+           (for [windows? [true false]]
+             (with-redefs [fs/windows? (constantly windows?)]
+               (mapv remote-address/local-transport ["c:/repos/project.git" "c::repos" "c://repos"])))))))

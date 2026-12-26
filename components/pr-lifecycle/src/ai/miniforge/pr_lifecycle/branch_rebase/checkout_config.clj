@@ -42,11 +42,12 @@
    credential, to list or keep objects, to filter a file, or to sign. Git
    LFS, as the operator's filter, runs those of its own keys here, a
    transfer's arguments in a shell, and reads them in any case. The name
-   in the middle of a key can be empty."
+   in the middle of a key can be empty. That of a remote is an option to
+   git when it starts with -, as in --upload-pack=<program>."
   (re-pattern
    (str "(?is)"
         (str/join "|" ["core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)"
-                       "remote\\..*\\.(uploadpack|receivepack|vcs)"
+                       "remote\\.(-.*|.*\\.(uploadpack|receivepack|vcs))"
                        "credential\\.(.*\\.)?helper"
                        "gc\\.recentobjectshook"
                        "filter\\..*\\.(clean|smudge|process)"
@@ -99,7 +100,9 @@
    empty credential.helper names none: it clears git's list of them."
   [{:keys [scope k v]}]
   ;; Another key left empty can still run one: remote.<name>.vcs runs git-remote-.
-  (and (repository-scopes scope) (re-matches program-key k) (not (and (= "" v) (str/starts-with? k "credential.")))))
+  (and (repository-scopes scope)
+       (or (re-matches program-key k) (and (= "extensions.partialclone" k) (str/starts-with? (str v) "-")))
+       (not (and (= "" v) (str/starts-with? k "credential.")))))
 
 (defn ^{:stratum 1} operator-value
   "The value of key `k`, when the operator's config sets it and the

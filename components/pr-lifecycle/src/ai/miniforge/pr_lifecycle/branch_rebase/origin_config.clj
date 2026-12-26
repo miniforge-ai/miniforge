@@ -34,7 +34,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} allowing
-  "The values of protocol.<name>.allow with which git uses that transport."
+  "The values of protocol.<name>.allow, which git reads in any case, with
+   which it uses that transport."
   #{"always" "user"})
 
 (defn- ^{:stratum 0} git
@@ -57,16 +58,17 @@
    `found` name. Git is asked for each by the remote's name: an address can
    come from a file of its own, which no list shows."
   [worktree-path found]
-  (let [asked (mapv (partial git worktree-path "ls-remote" "--get-url" "--")
-                    (distinct (cons "origin" (keep remote-name found))))]
-    (or (first (remove dag/ok? asked))
-        (dag/ok (mapv :data asked)))))
+  (reduce (fn [{addresses :data} remote]
+            (let [{address :data :as asked} (git worktree-path "ls-remote" "--get-url" "--" remote)]
+              (if (dag/ok? asked) (dag/ok (conj addresses address)) (reduced asked))))
+          (dag/ok [])
+          (distinct (cons "origin" (keep remote-name found)))))
 
 (defn- ^{:stratum 1} approved
   "dag/ok of the settings `found` while the operator's allow each of
    `transports`, else dag/err: `refusal`, naming the first not allowed."
   [worktree-path found refusal transports]
-  (let [allowed? #(allowing (checkout-config/operator-value found (str "protocol." % ".allow")))]
+  (let [allowed? #(some-> (checkout-config/operator-value found (str "protocol." % ".allow")) str/lower-case allowing)]
     (if-let [refused (first (remove allowed? transports))]
       (dag/err :rebase-failed (messages/system-t refusal {:path worktree-path :transport refused}))
       (dag/ok found))))

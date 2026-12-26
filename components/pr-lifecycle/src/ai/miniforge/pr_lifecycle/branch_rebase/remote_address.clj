@@ -31,7 +31,7 @@
    this machine, else nil: a file:// one, or a path, which has no colon
    before its first slash, or on Windows only that of a drive."
   [address]
-  (when (re-find (if (fs/windows?) #"^(file://|[^/:]*(/|$)|[A-Za-z]:)" #"^(file://|[^/:]*(/|$))") address)
+  (when (re-find (if (fs/windows?) #"^(file://|[^/:]*(/|$)|[A-Za-z]:(?!:|//))" #"^(file://|[^/:]*(/|$))") address)
     "file"))
 
 ;------------------------------------------------------------------------------ Layer 1
