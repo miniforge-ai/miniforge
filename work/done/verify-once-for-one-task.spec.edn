@@ -13,11 +13,13 @@
   trees were 837ee842aa05, and the second verify took 25.9 of the run's 56.8
   minutes.
 
-  `land!` can tell when this holds: COMBINED has one entry in
-  `:combined/leaves` (its commit is then that task's own, and the task's
-  branch holds the work of every task it depends on), the commit's merge
-  base with the checkout is the checkout's HEAD, and the checkout has no
-  uncommitted change, so no other change is underneath. `land!` says so in its result as `:combined/one-task? true`.
+  `land!` can tell when this holds: COMBINED's commit is one task's own
+  implement work with nothing committed after it (the task's branch holds
+  the work of every task it depends on, and its later phases saw it), the
+  commit's merge base with the checkout is the checkout's HEAD, and the
+  checkout has no uncommitted change, hidden ones included, so no other
+  change is underneath. `land!` says so in its result as
+  `:combined/one-task? true`.
   `apply-dag-success` keeps that on the context as
   `:execution/dag-one-task? true`.
 
@@ -30,6 +32,7 @@
  :spec/intent
  {:type :performance
   :scope ["components/workflow/src/ai/miniforge/workflow/dag_combined_output.clj"
+          "components/workflow/src/ai/miniforge/workflow/dag_one_task.clj"
           "components/workflow/src/ai/miniforge/workflow/execution_dag.clj"
           "components/workflow/src/ai/miniforge/workflow/execution_lifecycle.clj"
           "components/workflow-software-factory/resources/workflows/canonical-sdlc-v2.0.0.edn"
@@ -40,15 +43,16 @@
  :spec/constraints
  ["`:skip-after-dag? true` keeps its meaning for review and release"
   "Without the mark, verify runs. A resumed run whose checkpoint lacks the mark therefore verifies again, and the checkpoint's key list stays as it is"
-  "`land!` decides from COMBINED, the merge base it already computes, and `git status`, the one git command this adds, which gives the checkout's commit and its uncommitted changes. When that command fails, the result has no mark and the landing goes on"
+  "`land!` decides from COMBINED's commit, the merge base it already computes, and three git commands this adds: `git status` for the checkout's commit and its uncommitted changes, `git ls-files -v` for files whose edits status does not report, and `git log` for the phases the commit names. When one of them fails, the result has no mark and the landing goes on"
   "The docstrings of `land!`, `apply-dag-success` and `skipped-after-dag?`, and the DAG section of docs/user-guide/phases.md, describe the new case"
   "Tests extend the two existing test files and their helpers; no test runs a real verify"]
 
  :spec/acceptance-criteria
  ["A combined output with one leaf, landed in a checkout whose HEAD is the commit's merge base, returns :combined/one-task? true with its :combined/files"
-  "A combined output with two leaves lands without :combined/one-task?"
+  "A combined output that merges two tasks' work lands without :combined/one-task?"
+  "A combined output whose commit holds the work of a phase after implement lands without :combined/one-task?"
   "A combined output with one leaf, landed in a checkout whose HEAD has a commit the task's branch lacks, lands without :combined/one-task?"
-  "A combined output with one leaf, landed in a checkout with an uncommitted change it does not touch, lands without :combined/one-task?"
+  "A combined output with one leaf, landed in a checkout with an uncommitted change it does not touch, lands without :combined/one-task?, also when the index keeps git status from reporting it"
   "A run with the mark and a pipeline whose verify entry is `:skip-after-dag? :one-task` records verify as skipped and does not enter it"
   "The same pipeline without the mark enters verify"
   "The same pipeline with the mark but no pull requests from its tasks enters verify"

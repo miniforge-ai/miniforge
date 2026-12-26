@@ -27,7 +27,8 @@ minutes.
 
 | File | Change |
 |------|--------|
-| `workflow/dag_combined_output.clj` | `land!` adds `:combined/one-task? true` to its result when `one-task?` holds: the combined output has one leaf, the merge base of its commit and the checkout is the checkout's `HEAD`, and the checkout has no uncommitted change. One git command is added, `git status`, which gives both, with `core.fsmonitor` off. When it fails, the work lands without the mark. Both `git apply` commands pass `--whitespace=nowarn`. |
+| `workflow/dag_one_task.clj` | New. `verified-tree?` says whether what lands is the tree one task's checks ran on. The checkout has to be at the merge base with no change of its own, and the commit that lands has to hold implement's work and no later phase's. It reads `git status`, `git ls-files -v` and the commit's `Miniforge-Phase` trailers, with `core.fsmonitor` off. When one of them fails, the answer is no. |
+| `workflow/dag_combined_output.clj` | `land!` adds `:combined/one-task? true` to its result when `verified-tree?` holds. Both `git apply` commands pass `--whitespace=nowarn`. |
 | `workflow/dag_sub_workflow.clj` | `task-sub-opts` gives each task the run's `:policy-packs`. |
 | `workflow/execution_dag.clj` | `apply-dag-success` keeps the mark on the context as `:execution/dag-one-task? true`. |
 | `workflow/execution_lifecycle.clj` | `skipped-after-dag?` accepts `:skip-after-dag? :one-task`: the phase is skipped when the tasks opened pull requests, the context has the mark and the run is not governed. `true` means what it did. `execute-phase-lifecycle` takes the mark away when a phase runs. |
@@ -62,15 +63,29 @@ these:
 9. The mark outlived a phase that ran after the landing. In canonical-sdlc
    verify comes right after the tasks, and a failed phase ends the run, so
    this needed a pipeline with another phase in between (found by Copilot).
+10. A task's phase after verify can change files, and its boundary commit puts
+    them on the task's branch. canonical-sdlc has no such phase, but a
+    pipeline with a formatter after verify does (found by Copilot).
+11. `git status` does not report an edit to a file marked `assume-unchanged` or
+    `skip-worktree` (found by Copilot), or a mode change with
+    `core.fileMode=false`.
+12. The check for exactly one leaf is gone. A merge of two tasks' branches has
+    no phase trailer, so the new check refuses it. The old one also refused a
+    second task that changed nothing.
 
 ## Testing Plan
 
-1. `dag_combined_output_integration_test`, with real git: one task, a chain of
-   two and a task that changed nothing are marked. Two leaves, a checkout with
-   a commit the task's branch lacks, an edited file, a new one or a moved
-   submodule, and a failing `git status` are not. With `apply.whitespace` set
-   to `fix` or `error`, the committed bytes land. A configured `core.fsmonitor`
-   program is not started.
+1. `dag_combined_output_integration_test`, with real git.
+   1. Marked: one task, a chain of two, a task that changed nothing, and two
+      leaves of which one changed nothing.
+   2. Not marked: two leaves with work, and a branch whose last commit holds a
+      later phase's work or names no phase.
+   3. Not marked: a checkout with a commit the task's branch lacks, an edited
+      file, a new one, a changed mode, a moved submodule, or an edit hidden by
+      either index flag, in the repository or in a submodule.
+   4. Not marked: a failing `git status`, `git ls-files` or `git log`.
+   5. With `apply.whitespace` set to `fix` or `error`, the committed bytes
+      land. A configured `core.fsmonitor` program is not started.
 2. `dag_delivered_run_test`: with the mark and a pull request, verify is
    recorded as skipped. With the mark and no pull request, verify, review and
    release run. In a governed run, and after another phase ran, verify runs.
@@ -79,10 +94,10 @@ these:
    `:one-task` on verify and `true` on review and release.
 4. `dag_resilience_execution_test`: a task gets the run's policy packs, an
    empty list included, and no key when the run has none.
-5. These four files pass under Babashka: 55 tests, 184 assertions. CI runs
+5. These four files pass under Babashka: 59 tests, 199 assertions. CI runs
    them on the JVM.
-6. Twenty-four breakages of the conditions, the marks, the pipeline flag, the
-   packs and the git options each fail at least one of these tests.
+6. Thirty-four breakages of the conditions, the marks, the pipeline flag, the packs
+   and the git options each fail at least one of these tests.
 
 ## Deployment Plan
 
