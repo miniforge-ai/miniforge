@@ -322,8 +322,7 @@
                                              :artifact      code-artifact
                                              :message       (pr-text/commit-message task task-id)
                                              :logger        logger})]
-    (when (dag/err? pushed)
-      (update-status! controller state/failed-status))
+    (when (dag/err? pushed) (update-status! controller state/failed-status))
     pushed))
 
 (defn ^{:stratum 0} open-pr!
@@ -334,7 +333,8 @@
         pr-result (release/create-pr! worktree-path
                                       {:title (pr-text/title task task-id)
                                        :body (pr-text/body task)
-                                       :base-branch base-branch})]
+                                       :base-branch base-branch
+                                       :head-branch branch-name})]
     (if-not (schema/succeeded? pr-result)
       (state/fail-controller! controller :pr-creation-failed (:error pr-result))
       {:pr/id       (:pr-number pr-result)

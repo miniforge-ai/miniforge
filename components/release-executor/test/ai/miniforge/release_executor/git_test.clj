@@ -466,6 +466,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;;------------------------------------------------------ PR head by name
+(deftest ^{:stratum 1} create-pr-from-a-named-branch-test
+  (testing "given a head branch that has a PR, and another branch checked out → gh gets the one named, to open a PR and to find the one there is"
+    (let [heads (atom [])
+          gh    (fn [argv _opts]
+                  (swap! heads conj (second (drop-while #(not= "--head" %) argv)))
+                  (if (some #{"create"} argv) {:exit 1 :out "" :err "already exists"} (git-out "https://github.com/o/r/pull/7")))]
+      (with-redefs [process/shell (constantly (git-out "other")) shell/run-bounded gh]
+        (is (= 7 (:pr-number (git/create-pr! "/tmp/wt" {:title "t" :base-branch "main" :head-branch "named"} "tok")))))
+      (is (= ["named" "named"] @heads)))))
+
 (deftest ^{:stratum 1} create-branch-stops-at-an-interrupted-fetch-test
   (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"
     (let [started (atom [])]

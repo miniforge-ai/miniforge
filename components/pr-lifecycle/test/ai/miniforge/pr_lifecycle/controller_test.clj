@@ -725,6 +725,7 @@
                                          (reset! captured-opts opts)
                                          (release-success {:pr-number 1 :pr-url "url"}))]
         (controller/open-pr! ctrl "/tmp" "feat/x" "main" "x")
+        (is (= "feat/x" (:head-branch @captured-opts)))
         (is (.contains (:body @captured-opts) "Tests pass"))
         (is (.contains (:body @captured-opts) "No lint errors"))))))
 

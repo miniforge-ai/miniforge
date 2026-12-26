@@ -177,16 +177,20 @@
           (is (= taken (on-origin repo))))))))
 
 (deftest ^{:stratum 2} a-hook-in-the-config-opens-no-pr-test
-  (testing "given a hook that the checkout's config defines → no PR is opened, no git command of the commit ran the hook, and no file is written"
-    (with-base
-      (fn [{:keys [base worktree] :as repo}]
-        (let [marker (str (fs/path base "hook-ran"))]
-          (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
-          (git! worktree "config" "hook.marker.event" "post-index-change")
-          (is (= :push-failed (refused (open-pr! worktree artifact))))
-          (is (not (fs/exists? marker)))
-          (is (nil? (on-origin repo)))
-          (is (not (fs/exists? (fs/path worktree "new" "b.txt")))))))))
+  (doseq [[given agents? code] [["a hook in a file that the checkout's config includes" false :push-failed]
+                                ["an artifact that writes a hook to such a file" true :stage-failed]]]
+    (testing (str "given " given " → no PR is opened, and no git command ran the hook")
+      (with-base
+        (fn [{:keys [base worktree] :as repo}]
+          (let [marker (str (fs/path base "hook-ran"))
+                hook   (str "[hook \"marker\"]\n\tcommand = touch '" marker "'\n\tevent = post-index-change\n")
+                shared {:path "shared.gitconfig" :content hook :action :create}]
+            (git! worktree "config" "include.path" "../shared.gitconfig")
+            (when-not agents? (spit (str (fs/path worktree (:path shared))) hook))
+            (is (= code (refused (open-pr! worktree (if agents? {:code/files [shared]} artifact)))))
+            (is (not (fs/exists? marker)))
+            (is (nil? (on-origin repo)))
+            (is (not (fs/exists? (fs/path worktree "new" "b.txt"))))))))))
 
 (deftest ^{:stratum 2} no-commit-or-push-hook-runs-test
   (testing "given hooks for a commit and a push in the checkout → none runs"

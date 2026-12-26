@@ -26,7 +26,8 @@
 (defn ^{:stratum 0} commit!
   "Stage `files` (an applied artifact's `:code/files`) and commit them on
    HEAD with `message`, every git command with hooks disabled: the files
-   are an agent's, and a hook they changed must not run.
+   are an agent's, and a hook they changed must not run. Nothing is staged
+   when the config now defines one: `files` may hold a file it includes.
 
    Only `files` are staged, never the whole tree: the worktree can hold
    changes the agent's artifact did not make. They are staged and
@@ -43,7 +44,8 @@
    :commit-failed or :index-update-failed."
   [worktree-path message files]
   ;; Each step runs only when the ones before it passed.
-  (let [staged        (fix-stage/stage-files! worktree-path files)
+  (let [{hook :error} (fix-stage/check-hooks worktree-path)
+        staged        (if hook {:error (:message hook)} (fix-stage/stage-files! worktree-path files))
         env           (System/getenv)
         built         (when-not (:error staged)
                         (fix-stage/commit-tree! worktree-path env staged message))

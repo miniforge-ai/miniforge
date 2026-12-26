@@ -36,9 +36,13 @@ No shipped workflow calls `create-pr!` yet. The PR lifecycle needs it to work.
       which git takes to mean that.
    5. A commit that is refused stays in the worktree.
 2. `fix_commit.clj` is new and holds the body of `fix-loop/commit-fix`. Both paths use it.
-   It refuses to commit while the index holds someone else's staged changes.
+   It refuses to commit while the index holds someone else's staged changes. It also
+   refuses when the config defines a hook by then: the agent's files can include one that
+   the config reads.
 3. `controller.clj`: `commit-and-push!` and `open-pr!` replace `apply-code-to-files!`,
-   `commit-changes!` and `push-and-create-pr!`.
+   `commit-changes!` and `push-and-create-pr!`. The PR's head is the branch that was
+   pushed, by name, whatever is checked out by then. `release/create-pr!` takes it as
+   `:head-branch`. Its other callers give none, and still use the branch checked out.
 4. `fix-loop/apply-fix-to-worktree` creates a new file's folder. The CI and review fixes
    write their files with it too. When a fix that put a folder where a file was is taken
    back, the empty folders go and the file returns.
@@ -56,16 +60,19 @@ No shipped workflow calls `create-pr!` yet. The PR lifecycle needs it to work.
    3. A commit that origin has on another branch stops the PR too, also when a local ref
       says that the base branch has it. A base that moves on meanwhile does not stop it.
    4. No commit or push hook runs. One that the git config defines stops the PR before any
-      file is written.
+      file is written, and one that the agent's files add stops it before the commit.
 2. `controller_test.clj`: tests for the two new steps replace those for the three old ones.
    `fix_loop_head_test.clj`: a write into a missing folder no longer fails, so the test of a
    failed write now writes to a path that is a folder.
    `fix_loop_test.clj`: a file that a fix replaced with a folder is put back. What another
    process put in that folder stays, and no link is followed.
-3. Eleven changes to the code each made a new test fail: no check of HEAD, a lease on
+3. `git_test.clj` (release executor): with another branch checked out, `gh` gets the
+   branch named, to open a PR and to find the one already open.
+4. Fourteen changes to the code each made a new test fail: no check of HEAD, a lease on
    whatever origin has, no gates, a refusal the controller ignores, a file left out of the
-   commit, no check of the config for hooks, three wrong readings of the base's tip, and
-   two ways to delete too much when a fix is taken back.
+   commit, no check of the config for hooks, before the files are written or after, three
+   wrong readings of the base's tip, two ways to delete too much when a fix is taken back,
+   and two that use the branch checked out for the PR.
 
 ## Deployment Plan
 
@@ -80,8 +87,8 @@ Merge to main. No configuration changes.
    the agent's files are written.
 4. Whether the base holds HEAD is read from the checkout's own objects. They are not each
    checked against their ids, as those of the pushed commit are.
-5. `branch_rebase.clj` in #3422 has its own copy of what `origin_tip.clj` does. Whichever
-   of the two PRs merges second drops the copy.
+5. `branch_rebase.clj` in #3422 has its own copy of what `origin_tip.clj` does. Both PRs are
+   at the size limit, so a small PR drops the copy once both have merged.
 
 ## Related Issues/PRs
 
