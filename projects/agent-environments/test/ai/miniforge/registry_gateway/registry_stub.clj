@@ -4,6 +4,7 @@
 (ns ai.miniforge.registry-gateway.registry-stub
   "A registry that keeps what it is given, for whoever has its password."
   (:require
+   [ai.miniforge.registry-gateway.interface :as gateway]
    [clojure.string :as str])
   (:import
    [com.sun.net.httpserver Headers HttpExchange HttpHandler HttpServer]
@@ -64,6 +65,14 @@
   "How long a stalled answer sends nothing: past any gateway's test timeout."
   60000)
 
+(defn ^{:stratum 0} gateway-first
+  "Start a gateway before the first `registry!`, as a fixture of every
+   namespace that starts one. The registry is a JDK server too, and a
+   process's first one reads the cap on connections for all."
+  [run-tests]
+  (gateway/stop! (gateway/start! {:registry/url "http://127.0.0.1"}))
+  (run-tests))
+
 (defn- ^{:stratum 0} pour!
   "Answer with `length`, and write until the client is gone, which throws."
   [^HttpExchange exchange length]
@@ -90,10 +99,16 @@
   {:status 201})
 
 (defn- ^{:stratum 0} held-answer
-  "The answer for what is kept at `path`, described as it was put, or as bytes."
-  [held path]
-  {:status 200 :content (get @held path)
-   :headers (merge {"Content-Type" "application/octet-stream"} (get @held (str path " described")))})
+  "The answer for what is kept at `path`, described as it was put, or as
+   bytes. An OCI manifest is 404 to a client whose `headers` do not accept
+   its type by name, as registry:3 has it."
+  [held path ^Headers headers]
+  (let [{content-type "Content-Type" :as described} (get @held (str path " described"))
+        oci? (some-> content-type (str/starts-with? "application/vnd.oci.image."))]
+    (if (and oci? (not-any? #(str/includes? % content-type) (.get headers "Accept")))
+      {:status 404}
+      {:status 200 :content (get @held path)
+       :headers (merge {"Content-Type" "application/octet-stream"} described)})))
 
 (defn- ^{:stratum 0} stop-serving!
   [^HttpServer server ^ExecutorService executor]
@@ -142,7 +157,7 @@
       (str/includes? path "/blobs/uploads/")
       (upload! held here path (second (re-find #"digest=(.+)$" (.getQuery uri))) content)
       (= "PUT" (.getRequestMethod exchange)) (stored! held path content headers)
-      (contains? @held path) (held-answer held path)
+      (contains? @held path) (held-answer held path headers)
       :else {:status 404})))
 
 ;------------------------------------------------------------------------------ Layer 2

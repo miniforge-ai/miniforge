@@ -6,6 +6,7 @@
   :severity/warning "Warning:"
   :catalog/invalid-isolation-setting "Invalid catalog isolation setting {key}."
   :catalog/isolation-failed "Catalog isolation failed at {stage}."
+  :changed-tests/development-skipped "Skipped the development tests: no file they cover changed since the stable tag. `bb test:dev` runs them."
   :list/separator ", "
   :storage-guard-check/missing-jdk "Expected a usable Java {major} installation on the ARM64 runner."
   :storage-guard-check/wrong-architecture "Expected a native ARM64 runtime."
@@ -22,4 +23,5 @@
   :release-notes/not-looked-up "not looked up"
   :dogfood/no-cli-needed "no CLI needed"
   :dogfood/unknown-backend "not a backend miniforge run accepts"
-  :dogfood/kanban-moves-uncommitted "Kanban moves (uncommitted): {paths}"}}
+  :dogfood/kanban-moves-uncommitted "Kanban moves (uncommitted): {paths}"
+  :task-image/no-dockerfile "{file} has no Dockerfile for the {key} task image."}}

@@ -23,6 +23,7 @@
    this phase validates them by running the test suite.
    Default gates: [:lint :tests-pass :policy-verify]"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.clock.interface :as clock]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.workspace.interface :as workspace]
@@ -44,7 +45,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} parse-test-output
-  "Parse Clojure or Cargo summaries; the runner's exit code remains authoritative."
+  "Parse a test runner's summary; the runner's exit code remains authoritative."
   output/parse-test-output)
 
 (def ^{:stratum 0} default-config
@@ -82,6 +83,21 @@
    end-of-stream. A grandchild still holding a pipe must not hold the phase,
    so past this the output read so far is used."
   5000)
+
+(defn- ^{:stratum 0} wait-before-deadline-ms
+  "WAIT-MS cut to the time left before DEADLINE-MS, the epoch millisecond
+   the run must end by, 0 once it has passed; WAIT-MS without one."
+  [wait-ms deadline-ms]
+  (cond-> wait-ms
+    deadline-ms (-> (min (- deadline-ms (clock/now-ms))) (max 0))))
+
+(defn- ^{:stratum 0} drains-settled?
+  "True when each of DRAINS' readers reaches end-of-stream within
+   SETTLE-MS of now. The readers share the one window, so the wait for
+   both is at most SETTLE-MS."
+  [drains settle-ms]
+  (let [settle-by (+ (clock/now-ms) settle-ms)]
+    (every? #(not= ::open (deref (:future %) (max 0 (- settle-by (clock/now-ms))) ::open)) drains)))
 
 (defn- ^{:stratum 0} exited-test-result
   "Results for a test process that exited. Two outcomes fail without
@@ -376,12 +392,16 @@
    destroyed too, the interrupt flag is restored, and a failed result
    carrying `:interrupted? true` is returned.
 
+   After the process exits, its output readers get `output-settle-ms`
+   between them, and the waits after an exit or a timeout end by
+   :deadline-ms, the run's deadline in epoch milliseconds, when given.
+
    Output past the subprocess capture limit on either stream stops the
    process tree, and the run fails with the start of the output
    (`exited-test-result`), a failure implement can act on.
 
    Returns parsed test results map."
-  [worktree-path & {:keys [test-cmd timeout-ms]}]
+  [worktree-path & {:keys [test-cmd timeout-ms deadline-ms]}]
   (let [cmd        (or test-cmd (infer-test-command worktree-path))
         timeout-ms (or timeout-ms default-test-timeout-ms)]
     (try
@@ -399,10 +419,11 @@
         ;; (rule 211 exemption a).
         (try
           (if (not= ::timeout (deref done-fut timeout-ms ::timeout))
-            (let [exit     (:exit @done-fut 1)
-                  settled? (every? #(not= ::open (deref (:future %) output-settle-ms ::open)) drains)]
+            (let [exit      (:exit @done-fut 1)
+                  settle-ms (wait-before-deadline-ms output-settle-ms deadline-ms)
+                  settled?  (drains-settled? drains settle-ms)]
               (run! subprocess/cancel-drain! drains)
-              (exited-test-result cmd exit drains {:settled? settled? :settle-ms output-settle-ms}))
+              (exited-test-result cmd exit drains {:settled? settled? :settle-ms settle-ms}))
             (do
               ;; .destroyForcibly on the `sh` parent does NOT reliably kill the
               ;; test runner child (the actual JVM running `bb test`). Walk the
@@ -413,7 +434,7 @@
               (run! subprocess/cancel-drain! drains)
               ;; Bounded wait for the process future; if it does not settle,
               ;; cancel it so the thread doesn't leak across verify runs.
-              (when (= ::timeout (deref done-fut 5000 ::timeout))
+              (when (= ::timeout (deref done-fut (wait-before-deadline-ms 5000 deadline-ms) ::timeout))
                 (future-cancel done-fut))
               (assoc (test-error-result
                        (messages/t :verify/timed-out
@@ -554,6 +575,7 @@
                              :timeout-ms)
                     (partial run-tests! worktree-path
                              :test-cmd test-cmd
+                             :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
         test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
                                          (run-control/time-left-ms ctx)
@@ -564,7 +586,7 @@
         ;; :metrics carries pass/fail counts and test-output for the evidence bundle.
         env-id     (get ctx :execution/environment-id)
         passed?    (:passed? test-results)
-        pass-count (get test-results :test-count 0)
+        pass-count (get test-results :pass-count 0)
         raw-fails  (get test-results :fail-count 0)
         raw-errors (get test-results :error-count 0)
         ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
@@ -572,6 +594,9 @@
         metrics    (cond-> (phase/test-metrics pass-count
                                                 fail-count
                                                 (get test-results :output ""))
+                     ;; Packages that passed without a count of their tests.
+                     (:package-count test-results)
+                     (assoc :package-count (:package-count test-results))
                      (:parse-error? test-results)
                      (assoc :parse-error? true)
                      (:output-limit? test-results)
@@ -595,7 +620,7 @@
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
-                     (messages/t :verify/tests-passed {:pass-count pass-count})
+                     (output/verify-passed-message test-results)
                      (output/verify-failure-message test-results raw-fails raw-errors))
         result     (verify-result env-id passed? summary metrics)]
 

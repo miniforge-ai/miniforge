@@ -14,6 +14,7 @@
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.dag-sub-workflow :as sub-workflow]
+   [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [ai.miniforge.workflow.runner-environment :as environment]
    [ai.miniforge.workflow.runner-preparation :as preparation]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
@@ -168,6 +169,25 @@
                                                 :execution/time-limit parent-limit}))]
     (is (empty? @launched))
     (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))))
+
+(deftest ^{:stratum 2} test-a-paused-dags-deadline-ends-its-pause
+  (testing "given a DAG paused with 50 ms left and a 10 s pause poll → its pause ends
+            at the deadline, not at the next poll, and it launches nothing and times out"
+    (let [launched (atom [])
+          [logger _] (log/collecting-logger)
+          start-ms (clock/now-ms)
+          result (with-redefs [runner-defaults/pause-poll-interval-ms (constantly 10000)
+                               dag-orch/execute-single-task (fn [task-def _]
+                                                              (swap! launched conj (:task/id task-def))
+                                                              (dag/ok {}))]
+                   (dag-orch/execute-plan-as-dag chain-plan
+                                                 {:logger logger
+                                                  :control-state (doto (es/create-control-state) es/pause!)
+                                                  :execution/time-limit {:time-limit-ms 50
+                                                                         :deadline-ms (+ start-ms 50)}}))]
+      (is (< (- (clock/now-ms) start-ms) 5000))
+      (is (empty? @launched))
+      (is (= :anomalies.executor/timeout (anomaly/subtype (:error result)))))))
 
 (deftest ^{:stratum 2} test-a-task-failing-at-the-deadline-gives-the-timeout
   (testing "given root fails as the deadline passes and takes left down with it,
