@@ -22,7 +22,11 @@
    closed, so a misspelled or unknown field fails the load."
   (:require
    [clojure.string :as str]
-   [malli.core :as m]))
+   [malli.core :as m]
+   [malli.error :as me]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.net URI URISyntaxException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,36 +39,72 @@
   "A header name in lower case, as the gateway's server reports it."
   [:re #"\A[a-z0-9-]+\z"])
 
+(def ^{:stratum 0} EventName
+  "A server-sent event name. The gateway writes it as one line of the
+   event that ends a cut stream (§5.8.7 item 4), so it holds no CR or LF."
+  [:re #"\A[^\r\n]+\z"])
+
 (def ^{:stratum 0} Route
   "One request the gateway accepts. A `:local` route is answered by the
    gateway itself with a 204, and every HEAD route is local, since the
    server adds `Content-Length` to any other response to HEAD
-   (§5.8.7 item 7)."
+   (§5.8.7 item 7). A request's path holds no query or fragment, so a
+   route's path holds no `?` or `#` (§5.8.5)."
   [:and
    [:map {:closed true}
     [:method [:enum "GET" "POST" "PUT" "PATCH" "DELETE" "HEAD"]]
-    [:path [:re #"\A/\S*\z"]]
+    [:path [:re #"\A/[^\s?#]*\z"]]
     [:local {:optional true} [:map {:closed true} [:status [:= 204]]]]]
-   [:fn {:error/message "a HEAD route must be :local"}
-    (fn [{:keys [method local]}] (or (not= "HEAD" method) (some? local)))]])
+   [:fn (fn [{:keys [method local]}] (or (not= "HEAD" method) (some? local)))]])
+
+(defn- ^{:stratum 0} https-origin?
+  "True when `s` is a URL whose scheme is `https` in lower case, with a
+   host, an optional port and no user info, path, query or fragment: the
+   relay appends each request's path and query to it (§5.8.5). False for
+   a string that does not parse."
+  [s]
+  (try+
+    (let [max-tcp-port 65535
+          uri          (URI. s)
+          port         (.getPort uri)]
+      (and (= "https" (.getScheme uri))
+           (not (str/blank? (.getHost uri)))
+           (or (= -1 port) (<= 1 port max-tcp-port))
+           (nil? (.getRawUserInfo uri))
+           (str/blank? (.getRawPath uri))
+           (nil? (.getRawQuery uri))
+           (nil? (.getRawFragment uri))))
+    (catch URISyntaxException _ false)))
+
+(defn- ^{:stratum 0} auth-headers-cover-both?
+  "True when `:auth-headers` holds the client and credential headers. The
+   gateway removes only the listed headers before it forwards a request
+   (§5.8.5), so an unlisted client header would carry the token upstream."
+  [{:keys [client-header credential-header auth-headers]}]
+  (every? (set auth-headers) [(:name client-header) credential-header]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Gateway
-  "A backend's `:gateway` declaration (§5.8.1)."
-  [:map {:closed true}
-   [:credential-env EnvName]
-   [:token-env EnvName]
-   [:base-url-env EnvName]
-   [:upstream [:re #"\Ahttps://[^/\s]+\z"]]
-   [:client-header [:map {:closed true}
-                    [:name HeaderName]
-                    [:scheme [:and :string [:fn (complement str/blank?)]]]]]
-   [:credential-header HeaderName]
-   [:auth-headers [:vector {:min 1} HeaderName]]
-   [:routes [:vector {:min 1} Route]]
-   [:stream-interrupted [:map {:closed true} [:event [:string {:min 1}]] [:data map?]]]
-   [:provider-env [:vector EnvName]]])
+  "A backend's `:gateway` declaration (§5.8.1). Its `:auth-headers` hold
+   its client and credential headers."
+  [:and
+   [:map {:closed true}
+    [:credential-env EnvName]
+    [:token-env EnvName]
+    [:base-url-env EnvName]
+    [:upstream [:and :string [:fn https-origin?]]]
+    [:client-header [:map {:closed true}
+                     [:name HeaderName]
+                     [:scheme [:and :string [:fn (complement str/blank?)]]]]]
+    [:credential-header HeaderName]
+    [:auth-headers [:vector {:min 1} HeaderName]]
+    [:routes [:vector {:min 1} Route]]
+    [:stream-interrupted [:map {:closed true}
+                          [:event EventName]
+                          [:data [:map [:error {:optional true} [:maybe map?]]]]]]
+    [:provider-env [:vector EnvName]]]
+   [:fn {:error/path [:auth-headers]} auth-headers-cover-both?]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -76,4 +116,4 @@
    `Gateway`. An unknown key's path ends with the key."
   [data]
   (some-> (m/explain [:map-of :keyword [:map [:gateway {:optional true} Gateway]]] data)
-          :errors first :in vec))
+          :errors first me/error-path))

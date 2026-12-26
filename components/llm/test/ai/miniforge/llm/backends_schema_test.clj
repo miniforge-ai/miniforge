@@ -33,35 +33,101 @@
 (def ^{:stratum 0} shipped
   (edn/read-string (slurp (io/resource "llm/backends.edn"))))
 
+(def ^{:stratum 0} drain-ms
+  "The drain time §5.8.1 gives the :claude backend's gateway."
+  5000)
+
+(def ^{:stratum 0} unparseable-upstream
+  "An upstream with a space in its host, which `java.net.URI` refuses to
+   parse."
+  "https://api anthropic.com")
+
+(defn- ^{:stratum 0} load-data
+  "What `load-backend-data` returns when llm/backends.edn holds `data`, or
+   the `:anomalies/incorrect` anomaly it throws. Only that resource is
+   redefined: the llm message catalog loads through `io/resource` too."
+  [data]
+  (let [f    (doto (File/createTempFile "backends" ".edn") (.deleteOnExit))
+        real io/resource]
+    (spit f (pr-str data))
+    (try+
+      (with-redefs [io/resource (fn [n & more]
+                                  (if (= "llm/backends.edn" n) (io/as-url f) (apply real n more)))]
+        (#'settings/load-backend-data))
+      (catch [:anomaly/category :anomalies/incorrect] a a)
+      (finally (.delete f)))))
+
+(def ^{:stratum 0} accepted-values
+  "`[label ks value]`: `value` at `ks` in the :claude backend's `:gateway`
+   map passes."
+  [["an upstream with a port" [:upstream] "https://api.anthropic.com:8443"]
+   ["an interrupted-stream event with no error" [:stream-interrupted :data] {:type "error"}]
+   ["an interrupted-stream error of nil" [:stream-interrupted :data :error] nil]])
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-the-shipped-file-is-valid
-  (is (nil? (backend-schema/invalid-path shipped))))
+(def ^{:stratum 1} refused-values
+  "`[label ks value]`: `value` at `ks` in the :claude backend's `:gateway`
+   map is refused, and the refusal names that path."
+  [["an http upstream" [:upstream] "http://api.anthropic.com"]
+   ["an upstream with an upper-case scheme" [:upstream] "HTTPS://api.anthropic.com"]
+   ["an upstream with no host" [:upstream] "https://?x=1"]
+   ["an upstream port that is not a number" [:upstream] "https://api.anthropic.com:abc"]
+   ["an upstream port past 65535" [:upstream] "https://api.anthropic.com:65536"]
+   ["an upstream with user info" [:upstream] "https://user@api.anthropic.com"]
+   ["an upstream with a path" [:upstream] "https://api.anthropic.com/v1"]
+   ["an upstream with a query" [:upstream] "https://api.anthropic.com?x=1"]
+   ["an upstream with a fragment" [:upstream] "https://api.anthropic.com#f"]
+   ["an upstream that does not parse" [:upstream] unparseable-upstream]
+   ["an unknown field" [:drain-msec] drain-ms]
+   ["an upper-case header" [:credential-header] "X-Api-Key"]
+   ["auth headers without the client header" [:auth-headers] ["x-api-key"]]
+   ["auth headers without the credential header" [:auth-headers] ["authorization"]]
+   ["a route path with a query" [:routes 0 :path] "/v1/messages?debug=1"]
+   ["a route path with a fragment" [:routes 0 :path] "/v1/messages#fragment"]
+   ["a local answer other than 204" [:routes 2 :local :status] 200]
+   ["an event name with line feeds" [:stream-interrupted :event] "error\n\ndata: {}\n\n"]
+   ["an event name with a carriage return" [:stream-interrupted :event] "error\r"]
+   ["an error that is not a map" [:stream-interrupted :data :error] "invalid"]
+   ["a provider selector that is no variable name" [:provider-env 0] "use bedrock"]])
 
-(deftest ^{:stratum 1} test-a-refused-gateway-value-is-named-by-its-path
-  (doseq [[label f path]
-          [["a missing field" #(update % :gateway dissoc :upstream) [:claude :gateway :upstream]]
-           ["an http upstream" #(assoc-in % [:gateway :upstream] "http://api.anthropic.com") [:claude :gateway :upstream]]
-           ["an unknown field" #(assoc-in % [:gateway :drain-msec] 5000) [:claude :gateway :drain-msec]]
-           ["an upper-case header" #(assoc-in % [:gateway :credential-header] "X-Api-Key")
-            [:claude :gateway :credential-header]]
-           ["a HEAD route not local" #(update-in % [:gateway :routes 2] dissoc :local) [:claude :gateway :routes 2]]
-           ["a local answer other than 204" #(assoc-in % [:gateway :routes 2 :local :status] 200)
-            [:claude :gateway :routes 2 :local :status]]
-           ["a provider selector that is no variable name" #(assoc-in % [:gateway :provider-env 0] "use bedrock")
-            [:claude :gateway :provider-env 0]]]]
-    (is (= path (backend-schema/invalid-path (update shipped :claude f))) label))
+(defn- ^{:stratum 1} invalid-path-with
+  "`invalid-path` of the shipped file with `value` at `ks` in the :claude
+   backend's `:gateway` map."
+  [ks value]
+  (backend-schema/invalid-path (assoc-in shipped (into [:claude :gateway] ks) value)))
+
+(deftest ^{:stratum 1} test-an-upstream-that-does-not-parse-is-not-an-origin
+  (testing "given an upstream that does not parse → false, not a throw"
+    (is (false? (#'backend-schema/https-origin? unparseable-upstream)))))
+
+(deftest ^{:stratum 1} test-the-shipped-file-is-valid
+  (testing "given the shipped file → no path"
+    (is (nil? (backend-schema/invalid-path shipped)))))
+
+(deftest ^{:stratum 1} test-a-refused-file-fails-the-load-with-the-path
+  (testing "given an http upstream → the load throws the anomaly with the path"
+    (let [thrown (load-data (assoc-in shipped [:claude :gateway :upstream] "http://api.anthropic.com"))]
+      (is (= [:claude :gateway :upstream] (:backends/path thrown)))
+      (is (re-find #"llm/backends\.edn is invalid at \[:claude :gateway :upstream\]"
+                   (str (:anomaly/message thrown)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-refused-gateway-value-is-named-by-its-path
+  (testing "given a refused value → the path names it"
+    (doseq [[label ks value] refused-values]
+      (is (= (into [:claude :gateway] ks) (invalid-path-with ks value)) label)))
+  (testing "given a missing field → the path names the field"
+    (is (= [:claude :gateway :upstream]
+           (backend-schema/invalid-path (update-in shipped [:claude :gateway] dissoc :upstream)))))
+  (testing "given a HEAD route that is not local → the path names the route"
+    (is (= [:claude :gateway :routes 2]
+           (backend-schema/invalid-path (update-in shipped [:claude :gateway :routes 2] dissoc :local)))))
   (testing "given a backend key that is not a keyword → the path names the key"
     (is (= ["claude"] (backend-schema/invalid-path {"claude" {}})))))
 
-(deftest ^{:stratum 1} test-a-refused-file-fails-the-load-with-the-path
-  (let [f (doto (File/createTempFile "backends" ".edn") (.deleteOnExit))]
-    (spit f (pr-str (assoc-in shipped [:claude :gateway :upstream] "http://api.anthropic.com")))
-    (let [real   io/resource
-          thrown (with-redefs [io/resource (fn [n & more]
-                                             (if (= "llm/backends.edn" n) (io/as-url f) (apply real n more)))]
-                   (try+ (#'settings/load-backend-data) nil
-                         (catch [:anomaly/category :anomalies/incorrect] a a)))]
-      (is (= [:claude :gateway :upstream] (:backends/path thrown)))
-      (is (re-find #"llm/backends\.edn is invalid at \[:claude :gateway :upstream\]" (str (:anomaly/message thrown)))))
-    (.delete f)))
+(deftest ^{:stratum 2} test-an-accepted-gateway-value-passes
+  (testing "given an accepted value → no path"
+    (doseq [[label ks value] accepted-values]
+      (is (nil? (invalid-path-with ks value)) label))))
