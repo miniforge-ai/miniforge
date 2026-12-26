@@ -469,20 +469,35 @@
       (is (= :gitlab (:host-kind ((private-fn 'git-remote)
                                   {:repo-url "https://git.example.com/g/r.git" :host-kind :gitlab})))))))
 
-(deftest ^{:stratum 0} git-auth-test
+(deftest ^{:stratum 0} test-a-remote-credential-is-a-string-token-for-its-host-or-none
   (let [git-auth (private-fn 'git-auth)]
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] "tok")]
-      (testing "GitLab pairs a resolved token with oauth2, others with x-access-token"
+      (testing "given a resolved token → oauth2 as the user for GitLab, x-access-token for the others"
         (is (= {:user "oauth2" :token "tok"} (git-auth {:host-kind :gitlab})))
         (is (= {:user "x-access-token" :token "tok"} (git-auth {:host-kind :github}))))
-      (testing "a credential from the URL wins over the resolved token"
+      (testing "given a credential in the URL → it wins over the resolved token"
         (is (= {:user "bob" :token "pw"}
                (git-auth {:host-kind :github :url-auth {:user "bob" :token "pw"}})))))
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] "tok")]
-      (testing "a resolved token is not sent over plain http"
+      (testing "given a plain http remote → no credential, so the token is not sent"
         (is (nil? (git-auth {:host-kind :generic :https-url "http://git.example.com/r.git"})))))
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] nil)]
-      (is (nil? (git-auth {:host-kind :github}))))))
+      (testing "given no token → no credential"
+        (is (nil? (git-auth {:host-kind :github})))))
+    (testing "given a resolved token that is a number or an anomaly →
+              :git-token-invalid, naming the host kind and never the value"
+      (let [refused (anomaly/anomaly :invalid-input "profile.edn: :tokens :github must be a non-blank string" {})]
+        (doseq [token [4242 refused]]
+          (with-redefs [oci-git/resolve-git-token (fn [_url _opts] token)]
+            (let [r (git-auth {:host-kind :github})]
+              (is (= :git-token-invalid (get-in r [:error :code])))
+              (is (= (runtime-messages/t :oci/git-token-invalid {:host-kind :github})
+                     (get-in r [:error :message])))
+              (is (not (clojure.string/includes? (pr-str r) "4242")))
+              (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
+    (testing "given a credential whose token is not a string → no credential env"
+      (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
+                                                 {:user "x-access-token" :token 4242}))))))
 
 ;; ============================================================================
 ;; executor-type reflects descriptor kind
@@ -862,7 +877,30 @@
             (is (not-any? (fn [[cmd _]] (some #{unexpected} cmd)) network) clone-url)
             (is (not-any? (fn [[_ opts]] (seq (:env opts))) network) clone-url)))))))
 
+(def ^{:stratum 0} ^:private non-string-token 4242)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} refused-token-call
+  "Runs CALL (a fn of the executor) on an executor with a recorded remote
+   whose token resolves to `non-string-token`. Returns the result and every
+   command the container was asked to run or inspect."
+  [call]
+  (let [calls (atom [])]
+    (with-redefs [oci-git/resolve-git-token (fn [_url _opts] non-string-token)
+                  oci-ctr/container-git-count (fn [_d id _until] (swap! calls conj [:inspect id]) 0)
+                  oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                              (swap! calls conj cmd)
+                                              (result/ok {:exit-code 0 :stdout ""}))]
+      [(call (recorded-remote-executor)) @calls])))
+
+(defn- ^{:stratum 1} refused-before-any-command?
+  "Whether RESULT is the :git-token-invalid refusal, without the token's
+   value, and CALLS is empty."
+  [[result calls]]
+  (and (= :git-token-invalid (get-in result [:error :code]))
+       (not (clojure.string/includes? (pr-str result) (str non-string-token)))
+       (empty? calls)))
 
 (deftest ^{:stratum 1} without-interrupt-keeps-an-interrupt-that-arrives-while-f-runs-test
   (testing "given an interrupt while this thread waits for (f) → (f) finishes
@@ -1248,6 +1286,19 @@
           (is (some #{"http://git.example.com/r.git"} cmd))
           (is (some #{(str "Authorization: Basic " (basic-auth "bob" "pw"))} (vals env))))))))
 
+(deftest ^{:stratum 1} test-a-bootstrap-refuses-a-token-that-is-not-a-string
+  (testing "given a resolved token that is not a string → the bootstrap fails
+            with :git-token-invalid and runs no command"
+    (let [cmds (atom [])]
+      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] 4242)
+                    oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
+                                                (swap! cmds conj cmd)
+                                                (result/ok {:exit-code 0 :stdout ""}))]
+        (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
+                                                    {:repo-url "https://github.com/o/r.git"})]
+          (is (= :git-token-invalid (get-in r [:error :code])))
+          (is (empty? @cmds)))))))
+
 (deftest ^{:stratum 1} bootstrap-workspace-refuses-git-older-than-2-31-test
   (testing "an image whose git ignores GIT_CONFIG_COUNT fails with a clear
             error before any clone"
@@ -1329,6 +1380,24 @@
         (is (= ["inspect" "--format" "{{range .Config.Env}}{{json .}}{{println}}{{end}}" "c1"] @args))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-refused-token-fails-a-credentialed-command-before-it-runs
+  (testing "given a later resolution that refuses the token → execute! with
+            :git-credentials? returns :git-token-invalid and runs nothing"
+    (let [r (refused-token-call #(proto/execute! % "c1" ["git" "push"] {:git-credentials? true}))]
+      (is (refused-before-any-command? r) (pr-str r)))))
+
+(deftest ^{:stratum 2} test-a-refused-token-fails-persist-before-any-git-command
+  (testing "given a later resolution that refuses the token → a pushing
+            persist returns :git-token-invalid and runs nothing"
+    (let [r (refused-token-call #(proto/persist-workspace! % "c1" {:branch "task/x"}))]
+      (is (refused-before-any-command? r) (pr-str r)))))
+
+(deftest ^{:stratum 2} test-a-refused-token-fails-restore-before-any-git-command
+  (testing "given a later resolution that refuses the token → restore
+            returns :git-token-invalid and runs nothing"
+    (let [r (refused-token-call #(proto/restore-workspace! % "c1" {:branch "task/x"}))]
+      (is (refused-before-any-command? r) (pr-str r)))))
 
 (deftest ^{:stratum 2} with-acquisition-timeout-cancels-the-future-on-timeout-test
   (testing "the inner future is cancelled when the deadline fires"

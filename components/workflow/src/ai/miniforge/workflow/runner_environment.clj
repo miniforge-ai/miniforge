@@ -192,6 +192,19 @@
       (some #(= :no-secrets (:gate %)) (:phase/gate-failures result)) :secrets-detected
       (seq (:phase/gate-errors result)) :gate-denied)))
 
+(defn ^{:stratum 0} refuse-non-executor!
+  "Throw an :anomalies/incorrect anomaly when a run is handed an
+   `executor` that is not a TaskExecutor. Every phase boundary persists
+   through it, and a value that is not one throws there; the persist's
+   catch would log that as a warning and leave the phase unpersisted, while
+   the run went on to complete."
+  [workflow-id executor]
+  (when (and (some? executor) (not (satisfies? dag/TaskExecutor executor)))
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :env/not-an-executor {:workflow-id (str workflow-id)
+                                                               :executor (pr-str (type executor))})
+                             {:workflow/id workflow-id :executor/type (type executor)})))
+
 (defn ^{:stratum 0} refuse-local-when-governed-required!
   "Throw an :anomalies/forbidden anomaly when the user config requires
    governed execution (read strictly, see

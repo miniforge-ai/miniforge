@@ -15,15 +15,17 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.workflow.dag-combined-output-test
+(ns ai.miniforge.workflow.dag-combined-output-integration-test
   "Which tasks are a DAG's leaves, how their branches merge, and how the
    merge lands in the run's checkout. Each test runs real git in a temp
    repo that is both the host repo and the run's checkout."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-combined-output :as combined]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
@@ -79,15 +81,35 @@
 
 (defn ^{:stratum 1} task-branch!
   "Branch BRANCH off FROM in *repo*, commit EDITS (path → content, nil to
-   delete the path), and return to main."
-  [branch from edits]
-  (run-git! *repo* "checkout" "-q" "-b" branch from)
-  (doseq [[path content] edits]
-    (if content
-      (commit-file! *repo* path content (str branch " writes " path))
-      (do (run-git! *repo* "rm" "-q" path)
-          (run-git! *repo* "commit" "-q" "-m" (str branch " removes " path)))))
-  (run-git! *repo* "checkout" "-q" "main"))
+   delete the path) as the work of PHASES, implement unless given, and
+   return to main."
+  ([branch from edits] (task-branch! branch from edits [:implement]))
+  ([branch from edits phases]
+   (run-git! *repo* "checkout" "-q" "-b" branch from)
+   (doseq [[path content] edits
+           :let [message #(boundary-commit/with-phase-trailers (str branch % path) phases)]]
+     (if content
+       (commit-file! *repo* path content (message " writes "))
+       (do (run-git! *repo* "rm" "-q" path)
+           (run-git! *repo* "commit" "-q" "-m" (message " removes ")))))
+   (run-git! *repo* "checkout" "-q" "main")))
+
+(defn ^{:stratum 1} submodule!
+  "Commit a submodule holding lib.txt at vendor/lib in *repo* and return its
+   path."
+  []
+  (let [submodule (str (fs/create-dirs (fs/path *repo* "vendor/lib")))]
+    (run-git! submodule "init" "-q")
+    (run-git! submodule "config" "user.email" "test@miniforge.ai")
+    (run-git! submodule "config" "user.name" "miniforge-test")
+    (run-git! submodule "config" "commit.gpgsign" "false")
+    (commit-file! submodule "lib.txt" "lib\n" "recorded")
+    (run-git! *repo* "config" "submodule.vendor/lib.url" submodule)
+    (spit (fs/file *repo* ".gitmodules")
+          (str "[submodule \"vendor/lib\"]\n\tpath = vendor/lib\n\turl = " submodule "\n"))
+    (run-git! *repo* "add" ".gitmodules" "vendor/lib")
+    (run-git! *repo* "commit" "-q" "-m" "add a submodule")
+    submodule))
 
 (defn ^{:stratum 1} run-context
   "A DAG context over *repo* whose registry maps task ids to BRANCHES."
@@ -224,6 +246,27 @@
       (is (= "old\nmore\n" (repo-file "old.txt")) "a changed file")
       (is (= "new\n" (repo-file "src/new.txt")) "an added file"))))
 
+(deftest ^{:stratum 2} a-configured-whitespace-rule-does-not-change-what-lands-test
+  (doseq [[rule path] [["fix" "src/b.txt"] ["error" "src/c.txt"]]]
+    (testing (str "given config that sets apply.whitespace to " rule " → the committed bytes land")
+      (run-git! *repo* "config" "apply.whitespace" rule)
+      (task-branch! rule "main" {path "trailing  \n"})
+      (let [output (combined/combine! (run-context {:c rule}) {:c {:task/id :c}} #{:c})]
+        (is (= [path] (:combined/files (combined/land! *repo* output))))
+        (is (= "trailing  \n" (repo-file path)))))))
+
+(deftest ^{:stratum 2} a-configured-fsmonitor-is-not-started-test
+  (testing "given config that names an fsmonitor program → the landing does not run it, and marks the one task's work"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output  (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          started (fs/file *repo* ".git" "started")
+          program (fs/file *repo* ".git" "monitor.sh")]
+      (spit program (str "#!/bin/sh\ntouch '" started "'\nexit 1\n"))
+      (.setExecutable program true)
+      (run-git! *repo* "config" "core.fsmonitor" (str program))
+      (is (= {:combined/files ["src/c.txt"] :combined/one-task? true} (combined/land! *repo* output)))
+      (is (not (fs/exists? started))))))
+
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
@@ -265,6 +308,130 @@
       (is (not= :failed (:execution/status result)))
       (is (true? (:execution/completed-with-warnings? result)))
       (is (some #(= :dag-combined-output-unavailable (:type %)) (:execution/errors result))))))
+
+(deftest ^{:stratum 2} one-task-work-is-marked-test
+  (testing "given one task branched off the checkout's commit → the run's context says one task holds the work"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (true? (:execution/dag-one-task? (succeed-dag {:combined-output output})))))))
+
+(deftest ^{:stratum 2} a-chain-of-tasks-is-marked-test
+  (testing "given tasks that build on one another → the last one's branch holds all of the work"
+    (task-branch! "task-a" "main" {"src/a.txt" "a\n"})
+    (task-branch! "task-b" "task-a" {"src/b.txt" "b\n"})
+    (let [output (combined/combine! (run-context {:a "task-a" :b "task-b"})
+                                    (select-keys tasks [:a :b]) #{:a :b})]
+      (is (= {:combined/files ["src/a.txt" "src/b.txt"] :combined/one-task? true}
+             (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} a-task-that-changed-nothing-is-marked-test
+  (testing "given a task branch with no commit of its own → it is still the checkout's tree"
+    (run-git! *repo* "branch" "task-c" "main")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files [] :combined/one-task? true} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} a-second-task-that-changed-nothing-keeps-the-mark-test
+  (testing "given two leaves, one with no commit of its own → the other's branch holds all of the work"
+    (run-git! *repo* "branch" "task-b" "main")
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:b "task-b" :c "task-c"})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})]
+      (is (= [:b :c] (:combined/leaves output)))
+      (is (= {:combined/files ["src/c.txt"] :combined/one-task? true} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} two-leaves-are-not-marked-test
+  (testing "given two leaves → no task verified them together, and the run's context has no mark"
+    (task-branch! "task-b" "main" {"src/b.txt" "b\n"})
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:b "task-b" :c "task-c"})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})
+          result (succeed-dag {:combined-output output})]
+      (is (= "b\n" (repo-file "src/b.txt")))
+      (is (not (contains? result :execution/dag-one-task?))))))
+
+(deftest ^{:stratum 2} a-checkout-ahead-of-the-task-is-not-marked-test
+  (testing "given a checkout with a commit the task's branch lacks → the task verified another tree"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (commit-file! *repo* "src/newer.txt" "newer\n" "advance main")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-new-file-is-not-marked-test
+  (testing "given an untracked file, which git's config hides → the work lands beside it, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (run-git! *repo* "config" "status.showUntrackedFiles" "no")
+    (spit (fs/file *repo* "notes.txt") "mine\n")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+      (is (= "mine\n" (repo-file "notes.txt"))))))
+
+(deftest ^{:stratum 2} an-edited-checkout-is-not-marked-test
+  (testing "given an edit to a file no task changed → the task verified another tree"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (spit (fs/file *repo* "README.md") "local edit\n")
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+      (is (= "local edit\n" (repo-file "README.md"))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-moved-submodule-is-not-marked-test
+  (testing "given a submodule at another commit, which git's config hides → the work lands, unmarked"
+    (let [submodule (submodule!)]
+      (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+      (commit-file! submodule "lib.txt" "moved\n" "moved")
+      (run-git! *repo* "config" "diff.ignoreSubmodules" "all")
+      (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+        (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-hidden-edit-is-not-marked-test
+  (let [submodule (submodule!)
+        _         (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+        output    (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+    (doseq [[mark unmark] [["--assume-unchanged" "--no-assume-unchanged"]
+                           ["--skip-worktree" "--no-skip-worktree"]]
+            [repo file]   [[*repo* "README.md"] [submodule "lib.txt"]]
+            :let [content (slurp (fs/file repo file))]]
+      (testing (str "given an edit to " file " that " mark " keeps out of git status → the work lands, unmarked")
+        (run-git! repo "update-index" mark file)
+        (spit (fs/file repo file) "hidden edit\n")
+        (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+        (spit (fs/file repo file) content)
+        (run-git! repo "update-index" unmark file)
+        (fs/delete (fs/file *repo* "src/c.txt"))))
+    (testing "given the same checkout with nothing hidden → the work is marked"
+      (is (true? (:combined/one-task? (combined/land! *repo* output)))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-changed-mode-is-not-marked-test
+  (testing "given a file made executable, which git's config hides → the work lands, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (run-git! *repo* "config" "core.fileMode" "false")
+    (.setExecutable (fs/file *repo* "README.md") true)
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} work-committed-after-implement-is-not-marked-test
+  (doseq [[branch phases] {"task-formatted" [:format]
+                           "task-held"      [:implement :verify]
+                           "task-unnamed"   []}]
+    (testing (str "given a branch whose last commit holds the work of " phases
+                  " → the task's verify may not have seen it, and the work lands unmarked")
+      (task-branch! branch "main" {"src/c.txt" "c\n"})
+      (task-branch! (str branch "-later") branch {"src/d.txt" "d\n"} phases)
+      (let [output (combined/combine! (run-context {:c (str branch "-later")}) {:c {:task/id :c}} #{:c})]
+        (is (= {:combined/files ["src/c.txt" "src/d.txt"]} (combined/land! *repo* output)))
+        (run! #(fs/delete (fs/file *repo* %)) ["src/c.txt" "src/d.txt"])))))
+
+(deftest ^{:stratum 2} a-git-that-cannot-tell-lands-without-the-mark-test
+  (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+  (let [output  (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+        run-git merge-git/run-git]
+    (doseq [command ["status" "ls-files" "log"]]
+      (testing (str "given a git whose " command " fails → the work lands, unmarked")
+        (with-redefs [merge-git/run-git (fn [dir & args]
+                                          (cond-> (apply run-git dir args)
+                                            (some #{command} args) (assoc :exit 128)))]
+          (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))
+        (is (= "c\n" (repo-file "src/c.txt")))
+        (fs/delete (fs/file *repo* "src/c.txt"))))))
 
 (use-fixtures :each
   phase-test-support/with-workflow-phase-test-support

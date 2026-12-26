@@ -36,6 +36,7 @@
    [ai.miniforge.phase.registry :as registry]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
+   [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]))
 
@@ -160,8 +161,9 @@
    :error (fn [ctx _ex] ctx)})
 
 ;------------------------------------------------------------------------------ Test 1: Full pipeline — environment flows through all phases
-(deftest ^{:stratum 1} full-pipeline-environment-flows-through-phases-test
-  (testing "Full plan→implement→verify→done pipeline with pre-acquired executor"
+(deftest ^{:stratum 1} test-a-pre-acquired-environment-flows-through-every-phase
+  (testing "given a pre-acquired executor and a plan→implement→verify→done pipeline → each phase result names
+            its environment, and the implementer's file is in its worktree"
     (let [env-id      (random-uuid)
           release-env-called? (atom false)
           workflow    (make-workflow env-promotion-implement
@@ -184,7 +186,7 @@
         (let [result (runner/run-pipeline
                       workflow
                       (base-input)
-                      {:executor       ::stub-executor
+                      {:executor       (env-fixtures/task-executor :worktree)
                        :environment-id env-id
                        :worktree-path  *test-worktree*
                        :skip-lifecycle-events true})]
@@ -245,8 +247,8 @@
                   "release-environment! should be called in the finally block even on failure"))))))))
 
 ;------------------------------------------------------------------------------ Test 3: Environment-id propagates through context via pre-acquired shortcut
-(deftest ^{:stratum 1} environment-id-propagates-via-pre-acquired-shortcut-test
-  (testing "Pre-acquired :executor + :environment-id shortcut sets env-id on initial context"
+(deftest ^{:stratum 1} test-a-pre-acquired-environment-id-reaches-the-context
+  (testing "given a pre-acquired :executor and :environment-id → both on the run's context, which completes"
     (let [env-id   (random-uuid)
           workflow (make-workflow env-promotion-implement env-promotion-done)]
       (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
@@ -257,7 +259,7 @@
         (let [result (runner/run-pipeline
                       workflow
                       (base-input)
-                      {:executor       ::stub-executor
+                      {:executor       (env-fixtures/task-executor :worktree)
                        :environment-id env-id
                        :worktree-path  *test-worktree*
                        :skip-lifecycle-events true})]
@@ -276,8 +278,8 @@
               "Pipeline should complete when pre-acquired executor is provided"))))))
 
 ;------------------------------------------------------------------------------ Test 4: release-environment! NOT called when pre-acquired executor was passed
-(deftest ^{:stratum 1} pre-acquired-executor-not-released-by-runner-test
-  (testing "Runner does not call release-environment! when executor was pre-acquired (caller owns lifecycle)"
+(deftest ^{:stratum 1} test-the-runner-leaves-a-pre-acquired-executor-to-its-caller
+  (testing "given a pre-acquired executor → the runner does not release it, since its caller owns it"
     (let [env-id         (random-uuid)
           release-called? (atom false)
           workflow        (make-workflow env-promotion-done)]
@@ -288,7 +290,7 @@
         (let [result (runner/run-pipeline
                       workflow
                       (base-input)
-                      {:executor       ::stub-executor
+                      {:executor       (env-fixtures/task-executor :worktree)
                        :environment-id env-id
                        :worktree-path  *test-worktree*
                        :skip-lifecycle-events true})]
