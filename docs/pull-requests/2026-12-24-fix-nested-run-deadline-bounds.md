@@ -34,6 +34,12 @@ fails. A path it cannot put back is named in the anomaly, and the
 landing does not report success. A failure to make or delete its
 temporary patch file no longer throws out of `land!`.
 
+Its review of fb81b1443e found two gaps in that restore (threads
+5061787496 and 5061787520). It now records the directories above each
+path too. It removes what the apply made, deepest first, before it
+writes anything back, so directories the apply made go. And it reads
+and writes nothing through a link.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -57,14 +63,20 @@ finishes, outside that binding.
    `merge-git/run-git` under a deadline runs git through
    `subprocess/run-bounded`, which takes git's arguments only. The
    `run-git` and `*deadline-ms*` docstrings say so.
-4. `dag-landing-snapshot` (new): `snapshot` records each path's
-   state before the apply, without following links: a file's bytes and
-   POSIX permissions, a link's target, or absent. `restore!` puts back
-   each path that does not hold its recorded state now, absent paths
-   first, so a directory the apply made where a file was is empty again
-   when that file comes back. It returns the paths it could not put
-   back. It runs in-process, with no git step, so a passed deadline
-   does not stop it.
+4. `dag-landing-snapshot` and `dag-landing-state` (both new):
+   `snapshot` records the state of each path, and of each directory
+   above one, before the apply: a file's bytes and POSIX permissions, a
+   link's target, a directory, or absent. `path-state` reads a path
+   without following a link, and only through real directories: a path
+   under a link reads as `:beyond-link`. `restore!` first removes what
+   each path holds that it did not, deepest first (`clear!`), so a
+   directory the apply made is empty when it goes. A link is removed,
+   not its target, and nothing beyond a link is touched. Then it writes
+   each missing path, shallowest first, so its directories are back
+   before it (`write-state!`). A write fails, and writes nothing, when
+   something is at the path by then, a link included. It returns the
+   paths that do not hold their recorded state. It runs in-process, with no git step, so a
+   passed deadline does not stop it.
 5. `land!` snapshots the diff's paths after `git apply --check` and
    before the apply. When the apply fails, it restores them;
    `partial-landing` returns the apply's anomaly, or, when a path could
@@ -109,9 +121,14 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    anomaly naming README.md, not success. The added file's name is not
    ASCII, so the diff without `-z` would quote it.
 4. `dag-landing-snapshot-test` (new): rewritten, re-moded, deleted,
-   re-pointed and added paths come back; a directory made where a file
-   was; a path left as it was is not written again; a path that cannot
-   be put back is returned while the others come back.
+   re-pointed and added paths come back; directories made where a file
+   was go, and the file comes back; a directory replaced with a link to
+   one outside the checkout, or with a file, comes back with its files,
+   and nothing outside is written or removed; a link that cannot be
+   removed is named with the paths under it, and nothing is written
+   through it; a path left as it was is not written again; a path that
+   cannot be put back is returned while the others come back; a file is
+   not written through a link left where it goes.
    `dag-combined-output-test` (new, component): `-z` entries with a tab
    and a quote in a path, a patch file that cannot be made or deleted,
    and `partial-landing`.
@@ -165,6 +182,35 @@ After the restore for Copilot's review of this PR:
    ignoring what was not put back, 2 in the component tests and 2 in
    the project tests; `land!` not restoring, 5; `land!` without `-z`, 2.
    With each restored, 0 failures.
+
+After the restore fixes for the review of fb81b1443e:
+
+1. `dag-landing-snapshot-test` and `dag-combined-output-test` pass, 3
+   runs of 3. The snapshot test takes 59.9 ms warm, best of three, and
+   the link-write test 1.2 ms. In `projects/miniforge`,
+   `dag-combined-output-deadline-integration-test` and
+   `dag-combined-output-integration-test` pass, 3 runs of 3.
+2. Each mutant was caught: `restore!` putting nothing back, 13 failed
+   assertions; `clear!` removing a path left as it was, 1; removing
+   beyond a link, 2; removing shallowest first, 3; writing deepest
+   first, 6; recording no directories above the paths, 11; reading a
+   link above as absent, 1; reading through any directory above, 3; no
+   permissions, 2; `own-state` following a link, 2; reading a directory
+   as other, 12; writing through an existing link, 2. In the project
+   tests: `land!` not restoring, 5; without `-z`, 2; `partial-landing`
+   ignoring what was not put back, 2. With each restored, 0 failures.
+3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
+### Size
+
+This PR is 606 reportable lines against #3338, over the 600-line
+budget. It was 505 before the review of fb81b1443e. The restore's fixes
+for that review add 101: the directories above each path, no read or
+write through a link, and their tests. They fix the restore this PR
+adds, so they stay with it.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the restore this PR adds, and their tests
 
 ## Deployment Plan
 

@@ -23,74 +23,49 @@
    has written some files. Putting them back runs in-process, with no git
    step, so the passed deadline does not stop it."
   (:require
+   [ai.miniforge.workflow.dag-landing-state :as landing-state]
    [babashka.fs :as fs]
-   [slingshot.slingshot :refer [try+]])
-  (:import
-   (java.nio ByteBuffer)))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} no-follow
-  "Options that make a babashka.fs check read a link, not its target."
-  {:nofollow-links true})
+(defn ^{:stratum 0} clear!
+  "Remove what PATH, under ROOT, holds now when it is not STATE: a file, a
+   link (not its target), or an empty directory. Nothing beyond a link or
+   for a missing path. An IOException, as for a directory with files in
+   it, leaves the path as it is."
+  [root [path state]]
+  (let [now (landing-state/path-state root path)]
+    (when-not (or (= state now) (#{:absent :beyond-link} (:kind now)))
+      (try+ (fs/delete (fs/path root path))
+            (catch java.io.IOException _ nil)))))
 
-(defn ^{:stratum 0} restore-path!
-  "Put STATE, a `path-state`, back at PATH, with a file's bytes and
-   permissions. Whatever is there now is removed first: a file, a link,
-   or an empty directory; a path the landing created goes. Throws an
-   IOException when that fails, as for a directory with files in it."
-  [path {:keys [kind bytes permissions target]}]
-  (when-not (= :other kind)
-    (fs/delete-if-exists path)
-    (when-not (= :absent kind)
-      (fs/create-dirs (fs/parent path)))
-    (case kind
-      :file   (do (fs/write-bytes path (.array ^ByteBuffer bytes))
-                  (some->> permissions (fs/set-posix-file-permissions path)))
-      :link   (fs/create-sym-link path target)
-      :absent nil)))
+(defn ^{:stratum 0} snapshot
+  "The `dag-landing-state/path-state` of each of PATHS, relative to ROOT,
+   and of each directory above one, by path."
+  [root paths]
+  (into {} (map (fn [path] [path (landing-state/path-state root path)]))
+        (distinct (mapcat #(conj (landing-state/ancestors-of %) %) paths))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} path-state
-  "What PATH holds now, without following a link: `{:kind :file :bytes
-   :permissions}`, `{:kind :link :target}`, `{:kind :absent}`, or
-   `{:kind :other}` for a directory or anything else, which a landing's
-   patch does not write. The bytes are a ByteBuffer, so two states with
-   the same content are equal. Permissions are nil on Windows, which has
-   none."
-  [path]
-  (cond
-    (fs/sym-link? path)              {:kind :link :target (str (fs/read-link path))}
-    (fs/regular-file? path no-follow) {:kind        :file
-                                       :bytes       (ByteBuffer/wrap (fs/read-all-bytes path))
-                                       :permissions (when-not (fs/windows?)
-                                                      (fs/posix-file-permissions path no-follow))}
-    (fs/exists? path no-follow)      {:kind :other}
-    :else                            {:kind :absent}))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} snapshot
-  "The `path-state` of each of PATHS, relative to ROOT, by path."
-  [root paths]
-  (into {} (map (fn [path] [path (path-state (fs/path root path))])) paths))
-
-(defn ^{:stratum 2} restore!
-  "Put SNAPSHOT, from `snapshot` under ROOT, back: each path that does not
-   hold its recorded state now (`restore-path!`). Returns the paths that
-   could not be put back, which may hold part of the landing; empty when
-   every one came back. The paths that were absent go first, so a
-   directory the landing made where a file was is empty again when that
-   file comes back."
+(defn ^{:stratum 1} restore!
+  "Put SNAPSHOT, from `snapshot` under ROOT, back. First what each path
+   holds that it did not is removed, deepest first, so a directory the
+   landing made is empty when it goes (`clear!`). Then each missing path
+   is written, shallowest first, so its directories are back before it
+   (`dag-landing-state/write-state!`). Nothing is read or written through
+   a link. Returns the paths that do not hold their recorded state, which
+   may hold part of the landing; empty when every one came back."
   [root snapshot]
+  (run! #(clear! root %) (sort-by (comp - landing-state/depth key) snapshot))
+  (doseq [[path state] (sort-by (comp landing-state/depth key) snapshot)]
+    (when (= :absent (:kind (landing-state/path-state root path)))
+      (try+ (landing-state/write-state! (fs/path root path) state)
+            (catch java.io.IOException _ nil))))
   (into []
-        (keep (fn [[path state]]
-                (let [file (fs/path root path)]
-                  (try+ (when-not (= state (path-state file))
-                          (restore-path! file state))
-                        nil
-                        (catch java.io.IOException _ path)))))
-        (sort-by (fn [[_ state]] (not= :absent (:kind state))) snapshot)))
+        (comp (remove (fn [[path state]] (= state (landing-state/path-state root path))))
+              (map key))
+        (sort-by key snapshot)))
 
 (comment ::dag-landing-snapshot)

@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-landing-snapshot-test
-  "A landing's snapshot puts back the files, links and absent paths it
-   recorded, whatever a landing stopped part-way left there."
+  "A landing's snapshot puts back the files, links, directories and absent
+   paths it recorded, whatever a landing stopped part-way left there, and
+   writes nothing through a link."
   (:require
    [ai.miniforge.workflow.dag-landing-snapshot :as sut]
    [ai.miniforge.workflow.dag-landing-state :as landing-state]
@@ -78,15 +79,62 @@
           (is (= "only\n" (content root "gone/only.txt")))
           (is (= "kept.txt" (str (fs/read-link (fs/path root "link")))))
           (is (nil? (content root "new/added.txt")))))))
-  (testing "given a directory a landing made where a file was → the file comes back"
+  (testing "given directories a landing made where a file was → they go, and the file comes back"
     (with-root
       (fn [root]
         (write! root "entry" "file\n")
-        (let [before (sut/snapshot root ["entry" "entry/inside.txt"])]
+        (let [before (sut/snapshot root ["entry" "entry/sub/inside.txt"])]
           (fs/delete (fs/path root "entry"))
-          (write! root "entry/inside.txt" "inside\n")
+          (write! root "entry/sub/inside.txt" "inside\n")
           (is (= [] (sut/restore! root before)))
           (is (= "file\n" (content root "entry")))))))
+  (testing "given a directory a landing replaced with a link to one outside the checkout →
+            nothing outside is written or removed, and the directory and its files come back"
+    (with-root
+      (fn [root]
+        (with-root
+          (fn [outside]
+            (write! root "dir/file.txt" "inside\n")
+            (write! outside "file.txt" "outside\n")
+            (write! outside "added.txt" "outside added\n")
+            (let [before (sut/snapshot root ["dir/file.txt" "dir/added.txt"])]
+              (fs/delete-tree (fs/path root "dir"))
+              (fs/create-sym-link (fs/path root "dir") outside)
+              (is (= [] (sut/restore! root before)))
+              (is (fs/directory? (fs/path root "dir") {:nofollow-links true}))
+              (is (= "inside\n" (content root "dir/file.txt")))
+              (is (nil? (content root "dir/added.txt")))
+              (is (= ["outside\n" "outside added\n"]
+                     [(content outside "file.txt") (content outside "added.txt")]))))))))
+  (testing "given a link a landing left where a directory was, in a directory that cannot be
+            changed → nothing is written through it, and the paths at and under it are named"
+    (with-root
+      (fn [root]
+        (with-root
+          (fn [outside]
+            (write! root "a/dir/file.txt" "inside\n")
+            (write! outside "file.txt" "outside\n")
+            (let [before (sut/snapshot root ["a/dir/file.txt" "a/dir/added.txt"])
+                  parent (fs/path root "a")]
+              (fs/delete-tree (fs/path root "a/dir"))
+              (fs/create-sym-link (fs/path root "a/dir") outside)
+              (fs/set-posix-file-permissions parent "r-xr-xr-x")
+              (try
+                ;; A process that may write anywhere (root) cannot see the case.
+                (when-not (fs/writable? parent)
+                  (is (= ["a/dir" "a/dir/added.txt" "a/dir/file.txt"] (sut/restore! root before)))
+                  (is (= "outside\n" (content outside "file.txt")))
+                  (is (nil? (content outside "added.txt"))))
+                (finally (fs/set-posix-file-permissions parent "rwxr-xr-x")))))))))
+  (testing "given a directory a landing replaced with a file → the directory and its files come back"
+    (with-root
+      (fn [root]
+        (write! root "dir/file.txt" "inside\n")
+        (let [before (sut/snapshot root ["dir/file.txt"])]
+          (fs/delete-tree (fs/path root "dir"))
+          (write! root "dir" "a file\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "inside\n" (content root "dir/file.txt")))))))
   (testing "given a path the landing left as it was → it is not written again"
     (with-root
       (fn [root]
