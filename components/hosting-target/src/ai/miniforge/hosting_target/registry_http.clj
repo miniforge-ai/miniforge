@@ -15,8 +15,7 @@
    [java.nio ByteBuffer]
    [java.security MessageDigest]
    [java.util Base64 HexFormat]
-   [java.util.concurrent ExecutionException TimeUnit]
-   [java.util.function Supplier]))
+   [java.util.concurrent ExecutionException TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,13 +49,13 @@
     (str place (if (.getRawQuery place) "&" "?") "digest=" digest)))
 
 (defn- ^{:stratum 0} publisher
-  "A request body: none, `content`'s bytes, or an InputStream read as it is
-   sent."
+  "A request body: none, `content`'s bytes, or a list of its parts, each
+   bytes. It is no stream, which a send past its deadline could not stop."
   [content]
   (cond
     (nil? content) (HttpRequest$BodyPublishers/noBody)
     (bytes? content) (HttpRequest$BodyPublishers/ofByteArray content)
-    :else (HttpRequest$BodyPublishers/ofInputStream (reify Supplier (get [_] content)))))
+    :else (HttpRequest$BodyPublishers/ofByteArrays content)))
 
 (defn ^{:stratum 0} authorization
   "The header value a client sends `credential` in."
@@ -109,7 +108,7 @@
 
 (defn ^{:stratum 1} send!
   "The answer, with its body as bytes, to a request to `uri`. `content` is
-   bytes, or an InputStream, whose length the request does not state.
+   bytes, or a list of byte arrays, whose length the request does not state.
    `headers` are pairs. A nil `credential` sends none. Throws when the
    answer is not whole within the deadline of `registry-limits/limits`, or
    is longer than they allow."
