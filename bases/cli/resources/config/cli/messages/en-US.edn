@@ -987,7 +987,9 @@
 
   ;; ---------- `pr-checkout` ns ----------
   :pr/command-failed          "{program} failed: {error}"
-  :pr/checkout-no-head-ref    "Could not look up the head branch of PR #{n}"
+  :pr/checkout-config-hooks   "Git was not run, since it could run a hook. {error}"
+  :pr/checkout-other-remote   "The remote {remote} is not {repository}, the PR's repository."
+  :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
   :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. Nothing was checked out."
 
   ;; ---------- `mf pr list` row format ----------

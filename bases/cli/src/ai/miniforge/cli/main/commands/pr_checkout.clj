@@ -19,14 +19,17 @@
   "Checks out a PR in the operator's checkout, and pushes from it, with git
    hooks off. A PR can add a hook file, and with a relative
    `core.hooksPath` git would run it during `gh pr checkout` or a plain
-   `git push`. gh is used only to look things up."
+   `git push`. gh is used only to look things up.
+
+   `pr` is what `pr-lifecycle/parse-pr-url` makes of the PR's URL: its
+   `:owner`, `:repo` and `:number`."
   (:require
+   [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
-   [babashka.process :as process]
-   [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [ai.miniforge.release-executor.interface :as release]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,89 +37,115 @@
   "The remote a PR is fetched from and pushed to."
   "origin")
 
-(defn- ^{:stratum 0} git
-  "The command line that runs git with `args` and hooks off."
-  [& args]
-  (into ["git"] cat [pr-lifecycle/hooks-disabled-git-args args]))
+(defn- ^{:stratum 0} repository
+  "The GitHub repository of `pr`, as `owner/repo`."
+  [{:keys [owner repo]}]
+  (str owner "/" repo))
 
-(defn- ^{:stratum 0} run-command
-  "Run `command`, a vector, in `dir` and return its `:exit`, `:out` and
-   `:err`. When it cannot start, `:exit` is nil and `:err` says why."
-  [dir command]
-  (try+
-   (apply process/sh {:dir (str dir)} command)
-   (catch java.io.IOException e
-     {:exit nil :out "" :err (ex-message e)})))
+(defn- ^{:stratum 0} url-repository
+  "The last two names in the remote URL `url`, as `owner/repo`."
+  [url]
+  (second (re-find #"([^/:]+/[^/]+?)(?:\.git)?/?$" url)))
+
+(defn- ^{:stratum 0} branch-ref
+  "The full name of `branch`, on origin and in a checkout."
+  [branch]
+  (str "refs/heads/" branch))
+
+(defn- ^{:stratum 0} no-configured-hook?
+  "Whether the repository's own config at `dir` defines no hook: git runs
+   one even with `core.hooksPath` off. Prints what it found."
+  [dir]
+  (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
+    (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
+    true))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exits-zero?
-  "Whether `command` exits 0 in `dir`, for a git command that answers a
-   question with its exit code."
-  [dir command]
-  (= 0 (:exit (run-command dir command))))
+(defn- ^{:stratum 1} ask-gh
+  "gh's answer for `field` of `pr`, or nil after printing its error. The
+   repository is given in full, so GH_REPO, GH_HOST and the remotes at
+   `dir` do not choose another."
+  [dir pr field]
+  (some-> (command/run-or-report dir ["gh" "pr" "view" (str (:number pr))
+                                      "--repo" (str "github.com/" (repository pr))
+                                      "--json" field "--jq" (str "." field)])
+          str/trim))
 
-(defn- ^{:stratum 1} run-or-report
-  "What `command` prints in `dir` when it exits 0. Otherwise prints its
-   error and returns nil."
-  [dir command]
-  (let [{:keys [exit out err]} (run-command dir command)]
-    (if (= 0 exit)
-      out
-      (do (display/print-error
-           (messages/t :pr/command-failed {:program (first command)
-                                           :error   (str/trim (str err out))}))
-          nil))))
+(defn- ^{:stratum 1} remote-of-pr?
+  "Whether each URL that `dir` fetches from and pushes to as `remote` names
+   the repository of `pr`, in any case, as on GitHub. Prints an error when
+   not."
+  [dir pr]
+  (let [urls  #(some-> (command/run-or-report dir (apply command/git "remote" "get-url" "--all" %&))
+                       str/split-lines)
+        named (map url-repository (concat (urls remote) (urls "--push" remote)))]
+    (if (and (seq named) (every? #(.equalsIgnoreCase (repository pr) (str %)) named))
+      true
+      (display/print-error
+       (messages/t :pr/checkout-other-remote {:remote remote :repository (repository pr)})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} gh-pr-cross-repository
-  "Whether the head branch of PR `pr-number` of the repository at `dir` is
-   in another repository (a fork's PR), as gh tells it: true, false, or nil
-   when gh fails or answers neither."
-  [dir pr-number]
-  (when-let [answer (run-or-report dir ["gh" "pr" "view" (str pr-number)
-                                        "--json" "isCrossRepository"
-                                        "--jq" ".isCrossRepository"])]
-    (get {"true" true "false" false} (str/trim answer))))
+  "Whether the head branch of `pr` is in another repository (a fork's PR),
+   as gh tells it: true, false, or nil when gh fails or answers neither."
+  [dir pr]
+  (get {"true" true "false" false} (ask-gh dir pr "isCrossRepository")))
+
+(defn ^{:stratum 2} gh-pr-head-branch
+  "The head branch of `pr`, as gh names it, or nil when gh fails or names
+   none."
+  [dir pr]
+  (not-empty (ask-gh dir pr "headRefName")))
 
 (defn ^{:stratum 2} checkout-pr!
-  "Check out PR `pr-number` in `dir` on a local branch named for the PR's
-   head branch, with that branch on origin as its upstream. Returns the
-   branch name, or nil when it could not, after printing why.
+  "Check out `pr` in `dir` on a local branch named for its head branch
+   `branch`, with that branch on origin as its upstream. Returns the branch
+   name, or nil when it could not, after printing why.
 
-   `gh-head-ref-name-fn` gives the PR's head branch for its number, or nil.
-   The PR must not be a fork's: its branch is not on origin.
+   It refuses when origin is not the PR's repository, and when origin's
+   branch is not at the PR's head, as for a fork's PR: a push would then
+   miss the PR.
 
    A local branch of that name moves forward to the PR's head, files
    included. One with a commit the PR's head lacks is left as it is:
    `git merge --ff-only` calls a branch that is ahead up to date, and a
    push would publish that commit."
-  [dir pr-number gh-head-ref-name-fn]
-  (if-let [branch (gh-head-ref-name-fn pr-number)]
-    (let [local    (str "refs/heads/" branch)
-          tracking (str "refs/remotes/" remote "/" branch)
-          run      #(run-or-report dir (apply git %&))
-          yes?     #(exits-zero? dir (apply git %&))]
-      (when (and (run "fetch" remote (str "+refs/pull/" pr-number "/head:" tracking))
-                 (cond
-                   (not (yes? "show-ref" "--verify" "--quiet" local))
-                   (run "checkout" "--no-track" "-b" branch tracking)
-
-                   (yes? "merge-base" "--is-ancestor" local tracking)
-                   (and (run "checkout" branch "--")
-                        (run "merge" "--ff-only" tracking))
-
-                   :else
+  [dir {:keys [number] :as pr} branch]
+  (let [local    (branch-ref branch)
+        tracking (str "refs/remotes/" remote "/" branch)
+        run      #(command/run-or-report dir (apply command/git %&))
+        yes?     #(command/exits-zero? dir (apply command/git %&))]
+    (when (and (no-configured-hook? dir)
+               (remote-of-pr? dir pr)
+               (run "fetch" remote (str "refs/pull/" number "/head") (str "+" local ":" tracking))
+               (or (some->> (run "rev-parse" "FETCH_HEAD" tracking) str/split-lines (apply =))
                    (display/print-error
-                    (messages/t :pr/checkout-diverged {:branch branch :n pr-number})))
-                 (run "config" (str "branch." branch ".remote") remote)
-                 (run "config" (str "branch." branch ".merge") local))
-        branch))
-    (display/print-error (messages/t :pr/checkout-no-head-ref {:n pr-number}))))
+                    (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number})))
+               (cond
+                 (not (yes? "show-ref" "--verify" "--quiet" local))
+                 (run "checkout" "--no-track" "-b" branch tracking)
+
+                 (yes? "merge-base" "--is-ancestor" local tracking)
+                 (and (run "checkout" branch "--")
+                      (run "merge" "--ff-only" tracking))
+
+                 :else
+                 (display/print-error
+                  (messages/t :pr/checkout-diverged {:branch branch :n number})))
+               ;; Not `branch --set-upstream-to`: it refuses a clone that
+               ;; tracks only its main branch.
+               (run "config" (str "branch." branch ".remote") remote)
+               (run "config" (str "branch." branch ".merge") local))
+      branch)))
 
 (defn ^{:stratum 2} push!
-  "Run `git push` in `dir` with hooks off. Returns whether git pushed,
-   after printing its error when it did not."
-  [dir]
-  (some? (run-or-report dir (git "push"))))
+  "Push `dir`'s local branch `branch` to the branch of that name in the
+   repository of `pr`, whatever `push.default` or `remote.pushDefault` say.
+   Returns whether git pushed, after printing why when it did not."
+  [dir pr branch]
+  (let [refspec (str (branch-ref branch) ":" (branch-ref branch))]
+    (boolean (and (no-configured-hook? dir)
+                  (remote-of-pr? dir pr)
+                  (command/run-or-report dir (command/git "push" remote refspec))))))
