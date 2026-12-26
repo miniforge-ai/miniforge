@@ -109,6 +109,17 @@
           (is (= (:ledger/revision a) (:revision (read-source)))))))))
 
 (deftest ^{:stratum 2} refuse-an-invalid-read
+  (doseq [path [[] [:scope] [:rows] [:rows :customers 0] [:rows :orders 0]]]
+    (let [db (ledger/memory-ledger)
+          _ (data/seed-orders! db binding-a plan)
+          {:ledger/keys [key entry revision]} (first (store/entries db))
+          bad (sorted-map "x" 1 "y" 2 "z" 3)
+          damaged (if (seq path) (assoc-in entry path bad) bad)]
+      (is (= 2 (:ledger/revision (store/write-entry! db key revision damaged))))
+      (is (= :conflict (:anomaly/type (data/outstanding-orders db binding-a))))
+      (is (= :conflict (:anomaly/type (data/pay-order! db binding-a 4281 2))))
+      (is (= :conflict (:anomaly/type (data/reset-orders! db binding-a plan 2))))
+      (is (= damaged (:ledger/entry (store/read-entry db key))))))
   (doseq [edit [#(assoc-in % [:orders 0 :customer] 2)
                 #(assoc-in % [:orders 0 :due] (random-uuid))
                 #(assoc-in % [:orders 0 :paid] 1)
@@ -119,6 +130,18 @@
           {:ledger/keys [key entry revision]} (first (store/entries db))]
       (is (= 2 (:ledger/revision (store/write-entry! db key revision (update entry :rows edit)))))
       (is (anomaly/anomaly? (data/outstanding-orders db binding-a))))))
+
+(deftest ^{:stratum 2} preserve-ordered-records-through-payment
+  (let [db (ledger/memory-ledger)
+        _ (data/seed-orders! db binding-a plan)
+        {:ledger/keys [key entry revision]} (first (store/entries db))
+        ordered #(into (sorted-map) %)
+        row (-> entry (update :scope ordered) (update :rows ordered) (update-in [:rows :orders 0] ordered) ordered)]
+    (is (= 2 (:ledger/revision (store/write-entry! db key revision row))))
+    (is (= 4281 (get-in (data/outstanding-orders db binding-a) [:orders 0 :order])))
+    (is (= 3 (:ledger/revision (data/pay-order! db binding-a 4281 2))))
+    (is (= {:revision 3 :orders []} (data/outstanding-orders db binding-a)))
+    (is (= 4 (:ledger/revision (data/reset-orders! db binding-a plan 3))))))
 
 (deftest ^{:stratum 2} changed-fingerprint-after-payment
   (let [db (ledger/memory-ledger)

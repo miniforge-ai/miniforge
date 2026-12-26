@@ -59,7 +59,11 @@
 (defn ^{:stratum 1} unavailable []
   (anomaly/anomaly :conflict (translate :unavailable) {}))
 
-(defn ^{:stratum 1} matches? [scope rows]
+(defn- ^{:stratum 1} normalize-items [items]
+  (when (and (vector? items) (<= (count items) 1))
+    (mapv normalize items)))
+
+(defn- ^{:stratum 1} matches? [scope rows]
   ;; Payment is the only mutable fact. All IDs and relationships remain pinned.
   (and (valid-rows? rows)
        (not-any? record? [rows (first (:orders rows)) (first (:customers rows))])
@@ -70,6 +74,13 @@
   (anomaly/anomaly :invalid-input (translate reason) {}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} stored-rows [scope value]
+  (let [entry (normalize value)
+        rows (:rows entry)]
+    (when (and (map? entry) (not (record? entry)) (= scope (normalize (:scope entry))) (map? rows))
+      (let [view (-> (normalize rows) (update :customers normalize-items) (update :orders normalize-items))]
+        (when (matches? scope view) view)))))
 
 (defn ^{:stratum 2} baseline [plan]
   (if-let [rows (orders/rows (orders/catalog) (update plan :data normalize))]

@@ -37,13 +37,14 @@
 
 (defn- ^{:stratum 1} current [db scope expected]
   (anomaly/let-ok [{:ledger/keys [entry revision] :as row} (store/read-entry db dataset-key)]
-    (if (and (= scope (:scope entry)) (pos-int? revision) (or (nil? expected) (= expected revision))
-             (dataset/matches? scope (:rows entry)))
+    ;; Validate a normalized view, but confirm and replace the exact original row.
+    (if-let [rows (when (and (pos-int? revision) (or (nil? expected) (= expected revision)))
+                    (dataset/stored-rows scope entry))]
       (anomaly/let-ok [confirmed (if (satisfies? store/ConfirmEntry db)
                                    (store/confirm-entry! db dataset-key row)
                                    row)]
         (if (= confirmed row)
-          {:revision revision :rows (:rows entry) :confirmed confirmed}
+          {:revision revision :rows rows :confirmed row}
           (dataset/unavailable)))
       (dataset/unavailable))))
 
