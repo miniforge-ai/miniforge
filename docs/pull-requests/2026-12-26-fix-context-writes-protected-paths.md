@@ -19,9 +19,10 @@ that a path stays inside the worktree.
 ## Changes in Detail
 
 1. `context_cache/protected.clj`, new: `protected?`. It refuses a `.git` component in any letter case, git's dir,
-   common dir and hooks dir as git names them, where `.git` itself leads, and the policy's protected paths, each by
-   its own name or through a link, whether or not the link's target exists. A config directory counts in any letter
-   case, as the policy's patterns do. A dangling link out of the worktree is refused too.
+   common dir and hooks dir as git names them, the git dir of a repository nested in the worktree, and the policy's
+   protected paths, each by its own name or through a link, whether or not the link's target exists. A config
+   directory counts in any letter case, as the policy's patterns do. A dangling link out of the worktree is refused
+   too.
 2. `context_cache.clj`: `with-write-target` asks it before each write.
 3. `bases/mcp-context-server/bb.edn`: the agent component's resources, for config/agent/tool-policy.edn. It is a
    path, not a dependency, so nothing is resolved at start.
@@ -31,8 +32,9 @@ that a path stays inside the worktree.
 1. When git cannot read the repository, every write is refused, as under the Claude hook. So it is when git does not
    answer in ten seconds, or a config directory cannot be listed.
 2. The hook also refuses an untracked file that a link inside the git dir leads to. The server does not.
-3. Cursor's own write tool and its shell are unchanged.
-4. Codex still gets neither tool.
+3. A nested repository's core.hooksPath is not read, so a hooks dir it names outside its git dir is not protected.
+4. Cursor's own write tool and its shell are unchanged.
+5. Codex still gets neither tool.
 
 ## Testing Plan
 

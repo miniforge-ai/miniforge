@@ -156,6 +156,11 @@
     (is (not (:isError (context-write "cfg/noted.json"))) "not protected as .cursor/notes.json")
     (link! ".miniforge-session/cursor" "../.cursor")
     (is (refused? (context-write "cfg/noted.json"))))
+  (testing "given one that leads where a config file's name does → a link in there is followed too"
+    (link! "opencode.json" "both")
+    (link! "both/s.json" "../cfg/both.json")
+    (link! ".miniforge-session/both" "../both")
+    (is (refused? (context-write "cfg/both.json"))))
   (testing "given one out of the worktree → a link there that leads back in is followed too"
     (.mkdirs (file "away"))
     (Files/createSymbolicLink (.toPath (file "away" "s.json")) (.toPath (file "repo" "cfg/back.json")) (no-attributes))
@@ -219,6 +224,17 @@
     (serve! (file "repo" "nested"))
     (is (refused? (context-write "metadata/config")))
     (is (not (:isError (context-write "src/a.clj")))))
+  (testing "given a repository nested in the worktree, its git dir by another name → refused, by a link too"
+    (.mkdirs (file "repo" "inner"))
+    (git! (file "repo" "inner") "init" "-q" "--separate-git-dir" (str (file "repo" "inner" "meta")))
+    (serve! (file "repo"))
+    (link! "config.txt" (str (file "repo" "inner" "meta" "config")))
+    (doseq [path ["inner/meta/config" "inner/meta/hooks/pre-commit" "config.txt"]]
+      (is (refused? (context-write path)) path))
+    (is (not (:isError (context-write "inner/src/a.clj")))))
+  (testing "given a nested .git that is a link to nothing → where it leads is refused"
+    (link! "later/.git" "meta")
+    (is (refused? (context-write "later/meta/config"))))
   (testing "given a linked worktree → its files are written, its .git is not"
     (git! (file "repo") "commit" "-q" "--allow-empty" "-m" "seed")
     (git! (file "repo") "worktree" "add" "-q" (str (file "linked")))

@@ -134,13 +134,24 @@
 (defn- ^{:stratum 1} git-dirs
   "Where the git dir, common dir and hooks dir of the repository at `root`
    lead (`landing`), as git prints them, since a `.git` file, a linked
-   worktree and core.hooksPath each move one, and where the worktree's own
-   `.git` leads, which git passes over when it is a link to nothing. nil
-   when git cannot answer inside a repository."
+   worktree and core.hooksPath each move one. [] outside a repository, nil
+   when git cannot answer inside one."
   [^Path root]
   (let [lines (git-lines root)]
     (when (or (= git-dir-count (count lines)) (not (in-repository? root)))
-      (mapv #(landing (.resolve root ^String %)) (cons ".git" lines)))))
+      (mapv #(landing (.resolve root ^String %)) lines))))
+
+(defn- ^{:stratum 1} in-a-git-dir?
+  "True when `reached`, a canonical path in `root`, is where the `.git` of a
+   directory above it leads, or below there, or is in a directory with the
+   HEAD, objects and refs by which git knows a git dir. Git answers for the
+   worktree alone, so this is what finds the metadata of a repository
+   nested in it, and of a `.git` that is a link to nothing."
+  [^Path root reached]
+  (some (fn [dir]
+          (or (below (landing (io/file (str dir) ".git")) reached)
+              (every? #(.exists (io/file (str dir) %)) ["HEAD" "objects" "refs"])))
+        (take-while #(below root %) (iterate #(.getParent ^Path %) reached))))
 
 (defn- ^{:stratum 1} linked-config?
   "True when one of the policy's config paths in `root` leads to `reached`,
@@ -150,9 +161,8 @@
    above it, the name is its own with the rest of `reached` after it. With
    `.claude` a link to `shared`, `shared/settings.json` is also
    `.claude/settings.json`, whether or not the file exists. A directory
-   whose own name a pattern matches is protected whole, so entries are
-   followed all the way down in it, wherever they lead, each directory
-   once. Also true when that cannot be told: a directory cannot be listed,
+   that a pattern protects whole has its entries followed all the way down,
+   wherever they lead, each directory once. Also true when that cannot be told: a directory cannot be listed,
    or there are more than `max-protected-dirs`."
   [root reached]
   (let [{:keys [patterns paths]} @policy
@@ -166,14 +176,15 @@
         tops    (entries "")
         config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) tops)))
         top?    (set config)
-        match?  (fn [p] (some #(re-find % p) patterns))]
+        match?  (fn [p] (some #(re-find % p) patterns))
+        below?  (fn [p] (match? (str p "/")))] ; what is below p, not p alone
     (or
      (nil? tops)
      (loop [todo config, seen #{}]
        (when-let [[p & more] (seq todo)]
          (let [end    (landing (io/file (str root) p))
                tail   (below end reached)
-               whole? (and (match? p) (not (seen end)) (.isDirectory (.toFile end)))
+               whole? (and (below? p) (not (seen end)) (.isDirectory (.toFile end)))
                names  (if (or whole? (top? p)) (entries p) [])]
            (or (and tail (match? (if (= "" tail) p (str p "/" tail))))
                (nil? names)
@@ -206,6 +217,7 @@
      (or (nil? dirs)
          (nil? inside)
          (some protected-name? (keep identity [(below (given root) (given target)) inside]))
+         (in-a-git-dir? root-c reached)
          (linked-config? root-c reached)
          (some #(.startsWith ^Path reached ^Path %) dirs)))))
 
