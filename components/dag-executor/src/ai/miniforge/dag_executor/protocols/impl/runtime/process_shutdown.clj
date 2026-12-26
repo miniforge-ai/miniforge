@@ -24,7 +24,7 @@
   [process until]
   (if (instance? Process process)
     (.waitFor ^Process process (deadline/remaining-ns until) TimeUnit/NANOSECONDS)
-    (try
+    (try+
       (.get (.onExit ^ProcessHandle process) (deadline/remaining-ns until) TimeUnit/NANOSECONDS)
       (catch TimeoutException _ false))))
 
