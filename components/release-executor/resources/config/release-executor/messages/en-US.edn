@@ -41,6 +41,7 @@
   :pr/recorded-not-found "A PR for branch {branch} is recorded as opened, but GitHub lists none"
 
   ;; gh run outside the sandbox workspace (sandbox/gh.clj, sandbox/temp_dir.clj)
+  :gh/repository-unknown "The sandbox has no recorded repository name for gh to use, so the gh command did not run"
   :gh/temp-dir-unusable "Could not make a directory for the gh command in the sandbox, so it did not run: {detail}"
 
   ;; release branch
