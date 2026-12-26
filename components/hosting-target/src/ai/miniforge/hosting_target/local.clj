@@ -16,9 +16,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} adapters-namespace
-  "The namespace whose adapters are miniforge's own."
-  (namespace ::adapter))
+(def ^{:stratum 0} adapters-namespaces
+  "The namespaces whose adapters are miniforge's own."
+  #{(namespace ::adapter) "ai.miniforge.hosting-target.local-registry"})
 
 (defn- ^{:stratum 0} new-folder
   "The path of a new folder under `directory`, free of symbolic links, as
@@ -94,3 +94,6 @@
   "Published artifacts in a directory, one create-only file each."
   [_settings directory]
   {:make-target (partial stored-in :storage artifact/directory-publication-storage directory)})
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment ((:make-target (ledger-store {} "/tmp/hosting-target"))))

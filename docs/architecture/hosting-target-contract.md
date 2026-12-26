@@ -164,6 +164,10 @@ Where a run's built images are pushed and pulled.
    front of a registry only it can reach. It issues the credentials and
    checks every request. A token service would not do: a registry takes its
    tokens until they expire, so a revoked run could go on pushing.
+   A target file names it as `ai.miniforge.hosting-target.local-registry/image-registry`.
+   Its settings are `:registry/url`, a registry that only this machine reaches,
+   and `:registry/login-file`, the file that holds its `user:password` if it has
+   one. The checks leave small images in that registry.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
@@ -290,8 +294,13 @@ Where miniforge sends the events it must keep outside its own process.
 2. A target file is EDN. For each need it names the function that opens the
    target's adapter, and the settings that function takes. The function also
    gets an empty directory of its own that lasts for the run. It returns the options
-   the need's fixture takes, such as `:make-target`. Settings say where a
-   secret is kept, never the secret. The report holds only their hash.
+   the need's fixture takes, such as `:make-target`. It can add `:close!`,
+   which the suite calls after the need's checks, however they end. Settings
+   say where a secret is kept, never the secret. The report holds only their
+   hash. A function can have the Malli schema of its settings in its metadata,
+   as `:adapter/settings-schema`. Settings that do not match it stop the command
+   before any check, with an error that names the key.
+   With a schema, the function gets an empty map when the file gives no settings.
 3. An owner's adapters must be on the classpath. An owner who keeps them in
    their own project runs `ai.miniforge.hosting-target.interface` from there.
    Its arguments are the command that repeats the run, the target file last.

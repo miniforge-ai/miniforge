@@ -3,6 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 
 ;; How long the client of an image registry waits for an answer, its body included, and the
-;; longest body it takes: past any that its own requests ask for.
+;; longest body it takes: past any that its own requests ask for. The gateways under test
+;; wait less long for their registry, so the client still gets the answer that a gateway then
+;; gives itself.
 {:registry-client/deadline-ms 60000
- :registry-client/answer-bytes 8388608}
+ :registry-client/answer-bytes 8388608
+ :registry/answer-timeout-ms 30000}

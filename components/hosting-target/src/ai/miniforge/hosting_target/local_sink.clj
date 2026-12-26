@@ -52,3 +52,6 @@
     {:open (partial open files)
      :rewrite! (partial rewrite! folder files)
      :delete! (comp fs/delete (partial audit-sink/directory-entry-file entries))}))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (target "/tmp/hosting-target/sink"))

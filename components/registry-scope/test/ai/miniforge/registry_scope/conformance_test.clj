@@ -8,6 +8,7 @@
    [ai.miniforge.registry-scope.interface :as sut]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [ai.miniforge.registry-scope.memory :as memory]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -264,7 +265,7 @@
            {"opens a tenant's runs to each other" #(also-allowing (target) (another-run true "app"))
             "opens a run to other tenants" #(also-allowing (target) (another-run false "app"))
             "opens a run's nested repositories to other tenants" #(also-allowing (target) (another-run false "group/tool"))}
-           #{:check/own-prefix-allowed}
+           (conj refusal-checks :check/own-prefix-allowed)
            {"answers for another host"
             #(answering (target) {:probe (constantly {:registry/host "other.invalid"})})
             "gives a credential for another run"
@@ -316,6 +317,53 @@
   (is (= #{:check/unowned-names-refused :check/other-host-refused :check/expired-credential-refused
            :check/unconfirmed-revocation-is-uncertain :check/issue-refused-to-others}
          (:check/unrun (outcomes #(dissoc (target) :seed! :await-expiry! :disconnect! :issue-as-other!))))))
+
+(deftest ^{:stratum 2} the-owner-puts-images-only-at-new-names-test
+  (testing "given two runs of the checks → no name gets an image from the registry's owner in both"
+    (let [seeded (fn []
+                   (let [names (atom #{})]
+                     (outcomes #(assoc (target) :seed! (fn [r] (swap! names conj r) sut/access-granted)))
+                     @names))
+          [one other] (repeatedly 2 seeded)]
+      (is (seq one))
+      (is (= #{} (set/intersection one other))))))
+
+(deftest ^{:stratum 2} the-host-is-asked-for-once-and-first-test
+  (testing "given a registry that is slow to give its host → no check asks twice, nor once the lifetime of a credential has started"
+    (let [checks (atom [])
+          timed (fn []
+                  (let [steps (atom [])]
+                    (swap! checks conj steps)
+                    (answering (target) {:probe (fn [answer] (swap! steps conj [:probe (Instant/now)]) answer)
+                                         :ask (fn [scope] (swap! steps conj [:issue (:scope/expires-at scope)]) scope)})))
+          _ (outcomes timed)
+          asking (filter (partial some (comp #{:probe} first)) (map deref @checks))]
+      (is (= 8 (count asking)))
+      (doseq [[[_ ^Instant asked] & after] asking]
+        (is (every? (fn [[step ^Instant ends]] (and (= :issue step) (not (.isBefore ends (.plusSeconds asked a/short-lifetime-seconds))))) after))))))
+
+(deftest ^{:stratum 2} no-check-uses-a-prefix-that-is-not-the-runs-test
+  (testing "given a registry that gives every run a working credential for one fixed prefix → each check that pushes fails, and nothing is pushed or pulled"
+    (let [used (atom [])
+          use! (fn [& args] (swap! used conj (last args)) sut/access-granted)
+          fixed #(assoc (answering (target) {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/prefix "registry.invalid/team/app/")))})
+                        :push! use! :pull use! :seed! use!)]
+      (is (= (conj refusal-checks :check/own-prefix-allowed) (:check/failed (outcomes fixed))))
+      (is (= [] @used)))))
+
+(deftest ^{:stratum 2} no-check-uses-a-later-prefix-that-is-not-the-runs-test
+  (testing "given a registry whose second credential in each check is for a fixed prefix → nothing is pushed or pulled there"
+    (let [used  (atom #{})
+          fixed "registry.invalid/team/app/"
+          later (fn []
+                  (let [given (atom 0)
+                        spied (fn [use!] (fn [c r] (swap! used conj r) (use! c r)))]
+                    (-> (answering (target) {:issue (fn [c] (cond-> c (and (:credential/id c) (= 2 (swap! given inc))) (assoc :credential/prefix fixed)))})
+                        (update :push! spied)
+                        (update :pull spied))))]
+      (is (= #{:check/outside-prefix-refused :check/altered-secret-refused :check/expired-credential-refused :check/revoked-credential-refused}
+             (:check/failed (outcomes later))))
+      (is (not-any? #(str/starts-with? % fixed) @used)))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
   (testing "given a registry whose every secret is one known text, and which answers a revocation and its owner with it → no result quotes it"

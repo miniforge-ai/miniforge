@@ -33,3 +33,6 @@
   (let [exit-code (qualify! command)]
     (shutdown-agents)
     (System/exit exit-code)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (qualify! ["resources/qualification/hosting-targets/local.edn"]))

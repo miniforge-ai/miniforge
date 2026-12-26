@@ -3,4 +3,5 @@
 ;; Licensed under the Apache License, Version 2.0.
 
 {:hosting-target/system
- {:registry/answer-too-long "The registry's answer is longer than {limit} bytes"}}
+ {:registry/answer-too-long "The registry's answer is longer than {limit} bytes"
+  :registry/login-malformed "The login file {file} does not hold user:password"}}

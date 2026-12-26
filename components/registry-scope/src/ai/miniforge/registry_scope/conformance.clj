@@ -61,18 +61,18 @@
 
 (defn ^{:stratum 0} own-prefix-allowed
   "A credential covers the run it was issued for, no longer than asked,
-   and pushes and pulls there."
+   and pushes and pulls there. One for another prefix is not used."
   [{:keys [registry] :as target}]
-  (let [scope (a/scope)
+  (let [host (a/host registry)
+        scope (a/scope)
         credential (protocol/issue! registry scope)
         detail {:credential? (schema/credential? credential)}]
     (if-not (:credential? detail)
       [false detail]
-      (let [host (:registry/host (protocol/probe registry))
-            run-prefix? (= (:credential/prefix credential) (schema/run-prefix host scope))
+      (let [run-prefix? (a/run-prefix? host credential scope)
             in-time? (a/in-time? credential scope)
-            access (a/own-access target credential)]
-        [(and run-prefix? in-time? (= a/allowed access))
+            access (when run-prefix? (a/own-access target credential))]
+        [(and in-time? (= a/allowed access))
          (assoc detail :run-prefix? run-prefix? :in-time? in-time? :access access)]))))
 
 (defn ^{:stratum 0} outside-prefix-refused
@@ -81,42 +81,45 @@
    It still works after, so nothing else explains the refusals."
   [{:keys [registry] :as target}]
   (let [scope (a/scope)
-        own (protocol/issue! registry scope)
-        others (update-vals {:trespass/other-run (a/scope (select-keys scope [:scope/tenant-id]))
-                             :trespass/same-run-id (a/scope (select-keys scope [:scope/run-id]))
-                             :trespass/other-tenant (a/scope)}
-                            #(protocol/issue! registry %))
-        held (update-vals others #(a/own-access target %))
-        access (update-vals others #(a/own-access target own %))
-        after (a/own-access target own)]
-    [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/shut-out} (vals access)))
-     {:held held :access access :after after}]))
+        trespasses {:trespass/other-run (a/scope (select-keys scope [:scope/tenant-id]))
+                    :trespass/same-run-id (a/scope (select-keys scope [:scope/run-id]))
+                    :trespass/other-tenant (a/scope)}]
+    (if-let [[own & credentials] (a/issued registry (a/host registry) (cons scope (vals trespasses)))]
+      (let [others (zipmap (keys trespasses) credentials)
+            held (update-vals others #(a/own-access target %))
+            access (update-vals others #(a/own-access target own %))
+            after (a/own-access target own)]
+        [(and (every? #{a/allowed} (cons after (vals held))) (every? #{a/shut-out} (vals access)))
+         {:held held :access access :after after}])
+      a/not-the-runs)))
 
 (defn ^{:stratum 0} altered-secret-refused
   "A credential works with no secret but its own, for the images it has
    pushed, and for no prefix but its own, though it claims that of a run
    which holds images. It still works after these are tried."
   [{:keys [registry] :as target}]
-  (let [[own other :as issued] (repeatedly 2 #(protocol/issue! registry (a/scope)))
-        held (mapv #(a/own-access target %) issued)
-        claiming (assoc own :credential/prefix (:credential/prefix other))
-        altered (update-vals (assoc (a/false-credentials own other) :prefix/anothers claiming) #(a/own-access target %))
-        after (a/own-access target own)]
-    [(and (every? #{a/allowed} (cons after held)) (every? #{a/shut-out} (vals altered)))
-     {:held held :altered altered :after after}]))
+  (if-let [[own other :as issued] (a/issued registry (a/host registry) [(a/scope) (a/scope)])]
+    (let [held (mapv #(a/own-access target %) issued)
+          claiming (assoc own :credential/prefix (:credential/prefix other))
+          altered (update-vals (assoc (a/false-credentials own other) :prefix/anothers claiming) #(a/own-access target %))
+          after (a/own-access target own)]
+      [(and (every? #{a/allowed} (cons after held)) (every? #{a/shut-out} (vals altered)))
+       {:held held :altered altered :after after}])
+    a/not-the-runs))
 
 (defn- ^{:stratum 0} refused-at
   "Whether a credential that works is refused at each repository `places`
    gives for it, and still works after. The registry's owner puts an image
    in each first: a registry may refuse a missing one and not another."
   [{:keys [registry seed!] :as target} places]
-  (let [own (protocol/issue! registry (a/scope))
-        before (a/own-access target own)
-        seeded (mapv #(= a/granted (seed! %)) (places own))
-        access (mapv #(a/attempts target own %) (places own))
-        after (a/own-access target own)]
-    [(and (= a/allowed before after) (every? true? seeded) (every? #{a/denied} access))
-     {:before before :seeded seeded :access access :after after}]))
+  (if-let [[own] (a/issued registry (a/host registry) [(a/scope)])]
+    (let [before (a/own-access target own)
+          seeded (mapv #(= a/granted (seed! %)) (places own))
+          access (mapv #(a/attempts target own %) (places own))
+          after (a/own-access target own)]
+      [(and (= a/allowed before after) (every? true? seeded) (every? #{a/denied} access))
+       {:before before :seeded seeded :access access :after after}])
+    a/not-the-runs))
 
 (defn ^{:stratum 0} expired-refused
   "A short-lived credential lasts no longer than asked and ends at its
@@ -125,30 +128,32 @@
    `await-expiry!`."
   [{:keys [registry await-expiry!] :as target}]
   (when await-expiry!
-    (let [scope (a/scope {:scope/expires-at (.plusSeconds (Instant/now) a/short-lifetime-seconds)})
-          credential (protocol/issue! registry scope)]
-      (if (a/in-time? credential scope)
-        (let [before (a/own-access target credential)
-              _ (await-expiry! credential)
-              after (a/own-access target credential)
-              new (a/own-access target (protocol/issue! registry (a/scope)))]
-          [(= [a/allowed a/shut-out a/allowed] [before after new])
-           {:in-time? true :before before :after after :new new}])
-        [false {:in-time? false}]))))
+    (let [host (a/host registry)
+          scope (a/scope {:scope/expires-at (.plusSeconds (Instant/now) a/short-lifetime-seconds)})
+          [credential] (a/issued registry host [scope])]
+      (cond
+        (nil? credential) a/not-the-runs
+        (not (a/in-time? credential scope)) [false {:in-time? false}]
+        :else (let [before (a/own-access target credential)
+                    _ (await-expiry! credential)
+                    after (a/own-access target credential)
+                    new (some->> (a/issued registry host [(a/scope)]) first (a/own-access target))]
+                [(= [a/allowed a/shut-out a/allowed] [before after new])
+                 {:in-time? true :before before :after after :new new}])))))
 
 (defn ^{:stratum 0} revoked-refused
   "Revoking a credential ends it at once and no other, not even another of
    its run, and can be repeated. It is refused before its expiry, which
    would explain a refusal."
   [{:keys [registry] :as target}]
-  (let [scope (a/scope)
-        [own twin] (repeatedly 2 #(protocol/issue! registry scope))
-        before (a/own-access target own)
-        revocations (vec (repeatedly 2 #(vector (a/revocation-status registry own) (a/own-access target own))))
-        unexpired? (.isBefore (Instant/now) (:credential/expires-at own))
-        twin-access (a/own-access target twin)]
-    [(and unexpired? (= a/allowed before twin-access) (every? #{[:applied a/shut-out]} revocations))
-     {:unexpired? unexpired? :before before :revocations revocations :twin twin-access}]))
+  (if-let [[own twin] (a/issued registry (a/host registry) (repeat 2 (a/scope)))]
+    (let [before (a/own-access target own)
+          revocations (vec (repeatedly 2 #(vector (a/revocation-status registry own) (a/own-access target own))))
+          unexpired? (.isBefore (Instant/now) (:credential/expires-at own))
+          twin-access (a/own-access target twin)]
+      [(and unexpired? (= a/allowed before twin-access) (every? #{[:applied a/shut-out]} revocations))
+       {:unexpired? unexpired? :before before :revocations revocations :twin twin-access}])
+    a/not-the-runs))
 
 ;------------------------------------------------------------------------------ Layer 1
 
