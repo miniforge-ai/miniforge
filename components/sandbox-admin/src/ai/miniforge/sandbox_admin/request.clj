@@ -45,6 +45,11 @@
   (let [value (m/decode shape form (mt/transformer mt/strip-extra-keys-transformer mt/string-transformer))]
     (when (m/validate shape value) value)))
 
+(defn ^{:stratum 0} own-origin?
+  "True when a browser says one of this portal's pages sent the request."
+  [origin {:keys [headers]}]
+  (= origin (get headers "origin")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} body-text [body]
@@ -68,8 +73,8 @@
 (defn ^{:stratum 1} own-page?
   "True when a change was sent by a page of this portal in this session: its
    Origin is the portal's and its form carries the session's token."
-  [origin session {:keys [headers]} form]
-  (and (= origin (get headers "origin"))
+  [origin session req form]
+  (and (own-origin? origin req)
        (seq (:csrf-token session))
        (same-text? (:csrf-token session) (:csrf form))))
 

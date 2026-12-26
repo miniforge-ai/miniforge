@@ -45,6 +45,12 @@
   "`:refresh` seconds while work is pending; `:idle-refresh` keeps ages and lifetimes true."
   {:refresh 3 :idle-refresh 60})
 
+(defn- ^{:stratum 0} pending
+  "The change one of the portal's own forms asked for, to offer again."
+  [origin {:keys [request-method uri] :as req} form]
+  (when (and form (= :post request-method) (request/own-origin? origin req) (first (routes/route request-method uri)))
+    {:action uri :fields (dissoc form :csrf)}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} asset [uri]
@@ -57,12 +63,12 @@
         context (merge defaults {:session session :csrf (:csrf-token session) :now (clock) :new-key new-key
                                  :scope (when-not (client/problem scope) scope)
                                  :query (request/fields query-string) :form form})
-        [respond params] (routes/route request-method uri)]
+        [respond params] (routes/route request-method uri)
+        again (pending origin req form)]
     (cond
       (and (= :post request-method) (not (request/own-page? origin session req form)))
-      (answers/problem context :problem/forbidden)
-      (client/problem scope) (answers/problem context (client/problem scope)
-                                              (when form {:action uri :fields (dissoc form :csrf)}))
+      (answers/problem context (if (and again (seq (:csrf-token session))) :problem/session-changed :problem/forbidden) again)
+      (client/problem scope) (answers/problem context (client/problem scope) again)
       (nil? respond) (answers/problem context :problem/not-found)
       :else (respond context params))))
 
@@ -76,6 +82,6 @@
         (update (cond
                   (not own-host?) (answers/problem {} :problem/forbidden)
                   (and (= :get request-method) (assets uri)) (asset uri)
-                  (nil? session) (answers/problem {} :problem/signed-out)
+                  (nil? session) (answers/problem {} :problem/signed-out (when (= :post request-method) (pending origin req (request/form req))))
                   :else (page opts session req))
                 :headers #(merge headers %))))))

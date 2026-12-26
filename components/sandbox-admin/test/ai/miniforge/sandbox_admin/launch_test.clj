@@ -108,7 +108,9 @@
                        "repeated field" (assoc request :body (str (browser/encoded fields) "&csrf=token-1"))
                        "oversized" (assoc request :body (browser/encoded (assoc fields :pad (apply str (repeat 20000 "x")))))
                        "no body" request}]
-      (is (= 403 (:status (app req))) why))
+      (let [refused (app req)]
+        (is (= 403 (:status refused)) why)
+        (is (= (contains? #{"wrong token" "no token"} why) (browser/shows? refused "Send again")) "only the portal's own form is offered again")))
     (is (empty? (:operations @store)))))
 
 (deftest ^{:stratum 1} a-lost-reply-is-retried-with-the-same-key
@@ -125,6 +127,23 @@
     (is (= 409 (:status (browser/send! app "/environments" (assoc fields :planRef "plan-2")))))
     (is (= 303 (:status (browser/send! app "/environments" fields))) "a conflicting retry leaves the first answer in place")
     (is (= 1 (count (:operations @store))))))
+
+(deftest ^{:stratum 1} a-lost-reply-survives-a-new-sign-in
+  (doseq [ended [{:signed-out true} {:status 401}]]
+    (let [[store app] (browser/opened)
+          fields (reviewed-plan app)
+          again! #(browser/send! app "/environments" (browser/hidden-fields %))]
+      (swap! store assoc :lost-reply true)
+      (browser/send! app "/environments" fields)
+      (swap! store #(merge (dissoc % :lost-reply) ended))
+      (let [signed-out (browser/send! app "/environments" fields)]
+        (is (= 401 (:status signed-out)))
+        (swap! store #(assoc (apply dissoc % (keys ended)) :csrf-token "token-2"))
+        (let [changed (again! signed-out)]
+          (is (= 403 (:status changed)))
+          (is (= (assoc fields :csrf "token-2") (browser/hidden-fields changed)))
+          (is (= 303 (:status (again! changed))))
+          (is (= 1 (count (:operations @store)))))))))
 
 (deftest ^{:stratum 1} a-changed-or-malformed-plan-creates-nothing
   (let [[store app] (browser/opened)

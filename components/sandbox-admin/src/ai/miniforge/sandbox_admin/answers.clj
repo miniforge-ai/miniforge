@@ -25,14 +25,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} problem->status
-  {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/not-found 404 :problem/conflict 409
+  {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/session-changed 403 :problem/not-found 404 :problem/conflict 409
    :problem/unsatisfied 422 :problem/incompatible 502})
 
 (defn- ^{:stratum 0} follow [{:keys [operationId]}] {:status 303 :headers {"Location" (str "/operations/" operationId)}})
 
 (def ^{:private true :stratum 0} unanswered
-  "Problems that leave it unknown whether a request was accepted."
-  #{:problem/offline :problem/unavailable :problem/incompatible})
+  "Problems that leave it unknown whether a request, or an earlier send of it,
+   was accepted. A new sign-in must not lose that request and its key."
+  #{:problem/offline :problem/unavailable :problem/incompatible :problem/signed-out :problem/session-changed})
 
 ;------------------------------------------------------------------------------ Layer 1
 
