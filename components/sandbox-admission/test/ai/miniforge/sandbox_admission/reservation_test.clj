@@ -20,6 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.account :as account]
    [ai.miniforge.sandbox-admission.fixtures :as fixtures]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [clojure.test :refer [deftest is]]))
@@ -98,17 +99,13 @@
         (is (= [4] (mapv :ledger/revision (store/entries (:ledger (open))))))))))
 
 (deftest ^{:stratum 2} cannot-restart-with-an-empty-budget
-  (fixtures/with-store
-    (fn [open]
-      (let [db (open)
-            a (child)]
+  (fixtures/with-replacement
+    (fn [db swapped]
+      (let [a (child)]
         (is (= :reserved (admission/reserve! db pool a)))
-        (fixtures/with-store
-          (fn [other]
-            (let [swapped (assoc db :ledger (:ledger (other)))]
-              (is (anomaly/anomaly? (admission/reserve! swapped pool (child))))
-              (is (anomaly/anomaly? (admission/settle! swapped pool a)))
-              (is (empty? (store/entries (:ledger swapped)))))))))))
+        (is (anomaly/anomaly? (admission/reserve! swapped pool (child))))
+        (is (anomaly/anomaly? (admission/settle! swapped pool a)))
+        (is (empty? (store/entries (:ledger swapped))))))))
 
 (deftest ^{:stratum 2} exact-ceilings-and-overflow
   (fixtures/with-store
@@ -123,16 +120,19 @@
         (is (= [2] (mapv :ledger/revision (store/entries (:ledger (open))))))))))
 
 (deftest ^{:stratum 2} refuse-damaged-accounting
-  (fixtures/with-store
-    (fn [open]
-      (let [a (child)
-            db (open)]
-        (is (= :reserved (admission/reserve! db pool a)))
-        (let [{:ledger/keys [entry key revision]} (first (store/entries (:ledger db)))]
-          (is (= {:ledger/revision 2} (store/write-entry! (:ledger db) key revision (update entry :settled conj (random-uuid)))))
-          (is (anomaly/anomaly? (admission/reserve! (open) pool (child))))
-          (is (anomaly/anomaly? (admission/settle! (open) pool a)))
-          (is (= [2] (mapv :ledger/revision (store/entries (:ledger (open)))))))))))
+  (doseq [damage [#(update %1 :settled conj (random-uuid) %2)
+                  #(update %1 :settled conj %2)
+                  #(assoc-in %1 [:claims %2 :units :microusd] 1)]]
+    (fixtures/with-store
+      (fn [open]
+        (let [a (child)
+              db (open)]
+          (is (= :reserved (admission/reserve! db pool a)))
+          (let [{:ledger/keys [entry key revision]} (first (store/entries (:ledger db)))]
+            (is (= {:ledger/revision 2} (store/write-entry! (:ledger db) key revision (damage entry (:operation a)))))
+            (is (anomaly/anomaly? (admission/reserve! (open) pool (child))))
+            (is (anomaly/anomaly? (admission/settle! (open) pool a)))
+            (is (= [2] (mapv :ledger/revision (store/entries (:ledger (open))))))))))))
 
 (deftest ^{:stratum 2} bound-retained-claims-even-after-settlement
   (fixtures/with-store
@@ -143,7 +143,7 @@
             key [:sandbox/reservations (:root root)]
             claims (into {} (map (juxt :operation identity)) children)
             account {:pool root :claims claims :settled (set (keys claims))}]
-        (is (= {:ledger/revision 1} (store/write-entry! (:ledger db) key nil account)))
+        (is (= {:ledger/revision 1} (store/write-entry! (:ledger db) key nil (account/seal account))))
         (is (= :settled (admission/reserve! (open) root (first children))))
         (is (= :exhausted (:anomaly/type (admission/reserve! (open) root (child)))))
         (is (= 1 (:ledger/revision (store/read-entry (:ledger db) key))))))))

@@ -41,7 +41,8 @@
        (every? #(contains? claims %) settled)
        (every? (fn [[id c]] (and (account/matches-pool? basis c) (= id (:operation c)) (not= (:root basis) (:grant c)))) claims)
        (= (count claims) (count (set (map :grant (vals claims)))))
-       (account/within? account)))
+       (account/within? account)
+       (= account (account/seal account))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -49,12 +50,12 @@
   (let [key [:sandbox/reservations (:root basis)]]
     (anomaly/let-ok [row (registry/confirmed-read! db key)
                      current (if (= store/absent row)
-                               {:pool basis :claims {} :settled #{}}
+                               (account/seal {:pool basis :claims {} :settled #{}})
                                (:ledger/entry row))
                      result (if (consistent? current basis)
                               (transition current request finish?)
                               (registry/refusal :fault :unavailable))]
       (if (keyword? result)
         result
-        (anomaly/let-ok [_ (store/write-entry! db key (:ledger/revision row) result)]
+        (anomaly/let-ok [_ (store/write-entry! db key (:ledger/revision row) (account/seal result))]
           (if finish? :settled :reserved))))))

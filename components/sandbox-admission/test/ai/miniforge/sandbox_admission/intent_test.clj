@@ -39,6 +39,9 @@
                        ["create" "plan" "status"] ["create" "plan" "use"]]]
           (is (anomaly/anomaly? (admission/record-create! db (assoc context :snapshot (snapshot names)) request))))
         (doseq [bad [(assoc context :grant {}) (dissoc context :session)
+                     (assoc-in context [:snapshot :revision] (float 1.2))
+                     (assoc-in context [:snapshot :mapping-revision] (Object.))
+                     (assoc-in context [:snapshot :controllers fx/actor] (Object.))
                      (assoc-in context [:principal :principal/kind] :agent-instance)
                      (assoc-in context [:principal :principal/tenant-id] (random-uuid))]]
           (is (anomaly/anomaly? (admission/record-create! db bad request))))
@@ -162,18 +165,14 @@
         (is (= :fault (:anomaly/type (admission/record-create! (open) context request))))))))
 
 (deftest ^{:stratum 0} never-adopt-a-replacement-store
-  (with-store
-    (fn [open]
-      (let [original (open)]
-        (is (uuid? (:operation-id (admission/record-create! original context request))))
-        (is (anomaly/anomaly? (admission/record-create! (:ledger original) context request)))
-        (is (anomaly/anomaly? (admission/record-create! (dissoc original :expected) context request)))
-        (with-store
-          (fn [replacement]
-            (let [other (:ledger (replacement))
-                  answer (admission/record-create! (assoc original :ledger other) context request)]
-              (is (= :anomalies.agent-environment/ledger-unavailable (anomaly/subtype answer)))
-              (is (empty? (store/entries other))))))))))
+  (fx/with-replacement
+    (fn [original swapped]
+      (is (uuid? (:operation-id (admission/record-create! original context request))))
+      (doseq [invalid [(:ledger original) (dissoc original :expected)]]
+        (is (anomaly/anomaly? (admission/record-create! invalid context request))))
+      (is (= :anomalies.agent-environment/ledger-unavailable
+             (anomaly/subtype (admission/record-create! swapped context request))))
+      (is (empty? (store/entries (:ledger swapped)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

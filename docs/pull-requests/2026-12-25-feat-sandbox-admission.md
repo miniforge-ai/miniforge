@@ -8,60 +8,42 @@
 
 ## Overview
 
-Persist one immutable human create intent and account for reservations under
-one trusted parent in the opt-in Sandbox component. These are inputs to later
-admission checks. Neither entry point issues a grant or dispatches work.
+Record standalone human create intents and one level of child reservations.
 
 ## Motivation
 
-A lost response must not allocate another operation. Siblings and retries must
-not spend the same capacity twice, even after the service restarts.
+Retries must preserve the operation ID and the remaining parent budget across restarts.
 
 ## Changes in Detail
 
-- Bind the create to the trusted tenant, caller and principal, the original session,
-  the pinned plan and the resolved project, definition and dataset. Persist task and
-  environment UUIDs under a standalone domain. No workflow identity is synthesized.
-- Use a conditional ledger insert. Require creation rights and operation visibility
-  on first write. On retry, check the same human and current read rights before
-  exposing an operation reference or intent conflict. A fresh login cannot change
-  the original session or initiate another effect through replay.
-  A missing key and an unreadable operation return the same refusal to a revoked caller.
-  Check read permission before attempting confirmation. On first use the service
-  supplies authoritative target descriptors with creators. Compare tenant, kind,
-  project and object ID to the queued intent before applying creator-only grants.
-- Account for a single level of child claims under an immutable parent budget.
-  Conditional writes protect spend, concurrency and counts. A losing writer must
-  reread before retrying. Release only slots after independent confirmation.
-  Bind each allocation to its root, tenant and project. Retain at most 64 claims
-  per root to bound the local snapshot, even if the configured count is higher.
-  Never reuse a settled claim for new work.
+- Bind the authenticated tenant, caller, principal and original session to a pinned
+  plan and resolved targets. Verify authoritative creators, creation rights and
+  operation visibility before inserting independent task and environment IDs.
+- Require the same human and fresh read rights before confirming a retry or
+  exposing conflicts. A new login cannot change the session or repeat the effect.
+- Use conditional writes for spend, count and concurrency. Bind each claim to
+  its root, tenant and project. Limit each root to 64 claims including settlements.
+  Release only slots after independent confirmation. Reread after a conflict.
+- Checksum the immutable intent and each account including all charges and
+  settlements. Refuse damaged records before returning IDs or granting capacity.
 
 ## Testing Plan
 
-Exercise denial, revocation, new logins, changed requests, store restart,
-lost acknowledgments, concurrent writers, damaged accounts and overflow. Run
-the opt-in and ledger integration checks, Polylith checks and full tests.
+Exercise denial, revocation, replay, restart, corruption, concurrency, lost
+acknowledgments and overflow. Run focused, integration and full tests.
 
 ## Deployment Plan
 
-Use dedicated service-owned file ledgers. At initial enrollment only, call
-`store/store-identity!` with creation enabled and keep the returned identity
-separately in trusted storage. Supply `{:ledger file-store :expected saved-pin}`
-on every call. Refuse missing or replaced generations on recovery. Never take a
-pin from a client. Checksum the complete queued record for accidental corruption
-in addition to comparing the request digest. Require exact row confirmation
-on replay, including after an insert conflict. The service must supply
-verified context, plan inputs, parent limits and settlement evidence. Never accept
-these from a client. Keep provisioning disabled pending trusted grant issuance,
-current authority checks, provider fencing and reconciliation. Preserve ledgers
-on rollback and disable callers before reverting the component.
+Enroll dedicated service-owned file ledgers once with `store/store-identity!`.
+Keep the original identity in separate trusted storage. Pass
+`{:ledger file-store :expected saved-pin}` on every call. Refuse missing or
+replaced stores. Never accept pins, limits, policy or settlement evidence from
+clients. Disable callers and preserve ledgers on rollback.
 
 ## Related Issues/PRs
 
 - [Admission](https://github.com/miniforge-ai/miniforge/issues/3165) remains open.
-- [Checker](https://github.com/miniforge-ai/miniforge/pull/3426)
-- [Sandbox](https://github.com/miniforge-ai/miniforge/issues/3162)
+- Uses [the checker](https://github.com/miniforge-ai/miniforge/pull/3426) for #3162.
 
 ## Checklist
 

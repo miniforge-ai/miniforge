@@ -25,11 +25,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Context
-  [:map {:closed true}
-   [:principal tenancy/Principal] [:caller [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]]]
-   [:session :uuid] [:checker fn?] [:snapshot :map]
-   [:targets {:optional true} [:map {:closed true} [:project :map] [:definition :map] [:dataset :map]]]])
+(def ^{:stratum 0} Caller [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]])
 
 (def ^{:stratum 0} Request
   [:and [:fn (complement record?)]
@@ -53,12 +49,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} Context
+  [:map {:closed true}
+   [:principal tenancy/Principal] [:caller Caller]
+   [:session :uuid] [:checker fn?]
+   [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:map-of :uuid :uuid]]]]
+   [:targets {:optional true} [:map {:closed true} [:project :map] [:definition :map] [:dataset :map]]]])
+
 (def ^{:stratum 1} Record
   [:map {:closed true}
    [:domain [:= :sandbox/standalone]] [:action [:= :sandbox/create]] [:phase [:= :queued]]
    [:operation-id :uuid] [:task-id :uuid] [:environment-run :uuid] [:environment-task :uuid]
    [:attempt [:= 1]] [:correlation :uuid] [:request Request]
-   [:actor [:map {:closed true} [:tenant :uuid] [:principal :uuid] [:session :uuid] [:caller :string]]]
+   [:actor [:map {:closed true} [:tenant :uuid] [:principal :uuid] [:session :uuid] [:caller Caller]]]
    [:person :uuid] [:digest :string] [:checksum :string] [:mapping-revision pos-int?] [:revision pos-int?]])
 
 (defn ^{:stratum 1} queued [{:keys [snapshot] :as context} request]

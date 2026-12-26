@@ -66,6 +66,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} with-replacement [check]
+  (with-store
+    (fn [open]
+      (let [db (open)]
+        (with-store #(check db (assoc db :ledger (:ledger (%)))))))))
+
 (defn ^{:stratum 1} unconfirmed [db]
   (instrument db store/write-entry! (fn [& _] (anomaly/anomaly :unavailable "No sync" {}))))
 

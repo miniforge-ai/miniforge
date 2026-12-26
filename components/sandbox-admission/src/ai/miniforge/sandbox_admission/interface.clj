@@ -48,12 +48,9 @@
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} record-create!
-  "Persist one standalone human create intent in a durable store with exact row confirmation.
-   The service supplies the authenticated operator, session, current checker
-   and assignments. For creation, supply authoritative project, definition
-   and dataset objects in :targets, including creators where present. Resolve
-   them from the trusted plan. Replays require current operation read access.
-   The operation reference grants no dispatch or delegated authority."
+  "Record a standalone create for an authenticated human. Supply the original session,
+   current policy and assignments, and resolved objects with creators in :targets.
+   Replay needs current read access. The operation ID confers no authority."
   [db context request]
   (if (and (valid? [context request])
            (= :human (get-in context [:principal :principal/kind])))

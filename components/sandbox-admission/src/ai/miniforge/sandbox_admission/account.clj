@@ -18,12 +18,16 @@
 (ns ai.miniforge.sandbox-admission.account
   "The protected reservation ledger shape and exact aggregate ceilings."
   (:require
+   [ai.miniforge.sandbox-admission.intent :as intent]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} units
   [:map {:closed true} [:microusd nat-int?] [:slots pos-int?] [:count pos-int?]])
+
+(defn ^{:stratum 0} seal [state]
+  (assoc state :checksum (intent/fingerprint :reservation (dissoc state :checksum))))
 
 (defn- ^{:stratum 0} used [{:keys [claims settled]}]
   (reduce-kv (fn [total id {:keys [units]}]
@@ -60,4 +64,4 @@
                        (not-any? record? [basis request (:units basis) (:units request)]))]]))
 
 (def ^{:stratum 2} well-formed?
-  (m/validator [:map {:closed true} [:pool pool] [:claims [:map-of :uuid claim]] [:settled [:set :uuid]]]))
+  (m/validator [:map {:closed true} [:checksum :string] [:pool pool] [:claims [:map-of :uuid claim]] [:settled [:set :uuid]]]))
