@@ -39,6 +39,7 @@ product changes.
 5. A request ends after 60 seconds, its answer's body included, or once that body is longer
    than 8 MiB. Both limits are in `registry.edn`. `registry_limits.clj`, new, checks them
    against a schema when it loads, and its error names a bad key.
+   The error for a long answer is in `messages/system.edn`, new.
 6. The client sends a registry's login to that registry's origin only. An upload that a
    registry sends elsewhere goes without it.
 7. A request without a credential sends no `Authorization` header. It sent an empty login.

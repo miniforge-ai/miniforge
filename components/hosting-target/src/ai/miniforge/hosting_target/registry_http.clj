@@ -4,6 +4,7 @@
 (ns ai.miniforge.hosting-target.registry-http
   "Requests to an image registry over HTTP, as one of its clients."
   (:require
+   [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.registry-limits :as registry-limits]
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [clojure.string :as str])
@@ -74,7 +75,7 @@
           (onSubscribe [_ subscription] (.onSubscribe whole subscription))
           (onNext [_ buffers]
             (if (neg? (swap! room - (transduce (map #(.remaining ^ByteBuffer %)) + buffers)))
-              (.onError whole (IOException. (str "An answer of more than " limit " bytes")))
+              (.onError whole (IOException. ^String (msg/system-t :registry/answer-too-long {:limit limit})))
               (.onNext whole buffers)))
           (onError [_ thrown] (.onError whole thrown))
           (onComplete [_] (.onComplete whole)))))))

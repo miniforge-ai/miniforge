@@ -31,6 +31,8 @@
 
 (def ^{:private true :stratum 0} event-version "1.0")
 
+(def ^{:private true :stratum 0} Recorded [:map [:operationId :uuid]])
+
 (defn- ^{:stratum 0} checked
   "`body` as `shape` types it. Fields `shape` does not list are dropped, so a
    service field can never be taken for the portal's own `:problem`."
@@ -41,15 +43,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} answered
-  "A 2xx body checked against `shape`; else its problem. Any status not listed
-   is unavailable: it says nothing about whether the request took effect."
+  "A 2xx body checked against `shape`; else its problem, with the operation the
+   service recorded for the failure if it names one. Any status not listed is
+   unavailable: it says nothing about whether the request took effect."
   [shape {:keys [status body] :as response}]
   (cond
     (or (anomaly/anomaly? response) (not (int? status))) {:problem :problem/offline}
     (<= 200 status 299) (checked shape body)
-    :else {:problem (get status->problem status :problem/unavailable)}))
+    :else (assoc (select-keys (checked Recorded body) [:operationId])
+                 :problem (get status->problem status :problem/unavailable))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} fetch [{:keys [request!]} path shape]
   (answered shape (request! {:method :get :path path :headers {"Sandbox-Event-Version" event-version}})))
+
+(defn ^{:stratum 2} submit! [{:keys [request!]} path shape idempotency-key body]
+  (answered shape (request! {:method :post :path path
+                             :headers {"Idempotency-Key" idempotency-key}
+                             :body (assoc body :version "1.0")})))

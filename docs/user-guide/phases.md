@@ -62,6 +62,32 @@ retries automatically.
 Runs the full verification suite: syntax checking, linting, secret detection,
 and test execution. This is the final quality gate before review.
 
+Verify runs `cargo test --workspace` in a repository with a `Cargo.toml`,
+`npm test` in one with a `package.json`, and `bb test` in any other. A governed
+run uses `bb test`. Set `:spec/test-command` in the spec to run something else,
+such as `pytest` or `go test ./...`.
+
+Exit 0 alone does not pass. The command's output must also show that at least
+one test passed and none failed. The exception is a change-aware runner, such as
+`bb test`, that reports nothing to test. Verify reads the summaries of:
+
+1. clojure.test and Cargo.
+2. pytest, except under `-qq`, which prints no summary.
+3. Jest and Vitest.
+4. `go test`. Without `-v` verify counts packages, and cannot tell when no test
+   in one ran. So a task that the agent reports already done needs `-v`.
+5. Maven Surefire and Failsafe, except under `mvn -q`.
+
+For any other runner, have the test command also print the counts in Cargo's
+form, and exit with the runner's own exit code:
+
+```text
+test result: ok. 12 passed; 0 failed
+```
+
+Join several commands with `&&`, not `;`, so that a failure in any of them
+fails the run. Verify does not read every runner's failures from the output.
+
 If verification fails and `:on-fail :implement` is configured, the pipeline
 returns to the implement phase for another attempt.
 

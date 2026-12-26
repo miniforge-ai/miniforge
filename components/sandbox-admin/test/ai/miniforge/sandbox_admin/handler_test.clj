@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.interface :as portal]
+   [ai.miniforge.sandbox-admin.request :as request]
    [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
    [ai.miniforge.sandbox-admin.service :as service]
@@ -84,6 +85,7 @@
 (deftest ^{:stratum 0} pages-are-private-and-run-no-inline-code
   (let [[_ app] (browser/opened samples/environment)
         page (browser/visit app "/")]
+    (is (= "same-origin" (get-in page [:headers "Referrer-Policy"])) "no-referrer would make browsers send Origin: null")
     (is (= "no-store" (get-in page [:headers "Cache-Control"])))
     (is (str/includes? (get-in page [:headers "Content-Security-Policy"]) "default-src 'none'"))
     (is (not (re-find #"(?i)<script(?![^>]*src=)|\son[a-z]+=|\sstyle=" (:body page))))
@@ -98,6 +100,19 @@
   (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443" "http://127.0.0.1:8080" "http://[::1]:8080" "https://10.0.0.5"]]
     (is (fn? (portal/handler {:origin origin :authenticate (constantly nil)})) origin)))
 
+(deftest ^{:stratum 0} a-deployment-tunes-its-own-form-limit
+  (doseq [[limit status] [[1024 403] [4096 303]]]
+    (let [app (portal/handler {:origin browser/origin :settings {:form/max-bytes limit}
+                               :authenticate (constantly {:csrf-token "token-1" :request! (service/port (rules/store))})})
+          fields (browser/hidden-fields (browser/send! app "/plans" (browser/hidden-fields (browser/visit app "/catalog"))))]
+      (is (= status (:status (browser/send! app "/environments" (assoc fields :pad (apply str (repeat 2000 "x"))))))))))
+
+(deftest ^{:stratum 0} a-form-is-measured-in-bytes
+  (let [read-as #(request/form {:body %} 1024)
+        text (str "a=" (apply str (repeat 600 "é")))]
+    (is (= [nil nil] (map read-as [text (java.io.ByteArrayInputStream. (.getBytes text "UTF-8"))])))
+    (is (= {:a "é"} (read-as "a=é")))))
+
 (deftest ^{:stratum 0} a-deployment-tunes-its-own-timing
   (let [options {:origin browser/origin :clock #(Instant/parse samples/now)
                  :authenticate (constantly {:request! (service/port (rules/store samples/environment))})}
@@ -105,7 +120,7 @@
     (is (every? (partial browser/shows? (listed {})) ["data-refresh=\"60\"" "data-timeout=\"10000\"" "Observed 30 s ago"]))
     (is (every? (partial browser/shows? (listed {:settings {:refresh/settled-seconds 300 :refresh/timeout-ms 30000 :observation/stale-after-seconds 20}}))
                 ["data-refresh=\"300\"" "data-timeout=\"30000\"" "Stale: last observed 30 s ago"]))
-    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} 7]]
+    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} {:form/max-bytes 10} 7]]
       (is (anomaly/anomaly? (portal/handler (assoc options :settings wrong))) wrong))))
 
 ;------------------------------------------------------------------------------ Layer 1

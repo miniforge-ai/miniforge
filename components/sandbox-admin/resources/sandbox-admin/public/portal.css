@@ -3,10 +3,13 @@
   color-scheme: light dark;
   --bg: light-dark(#edebe8, #131518);
   --surface: light-dark(#ffffff, #1c2024);
+  --raised: light-dark(#f2f1ef, #24292e);
   --border: light-dark(#d8d6d3, #2e343b);
+  --control-border: light-dark(#8b9097, #6d7680);
   --text: light-dark(#1b1d20, #dad9d9);
   --muted: light-dark(#5d646d, #9aa2ab);
   --brand: #ff5e1a;
+  --on-brand: #1b1d20;
   --accent: light-dark(#b3410b, #ff8a50);
   --ok: light-dark(#246128, #4ade80);
   --warn: light-dark(#784a05, #facc15);
@@ -36,6 +39,7 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 .offscreen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .skip:focus { left: var(--space-2); top: var(--space-2); padding: var(--space-2); background: var(--surface); }
 .muted { color: var(--muted); }
+.stack { display: grid; gap: var(--space-2); justify-items: start; }
 .cluster { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
 
 .masthead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2) var(--space-6); padding: var(--space-3) var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -46,6 +50,12 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 .tabs { display: flex; gap: var(--space-4); padding: 0 var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border); }
 .tabs a { padding: var(--space-3) 0; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
 .tabs a[aria-current] { color: var(--accent); border-color: var(--accent); }
+
+button, .button, input, select { font: inherit; min-height: 2.75rem; padding: var(--space-2) var(--space-3); color: var(--text); background: var(--surface); border: 1px solid var(--control-border); border-radius: var(--radius); max-width: 100%; }
+button, .button { display: inline-flex; align-items: center; cursor: pointer; text-decoration: none; }
+button:hover, .button:hover { background: var(--raised); }
+button:disabled { opacity: 0.6; cursor: progress; }
+.button[data-primary], button[data-primary] { color: var(--on-brand); background: var(--brand); border-color: var(--brand); font-weight: 600; }
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); margin-bottom: var(--space-4); }
 .panel > :last-child { margin-bottom: 0; }

@@ -90,7 +90,7 @@
             (is (= "four" (String. ^bytes (.body (http/send! stub/owner "GET" (manifest "short")))))))
           (doseq [[given endless] [["states its length" stub/huge] ["states none" stub/endless]]]
             (testing (str "given a longer one that " given " → the request throws, long before its deadline")
-              (is (thrown? IOException (http/send! stub/owner "GET" (manifest endless)))))))))))
+              (is (thrown-with-msg? IOException #"longer than 4 bytes" (http/send! stub/owner "GET" (manifest endless)))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
