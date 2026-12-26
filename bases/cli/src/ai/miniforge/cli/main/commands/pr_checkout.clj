@@ -30,14 +30,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} git!
-  "Run git in `dir` with hooks unconditionally disabled via
-   `pr-lifecycle/hooks-disabled-git-args`. Returns {:exit :out :err}.
-   This is the single call site for hooks-disabled args; callers pass
-   only the git sub-command and its arguments."
-  [dir & args]
-  (apply process/sh {:dir (str dir)}
-         "git" (concat pr-lifecycle/hooks-disabled-git-args args)))
+(def ^{:stratum 0} ^:private remote
+  "The remote a PR is fetched from and pushed to."
+  "origin")
 
 (defn- ^{:stratum 0} git
   "The command line that runs git with `args` and hooks off."
@@ -55,92 +50,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} checkout-pr!
-  "Fetch `refs/pull/<pr-number>/head` from origin, resolve the head branch
-   name via `gh-head-ref-name-fn`, then:
-
-   - If the branch does not exist locally: create it at FETCH_HEAD.
-   - If the branch exists and is an ancestor of FETCH_HEAD: fast-forward it.
-   - If the branch exists but is NOT an ancestor (diverged): return nil.
-
-   After placing the branch at FETCH_HEAD, checks it out and sets its
-   upstream to `origin/<head-branch>` via direct git config writes.
-   A remote tracking ref `refs/remotes/origin/<head-branch>` is written
-   from the fetched SHA before the upstream is set, so that
-   `git rev-parse @{upstream}` and `git push` both work without an
-   additional fetch.
-
-   Returns the branch name on success, nil on any failure.
-
-   `gh-head-ref-name-fn` is `(fn [pr-number] branch-or-nil)` so callers
-   can stub gh in tests."
-  [dir pr-number gh-head-ref-name-fn]
-  (try+
-   (let [fetch-ref (str "refs/pull/" pr-number "/head")
-         fetch-r   (git! dir "fetch" "origin" fetch-ref)]
-     (if-not (zero? (:exit fetch-r))
-       (do (display/print-error
-            (messages/t :pr/checkout-fetch-failed {:n pr-number}))
-           nil)
-       (if-let [head-branch (gh-head-ref-name-fn pr-number)]
-         (let [;; Resolve FETCH_HEAD to its SHA explicitly so update-ref does
-               ;; not need to do symbolic FETCH_HEAD resolution itself.
-               sha-r      (git! dir "rev-parse" "FETCH_HEAD")
-               fetch-sha  (when (zero? (:exit sha-r))
-                            (str/trim (str (:out sha-r ""))))
-               ;; Materialise refs/remotes/origin/<branch> so that
-               ;; @{upstream} can be resolved by git rev-parse.
-               _          (when (and fetch-sha (not (str/blank? fetch-sha)))
-                            (git! dir "update-ref"
-                                  (str "refs/remotes/origin/" head-branch)
-                                  fetch-sha))
-               ;; set-up! uses direct git config writes rather than
-               ;; --set-upstream-to, which requires the remote tracking ref
-               ;; to already exist and be resolvable.
-               set-up!    (fn []
-                            (let [rc (git! dir "config"
-                                           (str "branch." head-branch ".remote")
-                                           "origin")
-                                  rm (when (zero? (:exit rc))
-                                       (git! dir "config"
-                                             (str "branch." head-branch ".merge")
-                                             (str "refs/heads/" head-branch)))]
-                              (and rm (zero? (:exit rm)))))
-               branch-at? (fn [n] (zero? (:exit (git! dir "rev-parse" "--verify"
-                                                       (str "refs/heads/" n)))))
-               ancestor?  (fn [r] (zero? (:exit (git! dir "merge-base"
-                                                       "--is-ancestor" r "FETCH_HEAD"))))
-               exists?    (branch-at? head-branch)]
-           (cond
-             (and exists? (ancestor? (str "refs/heads/" head-branch)))
-             (let [ff (git! dir "update-ref"
-                            (str "refs/heads/" head-branch) "FETCH_HEAD")
-                   co (when (zero? (:exit ff)) (git! dir "checkout" head-branch))]
-               (if (and co (zero? (:exit co)) (set-up!))
-                 head-branch
-                 (do (display/print-error
-                      (messages/t :pr/checkout-failed {:n pr-number}))
-                     nil)))
-
-             exists?
-             (do (display/print-error
-                  (messages/t :pr/checkout-diverged {:branch head-branch}))
-                 nil)
-
-             :else
-             (let [br (git! dir "branch" head-branch "FETCH_HEAD")
-                   co (when (zero? (:exit br)) (git! dir "checkout" head-branch))]
-               (if (and co (zero? (:exit co)) (set-up!))
-                 head-branch
-                 (do (display/print-error
-                      (messages/t :pr/checkout-failed {:n pr-number}))
-                     nil)))))
-         (do (display/print-error
-              (messages/t :pr/checkout-no-head-ref {:n pr-number}))
-             nil))))
-   (catch Object _
-     (display/print-error (messages/t :pr/checkout-failed {:n pr-number}))
-     nil)))
+(defn- ^{:stratum 1} exits-zero?
+  "Whether `command` exits 0 in `dir`, for a git command that answers a
+   question with its exit code."
+  [dir command]
+  (= 0 (:exit (run-command dir command))))
 
 (defn- ^{:stratum 1} run-or-report
   "What `command` prints in `dir` when it exits 0. Otherwise prints its
@@ -165,6 +79,41 @@
                                         "--json" "isCrossRepository"
                                         "--jq" ".isCrossRepository"])]
     (get {"true" true "false" false} (str/trim answer))))
+
+(defn ^{:stratum 2} checkout-pr!
+  "Check out PR `pr-number` in `dir` on a local branch named for the PR's
+   head branch, with that branch on origin as its upstream. Returns the
+   branch name, or nil when it could not, after printing why.
+
+   `gh-head-ref-name-fn` gives the PR's head branch for its number, or nil.
+   The PR must not be a fork's: its branch is not on origin.
+
+   A local branch of that name moves forward to the PR's head, files
+   included. One with a commit the PR's head lacks is left as it is:
+   `git merge --ff-only` calls a branch that is ahead up to date, and a
+   push would publish that commit."
+  [dir pr-number gh-head-ref-name-fn]
+  (if-let [branch (gh-head-ref-name-fn pr-number)]
+    (let [local    (str "refs/heads/" branch)
+          tracking (str "refs/remotes/" remote "/" branch)
+          run      #(run-or-report dir (apply git %&))
+          yes?     #(exits-zero? dir (apply git %&))]
+      (when (and (run "fetch" remote (str "+refs/pull/" pr-number "/head:" tracking))
+                 (cond
+                   (not (yes? "show-ref" "--verify" "--quiet" local))
+                   (run "checkout" "--no-track" "-b" branch tracking)
+
+                   (yes? "merge-base" "--is-ancestor" local tracking)
+                   (and (run "checkout" branch "--")
+                        (run "merge" "--ff-only" tracking))
+
+                   :else
+                   (display/print-error
+                    (messages/t :pr/checkout-diverged {:branch branch :n pr-number})))
+                 (run "config" (str "branch." branch ".remote") remote)
+                 (run "config" (str "branch." branch ".merge") local))
+        branch))
+    (display/print-error (messages/t :pr/checkout-no-head-ref {:n pr-number}))))
 
 (defn ^{:stratum 2} push!
   "Run `git push` in `dir` with hooks off. Returns whether git pushed,

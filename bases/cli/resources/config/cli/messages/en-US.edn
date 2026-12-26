@@ -983,16 +983,12 @@
   :pr/respond-checkout-failed "Failed to checkout PR branch"
   :pr/respond-on-branch       "On branch: {branch}"
   :pr/respond-done            "\nDone: {comments} comment(s), {files} file(s) processed, {fixed} fixed{pushed}"
-
-  ;; ---------- `pr-checkout` ns (checkout-pr!, push!) ----------
-  :pr/command-failed          "{program} failed: {error}"
-  :pr/checkout-fetch-failed   "pr checkout: refs/pull/#{n}/head not found on origin"
-  :pr/checkout-no-head-ref    "pr checkout: could not resolve head branch for PR #{n}"
-  :pr/checkout-diverged       "pr checkout: local branch {branch} has commits the PR head lacks"
-  :pr/checkout-failed                   "pr checkout: failed for PR #{n}"
-  :pr/cross-repository-check-failed     "pr checkout: could not determine cross-repository status for PR #{n}"
-  :pr/push-failed                       "pr push: unexpected failure during git push"
   :pr/respond-pushed          ", pushed"
+
+  ;; ---------- `pr-checkout` ns ----------
+  :pr/command-failed          "{program} failed: {error}"
+  :pr/checkout-no-head-ref    "Could not look up the head branch of PR #{n}"
+  :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. Nothing was checked out."
 
   ;; ---------- `mf pr list` row format ----------
   :pr/list-row                "  #{number} {state-badge} {title} ({author})"
