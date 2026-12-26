@@ -11,6 +11,7 @@
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/sandbox-definition {:local/root "../../components/sandbox-definition"}
         ai.miniforge/relation-checker {:local/root "../../components/relation-checker"}
+        ai.miniforge/sandbox-admin {:local/root "../../components/sandbox-admin"}
         ai.miniforge/agent-worker {:local/root "../../components/agent-worker"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/artifact {:local/root "../../components/artifact"}

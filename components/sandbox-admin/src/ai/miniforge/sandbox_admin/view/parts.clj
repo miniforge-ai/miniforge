@@ -1,0 +1,80 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admin.view.parts
+  "Shared markup: the page frame, panels, notices and state tags."
+  (:require
+   [ai.miniforge.sandbox-admin.text :as text :refer [t]]
+   [hiccup2.core :as hiccup]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} logo
+  [:svg {:viewBox "0 0 24 24" :aria-hidden "true" :width 28 :height 28}
+   [:path {:class "logo__spark" :d "M12 1.5 13.2 4 16 4.6 13.9 6.4 14.4 9.2 12 7.8 9.6 9.2 10.1 6.4 8 4.6 10.8 4Z"}]
+   [:path {:class "logo__anvil" :d "M2.5 11h12.5c2.8 0 5.2 1 6.5 2.6-1.8.6-3.9.9-6 .9h-2v2.2c0 1.2.8 2.2 2 2.7v1.6H8v-1.6c1.2-.5 2-1.5 2-2.7v-2.2H7L5 13H2.5Z"}]])
+
+(defn ^{:stratum 0} tag
+  "A state in words; its color repeats what the words say. An outdated state
+   gets no color, so an old reading never looks like a current one."
+  ([group value] (tag group value false))
+  ([group value outdated?]
+   [:span.tag {:data-tone (name (if outdated? :neutral (text/tone group value)))} (text/label group value)]))
+
+(defn ^{:stratum 0} panel [title & body]
+  [:section.panel [:h2 title] body])
+
+(defn ^{:stratum 0} notice [tone & body]
+  [:div.notice {:data-tone (name tone) :role (if (= :bad tone) "alert" "status")} body])
+
+(defn- ^{:stratum 0} nav [current]
+  [:nav.tabs {:aria-label (t :nav/label)}
+   (for [[id href] [[:environments "/"]]]
+     [:a (cond-> {:href href} (= id current) (assoc :aria-current "page")) (t (keyword "nav" (name id)))])])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} masthead [{:keys [target tenant operator]}]
+  [:header.masthead
+   [:a.masthead__brand {:href "/"} logo [:strong (t :app/name)] [:span (t :app/product)]]
+   (when target
+     [:div.masthead__scope
+      [:span [:strong (:name target)] " · " (text/label :mode (:mode target))]
+      [:span (t :app/scope {:tenant (:name tenant) :operator (:name operator)})]])])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} page
+  "One HTML page. `:scope` is what the service said this caller is using."
+  [{:keys [scope title current]} & body]
+  (str
+   (hiccup/html
+    {:mode :html}
+    (hiccup/raw "<!DOCTYPE html>")
+    [:html {:lang "en"}
+     [:head
+      [:meta {:charset "utf-8"}]
+      [:meta {:name "viewport" :content "width=device-width,initial-scale=1"}]
+      [:title (t :app/title {:page title})]
+      [:link {:rel "stylesheet" :href "/assets/portal.css"}]]
+     [:body
+      [:a.skip {:href "#main"} (t :nav/skip)]
+      (masthead scope)
+      (when scope (nav current))
+      [:main#main {:tabindex "-1"}
+       [:h1 title]
+       body]]])))
