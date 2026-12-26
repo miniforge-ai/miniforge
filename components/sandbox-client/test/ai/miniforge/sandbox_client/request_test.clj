@@ -134,3 +134,31 @@
       (is (zero? @calls))
       (is (= :prepared (prepare [:catalog])))
       (is (= 1 @calls)))))
+
+(deftest ^{:stratum 2} require-the-exact-controls-for-each-environment-action
+  (let [revision "\"expectedRevision\":2,"
+        lease "\"leaseId\":\"current\","
+        generation "\"leaseGeneration\":3,"
+        send! (fn [command controls args]
+                (let [body (str "{\"version\":\"1.0\"," controls "\"arguments\":" args "}")]
+                  (prepare (conj command "key" (.getBytes body "UTF-8")))))
+        create (str "{\"planRef\":\"plan\",\"planDigest\":\"" (apply str (repeat 64 "a")) "\"}")]
+    (is (= "/v1/environments" (:target (send! [:create] "" create))))
+    (is (nil? (send! [:create] revision create)))
+    (doseq [[verb target fenced? args]
+            [[:clone "/v1/environments/E/actions/clone" true "{\"destinationProject\":\"shop\"}"]
+             [:exec "/v1/environments/E/actions/exec" true "{\"argv\":[\"check\"]}"]
+             [:write-file "/v1/environments/E/actions/write-file" true "{\"path\":\"a/b\",\"content\":\"YQ==\"}"]
+             [:preview "/v1/environments/E/actions/preview" true "{\"lifetimeSeconds\":9}"]
+             [:reset "/v1/environments/E/actions/reset" true "{\"confirm\":true}"]
+             [:revoke-preview "/v1/environments/E/actions/revoke-preview" false "{\"previewId\":\"demo\"}"]
+             [:destroy "/v1/environments/E/actions/destroy" false "{\"confirm\":true}"]]]
+      (let [request! #(send! [verb "E"] % args)
+            fence (str lease generation)
+            result (request! (str revision (when fenced? fence)))]
+        (is (= "POST" (:method result)))
+        (is (= target (:target result)))
+        (is (nil? (request! (when fenced? fence))))
+        (is (nil? (request! (str revision lease))))
+        (is (nil? (request! (str revision generation))))
+        (is (nil? (request! (if fenced? revision (str revision fence)))))))))
