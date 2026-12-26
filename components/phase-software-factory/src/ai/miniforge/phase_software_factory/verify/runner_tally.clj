@@ -112,8 +112,11 @@
     :errors   #"Errors: (\d+)"
     :broken   #"(?m)^\[INFO\] BUILD FAILURE$"}])
 
-(defn ^{:stratum 1} plain-text [output]
-  (str/replace (str output) color-code-pattern ""))
+(defn ^{:stratum 1} plain-text
+  "`output` without colors, and with lines that split a clojure.test summary after it."
+  [output]
+  (-> (str/replace (str output) color-code-pattern "")
+      (str/replace config/split-clojure-summary-pattern "$1\n$3\n$2")))
 
 (defn- ^{:stratum 1} format-tally
   "What one format finds in `text`, or nil when `text` has neither a summary

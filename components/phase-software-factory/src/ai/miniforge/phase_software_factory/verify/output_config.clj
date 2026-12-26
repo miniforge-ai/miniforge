@@ -102,6 +102,10 @@
    five shows the pattern without flooding the implementer prompt."
   5)
 
+(def ^{:stratum 0} split-clojure-summary-pattern
+  "A clojure.test summary with other threads' lines, at most 20, between its two."
+  #"(?m)^(Ran \d+ tests? containing \d+ assertions?\.)[ \t]*\R((?>(?!Ran \d+ tests? |\d+ failures?,).*\R){1,20}?)(\d+ failures?, \d+ errors?\.)[ \t]*$")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} clojure-summary-pattern

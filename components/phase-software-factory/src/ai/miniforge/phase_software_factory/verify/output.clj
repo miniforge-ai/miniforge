@@ -182,8 +182,7 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
-      clean-failure? (assoc :pass-count tests)
-      (not clean?) (assoc :pass-count (clojure-passes output))
+      (not passed?) (assoc :pass-count (if clean? tests (clojure-passes output)))
       (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized

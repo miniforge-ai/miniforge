@@ -34,11 +34,14 @@ the `:tests-pass` gate fails a run that counted no tests.
    such a test ran, other runners' output counts only after the last whole
    clojure.test or Cargo summary. So does a clojure.test failure that no
    clojure.test summary follows. A clojure.test summary does not count between a
-   Cargo binary's `running N tests` and its summary. A run that failed outside
-   any test lists the compile errors found anywhere in its output.
+   Cargo binary's `running N tests` and its summary. Another thread's lines can
+   split a clojure.test summary in two. Verify joins it, if there are at most 20
+   such lines, and reads those lines after it. A run that failed outside any
+   test lists the compile errors found anywhere in its output.
 3. `go test` without `-v` prints no test counts, so verify counts packages. Its
-   message and metrics name them apart from tests, and the `:tests-pass` gate
-   (`gate/test.clj`) accepts either.
+   metrics name them apart from tests, and the `:tests-pass` gate
+   (`gate/test.clj`) accepts either. Its message says only that `go test`
+   reported ok for them, because some may have run no test.
 4. Tools such as Turborepo put a workspace's name before each line it prints.
    Verify takes the name off and reads each workspace's lines on their own, so
    workspaces that print at the same time are not mixed up. A workspace's Cargo
@@ -134,7 +137,7 @@ the `:tests-pass` gate fails a run that counted no tests.
    The slowest input tried, 5 MB of log lines from one workspace, took 2.6 s
    alone and 7.2 s beside other checks.
 6. Every runner, passing and failing, was run through the parser with a test
-   that prints each other runner's output: 874 runs. No failed run passes. A
+   that prints each other runner's output: 1,092 runs. No failed run passes. A
    passing run fails only when the test prints a failure as in limit 8.
 
 ## Deployment Plan
