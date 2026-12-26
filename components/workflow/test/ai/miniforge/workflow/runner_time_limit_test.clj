@@ -73,6 +73,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} loop-through-a-late-checkpoint
+  "`pipeline-loop/execute-pipeline-loop` of CONTEXT, whose phase never
+   ends the run, with MAX-PHASES and MAX-RETRIES as its guards. Each
+   checkpoint write ends at CONTEXT's deadline, and stops the run as well
+   when STOP? is set."
+  [context max-phases max-retries stop?]
+  (let [now     (atom start-ms)
+        control (live-control-state)]
+    (with-redefs [clock/now-ms (fn [] @now)
+                  defaults/max-consecutive-phase-retries (constantly max-retries)
+                  phase-step/execute-phase (fn [_ context _ _] context)
+                  runner-checkpoint/checkpoint! (fn [_]
+                                                  (when stop? (swap! control assoc :stopped true))
+                                                  (reset! now (get-in context [:execution/time-limit :deadline-ms])))]
+      (pipeline-loop/execute-pipeline-loop [{:phase phase-test-support/runner-test-done}]
+                                           context {} control max-phases))))
+
 (def ^{:stratum 1} ^:private configured-limit-ms (* 1000 configured-limit-seconds))
 
 (def ^{:stratum 1} ^:private configured-workflow
@@ -252,6 +269,21 @@
           (is (= [false true] @seen) "false before the deadline, true once it passes")
           (is (= :failed (:execution/status result)))
           (is (some? (timeout-error result))))))))
+
+(deftest ^{:stratum 2} test-a-deadline-passed-in-a-checkpoint-write-is-the-runs-timeout
+  (let [context (assoc (test-context run-limit) :execution/current-phase phase-test-support/runner-test-done)]
+    (doseq [[guard max-phases max-retries] [["phase count" 1 3] ["retry count" 50 1]]]
+      (testing (str "given a deadline passed in the checkpoint write that spends the " guard
+                    " → the run fails with its timeout, not the guard's failure")
+        (let [result (loop-through-a-late-checkpoint context max-phases max-retries false)]
+          (is (= :failed (:execution/status result)))
+          (is (some? (timeout-error result)))
+          (is (not-any? #(#{:max-phases-exceeded :phase-retries-exhausted} (:type %))
+                        (:execution/errors result)))))
+      (testing (str "given a stop as well, with the " guard " spent → the stop wins")
+        (let [result (loop-through-a-late-checkpoint context max-phases max-retries true)]
+          (is (= :cancelled (:execution/status result)))
+          (is (nil? (timeout-error result))))))))
 
 (deftest ^{:stratum 2} test-a-run-completed-at-the-deadline-stays-completed
   (doseq [status [:completed :completed-with-warnings]]
