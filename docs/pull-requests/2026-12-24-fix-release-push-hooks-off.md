@@ -203,10 +203,14 @@ runs only after its workspace config passes the check.
 2. PR #3440, branch `fix/release-credential-env`, stacked on this one:
    the release sets `:credential-env?`, and the Kubernetes executor
    refuses a credentialed command.
-3. PR #3405, merged: the Kubernetes executor refuses a task with a
+3. PR #3444, branch `fix/capsule-persist-config-check`, stacked on
+   PR #3440: the dag executor's persist and restore run their
+   credentialed git through the same config check, from one shared
+   helper.
+4. PR #3405, merged: the Kubernetes executor refuses a task with a
    repository to clone. PR #3440 also changes `kubernetes.clj` and the
    runtime catalog, and keeps both refusals and both catalog entries.
-4. PR #3379, merged and merged here from main: a refused git token
+5. PR #3379, merged and merged here from main: a refused git token
    fails the command before any git command runs.
 
 ## Checklist
