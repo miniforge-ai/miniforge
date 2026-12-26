@@ -55,25 +55,31 @@ What changes for a run:
    1. Local: a host repository holding the task's file. The input has the file at its top level and no `:context`,
       and `build-implement-task` shows its contents.
    2. Governed, with a host directory that is not a repository and a capsule exec that runs each command with
-      `sh -c` in a temporary capsule checkout: the file is read there through #3394's capsule reader and shown.
+      `sh -c` in a temporary capsule checkout and answers an ok result, as `dag-executor/execute!` does: the file
+      is read there through #3394's capsule reader and shown.
       The run is marked governed (`:execution/mode`), which `capsule-checkout/capsule-target` requires.
 3. Mutants, each run against both namespaces:
    1. The task's files not read.
    2. The task's files read before the `:context` files.
    3. Empty task files counted.
 4. With `implement_retry_test`, `review_repair_loop_test`, `explore_test`, `review_input_refusal_test`,
-   `implement_retry_integration_test`, `lint_redirect_integration_test` and `dag_orchestrator_test`.
-5. stratum-lint check, then `--fix` on a copy. clj-kondo.
+   `implement_retry_integration_test`, `lint_redirect_integration_test`, `capsule_checkout_test`,
+   `capsule_checkout_shell_integration_test` and `dag_orchestrator_test`.
+5. `poly check` on the tree merged with main.
+6. stratum-lint check, then `--fix` on a copy. clj-kondo.
 
 ### Results
 
-1. The two namespaces: 72 tests, 268 assertions, 0 failures, 0 errors.
-2. With the seven other namespaces: 166 tests, 629 assertions, 0 failures, 0 errors.
-3. Warm timing, second run: the new component test 0.1 ms; the integration tests 46.1 ms (governed) and
-   144.6 ms (local).
-4. Mutants, against the 72 tests: task files not read, 5 failures; read before `:context`, 1 failure; empty task
-   files counted, 1 failure.
-5. stratum-lint clean on the changed files. clj-kondo clean.
+On the tree merged with main a39c488609:
+
+1. The two namespaces: 66 tests, 256 assertions, 0 failures, 0 errors.
+2. With the nine other namespaces: 164 tests, 634 assertions, 0 failures, 0 errors.
+3. Warm timing, second run: the new component test 0.1 ms; the integration tests
+   156.9 ms (governed) and 209.1 ms (local).
+4. Mutants, against the 66 tests: task files not read, 5 failures; read before `:context`, 1
+   failures; empty task files counted, 1 failures.
+5. `poly check`: no error.
+6. stratum-lint clean on the changed files. clj-kondo clean.
 
 ## Deployment Plan
 

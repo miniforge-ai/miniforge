@@ -98,11 +98,13 @@
           checkout (temp-dir)
           commands (atom [])
           ;; Runs each command with `sh -c` in the opts' workdir, as the OCI
-          ;; and Kubernetes executors run it in a capsule.
+          ;; and Kubernetes executors run it in a capsule, and answers as
+          ;; `dag-executor/execute!` does: an ok result with the exit code
+          ;; and output.
           exec     (fn [_executor _env-id command {:keys [workdir]}]
                      (swap! commands conj command)
                      (let [{:keys [exit out]} (shell/sh "sh" "-c" command :dir workdir)]
-                       {:data {:exit-code exit :stdout out}}))]
+                       {:ok? true :data {:exit-code exit :stdout out}}))]
       (try
         (io/make-parents (io/file checkout "src" "a.clj"))
         (spit (io/file checkout "src" "a.clj") "(ns a) ;; capsule")
