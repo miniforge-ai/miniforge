@@ -32,6 +32,12 @@
   (fs/delete-tree folder)
   (spit folder ""))
 
+(defn ^{:stratum 0} cluster
+  "The Kubernetes provider, on the cluster that `settings`, a
+   `config/Cluster`, names. It keeps no files."
+  [settings _directory]
+  {:cluster-fixture/cluster settings})
+
 (defn- ^{:stratum 0} custody-in
   "A function that opens the key custody of `file-name` under `folder`."
   [folder file-name]
