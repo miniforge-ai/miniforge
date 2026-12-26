@@ -140,6 +140,8 @@
 
 (deftest ^{:stratum 2} test-an-unusable-declaration-denies
   (doseq [[config said] {"{:format/formatters [{:id :x}]}" "declares :format/formatters in an unusable shape"
+                         (config-edn (assoc rewrite :scope :repository))
+                         "declares :format/formatters in an unusable shape"
                          "[:not :a :map]"                  "does not read as one EDN map"}]
     (let [[dir base] (attempt config)
           error      (-> (check dir base) :errors first)]
@@ -217,3 +219,11 @@
       (is (false? (:passed? result)))
       (is (= :format-unlisted-changes (-> result :errors first :type)))
       (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))
+
+(deftest ^{:stratum 2} test-a-formatter-a-signal-ended-never-finished
+  (let [[dir base] (attempt (config-edn (formatter :killed "kill -KILL $$")))
+        [error]    (:errors (check dir base))]
+    (testing "given a formatter that SIGKILL ends → an unfinished denial"
+      (is (= :format-failed (:type error)))
+      (is (contains? error :check/unfinished))
+      (is (str/includes? (:message error) "ended by a signal")))))

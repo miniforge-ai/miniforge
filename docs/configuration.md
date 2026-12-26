@@ -211,9 +211,12 @@ commit, so an edit in the task's worktree does not change them.
 ```
 
 - Each `:command` runs from the repository root, with the changed files whose extension the entry lists appended.
-  `:timeout-ms` (default 5 minutes) and `:max-runs` (default 3) are optional.
-- A command that cannot start where the checkout is, or reaches its deadline on every run, found nothing wrong with the
-  change. When the implementer's turn succeeded and every gate that denied the change did so only for such commands,
+  `:timeout-ms` (default 5 minutes) and `:max-runs` (default 3) are optional. A linter that checks the whole
+  repository sets `:scope :repository`: the changed and deleted paths only decide that it runs. A formatter has no
+  `:scope`.
+- A command that cannot start where the checkout is, reaches its deadline on every run, or is ended by a signal (an
+  out-of-memory kill, say) found nothing wrong with the change. When the implementer's turn succeeded and every gate
+  that denied the change did so only for such commands,
   the run ends instead of returning the change to the implementer. Otherwise the implementer gets the other findings,
   without these. Declare only tools the run's environment has.
 - The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its

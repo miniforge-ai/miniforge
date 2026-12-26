@@ -29,11 +29,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Declaration
-  "The config key the :format gate reads. A formatter has the shape of a
-   `:lint/linters` entry, and its `:command` may rewrite the files it is
-   given."
-  [:map [:format/formatters {:optional true} [:vector declaration/Linter]]])
+(def ^{:stratum 0} Formatter
+  "One declared formatter: a `:lint/linters` entry without `:scope`. Its
+   `:command` rewrites the files it is given, so it has no whole-repository
+   mode, and a declaration naming one does not match."
+  (into [:map {:closed true}] (remove (comp #{:scope} first)) (drop 2 declaration/Linter)))
 
 (def ^{:stratum 0} formatter-kind
   "How a formatter's failed run reads (see `finding/lint-kind`). A
@@ -83,6 +83,10 @@
               :message (messages/t message-key params)}]})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} Declaration
+  "The config key the :format gate reads."
+  [:map [:format/formatters {:optional true} [:vector Formatter]]])
 
 (defn- ^{:stratum 1} in-place-paths
   "The PATHS a formatter may rewrite in place (`in-place-files-script`),

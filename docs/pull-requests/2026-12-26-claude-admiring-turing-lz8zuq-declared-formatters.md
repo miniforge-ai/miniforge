@@ -52,7 +52,7 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 | Git cannot list the changed files, or the check for links cannot run | Denies (`:format-unlisted-changes`) |
 | A changed path is a symbolic link, passes through one, is hard-linked, or is not a regular file | No formatter is given it |
 | A formatter exits nonzero | Denies (`:format-failed`) with its output; the formatters after it still run |
-| A formatter times out, is interrupted, cannot start, or is stopped for writing more output than the gate keeps | Denies (`:format-failed`), marked `:check/unfinished`, as `:lint` marks its first three. Implement ends the run when every failed gate's errors are unfinished (`phase.interface.gate/unfinished-reason`); otherwise it returns the other findings to the implementer |
+| A formatter times out, is interrupted, cannot start, is ended by a signal, or is stopped for writing more output than the gate keeps | Denies (`:format-failed`), marked `:check/unfinished`, as `:lint` marks its first three. Implement ends the run when every failed gate's errors are unfinished (`phase.interface.gate/unfinished-reason`); otherwise it returns the other findings to the implementer |
 | Every formatter that covers a changed file exits 0 | Passes |
 
 - Formatters run in declared order, each over the changed files whose extension it lists, so each sees what the one
@@ -97,17 +97,21 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 - A linter stopped for its output printed findings until then, so `:lint` keeps that a failure to repair. A
   formatter's output is not what it found, so `:format` marks the same ending unfinished. Each error kind now holds
   its own set of unfinished endings (`:unfinished`).
+- Merged with #3482, which gave linters `:scope :repository` and made a run a signal ended unfinished. Each error
+  kind names a `:killed` message, and a signal ends any kind's run unfinished. `:format/formatters` takes a
+  `:lint/linters` entry without `:scope`: a formatter rewrites the files it is given, so a whole-repository mode
+  would mean nothing.
 
 ## Testing Plan
 
-- `format_test`: 12 tests.
+- `format_test`: 13 tests.
   - Every behavior test fails or errors against #3453's gate: 19 failures and 4 errors.
   - The link and output-flood tests also fail on this PR's first head: a formatter overwrote a file outside the
     checkout and an unchanged tracked file, on the host and in the capsule, and a flooded run was not unfinished.
   - The failing-link-check test fails on the second head (d93243d0): with a `find` that exits 1, the gate passed
     without running the formatter.
   - The two passing-path tests also fail there, because #3453's gate returns `response/success`.
-- Under `LC_ALL=C.UTF-8`, 820 tests and 3389 assertions pass, with no failures. They cover:
+- Under `LC_ALL=C.UTF-8`, 840 tests and 4064 assertions pass (on main with #3482 merged in), with no failures. They cover:
   - the gate brick's, phase-software-factory's, and the phase-registry test namespaces (85);
   - the `projects/miniforge` lint-redirect and lint integration tests, which drive implement's default gates.
 - `bb pre-commit` passed for each commit, run by hand: this clone has no git hooks installed.
