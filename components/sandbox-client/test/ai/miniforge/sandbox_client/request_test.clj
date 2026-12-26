@@ -87,6 +87,23 @@
     (is (= "/v1/plans" target))
     (is (= "application/json" (get (into {} headers) "Content-Type")))
     (is (= "Case_Key" (get (into {} headers) "Idempotency-Key")))
+    (let [sent (get (into {} headers) "X-Miniforge-Signature")
+          digest (fn [^bytes data]
+                   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") data))))
+          different (utf8 (str text " "))
+          request {:request/method "POST" :request/target "/v1/plans" :request/body-sha256 (digest payload)
+                   :request/idempotency-key "Case_Key" :request/content-type "application/json"}
+          sign #(caller/request-signature credential {:material/caller-id "operator" :material/principal-id id
+                                                      :material/timestamp "1765454400" :material/request %})]
+      (is (string? sent))
+      (is (= (sign request) sent))
+      (doseq [changed [(assoc request :request/body-sha256 (digest different))
+                       (assoc request :request/target "/v1/environments")
+                       (assoc request :request/idempotency-key "case_key")
+                       (assoc request :request/content-type "application/json;charset=UTF-8")]]
+        (let [other (sign changed)]
+          (is (string? other))
+          (is (not= sent other)))))
     (doseq [bad [[:plan "key" "{}"] [:plan "key" (utf8 "{}")] [:create "key" payload]
                  [:plan "" payload] [:plan "key" payload nil] [:plan "x,y" payload]
                  [:unknown "key" payload] [:plan "key" nil]]]
