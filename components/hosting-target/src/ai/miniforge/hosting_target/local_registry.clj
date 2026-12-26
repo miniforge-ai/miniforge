@@ -10,6 +10,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.hosting-target.registry-http :as http]
    [ai.miniforge.hosting-target.registry-image :as image]
+   [ai.miniforge.hosting-target.registry-limits :as registry-limits]
    [ai.miniforge.registry-gateway.interface :as gateway]
    [clojure.string :as str])
   (:import
@@ -89,7 +90,7 @@
   [{:registry/keys [url login-file]} _directory]
   (let [login (login-in login-file)
         running (atom [])
-        options (cond-> (assoc (select-keys @http/limits [:registry/answer-timeout-ms])
+        options (cond-> (assoc (select-keys registry-limits/limits [:registry/answer-timeout-ms])
                                :registry/url (str/replace (str url) #"/+$" ""))
                   login (assoc :registry/authorization (http/authorization login)))]
     {:make-target (partial target running options login)
