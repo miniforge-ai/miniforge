@@ -33,6 +33,15 @@
    `namespace-summary-pattern`, or Cargo's line for one test binary."
   #"(?m)^\d+ failures?,\s*\d+ errors?|test result: [^\n]*")
 
+(def ^{:stratum 0} no-work-pattern
+  "A change-aware runner's claim that the change has nothing to test."
+  #"(?i)No changed bricks|No changed or affected projects|nothing to test")
+
+(def ^{:stratum 0} no-work-line-pattern
+  "`no-work-pattern` at the start of a line, after at most a mark such as `✓`.
+   A skipped test's reason can hold the same words, further into its line."
+  #"(?im)^[^\w\n]{0,9}(?:No changed bricks|No changed or affected projects|nothing to test)")
+
 (def ^{:stratum 0} failure-header-pattern
   "One clojure.test failure header: `FAIL in (test-name) (file:line)` or
    `ERROR in (test-name) (file:line)`. The location group is optional —

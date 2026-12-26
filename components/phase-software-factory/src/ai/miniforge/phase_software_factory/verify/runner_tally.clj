@@ -18,8 +18,8 @@
 ;; `:broken` matches a line anywhere in the output that says the run failed. It
 ;; catches a failure that no test reports when the command hides the exit code,
 ;; and needs no summary, because a runner can stop before it prints one.
-;; `:names-tests` matches a summary line that names a test. A format that has it
-;; counted packages, not tests, when no line matches.
+;; `:packages` matches a line that stands for a package whose tests are not
+;; counted.
 ;; Repeats are bounded, so a long line costs linear work.
 (def ^{:stratum 0} ^:private failed-cargo-binary-pattern
   "Cargo's line for a test binary that failed, crashed or did not build."
@@ -40,20 +40,18 @@
 (defn- ^{:stratum 0} total
   "Several runners' tallies as one."
   [tallies]
-  (let [counts    (apply merge-with + (map #(select-keys % [:tests :failures :errors]) tallies))
-        broken?   (boolean (some :broken? tallies))
-        packages? (every? :packages? tallies)]
-    (assoc counts :broken? broken? :packages? packages?)))
+  (let [counts  (apply merge-with + (map #(dissoc % :broken?) tallies))
+        broken? (boolean (some :broken? tallies))]
+    (assoc counts :broken? broken?)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:stratum 1} ^:private cargo-format
+(def ^{:stratum 0} ^:private cargo-format
   "`cargo test --workspace` prints one summary per test binary, and the first
    is often a library with no unit tests."
   {:summary  #"test result: \w+\. \d+ passed; \d+ failed"
    :passed   #"(\d+) passed"
-   :failures #"(\d+) failed"
-   :broken   failed-cargo-binary-pattern})
+   :failures #"(\d+) failed"})
+
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private runner-formats
   "One format per runner. Cargo's summaries are counted by `cargo-tally`, so
@@ -80,14 +78,14 @@
     :failures #"(\d+) failed"
     :broken   #" Test Files  [1-9]\d* failed|     Errors  [1-9]\d* error"}
    ;; Go names a package's tests only under -v, or when one fails, and then the
-   ;; package's own line. That line counts only when no named test, whose match
-   ;; ends in `: `, comes right before it. A subtest's line is indented and
-   ;; counts with its parent.
-   {:summary     #"(?m)^(?:--- (?:PASS|FAIL|SKIP): |(?:ok  |FAIL|\?   )\t[^\n]*)"
-    :passed      #"(?m)^--- PASS|(?<!: \n)^ok  \t(?![^\n]*\[no tests to run\])"
-    :failures    #"(?m)^--- FAIL"
-    :broken      failed-go-package-pattern
-    :names-tests #"(?m)^--- "}
+   ;; package's own line. That line counts only when neither a named test, whose
+   ;; match ends in `: `, nor the warning that no test ran comes right before it.
+   ;; A subtest's line is indented and counts with its parent.
+   {:summary  #"(?m)^(?:--- (?:PASS|FAIL|SKIP): |(?:ok  |FAIL|\?   )\t[^\n]*)|testing: warning: no tests to run$"
+    :passed   #"(?m)^--- PASS"
+    :packages #"(?m)(?<!(?:: |to run)\n)^ok  \t(?![^\n]*\[no tests to run\])"
+    :failures #"(?m)^--- FAIL"
+    :broken   failed-go-package-pattern}
    ;; Maven Surefire and Failsafe print one totals line per module. A class's
    ;; own line goes on to its elapsed time, so it is not counted again.
    {:summary  #"(?m)Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+(?:, Flakes: \d+)?[ \t]*$"
@@ -103,7 +101,7 @@
 (defn- ^{:stratum 1} format-tally
   "What one format finds in `text`, or nil when `text` has neither a summary
    line nor a line that says the run failed."
-  [text {:keys [summary passed ran skipped failures errors broken names-tests]}]
+  [text {:keys [summary passed ran skipped failures errors broken packages]}]
   (let [lines   (when summary (re-seq summary text))
         broken? (pos? (count-in broken text))]
     (when (or lines broken?)
@@ -112,28 +110,25 @@
             errored   (count-in errors summaries)
             tests     (if ran
                         (- (count-in ran summaries) (count-in skipped summaries))
-                        (+ (count-in passed summaries) failed errored))
-            packages? (and (some? names-tests) (nil? (re-find names-tests summaries)))]
-        {:tests     tests
-         :failures  failed
-         :errors    errored
-         :broken?   broken?
-         :packages? packages?}))))
+                        (+ (count-in passed summaries) failed errored))]
+        {:tests    tests
+         :packages (count-in packages summaries)
+         :failures failed
+         :errors   errored
+         :broken?  broken?}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} cargo-tally
   "The tests Cargo's summaries count in `output`, or nil when it has none."
   [output]
-  (let [text (plain-text output)]
-    (when (re-find (:summary cargo-format) text)
-      (format-tally text cargo-format))))
+  (format-tally (plain-text output) cargo-format))
 
 (defn ^{:stratum 2} tally
   "The tests that the summaries of every runner but Cargo count in `output`,
-   added up, or nil when no runner reported in it. `:broken?` is true when any
-   runner, Cargo included, said its run failed, and `:packages?` when only
-   packages were counted."
+   added up, or nil when no runner reported in it. `:packages` counts the
+   packages whose tests it could not count. `:broken?` is true when any runner,
+   Cargo included, said its run failed."
   [output]
   (let [text (plain-text output)]
     (some->> runner-formats

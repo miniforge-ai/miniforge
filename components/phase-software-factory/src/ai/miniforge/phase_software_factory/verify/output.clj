@@ -118,26 +118,40 @@
   [output]
   (peek (str/split output config/own-summary-pattern -1)))
 
-(defn- ^{:stratum 0} deciding-result
-  "The result that decides a run, from those of each summary in its output: one
-   that counted a failure, or else one that failed outside any test, or else one
-   that counted a test. The first of `results` wins a tie."
+(defn- ^{:stratum 0} combined-result
+  "One result for a run, from those of each summary in its output. Its verdict
+   and failures are those of the first that counted a failure, or else that
+   failed outside any test. Its counts of what ran add up all of them."
   [results]
-  (let [failed  (remove :passed? results)
-        counted (remove :uncounted-error? failed)
-        tested  (filter (comp pos? :test-count) results)]
-    (first (concat counted failed tested results))))
+  (let [failed   (remove :passed? results)
+        counted  (remove :uncounted-error? failed)
+        deciding (first (concat counted failed results))
+        ran      (apply merge-with +
+                        (map #(select-keys % [:test-count :assertion-count :package-count]) results))]
+    (merge deciding ran)))
+
+(defn ^{:stratum 0} verify-passed-message
+  "What passed. A package whose tests were not counted is called a package."
+  [{:keys [test-count package-count] :or {test-count 0 package-count 0}}]
+  (let [tests (- test-count package-count)]
+    (messages/t (cond
+                  (zero? package-count) :verify/tests-passed
+                  (zero? tests)         :verify/packages-passed
+                  :else                 :verify/tests-and-packages-passed)
+                {:pass-count tests :package-count package-count})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} parse-tally
   "The result of a run whose summaries `runner-tally` counted. These runners
-   count tests, not assertions, so both fields hold the tests."
-  [{:keys [tests failures errors broken? packages?]} output exit-code]
+   count tests, not assertions, so both fields hold the tests. A package whose
+   tests are not counted counts as one, and `:package-count` tells how many."
+  [{:keys [tests packages failures errors broken?]} output exit-code]
   (let [clean?  (and (zero? failures) (zero? errors))
-        passed? (and clean? (not broken?) (zero? exit-code))]
-    (cond-> (result/summary passed? tests tests failures errors output)
-      packages? (assoc :packages? true)
+        passed? (and clean? (not broken?) (zero? exit-code))
+        ran     (+ tests packages)]
+    (cond-> (result/summary passed? ran ran failures errors output)
+      (pos? packages) (assoc :package-count packages)
       (and clean? (not passed?)) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-no-tests [output exit-code]
@@ -205,13 +219,13 @@
         later    (if (some (comp pos? :test-count) own) (after-last-summary output) output)
         others   (runner-tally/tally later)
         stopped? (and (not clojure?) (some pos? (header-counts later)))
-        no-work? (re-find #"(?i)No changed bricks|No changed or affected projects|nothing to test" output)
-        others?  (and others (or (not no-work?) (:broken? others) (pos? (:tests others))))
+        no-work? (re-find (if others config/no-work-line-pattern config/no-work-pattern) output)
+        others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
         results  (cond-> own
                    stopped? (conj (assoc (parse-unsummarized later exit-code) :output output))
                    others?  (conj (parse-tally others output exit-code)))]
     (cond
-      (seq results) (deciding-result results)
+      (seq results) (combined-result results)
       no-work?      (parse-no-tests output exit-code)
       :else         (parse-unsummarized output exit-code))))
 

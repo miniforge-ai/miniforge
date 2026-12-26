@@ -569,10 +569,7 @@
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
-                     (messages/t (if (:packages? test-results)
-                                   :verify/packages-passed
-                                   :verify/tests-passed)
-                                 {:pass-count pass-count})
+                     (output/verify-passed-message test-results)
                      (output/verify-failure-message test-results raw-fails raw-errors))
         result     (verify-result env-id passed? summary metrics)]
 

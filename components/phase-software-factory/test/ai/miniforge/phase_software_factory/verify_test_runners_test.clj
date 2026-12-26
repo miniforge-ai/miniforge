@@ -31,6 +31,11 @@
   "What clojure.test prints for a failed test, before its summary."
   "FAIL in (t1) (a_test.clj:3)\nexpected: 1\n")
 
+(def ^{:stratum 0} ^:private cargo-crash
+  "What Cargo prints to stderr, which verify reads after stdout, when a test
+   binary crashes."
+  "error: test failed, to rerun pass `--test crash`\n")
+
 (def ^{:stratum 0} ^:private compile-error
   "Syntax error compiling at (a/b.clj:3:1).")
 
@@ -64,9 +69,13 @@
   "[case output] for runs that exited 0 without running a test."
   [["pytest skipped every test" "============================== 1 skipped in 0.01s =====\n"]
    ["pytest expected every test to fail, so may have run none" "=== 1 xfailed in 0.01s ===\n"]
+   ["pytest skipped a test because it had `nothing to test`"
+    "SKIPPED [1] test_a.py:3: nothing to test\n1 skipped in 0.01s\n"]
    ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]
    ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
+   ["go test in one directory matched no test"
+    "testing: warning: no tests to run\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test found no test files" "?   \tacme/pay\t[no test files]\n"]
    ["Maven skipped every test" "[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 2\n"]])
 
@@ -138,19 +147,15 @@
    ["Cargo in color"
     "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
     7]
-   ["Cargo, then clojure.test" (str cargo-run clojure-run) 7]
-   ["clojure.test whose test prints Cargo's error"
-    (str "error: test failed, to rerun pass `--lib`\n" clojure-run)
-    5]
+   ["Cargo, then clojure.test" (str cargo-run clojure-run) 12]
+   ["clojure.test, then pytest" (str clojure-run "=== 2 passed in 0.01s ===\n") 7]
+   ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
+   ["Cargo whose test prints Cargo's error" (str cargo-crash cargo-run) 7]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
    ["pytest, then Cargo with no tests" (str "=== 10 passed in 0.10s ===\n" empty-cargo-run) 10]
    ["Cargo whose test prints a clojure.test failure" (str clojure-failure cargo-run) 7]
-   ["go test -v with every test skipped, then go test"
-    "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\nok  \tacme/web\t0.010s\n"
-    1]
    ["pytest, then Jest" "=== 2 passed in 0.01s ===\nTests:       5 passed, 5 total\n" 7]
-   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\nTotal Errors 1 error, fixed\n" 2]
-   ["go test, then pytest" "ok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n" 3]])
+   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\nTotal Errors 1 error, fixed\n" 2]])
 
 (def ^{:stratum 1} ^:private broken-runs
   "[case output] for runs that failed with no test counted as failed."
@@ -176,13 +181,13 @@
     "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD FAILURE\n"]
    ["Cargo, a test binary that crashed"
     (str "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n"
-         "running 1 test\nerror: test failed, to rerun pass `--test crash`\n")]
+         "running 1 test\n" cargo-crash)]
    ["Cargo crashed before any summary, then pytest passed"
-    "running 1 test\nerror: test failed, to rerun pass `--lib`\n=== 2 passed in 0.01s ===\n"]
+    (str "running 1 test\n=== 2 passed in 0.01s ===\n" cargo-crash)]
    ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed"
-    (str cargo-run "error: test failed, to rerun pass `--test crash`\n" clojure-run)]])
+    (str cargo-run clojure-run cargo-crash)]])
 
 (deftest ^{:stratum 1} test-a-failing-run-fails-with-its-counts
   (doseq [[runner output exit-code failures errors] failing-runs
@@ -210,13 +215,22 @@
         (is (not (tests-pass? ctx)))))))
 
 (deftest ^{:stratum 1} test-go-without-v-counts-packages
-  (testing "given go test without -v, which prints no test counts → its packages are counted, and named as such"
-    (let [output "ok  \tacme/pay\t0.012s\nok  \tacme/web\t(cached)\tcoverage: 80.0% of statements\n?   \tacme/cli\t[no test files]\n"
-          ctx    (entered output 0)]
-      (is (= 2 (:test-count (verify/parse-test-output output 0))))
-      (is (= (messages/t :verify/packages-passed {:pass-count 2})
-             (get-in ctx [:phase :result :summary])))
-      (is (tests-pass? ctx)))))
+  (doseq [[given output message-key counts]
+          [["go test without -v"
+            "ok  \tacme/pay\t0.012s\nok  \tacme/web\t(cached)\tcoverage: 80.0% of statements\n?   \tacme/cli\t[no test files]\n"
+            :verify/packages-passed {:package-count 2}]
+           ["go test -v with every test skipped, then go test"
+            "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\nok  \tacme/web\t0.010s\n"
+            :verify/packages-passed {:package-count 1}]
+           ["go test, then no changed brick" "ok  \tacme/pay\t0.012s\nNo changed bricks\n"
+            :verify/packages-passed {:package-count 1}]
+           ["go test, then pytest" "ok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n"
+            :verify/tests-and-packages-passed {:pass-count 2 :package-count 1}]]]
+    (testing (str "given " given " → a package whose tests are not counted is counted, and named as one")
+      (let [ctx (entered output 0)]
+        (is (= (reduce + (vals counts)) (:test-count (verify/parse-test-output output 0))))
+        (is (= (messages/t message-key counts) (get-in ctx [:phase :result :summary])))
+        (is (tests-pass? ctx))))))
 
 (deftest ^{:stratum 1} test-printed-text-does-not-decide-a-run
   (doseq [[runner output tests] [["clojure.test" clojure-run 5] ["Cargo" cargo-run 7]]
@@ -235,9 +249,11 @@
       (is (true? (:uncounted-error? parsed)))
       (is (= [compile-error] (:compile-errors parsed))))))
 
-(deftest ^{:stratum 1} test-a-run-with-nothing-to-test-passes-after-skipped-tests
-  (testing "given `npm test && bb test` with every Jest test skipped and no changed brick → a pass"
-    (let [output "Tests:       2 skipped, 2 total\nNo changed bricks\n"]
+(deftest ^{:stratum 1} test-a-run-with-nothing-to-test-passes
+  (doseq [[given output]
+          [["every Jest test skipped, then no changed brick" "Tests:       2 skipped, 2 total\n✓ No changed bricks\n"]
+           ["a runner that says so within a line, and no summary" "[info] nothing to test\n"]]]
+    (testing (str "given " given " → a pass")
       (is (true? (:no-tests? (verify/parse-test-output output 0))))
       (is (tests-pass? (entered output 0))))))
 

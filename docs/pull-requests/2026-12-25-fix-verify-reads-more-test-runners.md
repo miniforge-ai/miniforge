@@ -28,13 +28,14 @@ the `:tests-pass` gate fails a run that counted no tests.
    `BUILD FAILURE` or pytest's `INTERNALERROR>`. That line needs no summary, so
    it also catches a runner that stopped before it printed one.
 2. `verify/output.clj` uses the table in place of `parse-cargo`. The output can
-   hold several summaries, and any failure among them fails the run. A Clojure
-   or Rust test can print another runner's output as data, before its own
-   runner's summary. So when such a test ran, other runners' output counts only
-   after the last clojure.test or Cargo summary. So does a clojure.test failure
-   that no clojure.test summary follows.
+   hold several summaries. Any failure among them fails the run, and the tests
+   they count are added up. A Clojure or Rust test can print another runner's
+   output as data, before its own runner's summary. So when such a test ran,
+   other runners' output counts only after the last clojure.test or Cargo
+   summary. So does a clojure.test failure that no clojure.test summary
+   follows.
 3. `go test` without `-v` prints no test counts, so verify counts packages, and
-   its summary says packages.
+   its message names them apart from tests.
 4. The message for output that verify cannot read names the runners it reads.
 5. The user guide lists the runners, describes `:spec/test-command`, and says
    how to use any other runner.
@@ -53,6 +54,11 @@ the `:tests-pass` gate fails a run that counted no tests.
 5. A clojure.test failure with no summary after it now fails two more kinds of
    run. One also prints "nothing to test". The other printed a Cargo summary
    before the failure.
+6. When both Cargo and clojure.test ran, their tests are added up. Before, only
+   Cargo's were counted.
+7. A skipped pytest test whose reason says "nothing to test" no longer passes a
+   run. Next to a runner's summary, those words count only at the start of a
+   line.
 
 ## Limits
 
@@ -86,8 +92,8 @@ the `:tests-pass` gate fails a run that counted no tests.
    outcomes, were compared with `main`. No passing run fails. No failed run
    passes that `main` fails. The failed runs that pass on both are those of
    limit 3, and a clojure.test run that stopped early after a clean namespace.
-5. The slowest input tried, 10 MB of log lines, took 3.6 s to read under
-   Babashka on a heavily loaded machine. `main` took 1.0 s.
+5. The slowest input tried, 10 MB of log lines, took 5.4 s to read under
+   Babashka on a heavily loaded machine. `main` took 1.4 s.
 
 ## Deployment Plan
 
