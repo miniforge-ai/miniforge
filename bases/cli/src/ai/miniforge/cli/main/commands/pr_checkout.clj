@@ -58,9 +58,11 @@
 
 (defn- ^{:stratum 0} check-out!
   "Run git's checkout with `args` in `dir`. It leaves submodules and ignored
-   files alone. Returns nil, after printing git's error, when it fails."
+   files alone. Then check the config again: another branch or other files
+   can change it. Returns nil, after printing why, when either fails."
   [dir & args]
-  (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args)))
+  (when (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args))
+    (command/safe-config? dir)))
 
 (defn- ^{:stratum 0} record!
   "Move `dir`'s record of an origin branch, `ref`, from `old` to `commit`,
@@ -127,15 +129,26 @@
        (messages/t :pr/checkout-other-remote {:remote remote :repository (repository pr)})))))
 
 (defn- ^{:stratum 1} movable?
-  "Whether `dir`'s local branch of `head` can move forward to the PR's
-   commit. Checks it out where it is, and prints why when it cannot move."
+  "Whether `dir`'s local branch of `head` can be made at the PR's commit, or
+   move forward to it. Checks out one that is there, where it is. Prints why
+   when the branch cannot move."
   [dir {:keys [number]} {:keys [branch commit]}]
-  (and (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" (branch-ref branch) commit))
-           (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number})))
-       ;; Git refuses this for a branch that another worktree has.
-       (check-out! dir branch "--")
-       ;; Config can apply to one branch only.
-       (command/safe-config? dir)))
+  (let [local (branch-ref branch)
+        is?   #(command/exits-zero? dir (apply command/git %&))]
+    (cond
+      ;; Git would move the branch it points to, or make that one.
+      (is? "symbolic-ref" "--quiet" local)
+      (display/print-error (messages/t :pr/checkout-alias {:branch branch}))
+
+      (not (is? "show-ref" "--verify" "--quiet" local))
+      true
+
+      (not (is? "merge-base" "--is-ancestor" local commit))
+      (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number}))
+
+      ;; Git refuses this for a branch that another worktree has.
+      :else
+      (check-out! dir branch "--"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -180,8 +193,7 @@
                         (some #{(str commit "\t" local)} (str/split-lines (str (run "ls-remote" remote local)))))
                    (display/print-error
                     (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number})))
-               (or (not (command/exits-zero? dir (command/git "show-ref" "--verify" "--quiet" local)))
-                   (movable? dir pr head))
+               (movable? dir pr head)
                (check-out! dir "--detach" (commit-named commit))
                ;; Makes the branch or moves it forward. Git refuses to drop a
                ;; commit, or to move a branch that is checked out anywhere.

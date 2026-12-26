@@ -85,16 +85,17 @@
 
 (defn ^{:stratum 2} safe-config?
   "Whether the config at `dir` has no hook, which git runs even with
-   `core.hooksPath` off, and no file in the work tree. Prints what it found."
+   `core.hooksPath` off, and no file in the work tree or named through a
+   link there. Prints what it found."
   [dir]
   (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
     (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
     (let [run    #(run-or-report dir (apply git %&))
-          roots  (run "rev-parse" "--show-toplevel" "--absolute-git-dir")
-          listed (when roots (run "config" "--list" "--show-origin" "-z"))
-          [top git-dir] (map fs/canonicalize (some-> roots str/split-lines))
-          in-work-tree? #(and (fs/starts-with? % top) (not (fs/starts-with? % git-dir)))]
+          top    (some-> (run "rev-parse" "--show-toplevel") str/trim-newline fs/canonicalize)
+          listed (when top (run "config" "--list" "--show-origin" "-z"))
+          ;; Git lets no commit have a file under `.git`.
+          in-work-tree? #(and (fs/starts-with? % top) (not (fs/starts-with? % (fs/path top ".git"))))]
       (when listed
-        (if-let [file (first (filter in-work-tree? (map fs/canonicalize (config-files top listed))))]
+        (if-let [file (first (filter in-work-tree? (mapcat (juxt fs/normalize fs/canonicalize) (config-files top listed))))]
           (display/print-error (messages/t :pr/checkout-config-file {:file file}))
           true)))))
