@@ -21,6 +21,17 @@
   :kubernetes/pod-owner-unconfirmed "Kubernetes did not confirm that the observed Pod belongs to the created Job. Reconcile its identity before retrying."
   :kubernetes/pod-token-unconfirmed "Cannot verify that service account token mounting is disabled. Inspect the task Pod before retrying."
 
+  ;; Isolated per-capsule network (N11-delta-2 §5.8.2)
+  :network/capability-missing "Runtime {kind} cannot create an isolated network ({capability}), which a governed launch with a model gateway needs."
+  :network/create-failed      "Could not create the capsule network {network}: {err}"
+  :network/list-failed        "Could not list the networks this launch created, so {network} was not removed."
+  :network/in-use             "The capsule network {network} is still used by: {containers}."
+  :network/remove-failed      "Could not remove the capsule network {network}."
+  :network/unqualified        "Runtime {kind} is not qualified for isolated networks: its {fact} is {value}; the qualified values are {expected}."
+  :network/too-old            "Runtime {kind} is not qualified for isolated networks: its version {value} is older than {expected}, the least qualified version."
+  :network/not-release        "Runtime {kind} is not qualified for isolated networks: its version {value} is not a release; only release versions {expected} or later are qualified."
+  :network/facts-unreadable   "Could not read runtime {kind}'s facts with info, so it is not qualified for isolated networks."
+
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"
   :oci/acquire-deadline      "[oci-cli] acquire-environment! deadline {ms}ms exceeded; cancelling runtime subprocess."
