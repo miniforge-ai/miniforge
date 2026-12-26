@@ -56,10 +56,15 @@
     (is (every? (partial browser/shows? (review)) ["Fixed dataset" "Fixture billing/baseline" "Schema version 7" baseline]))
     (swap! store update-in [:plan :data] dissoc :sha256)
     (is (= 502 (:status (review))) "a baseline nobody can identify is not offered")
-    (swap! store assoc-in [:plan :data] {:kind "import" :source "elsewhere"})
-    (is (= 502 (:status (review))) "nor is a kind of data the portal cannot describe")
     (swap! store assoc-in [:plan :data] {:kind "empty"})
     (is (browser/shows? (review) "Empty dataset"))))
+
+(deftest ^{:stratum 0} a-plan-the-portal-cannot-describe-is-refused
+  (doseq [path [[:isolation :requested] [:egress] [:access] [:data :kind]]
+          :let [[store app] (browser/opened)
+                form (browser/hidden-fields (browser/visit app "/catalog"))]]
+    (swap! store assoc-in (into [:plan] path) "something-new")
+    (is (= 502 (:status (browser/send! app "/plans" form))) path)))
 
 (deftest ^{:stratum 0} unavailable-isolation-withholds-create
   (let [[store app] (browser/opened)]

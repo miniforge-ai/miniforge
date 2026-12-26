@@ -67,11 +67,11 @@
   "POST /v1/plans"
   [:map
    [:planRef schema/Reference] [:planDigest schema/Digest] [:project schema/Named] [:definition :string] [:definitionVersion :string]
-   [:sourceRevision [:string {:min 1}]] [:access :string]
+   [:sourceRevision [:string {:min 1}]] [:access [:= "private"]]
    [:services [:vector [:map [:name :string] [:artifact :string]]]]
    [:data ResolvedData]
-   [:isolation [:map [:requested :string] [:available :boolean]]]
-   [:limits schema/Limits] [:lifetimeSeconds pos-int?] [:egress :string] [:preview :boolean] [:cost schema/Cost]])
+   [:isolation [:map [:requested [:enum "shared-kernel" "dedicated-kernel"]] [:available :boolean]]]
+   [:limits schema/Limits] [:lifetimeSeconds pos-int?] [:egress [:enum "none" "restricted"]] [:preview :boolean] [:cost schema/Cost]])
 
 (def ^{:stratum 1} Environments
   "GET /v1/environments"
