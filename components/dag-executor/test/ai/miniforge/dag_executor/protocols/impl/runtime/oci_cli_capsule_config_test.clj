@@ -75,6 +75,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} ^:private timed-out-listing
+  "The listing's execute! result when the call's deadline stopped it, with
+   what it had read by then, marked as `exec-in-container` marks it."
+  (assoc (result/ok {:exit-code runtime-process/timeout-exit-code :stdout planted :stderr planted})
+         :timed-out? true
+         :captured {:stdout planted :stderr planted}))
+
+(def ^{:stratum 1} ^:private interrupted-listing
+  "The listing's execute! result when an interrupt stopped it."
+  (result/ok {:exit-code runtime-process/interrupted-exit-code :stdout planted :stderr planted}))
+
 (defn- ^{:stratum 1} listed
   "`listing-argv`'s execute! result for ENTRIES ([scope key value?])."
   [entries]
@@ -198,15 +209,38 @@
     (let [r (cc/workspace-config-failure (result/ok {:exit-code 0 :stdout planted}) recorded-clone-url)]
       (is (= :malformed (get-in r [:error :data :reason])))
       (is (not (str/includes? (pr-str r) planted)))))
-  (testing "given a listing the call's deadline stopped → its exit code without its output,
-            so the caller sees the timeout"
+  (testing "given a listing that exits with the timeout code before its deadline → :unreadable, its own code"
     (let [r (cc/workspace-config-failure
              (result/ok {:exit-code runtime-process/timeout-exit-code :stdout planted}) recorded-clone-url)]
-      (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
+      (is (= :unreadable (get-in r [:error :data :reason])))
       (is (not (str/includes? (pr-str r) planted)))))
   (testing "given a listing that did not run → its own error"
     (let [failed (result/err :exec-failed planted)]
       (is (= failed (cc/workspace-config-failure failed recorded-clone-url))))))
+
+(deftest ^{:stratum 2} test-a-stopped-listing-returns-the-stop-without-its-output
+  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, and none of its output"
+    (let [r (cc/workspace-config-failure timed-out-listing recorded-clone-url)]
+      (is (result/ok? r))
+      (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
+      (is (true? (:timed-out? r)))
+      (is (not (str/includes? (pr-str r) planted)))))
+  (testing "given an interrupted listing → its exit code, not a refusal, and none of its output"
+    (let [r (cc/workspace-config-failure interrupted-listing recorded-clone-url)]
+      (is (result/ok? r))
+      (is (= runtime-process/interrupted-exit-code (get-in r [:data :exit-code])))
+      (is (not (str/includes? (pr-str r) planted)))))
+  (testing "given a stopped listing and no recorded clone URL → the stop"
+    (is (true? (:timed-out? (cc/workspace-config-failure timed-out-listing nil))))))
+
+(deftest ^{:stratum 2} test-a-stopped-listing-stops-the-credentialed-command
+  (testing "given a listing the deadline or an interrupt stopped → execute! returns that stop, and only the listing ran"
+    (doseq [[label listing exit-code] [["timed out" timed-out-listing runtime-process/timeout-exit-code]
+                                       ["interrupted" interrupted-listing runtime-process/interrupted-exit-code]]]
+      (let [[r execs] (execute listing {:git-credentials? true})]
+        (is (= exit-code (get-in r [:data :exit-code])) label)
+        (is (= (:timed-out? listing) (:timed-out? r)) label)
+        (is (= [cc/listing-argv] (map first execs)) label)))))
 
 (deftest ^{:stratum 2} test-a-credentialed-command-runs-only-after-a-clean-workspace-config
   (let [hooked (listed (conj cloned ["local" "core.hookspath" planted]))]
