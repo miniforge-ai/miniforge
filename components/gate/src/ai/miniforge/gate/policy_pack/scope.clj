@@ -32,9 +32,10 @@
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
    its quote is on (see `placed`). A finding the gate cannot place blocks
-   as before: one with no positive line or a line past the file's last, or
-   in a file whose edits cannot be found because there is no checkout, no
-   base resolves, git fails, or the content or its base cannot be read."
+   as before: one with no positive line, one on a line past the file's last
+   unless its whole quote is the base's (`pre-existing?`), or one in a file
+   whose edits cannot be found because there is no checkout, no base
+   resolves, git fails, or the content or its base cannot be read."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.gate.edited-forms :as edited-forms]
@@ -74,19 +75,22 @@
                             (some-> line-texts (placement/quote-spans finding)))))))
 
 (defn- ^{:stratum 0} pre-existing?
-  "True when judge FINDING is on a line of its file, the file holds the code
-   it quotes, and its line and every place the file holds that code
-   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone,
-   with nothing removed beside them. The places of a quote the judge cut
+  "True when judge FINDING has a positive line, the file holds the code it
+   quotes, and its line and every place the file holds that code
+   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone
+   (`git-change/touched-lines`). The places of a quote the judge cut
    short or left code out of take in the code it left out
-   (`placement/quote-spans`), so a change there keeps the finding. False
-   for a finding on no line of its file, with no quote, or with a quote the
+   (`placement/quote-spans`), so a change there keeps the finding. A line
+   past the file's last says nothing of where the finding is, so there the
+   quote alone places it and must be whole (`placement/abridged?`). False
+   for a finding with no line or line 0, with no quote, or with a quote the
    file does not hold, and for a file SCOPE does not cover."
   [scope {:keys [line] :as finding}]
   (let [{:keys [line-texts touched line-count]} (get scope (:file finding))
         spans (when (and line-texts touched) (placement/quote-spans line-texts finding))]
     (boolean (and (seq spans)
-                  (pos-int? line) (<= line line-count)
+                  (pos-int? line)
+                  (or (<= line line-count) (not (placement/abridged? finding)))
                   (not (contains? touched line))
                   (not-any? (partial placement/span-covers? touched) spans)))))
 

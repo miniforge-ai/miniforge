@@ -346,6 +346,7 @@
     (let [resolver-called? (atom false)]
       (with-redefs [readiness/evaluate
                     (fn [_ _ _ _] conflicting-readiness)
+                    merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))
                     conflict-resolution/resolve-pr-conflicts!
                     (fn [_]
                       (reset! resolver-called? true)

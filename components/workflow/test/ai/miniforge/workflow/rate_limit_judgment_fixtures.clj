@@ -34,6 +34,12 @@
    deadline's digits hold 429."
   "429")
 
+(def ^{:stratum 0} unfinished-check-reason
+  "Implement's error for a linter stopped at its deadline, written out from the
+   gate's `:lint/timed-out` message. Every matcher reads the linter's name as a
+   rate limit."
+  "The repository's rate-limit check (`bb lint:rate-limit`) did not finish within 180000 ms and was stopped.")
+
 (defn ^{:stratum 0} judged-phase
   "A phase whose error carries its own rate-limit judgment RATE-LIMITED?, of
    the type its phase sets: implement's a boolean
@@ -56,5 +62,10 @@
    `:rate-limited?`."
   [message match]
   (assoc-in (judged-phase message match) [:error :timeout?] true))
+
+(def ^{:stratum 1} unfinished-check-phase
+  "Implement's phase when only a check that never finished denied it
+   (`leave-implement`): the verdict is its judgment."
+  (assoc (judged-phase unfinished-check-reason false) :verdict :implement/check-unfinished))
 
 (comment ::rate-limit-judgment-fixtures)

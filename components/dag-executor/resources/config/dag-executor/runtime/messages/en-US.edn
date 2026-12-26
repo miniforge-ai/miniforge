@@ -5,6 +5,10 @@
   :descriptor/unsupported-kind
   "Runtime kind {kind} is not yet supported. Supported runtimes: {supported}."
 
+  :descriptor/invalid-schema        "Constructed descriptor failed schema validation"
+  :descriptor/probe-timeout         "Runtime probe timed out after {ms}ms"
+  :descriptor/probe-deadline-passed "The run's deadline passed before the runtime could be probed."
+
   ;; Runtime selection (N11-delta §3)
   :selector/explicit-unsupported      "Runtime kind {kind} is not supported."
   :selector/explicit-unavailable      "Runtime {kind} is configured but unavailable."
@@ -41,6 +45,13 @@
   :oci/bootstrap-failed      "Workspace bootstrap failed"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"
   :oci/image-env-unreadable  "Cannot read the ENV of image {image}, so an untrusted capsule cannot clear the secrets it sets"
+  :oci/image-not-local       "Image {image} is given by tag and has no local digest: it is not present locally, or the runtime could not inspect it. An image given by tag is never pulled. Pull it yourself first, or give it by digest (<repo>@sha256:<digest>), which is pulled when it is missing."
+  :oci/task-image-not-local  "Task image {image} has no local digest: it is not present locally, or the runtime could not inspect it. Task images are built locally from their bundled Dockerfiles and never pulled. Rebuild it from its Dockerfile, and check that the runtime can inspect it."
+  :oci/task-repository-ref-not-local "Image {image} is in a task image's repository but is not its bundled catalog reference, and it has no local digest: it is not present locally, or the runtime could not inspect it. References to task image repositories are never pulled, and a rebuild makes only {catalog}. Use the bundled catalog reference {catalog}, or make this exact reference available locally."
+  :oci/image-ref-not-plain   "Image {image} is not a plain, fully qualified reference (host/path:tag or host/path@sha256:<digest>, with no transport prefix and not both a tag and a digest), so it is never pulled, and it has no local digest: it is not present locally, or the runtime could not inspect it. Give it in one of those forms, or pull it yourself so this exact reference is available locally."
+  :oci/pinned-image-not-local "Image {image} is pinned by digest and has no local digest: its pull failed, or the runtime could not inspect it. Check that the digest exists in that registry, and that this host can reach the registry and pull from it."
+  :oci/buildable-image-pinned "Image {image} is built from a bundled Dockerfile, so its images.edn entry must name it by tag, not by digest: a build names the image it makes by tag."
+  :oci/image-not-built       "Task image {image} is not present locally and its build from the bundled Dockerfile failed. Task images must be built locally (ensure-image!); they are never pulled from a registry."
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
   :oci/env-name-refused      "Container env names must be plain identifiers ([A-Za-z_][A-Za-z0-9_]*) and not DOCKER_CUSTOM_HEADERS; refused: {names}"
 

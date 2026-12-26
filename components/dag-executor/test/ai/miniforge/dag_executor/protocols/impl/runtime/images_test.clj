@@ -43,6 +43,8 @@
                                    "Dockerfile.task-runner"))
     (is (clojure.string/ends-with? (images/dockerfile :clojure)
                                    "Dockerfile.task-runner-clojure"))
+    (is (clojure.string/ends-with? (images/dockerfile :gateway)
+                                   "Dockerfile.task-gateway"))
     (is (nil? (images/dockerfile :default))
         "Default entry has no Dockerfile — it is a base image, not a builder")))
 
@@ -63,10 +65,10 @@
             (str "Image " k " is not fully qualified: " (:image entry)))))))
 
 (deftest ^{:stratum 1} images-task-runner-images-excludes-default-test
-  (testing "task-runner-images returns only buildable runners (no :default, no :gateway)"
+  (testing "given the image catalog → task-runner-images holds the task images, without :default or :gateway"
     (let [keys (set (keys (images/task-runner-images)))]
       (is (not (contains? keys :default)))
-      (is (not (contains? keys :gateway)))
+      (is (not (contains? keys :gateway)) "the executor builds the gateway image itself and runs only its id (§8.3)")
       (is (re-matches fully-qualified-image-pattern (images/image :gateway)))
       (is (contains? keys :minimal))
       (is (contains? keys :clojure)))))

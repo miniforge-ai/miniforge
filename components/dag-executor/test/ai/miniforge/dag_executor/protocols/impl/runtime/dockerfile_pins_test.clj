@@ -141,6 +141,15 @@
     (is (= ["FROM a" "RUN curl x &&    sha256sum -c -"]
            (instructions "from\ta\n# note\n\nrun curl x && \\  \n  # inner\n\n  sha256sum -c -\n")))))
 
+(deftest ^{:stratum 1} test-one-babashka-across-images
+  (testing "given each bundled Dockerfile that installs bb → one version and one pair of sums"
+    (let [pins (for [[_ text] (dockerfiles)
+                     :let [args (into {} (map (fn [[_ k v]] [k v])) (re-seq #"(?m)^ARG (BB_\w+)=(\S+)$" text))]
+                     :when (seq args)]
+                 args)]
+      (is (= 2 (count pins)) "the clojure and gateway images")
+      (is (= 1 (count (set pins)))))))
+
 (defn- ^{:stratum 1} violations
   "Each way the Dockerfile `text` gets something unpinned, as [kind
    instruction-or-reference]."
@@ -164,7 +173,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-every-task-image-pins-its-downloads
-  (testing "given the image catalog → every bundled Dockerfile is read"
+  (testing "given the image catalog → each bundled Dockerfile is read"
     (is (= #{:minimal :clojure :gateway} (set (map first (dockerfiles))))))
   (doseq [[image-key text] (dockerfiles)]
     (testing (str "given " (name image-key) " → no unpinned image, download or piped install")
