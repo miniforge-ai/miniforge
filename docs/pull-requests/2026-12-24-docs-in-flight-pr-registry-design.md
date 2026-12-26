@@ -135,6 +135,16 @@ the code it rested on has changed since May. The rewrite:
     `mf pr review-monitor`, through `poll-open-prs`, list PRs too, and
     pr-sync's `fetch-prs-by-state` lists the state it is given, not only
     open ones.
+12. After the seventh review (thread 5061933585): reconciliation
+    released a reservation whose effect never reached `:committing` on
+    that state alone. The run that made it can still resume, and the
+    release executor's `effects/settle!` commits a `:proposed` record
+    without reading L2, so a second run could claim the intent meanwhile.
+    Such a reservation is now released only after its dispatch is
+    fenced, or once the effect is cancelled in the L2 transaction that
+    releases it and the effect transaction refuses a cancelled record.
+    V1 releases only after fencing, since today's effect transaction
+    reads no cancellation.
 
 The rest of the design is unchanged: the `pr-registry` component, the
 L1, L2 and L3 cache layers, the claim states other than `:suspect`, and
@@ -201,6 +211,10 @@ Documentation only. Each code reference was checked on `github/main`:
     `pr-lifecycle`'s poller, the dashboard's trains, the CLI's
     `pr list`, fleet, TUI and web views). None selects by intent.
 15. `markdownlint` passes on the design doc.
+16. `effects/settle!` in `release-executor/effects.clj` commits a
+    `:proposed` record through `fx/commit!` and reads no L2 state, and
+    `effects/transact!` settles any record it finds that is neither
+    spent nor done.
 
 ## Deployment Plan
 

@@ -117,7 +117,12 @@ PR and that record leaves the effect `:committing`, its outcome unknown. The reg
 reservation to L2 before dispatch: the claim, its branch and its intent hash. The reservation blocks conflicting claims
 until the outcome is known. Reconciliation settles a reservation left pending:
 
-1. A reservation whose effect record never reached `:committing` made no host call, and is released.
+1. A reservation whose effect record never reached `:committing` has made no host call yet, but its run can still
+   make one: the release executor's `effects/settle!` commits a `:proposed` record without reading L2. So reading the
+   record's state is not enough to release it. It is released once its dispatch is fenced, as for `:suspect` (the old
+   runtime has stopped and cannot resume), or once the effect is cancelled in the same L2 transaction that releases the
+   reservation and the effect transaction refuses to move a cancelled record to `:committing`. Today's effect
+   transaction reads no cancellation, so V1 releases only after fencing.
 2. One at `:committing` has an unknown outcome. Reconciliation looks the branch up on the host and records the PR fact
    when a PR is listed. A miss does not release it: the lookup can lag a creation the host accepted, which is why
    `step-create-pr` settles a pending creation by lookup and relies on GitHub keeping one open PR per head branch.
