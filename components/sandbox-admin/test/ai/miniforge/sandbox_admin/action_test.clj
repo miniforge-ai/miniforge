@@ -135,10 +135,13 @@
   (let [[store app] (browser/opened samples/environment)
         page (browser/visit app "/environments/env-1/clone")
         reset (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))
+        _ (swap! store update :projects conj "p-empty")
         cloned (browser/send! app "/environments/env-1/clone" (assoc (browser/hidden-fields page) :destinationProject "p-empty"))]
     (is (= 303 (:status (browser/send! app "/environments/env-1/reset" reset))) "a clone does not outdate a reviewed reset")
     (is (browser/shows? page "No definitions yet") "a project needs no definitions to be a destination")
-    (is (not (browser/shows? (browser/visit app (get-in cloned [:headers "Location"])) "/environments/env-1")) "the source is not the clone")
+    (let [operation (browser/visit app (get-in cloned [:headers "Location"]))]
+      (is (= [303 200] (map :status [cloned operation])))
+      (is (not (browser/shows? operation "/environments/env-1")) "the source is not the clone"))
     (doseq [without [#(assoc % :cloneDestinations []) #(dissoc % :cloneDestinations)]]
       (swap! store update-in [:environments "env-1"] without)
       (let [page (browser/visit app "/environments/env-1/clone")]
