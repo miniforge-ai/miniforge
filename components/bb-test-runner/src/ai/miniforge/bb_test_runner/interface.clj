@@ -21,7 +21,8 @@
    `diagnostic-plan`, `coverage-paths`, `coverage-cmd`, `coverage-exec`
    — see `work/stratum-lint-baseline-2026-07-24.md` for why the
    formerly-single `core` namespace was split into these — and
-   `test-registration`, which finds bricks whose tests no project runs).
+   `test-registration`, which finds bricks whose tests no project runs, and
+   `dev-test-scope`, which decides whether development tests are needed).
 
    Intended runtime: Babashka. `run-all` discovers `*_test.clj` files on
    the bb classpath's `/test` roots. Under JVM Clojure the discovery
@@ -33,6 +34,7 @@
   (:require [ai.miniforge.bb-test-runner.coverage-cmd :as coverage-cmd]
             [ai.miniforge.bb-test-runner.coverage-exec :as coverage-exec]
             [ai.miniforge.bb-test-runner.coverage-paths :as coverage-paths]
+            [ai.miniforge.bb-test-runner.dev-test-scope :as dev-test-scope]
             [ai.miniforge.bb-test-runner.diagnostic-plan :as diagnostic-plan]
             [ai.miniforge.bb-test-runner.stable-derived :as stable-derived]
             [ai.miniforge.bb-test-runner.test-discovery :as test-discovery]
@@ -224,6 +226,13 @@
    Returns the process exit code."
   [opts]
   (coverage-exec/run-coverage opts))
+
+;------------------------------------------------------------------------------ dev-test-scope pass-throughs
+(defn ^{:stratum 0} dev-tests-needed?
+  "Whether the development tests cover one of `changed-paths`, which are
+   relative to the repository root. Reads neither git nor the disk."
+  [changed-paths]
+  (dev-test-scope/dev-tests-needed? changed-paths))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
