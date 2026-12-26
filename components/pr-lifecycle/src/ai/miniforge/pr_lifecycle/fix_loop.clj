@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-commit :as fix-commit]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -295,7 +296,8 @@
                         (do (if (= :delete action)
                               (io/delete-file full-path true)
                               ;; :create, :modify, and any other action write the content
-                              (spit full-path content))
+                              (do (io/make-parents full-path)
+                                  (spit full-path content)))
                             nil)
                         (reduced (traversal [path]))))
                     nil files)
@@ -309,21 +311,9 @@
           (dag/err :fix-apply-failed (.getMessage e)))))))
 
 (defn ^{:stratum 0} commit-fix
-  "Stage the files the fix wrote or deleted and commit them, every git
-   command with hooks disabled: the fix just wrote LLM-proposed files, and
-   a hook they changed must not run inside the loop. `push-fix` pushes
-   the commit once the fix loop has checked it.
-
-   Only `files` are staged, never the whole tree: the worktree can hold
-   changes the fix did not make. They are staged and committed under
-   git's own index lock (`fix-stage`): the lock file replaces the index
-   only after the commit succeeds, so a staging or commit failure leaves
-   the index as it was, a retry never commits leftovers, and a concurrent
-   git command is never overwritten. The commit is built from the lock
-   file on the commit HEAD named when staging filled it
-   (`fix-stage/commit-tree!`), and HEAD moves to it only while it still
-   names that commit (`fix-stage/move-head!`), so the id returned is the
-   commit this built, whatever moved HEAD meanwhile.
+  "Commit the files the fix wrote or deleted, and only those
+   (`fix-commit/commit!`). `push-fix` pushes the commit once the fix loop
+   has checked it.
 
    Arguments:
    - worktree-path: Path to git worktree
@@ -348,29 +338,9 @@
                 {:message "Committing fix"
                  :data {:branch branch :fix-type fix-type}}))
 
-    ;; Each step runs only when the ones before it passed.
-    (let [staged        (fix-stage/stage-files! worktree-path files)
-          env           (System/getenv)
-          built         (when-not (:error staged)
-                          (fix-stage/commit-tree! worktree-path env staged commit-msg))
-          committed     (dag/when-let-ok [{commit :data} built]
-                          (fix-stage/move-head! worktree-path env commit))
-          install-error (when (dag/ok? committed)
-                          (fix-stage/install-index! staged))
-          fixed         (dag/unwrap-or committed nil)]
-      (cond
-        (:error staged)
-        (dag/err :stage-failed (:error staged))
-
-        (not (dag/ok? committed))
-        (fix-stage/abandon-index! staged committed)
-
-        install-error
-        (dag/err :index-update-failed install-error)
-
-        :else
-        (dag/ok {:commit-sha (:commit-sha fixed)
-                 :branch     branch})))))
+    (dag/when-let-ok [{fixed :data} (fix-commit/commit! worktree-path commit-msg files)]
+      (dag/ok {:commit-sha (:commit-sha fixed)
+               :branch     branch}))))
 
 (defn ^{:stratum 0} push-fix
   "Push commit `sha` to the PR branch `branch` by its id, with the hooks
