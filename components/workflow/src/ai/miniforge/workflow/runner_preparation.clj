@@ -56,10 +56,11 @@
    (`time-limit/with-run-time-limit`), or the earlier one opts already
    carry. The capsule it acquires is given the deadline, and its executor
    the time left at launch, so it stops itself by then (N11 §2.2). With
-   none left, or when acquisition fails after the deadline, nothing is
-   acquired and opts' carry the run's timeout as
-   :execution/timed-out-before-start (`outcome/call-before-deadline`):
-   the run then fails with it and starts no phase."
+   none left, or when acquisition fails or returns after the deadline,
+   opts' carry the run's timeout as :execution/timed-out-before-start
+   (`outcome/call-before-deadline`): the run then fails with it and starts
+   no phase. An environment acquired by then is still returned, and merged
+   into opts', so the run releases it."
   [workflow input opts]
   (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
@@ -91,10 +92,9 @@
                                 (:workflow/id workflow)
                                 (assoc env-opts :deadline-ms (outcome/capsule-deadline-ms run-limit))))
           _ (when-not timeout (env/require-start! (:expected-start-commit opts) branch acquired))]
-      [acquired (cond
-                  acquired (merge opts {:branch branch} acquired)
-                  timeout  (assoc opts :execution/timed-out-before-start timeout)
-                  :else    opts)])))
+      [acquired (cond-> opts
+                  acquired (merge {:branch branch} acquired)
+                  timeout  (assoc :execution/timed-out-before-start timeout))])))
 
 (defn ^{:stratum 0} admit-input
   "Caller input as a fresh run admits it, once: without the input keys a

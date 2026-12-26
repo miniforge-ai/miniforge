@@ -61,6 +61,10 @@
                               {})
     limit (assoc :execution/time-limit limit)))
 
+(def ^{:stratum 0} ^:private acquired-env
+  "What a stubbed acquisition returns: an environment the run must release."
+  {:environment-id "env-1"})
+
 (defn- ^{:stratum 0} live-control-state []
   (atom {:paused false :stopped false :adjustments {}}))
 
@@ -98,6 +102,19 @@
                   environment/acquire-execution-environment! (fn [_ env-opts] (reset! seen env-opts) nil)]
       (let [[_ opts'] (preparation/acquire-environment workflow {} opts)]
         [@seen opts']))))
+
+(defn- ^{:stratum 1} acquire-returning-at
+  "Run `preparation/acquire-environment` of WORKFLOW, governed, with an
+   acquisition that returns `acquired-env` once the clock reads
+   RETURNED-AT, and the start check recorded. Returns
+   [acquired opts' start-checked?]."
+  [workflow returned-at]
+  (let [now (atom start-ms)
+        checked (atom false)]
+    (with-redefs [clock/now-ms (fn [] @now)
+                  environment/acquire-execution-environment! (fn [_ _] (reset! now returned-at) acquired-env)
+                  environment/require-start! (fn [_ _ env] (reset! checked true) env)]
+      (conj (preparation/acquire-environment workflow {} {:execution-mode :governed}) @checked))))
 
 (defn- ^{:stratum 1} acquire-failing-at
   "Run `preparation/acquire-environment` of WORKFLOW, governed, with an
@@ -308,7 +325,22 @@
       (is (= :anomalies.executor/acquisition-failed (:timeout/cause timeout)))))
   (testing "given a failure before the deadline → the acquisition failure"
     (is (= :anomalies.executor/acquisition-failed
-           (:anomaly/category (acquire-failing-at configured-workflow (inc start-ms)))))))
+           (:anomaly/category (acquire-failing-at configured-workflow (inc start-ms))))))
+  (testing "given an environment returned after the deadline → it is returned for release
+            and merged into opts', which carry the run's timeout, and its start is not checked"
+    (let [[acquired opts' checked?] (acquire-returning-at configured-workflow (+ start-ms configured-limit-ms))
+          timeout                   (:execution/timed-out-before-start opts')]
+      (is (= acquired-env acquired))
+      (is (= "env-1" (:environment-id opts')))
+      (is (= :pipeline-timeout (:execution/error-type timeout)))
+      (is (not (contains? timeout :timeout/cause)))
+      (is (false? checked?))))
+  (testing "given an environment returned before the deadline → no timeout, and its start
+            is checked"
+    (let [[acquired opts' checked?] (acquire-returning-at configured-workflow (inc start-ms))]
+      (is (= acquired-env acquired))
+      (is (not (contains? opts' :execution/timed-out-before-start)))
+      (is (true? checked?)))))
 
 (deftest ^{:stratum 2} test-a-governed-runs-host-worktree-gets-the-deadline-too
   (testing "given a governed acquisition, which provisions the host worktree first → its
