@@ -33,8 +33,7 @@
   "Ran 1 tests containing 2 assertions.\n2 failures, 0 errors.\n")
 
 (def ^{:stratum 0} ^:private cargo-crash
-  "What Cargo prints when a test binary crashes. It goes to stderr, which verify
-   reads after stdout unless the command joins the two."
+  "What Cargo prints to stderr, which verify reads last, when a binary crashes."
   "error: test failed, to rerun pass `--test crash`\n")
 
 (def ^{:stratum 0} ^:private compile-error
@@ -120,7 +119,7 @@
    ["clojure.test, two namespaces, one with a split summary" (str failed-clojure-run (str/replace clojure-run "\n0" "\nlog\n1")) 1 4 3 0]
    ["clojure.test, with a log line after its count" (str clojure-run "Ran 1 tests containing 1 assertions.\n1 failures, 0 errors.INFO up\n") 0 5 1 0]
    ["Jest in a workspace, inside clojure.test's summary" (str/replace clojure-run "\n0" "\na:test: Tests:       1 failed, 1 total\n0") 1 5 1 0]
-   ["clojure.test, then a count in Cargo's form" (str failed-clojure-run "test result: ok. 7 passed; 0 failed\n") 1 7 2 0]
+   ["clojure.test, Cargo's form, then a Cargo test that prints a failure" (str failed-clojure-run "test result: ok. 7 passed; 0 failed\nrunning 1 test\n1 failed in 0.02s\ntest result: FAILED. 0 passed; 1 failed\n") 1 7 3 0]
    ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1 1]])
 
 (def ^{:stratum 1} ^:private passing-runs
@@ -160,8 +159,9 @@
     7]
    ["Maven with a flaky test" "[WARNING] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Flakes: 1\r\n" 4]
    ["Cargo in color" (str "running 7 tests\n" printed-failure failed-clojure-run "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored\n") 7]
-   ["Cargo, then clojure.test" (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run) 12]
-   ["clojure.test, then pytest" (str clojure-run (str/replace clojure-run "." ". before") "=== 2 passed in 0.01s ===\n") 7]
+   ["Cargo, clojure.test, a count in Cargo's form, pytest, then Cargo with no tests"
+    (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run "test result: ok. 1 passed; 0 failed\n1 passed in 0.01s\n" empty-cargo-run) 14]
+   ["clojure.test, then pytest" (str clojure-run (str/replace clojure-run "." ". before") "=== 2 passed in 0.01s ===\n" (str/replace clojure-run #"5|10" "0")) 7]
    ["clojure.test with a split summary, whose test prints a failure" (str "=== 1 failed in 0.02s ===\n" (str/replace clojure-run "\n0" (str (str/join (repeat 100 "\n\tat a.b")) "\n0"))) 5]
    ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
    ["Cargo whose tests print other failures" (str "running 7 tests\n" cargo-crash failed-clojure-run "now running 1 test\n" cargo-run) 7]

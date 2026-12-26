@@ -119,7 +119,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} own-summary-pattern
-  "A whole clojure.test or Cargo summary."
-  (re-pattern (str clojure-summary-pattern "|" cargo-summary-pattern)))
+  "A whole clojure.test or Cargo summary that counts a test."
+  (re-pattern (str "(?m)^(?!Ran 0 tests|test result: \\w+\\. 0 passed; 0 failed)(?:" clojure-summary-pattern "|" cargo-summary-pattern ")")))
 
 (comment ::test-output-contract)

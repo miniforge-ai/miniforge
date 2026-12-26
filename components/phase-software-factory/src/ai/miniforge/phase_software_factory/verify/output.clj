@@ -120,9 +120,9 @@
                 (max 0 (- tests failures errors)))))
 
 (defn- ^{:stratum 0} after-last-summary
-  "The part of `output` after its last Cargo or clojure.test summary. A test
-   prints before its runner's summary, so what looks like another runner's
-   output counts only after it, where a later command printed it."
+  "The part of `output` after its last Cargo or clojure.test summary that counts
+   a test, or all of it. A test prints before its runner's summary, so what looks
+   like another runner's output counts only where a later command printed it."
   [output]
   (peek (str/split (runner-tally/plain-text output) config/own-summary-pattern -1)))
 
@@ -139,8 +139,7 @@
 
 (defn- ^{:stratum 1} parse-tally
   "The result of a run whose summaries `runner-tally` counted. These runners
-   count tests, not assertions, so both fields hold the tests. `:package-count`
-   holds the packages whose tests could not be counted."
+   count tests, not assertions, so both fields hold the tests."
   [{:keys [tests passes packages failures errors broken?]} output exit-code]
   (let [clean?  (and (zero? failures) (zero? errors))
         passed? (and clean? (not broken?) (zero? exit-code))]
@@ -232,8 +231,7 @@
          own      (cond-> []
                     cargo    (conj (parse-tally cargo output exit-code))
                     clojure? (conj (parse-clojure outside exit-code)))
-         ;; With no Rust or Clojure test run, none can have printed.
-         later    (if (some (comp pos? :test-count) own) (after-last-summary rest-output) rest-output)
+         later    (after-last-summary rest-output)
          others   (runner-tally/tally later)
          stopped? (and (not clojure?) (some pos? (header-counts later)))
          no-work? (re-find config/no-work-pattern plain)
@@ -248,7 +246,7 @@
      (cond
        (seq results) (combined-result results output exit-code)
        idle?         (parse-no-tests output exit-code)
-       :else         (parse-unsummarized later exit-code)))))
+       :else         (parse-unsummarized rest-output exit-code)))))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond

@@ -55,7 +55,7 @@
    test command), and on a success that counted no tests — a verify that
    could not count its tests has not passed them. A package that passed
    without a count of its tests (`:package-count`, as from `go test` without
-   -v) is evidence too. The one zero-test pass is
+   -v) is evidence too, except for a claim. The one zero-test pass is
    a change-aware runner reporting nothing to test (`:no-tests?`), recorded
    as a :nothing-to-test warning, unless the task was reported already done
    (`:already-done-claim?`): a claim no test ran for is not verified. The
@@ -90,7 +90,7 @@
                               (messages/t :tests-pass/verify-error))
                  :failures failures}]}
 
-      (and none-ran? (:no-tests? metrics) (:already-done-claim? metrics))
+      (and (zero? pass-count) (:already-done-claim? metrics))
       {:passed? false
        :pass-count 0
        :fail-count 0
@@ -114,9 +114,7 @@
                  :failures failures}]}
 
       :else
-      (cond-> {:passed? true
-               :test-count pass-count
-               :pass-count pass-count}
+      (cond-> {:passed? true :test-count pass-count :pass-count pass-count}
         (pos? packages) (assoc :package-count packages)))))
 
 (defn- ^{:stratum 0} check-artifact-test-results

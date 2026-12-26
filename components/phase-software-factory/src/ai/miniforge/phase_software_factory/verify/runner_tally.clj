@@ -55,7 +55,7 @@
    what it printed stays."
   [text]
   (let [[before & binaries] (str/split text #"(?m)^running \d+ tests?$")]
-    (str/join "\n" (cons before (map #(peek (str/split % config/cargo-summary-pattern -1)) binaries)))))
+    (str/join "\n" (cons before (map #(peek (str/split % config/cargo-summary-pattern 2)) binaries)))))
 
 (def ^{:stratum 0} ^:private cargo-format
   "One summary per test binary. The first is often a library with no unit tests."

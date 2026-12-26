@@ -117,7 +117,10 @@
   (testing "given a verify whose runner named packages, not tests → a pass that
             counts packages, and no tests"
     (is (= {:passed? true :test-count 0 :pass-count 0 :package-count 2}
-           (gate-test/check-tests-pass nil (verify-ctx (zero-test-result {:package-count 2})))))))
+           (gate-test/check-tests-pass nil (verify-ctx (zero-test-result {:package-count 2}))))))
+  (testing "given the same for an already-done claim → fails, as each test may have been skipped"
+    (let [ctx (verify-ctx (zero-test-result {:package-count 2 :already-done-claim? true}))]
+      (is (= :claim-untested (-> (gate-test/check-tests-pass nil ctx) :errors first :type))))))
 
 (deftest ^{:stratum 1} runner-reported-nothing-to-test-passes-with-warning-test
   (testing "a change-aware runner that reports nothing to test (:no-tests?)
