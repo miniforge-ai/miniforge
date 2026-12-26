@@ -20,6 +20,7 @@
    recorded, whatever a landing stopped part-way left there."
   (:require
    [ai.miniforge.workflow.dag-landing-snapshot :as sut]
+   [ai.miniforge.workflow.dag-landing-state :as landing-state]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]))
 
@@ -105,5 +106,17 @@
           (write! root "kept.txt" "half-written")
           (is (= ["blocked"] (sut/restore! root before)))
           (is (= "before\n" (content root "kept.txt"))))))))
+
+(deftest ^{:stratum 1} test-a-restored-file-is-never-written-through-a-link
+  (testing "given a link where a recorded file is to be written → the write is refused,
+            and the link's target is not made"
+    (with-root
+      (fn [root]
+        (write! root "recorded.txt" "recorded\n")
+        (let [state (landing-state/own-state (fs/path root "recorded.txt"))
+              link  (fs/path root "link")]
+          (fs/create-sym-link link (fs/path root "target.txt"))
+          (is (thrown? java.io.IOException (landing-state/write-state! link state)))
+          (is (nil? (content root "target.txt"))))))))
 
 (comment ::dag-landing-snapshot-test)
