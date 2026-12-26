@@ -61,7 +61,8 @@
    parser reads neither as a mark), so the address is withheld. git's
    HTTP transport takes https:/// as https://, so for a scheme other than
    file a slash before the authority is dropped with the userinfo; a
-   file:/// path keeps its own. A host that holds `%40` is withheld: git
+   file:/// path keeps its own. An authority that still holds `%40` after
+   its userinfo, before any query or fragment is cut, is withheld: git
    decodes percent escapes in an ssh:// URL before it reads the user, so
    the `%40` can end a password."
   [scheme rest]
@@ -73,7 +74,7 @@
         mark (some->> [(str/index-of authority "?") (str/index-of authority "#")] (remove nil?) seq (apply min))
         host (if at (subs authority (inc at)) authority)]
     (if (or (and at mark (< mark at))
-            (re-find #"(?i)%40" (first (str/split host #"[?#]" 2))))
+            (re-find #"(?i)%40" host))
       (messages/t :oci/address-withheld)
       (first (str/split (str (when-not at lead) host path) #"[?#]" 2)))))
 

@@ -118,7 +118,13 @@
       (is (= (messages/t :oci/address-withheld) (repo-address/repo-name url)) url)))
   (testing "given %40 before a literal @, or in the path → shown as before"
     (is (= "h/o/r.git" (repo-address/repo-name "https://bob:p%40ss-4242@h/o/r.git")))
-    (is (= "h/o%40x/r.git" (repo-address/repo-name "ssh://h/o%40x/r.git")))))
+    (is (= "h/o%40x/r.git" (repo-address/repo-name "ssh://h/o%40x/r.git"))))
+  (testing "given %40 after a ? or # in the authority, with no literal @ → withheld,
+            since git decodes it before it reads the user"
+    (doseq [url ["ssh://bob:pw-4242#x%40h/o/r.git" "ssh://bob:pw-4242?x%40h/o/r.git"]]
+      (is (= (messages/t :oci/address-withheld) (repo-address/repo-name url)) url)))
+  (testing "given %40 in a query after the path's first / → shown as host and path"
+    (is (= "h/o/r.git" (repo-address/repo-name "https://h/o/r.git?x=%40")))))
 
 (deftest ^{:stratum 0} test-a-query-or-fragment-mark-before-the-userinfo-withholds-the-address
   (testing "given a ? or # in the authority before its last @, which git's ssh
