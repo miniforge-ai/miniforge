@@ -19,12 +19,14 @@
   (:require
    [ai.miniforge.model-gateway.http.relay :as relay]
    [ai.miniforge.model-gateway.http.server :as server]
+   [ai.miniforge.model-gateway.main :as main]
    [ai.miniforge.model-gateway.request-test :as fixture]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http]
    [org.httpkit.server :as hk])
   (:import
+   (java.io ByteArrayInputStream)
    (java.net ServerSocket)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -248,6 +250,29 @@
           (deref ended 2000 nil)))
       (is (= 1 @counts))
       (is (= [{:route "POST /v1/messages" :status 502 :reason "gateway-error"}] (map #(dissoc % :ms) @logged))))))
+
+(deftest ^{:stratum 0} test-an-upstream-205-is-sent-whole-with-no-body
+  ;; The http-kit in the gateway image, as on the JVM, ends a 205 after its
+  ;; head, so a 205 relayed as a stream would be logged as `client-closed`.
+  (testing "given an upstream 205 typed as an event stream → 205, Content-Length 0, no body, and a line with no reason"
+    (let [port   (with-open [s (ServerSocket. 0)] (.getLocalPort s))
+          tally  (atom {:started 0 :written 0})
+          logged (atom [])
+          ctx    (main/context {:declaration fixture/declaration :upstream "http://127.0.0.1:9"
+                                :max-body 1024 :max-event 1024}
+                               {:token fixture/token :value "FAKEvalueFAKEvalueFAKEvalue"}
+                               (fn [_] {:status  205
+                                        :headers {"content-type" ["text/event-stream"]}
+                                        :body    (ByteArrayInputStream. (.getBytes "data: x\n\n" "UTF-8"))}))
+          stop   (server/start! ctx #(swap! logged conj %) tally {:port port :max-body 1024} "127.0.0.1")]
+      (try
+        (let [resp @(http/request {:method :post :url (str "http://127.0.0.1:" port "/v1/messages")
+                                   :headers fixture/bearer :body "{}"})]
+          (is (true? (server/drain! tally (constantly nil) 2000)) "the request has its line")
+          (is (= [205 "0"] [(:status resp) (get-in resp [:headers :content-length])]))
+          (is (empty? (:body resp)) "the upstream's event is not sent")
+          (is (= [{:route "POST /v1/messages" :status 205 :reason nil}] (map #(dissoc % :ms) @logged))))
+        (finally (stop))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
