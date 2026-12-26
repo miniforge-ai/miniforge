@@ -72,15 +72,15 @@
   [path]
   (run! #(state/record-name! % path) [(state/source-root) (state/write-root)]))
 
-(defn- ^{:stratum 0} keyed
-  "`entries`, a map from path to value, with each path replaced by its
-   `state/source-key`, and without those that have none."
-  [entries]
-  (into {}
-        (keep (fn [[path value]]
-                (when-let [key (state/source-key path)]
-                  [key value])))
-        entries))
+(defn- ^{:stratum 0} still-current
+  "The `persisted` entries to keep beside the `preloaded` paths. Not one whose
+   path is now a symlink, whose old text would pass for its target's, nor one
+   that a preloaded path reaches in the worktree, which would hide newer text."
+  [persisted preloaded]
+  (let [reached (into #{} (map #(state/cache-key (state/write-root) %)) preloaded)]
+    (into {}
+          (filter (fn [[path _]] (and (= path (state/source-key path)) (not (reached path)))))
+          persisted)))
 
 (defn ^{:stratum 0} cached-key
   "The name to look for `path`'s content under in the cache, or nil for a path
@@ -126,12 +126,13 @@
    (try
      (let [persistent (state/read-cache-edn (state/persistent-cache-path source-root))
            prepop     (state/read-cache-edn (str artifact-dir "/context-cache.edn"))
-           pre-files  (keyed (get prepop :files {}))
-           files      (merge (keyed (get persistent :files {})) pre-files)
+           preloaded  (get prepop :files {})
+           pre-files  (dissoc (update-keys preloaded state/source-key) nil)
+           files      (merge (still-current (:files persistent) (keys preloaded)) pre-files)
            ;; persistent entries keep stored mtimes (stale ones re-read);
            ;; pre-pop entries were just read fresh → stamp current mtime.
            pre-mtimes (reduce-kv (fn [m p _] (assoc m p (file-mtime p))) {} pre-files)
-           mtimes     (select-keys (merge (keyed (get persistent :mtimes {})) pre-mtimes)
+           mtimes     (select-keys (merge (get persistent :mtimes {}) pre-mtimes)
                                    (keys files))]
        (swap! state/cache-state assoc :files files :mtimes mtimes :names (set (:names persistent)))
        (run! record-names! (mapcat (comp keys :files) [persistent prepop]))

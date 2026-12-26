@@ -207,7 +207,13 @@
     (Files/delete (.toPath (io/file *worktree* "link.clj")))
     (spit (io/file *worktree* "link.clj") "(def b)")
     (is (= "(def b)" (read-text "link.clj")))
-    (is (not (str/includes? (grep-text {"glob" "*.clj"}) "(ns a)")))))
+    (is (not (str/includes? (grep-text {"glob" "*.clj"}) "(ns a)"))))
+  (testing "given a saved file that became a symlink since → its old text is not taken for its target's"
+    (cache/save-cache!)
+    (io/delete-file (io/file *worktree* "link.clj"))
+    (link! (io/file *worktree* "link.clj") "real.txt")
+    (cache/load-cache! (str *worktree* "/none") (str *worktree*))
+    (is (= "(ns loaded)" (read-text "real.txt") (read-text "link.clj")))))
 
 (deftest ^{:stratum 2} a-symlink-only-the-worktree-has-reads-as-its-file-test
   (let [source (io/file (.getParentFile ^java.io.File *worktree*) "source")]
@@ -228,7 +234,17 @@
     (testing "given a newer copy of the file in the source root → a read through the link returns it"
       (spit (io/file source "real.txt") "(ns c)")
       (.setLastModified (io/file source "real.txt") (+ (.lastModified (io/file *worktree* "real.txt")) 60000))
-      (is (= "(ns c)" (read-text "link.clj"))))))
+      (is (= "(ns c)" (read-text "link.clj"))))
+    (testing "given text the server loads for the link when it starts → text an earlier phase saved does not hide it"
+      (cache/save-cache!)
+      (spit (io/file *worktree* "context-cache.edn") (pr-str {:files {"link.clj" "(ns loaded)"}}))
+      (cache/reset-state!)
+      (let [input System/in]
+        (System/setIn (java.io.ByteArrayInputStream. (byte-array 0)))
+        (try
+          (server/run-server (str *worktree*) (str source) (str *worktree*))
+          (finally (System/setIn input))))
+      (is (= "(ns loaded)" (read-text "link.clj"))))))
 
 (deftest ^{:stratum 2} an-edit-that-names-no-single-place-writes-nothing-test
   (spit (io/file *worktree* "a.clj") "(inc x) (inc x) aaa")

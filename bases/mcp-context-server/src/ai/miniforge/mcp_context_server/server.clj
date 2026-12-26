@@ -82,8 +82,8 @@
   ([artifact-dir source-root workdir]
    (rpc/log-stderr "miniforge-context MCP server started, artifact-dir:" artifact-dir
                    "source-root:" source-root "workdir:" workdir)
-   (context-cache/load-cache! artifact-dir source-root)
    (context-cache/set-workdir! workdir)
+   (context-cache/load-cache! artifact-dir source-root)
    (register-context-handlers!)
    (try
      (let [reader (java.io.BufferedReader. (java.io.InputStreamReader. System/in "UTF-8"))]
