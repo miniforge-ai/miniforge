@@ -25,10 +25,12 @@ budget.
 ## Size
 
 ```text
-MINIFORGE_PR_BUDGET_OVERRIDE: 647/600 lines; a behaviour-neutral move, counted once deleted and once added.
+MINIFORGE_PR_BUDGET_OVERRIDE: 690/600 lines; a behaviour-neutral move, counted once deleted and once added.
 ```
 
-The move is behaviour-neutral and counts each line twice. Any smaller
+The move is behaviour-neutral and counts each line twice. It was 647
+lines until main added a step-update-pr-body test to pr_body_test.clj,
+which this PR moves with the others. Any smaller
 move leaves core.clj, or pr_body_test.clj, SL003, over three layers,
 and the staged stratum check refuses that commit.
 
@@ -122,6 +124,22 @@ with 0 failures and 0 errors. The moved `step-update-pr-body` tests take
 under 1 ms each. clj-kondo: 0 errors, 0 warnings. `bb
 lint:stratum-files` passes on the 10 changed files; its autofix changed
 only the moved tests' stratum labels.
+
+### Main merge
+
+Merging main a8306f365c conflicted in `pr_body_test.clj`: main added
+`step-update-pr-body-records-out-of-scope-findings-test` there (#3410).
+It moves to `step-update-pr-body-test` with the other step tests,
+calling `pipeline/step-update-pr-body`, with the `review-fixtures`
+require. `pr_body_test.clj` keeps this PR's version. Main's only change
+to core.clj since this PR's base is `format-review-decision`, which
+stays in core.clj, so the moved defs still match main's.
+
+`step-update-pr-body-test`, `pr-body-test`, `metadata-test`,
+`sandbox-test`, `core-pipeline-test` and `core-sandbox-test` ran 172
+tests with 471 assertions, 0 failures and 0 errors. A mutant that drops
+the review findings from the fallback body was caught with 3 failures,
+all in the moved test.
 
 ## Deployment Plan
 

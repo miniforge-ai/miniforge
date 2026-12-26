@@ -41,7 +41,14 @@
    [clojure.java.io :as io]
    [graalvm.discovery-files :as discovery]
    [graalvm.discovery-files-test]
-   [graalvm.dependency-policy-test]))
+   [graalvm.dependency-policy-test]
+   ;; The model gateway runs only under babashka, in its sidecar
+   ;; (N11-delta-2 §5.8), so its own tests run here as well as on the JVM.
+   [ai.miniforge.model-gateway.interface-test]
+   [ai.miniforge.model-gateway.redact-test]
+   [ai.miniforge.model-gateway.request-test]
+   [ai.miniforge.model-gateway.response-test]
+   [ai.miniforge.model-gateway.http.relay-test]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -184,7 +191,12 @@
   "Entry point for running tests from command line."
   []
   (let [result (run-tests 'graalvm-compatibility-test 'graalvm.dependency-policy-test
-                         'graalvm.discovery-files-test)]
+                         'graalvm.discovery-files-test
+                         'ai.miniforge.model-gateway.interface-test
+                         'ai.miniforge.model-gateway.redact-test
+                         'ai.miniforge.model-gateway.request-test
+                         'ai.miniforge.model-gateway.response-test
+                         'ai.miniforge.model-gateway.http.relay-test)]
     (System/exit (if (zero? (+ (:fail result) (:error result))) 0 1))))
 
 (defn ^{:stratum 0} jvm-only-component?

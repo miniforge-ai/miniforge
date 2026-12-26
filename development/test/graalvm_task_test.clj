@@ -5,6 +5,7 @@
   (:require [ai.miniforge.bb-proc.interface :as proc]
             [ai.miniforge.bb-test-runner.interface :as bb-test-runner]
             [babashka.process :as process]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [slingshot.slingshot :refer [try+]]
             [test-runner :as runner])
@@ -85,7 +86,7 @@
   (let [result (completed-process! 0 (str fixture-classpath "\n") "")
         observation (invoke! result)
         [[options arguments]] (:resolution observation)
-        expected-classpath (str fixture-classpath File/pathSeparator "tests")]
+        expected-classpath (str/join File/pathSeparator (cons fixture-classpath runner/graalvm-test-paths))]
     (is (nil? (:failure observation)))
     (is (= sanitized-environment (:env options)))
     (is (= [resolver-command "-A:dev" "-Spath"] arguments))

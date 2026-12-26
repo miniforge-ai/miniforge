@@ -42,6 +42,7 @@
    [:registry/answer-timeout-ms pos-int?]
    [:gateway/max-requests [:int {:min 1 :max server/most-connections}]]
    [:gateway/head-timeout-ms pos-int?]
+   [:gateway/own-answer-timeout-ms pos-int?]
    [:gateway/address [:string {:min 1}]]
    [:gateway/port [:int {:min 0 :max address/highest-port}]]
    [:gateway/host {:optional true} [:fn {:error/message "must be a host, with any port, and nothing more"} address/client-host?]]])

@@ -21,6 +21,7 @@
             [babashka.fs :as fs]
             [babashka.process :as process]
             [catalog-policy :as isolation]
+            [catalog-search :as search]
             [catalog-signing :as signing]
             [cheshire.core :as json]
             [clojure.string :as str]
@@ -120,9 +121,13 @@
     (checked [:= (str sha ":G:" factory-email)] (str/trim (:out verified)))))
 
 (defn ^{:stratum 1} setup-factory! []
+  ;; Exercise the release executor's required Git option before any model work.
+  (command! "." "git" "--no-lazy-fetch" "rev-parse" "--verify" "HEAD")
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
                (str "opencode-ai@" (:opencode versions)))
+    (search/prepare! (:catalog/ripgrep (isolation/load-policy isolation/resource))
+                     (System/getenv "NPM_CONFIG_PREFIX"))
     (process/shell {:out :string :err :inherit
                     :extra-env {"OPENCODE_PURE" "1" "OPENCODE_DISABLE_PROJECT_CONFIG" "1"}}
                    "opencode" "models" "--refresh")

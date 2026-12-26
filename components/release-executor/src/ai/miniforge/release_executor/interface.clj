@@ -148,10 +148,17 @@
    list that config: the listing fails, is interrupted, or runs past
    `ai.miniforge.release-executor.git/config-list-timeout-ms`. At
    `expected` git does not check that the commit descends from it; the
-   caller pushes only a commit whose one parent is `expected`.
+   caller pushes only a commit whose one parent is `expected`, or its rebase.
    Args: [worktree-path sha branch github-token git-args store expected].
    Returns {:success? bool :error string}"
   git/push-commit!)
+
+(def ^{:stratum 0} config-hooks-failure
+  "Nil when the repository's own config sets no hook key, else a failure
+   that names the keys, or says why git could not list that config: the
+   check `push-commit!` makes, for a caller that runs git before it.
+   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+  git/config-hooks-failure)
 
 (def ^{:stratum 0} remote-branch-sha!
   "The commit origin's branch names, via `git <git-args> ls-remote`.

@@ -5,4 +5,7 @@
 ;; A need that is missing here is reported as not run.
 {:target/id :local
  :target/adapters
- {:key-custody {:adapter/name ai.miniforge.hosting-target.local/key-custody}}}
+ {:ledger-store {:adapter/name ai.miniforge.hosting-target.local/ledger-store}
+  :artifact-publication {:adapter/name ai.miniforge.hosting-target.local/artifact-publication}
+  :key-custody {:adapter/name ai.miniforge.hosting-target.local/key-custody}
+  :audit-sink {:adapter/name ai.miniforge.hosting-target.local/audit-sink}}}

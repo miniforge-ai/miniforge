@@ -281,16 +281,16 @@
           (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left]))
           (is (= [:failed false] [(:stop/reason (last (:events @bus))) (sut/monitor-running? monitor)])))))))
 
-(deftest ^{:stratum 1} a-start-event-that-throws-ends-the-loop-as-failed-test
-  (testing "given a subscriber whose filter throws on loop-started → the monitor reports that it stopped"
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-start-event-that-throws-ends-the-loop-as-failed-test
+  (testing "given a subscriber that fails with a JVM error on loop-started → the monitor reports that it stopped"
     (let [bus     (events/create-event-bus)
           monitor (make-test-monitor {:event-bus bus})]
-      (events/subscribe! bus :broken identity
-                         #(when (= :pr-monitor/loop-started (:event/type %)) (throw (ex-info "filter" {}))))
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"filter" (sut/run-monitor-loop monitor "bot")))
+      (events/subscribe! bus :broken #(when (= :pr-monitor/loop-started (:event/type %))
+                                        (throw (AssertionError. "callback"))))
+      (is (thrown-with-msg? AssertionError #"callback" (run-with-stubs monitor no-prs)))
       (is (= [:failed false] [(:stop/reason (last (:events @bus))) (sut/monitor-running? monitor)])))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 ;; ---------------------------------------------------------------------------
 ;; (1) Loop start emission

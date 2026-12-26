@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.worker-model.schema
-  "Closed values for the first, text-only model invocation."
+  "Closed values for the first, text-only model invocation, and the readiness
+   probe's settings."
   (:require
    [ai.miniforge.agent-environment.interface :as environment]
    [ai.miniforge.agent-worker.interface :as worker]
@@ -59,7 +60,19 @@
 (def ^{:stratum 0} request
   [:map {:closed true} [:model/effect-id :uuid] [:model/input :string]])
 
+(def ^{:stratum 0} readiness-wait-ms
+  "How long a caller may wait for the readiness probe. It blocks that long when
+   a ledger does not answer, so at most a minute."
+  [:int {:min 1 :max 60000}])
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} readiness-settings
+  "`config/worker-model/readiness.edn`."
+  [:map {:closed true}
+   [:readiness/wait-ms readiness-wait-ms]
+   [:readiness/retry-budget-ms pos-int?]
+   [:readiness/retry-pause-ms pos-int?]])
 
 (def ^{:stratum 1} profile
   [:map {:closed true}

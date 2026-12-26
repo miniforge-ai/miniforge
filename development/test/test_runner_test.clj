@@ -42,7 +42,8 @@
    "../../components/gate/test"
    "../../components/phase-software-factory/test"
    "../../components/subprocess/test"
-   "../../components/llm/test"])
+   "../../components/llm/test"
+   "../../components/model-gateway/test"])
 
 (def ^{:stratum 0} previously-unrun
   "Project tests the hand-written list never named."

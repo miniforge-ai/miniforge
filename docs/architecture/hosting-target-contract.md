@@ -206,16 +206,17 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: two fixtures check an adapter. `run-conformance`
+5. Conformance: three fixtures check an adapter. `run-conformance`
    (`ledger-store` interface) checks any `LedgerStore`: writers race for
    one revision, and one must win. `run-publication-conformance`
    (`artifact` interface) checks any `PublicationStorage`: callers race to
-   store one record, and one must win. The adapter's owner supplies how to
+   store one record, and one must win. `run-store-conformance` (`artifact`
+   interface) checks any `ArtifactStore`: what it confirms on `close` must
+   be there when it is opened next. The adapter's owner supplies how to
    reopen a store, cut it off from its storage, and write as another
    identity. Without those, their checks are unrun, so the memory ledger
-   and the in-memory publication fake cannot qualify a target. The
-   `ArtifactStore` fixture is planned. An object-store adapter then
-   qualifies by passing them.
+   and the in-memory publication fake cannot qualify a target. An
+   object-store adapter qualifies by passing them.
 
 ### 4. Key custody
 
@@ -304,7 +305,9 @@ Where miniforge sends the events it must keep outside its own process.
    check that did not run, are unrun and keep the gate from passing.
 6. A need whose fixture the suite does not run yet has one unrun criterion,
    so no target passes before the suite covers every need. Today it runs
-   the fixtures for key custody and the audit sink.
+   the fixtures for the ledger store, publication storage, key custody and
+   the audit sink. The cluster, the image registry and the artifact store
+   are still to join.
 7. Each result names its adapter, and records whether that is a miniforge
    local adapter or the target owner's. A run against local adapters
    qualifies the local target only.

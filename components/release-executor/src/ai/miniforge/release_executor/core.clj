@@ -199,20 +199,20 @@
     "_No test artifacts available._"))
 
 (defn- ^{:stratum 0} format-review-decision
-  "Format review decision, summary, and any unresolved non-blocking warnings
-   from review artifacts as markdown."
+  "Format review decision, summary, and the findings the PR records (see
+   metadata/format-review-findings) from review artifacts as markdown."
   [review-artifacts]
   (if (seq review-artifacts)
-    (let [latest       (last review-artifacts)
-          decision     (:review/decision latest)
-          summary      (:review/summary latest)
-          known-issues (metadata/format-known-issues (:review/warnings latest))]
+    (let [latest   (last review-artifacts)
+          decision (:review/decision latest)
+          summary  (:review/summary latest)
+          findings (metadata/format-review-findings latest)]
       (str (when decision
              (str (msg/t :pr/decision {:decision (name decision)}) "\n"))
            (when (and summary (not (str/blank? summary)))
              (str "\n" summary))
-           (when known-issues
-             (str "\n\n" known-issues))))
+           (when findings
+             (str "\n\n" findings))))
     "_No review artifacts available._"))
 
 (defn- ^{:stratum 0} looks-like-structured-pr-body?
