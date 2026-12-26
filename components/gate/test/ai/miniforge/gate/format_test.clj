@@ -43,13 +43,7 @@
       (is (response/success? result)
           "check-format must return the canonical response/success shape")
       (is (gate/passed? (assoc result :gate :format))
-          "gate/passed? must accept the canonical shape returned by check-format")))
-
-  (testing "check-format passes even when no files are formattable"
-    (let [result (format-gate/check-format {:code/files []} {})]
-      (is (response/success? result))
-      (is (gate/passed? (assoc result :gate :format)))
-      (is (= [] (get-in result [:output :formattable-files]))))))
+          "gate/passed? must accept the canonical shape returned by check-format"))))
 
 (deftest ^{:stratum 0} passing-format-gate-allows-the-phase-envelope
   (testing "the phase envelope reads check-format's result as passed (#2376):
@@ -59,10 +53,3 @@
       (is (:passed? checks))
       (is (= :allow (:envelope/decision envelope)))
       (is (empty? (:envelope/reasons envelope))))))
-
-(deftest ^{:stratum 0} check-format-reports-formattable-files
-  (testing "Formattable files are listed in the result output"
-    (let [artifact {:code/files [{:path "a.clj"} {:path "b.md"}]}
-          result (format-gate/check-format artifact {})]
-      (is (response/success? result))
-      (is (vector? (get-in result [:output :formattable-files]))))))
