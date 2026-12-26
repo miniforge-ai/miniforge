@@ -29,13 +29,14 @@
 
 ;; Stateful cache operations
 ;; Cache atom holding :files (`cache-key` → content), :mtimes (`cache-key` →
-;; epoch-ms of the file when its content was cached, for write-invalidation), :misses
+;; epoch-ms of the file when its content was cached, for write-invalidation),
+;; :names (paths that reach a file through a symlink, see `record-name!`), :misses
 ;; (recorded cache misses), and :reads (every context_read resolution, hit or
 ;; miss — the recorded-flows half of the Codex SPEC §7.4 blackboard contract:
 ;; whether an agent consulted a pinned artifact must be an answerable
 ;; question).
 (defonce ^{:stratum 0} cache-state
-  (atom {:files {} :mtimes {} :misses [] :reads [] :answers []
+  (atom {:files {} :mtimes {} :names #{} :misses [] :reads [] :answers []
          :source-root nil :artifact-dir nil :workdir nil}))
 
 (def ^{:stratum 0} ^:private persistent-cache-relpath ".miniforge/context-cache.edn")
@@ -106,7 +107,7 @@
 (defn ^{:stratum 1} reset-state!
   "Reset cache state. Intended for test isolation."
   []
-  (reset! cache-state {:files {} :mtimes {} :misses [] :reads [] :answers []
+  (reset! cache-state {:files {} :mtimes {} :names #{} :misses [] :reads [] :answers []
                        :source-root nil :artifact-dir nil :workdir nil}))
 
 (defn ^{:stratum 1} set-workdir!
@@ -228,17 +229,28 @@
     (when (confined-path root path)
       (cache-key root path))))
 
+(defn ^{:stratum 2} record-name!
+  "Remember `path`, as named from `root`, when it reaches its file through a
+   symlink: the file's `cache-key` is another name, and a glob can match either.
+   `.`, `..` and an absolute path are taken out, so they make no name of their
+   own."
+  [root path]
+  (let [lexical #(.normalize (.toAbsolutePath (.toPath ^java.io.File %)))
+        name    (str/join "/" (.relativize (lexical (io/file root)) (lexical (from-root root path))))]
+    (when-not (or (= name (cache-key root path)) (str/starts-with? name "../"))
+      (swap! cache-state update :names conj name))))
+
 (defn ^{:stratum 2} save-cache!
   "Persist the accumulated in-memory cache (pre-populated + read-through
-   additions, with mtimes) to the worktree-resident cross-phase cache file so
+   additions, with mtimes and names) to the worktree-resident cross-phase cache file so
    the NEXT phase's server loads it. No-ops without a source-root, through
    a link (`persistent-cache-path`) or when nothing is cached. Best-effort:
    a write failure is logged, not thrown."
   []
-  (let [{:keys [source-root files mtimes]} @cache-state]
+  (let [{:keys [source-root files mtimes names]} @cache-state]
     (when-let [path (and (seq files) (persistent-cache-path source-root))]
       (try
-        (write-edn-atomically! path {:files files :mtimes mtimes})
+        (write-edn-atomically! path {:files files :mtimes mtimes :names names})
         (binding [*out* *err*]
           (println (msg/t :cache/saved {:count (count files) :path path})))
         (catch Exception e

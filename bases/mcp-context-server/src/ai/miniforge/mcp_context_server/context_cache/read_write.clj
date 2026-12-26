@@ -60,7 +60,9 @@
   [path target content]
   (io/make-parents target)
   (spit target content)
-  (let [key (state/cache-key (state/write-root) path)]
+  (let [root (state/write-root)
+        key  (state/cache-key root path)]
+    (state/record-name! root path)
     (swap! state/cache-state #(-> %
                                   (assoc-in [:files key] content)
                                   (assoc-in [:mtimes key] (.lastModified (io/file target)))))))
@@ -74,6 +76,16 @@
                 (when-let [key (state/source-key path)]
                   [key value])))
         entries))
+
+(defn ^{:stratum 0} cached-key
+  "The name to look for `path`'s content under in the cache, or nil for a path
+   outside source-root. The worktree's symlinks come first: a file changed
+   there is cached under the name they lead to, and source-root may lack the
+   link."
+  [path]
+  (when-let [key (state/source-key path)]
+    (let [in-worktree (state/cache-key (state/write-root) path)]
+      (if (state/cache-get in-worktree) in-worktree key))))
 
 (defn ^{:stratum 0} utf-8-content
   "The text of file `f`, or nil when its bytes are not UTF-8. Decoding those
@@ -101,7 +113,8 @@
    Entries go under their `state/cache-key`. Those whose path lands outside
    source-root are dropped: a cache persisted before reads were confined can
    still hold them, and a fresh cached entry is served without touching the
-   disk."
+   disk. A path that is a symlink to its file stays one of the file's names
+   (`state/record-name!`)."
   ([artifact-dir] (load-cache! artifact-dir nil))
   ([artifact-dir source-root]
    (swap! state/cache-state assoc :source-root source-root :artifact-dir artifact-dir)
@@ -115,7 +128,8 @@
            pre-mtimes (reduce-kv (fn [m p _] (assoc m p (file-mtime p))) {} pre-files)
            mtimes     (select-keys (merge (keyed (get persistent :mtimes {})) pre-mtimes)
                                    (keys files))]
-       (swap! state/cache-state assoc :files files :mtimes mtimes)
+       (swap! state/cache-state assoc :files files :mtimes mtimes :names (set (:names persistent)))
+       (run! #(state/record-name! (state/source-root) %) (mapcat (comp keys :files) [persistent prepop]))
        (when (seq files)
          (binding [*out* *err*]
            (println (msg/t :cache/loaded {:count (count files)})))))
@@ -145,6 +159,16 @@
         disk   (file-mtime key)]
     (boolean (and cached disk (> disk cached)))))
 
+(defn ^{:stratum 1} named-files
+  "The cached files with their content, once under each name they were reached
+   by (`state/record-name!`), for a glob to match."
+  []
+  (into (state/cached-files)
+        (keep (fn [name]
+                (when-let [content (some-> (cached-key name) state/cache-get)]
+                  [name content])))
+        (:names @state/cache-state)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Read-through cache: resolve content from cache or filesystem
@@ -156,13 +180,14 @@
    staleness-driven refresh. Returns content string or nil, and nil
    without consulting the cache for a path outside source-root."
   [path]
-  (when-let [key (state/source-key path)]
+  (when-let [key (cached-key path)]
     (let [cached (state/cache-get key)]
+      (state/record-name! (state/source-root) path)
       (if (and cached (not (cache-stale? key)))
         (do (state/record-read! path :cache)
             cached)
         (try
-          (let [content (slurp (state/resolve-source-path path))]
+          (let [content (slurp (state/resolve-source-path key))]
             (cache-put! key content)
             (when (nil? cached)
               (state/record-miss! "context_read" {:path path} (text/estimate-tokens content)))

@@ -102,13 +102,14 @@
 (defn- ^{:stratum 0} cache-new-files!
   "Cache files discovered by shell grep that aren't already cached.
    Records a miss for each newly cached file."
-  [results pattern-str known-files]
+  [results pattern-str]
   (doseq [path (distinct (map :path results))
           :let [key (state/source-key path)]
-          :when (not (contains? known-files key))]
+          :when (nil? (state/cache-get key))]
     (try
       (let [content (slurp (state/resolve-source-path path))]
         (read-write/cache-put! key content)
+        (state/record-name! (state/source-root) path)
         (state/record-miss! "context_grep" {:path path :pattern pattern-str}
                       (text/estimate-tokens content)))
       (catch Exception _ nil))))
@@ -120,7 +121,7 @@
   "Match cached paths, union with filesystem glob, record misses for
    files found only on disk. Returns a sequence of matched paths."
   [pattern]
-  (let [files         (state/cached-files)
+  (let [files         (read-write/named-files)
         cache-matches (sort (filter #(text/glob-matches? pattern %) (keys files)))
         fs-matches    (or (shell-glob pattern) [])
         cache-set     (set cache-matches)
@@ -133,11 +134,16 @@
 
 (defn ^{:stratum 1} grep-with-fallback
   "Search cached files first. On cache miss, fall back to ripgrep,
-   cache any newly discovered files, and record misses."
+   cache any newly discovered files, and record misses. Results name a file
+   as `target-path` does, or by the name `glob-filter` matched."
   [pattern-str target-path glob-filter]
-  (let [files         (state/cached-files)
-        target-key    (some-> target-path state/source-key)
-        searchable    (filter-cached-files files target-key glob-filter)
+  (let [target-key    (some-> target-path read-write/cached-key)
+        files         (cond
+                        target-key  (when-let [content (state/cache-get target-key)]
+                                      {target-path content})
+                        glob-filter (read-write/named-files)
+                        :else       (state/cached-files))
+        searchable    (filter-cached-files files target-path glob-filter)
         cache-results (search-cached-files searchable pattern-str)]
     (cond
       (and target-path (nil? target-key))
@@ -149,7 +155,7 @@
       :else
       (let [rg-results (or (shell-grep pattern-str target-path glob-filter) [])]
         (if (seq rg-results)
-          (do (cache-new-files! rg-results pattern-str files)
+          (do (cache-new-files! rg-results pattern-str)
               rg-results)
           (do (state/record-miss! "context_grep"
                             {:pattern pattern-str :path target-path
