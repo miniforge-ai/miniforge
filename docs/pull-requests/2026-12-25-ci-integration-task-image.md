@@ -31,19 +31,43 @@ hand.
 3. Two cases of `kubernetes_pod_images_test` still skip, since their images are neither built nor pulled here: its
    `:clojure` image case, and its init-container case, which uses the Kubernetes default image
    (`docker.io/library/alpine:latest`, `kubernetes-defaults.edn`).
+4. `capsule_git_workdir_test.clj`: a helper, `server-ip`, picks the address the test's git HTTP server listens
+   on. On Linux it is 0.0.0.0: under rootless Podman 5 with pasta, as on the runner, `host.containers.internal`
+   reaches the host's own address and not its loopback, so the capsule's clone was refused. Elsewhere it stays
+   127.0.0.1: on macOS the Podman machine forwards that name to the Mac's loopback, and a wider listener would
+   open the test's server to the LAN and can raise the firewall's incoming-connection prompt mid-run.
 
 ## Testing Plan
 
 1. The workflow parses as YAML, and the step's `bb -e` gives `docker.io/miniforge/task-runner:latest` and an
    existing Dockerfile path.
-2. This PR's own CI run is the first Linux run of these three tests. Its `integration-output.log` shows whether
-   each ran or skipped, and whether it passed. Locally, on macOS with rootful Podman 5.8.3, the image is present
-   and the tests run.
+2. This PR's CI runs are the first Linux runs of these three tests; each run's `integration-output.log` shows
+   whether each ran or skipped, and whether it passed. Locally, on macOS with rootful Podman 5.8.3, the image is
+   present and the tests run.
+
+### Results
+
+1. First CI run (run 51874011747, ubuntu-26.04 runner, rootless Podman 5.7.0), at commit 56e8f77360:
+   1. The build step took 30 s, from 01:13:04 to 01:13:34, including the alpine base pull and the two CLI
+      downloads.
+   2. `capsule_session_mount_test` ran and passed, in 6.4 s.
+   3. `kubernetes_pod_images_test` ran its `:minimal` case, which passed. Its `:clojure` and init-container cases
+      printed `SKIP`, as Changes item 3 says. The namespace took 0.3 s.
+   4. `capsule_git_workdir_test` ran and failed, in 10.5 s: the capsule's `git clone` of
+      `http://host.containers.internal:<port>/repo.git` could not connect. Changes item 4 is the fix.
+   5. The project integration step took 59.5 min, against 42.9 min on the last green main run before it. The
+      three tests account for 17 s of that. The rest is spread across namespaces that do not use the image, the
+      slowest of them 30 to 60 percent slower than on main, which points to a slower runner.
+2. The failure reproduced in the Podman machine, as a non-root user with Podman 5.8.3 and pasta 2026-01-20:
+   through pasta's host address, 169.254.1.2, a server on 127.0.0.1 refused the connection and a server on every
+   interface answered.
+3. With `server-ip`, `capsule_git_workdir_test` passes on macOS with rootful Podman 5.8.3, its server on
+   127.0.0.1 as before: 1 test, 7 assertions. The next CI run shows the Linux side.
 
 ## Deployment Plan
 
 CI only. Each `test` job builds the image once, which adds its build time, mostly `apk add` and the two pinned
-CLI downloads.
+CLI downloads: 30 s on the first run.
 
 ## Related Issues/PRs
 
@@ -53,4 +77,5 @@ CLI downloads.
 
 1. [x] The image name and Dockerfile come from `runtime/images.edn`, their one canonical location.
 2. [x] No new image or download: the base, Claude Code and Codex builds are already pinned in the Dockerfile.
-3. [ ] CI shows the three tests running on Linux.
+3. [x] CI shows the three tests running on Linux (run 51874011747).
+4. [ ] CI shows them passing on Linux.
