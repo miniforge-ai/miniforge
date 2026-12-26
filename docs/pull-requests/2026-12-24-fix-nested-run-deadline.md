@@ -161,10 +161,21 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    `drains-settled?` gives the output readers one settle window between
    them, and `wait-before-deadline-ms` ends that window, and the wait for
    a timed-out process, by the deadline.
+
+Its review of b8184f098f found one more, fixed here. `run-git` gave git
+the whole time left, and `run-bounded` then waited up to its 2 s grace
+between SIGTERM and SIGKILL. So a git step that ignored SIGTERM ran up to
+2 s past the deadline (thread 5062560080). The grace now comes out of the
+time left: `:merge-git-stop-grace-ms`, 2000, or half the time left when
+that is less. Git still gets SIGTERM before the deadline, and time to
+remove its lock files, and SIGKILL at the deadline.
 8. `workflow/dag_merge_git.clj`: `*deadline-ms*`, bound by
    `dag-sub-workflow/merge-parents` from the run's time limit. With it
-   bound, `run-git` runs git through `subprocess/run-bounded` with the
-   time left, and not at all once it has passed, returning exit -1.
+   bound, `run-git` runs git through `subprocess/run-bounded`, and not at
+   all once it has passed, returning exit -1. The stop's grace between
+   SIGTERM and SIGKILL, `runner-defaults/merge-git-stop-grace-ms` or half
+   the time left when less, comes out of the time left, so git is killed
+   by the deadline.
    Without it, git runs as before. The workflow component now lists
    `subprocess` in its deps.
 9. `workflow/merge_resolution.clj`: its private `run-git` copy is gone;
@@ -179,7 +190,9 @@ fix is its own PR off main, `fix/llm-http-cancel`:
 12. `config/workflow/runner/defaults.edn`: `:merge-cleanup-grace-ms`,
     10000. `runner-defaults/merge-cleanup-grace-ms` reads it, and
     `runner-defaults-resource/defaults-schema`, which #3328 checks at
-    load, gives it as an int.
+    load, gives it as an int. `:merge-git-stop-grace-ms`, 2000, read by
+    `runner-defaults/merge-git-stop-grace-ms`; the schema gives it as a
+    whole number of milliseconds, 0 or more.
 
 A DAG task's run still runs in a local worktree, not a capsule, because
 `task-sub-opts` passes no `:execution-mode`. That is unchanged here: the
@@ -304,11 +317,34 @@ After the review of 0d3103b8bf:
 4. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+After the review of b8184f098f:
+
+1. In `projects/miniforge`, `dag-merge-deadline-integration-test` passes
+   3 runs of 3. Its two new tests wait on real git processes:
+   `test-merge-git-that-ignores-sigterm-is-killed-by-the-deadline`, at 4 s
+   and 400 ms left, takes 4.95 s, and
+   `test-merge-git-gets-sigterm-and-time-to-clean-up-before-the-deadline`
+   2.33 s. Each ends by its deadline plus `scheduling-slack-ms`, 1 s. The
+   passed-deadline case now checks that `run-bounded` is never called,
+   and a new case checks that `git --version` still runs with 1.5 s
+   left, less than the grace.
+2. `runner-defaults-test`'s new
+   `test-a-merge-git-stop-grace-that-is-not-a-whole-number-of-ms-fails-the-load`
+   takes 3.5 ms.
+3. Each mutant was caught: the grace added past the deadline, 1 failure;
+   SIGKILL at once after SIGTERM, 1; the grace not capped at half the
+   time left, 2; git started past the deadline, 2; the schema taking any
+   int, 2; the schema refusing 0, 1. With each restored, 0 failures.
+4. The 23 brick and 7 project namespaces of the earlier runs pass, 3
+   runs of 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
+   passes and changes no file.
+
 ### Size
 
-This PR is 834 reportable lines against main, over the 600-line
-budget. It was 698 before the review of 0d3103b8bf, whose two fixes and
-their tests add 136. It was 554 before the review of c273d40ab3, whose
+This PR is 912 reportable lines against main, over the 600-line
+budget. It was 834 before the review of b8184f098f, whose fix and its
+tests add 78. It was 698 before the review of 0d3103b8bf, whose two
+fixes and their tests added 136. It was 554 before the review of c273d40ab3, whose
 two fixes and their tests added 122, and naming the new tests' numbers
 29. Each fix closes a gap in this PR's own deadline checks, so it stays
 with the code it fixes. The two gaps that are on main went to
