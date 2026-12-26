@@ -217,7 +217,8 @@
    Runs git clone, at env-config's :branch or, with none, at the remote's
    default (`clone-command`), and configures git identity. The result's
    :base-branch is that branch, read from the clone when none was named
-   (`cloned-base-branch`), never a fixed \"main\".
+   (`cloned-base-branch`), never a fixed \"main\". An error there names
+   the repository by the URL the clone used.
    Returns a result map with bootstrap metadata. No-op success when
    repo-url is nil (local mode / pre-existing workspace).
    Uses config-based token resolution (profile + env fallback) rather than
@@ -263,7 +264,7 @@
                       #(cloned-base-branch branch
                                            (when-not branch
                                              (exec! (into ["git" "-C" workdir] checked-out-branch-command)))
-                                           repo-url)))
+                                           clone-url)))
           merged (chain-container-command
                   base
                   ;; The branch the clone checked out, its default included.
