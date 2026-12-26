@@ -27,6 +27,10 @@
 (def ^{:stratum 0} ^:private empty-cargo-run
   "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n")
 
+(def ^{:stratum 0} ^:private clojure-failure
+  "What clojure.test prints for a failed test, before its summary."
+  "FAIL in (t1) (a_test.clj:3)\nexpected: 1\n")
+
 (def ^{:stratum 0} ^:private compile-error
   "Syntax error compiling at (a/b.clj:3:1).")
 
@@ -107,6 +111,7 @@
    ["pytest, over a minute" "=== 40 passed, 3 warnings in 75.21s (0:01:15) ===\n" 40]
    ["pytest, expected failures" "=== 1 passed, 1 xfailed, 1 xpassed in 0.02s ===\n" 2]
    ["pytest 4" "=== 3 passed in 0.12 seconds ===\n" 3]
+   ["pytest whose test prints a banner" "!!! setup complete !!!\n=== 2 passed in 0.01s ===\n" 2]
    ["Jest"
     (str "PASS ./sum.test.js\n\nTest Suites: 1 passed, 1 total\n"
          "Tests:       1 skipped, 2 todo, 5 passed, 8 total\n"
@@ -134,9 +139,17 @@
     "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
     7]
    ["Cargo, then clojure.test" (str cargo-run clojure-run) 7]
+   ["clojure.test whose test prints Cargo's error"
+    (str "error: test failed, to rerun pass `--lib`\n" clojure-run)
+    5]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
+   ["pytest, then Cargo with no tests" (str "=== 10 passed in 0.10s ===\n" empty-cargo-run) 10]
+   ["Cargo whose test prints a clojure.test failure" (str clojure-failure cargo-run) 7]
+   ["go test -v with every test skipped, then go test"
+    "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\nok  \tacme/web\t0.010s\n"
+    1]
    ["pytest, then Jest" "=== 2 passed in 0.01s ===\nTests:       5 passed, 5 total\n" 7]
-   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\n" 2]
+   ["pytest, then a linter" "=== 2 passed in 0.01s ===\n0 failures, 0 errors.\nTotal Errors 1 error, fixed\n" 2]
    ["go test, then pytest" "ok  \tacme/pay\t0.012s\n=== 2 passed in 0.01s ===\n" 3]])
 
 (def ^{:stratum 1} ^:private broken-runs
@@ -144,6 +157,8 @@
   [["pytest, a plugin that crashed" "INTERNALERROR> RuntimeError: boom\n\n=== 2 passed in 0.02s ===\n"]
    ["pytest, stopped by a test"
     "!!!!!!!!!!!! _pytest.outcomes.Exit: db is down !!!!!!!!!!!!!\n=== 1 passed in 0.02s ===\n"]
+   ["pytest, stopped from the keyboard" "!!!! KeyboardInterrupt !!!!\n=== 1 passed in 0.02s ===\n"]
+   ["pytest, stopped by a plugin" "!!!! Interrupted: disk is full !!!!\n=== 1 passed in 0.02s ===\n"]
    ["pytest, then a Jest suite that did not load"
     "=== 2 passed in 0.01s ===\nTest Suites: 1 failed, 1 total\nTests:       0 total\n"]
    ["Cargo passed, then a Jest suite did not load"
@@ -162,6 +177,9 @@
    ["Cargo, a test binary that crashed"
     (str "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n"
          "running 1 test\nerror: test failed, to rerun pass `--test crash`\n")]
+   ["Cargo crashed before any summary, then pytest passed"
+    "running 1 test\nerror: test failed, to rerun pass `--lib`\n=== 2 passed in 0.01s ===\n"]
+   ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed"
     (str cargo-run "error: test failed, to rerun pass `--test crash`\n" clojure-run)]])
@@ -224,11 +242,13 @@
       (is (tests-pass? (entered output 0))))))
 
 (deftest ^{:stratum 1} test-printed-text-does-not-hide-a-stopped-clojure-run
-  (doseq [exit-code [killed-exit 0]]
+  (doseq [before    ["1 passed in 0.02s\n" cargo-run]
+          exit-code [killed-exit 0]]
     (testing (str "given a clojure.test run stopped after a failure, and exit " exit-code " → that failure")
-      (let [parsed (verify/parse-test-output "1 passed in 0.02s\nFAIL in (t1) (a_test.clj:3)\nexpected: 1\n"
-                                             exit-code)]
+      (let [output (str before clojure-failure)
+            parsed (verify/parse-test-output output exit-code)]
         (is (false? (:passed? parsed)))
+        (is (= output (:output parsed)))
         (is (= 1 (:fail-count parsed)))
         (is (= ["t1"] (map :test (:failures parsed))))))))
 
