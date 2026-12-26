@@ -51,18 +51,20 @@
 (def ^{:stratum 0} in-place-files-script
   "A POSIX sh script printing each of its arguments, paths relative to the
    working directory, that names a regular file with one link at that very
-   path under the directory: `realpath` (links followed) resolves it to
-   itself, and `find` (links not followed) sees a file with a link count of
-   1. A symbolic link, a path through a linked directory, a hard-linked
-   file, a directory or a submodule is left out, so a formatter that
-   rewrites in place writes only the changed file it was given. Each
-   printed path ends in a NUL. `./` keeps a name that starts with `-` from
-   being read as an option; the `x` sentinel keeps a resolved name's
-   trailing line breaks."
+   path under the directory: not itself a symbolic link, resolved by
+   `realpath` (links followed) to itself, and seen by `find` with a link
+   count of 1. A link, a path through a linked directory, a hard-linked
+   file, a directory, a submodule or a vanished path is left out, so a
+   formatter that rewrites in place writes only the changed file it was
+   given. Each printed path ends in a NUL. Once a path is a regular file,
+   `realpath` and `find` have no reason to fail on it, so either failing
+   ends the script nonzero, never with a list silently cut short. `./`
+   keeps a name that starts with `-` from being read as an option; the `x`
+   sentinel keeps a resolved name's trailing line breaks."
   (str "root=$(realpath .) || exit 1; "
-       "for p; do f=$(realpath \"./$p\" && printf x) || continue; f=${f%?x}; "
-       "[ \"$f\" = \"$root/$p\" ] && [ -n \"$(find \"./$p\" -prune -type f -links 1)\" ] && "
-       "printf '%s\\000' \"$p\"; done; exit 0"))
+       "for p; do [ -f \"./$p\" ] && [ ! -L \"./$p\" ] || continue; "
+       "f=$(realpath \"./$p\" && printf x) || exit 2; f=${f%?x}; [ \"$f\" = \"$root/$p\" ] || continue; "
+       "m=$(find \"./$p\" -links 1) || exit 2; [ -z \"$m\" ] || printf '%s\\000' \"$p\"; done; exit 0"))
 
 (defn- ^{:stratum 0} skipped
   "A pass carrying one warning: the check could not run."

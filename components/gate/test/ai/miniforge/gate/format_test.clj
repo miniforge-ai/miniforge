@@ -68,6 +68,16 @@
     (spit path text)
     path))
 
+(defn ^{:stratum 0} failing-find-env
+  "This process's environment with a `find` that always fails first on
+   PATH: as :execution/git-env, the gate's checks on the host run with it."
+  []
+  (let [bin  (str (Files/createTempDirectory "mf-format-bin" (make-array FileAttribute 0)))
+        find (io/file bin "find")]
+    (spit find "#!/bin/sh\nexit 1\n")
+    (.setExecutable find true)
+    (assoc (into {} (System/getenv)) "PATH" (str bin ":" (System/getenv "PATH")))))
+
 (deftest ^{:stratum 0} passing-format-gate-allows-the-phase-envelope
   (testing "a :format gate that could not run passes with a warning, and the
             phase envelope allows the phase"
@@ -198,3 +208,12 @@
       (is (= :format-failed (:type error)))
       (is (contains? error :check/unfinished))
       (is (str/includes? (:message error) "more output than the gate keeps")))))
+
+(deftest ^{:stratum 2} test-a-link-check-that-fails-denies
+  (let [[dir base] (attempt (config-edn rewrite))
+        ctx        (assoc (host-ctx dir) :execution/git-env (failing-find-env))
+        result     (check dir base ctx)]
+    (testing "given a find that fails → denied, with nothing rewritten"
+      (is (false? (:passed? result)))
+      (is (= :format-unlisted-changes (-> result :errors first :type)))
+      (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))

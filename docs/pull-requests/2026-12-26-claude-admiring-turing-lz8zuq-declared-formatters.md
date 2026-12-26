@@ -35,7 +35,7 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 | `components/gate/src/ai/miniforge/gate/format/check.clj` | New: the `:format` check. |
 | `components/gate/src/ai/miniforge/gate/format.clj` | The gate's registration, as `gate.lint`'s, checking with `format.check/check-format`. |
 | `components/gate/resources/config/gate/messages/en-US.edn` | `:format/description`, and the gate's messages for each outcome below. |
-| `components/gate/test/ai/miniforge/gate/format_test.clj` | 11 tests against temp git repos, with stand-in sh formatters, including changed links and a formatter that floods its output. |
+| `components/gate/test/ai/miniforge/gate/format_test.clj` | 12 tests against temp git repos, with stand-in sh formatters, including changed links, a failing link check, and a formatter that floods its output. |
 | `components/gate/test/ai/miniforge/gate/interface_test.clj` | #2376's test that `check-gates` counts a `response/success` result as passed now runs a stand-in gate: `:format` no longer returns that shape. |
 | `components/gate/test/ai/miniforge/gate/git_fixtures.clj`, `lint/finding_test.clj` | The fake capsule returns stderr, which the capsule runner reads its exit marker from, as a real capsule does. `finding_test` passes `lint-kind`. |
 | `docs/configuration.md` | New section, Repository linters and formatters, covering `:lint/linters` and `:format/formatters`. The list of configuration sources names them. |
@@ -88,7 +88,9 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
   follows the link, so the gate gives formatters only paths that `realpath` resolves to themselves and that `find`
   sees as regular files with one link, checked where the checkout is (host or capsule). It writes through a hard
   link the same way. Alpine's busybox, the capsule images' base, enables `find`'s `-type`, `-prune` and `-links`.
-  The check's output is NUL-separated, so a name ending in a carriage return is not read as another file's.
+  The check's output is NUL-separated, so a name ending in a carriage return is not read as another file's. Once a
+  path is a regular file and not a link, `realpath` and `find` have no reason to fail on it, so either failing ends
+  the check nonzero and the gate denies: a `find` without `-links` cannot let changes through unformatted.
   `:lint` does not write, and is unchanged.
 - A linter stopped for its output printed findings until then, so `:lint` keeps that a failure to repair. A
   formatter's output is not what it found, so `:format` marks the same ending unfinished. Each error kind now holds
@@ -96,12 +98,14 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 
 ## Testing Plan
 
-- `format_test`: 11 tests.
+- `format_test`: 12 tests.
   - Every behavior test fails or errors against #3453's gate: 19 failures and 4 errors.
   - The link and output-flood tests also fail on this PR's first head: a formatter overwrote a file outside the
     checkout and an unchanged tracked file, on the host and in the capsule, and a flooded run was not unfinished.
+  - The failing-link-check test fails on the second head (d93243d0): with a `find` that exits 1, the gate passed
+    without running the formatter.
   - The two passing-path tests also fail there, because #3453's gate returns `response/success`.
-- Under `LC_ALL=C.UTF-8`, 819 tests and 3386 assertions pass, with no failures. They cover:
+- Under `LC_ALL=C.UTF-8`, 820 tests and 3389 assertions pass, with no failures. They cover:
   - the gate brick's, phase-software-factory's, and the phase-registry test namespaces (85);
   - the `projects/miniforge` lint-redirect and lint integration tests, which drive implement's default gates.
 - `bb pre-commit` passed for each commit, run by hand: this clone has no git hooks installed.
