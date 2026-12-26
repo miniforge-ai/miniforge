@@ -43,6 +43,10 @@
   "a.txt with both sides' lines, as a resolver leaves it."
   "feature\nbase\n")
 
+(def ^{:private true :stratum 0} fake-key
+  "The key id that AWS's documentation uses as its example."
+  "AKIAIOSFODNN7EXAMPLE")
+
 (defn- ^{:stratum 0} commit-file!
   "Write `text` to `path` in `worktree`, commit everything there, as the
    resolver's commit does, and return the commit."
@@ -134,13 +138,15 @@
           (is (= (:pushed-sha data) (on-origin repo))))))))
 
 (deftest ^{:stratum 2} a-resolution-a-gate-refuses-stays-local-test
-  (testing "given a resolution that adds a credential → it is refused, stays in the worktree, and origin keeps the PR's head"
-    (with-conflict base-file
-      (fn [{:keys [worktree pr] :as repo}]
-        (let [result (resolve! repo #(commit-file! % "a.txt" (str resolved-text fake-credential "\n")))]
-          (is (= :fix-rejected (refusal result (git! worktree "rev-parse" "HEAD"))))
-          (is (not (str/includes? (pr-str result) fake-credential)))
-          (is (= (:pr/head-sha pr) (on-origin repo))))))))
+  (doseq [[given secret path text] [["a credential" fake-credential "a.txt" (str resolved-text fake-credential "\n")]
+                                    ["a literal with a key in it, which cannot be read" fake-key "c.edn" (str "#uuid \"" fake-key "\"")]]]
+    (testing (str "given a resolution that adds " given " → it is refused, stays in the worktree, and origin keeps the PR's head; the error does not repeat the secret")
+      (with-conflict base-file
+        (fn [{:keys [worktree pr] :as repo}]
+          (let [result (resolve! repo #(commit-file! % path text))]
+            (is (= :fix-rejected (refusal result (git! worktree "rev-parse" "HEAD"))))
+            (is (not (str/includes? (pr-str result) secret)))
+            (is (= (:pr/head-sha pr) (on-origin repo)))))))))
 
 (deftest ^{:stratum 2} a-commit-that-is-not-the-merge-is-refused-test
   (doseq [[given resolver] {"a commit on top of the resolution" #(do (resolution! %) (commit-file! % "c.txt" "c\n"))

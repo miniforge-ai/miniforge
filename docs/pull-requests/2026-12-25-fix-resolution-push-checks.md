@@ -44,6 +44,8 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
 6. `conflict-resolution.git/rev-parse` is removed. Only the old push used it.
 7. `release-executor` exports `config-hooks-failure`, the check its push already makes.
    `fix-stage/check-hooks` calls it for code that runs git before the push.
+8. `fix-loop/check-fix` redacts the message of a failed gate before it logs or returns
+   it. The syntax gate's message holds text from the file. The fix loop gets this too.
 
 ## Testing Plan
 
@@ -52,6 +54,7 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
    1. A resolution is pushed, both when the base is where it was and when it moved on.
    2. A resolution is pushed when the base already holds a credential-shaped line.
    3. A resolution that adds a credential is refused, and the error does not repeat it.
+      The same holds for one inside a literal that cannot be read.
    4. An extra commit, a merge of another commit, and no commit are each refused.
    5. A PR branch that moved on origin is not overwritten.
    6. No hook of the checkout runs. One that its git config defines is refused before the
@@ -60,10 +63,11 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
    though HEAD has a later one.
 3. The fix loop's own push tests pass unchanged, apart from the one call to
    `write-store!`.
-4. Ten changes to the code each made a new test fail: no negotiation, no parent check,
+4. Eleven changes to the code each made a new test fail: no negotiation, no parent check,
    no gates, hooks left on, the head commit left out of the store, one parent marked
    shallow, a lease on whatever origin has, the checkout measured from the base, the
-   base's texts not given to the gates, and no check of the config before them.
+   base's texts not given to the gates, no check of the config before them, and the
+   gates' message not redacted.
 
 ## Deployment Plan
 
