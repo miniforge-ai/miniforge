@@ -43,14 +43,22 @@
 
 (defn- ^{:stratum 0} keep-alive-command
   "The capsule's main process. With a time limit in milliseconds it is
-   `sleep` for that many seconds, rounded up: when it exits the container
-   stops, and every command running in it ends, so the capsule stops
-   itself once the limit has passed (N11 §2.2). Without a limit it runs
-   until the capsule is released."
+   `/bin/sleep` for that many seconds, rounded up: when it exits the
+   container stops, and every command running in it ends, so the capsule
+   stops itself once the limit has passed (N11 §2.2). Without a limit it
+   is `sleep infinity`, as before, and runs until the capsule is
+   released.
+
+   The limited keep-alive's path is absolute because an untrusted task
+   keeps its PATH (`untrusted-env-names`): a bare `sleep` would run the
+   first `sleep` that PATH names, which need not end by the limit. The
+   rounding cannot overflow, so the largest timeout `invalid-timeout?`
+   accepts still launches."
   [time-limit-ms]
   (let [ms-per-second 1000] ; `sleep` takes whole seconds
     (if time-limit-ms
-      ["sleep" (str (quot (+ time-limit-ms (dec ms-per-second)) ms-per-second))]
+      ["/bin/sleep" (str (cond-> (quot time-limit-ms ms-per-second)
+                           (pos? (rem time-limit-ms ms-per-second)) inc))]
       ["sleep" "infinity"])))
 
 (defn ^{:stratum 0} deadline-passed?

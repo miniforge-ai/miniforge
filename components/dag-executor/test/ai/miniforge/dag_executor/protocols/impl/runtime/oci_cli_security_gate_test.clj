@@ -50,6 +50,20 @@
    rounding tests go one millisecond past it."
   1000)
 
+(def ^{:stratum 0} ^:private sleep-path
+  "The time-limited keep-alive's absolute path."
+  "/bin/sleep")
+
+(def ^{:stratum 0} ^:private shadowing-path
+  "A task's PATH that puts a workspace directory, which could hold its own
+   `sleep`, before the system's."
+  "/workspace/bin:/usr/bin:/bin")
+
+(def ^{:stratum 0} ^:private largest-task-seconds
+  "The largest task timeout `invalid-timeout?` accepts: its milliseconds
+   fit a signed 64-bit long."
+  (quot Long/MAX_VALUE 1000))
+
 (defn- ^{:stratum 0} err-rules [r] (set (map :security/rule (get-in r [:error :data :security/findings]))))
 
 (def ^{:stratum 0} ^:private proxy-blanks
@@ -358,11 +372,27 @@
 (deftest ^{:stratum 1} test-a-keep-alive-of-part-seconds-sleeps-the-next-whole-second
   (testing "given a limit that is not whole seconds → the next whole second,
             so the capsule never stops before the limit"
-    (is (= ["sleep" "2"]
+    (is (= [sleep-path "2"]
            (:command (oci-gate/build-launch-plan valid-digest
                                                  {:time-limit-ms (inc one-second-ms)}))))
-    (is (= ["sleep" "1"]
+    (is (= [sleep-path "1"]
            (:command (oci-gate/build-launch-plan valid-digest {:time-limit-ms one-second-ms}))))))
+
+(deftest ^{:stratum 1} test-the-keep-alive-ignores-the-tasks-path
+  (testing "given an untrusted task whose PATH puts its workspace first → the plan
+            keeps that PATH, and its keep-alive is sleep by absolute path"
+    (let [plan (oci-gate/build-launch-plan valid-digest {:time-limit-ms one-second-ms
+                                                         :env           {"PATH" shadowing-path}})]
+      (is (= shadowing-path (get-in plan [:env "PATH"])))
+      (is (= [sleep-path "1"] (:command plan))))))
+
+(deftest ^{:stratum 1} test-the-largest-accepted-task-timeout-gets-its-keep-alive
+  (testing "given the largest task timeout `invalid-timeout?` accepts, and no deadline
+            or limit → a plan whose keep-alive sleeps that many seconds"
+    (let [env-config (oci-gate/with-launch-time-limit (task-timeout largest-task-seconds) launch-ms)]
+      (is (not (oci-gate/invalid-timeout? env-config)))
+      (is (= [sleep-path (str largest-task-seconds)]
+             (:command (oci-gate/build-launch-plan valid-digest env-config)))))))
 
 (deftest ^{:stratum 1} build-launch-plan-passes-optional-fields-through-test
   (testing "optional plan fields thread from env-config when present"
@@ -377,7 +407,7 @@
                  :secrets-refs    ["ref-1"]})]
       (is (= :trusted (:trust-level plan)))
       (is (= 60000 (:time-limit-ms plan)))
-      (is (= ["sleep" "60"] (:command plan))
+      (is (= [sleep-path "60"] (:command plan))
           "the time limit bounds the keep-alive, so the capsule stops itself (N11 §2.2)")
       (is (= 1024 (:memory-limit-mb plan)))
       (is (= :none (:network-profile plan)))
@@ -654,7 +684,7 @@
             plan (first @launched)]
         (is (result/ok? r))
         (is (= deadline-lead-ms (limit)))
-        (is (= ["sleep" (str (quot deadline-lead-ms one-second-ms))] (:command plan)))))
+        (is (= [sleep-path (str (quot deadline-lead-ms one-second-ms))] (:command plan)))))
     (testing "given a slow image resolve, as after a pull → the time left after it"
       (is (result/ok? (acquire (+ start deadline-lead-ms) :resolve-ms pull-ms)))
       (is (= (- deadline-lead-ms pull-ms) (limit))))

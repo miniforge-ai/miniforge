@@ -44,6 +44,14 @@
   "A PID 1 that is neither."
   "bash")
 
+(def ^{:stratum 0 :private true} sidecar-image-keys
+  "Images `images/task-runner-images` lists that no task runs in: the
+   model gateway sidecar (:gateway) has no keep-alive as PID 1 and no
+   HEALTHCHECK. images.edn has no field that marks a task image, so the
+   sidecar is left out by name. PR #3342 removes it from
+   `task-runner-images`."
+  #{:gateway})
+
 (defn- ^{:stratum 0} healthcheck-command
   "The shell command of DOCKERFILE's HEALTHCHECK, its continuation lines
    joined."
@@ -68,7 +76,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-task-image-is-healthy-while-its-keep-alive-is-pid-1
-  (doseq [[image-key {:keys [dockerfile]}] (images/task-runner-images)
+  (is (seq (apply dissoc (images/task-runner-images) sidecar-image-keys)) "task images to check")
+  (doseq [[image-key {:keys [dockerfile]}] (apply dissoc (images/task-runner-images) sidecar-image-keys)
           :let [command (healthcheck-command (slurp (io/resource dockerfile)))]]
     (testing (str "given " image-key "'s HEALTHCHECK → it reads PID 1's name, and is
                   healthy for miniforge's keep-alive or the image's own CMD alone")

@@ -14,9 +14,9 @@ task timeout and MUST stop itself when it expires. An OCI capsule
 it lived until the run released it. This PR makes the capsule honour a
 time limit or a deadline when it is given one:
 
-1. `launch/build-launch-plan` makes the keep-alive `sleep <seconds>` when
-   env-config carries `:time-limit-ms`, rounded up to whole seconds, so
-   the capsule never stops before the limit. When `sleep` exits, the
+1. `launch/build-launch-plan` makes the keep-alive `/bin/sleep <seconds>`
+   when env-config carries `:time-limit-ms`, rounded up to whole seconds,
+   so the capsule never stops before the limit. When `sleep` exits, the
    container stops and every command in it ends. Without a limit the
    keep-alive is `sleep infinity`, as before.
 2. env-config may carry `:deadline-ms` instead, the epoch millisecond
@@ -129,10 +129,33 @@ Its fourth review found two more:
    gate, so the test ran a real `podman image inspect` (thread
    5054454282). It now stubs `resolve-image-digest!` and `image-env`.
 
+Its fifth review found two more, and CI found a third:
+
+1. The keep-alive ran `sleep` by name, which the runtime looks up on the
+   container's PATH, and an untrusted task keeps its PATH. A PATH that
+   names the workspace first could run the task's own `sleep`, which
+   need not end by the limit (thread 5058183492). The time-limited
+   keep-alive is now `/bin/sleep`, which every bundled task image has.
+   Without a limit it stays `sleep infinity`: nothing has to end by a
+   time there.
+2. Rounding the limit up to whole seconds added 999 ms first, which
+   overflowed for the largest task timeout `invalid-timeout?` accepts,
+   `(quot Long/MAX_VALUE 1000)` seconds, so that acquire failed
+   (thread 5058183506). The keep-alive now divides, then adds one second
+   when there is a remainder.
+3. `test-a-task-image-is-healthy-while-its-keep-alive-is-pid-1` checked
+   every image `task-runner-images` lists. On main that includes the
+   model gateway sidecar (:gateway, #3318), whose Dockerfile has no
+   HEALTHCHECK, so the test failed. images.edn has no field that marks a
+   task image, so the test leaves the sidecar out by name
+   (`sidecar-image-keys`), and checks that some image is left. PR #3342
+   removes the gateway from `task-runner-images`. images.edn and
+   `task-runner-images` do not change here.
+
 ## Changes in Detail
 
 1. `dag-executor` `oci_cli/launch.clj`: new private `keep-alive-command`,
-   `["sleep" "<seconds, rounded up>"]` for a limit and
+   `["/bin/sleep" "<seconds, rounded up>"]` for a limit and
    `["sleep" "infinity"]` without one. `build-launch-plan` uses it for
    `:command`.
 2. `dag-executor` `oci_cli/container.clj`: `create-container` drops the
@@ -348,6 +371,44 @@ and never pulls it. The merge keeps that order and this PR's: the task
 image is built, then its digest is resolved (only when the build is
 ok), then the clock is read and the gate runs (`gate-before-deadline`,
 given the resolved digest). A failed build ends the acquire as on main.
+
+### Fifth review
+
+1. `oci-cli-security-gate-test`:
+   `test-the-keep-alive-ignores-the-tasks-path` (new): a plan whose
+   PATH puts `/workspace/bin` first keeps that PATH, and its keep-alive
+   is `/bin/sleep`. `test-the-largest-accepted-task-timeout-gets-its-keep-alive`
+   (new): the largest accepted timeout passes `invalid-timeout?` and
+   gives a keep-alive of that many seconds. The three existing tests that
+   check a time-limited keep-alive now expect `/bin/sleep`; that
+   expected argv is their only change, so they keep their names.
+2. `oci-cli-test`: the time-limited plan fixture and its `--entrypoint`
+   expectation say `/bin/sleep`, the only change, so the test keeps its
+   name.
+3. `keep-alive-path-integration-test` (new, project test: it waits a
+   second): the plan's keep-alive, run through `env` with a PATH whose
+   first directory holds a `sleep` that runs 30 s whatever it is asked,
+   ends within 5 s and exits 0.
+4. `task-image-healthcheck-integration-test`: as item 3 of the fifth
+   review above.
+5. Mutants, each must be caught: the time-limited keep-alive by name;
+   the rounding that adds 999 first; the sidecar checked.
+
+Results: the eight namespaces the change touches, the two project
+tests among them, ran 150 tests and 642 assertions, with 0 failures and
+0 errors. The keep-alive test took 1017 ms, the healthcheck test 72 ms,
+and the two new gate tests under 1 ms. Mutants, all caught: the
+keep-alive by name, 7 failures and 1 error, in the shadowing test and
+the three gate tests that expect `/bin/sleep`; the rounding that adds
+999 first, 1 error, the overflow, in the largest-timeout test; the
+sidecar checked, 1 failure and 3 errors, as in CI. clj-kondo: 0 errors,
+0 warnings on the five files. `bb lint:stratum-files` passes and changes
+no file.
+
+The shadowing test's error under the first mutant came from reading the
+exit value of a process still running. It now reads the exit value
+only once the process has ended, and the run on the merge of main
+below covers that change.
 
 No test starts a real capsule.
 

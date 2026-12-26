@@ -177,7 +177,7 @@
 (def ^{:stratum 0} ^:private time-limited-plan
   "A launch plan with a two-minute time limit and the keep-alive command
    `launch/build-launch-plan` derives from it."
-  {:time-limit-ms 120000 :command ["sleep" "120"]})
+  {:time-limit-ms 120000 :command ["/bin/sleep" "120"]})
 
 ;; ============================================================================
 ;; acquisition timeout — production-side guard against stuck Docker
@@ -1198,7 +1198,7 @@
         (let [args (capture-create-container-args
                     (descriptor-for-kind kind)
                     :execution-plan time-limited-plan)]
-          (is (= ["--entrypoint" "sleep" "alpine" "120"] (take-last 4 args)))
+          (is (= ["--entrypoint" "/bin/sleep" "alpine" "120"] (take-last 4 args)))
           (is (not-any? #{"--stop-timeout"} args))))
 
       (testing "  given no plan → the container keeps running until released"
