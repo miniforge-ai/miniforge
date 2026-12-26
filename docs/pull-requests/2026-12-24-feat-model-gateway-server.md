@@ -13,7 +13,7 @@ Adds the model gateway's HTTP server and its entry point, which complete the pro
 relays every accepted request on its own thread through #3329's relay. The entry point waits for the secret the
 executor delivers, refuses to start without a usable one, and prints one EDN evidence line per request. On the
 runtime's stop signal it drains and prints a last line with the request count, so release can tell whether it
-read every line (#3359). Stacked on #3329.
+read every line (#3359). It builds on #3329, now merged.
 
 ## Motivation
 
@@ -23,7 +23,7 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 
 ### Size
 
-This PR is 952 reportable lines against #3329, 352 over the 600-line budget. The reviewed server and entry point
+This PR is 952 reportable lines against main, 352 over the 600-line budget. The reviewed server and entry point
 came to 476. Seven later commits and the Annex A edit added the rest:
 
 1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
@@ -207,9 +207,9 @@ No runtime change: nothing starts the gateway yet.
 
 1. #3315 — N11-delta-2 §5.8 spec. #3359, merged, adds the drain and the drained line this PR implements, and put
    Annex A on main; each gateway PR updates it for what it adds.
-2. #3325, merged — request and response rules; #3329 — the relay; this PR is stacked on #3329.
+2. #3325, merged — request and response rules; #3329, merged — the relay, which this PR builds on.
 3. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
-4. #3348 — the sidecar's release, which stops the sidecar and checks the drained line.
+4. #3348 — starts and releases the sidecar; #3376 — makes its release stop the sidecar and check the drained line.
 
 ## Checklist
 
