@@ -75,7 +75,14 @@
     (doseq [bad [(dissoc @rules/helper-rules :fix-helpers/git-options)
                  (assoc @rules/helper-rules :fix-helpers/extra [])
                  (assoc @rules/helper-rules :fix-helpers/interpreters "sh")
-                 (assoc-in @rules/helper-rules [:fix-helpers/code-options :long] [""])]]
+                 (assoc-in @rules/helper-rules [:fix-helpers/code-options :long] [""])
+                 (assoc @rules/helper-rules :fix-helpers/ssh-refused-options "")
+                 (assoc @rules/helper-rules :fix-helpers/interpreters [" "])
+                 (assoc-in @rules/helper-rules [:fix-helpers/code-options :long] ["\t"])
+                 (assoc-in @rules/helper-rules [:fix-helpers/code-options :short] " ")
+                 (assoc @rules/helper-rules :fix-helpers/ssh-argument-options " ")
+                 (assoc @rules/helper-rules :fix-helpers/ssh-config-keys {"Port" :command})
+                 (assoc @rules/helper-rules :fix-helpers/ssh-config-keys {" " :value})]]
       (is (thrown? Exception (rules/checked-rules (pr-str bad))) (pr-str (keys bad))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -180,8 +187,22 @@
                        ["filter.a\u2028b.clean" "scripts/x"]
                        ["remote.a\u2028b.url" "ext::sh -c x"]
                        ["url.ext::a\u2028b.insteadof" "https://example.invalid/"]
-                       ["remote.origin.vcs" "git-lfs"]]]
-                                 (is (sut/refused? c k v) (pr-str [k v])))
+                       ["remote.origin.vcs" "git-lfs"]
+                       ["core.sshcommand" "ssh -o ProxyCommand=nc"]
+                       ["core.sshcommand" "ssh -vF /etc/ssh/ssh_config"]
+                       ["core.sshcommand" "ssh -voProxyCommand=nc"]
+                       ["core.sshcommand" "ssh -o ProxyCommand nc"]
+                       ["core.sshcommand" "ssh -o proxycommand=nc"]
+                       ["core.sshcommand" "ssh -o PermitLocalCommand=yes"]
+                       ["core.sshcommand" "ssh -p 22 -o"]
+                       ["core.sshcommand" (str "ssh -o IdentityFile=" base "/repo/key")]
+                       ["core.sshcommand" "ssh -o IdentityFile scripts/key"]
+                       ["core.sshcommand" (str "ssh -oUserKnownHostsFile=" base "/gitdir/known")]
+                       ["core.sshcommand" "ssh -o IdentityFile=id_key"]
+                       ["core.sshcommand" "ssh -o UserKnownHostsFile known"]
+                       ["core.sshcommand" "ssh git@example.invalid -F /etc/ssh/x"]
+                       ["filter.x.clean" (str base "/opt/gh -vFx.js")]]]
+          (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-each-listed-rule-refuses-a-helper
@@ -258,8 +279,14 @@
                        ["filter.x.clean" (str base "/bin/stdbuf -o0 " base "/bin/python3 " base "/opt/tools/helper.py")]
                        ["alias.l" "!git log --oneline"]
                        ["filter.x.clean" (str base "/opt/tools/../gh")]
+                       ["filter.x.clean" (str base "/opt/tools/../gh")]
                        ["core.sshcommand" "ssh -oIdentityFile=~/.ssh/id_ed25519"]
-                       ["core.sshcommand" (str "ssh -i" base "/.ssh/id_ed25519")]]]
+                       ["core.sshcommand" (str "ssh -i" base "/.ssh/id_ed25519")]
+                       ["core.sshcommand" "ssh -v -p 22 -i/opt/keys/id_ed25519"]
+                       ["core.sshcommand" "ssh -o IdentitiesOnly=yes -i ~/.ssh/key"]
+                       ["core.sshcommand" "ssh -o IdentitiesOnly yes -o StrictHostKeyChecking=accept-new"]
+                       ["core.sshcommand" "ssh -voPort=22 -o UserKnownHostsFile=/dev/null"]
+                       ["core.sshcommand" (str "ssh -o identityfile " base "/.ssh/key")]]]
           (is (not (sut/refused? c k v)) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 

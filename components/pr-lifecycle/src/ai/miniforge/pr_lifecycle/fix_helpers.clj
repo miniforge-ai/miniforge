@@ -101,14 +101,6 @@
   [word]
   (boolean (re-find #"^~|/" (str word))))
 
-(defn ^{:stratum 0} option-value
-  "`word` without a leading `--option=` or one-letter `-x` prefix: what
-   a path joined to an option leaves."
-  [word]
-  (or (second (re-matches #"--[^=]+=(.+)" word))
-      (second (re-matches #"-[^-](.+)" word))
-      word))
-
 (defn ^{:stratum 0} interpreter?
   "True when `program`, a helper's first word, or `resolved`, its real
    path, has a base name one of the regexes `patterns` matches."
@@ -153,6 +145,10 @@
      :project-runners (mapv re-pattern (:fix-helpers/project-runners @rules/helper-rules))
      :git-programs (mapv re-pattern (:fix-helpers/git-programs @rules/helper-rules))
      :git-options  (:fix-helpers/git-options @rules/helper-rules)
+     :ssh-programs (mapv re-pattern (:fix-helpers/ssh-programs @rules/helper-rules))
+     :ssh-refused-options (set (:fix-helpers/ssh-refused-options @rules/helper-rules))
+     :ssh-argument-options (set (:fix-helpers/ssh-argument-options @rules/helper-rules))
+     :ssh-config-keys (into {} (map (fn [[k v]] [(str/lower-case k) v])) (:fix-helpers/ssh-config-keys @rules/helper-rules))
      :worktree     worktree
      :roots        roots
      :home         home
@@ -201,35 +197,65 @@
 
 (defn ^{:stratum 1} inside-word?
   "True when `word`, an argument of a helper command, names a path in the
-   worktree or a git dir. Its candidates are the word as written, without
-   an option prefix (`option-value`) and after an `=`, each also without
-   a leading `!`. One that is absolute or starts with `~`, or is a
-   relative path (`path-word?`) that is neither an option nor holds an
-   `=`, is inside as `helper-paths/inside?` decides, whether or not it
-   exists, so a relative one always is. Any other is inside when the
-   worktree has an entry of that name, a link included."
+   worktree or a git dir. Its candidates are the word as written and each
+   value an option could take from it (`helper-paths/option-values`), each
+   also after an `=` and without a leading `!`. One that is absolute or
+   starts with `~`, or is a relative path (`path-word?`) that is neither an
+   option nor holds an `=`, is inside as `helper-paths/inside?` decides,
+   whether or not it exists, so a relative one always is. Any other is
+   inside when the worktree has an entry of that name, a link included."
   [{:keys [worktree] :as ctx} word]
-  (let [stripped (option-value word)
-        path? #(and (path-word? %) (or (re-find #"^[/~]" %) (not (re-find #"^-|=" %))))]
+  (let [path? #(and (path-word? %) (or (re-find #"^[/~]" %) (not (re-find #"^-|=" %))))]
     (boolean
      (some (fn [c]
              (if (path? c)
                (helper-paths/inside? ctx c)
                (Files/exists (.toPath (io/file worktree c)) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
            (distinct (mapcat (juxt identity #(str/replace-first % #"^!" ""))
-                             (remove str/blank? [word stripped (second (str/split stripped #"=" 2))])))))))
+                             (remove str/blank? (mapcat (juxt identity #(second (str/split % #"=" 2)))
+                                                        (cons word (helper-paths/option-values word))))))))))
 
-(defn ^{:stratum 1} git-option-refused?
-  "True when a word of helper command `words` is git, by its name or its
-   resolved path in `paths` (`context`'s :git-programs), and a later word
-   is one of :git-options (`option-of?`): `-c` and `--config-env` set a
-   config key, so a program key, for that git, and `--exec-path` the
-   directory it runs its own programs from. It is refused as an
-   interpreter given a code option is."
-  [{:keys [git-programs git-options]} words paths]
-  (boolean (some (fn [[i w p]] (and (interpreter? git-programs w p)
-                                    (some (partial option-of? git-options) (drop (inc i) words))))
+(defn ^{:stratum 1} option-refused?
+  "True when a word of helper command `words` is one of `programs`, by
+   its name or its resolved path in `paths`, and a later word is an
+   option `refused-option?` holds for. It is refused as an interpreter
+   given a code option is."
+  [programs refused-option? words paths]
+  (boolean (some (fn [[i w p]] (and (interpreter? programs w p)
+                                    (some refused-option? (drop (inc i) words))))
                  (map vector (range) words paths))))
+
+(defn ^{:stratum 1} ssh-refused?
+  "True when a word of helper command `words` is ssh (:ssh-programs, by
+   its name or its resolved path in `paths`) and a later option cluster
+   uses one of :ssh-refused-options, such as -F, which names a config
+   file, or gives -o a setting whose key, in any case, is not one of
+   :ssh-config-keys, or a :path one whose value is `helper-paths/inside?`
+   the worktree or a git dir. A cluster is read as ssh reads it: its
+   letters in turn (`helper-paths/cluster-letters`) up to one of
+   :ssh-argument-options, which takes the rest of the word or else the
+   next word. A setting is `Key=value`, or `Key` with its value in the
+   next word, which is then read as an option too."
+  [{:keys [ssh-programs ssh-refused-options ssh-argument-options ssh-config-keys] :as ctx} words paths]
+  (let [cluster-refused?
+        (fn [args]
+          (loop [args (seq args)]
+            (when-let [[a & others] args]
+              (let [letters (str (helper-paths/cluster-letters a))
+                    i (first (keep-indexed #(when (ssh-argument-options %2) %1) letters))
+                    tail (when i (subs a (+ 2 i)))
+                    [arg after] (if (seq tail) [tail others] [(first others) (next others)])
+                    [k v] (str/split (str arg) #"=" 2)
+                    kind (get ssh-config-keys (str/lower-case k))]
+                (cond
+                  (some ssh-refused-options (subs letters 0 (if i (inc i) (count letters)))) true
+                  (nil? i) (recur others)
+                  (not= \o (nth letters i)) (recur after)
+                  (nil? kind) true
+                  (and (= :path kind) (helper-paths/inside? ctx (str (or v (first after))))) true
+                  :else (recur after))))))]
+    (boolean (some (fn [[i w p]] (and (interpreter? ssh-programs w p) (cluster-refused? (drop (inc i) words))))
+                   (map vector (range) words paths)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -266,7 +292,8 @@
             (helper-paths/under? (:roots ctx) resolved)
             (and (path-word? program) (helper-paths/inside? ctx program))
             (interpreter-refused? ctx (cons program args) paths)
-            (git-option-refused? ctx (cons program args) paths)
+            (option-refused? (:git-programs ctx) (partial option-of? (:git-options ctx)) (cons program args) paths)
+            (ssh-refused? ctx (cons program args) paths)
             (boolean (some (fn [[w p]] (interpreter? (:project-runners ctx) w p))
                            (map vector (cons program args) paths)))
             (boolean (some (partial inside-word? ctx) args)))))))

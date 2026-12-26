@@ -82,7 +82,24 @@
    (catch UnsupportedOperationException _ (.canExecute (io/file f)))
    (catch Exception _ false)))
 
+(defn ^{:stratum 0} cluster-letters
+  "The letters of one-dash option word `word`: its first character after
+   the dash, then each letter or digit up to the first that is not one,
+   so `vF` for `-vF/x`; nil for any other word."
+  [word]
+  (second (re-find #"^-([^-][A-Za-z0-9]*)" (str word))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} option-values
+  "What `word` leaves as a value joined to an option: the rest after
+   `--option=`, or, for a one-dash word, the rest after each of its
+   letters (`cluster-letters`), since any of them can be the one that
+   takes the rest as its value, as `F` does in `-vF<path>`."
+  [word]
+  (if-let [v (second (re-matches #"--[^=]+=(.+)" word))]
+    [v]
+    (keep #(not-empty (subs word (+ 2 %))) (range (count (cluster-letters word))))))
 
 (defn ^{:stratum 1} inside?
   "True when path `p`, `~` expanded and taken from the worktree when

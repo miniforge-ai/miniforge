@@ -27,15 +27,22 @@
 
 (def ^{:stratum 0} HelperRules
   "The shape of config/pr-lifecycle/fix-helpers.edn: every key, and no
-   other, each list of names or paths a vector of non-blank strings."
-  (let [names [:vector [:string {:min 1}]]]
+   other, each name, path or option string non-empty and without
+   whitespace, each list of them a vector, and each ssh setting key :value
+   or :path."
+  (let [word [:re #"\A\S+\z"]
+        names [:vector word]]
     [:map {:closed true}
      [:fix-helpers/interpreters names]
      [:fix-helpers/project-runners names]
-     [:fix-helpers/code-options [:map {:closed true} [:short :string] [:long names]]]
+     [:fix-helpers/code-options [:map {:closed true} [:short word] [:long names]]]
      [:fix-helpers/stdin-roots names]
      [:fix-helpers/git-programs names]
-     [:fix-helpers/git-options names]]))
+     [:fix-helpers/git-options names]
+     [:fix-helpers/ssh-programs names]
+     [:fix-helpers/ssh-refused-options word]
+     [:fix-helpers/ssh-argument-options word]
+     [:fix-helpers/ssh-config-keys [:map-of word [:enum :value :path]]]]))
 
 ;------------------------------------------------------------------------------ Layer 1
 

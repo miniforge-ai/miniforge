@@ -39,6 +39,16 @@
 ;; refuses the helper: -c and --config-env set a config key, and so a
 ;; program key, for that git, and --exec-path sets the directory it runs
 ;; its own programs from.
+;;
+;; :ssh-programs are matched as :interpreters are, against every word.
+;; After one, each option cluster is read as ssh reads it: its letters in
+;; turn up to one of :ssh-argument-options (ssh's getopt letters that take
+;; an argument), which takes the rest of the word or else the next word.
+;; One of :ssh-refused-options refuses the helper: -F names a config file,
+;; which can make ssh run a command. -o's setting, Key=value or Key and the
+;; next word, must be one of :ssh-config-keys, which ssh does not run
+;; anything for (ProxyCommand, LocalCommand, KnownHostsCommand, and any key
+;; not listed, are refused); the value of a :path one is checked as a path.
 {:fix-helpers/interpreters
  ["sh" "bash" "dash" "zsh" "ksh" "ksh93" "mksh" "oksh" "ash" "yash" "posh"
   "csh" "tcsh" "fish" "busybox" "python[0-9.]*" "pypy[0-9.]*" "micropython"
@@ -60,4 +70,14 @@
  :fix-helpers/stdin-roots ["/dev" "/proc"]
 
  :fix-helpers/git-programs ["git"]
- :fix-helpers/git-options ["-c" "--config-env" "--exec-path"]}
+ :fix-helpers/git-options ["-c" "--config-env" "--exec-path"]
+
+ :fix-helpers/ssh-programs ["ssh"]
+ :fix-helpers/ssh-refused-options "F"
+ :fix-helpers/ssh-argument-options "bceilmopBDEFIJLOPQRSWw"
+ :fix-helpers/ssh-config-keys
+ {"IdentitiesOnly" :value "IdentityFile" :path "UserKnownHostsFile" :path
+  "GlobalKnownHostsFile" :path "CertificateFile" :path "StrictHostKeyChecking" :value
+  "BatchMode" :value "ConnectTimeout" :value "Port" :value "User" :value
+  "ServerAliveInterval" :value "ServerAliveCountMax" :value "HostKeyAlgorithms" :value
+  "PubkeyAcceptedAlgorithms" :value "AddKeysToAgent" :value "IdentityAgent" :path}}
