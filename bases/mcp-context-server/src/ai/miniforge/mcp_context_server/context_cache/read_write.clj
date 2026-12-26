@@ -43,6 +43,22 @@
       (when (.exists f)
         (.lastModified f)))))
 
+(defn- ^{:stratum 0} matches-disk?
+  "True when a persisted `[path content]` entry is the file on disk: the
+   path resolves under source-root to a readable file whose bytes are
+   `content` in UTF-8. Reads at most one byte more than `content`, so a
+   large file costs the load no more than its cached body."
+  [[path content]]
+  (boolean
+   (when-let [resolved (and (string? content) (state/resolve-source-path path))]
+     (let [f    (io/file resolved)
+           body (.getBytes ^String content "UTF-8")]
+       (and (.isFile f) (.canRead f)
+            (java.util.Arrays/equals
+             body
+             ^bytes (with-open [^java.io.InputStream in (io/input-stream f)]
+                      (.readNBytes in (int (inc (alength body)))))))))))
+
 (defn ^{:stratum 0} within-write-root?
   "True when the resolved target canonicalizes to a path inside write-root.
    Blocks absolute paths and `..` traversal that would let an MCP client
@@ -95,12 +111,15 @@
   "Load the context cache from two sources (freshest wins):
 
    1. the cross-phase PERSISTENT cache at <source-root>/.miniforge/
-      context-cache.edn — reads accumulated by earlier phases. Its stored
-      mtimes are restored, so any file changed since it was persisted is
-      detected as stale and re-read on access (no stale cross-phase content).
+      context-cache.edn — reads accumulated by earlier phases. An entry is
+      kept only when it matches the file on disk at load (`matches-disk?`),
+      so a body an earlier phase cut short, a file changed since, and a
+      path with no file are read from disk instead.
    2. this phase's PRE-POPULATED cache at <artifact-dir>/context-cache.edn —
-      the orchestrator's curated, just-read file set. Merged ON TOP (wins)
-      and stamped with current disk mtimes.
+      the orchestrator's curated, just-read file set. Merged ON TOP (wins).
+
+   Every entry is stamped with its file's current mtime, so a later
+   change on disk is detected as stale and re-read on access.
 
    Entries whose path lands outside source-root are dropped: a cache
    persisted before reads were confined can still hold them, and a fresh
@@ -111,15 +130,11 @@
    (try
      (let [persistent (state/read-cache-edn (state/persistent-cache-path source-root))
            prepop     (state/read-cache-edn (str artifact-dir "/context-cache.edn"))
-           pre-files  (get prepop :files {})
+           inherited  (into {} (filter matches-disk?) (get persistent :files {}))
            files      (into {}
                             (filter (comp some? state/resolve-source-path key))
-                            (merge (get persistent :files {}) pre-files))
-           ;; persistent entries keep stored mtimes (stale ones re-read);
-           ;; pre-pop entries were just read fresh → stamp current mtime.
-           pre-mtimes (reduce-kv (fn [m p _] (assoc m p (file-mtime p))) {} pre-files)
-           mtimes     (select-keys (merge (get persistent :mtimes {}) pre-mtimes)
-                                   (keys files))]
+                            (merge inherited (get prepop :files {})))
+           mtimes     (reduce-kv (fn [m p _] (assoc m p (file-mtime p))) {} files)]
        (swap! state/cache-state assoc :files files :mtimes mtimes)
        (when (seq files)
          (binding [*out* *err*]

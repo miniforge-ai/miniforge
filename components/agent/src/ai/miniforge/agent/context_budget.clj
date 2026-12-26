@@ -135,7 +135,9 @@
    Returns {:user-prompt :shed? :over-after-shed? :window :reserve
             :effective-window :reserve-clamped? :inline-cap :est-full
             :est-final :file-count}; `:over-after-shed?` marks an
-   irreducible overflow of the WINDOW (not of the inline cap)."
+   irreducible overflow of the WINDOW (not of the inline cap). A manifest
+   can outweigh tiny bodies: when the shed prompt is past the window but
+   the full one fits it, the full prompt goes, unshed and not over."
   [{:keys [effective-system model reserve build-full build-shed shed-count
            max-inline-fraction]
     :or   {max-inline-fraction 1.0}}]
@@ -178,8 +180,10 @@
       :else
       (let [shed     (build-shed)
             est-shed (est shed)]
-        (merge base {:user-prompt shed :shed? true
-                     :over-after-shed? (>= est-shed effective) :est-final est-shed})))))
+        (if (and (>= est-shed effective) (< est-full effective))
+          (merge base {:user-prompt full :shed? false :over-after-shed? false :est-final est-full})
+          (merge base {:user-prompt shed :shed? true
+                       :over-after-shed? (>= est-shed effective) :est-final est-shed}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

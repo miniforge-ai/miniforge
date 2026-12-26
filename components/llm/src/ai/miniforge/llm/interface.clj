@@ -563,6 +563,17 @@
     (cond-> (set credential-env)
       api-key-env (conj api-key-env))))
 
+(defn ^{:stratum 1} client-context-tools?
+  "True when `client`'s backend gives the model miniforge's context tools
+   (`context_read`, `context_grep`, `context_glob`): its `:context-tools?`
+   in backends.edn, set for the Claude and Codex CLIs. False for any other
+   backend, for a client created `:isolated? true`, whose calls run
+   outside the session's grants (Codex then gets no context server), and
+   when `client` is not an LLMClient."
+  [client]
+  (and (true? (get-in backends [(client-backend client) :context-tools?]))
+       (not (:isolated? (p/get-config client)))))
+
 (defn ^{:stratum 1} backend-serves-model?
   "False when `backend` serves one catalog family (its :catalog-backend in
    backends.edn) and `model-id` belongs to another

@@ -21,6 +21,8 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
+   [ai.miniforge.agent.context-budget :as context-budget]
+   [ai.miniforge.agent.implementer.budget :as impl-budget]
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.implementer.collect :as impl-collect]
    [ai.miniforge.agent.implementer.prompt :as impl-prompt]
@@ -493,7 +495,14 @@
               on-chunk (:on-chunk context)
               task-text (impl-prompt/task->text input)
               effective-system-prompt (impl-prompt/build-effective-system-prompt input)
-              user-prompt (impl-prompt/build-user-prompt task-text input)]
+              ;; Budget against the model the client sends (N12 §5). With
+              ;; no client, no known window, or no context tools to fetch a
+              ;; shed body, nothing is shed.
+              prompt-budget (impl-budget/assemble-within-budget
+                             task-text input effective-system-prompt
+                             (llm/client-model llm-client)
+                             (llm/client-context-tools? llm-client))
+              user-prompt (:user-prompt prompt-budget)]
           ;; Ground truth for which evidence sections this prompt carried —
           ;; stream dumps record the model's OUTPUT, not its input, so a
           ;; retry's prompt contents were unverifiable from the record.
@@ -501,12 +510,24 @@
             (log/info logger :implementer :implementer/prompt-sections
                       {:data {:sections (impl-prompt/task-sections input)
                               :prompt-chars (count user-prompt)}}))
-          (if llm-client
-            (invoke-with-llm llm-client user-prompt effective-system-prompt
-                             config context on-chunk logger
-                             (:task/existing-files input)
-                             input)
-            (response/error (messages/t :error/no-llm-backend)))))
+          (if-not llm-client
+            (response/error (messages/t :error/no-llm-backend))
+            (do
+              (context-budget/emit-prompt-size! context :implementer prompt-budget)
+              (when (and logger (:shed? prompt-budget))
+                (log/info logger :implementer :implementer/context-shed
+                          {:data {:file-count (:file-count prompt-budget)
+                                  :window (:window prompt-budget)
+                                  :estimated-tokens-before (:est-full prompt-budget)
+                                  :estimated-tokens-after (:est-final prompt-budget)}}))
+              ;; Irreducible overflow: bail before sending a request the
+              ;; model would reject. N12 §5.4-5.5.
+              (if (:over-after-shed? prompt-budget)
+                (impl-budget/overflow-error prompt-budget)
+                (invoke-with-llm llm-client user-prompt effective-system-prompt
+                                 config context on-chunk logger
+                                 (:task/existing-files input)
+                                 input))))))
 
       :validate-fn impl-code/validate-code-artifact
 

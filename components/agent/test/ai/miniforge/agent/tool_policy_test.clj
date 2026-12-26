@@ -351,6 +351,22 @@
         "whitespace the handler trims cannot turn an absolute path relative")
     (is (= "allow" (decision :implementer "mcp__context__consider_situation" {:situation "x"})))))
 
+(deftest ^{:stratum 2} test-a-session-edit-of-the-context-cache-is-refused
+  (testing "given a Write, an Edit, a context_write or a context_edit of .miniforge/context-cache.edn → refused by the hook"
+    (doseq [[tool input] [["Write" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
+                          ["Edit" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
+                          ["mcp__context__context_write" {:path ".miniforge/context-cache.edn" :content "{}"}]
+                          ["mcp__context__context_edit" {:path ".miniforge/context-cache.edn"
+                                                         :old_string "{}" :new_string "{:files {}}"}]]]
+      (is (= "deny" (decision :implementer tool input)) tool)))
+  (testing "given a shell command that writes the context cache → refused, and other .miniforge files stay writable"
+    (is (= "deny" (decision :implementer "Bash" {:command "echo '{}' > .miniforge/context-cache.edn"})))
+    (is (= "deny" (decision :implementer "Bash" {:command "cp /tmp/x .miniforge/context-cache.edn"})))
+    (is (= "allow" (decision :implementer "Bash" {:command "echo x > .miniforge/implement.edn"}))))
+  (testing "given OpenCode's edit rules → the context cache is denied"
+    (is (= "deny" (get-in (policy/opencode-permission @sut/tool-policy :implementer)
+                          ["edit" ".miniforge/context-cache.edn"])))))
+
 (deftest ^{:stratum 2} raw-path-forms-are-checked-test
   (testing "a .. component is refused before normalization"
     (is (= "deny" (decision :implementer "mcp__context__context_write" {:path "src/../a.clj" :content "x"}))))

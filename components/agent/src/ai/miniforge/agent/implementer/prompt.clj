@@ -22,6 +22,7 @@
    sections, the user prompt, and the submission-retry prompt."
   (:require
    [ai.miniforge.agent.acceptance-criteria :as criteria]
+   [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.gate-findings :as gate-findings]
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
@@ -158,6 +159,13 @@
          distinct
          seq)))
 
+(defn ^{:stratum 0} format-existing-files-manifest
+  "The existing-files section with every file listed by path, action and
+   size under its heading, the bodies left for `context_read` (N12 §5)."
+  [files]
+  (when-let [manifest (context-budget/format-manifest files)]
+    (str "\n\n## " (messages/t :prompt/existing-files-section-title) "\n\n" manifest)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} format-existing-files
@@ -167,6 +175,12 @@
     (str "\n\n## " (messages/t :prompt/existing-files-section-title) "\n\n"
          (messages/t :prompt/existing-files-header) "\n"
          (->> files (map format-file-block) (str/join "\n")))))
+
+(def ^{:stratum 1} implementer-window
+  "The implementer's context-window reserve and inline cap from
+   implementer.edn, checked against `context-budget/WindowConfig` when this
+   namespace loads."
+  (context-budget/window-config @implementer-prompt-data))
 
 (defn ^{:stratum 1} build-effective-system-prompt
   "Append behavior addendum to the base system prompt."
@@ -243,21 +257,38 @@
                                  (sections :task/verify-failures)
                                  (conj (format-verify-section verify-failures)))]
                   ;; Lists alone fall back to pr-str, which carries them too.
+                  ;; The existing files are left out: `build-user-prompt`
+                  ;; adds them, and a shed prompt must not carry their bodies.
                   (if (or (seq leading) (seq trailing))
                     (str/join "" (concat leading task-lists trailing))
-                    (pr-str task)))
+                    (pr-str (dissoc task :task/existing-files))))
     :else (str task)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} format-existing-files-shed
+  "The shed path's existing-files section (N12 §5). `:keep-inline?` bodies
+   (the codex pin) stay inlined, and the other files are listed by path,
+   action and size, their bodies left for `context_read`."
+  [files]
+  (let [{kept true shed false} (group-by #(boolean (:keep-inline? %)) files)]
+    (if (seq kept)
+      (str (format-existing-files kept)
+           (some->> (context-budget/format-manifest shed) (str "\n\n")))
+      (format-existing-files-manifest shed))))
+
 ;; LLM invocation helpers
 (defn ^{:stratum 2} build-user-prompt
-  "Build the user prompt for the implementer."
-  [task-text input]
-  (str (messages/t :prompt/implement-task-prefix) "\n\n"
-       task-text
-       (format-repo-map (:task/repo-map input))
-       (format-existing-files (:task/existing-files input))
-       "\n\n" (messages/t :prompt/output-instruction)
-       "\n\n" (messages/t :prompt/already-impl-instruction) "\n"
-       (messages/t :prompt/already-impl-template)))
+  "Build the user prompt for the implementer, with the existing files'
+   bodies inlined, or listed by `format-files` (on the shed path,
+   `format-existing-files-shed` or `format-existing-files-manifest`)."
+  ([task-text input]
+   (build-user-prompt task-text input format-existing-files))
+  ([task-text input format-files]
+   (str (messages/t :prompt/implement-task-prefix) "\n\n"
+        task-text
+        (format-repo-map (:task/repo-map input))
+        (format-files (:task/existing-files input))
+        "\n\n" (messages/t :prompt/output-instruction)
+        "\n\n" (messages/t :prompt/already-impl-instruction) "\n"
+        (messages/t :prompt/already-impl-template))))
