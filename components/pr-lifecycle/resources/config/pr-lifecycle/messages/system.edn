@@ -27,7 +27,19 @@
 
   ;; pr-poller — gh's reply for a PR names no state, or one GitHub does not have
   :poller/unknown-pr-state
-  "gh reported state {state} for PR #{pr-number}; expected OPEN, CLOSED or MERGED"
+  "gh's reply for PR #{pr-number} has a state that is not OPEN, CLOSED or MERGED"
+
+  ;; pr-poller — gh's reply for a PR is empty, or JSON without the fields a PR has
+  :poller/unusable-pr-reply
+  "gh's reply for PR #{pr-number} does not describe a PR"
+
+  ;; pr-poller — gh's PR list is JSON, but not a list of PRs
+  :poller/unusable-pr-list
+  "gh's PR list is not a list of PRs"
+
+  ;; review-scheduler — gh's review list is JSON, but not a list
+  :review/unusable-review-list
+  "gh's review list is not a list of reviews"
 
   ;; pr-poller — new comments found on a PR during a monitor poll
   :poller/new-comments
@@ -96,6 +108,18 @@
   ;; prune-closed-prs — a gh call failed; worklist left unchanged
   :worklist/gh-prune-failed
   "gh pr view failed during prune — worklist unchanged"
+
+  ;; gh-output — gh printed something the JSON parser refused
+  :gh-output/not-json
+  "gh printed output that is not JSON"
+
+  ;; pr-poller — a poll could not read a PR's comments
+  :poller/fetch-failed
+  "Failed to fetch comments"
+
+  ;; ci-monitor — a poll could not read a PR's checks
+  :ci/poll-failed
+  "Failed to poll CI status"
 
   ;; ci-checks — `gh pr checks --json` printed something other than a JSON array
   :ci/checks-not-json
@@ -193,4 +217,10 @@
   :fix/head-reflog
   "commit: fix loop"
   :fix/head-not-recorded
-  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"}}
+  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"
+
+  ;; checked-push — a commit refused, or not pushed
+  :checked-push/unexpected-parents
+  "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"
+  :checked-push/left-in-place
+  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"}}
