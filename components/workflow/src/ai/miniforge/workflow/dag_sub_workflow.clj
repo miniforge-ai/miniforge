@@ -155,12 +155,13 @@
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])
      (assoc :spec/path (get-in context [:execution/input :spec/path]))
-     ;; The spec's test command and test deadline: each task's verify
-     ;; phase reads them from its own input.
+     ;; The spec's test command, test deadline and load deadline: each
+     ;; task's verify phase and load gate read them from its own input.
      :always
      (merge (select-keys (:execution/input context)
                          [:spec/test-command :test-command
-                          :spec/test-timeout-ms :test-timeout-ms]))
+                          :spec/test-timeout-ms :test-timeout-ms
+                          :spec/load-timeout-ms]))
      (get context :execution/id)
      (assoc :workflow/parent-id (get context :execution/id))
      ;; The parent's lineage, which outlives its attempt ids: the task's

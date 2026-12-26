@@ -22,6 +22,7 @@
    for resolving conversation threads and posting replies to comments."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github-review-threads :as review-threads]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.process :as process]
@@ -152,7 +153,7 @@
                      {:errors (:errors parsed)})
             (dag/ok {:data (:data parsed)})))
         (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+          (gh-output/parse-failure (:output (:data result)) e :json-parse-error)))
       result)))
 
 (defn ^{:stratum 1} reply-to-comment
@@ -179,7 +180,7 @@
                    :url (:html_url parsed)
                    :body (:body parsed)}))
         (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+          (gh-output/parse-failure (:output (:data result)) e :json-parse-error)))
       result)))
 
 (defn- ^{:stratum 1} ensure-marker
@@ -249,7 +250,7 @@
                      :state     (:state parsed)
                      :comment-count (count (:comments payload))}))
           (catch Exception e
-            (dag/err :json-parse-error (.getMessage e))))
+            (gh-output/parse-failure (:output (:data result)) e :json-parse-error)))
         result))))
 
 (defn ^{:stratum 2} resolve-conversation
