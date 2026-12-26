@@ -43,28 +43,31 @@
      :status     :completed
      :violations [(merge {:file file :rationale "finding"} finding)]}))
 
-(defn- ^{:stratum 0} edited-lines-governance
+(defn- ^{:stratum 0} scoped-governance
   "LOAD, the governance config loader, with the :policy-judge config's
-   finding scope set to :edited-lines, whatever the host's config says."
-  [load config-key & opts]
+   finding scope set to FINDING-SCOPE, whatever the host's config says."
+  [finding-scope load config-key & opts]
   (if (= :policy-judge config-key)
-    {:policy-judge/finding-scope :edited-lines}
+    {:policy-judge/finding-scope finding-scope}
     (apply load config-key opts)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} check-change
   "The verify policy gate on the change to FILE from BASE to CHANGED, in a
-   repository whose HEAD holds BASE, with the judge reporting FINDING."
-  [file base changed finding]
-  (let [dir (temp-git-repo {file base})]
-    (try
-      (with-redefs [config/load-governance-config (partial edited-lines-governance config/load-governance-config)]
-        (policy-pack/check-policy-verify
-         {:code/files     [{:path file :content changed :action :modify}]
-          :code/base-refs [(head-of dir)]}
-         {:policy-packs            [{:pack/id "judge-test" :pack/rules [judge-rule]}]
-          :llm-backend             :fake-client
-          :semantic-analyze-fn     (finding-of file finding)
-          :execution/worktree-path dir}))
-      (finally (fs/delete-tree dir)))))
+   repository whose HEAD holds BASE, with the judge reporting FINDING and
+   the governance finding scope FINDING-SCOPE, :edited-lines unless given."
+  ([file base changed finding] (check-change file base changed finding :edited-lines))
+  ([file base changed finding finding-scope]
+   (let [dir (temp-git-repo {file base})]
+     (try
+       (with-redefs [config/load-governance-config
+                     (partial scoped-governance finding-scope config/load-governance-config)]
+         (policy-pack/check-policy-verify
+          {:code/files     [{:path file :content changed :action :modify}]
+           :code/base-refs [(head-of dir)]}
+          {:policy-packs            [{:pack/id "judge-test" :pack/rules [judge-rule]}]
+           :llm-backend             :fake-client
+           :semantic-analyze-fn     (finding-of file finding)
+           :execution/worktree-path dir}))
+       (finally (fs/delete-tree dir))))))

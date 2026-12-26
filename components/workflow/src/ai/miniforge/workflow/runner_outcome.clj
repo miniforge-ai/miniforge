@@ -22,9 +22,15 @@
     extra (merge extra)))
 
 (defn ^{:stratum 0} terminal-state?
-  "Check if workflow is in terminal state: completed, failed or cancelled."
+  "Check if workflow is in terminal state: completed, completed with
+   warnings, failed or cancelled. `phase/succeeded?` reads :completed
+   only, and a run completed with warnings has ended too: the machine is
+   :completed, and `ctx/sync-machine-projections` reports it as
+   :completed-with-warnings."
   [context]
-  (or (phase/succeeded? context) (phase/failed? context)
+  (or (phase/succeeded? context)
+      (= :completed-with-warnings (:execution/status context))
+      (phase/failed? context)
       (ctx/cancelled? context)))
 
 (defn- ^{:stratum 0} resolve-runtime-class

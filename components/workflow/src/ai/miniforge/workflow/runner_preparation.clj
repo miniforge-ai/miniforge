@@ -41,8 +41,9 @@
 (defn ^{:stratum 0} acquire-environment
   "Acquire an isolated execution environment (worktree or Docker capsule).
    Returns [acquired-env opts'] where acquired-env is nil when pre-acquired.
-   First refuses a run that is not governed when the user config requires
-   governed execution, and a governed run whose LLM client gives the Codex
+   First refuses an `:executor` that is not a TaskExecutor, a run that is
+   not governed when the user config requires governed execution, and a
+   governed run whose LLM client gives the Codex
    agent network access, whether or not its environment was pre-acquired.
    With `:skip-environment?` set, a local run acquires nothing and runs
    with no worktree, for a workflow whose phases only read and write data;
@@ -60,6 +61,7 @@
    :execution/timed-out-before-start (`outcome/call-before-deadline`):
    the run then fails with it and starts no phase."
   [workflow input opts]
+  (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
