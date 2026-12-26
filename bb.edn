@@ -155,10 +155,9 @@
    :task (stratum-lint-files-test/run!)}
 
   test
-  {:doc  "Run stable-derived changed-and-affected project tests"
-   :task (let [exit (run-stream! "bb" "scripts/test-since-stable.bb")]
-           (when-not (zero? exit)
-             (System/exit exit)))}
+  {:doc  "Run test:since-stable, then test:dev when a file it covers changed since the stable tag"
+   :requires ([changed-tests])
+   :task (changed-tests/run-changed!)}
 
   test:since-stable
   {:doc  "Run stable-derived changed-and-affected project tests"
