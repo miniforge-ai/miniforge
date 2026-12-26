@@ -128,3 +128,19 @@
       (is (false? (admission/readable-create? {} ctx (random-uuid))))
       (is (anomaly/anomaly? (admission/accept-create! {} ctx request))))
     (is (anomaly/anomaly? (admission/accept-create! {} context bad)))))
+
+(deftest ^{:stratum 0} refuse-rewritten-admissions
+  (doseq [publish? [false true]]
+    (with-store
+      (fn [open]
+        (let [save! (if publish? admission/accept-create! admission/record-create!)
+              id (:operation-id (save! (open) context request))
+              db (:ledger (open))
+              key [:sandbox/standalone fx/tenant (:caller context) :sandbox/create (:key request)]
+              row (store/read-entry db key)]
+          (is (uuid? id))
+          (is (= {:ledger/revision 2} (store/write-entry! db key 1 (:ledger/entry row))))
+          (is (false? (admission/readable-create? (open) context id)))
+          (is (= :not-found (:anomaly/type (admission/accept-create! (open) context request))))
+          (is (= :not-found (:anomaly/type (admission/record-create! (open) context request))))
+          (is (= (if publish? 2 1) (count (store/entries db)))))))))
