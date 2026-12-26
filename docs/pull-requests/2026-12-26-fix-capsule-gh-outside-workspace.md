@@ -26,11 +26,17 @@ this one uses it.
    reads the config of the workspace and of the directory the command
    runs in. It lists the recorded workspace's config, then, when the
    command runs elsewhere, that directory's, and refuses the command if
-   either listing refuses. A directory in no repository, whose listing
-   has nothing in a scope the capsule can write, passes
-   (`outside-repository?`); a repository there, such as one nested in
-   the workspace, is checked as the workspace is. With no workspace recorded, it lists where the command
-   runs, as before.
+   either listing refuses. A directory passes as one in no repository
+   (`outside-repository?`) only when its listing has nothing in a scope
+   the capsule can write and `git rev-parse --git-dir`, run there with
+   the listing's env and `LC_ALL=C` (`probe-opts`), exits non-zero
+   saying it is not a git repository (`not-a-repository?`). git reads a
+   remote from `.git/remotes` and `.git/branches` files, which the
+   listing does not show. A success, a stop by the deadline or an
+   interrupt, or any other failure means the directory is checked as
+   the workspace is, so a repository there with no origin is refused.
+   With no workspace recorded, it lists where the command runs, as
+   before.
 
 ## Motivation
 
@@ -46,10 +52,10 @@ and the config of the directory the command runs in.
 |------|--------|
 | `oci_cli.clj` | Acquire's metadata gains `:gh/outside-workspace?` and `:repository`; `execute!` passes the recorded workdir to the config check. |
 | `oci_cli/capsule_git.clj` | New `remote-repository`; `recorded-remote` and `config-checked-exec` take the workdir; `config-checked-exec` also lists the command's own directory when that differs; `workspace-exec-fn` passes its own. |
-| `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir; new `writable`, and `outside-repository?`, true for a listing with nothing in a scope the capsule can write. |
+| `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir; new `writable`, `probe-argv`, `probe-opts`, `not-a-repository?`, and `outside-repository?`, true for a listing with nothing in a scope the capsule can write and a directory git finds in no repository. |
 | `oci_cli_capsule_config_test.clj` | New `test-the-config-is-checked-in-the-workspace-and-where-the-command-runs`; the listing-opts test uses the new arity. |
 | `oci_cli_security_gate_test.clj` | New `test-an-acquire-says-gh-runs-outside-the-workspace-against-its-repository` and `test-a-recorded-remote-names-its-repository-in-gh-s-form`; the recorded-remote test expects the workdir. |
-| `capsule_config_integration_test.clj` | The recorded remote carries the workdir, as acquire records it; a command in a directory in no repository runs, and one in a nested repository that sets a key outside the allowlist is refused. |
+| `capsule_config_integration_test.clj` | The recorded remote carries the workdir, as acquire records it; a command in a directory in no repository runs, and one in a nested repository that sets a key outside the allowlist is refused, as is one in a repository with an empty config whose origin is in a `.git/remotes` or `.git/branches` file. |
 
 ## Testing Plan
 
@@ -60,7 +66,10 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    the allowlist, or sets no origin, is refused after the workspace's
    listing and the nested one's; a command in the workspace gets one
    listing and runs; a command in a directory in no repository gets
-   both listings and runs; with no workspace recorded, one listing runs
+   both listings and git's repository check and runs; a repository
+   whose listing has nothing writable is refused for its missing origin,
+   and so is a directory whose check was stopped, interrupted or failed
+   for another reason; with no workspace recorded, one listing runs
    where the command runs; acquire's metadata with and without a repo URL;
    `remote-repository` for accepted and refused URLs, including a
    repository that starts with `.` or `-`, and `.` and `..`.
@@ -107,6 +116,20 @@ names), with #3444's head 439bda61c0 merged:
    in no repository never passing; one passing whatever it lists in a
    scope the capsule can write; the former repository pattern; `.` and
    `..` accepted as repositories.
+
+With git's repository check in the second directory:
+
+1. The same thirteen namespaces, 340 tests, 1639 assertions, 0
+   failures, 0 errors. The Podman test, which now also runs a command
+   in a repository with an empty config and its origin in a
+   `.git/remotes` or a `.git/branches` file, and checks that git reads
+   that origin, took 7303 ms and left no `mf-capsule-config-`
+   container.
+2. Eighteen mutants, each caught and restored: the twelve above, and
+   the listing alone deciding (8 failures); the probe without
+   `LC_ALL=C` (1); any failure taken as no repository (1); a stopped
+   probe taken as no repository (2); the probe given the command's env
+   (2); the probe run in the workspace (3).
 
 ## Deployment Plan
 

@@ -87,6 +87,16 @@
   "A repository the task made inside the workspace."
   "/tmp/ws/nested")
 
+(def ^{:stratum 0} legacy-repos
+  "Repositories the task made with an empty .git/config, whose origin is
+   in a .git/remotes or a .git/branches file, each [dir file content]."
+  [["/tmp/ws/legacy-remotes" "remotes/origin" "URL: https://elsewhere.invalid/r.git"]
+   ["/tmp/ws/legacy-branches" "branches/origin" "https://elsewhere.invalid/r.git"]])
+
+(def ^{:stratum 0} legacy-url-host "elsewhere.invalid")
+
+(def ^{:stratum 0} no-origin-finding "remote.origin.url")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} clone-script
@@ -100,9 +110,13 @@
        " git remote set-url origin " clone-url))
 
 (def ^{:stratum 1} nested-script
-  "`fresh-dir`, and `nested-repo` with the planted hooks path in its config."
+  "`fresh-dir`, `nested-repo` with the planted hooks path in its config,
+   and `legacy-repos`."
   (str "set -e; export HOME=/tmp; mkdir -p " fresh-dir "; git init -q " nested-repo ";"
-       " git -C " nested-repo " config core.hooksPath " planted))
+       " git -C " nested-repo " config core.hooksPath " planted ";"
+       (str/join (for [[dir file content] legacy-repos]
+                   (str " git init -q " dir "; : > " dir "/.git/config; mkdir -p " dir "/.git/remotes "
+                        dir "/.git/branches; printf '%s\\n' '" content "' > " dir "/.git/" file ";")))))
 
 (defn- ^{:stratum 1} runtime
   [& argv]
@@ -147,6 +161,14 @@
             (is (= 0 (get-in fresh [:data :exit-code])) (str image " " (pr-str fresh)))
             (is (= :workspace-config-refused (get-in nested [:error :code])) (str image " " (pr-str nested)))
             (is (str/includes? (get-in nested [:error :message] "") refused-finding))))
+        (testing "given a command in a repository with an empty config whose origin is in a
+                  .git/remotes or .git/branches file, which git reads → refused, as one with no origin"
+          (doseq [[dir] legacy-repos]
+            (let [url (runtime "exec" "-w" dir container "git" "ls-remote" "--get-url" "origin")
+                  r   (credentialed executor container ["git" "status"] dir)]
+              (is (str/includes? (str (:out url)) legacy-url-host) (str image " " dir " " (pr-str url)))
+              (is (= :workspace-config-refused (get-in r [:error :code])) (str image " " dir " " (pr-str r)))
+              (is (str/includes? (get-in r [:error :message] "") no-origin-finding) (str image " " dir)))))
         (testing "given the workspace sets a key outside the allowlist → refused, naming it, without its value"
           (is (zero? (:exit (runtime "exec" "-w" workspace container "git" "config" "core.hooksPath" planted))))
           (let [r (credentialed executor container ["git" "status"])]

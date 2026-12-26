@@ -24,8 +24,8 @@
    directory the command runs in when that is elsewhere. It refuses the
    command when a scope the capsule can write sets a key outside the
    allowlist, or origin is not the URL the workspace was cloned from
-   (`workspace-config-failure`); a directory in no repository passes
-   (`outside-repository?`). A command whose env would make git read
+   (`workspace-config-failure`); a directory that git and its listing
+   both show to be in no repository passes (`outside-repository?`). A command whose env would make git read
    another repository or system config than the listing does is refused
    before it (`selector-env-failure`). The command then runs with
    `locked-env`. The allowlist and the locks are data, in
@@ -126,7 +126,31 @@
   [opts workdir]
   (assoc (select-keys opts [:timeout-ms]) :workdir workdir :env (:env @rules)))
 
+(def ^{:stratum 0} probe-argv
+  "Prints the repository git finds from the directory it runs in, and
+   fails saying the directory is not a git repository when there is none."
+  ["git" "rev-parse" "--git-dir"])
+
+(defn ^{:stratum 0} not-a-repository?
+  "True when PROBED, `probe-argv`'s execute! result, is ok, git exited
+   non-zero with neither the code of a call stopped by its deadline nor
+   that of an interrupt, and said the directory is not a git repository.
+   A success, a stop, or any other failure is false."
+  [probed]
+  (let [{:keys [exit-code stderr]} (:data probed)]
+    (boolean (and (result/ok? probed)
+                  (int? exit-code)
+                  (not (#{0 runtime-process/timeout-exit-code runtime-process/interrupted-exit-code} exit-code))
+                  (str/includes? (str stderr) "not a git repository")))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} probe-opts
+  "execute! opts for `probe-argv` in WORKDIR before a command with OPTS:
+   `listing-opts`, with LC_ALL=C so git's message is the one
+   `not-a-repository?` reads."
+  [opts workdir]
+  (assoc-in (listing-opts opts workdir) [:env "LC_ALL"] "C"))
 
 (defn ^{:stratum 1} findings
   "The entries of ENTRIES, a parsed listing, that refuse a command with a
@@ -149,15 +173,18 @@
                                 entries))))))
 
 (defn ^{:stratum 1} outside-repository?
-  "True when LISTED, `listing-argv`'s execute! result in a directory other
-   than the workspace, exited 0 and lists nothing in a scope the capsule
-   can write (`writable`): that directory is in no repository, and a
-   command there reads no config the capsule wrote. A stopped listing
-   exits 124 or 130."
-  [listed]
+  "True when the directory LISTED and PROBE! run in is in no repository.
+   LISTED, `listing-argv`'s execute! result there, exited 0 and lists
+   nothing in a scope the capsule can write (`writable`), and PROBE!, a
+   thunk giving `probe-argv`'s execute! result there, says it is not a
+   repository (`not-a-repository?`). git reads a remote from
+   .git/remotes and .git/branches files, which a listing does not show,
+   so a listing with nothing writable is not enough alone. PROBE! runs
+   only after such a listing."
+  [listed probe!]
   (let [{:keys [exit-code stdout]} (:data listed)
         entries (when (= 0 exit-code) (parse-listing stdout))]
-    (boolean (and entries (empty? (writable @rules entries))))))
+    (boolean (and entries (empty? (writable @rules entries)) (not-a-repository? (probe!))))))
 
 (defn ^{:stratum 1} lock-entries
   "The [key value] git config entries a command with a credential runs
