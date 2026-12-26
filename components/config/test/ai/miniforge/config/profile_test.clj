@@ -83,6 +83,20 @@
       (is (= "profile-gl-token"
              (profile/resolve-token :gitlab {:profile profile}))))))
 
+(deftest ^{:stratum 0} resolve-token-reads-no-profile-when-the-override-is-set-test
+  (let [loads (atom 0)
+        env   (atom {})]
+    (with-redefs [profile/env-value    (fn [name] (get @env name))
+                  profile/load-profile (fn [& _] (swap! loads inc) {:tokens {:github "profile-token"}})]
+      (testing "MINIFORGE_GIT_TOKEN set: it is the token, and the profile is not read"
+        (reset! env {"MINIFORGE_GIT_TOKEN" "override"})
+        (is (= "override" (profile/resolve-token :github)))
+        (is (zero? @loads)))
+      (testing "unset: the profile is read and its token used"
+        (reset! env {})
+        (is (= "profile-token" (profile/resolve-token :github)))
+        (is (= 1 @loads))))))
+
 (deftest ^{:stratum 0} resolve-token-nil-for-unknown-host-test
   (testing "Unknown host kind with no profile returns nil"
     (let [profile {:tokens {}}]
@@ -92,6 +106,15 @@
   (testing "Nil profile with no env vars falls through"
     ;; With empty profile and no matching env var, should return nil for :custom
     (is (nil? (profile/resolve-token :custom {:profile {}})))))
+
+(deftest ^{:stratum 0} test-the-gh-fallback-asks-for-github-com-s-token
+  (testing "given no other token → gh is asked for github.com's token by
+            --hostname, not for its default host's"
+    (let [gh-cli-token @#'profile/gh-cli-token
+          asked        (atom nil)]
+      (with-redefs [profile/gh-cli-token (fn [cmd _timeout-ms] (reset! asked cmd) nil)]
+        (gh-cli-token))
+      (is (= ["gh" "auth" "token" "--hostname" "github.com"] @asked)))))
 
 (deftest ^{:stratum 0} gh-cli-token-gives-up-after-its-timeout-test
   (testing "a gh that stalls is killed at the timeout and yields no token,

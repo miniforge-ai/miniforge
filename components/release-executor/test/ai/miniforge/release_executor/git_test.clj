@@ -90,14 +90,16 @@
                     process/shell (constantly {:exit 0 :out "" :err ""})]
         (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "sekret"))
       (is (= "sekret" (get-in @seen [:extra-env "GH_TOKEN"])))))
-  (testing "create-pr! omits :extra-env when no token (inherits ambient env)"
+  (testing "given no token → create-pr! runs gh with GH_REPO cleared and no GH_TOKEN, inheriting
+            the rest of the ambient env"
     (let [seen (atom :unset)]
       (with-redefs [shell/run-bounded (fn [_args opts]
                                         (reset! seen opts)
                                         {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
                     process/shell (constantly {:exit 0 :out "" :err ""})]
         (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} nil))
-      (is (nil? (:extra-env @seen)))))
+      (is (= {"GH_REPO" ""} (:extra-env @seen)))
+      (is (not (:no-trace? @seen)))))
   (testing "create-pr! rejects an unsafe base branch without shelling out"
     (let [called (atom false)]
       (with-redefs [shell/run-bounded (fn [args opts] (apply process/shell opts args))
@@ -206,11 +208,11 @@
       (finally (fs/delete-tree dir)))))
 
 ;;-------------------------------------------- push SSH→HTTPS token fallback
-(deftest ^{:stratum 0} push-https-fallback-test
+(deftest ^{:stratum 0} test-a-failed-push-with-a-token-retries-once-over-https
   (doseq [[label push!] [["push-branch!" #(git/push-branch! "/tmp/wt" "b" "tok")]
                          ["force-push!" #(git/force-push! "/tmp/wt" "b" "tok")]]]
-    (testing (str label ": a failed push with a token retries once over HTTPS, with
-                  the token only in the retry's environment")
+    (testing (str label ": given a failed push with a token → one retry over HTTPS,
+                  with the token, and GH_REPO cleared, only in the retry's environment")
       (let [pushes (atom [])
             shells (atom [])
             r      (with-redefs [shell/parent-env (constantly {})
@@ -234,6 +236,7 @@
         (is (= 2 (count @pushes)))
         (is (nil? (get-in first-push [:opts :extra-env "GIT_CONFIG_COUNT"])))
         (is (= "tok" (get env "GH_TOKEN")))
+        (is (= "" (get env "GH_REPO")))
         (is (= {"GIT_CONFIG_COUNT"   "3"
                 "GIT_CONFIG_KEY_0"   (str "http." h ".extraHeader")
                 "GIT_CONFIG_VALUE_0" ""
@@ -243,7 +246,7 @@
                                                            (.getBytes "x-access-token:tok" "UTF-8")))
                 "GIT_CONFIG_KEY_2"   (str "url." h ".pushInsteadOf")
                 "GIT_CONFIG_VALUE_2" "git@github.com:o/r.git"}
-               (dissoc env "GH_TOKEN")))
+               (dissoc env "GH_TOKEN" "GH_REPO")))
         (is (not-any? #(some #{"set-url"} %) @shells) "origin is read, never rewritten")
         (is (every? #(some #{"origin"} (:args %)) @pushes)
             "both pushes name origin, so pushRemote/pushDefault cannot redirect them")

@@ -8,6 +8,7 @@
         ai.miniforge/agent {:local/root "../agent"}
         ai.miniforge/codex {:local/root "../codex"}
         ai.miniforge/codex-gap {:local/root "../codex-gap"}
+        ai.miniforge/config {:local/root "../config"}
         ai.miniforge/gate {:local/root "../gate"}
         ai.miniforge/knowledge {:local/root "../knowledge"}
         ai.miniforge/logging {:local/root "../logging"}

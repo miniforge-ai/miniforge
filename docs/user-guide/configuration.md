@@ -24,8 +24,22 @@ opencode models
 ### GitHub Token (for PR creation)
 
 The release phase opens PRs with the `gh` CLI. It uses the first token it
-finds in `MINIFORGE_GIT_TOKEN`, `GH_TOKEN`, or `gh auth token`, so
-`gh auth login` is enough on a workstation.
+finds in `MINIFORGE_GIT_TOKEN`, the profile's `:tokens :github` in
+`$MINIFORGE_HOME/profile.edn`, `GH_TOKEN`, or
+`gh auth token --hostname github.com`, so `gh auth login` is enough on a
+workstation. A profile token is used
+before `GH_TOKEN`, so changing `GH_TOKEN` does not change the PR's
+GitHub identity while the profile has one. The capsule's git clone and
+push use the same order. The release uses the token only when every URL
+of every remote of the checkout, as `git remote -v` lists them, is on
+github.com; a remote at a local path also leaves the token out. It runs
+gh with `GH_REPO` cleared, so gh opens the PR on github.com whichever
+remote it picks. Otherwise, such as for GitHub Enterprise, gh
+authenticates as it does on its own, for example from
+`gh auth login --hostname <host>`. The release checks gh's login for that
+host alone. gh knows a host from a saved login or from `GH_HOST`, not
+from an enterprise token (`GH_ENTERPRISE_TOKEN`), so a runner with only
+that token sets `GH_HOST` to the host.
 
 ## Environment Variables
 

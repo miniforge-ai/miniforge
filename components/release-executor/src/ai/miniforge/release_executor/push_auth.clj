@@ -29,7 +29,12 @@
 
    The settings travel as GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n /
    GIT_CONFIG_VALUE_n (git 2.31+): nothing is written to .git/config and
-   the token never appears in argv."
+   the token never appears in argv.
+
+   It also reads the hosts of a checkout's remote URLs, and builds the
+   environment every command carrying the token runs with (`token-env`),
+   and the one every host-mode gh and git call runs with
+   (`cleared-repo-env`)."
   (:require
    [clojure.string :as str]))
 
@@ -38,6 +43,19 @@
 (def ^{:stratum 0} trusted-host
   "The only host the token is sent to."
   "github.com")
+
+(def ^{:stratum 0} cleared-repo-env
+  "GH_REPO set empty, which gh reads as unset, so an ambient GH_REPO
+   cannot point gh, or a token, at another repository or host."
+  {"GH_REPO" ""})
+
+(defn ^{:stratum 0} ssh-address?
+  "True when URL is one of the SSH addresses `url-host` reads a host
+   from: an ssh:// URL, or an scp-like [user@]host:path, with no scheme,
+   whose host has two or more characters (one letter is a Windows
+   drive)."
+  [url]
+  (boolean (re-find #"(?i)^ssh://|^[^/:]{2,}:(?!//)" (str url))))
 
 (defn ^{:stratum 0} https-url
   "HTTPS form of a push URL — scp-style SSH (user@host:path),
@@ -52,6 +70,16 @@
     ;; Locale/ROOT: under tr-TR the default locale folds I to dotless ı.
     (let [host (.toLowerCase ^String host java.util.Locale/ROOT)]
       [host (str "https://" host "/" path)])))
+
+(defn ^{:stratum 0} authority-host
+  "The lowercased host of URL, a URL with a scheme, as RFC 3986 reads it:
+   its authority ends at the first /, ? or #, and at a \\, as WHATWG URL
+   parsing reads one, and its host follows the authority's last @, up to
+   a :port. nil for a URL with no scheme."
+  [url]
+  (when-let [[_ authority] (re-find #"^[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\]*)" (str url))]
+    (let [host (subs authority (inc (or (str/last-index-of authority "@") -1)))]
+      (.toLowerCase ^String (str/replace host #":\d*$" "") java.util.Locale/ROOT))))
 
 (defn ^{:stratum 0} inherited-env-config?
   "True when `env`, the environment the retry would start from, already
@@ -76,7 +104,52 @@
        (.encodeToString (java.util.Base64/getEncoder)
                         (.getBytes (str "x-access-token:" token) "UTF-8"))))
 
+(defn ^{:stratum 0} remote-urls
+  "The URLs in OUTPUT, `git remote -v` output: a line per URL, the
+   remote's name, a tab, the URL after insteadOf and pushInsteadOf, and
+   (fetch) or (push). nil when a line has another form."
+  [output]
+  (let [urls (map #(second (re-matches #"[^\t]+\t(.+) \((?:fetch|push)\)" %))
+                  (remove str/blank? (str/split-lines (str output))))]
+    (when (every? some? urls) urls)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} token-env
+  "Environment for a command carrying TOKEN, or nil with none: GH_TOKEN,
+   with GH_REPO cleared (`cleared-repo-env`)."
+  [token]
+  (when token (assoc cleared-repo-env "GH_TOKEN" token)))
+
+(defn ^{:stratum 1} login-host
+  "The host gh keeps the login for URL, whose host is HOST, under:
+   github.com for ssh.github.com, GitHub's SSH endpoint on port 443, as
+   gh's own remote parsing maps it; else HOST. nil for an SSH address
+   (`ssh-address?`) on a host other than github.com: gh reads that host
+   through the user's ssh config, where it can be a Host alias for
+   another host, so no one host names its login. For gh's login check
+   only: the token's host stays HOST."
+  [url host]
+  (let [host (get {"ssh.github.com" trusted-host} host host)]
+    (when (or (= trusted-host host) (not (ssh-address? url))) host)))
+
+(defn ^{:stratum 1} url-host
+  "The lowercased host of URL, for a form `https-url` reads and for an
+   scp-like `host:path` with no user and a host of two or more characters
+   (one letter is a Windows drive), or nil: for any other form, for a host
+   with characters a DNS name does not have, since gh is given it as an
+   argument, and for a URL with a scheme whose host `https-url` and
+   `authority-host` read differently, as when a ?, # or \\ comes before an
+   @."
+  [url]
+  (let [[https-host] (https-url url)
+        authority    (authority-host url)
+        host (cond
+               authority  (when (= https-host authority) https-host)
+               https-host https-host
+               :else (when-let [[_ scp-host] (re-matches #"([^@/:\\]{2,}):(?!//).+" (str url))]
+                       (.toLowerCase ^String scp-host java.util.Locale/ROOT)))]
+    (when (and host (re-matches #"[a-z0-9][a-z0-9.-]*" host)) host)))
 
 (defn ^{:stratum 1} retry-plan
   "Decide the token retry for origin. `configured` are origin's push targets

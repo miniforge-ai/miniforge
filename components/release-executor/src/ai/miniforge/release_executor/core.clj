@@ -51,6 +51,7 @@
    dispatches: host-mode → `git/*` using `:worktree-path`; sandbox-mode → same
    `sandbox/*` path as before."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.redaction.interface :as redaction]
@@ -58,6 +59,7 @@
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]))
@@ -81,13 +83,37 @@
              hint (assoc :hint hint)))))
 
 (defn ^{:stratum 0} gh-exec-opts
-  "Build executor opts with GH_TOKEN env var when github-token is present.
+  "Build executor opts with the token's env (`push-auth/token-env`:
+   GH_TOKEN, with GH_REPO cleared) when github-token is present.
    The token is required for gh CLI commands (gh pr create, gh auth status)
    inside the capsule where the host's gh auth context is not available."
   [state]
-  (if-let [token (:github-token state)]
-    {:env {"GH_TOKEN" token}}
+  (if-let [env (push-auth/token-env (:github-token state))]
+    {:env env}
     {}))
+
+(defn- ^{:stratum 0} read-origin
+  "Run ARGV, a git read of origin's config, in STATE's worktree (host) or
+   sandbox, bounded by `git/config-list-timeout-ms`. Returns its result."
+  [state argv]
+  (if (:host-mode? state)
+    (git/bounded-exec! (:worktree-path state) argv git/config-list-timeout-ms)
+    (sandbox/exec! (:executor state) (:environment-id state) (str/join " " argv)
+                   {:timeout-ms git/config-list-timeout-ms})))
+
+(defn- ^{:stratum 0} stopped?
+  "True when RESULT, a command's result or nil, was stopped at its deadline
+   or interrupted, so it may have run in part."
+  [result]
+  (boolean (or (:timed-out? result) (:interrupted? result))))
+
+(defn- ^{:stratum 0} trusted-remotes?
+  "True when REMOTES-R, the result of `git remote -v`, succeeded and lists
+   at least one URL, each on `push-auth/trusted-host`: whichever remote gh
+   picks for the PR, and wherever a push goes, the host is github.com."
+  [remotes-r]
+  (let [urls (when (result/succeeded? remotes-r) (push-auth/remote-urls (:output remotes-r)))]
+    (boolean (and (seq urls) (every? #(= push-auth/trusted-host (push-auth/url-host %)) urls)))))
 
 (defn ^{:stratum 0} extract-code-artifacts
   "Extract code artifacts from workflow artifacts (used for PR metadata generation)."
@@ -449,24 +475,90 @@
 
         :else state))))
 
+(defn ^{:stratum 1} step-scope-github-token
+  "STATE with :pr-host, the host gh keeps the login for origin's URL under
+   (`push-auth/url-host`, then `push-auth/login-host`, which gives none
+   for an SSH address on a host other than github.com), and with its
+   :github-token only for a PR on github.com (`push-auth/trusted-host`).
+   gh applies GH_TOKEN to more hosts than github.com, and picks the PR's
+   repository among the checkout's remotes, so the token is kept only
+   when origin's host and every URL `git remote -v` lists (each remote's
+   fetch and push URLs, after insteadOf and pushInsteadOf) are on
+   github.com. Every command carrying the token runs with GH_REPO cleared
+   (`push-auth/token-env`), so an ambient GH_REPO cannot pick another
+   host either. Any other host uses gh's own per-host login. An origin
+   that cannot be read, or a URL with no host `url-host` reads, gives no
+   :pr-host and no token.
+
+   A token that is an anomaly, as the release phase gives a refused one,
+   fails the release with its text and its :type, else the anomaly's own
+   type, when it would be kept, and
+   is dropped otherwise. Each read is bounded by
+   `git/config-list-timeout-ms`, on the host and in the sandbox, and one
+   stopped at that deadline or interrupted fails the release.
+
+   STATE with no :github-token and no PR to open (:create-pr? false) is
+   returned as it is, and no URL is read. A PR needs the read, token or
+   not: `step-check-gh-auth` checks gh's login for :pr-host alone, and
+   without one for every host gh has a login for. A token needs it with
+   or without a PR, so that a state leaving this step holds a token only
+   for a github.com checkout. Every step that uses the token runs only
+   with a PR, and the release phase resolves no token without one, but
+   a caller of the executor can pass one."
+  [state]
+  (if (or (failed? state)
+          (and (nil? (:github-token state)) (not (:create-pr? state))))
+    state
+    (let [url-r     (read-origin state ["git" "remote" "get-url" "origin"])
+          url       (when (result/succeeded? url-r) (str/trim (str (:output url-r))))
+          host      (some-> url push-auth/url-host)
+          token     (:github-token state)
+          remotes-r (when (and token (= push-auth/trusted-host host))
+                      (read-origin state ["git" "remote" "-v"]))]
+      (cond
+        (stopped? url-r)
+        (fail state :origin-read-stopped (:error url-r))
+
+        (not= push-auth/trusted-host host)
+        (dissoc (assoc state :pr-host (push-auth/login-host url host)) :github-token)
+
+        (nil? token)
+        (assoc state :pr-host host)
+
+        (stopped? remotes-r)
+        (fail state :origin-read-stopped (:error remotes-r))
+
+        (not (trusted-remotes? remotes-r))
+        (dissoc (assoc state :pr-host host) :github-token)
+
+        (anomaly/anomaly? token)
+        (fail state (or (get-in token [:anomaly/data :type]) (:anomaly/type token)) (:anomaly/message token))
+
+        :else
+        (assoc state :pr-host host)))))
+
 (defn ^{:stratum 1} step-check-gh-auth
-  "Check gh CLI auth.  Dispatches to git/check-gh-auth! (host) or
-   sandbox/check-gh-auth! (sandbox)."
+  "Check gh CLI auth, of origin's host (:pr-host) when it is known.
+   Dispatches to git/check-gh-auth! (host) or sandbox/check-gh-auth!
+   (sandbox). For a host other than github.com the failure's hint names
+   the host, and GH_HOST for a login from an enterprise token alone."
   [state]
   (cond
     (failed? state)           state
     (not (:create-pr? state)) state
     :else
     (let [gh-auth (if (:host-mode? state)
-                    (git/check-gh-auth! (:github-token state))
+                    (git/check-gh-auth! (:github-token state) (:pr-host state))
                     (sandbox/check-gh-auth! (:executor state) (:environment-id state)
-                                            (gh-exec-opts state)))]
+                                            (gh-exec-opts state) (:pr-host state)))]
       (if (:authenticated? gh-auth)
         state
         (fail state :gh-auth-failed (:error gh-auth)
-              :hint (if (:available? gh-auth)
-                      (msg/t :gh/auth-login-hint)
-                      (msg/t :gh/install-hint)))))))
+              :hint (cond
+                      (not (:available? gh-auth)) (msg/t :gh/install-hint)
+                      (some-> (:pr-host state) (not= push-auth/trusted-host))
+                      (msg/t :gh/auth-login-host-hint {:host (:pr-host state)})
+                      :else (msg/t :gh/auth-login-hint)))))))
 
 (defn ^{:stratum 1} step-generate-metadata [state]
   (if (failed? state)
@@ -878,6 +970,7 @@
                         :create-pr?    (:create-pr? state)}}))
     (-> state
         step-validate-inputs
+        step-scope-github-token
         step-check-gh-auth
         step-generate-metadata
         step-create-branch

@@ -20,34 +20,48 @@
    prepared and open its PR, from leave-release, after the gates ran.
 
    Split out of `release` (rule 210)."
-  (:require [ai.miniforge.logging.interface :as log]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.config.interface :as config]
+            [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.release-executor.interface :as release-executor]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workspace.interface :as workspace]
-            [clojure.java.shell :as shell]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} resolve-github-token
-  "Resolve GitHub token for capsule PR operations.
-   Mirrors the resolution order from docker.clj's resolve-git-token:
-   1. Execution context (passed by task runner)
-   2. MINIFORGE_GIT_TOKEN env var (universal override)
-   3. GH_TOKEN env var (GitHub-specific)
-   4. `gh auth token` CLI fallback (host-side only, pre-capsule)"
+  "The GitHub token for capsule PR operations, from the first source that
+   gives a value other than nil (false included, which is then refused):
+   the execution options' (passed by the task runner), the context's,
+   else `config/resolve-token`'s, the chain the capsule's git credentials
+   use: MINIFORGE_GIT_TOKEN, the profile's GitHub token, GH_TOKEN, then
+   `gh auth token` on the host, which gives up after 10 s.
+
+   Returns a non-blank string, nil when no source gives one, or an
+   anomaly: the one `config/resolve-token` returned, or a
+   :release/invalid-token one naming the source of a token that is not a
+   non-blank string, or holds a NUL or a line break, which no process
+   environment takes. Its text never includes the value. The release
+   executor's `step-scope-github-token` fails the release with an anomaly
+   when origin is on github.com, where the token would be used, and drops
+   it for any other host."
   [ctx]
-  (or (get-in ctx [:execution/opts :github-token])
-      (get-in ctx [:execution/github-token])
-      (System/getenv "MINIFORGE_GIT_TOKEN")
-      (System/getenv "GH_TOKEN")
-      (try (let [r (shell/sh "gh" "auth" "token")]
-             (when (zero? (:exit r))
-               (str/trim (:out r))))
-           (catch Exception _ nil))))
+  (when-let [[source token] (if-some [token (get-in ctx [:execution/opts :github-token])]
+                              [:execution/opts token]
+                              (if-some [token (get-in ctx [:execution/github-token])]
+                                [:execution/github-token token]
+                                (when-some [token (config/resolve-token :github)]
+                                  [:config/resolve-token token])))]
+    (if (or (anomaly/anomaly? token)
+            (and (string? token) (not (str/blank? token)) (not (re-find #"[\x00\r\n]" token))))
+      token
+      (anomaly/anomaly :invalid-input
+                       (messages/t :release/invalid-token {:source source})
+                       {:type :release/invalid-token :token/source source}))))
 
 (defn- ^{:stratum 0} pr-missing
   "The failure of a publish asked to open a PR that reported none,
@@ -162,8 +176,10 @@
                               (get-in ctx [:execution/id]))
                 :spec     (get-in ctx [:execution/input :spec/path])
                 :task     (get-in ctx [:execution/input :task/id])}
-   ;; Resolve and inject GitHub token for capsule gh CLI auth
-   :github-token (resolve-github-token ctx)})
+   ;; Resolve and inject GitHub token for capsule gh CLI auth. Only a
+   ;; release that opens a PR uses it: one with none neither pushes nor
+   ;; runs gh, so a bad credential does not fail it.
+   :github-token (when (create-pr-option ctx config) (resolve-github-token ctx))})
 
 ;------------------------------------------------------------------------------ Layer 2
 

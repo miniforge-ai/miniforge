@@ -222,6 +222,7 @@
 
     (-> initial-state
         core/step-validate-inputs
+        core/step-scope-github-token
         core/step-check-gh-auth
         core/step-generate-metadata
         core/step-create-branch
@@ -244,6 +245,7 @@
   [prepared context]
   (-> (merge (core/release-state {} context {}) prepared)
       core/step-validate-inputs
+      core/step-scope-github-token
       core/step-verify-prepared
       core/step-push
       step-create-pr

@@ -44,7 +44,9 @@
    :timed-out? true when the runtime stopped the command at its deadline
    (exit 124, coreutils timeout(1)'s convention), or :interrupted? true
    when it was interrupted (exit 130, or the executor's :exec-interrupted):
-   either way it may have taken effect.
+   either way it may have taken effect. A Kubernetes pod lookup the
+   deadline or an interrupt stopped (:pod-timeout, :pod-interrupted) is
+   marked the same way.
    Optional opts map is merged with {:capture-output? true} and
    forwarded to the executor (supports :env, :timeout-ms, :workdir)."
   ([executor env-id command] (exec! executor env-id command {}))
@@ -59,10 +61,11 @@
                                  (cond-> {:output (str/trim (or stdout ""))}
                                    (= 124 exit-code) (assoc :timed-out? true)
                                    (= 130 exit-code) (assoc :interrupted? true)))))
-       (result/shell-failure (str "Executor error: " (:error r))
-                             (cond-> {:output ""}
-                               (= :exec-interrupted (get-in r [:error :code]))
-                               (assoc :interrupted? true)))))))
+       (let [code (get-in r [:error :code])]
+         (result/shell-failure (str "Executor error: " (:error r))
+                               (cond-> {:output ""}
+                                 (= :pod-timeout code)                       (assoc :timed-out? true)
+                                 (#{:exec-interrupted :pod-interrupted} code) (assoc :interrupted? true))))))))
 
 (defn ^{:stratum 0} token-auth-env
   "Environment for one push that authenticates to GitHub with `token`, or
@@ -201,10 +204,13 @@
 ;; Git / GH operations (mirrors git.clj)
 (defn ^{:stratum 1} check-gh-auth!
   "Check if gh CLI is available and authenticated inside the container.
-   Optional opts supports :env for injecting GH_TOKEN."
+   Optional opts supports :env for injecting GH_TOKEN. With `host`, a
+   name `push-auth/url-host` gave, the check is of that host alone
+   (`--hostname`)."
   ([executor env-id] (check-gh-auth! executor env-id {}))
-  ([executor env-id opts]
-   (let [r (exec! executor env-id "gh auth status" opts)]
+  ([executor env-id opts] (check-gh-auth! executor env-id opts nil))
+  ([executor env-id opts host]
+   (let [r (exec! executor env-id (cond-> "gh auth status" host (str " --hostname " host)) opts)]
      (if (result/succeeded? r)
        {:available? true :authenticated? true :user "container-token"}
        {:available? true :authenticated? false :error (:error r)}))))

@@ -165,6 +165,8 @@
                               "../../components/file-durability/test"
                               "../../components/dag-executor/test"
                               "../../components/gate/test"
+                              ;; release-test-support, for the release phase's project tests.
+                              "../../components/phase-software-factory/test"
                               "../../components/subprocess/test"
                               "../../components/llm/test"
                               ;; relay-test's helpers, for the relay's split sweep.

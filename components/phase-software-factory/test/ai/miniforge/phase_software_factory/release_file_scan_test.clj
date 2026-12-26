@@ -21,7 +21,7 @@
    executor error, or a throw all came back as `[]`, release raised the
    terminal `:release/zero-files`, and git's error was lost."
   (:require
-   [clojure.test :refer [deftest testing is]]
+   [clojure.test :refer [deftest testing is use-fixtures]]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -29,8 +29,11 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-worktree]
+   [ai.miniforge.phase-software-factory.release-test-support :refer [with-no-host-token]]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.release-executor.interface :as release-executor]))
+
+(use-fixtures :each with-no-host-token)
 
 ;------------------------------------------------------------------------------ Layer 0
 

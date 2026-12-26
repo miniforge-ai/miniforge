@@ -42,7 +42,14 @@ mf config init | edit | reset | validate
 - `MINIFORGE_AGENT_THINKING_MODEL` - Model for the planner and architect roles.
 - `MINIFORGE_AGENT_EXECUTION_MODEL` - Model for every other role.
 - `MINIFORGE_GIT_TOKEN`, `GH_TOKEN` - Token the release phase uses to open the
-  PR, checked in that order before `gh auth token`.
+  PR. The order is `MINIFORGE_GIT_TOKEN`, the profile's `:tokens :github`
+  (`$MINIFORGE_HOME/profile.edn`), `GH_TOKEN`, then
+  `gh auth token --hostname github.com`, so a profile token wins over
+  `GH_TOKEN`. The release uses the token only when
+  origin's host and every URL `git remote -v` lists are on github.com,
+  and runs gh with `GH_REPO` cleared; otherwise gh authenticates as it
+  does on its own, for example from `gh auth login --hostname <host>`, or
+  from `GH_ENTERPRISE_TOKEN` with `GH_HOST` set to the host.
 - `MINIFORGE_RUNTIME` - Container runtime; see [Container runtime](#container-runtime).
 - `MINIFORGE_NETWORK_MONITOR` - Set to `off` (or `false`, `0`, `no`) to turn
   off the network-drop monitor. During a streaming CLI call (`:claude`,

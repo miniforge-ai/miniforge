@@ -89,20 +89,21 @@
 
 (defn- ^{:stratum 0} gh-shell-opts
   "shell/run-bounded option map for a remote git or gh call, injecting the
-   caller's `github-token` as GH_TOKEN so host-mode uses the same credential
-   the pipeline resolved — parity with sandbox's gh-exec-opts :env injection.
-   `worktree-path` may be nil (e.g. `gh auth status` needs no cwd). When no
-   token is supplied the call inherits the ambient environment. `extra-env`
+   caller's `github-token` as GH_TOKEN (`push-auth/token-env`), so
+   host-mode uses the same credential the pipeline resolved — parity with
+   sandbox's gh-exec-opts :env injection. GH_REPO is cleared with or
+   without a token (`push-auth/cleared-repo-env`), so an ambient GH_REPO
+   cannot point gh at another repository. `worktree-path` may be nil
+   (e.g. `gh auth status` needs no cwd). With no token the call inherits
+   the rest of the ambient environment. `extra-env`
    (the push fallback's `push-auth/retry-plan` env) is merged in. A call
    carrying a token runs with git's tracing variables removed
    (`shell/trace-env-var?`), so a trace cannot log the credential."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
   ([worktree-path github-token extra-env]
-   (let [env (merge (when github-token {"GH_TOKEN" github-token}) extra-env)]
-     (cond-> {}
-       worktree-path (assoc :dir (str worktree-path))
-       (seq env)     (assoc :extra-env env)
-       github-token  (assoc :no-trace? true)))))
+   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/token-env github-token) extra-env)}
+     worktree-path (assoc :dir (str worktree-path))
+     github-token  (assoc :no-trace? true))))
 
 (defn- ^{:stratum 0} branch-refspec
   "Full refspec pushing local `branch` to the same-named branch on the
@@ -428,17 +429,21 @@
    auth); the 0-arity keeps the historical public-interface signature and
    inherits the ambient environment.
 
+   With `host`, the check is of that host alone (`--hostname`); without
+   one, of every host gh has a login for.
+
    Returns {:available? bool :authenticated? bool :user string :error string},
    plus :timed-out? or :interrupted?, and :anomaly, when `gh auth status`
    hit its deadline or was interrupted."
   ([] (check-gh-auth! nil))
-  ([github-token]
+  ([github-token] (check-gh-auth! github-token nil))
+  ([github-token host]
    (try
     ;; fs/which, not the `which` binary: Windows has none, so shelling out
     ;; to it reported gh missing on every Windows host.
     (if-not (fs/which "gh")
       (gh-unavailable "gh CLI not found. Install with: brew install gh")
-      (let [auth-r (shell/run-bounded ["gh" "auth" "status"]
+      (let [auth-r (shell/run-bounded (cond-> ["gh" "auth" "status"] host (into ["--hostname" host]))
                                       (gh-shell-opts nil github-token))]
         (if (zero? (:exit auth-r))
           (let [output (get auth-r :out "")

@@ -68,4 +68,5 @@
   :release/phase-failed                 "Release phase failed"
   :release/publish-failed               "Release could not push the branch or open the PR"
   :release/not-prepared                 "Release has no prepared branch to publish"
-  :release/pr-missing                   "Release was asked to open a PR but the release executor reported none"}}
+  :release/pr-missing                   "Release was asked to open a PR but the release executor reported none"
+  :release/invalid-token                "The GitHub token from {source} is not a non-blank string with no NUL or line break, so the release does not use it"}}

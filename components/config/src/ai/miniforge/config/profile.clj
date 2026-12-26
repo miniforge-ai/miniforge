@@ -26,7 +26,7 @@
    1. MINIFORGE_GIT_TOKEN env (universal override)
    2. Profile token for the requested host kind
    3. Provider-specific env var (GH_TOKEN, GITLAB_TOKEN)
-   4. CLI fallback (gh auth token)
+   4. CLI fallback (gh auth token --hostname github.com)
 
    Layer 0: Schema and path
    Layer 1: Load and validate
@@ -68,6 +68,17 @@
      :errors errors}))
 
 ;; Token resolution
+(defn- ^{:stratum 0} env-value
+  "The environment variable NAME, or nil. A function so tests can stand
+   one in."
+  [name]
+  (System/getenv name))
+
+(def ^{:stratum 0} ^:private gh-token-argv
+  "github.com's token from the gh CLI. Without --hostname gh prints the
+   token of its default host, which can be an Enterprise host."
+  ["gh" "auth" "token" "--hostname" "github.com"])
+
 (def ^{:stratum 0} ^:private gh-token-timeout-ms
   "Ceiling on `gh auth token`. A gh that stalls (a keyring prompt, a hung
    credential store) must not block every token lookup behind it."
@@ -87,7 +98,7 @@
 
 (defn- ^{:stratum 1} gh-cli-token
   "Attempt to get a GitHub token from the gh CLI (`cmd`, by default
-   `gh auth token`). Returns the token; nil when gh fails or gives none;
+   `gh-token-argv`). Returns the token; nil when gh fails or gives none;
    :timeout when gh has not exited and printed it within `timeout-ms`; or
    :interrupted when the calling thread is interrupted, with its interrupt
    flag set again. A reader thread takes gh's first output line under the
@@ -95,7 +106,7 @@
    open after gh exits cannot hold the read. However it ends, gh and every
    process it started (a credential helper, or the real gh behind a
    wrapper) are killed."
-  ([] (gh-cli-token ["gh" "auth" "token"] gh-token-timeout-ms))
+  ([] (gh-cli-token gh-token-argv gh-token-timeout-ms))
   ([cmd timeout-ms]
    (try
      (let [p        (.start (doto (ProcessBuilder. ^java.util.List cmd)
@@ -145,15 +156,16 @@
    - host-kind: :github, :gitlab, :bitbucket, or :custom
    - opts: optional map with :profile (pre-loaded profile map)
 
+   The profile is read only when MINIFORGE_GIT_TOKEN is unset.
+
    Returns: token string or nil."
   [host-kind & [{:keys [profile]}]]
-  (let [profile (or profile (load-profile))]
-    (or (System/getenv "MINIFORGE_GIT_TOKEN")
-        (get-in profile [:tokens host-kind])
-        (case host-kind
-          :gitlab  (System/getenv "GITLAB_TOKEN")
-          ;; :timeout and :interrupted are no token; an interrupt stays
-          ;; set on the thread, so the caller's next wait stops too.
-          :github  (or (System/getenv "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
-          ;; bitbucket, custom — no additional fallback
-          nil))))
+  (or (env-value "MINIFORGE_GIT_TOKEN")
+      (get-in (or profile (load-profile)) [:tokens host-kind])
+      (case host-kind
+        :gitlab  (env-value "GITLAB_TOKEN")
+        ;; :timeout and :interrupted are no token; an interrupt stays
+        ;; set on the thread, so the caller's next wait stops too.
+        :github  (or (env-value "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
+        ;; bitbucket, custom — no additional fallback
+        nil)))

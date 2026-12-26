@@ -40,6 +40,7 @@
    "../../components/file-durability/test"
    "../../components/dag-executor/test"
    "../../components/gate/test"
+   "../../components/phase-software-factory/test"
    "../../components/subprocess/test"
    "../../components/llm/test"
    "../../components/model-gateway/test"])
