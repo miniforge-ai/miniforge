@@ -227,6 +227,28 @@
       (is (= {:started 3 :written 3} @tally))
       (finally (stop)))))
 
+(deftest ^{:stratum 0} test-a-relay-whose-failure-answer-and-close-throw-is-still-counted-once
+  ;; Nothing catches on the relay's thread, so without the handler's catch
+  ;; around `relayed!` the request would get no line and no count, and
+  ;; `drain!` would wait out `:drain-ms`.
+  (testing "given a relay, its failure answer and the channel's close that all throw → one gateway-error line, counted once"
+    (let [logged (atom [])
+          counts (atom 0)
+          ended  (promise)]
+      (with-redefs-fn {#'hk/as-channel (fn [_req {:keys [on-open]}] (on-open ::channel) {:status 200})
+                       #'hk/send!      (fn [_ch _data _close?] (throw (ex-info "FAKE send failure" {})))
+                       #'hk/close      (fn [_ch] (throw (ex-info "FAKE close failure" {})))
+                       #'relay/relay!  (fn [_ctx _send! _req] (throw (ex-info "FAKE relay failure" {})))}
+        (fn []
+          ((server/handler {:declaration fixture/declaration :token fixture/token}
+                           (server/counted #(swap! logged conj %)
+                                           (fn [] (swap! counts inc) (deliver ended true)))
+                           (fn [] (swap! counts inc) (deliver ended true)))
+           {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
+          (deref ended 2000 nil)))
+      (is (= 1 @counts))
+      (is (= [{:route "POST /v1/messages" :status 502 :reason "gateway-error"}] (map #(dissoc % :ms) @logged))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-request-in-flight-at-stop-writes-its-line-before-the-drained-line

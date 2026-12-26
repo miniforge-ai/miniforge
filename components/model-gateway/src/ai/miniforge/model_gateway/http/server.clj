@@ -143,9 +143,10 @@
    rejects a send on a channel the client closed, and runs `:on-close`
    only after releasing its lock, so that callback can come after the
    gateway's own close and find :done? set. A failure answer that throws
-   too closes the channel, so `relayed!` always returns an outcome and the
-   request still gets its evidence line. The catches are plain `try` for
-   the reason `relay` gives."
+   too closes the channel, so `relayed!` returns an outcome and the
+   request still gets its evidence line; when that close throws as well,
+   `relayed!` throws, and `handler` writes the line. The catches are plain
+   `try` for the reason `relay` gives."
   [ctx ch req state]
   (let [sent  (atom nil)
         send! (fn [data close?]
@@ -212,7 +213,10 @@
    no relay to write it. When the relay ends, on its own thread where no
    caller catches, or cannot start, a line that cannot be built or written
    gives only the `listener-logger` line, and then `count!`, so the line is
-   out before `drain!` can count the request."
+   out before `drain!` can count the request. A relay whose failure
+   handling throws in turn, as when closing the channel fails, still gets
+   its `gateway-error` line: nothing else catches on the relay's thread,
+   where the line would be lost and the thread's stack trace printed."
   [{:keys [declaration token] :as ctx} log! count!]
   (fn [req]
     (let [start                   (System/nanoTime)
@@ -232,11 +236,17 @@
                                           (try
                                             (start-relay! state
                                                           (fn []
-                                                            (let [out (relayed! ctx ch req state)]
+                                                            (let [out (try (relayed! ctx ch req state)
+                                                                           (catch Throwable _ ::thrown))]
                                                               (Thread/interrupted)
-                                                              (finish! (cond-> out
+                                                              (finish! (cond
+                                                                         (= ::thrown out)
+                                                                         {:status 502 :reason :gateway-error}
+
                                                                          (:client-closed? @state)
-                                                                         (assoc :reason :client-closed))))))
+                                                                         (assoc out :reason :client-closed)
+
+                                                                         :else out)))))
                                             (catch Throwable _
                                               (finish! {:status 502 :reason :gateway-error})
                                               (swap! state assoc :done? true)
