@@ -26,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as git-credentials]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.repo-address :as repo-address]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
@@ -63,6 +64,13 @@
   (let [{:keys [exit out err]} (apply shell/sh cmd)]
     (result/ok {:exit-code exit :stdout out :stderr err})))
 
+(defn- ^{:stratum 0} recorder!
+  "An executable at FILE that writes its arguments, one per line, to OUT
+   and exits 1."
+  [file out]
+  (spit file (str "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" out "'\nexit 1\n"))
+  (.setExecutable (io/file file) true))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-isolated-git
@@ -90,6 +98,36 @@
   (git! dir "branch" "feature")
   (git! dir "commit" "-q" "--allow-empty" "-m" "two")
   dir)
+
+(deftest ^{:stratum 1} test-git-hands-a-capitalized-ssh-scheme-to-a-helper-whose-address-is-withheld
+  (let [root (temp-dir)]
+    (try
+      (let [bin       (doto (io/file root "bin") .mkdirs)
+            helper    (io/file root "helper.args")
+            ssh       (io/file root "ssh.args")
+            fake-ssh  (io/file root "fake-ssh")
+            _         (recorder! (io/file bin "git-remote-SSH") helper)
+            _         (recorder! fake-ssh ssh)
+            env       (assoc (isolated-env)
+                             "PATH" (str bin ":" (System/getenv "PATH"))
+                             "GIT_SSH_COMMAND" (str fake-ssh))
+            ls-remote #(shell/with-sh-env env (shell/sh "git" "ls-remote" %))]
+        (testing "given SSH:// with a password → git runs git-remote-SSH, not its
+                  ssh transport, and passes it the whole URL, which is withheld"
+          (let [url "SSH://u:pw-4242@h/o/r.git"]
+            (ls-remote url)
+            (is (= [url url] (str/split-lines (slurp helper))))
+            (is (not (.exists ssh)))
+            (is (= (str "SSH://" (messages/t :oci/address-withheld)) (repo-address/repo-name url)))))
+        (testing "given ssh:// → git's ssh transport runs, not the helper, and the
+                  host and path are shown"
+          (io/delete-file helper true)
+          (let [url "ssh://u@h/o/r.git"]
+            (ls-remote url)
+            (is (.exists ssh))
+            (is (not (.exists helper)))
+            (is (= "h/o/r.git" (repo-address/repo-name url))))))
+      (finally (delete-tree! root)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

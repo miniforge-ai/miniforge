@@ -26,12 +26,14 @@ repository. A lookup that fails,
 such as when the container stops after cloning, is returned as it is.
 As with any failed bootstrap, the container is removed.
 
-The error names the repository without a credential (`repo-name`), in
-its text and its `:repo` data. `git-remote` already strips userinfo
+The error names the URL the clone used (`:https-url` when the clone
+has a credential), with no credential in it (`repo-name`), in its text
+and its `:repo` data. `git-remote` already strips userinfo
 from http(s) URLs, but not from an `ssh://user:password@` URL, a URL a
 remote helper wraps (`<transport>::<url>`), or any URL's query or
 fragment, which can hold a token. A URL with a scheme of git's own
-transports shows its host and path, and one with another scheme its
+transports, as git writes it, shows its host and path, and one with
+another scheme, or one of those with a capital letter, its
 scheme and `<address withheld>`; a helper shows its transport and
 `<address withheld>`; a local path shows as it is. An scp-like address is split where git splits it, at the first `:`
 outside the IPv6 brackets git allows, and shows `host:path` with no
@@ -74,13 +76,13 @@ checked out costs one local git command and no network.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `bootstrap-workspace!` uses them, no longer defaults to "main", and merges a task's parents into the looked-up branch. |
+| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `bootstrap-workspace!` uses them, names the repository in their errors by the URL it cloned, no longer defaults to "main", and merges a task's parents into the looked-up branch. |
 | `oci_cli/repo_address.clj` (new) | `repo-name`: the repository for the error, with no credential. An scp-like address is split as git splits it (`scp-split`) and shown or withheld (`scp-name`). |
 | `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, `:oci/default-branch-not-utf8`, and `:oci/address-withheld` for an address it withholds. |
 | `capsule_clone_default_branch_test.clj` (new) | Eleven tests of the functions. |
 | `capsule_merge_test.clj` | The bootstrap fake answers the branch lookup; a test of a no-branch bootstrap with parents. |
-| `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. |
-| `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config. |
+| `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. New `test-a-default-branch-error-names-the-url-an-authenticated-clone-used`. |
+| `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config, and one of the scheme git hands to a helper. |
 
 What a remote's HEAD does to a clone with no `--branch`, checked with
 git 2.54:
@@ -445,6 +447,53 @@ looked for in the host cut at its first `?` or `#`, as before (2);
 lines (10); a helper's URL shown as before (2); a scheme that must start
 with a letter (1); every scheme shown as host and path (2); the scheme
 compared without its case folded (2).
+
+### Seventh review's fixes
+
+1. Thread 5062761999: with a credential, `bootstrap-workspace!` clones
+   `:https-url`, which for an scp address is its `https://` form, and
+   `cloned-base-branch` named the repository by the given `:repo-url`.
+   It now names it by `clone-url`, so the query and fragment of that
+   https URL are dropped as for any https URL.
+2. Thread 5062762036: git compares a URL's scheme with its own
+   transports' as written (`starts_with` in `transport_get`) and hands
+   `SSH://` or `HTTPS://` to a helper named for that scheme.
+   `shown-name` now looks the scheme up in `url-schemes` as written, so
+   a scheme with a capital letter shows as the scheme and `<address
+   withheld>`, and `url-name` reads only `file` as the file scheme.
+   `git-remote` lowercases an http(s) scheme before the clone, so an
+   `HTTPS://` repository is still named by its host and path in these
+   errors.
+
+Tests: `test-a-default-branch-error-names-the-url-an-authenticated-clone-used`
+(new, `oci-cli-test`) bootstraps
+`git@github.com:o/r.git?access_token=tok-4242#frag-4242` with a token,
+with a clone that checks out no branch and one whose branch is not
+UTF-8; each error's text and `:repo` give `github.com/o/r.git`, with no
+`4242`. `test-a-url-of-another-scheme-shows-only-its-scheme` shows
+`ftps://` in lowercase as host and path, and withholds `SSH://`,
+`HTTPS://`, `Ftps://` and `File:///`. The third-slash test drops its
+`HTTPS:///` case.
+`test-git-hands-a-capitalized-ssh-scheme-to-a-helper-whose-address-is-withheld`
+(new, project test) runs `git ls-remote` with a `git-remote-SSH` that
+records its arguments on PATH and a `GIT_SSH_COMMAND` that records
+its own. For `SSH://u:pw-4242@h/o/r.git`, git runs `git-remote-SSH`
+with the whole URL and not ssh, and `repo-name` withholds it. For
+`ssh://u@h/o/r.git`, git runs ssh and not the helper, and `repo-name`
+shows `h/o/r.git`. Checked by hand with git 2.54 first.
+
+Results: the same 11 namespaces, 267 tests, 1302 assertions, 0
+failures, 0 errors: `oci-cli-test` 81, `oci-cli-security-gate-test` 37,
+`interface-test` 33, `workspace-test` 27,
+`environment-deadline-integration-test` 24, `capsule-merge-test` 15,
+`capsule-clone-default-branch-test` 15, `kubernetes-job-creation-test`
+12, `oci-cli-fake-runtime-test` 9, `session-mount-test` 7 and
+`capsule-clone-default-branch-integration-test` 7. The new project test
+takes 573 ms; the new unit test under 1 ms. Mutants, each caught and
+restored: the 13 above, with every scheme shown as host and path (7
+failures) and the scheme compared with its case folded, the case this
+review found (5), each caught by the unit test and the real-git test;
+and the error named by the given `:repo-url` (4).
 
 ## Deployment Plan
 

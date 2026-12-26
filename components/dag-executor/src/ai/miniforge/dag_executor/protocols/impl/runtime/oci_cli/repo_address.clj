@@ -66,7 +66,7 @@
    decodes percent escapes in an ssh:// URL before it reads the user, so
    the `%40` can end a password."
   [scheme rest]
-  (let [[_ lead authority path] (re-matches (if (= "file" (str/lower-case scheme))
+  (let [[_ lead authority path] (re-matches (if (= "file" scheme)
                                               #"(?s)()([^/]*)(.*)"
                                               #"(?s)(/?)([^/]*)(.*)")
                                             rest)
@@ -80,9 +80,10 @@
 
 (def ^{:stratum 0} url-schemes
   "The schemes of git's own transports, whose URLs carry a credential in
-   the userinfo, query or fragment that `url-name` drops. git hands any
-   other scheme's URL to a remote helper, which reads it in a form of its
-   own."
+   the userinfo, query or fragment that `url-name` drops. git compares a
+   URL's scheme with these as written, so `SSH://` or `HTTPS://` is not
+   one of them, and it hands any other scheme's URL to a remote helper,
+   which reads it in a form of its own."
   #{"http" "https" "ftp" "ftps" "ssh" "git+ssh" "ssh+git" "git" "file"})
 
 (defn ^{:stratum 0} single-line
@@ -96,16 +97,16 @@
 
 (defn ^{:stratum 1} shown-name
   "REPO-URL as text may show it, with no credential. A URL with a scheme
-   in `url-schemes` shows its host and path, with no scheme, userinfo,
-   query or fragment (`url-name`); with another scheme, which git, like
-   this, lets start with a digit, it shows its scheme and the rest
-   withheld. A remote-helper address, `<transport>::<address>`, shows its
-   transport and the address withheld: git passes the address to the
-   helper as it is, so any part of it can hold a credential. An scp-like
-   `[user@]host:path` shows as `scp-name` gives it, and a local path as
-   it is: `@`, `?` and `#` are literal in both. `git-remote` strips
-   userinfo from http(s) URLs only; an ssh:// URL can still carry a
-   password, and any URL a token in its query. Each pattern matches
+   in `url-schemes`, in the same case, shows its host and path, with no
+   scheme, userinfo, query or fragment (`url-name`); with another scheme,
+   which git, like this, lets start with a digit, it shows its scheme and
+   the rest withheld. A remote-helper address, `<transport>::<address>`,
+   shows its transport and the address withheld: git passes the address
+   to the helper as it is, so any part of it can hold a credential. An
+   scp-like `[user@]host:path` shows as `scp-name` gives it, and a local
+   path as it is: `@`, `?` and `#` are literal in both. `git-remote`
+   strips userinfo from http(s) URLs only; an ssh:// URL can still carry
+   a password, and any URL a token in its query. Each pattern matches
    across line separators."
   [repo-url]
   (let [url    (str repo-url)
@@ -115,7 +116,7 @@
     (cond
       helper (str (nth helper 1) "::" (messages/t :oci/address-withheld))
       scheme (let [[_ named rest] scheme]
-               (if (url-schemes (str/lower-case named))
+               (if (url-schemes named)
                  (url-name named rest)
                  (str named "://" (messages/t :oci/address-withheld))))
       scp    (scp-name scp)

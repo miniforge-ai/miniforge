@@ -64,10 +64,15 @@
             digit included → the scheme, and the rest withheld"
     (doseq [[url named] [["foo://h/tok-4242/r.git" "foo"] ["1foo://user:pw-4242@h/o/r.git" "1foo"]]]
       (is (= (str named "://" (messages/t :oci/address-withheld)) (repo-address/repo-name url)) url)))
-  (testing "given a scheme of git's own transports, in any case → the host and path"
-    (doseq [url ["git+ssh://u:pw-4242@h/o/r.git" "ssh+git://u:pw-4242@h/o/r.git" "FTPS://u:pw-4242@h/o/r.git"
+  (testing "given a scheme of git's own transports → the host and path"
+    (doseq [url ["git+ssh://u:pw-4242@h/o/r.git" "ssh+git://u:pw-4242@h/o/r.git" "ftps://u:pw-4242@h/o/r.git"
                  "git://h/o/r.git"]]
-      (is (= "h/o/r.git" (repo-address/repo-name url)) url))))
+      (is (= "h/o/r.git" (repo-address/repo-name url)) url)))
+  (testing "given one of those schemes with a capital letter, which git does not
+            match as its own and hands to a helper → the scheme, and the rest withheld"
+    (doseq [[url named] [["SSH://u:pw-4242@h/o/r.git" "SSH"] ["HTTPS://h/tok-4242/r.git" "HTTPS"]
+                         ["Ftps://u:pw-4242@h/o/r.git" "Ftps"] ["File:///srv/tok-4242/r.git" "File"]]]
+      (is (= (str named "://" (messages/t :oci/address-withheld)) (repo-address/repo-name url)) url))))
 
 (deftest ^{:stratum 0} test-local-and-scp-paths-keep-their-literal-characters
   (testing "given a local path with @, ? and # → the path as it is"
@@ -110,8 +115,7 @@
 (deftest ^{:stratum 0} test-a-third-slash-does-not-keep-the-userinfo
   (testing "given https:/// with userinfo, which git's HTTP transport reads as
             https:// → the host and path only"
-    (doseq [url ["https:///user:pw-4242@h/o/r.git" "HTTPS:///user:pw-4242@h/o/r.git"
-                 "ssh:///user:pw-4242@h/o/r.git"]]
+    (doseq [url ["https:///user:pw-4242@h/o/r.git" "ssh:///user:pw-4242@h/o/r.git"]]
       (is (= "h/o/r.git" (repo-address/repo-name url)) url)))
   (testing "given file:/// with an @ in its path, in its first part or later → the path as it is"
     (doseq [path ["/srv/a@b/r.git" "/a@b/r.git"]]
