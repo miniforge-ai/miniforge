@@ -43,7 +43,10 @@ product changes.
    registry's top level. It now uses the run's id there. The registry's owner puts an
    image at each such name, which could have replaced one that the registry held. It puts
    none for a credential whose prefix is not its run's, and the check fails.
-8. `hosting-target-contract.md` and `local.edn` say how a target names the adapter.
+8. An adapter's function can have the schema of its settings in its metadata. A target
+   file that does not match it is refused when it is read, and the error names the key.
+   This adapter has one, so a missing or misspelled setting runs no check.
+9. `hosting-target-contract.md` and `local.edn` say how a target names the adapter.
 
 ### Decisions
 
@@ -63,8 +66,9 @@ product changes.
 2. With a login the registry does not take, the checks that use a credential fail. One such
    login is the right one with a space after it. A login without a colon, and a URL in
    place of a file, open no adapter.
-3. `local_target_integration_test.clj`: the adapter without a registry fails every check in
-   the suite's report.
+3. `local_target_integration_test.clj`: without a URL, the adapter runs nothing. With one
+   that no registry can have, every check fails in the suite's report. `interface_test.clj`
+   does the first with an owner's adapter and a misspelled key.
 4. `suite_test.clj`: an adapter is closed after checks that pass, throw or fail an
    assertion. When closing it fails too, the report names the first failure. A fatal error
    is never reported as a failed check.
@@ -74,7 +78,7 @@ product changes.
 6. A run of the command in front of a real `registry:3` (3.1.5), in a container that only
    this machine reached. With the registry's login, all 11 image registry checks passed.
    With a wrong one, eight failed and one was unrun. The two that need no working login
-   passed. The run was by hand, not in CI. The client and changes 3 to 7 are newer than it,
+   passed. The run was by hand, not in CI. The client and changes 3 to 8 are newer than it,
    and it was not repeated.
 
 ## Deployment Plan

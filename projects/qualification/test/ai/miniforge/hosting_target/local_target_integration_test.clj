@@ -67,9 +67,13 @@
                               "unconfirmed-revocation-is-uncertain" "issue-refused-to-others"}}
              (runs/statuses result "image-registry"))))))
 
-(deftest ^{:stratum 0} a-registry-adapter-without-a-url-fails-test
-  (testing "given miniforge's registry adapter and no registry → each check failed, and none waited for an expiry"
-    (let [{:keys [rows] :as result} (runs/run-text (runs/target {:image-registry [`local-registry/image-registry]}))]
+(deftest ^{:stratum 0} a-registry-adapter-without-a-registry-fails-test
+  (testing "given miniforge's registry adapter with no URL → nothing runs, and the error names the setting"
+    (let [{:keys [exit report err]} (runs/run-text (runs/target {:image-registry [`local-registry/image-registry]}))]
+      (is (= [2 nil] [exit report]))
+      (is (str/includes? err "{:registry/url [\"missing required key\"]}"))))
+  (testing "given a URL that no registry can have → each check failed, and none waited for an expiry"
+    (let [{:keys [rows] :as result} (runs/run-text (runs/target {:image-registry [`local-registry/image-registry {:registry/url "none"}]}))]
       (is (= [:status/fail] (keys (runs/statuses result "image-registry"))))
       (is (= :owner/miniforge (get-in rows [:image-registry/probe-answers :criterion/observed :adapter/owner]))))))
 

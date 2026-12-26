@@ -8,6 +8,7 @@
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.hosting-target.config :as config]
    [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.registry-http :as http]
    [ai.miniforge.hosting-target.registry-image :as image]
@@ -89,7 +90,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} image-registry
+(defn ^{:stratum 2 :adapter/settings-schema config/Registry} image-registry
   "A gateway in front of the registry at `:registry/url`, which only this
    machine should reach. `:registry/login-file` names the file that holds
    its `user:password`, when it has one. The checks leave their images in

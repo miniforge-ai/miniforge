@@ -297,7 +297,9 @@ Where miniforge sends the events it must keep outside its own process.
    the need's fixture takes, such as `:make-target`. It can add `:close!`,
    which the suite calls after the need's checks, however they end. Settings
    say where a secret is kept, never the secret. The report holds only their
-   hash.
+   hash. A function can have the Malli schema of its settings in its metadata,
+   as `:adapter/settings-schema`. Settings that do not match it stop the command
+   before any check, with an error that names the key.
 3. An owner's adapters must be on the classpath. An owner who keeps them in
    their own project runs `ai.miniforge.hosting-target.interface` from there.
    Its arguments are the command that repeats the run, the target file last.
