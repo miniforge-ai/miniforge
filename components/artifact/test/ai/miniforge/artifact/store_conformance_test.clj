@@ -23,6 +23,10 @@
   "What no result may repeat."
   "canary-secret")
 
+(def ^{:private true :stratum 0} older
+  "An artifact that a target holds before the checks."
+  {:artifact/id (random-uuid) :artifact/type :code :artifact/version "1.0.0"})
+
 (defn- ^{:stratum 0} throwing
   "A store's call that throws, whatever it is given."
   [& _]
@@ -69,10 +73,23 @@
   [change]
   (target {:query (comp change p/query)}))
 
+(defn- ^{:stratum 0} finding-twice
+  "A `query` that finds the artifact saved under `id` twice."
+  [id store criteria]
+  (let [found (p/query store criteria)]
+    (into found (filter (comp #{id} :artifact/id)) found)))
+
 (defn- ^{:stratum 0} claims-kept
   "A `save` that answers with the id though the store threw."
   [store artifact]
   (try (p/save store artifact) (catch Exception _ (:artifact/id artifact))))
+
+(defn- ^{:stratum 0} holding
+  "A `target` that holds `artifact` already."
+  [artifact via]
+  (let [{:keys [open] :as made} (target via)]
+    (p/save (open) artifact)
+    made))
 
 (defn- ^{:stratum 0} open-to-others
   "A target that saves another identity's artifacts as its own."
@@ -81,6 +98,26 @@
     (assoc made :save-as-other! #(p/save (open) %))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} no-detail-holds-what-a-store-answers-test
+  (doseq [[given make-target] {"an artifact with a secret in it"
+                               #(saving (fn [a] (assoc a :artifact/content secret)))
+                               "a store that answers each call with a secret"
+                               #(target {:save (constantly secret) :load (constantly {:artifact/content secret})
+                                         :query (constantly [secret]) :link (constantly secret) :close (constantly secret)})}]
+    (testing (str "given " given " → no result repeats it")
+      (is (not (str/includes? (pr-str (sut/run-store-conformance {:make-target make-target})) secret))))))
+
+(deftest ^{:stratum 1} each-store-is-closed-once-test
+  (doseq [[given via hooks] [["keeps its promises" {} {}]
+                             ["throws from a save" {:save throwing} {}]
+                             ["throws from a link" {:link throwing} {}]
+                             ["cannot be cut off" {} {:disconnect! throwing}]]]
+    (testing (str "given a store that " given " → each one a check opens is closed, once")
+      (let [[opened closed] [(atom 0) (atom [])]
+            close (fn [store] (swap! closed conj store) (p/close store))]
+        (outcomes #(-> (target (assoc via :close close)) (update :open counting opened) (merge hooks)))
+        (is (= {1 @opened} (frequencies (vals (frequencies @closed)))))))))
 
 (def ^{:private true :stratum 1} broken
   "Stores broken in one way each: the fault, a target with it, and the
@@ -91,6 +128,10 @@
     #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
    ["finds one that no query names" #(querying (fn [found] (conj found {:artifact/id (random-uuid) :artifact/type :other})))
     #{:check/unsaved-artifact-absent :check/queries-find-what-matches :check/changes-outlive-the-store}]
+   ["finds one it does not hold" #(querying (fn [found] (into found (map (fn [a] (assoc a :artifact/id (random-uuid)))) (take 1 found))))
+    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
+   ["finds one twice that it held before" #(holding older {:query (partial finding-twice (:artifact/id older))})
+    #{:check/queries-find-what-matches}]
    ["finds ids alone" #(querying (partial mapv (fn [a] (select-keys a [:artifact/id]))))
     #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
    ["finds artifacts without their content" #(querying (partial mapv (fn [a] (dissoc a :artifact/content))))
@@ -106,7 +147,7 @@
    ["drops a field that is nil" #(saving (fn [a] (into {} (remove (comp nil? val)) a)))
     #{:check/artifacts-read-back}]
    ["keeps fields a save no longer has" #(target {:save merging})
-    #{:check/save-replaces-all-but-links}]
+    #{:check/save-replaces-all-but-links :check/changes-outlive-the-store}]
    ["drops an artifact's own links" #(saving (fn [a] (dissoc a :artifact/parents)))
     #{:check/save-replaces-all-but-links}]
    ["lists a link twice" #(loading (fn [a] (cond-> a (:artifact/children a) (update :artifact/children (fn [ids] (into ids ids))))))
@@ -123,6 +164,8 @@
     #{:check/changes-outlive-the-store}]
    ["says it kept a save it lost" #(target {:save claims-kept})
     #{:check/lost-change-is-not-confirmed}]
+   ["loses a replacement when closed" tg/first-version-keeping
+    #{:check/changes-outlive-the-store}]
    ["loses its artifacts when closed" tg/forgetful
     #{:check/changes-outlive-the-store}]
    ["takes another identity's saves" open-to-others
@@ -131,26 +174,11 @@
 (deftest ^{:stratum 1} a-store-that-keeps-its-promises-passes-test
   (testing "given every hook → each check passes"
     (is (= {:check/passed checks} (outcomes #(target {})))))
+  (testing "given an artifact that was there before → each check passes"
+    (is (= {:check/passed checks} (outcomes #(holding older {})))))
   (testing "given no hooks → the checks that need one are unrun"
     (is (= {:check/passed (set/difference checks hook-checks) :check/unrun hook-checks}
            (outcomes #(select-keys (target {}) [:open]))))))
-
-(deftest ^{:stratum 1} no-detail-holds-what-a-store-answers-test
-  (doseq [[given make-target] {"an artifact with a secret in it"
-                               #(saving (fn [a] (assoc a :artifact/content secret)))
-                               "a store that answers each call with a secret"
-                               #(target {:save (constantly secret) :load (constantly {:artifact/content secret})
-                                         :query (constantly [secret]) :link (constantly secret) :close (constantly secret)})}]
-    (testing (str "given " given " → no result repeats it")
-      (is (not (str/includes? (pr-str (sut/run-store-conformance {:make-target make-target})) secret))))))
-
-(deftest ^{:stratum 1} each-store-is-closed-once-test
-  (doseq [[given via] {"keeps its promises" {} "throws from a save" {:save throwing} "throws from a link" {:link throwing}}]
-    (testing (str "given a store that " given " → each one a check opens is closed, once")
-      (let [[opened closed] [(atom 0) (atom [])]
-            close (fn [store] (swap! closed conj store) (p/close store))]
-        (outcomes #(update (target (assoc via :close close)) :open counting opened))
-        (is (= {1 @opened} (frequencies (vals (frequencies @closed)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

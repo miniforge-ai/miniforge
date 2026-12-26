@@ -89,6 +89,20 @@
      :disconnect! #(reset! down? true)
      :save-as-other! (constantly sut/save-refused)}))
 
+(defn ^{:stratum 2} first-version-keeping
+  "A target that keeps the first version of an artifact: a later one is
+   gone when a store is opened next."
+  []
+  (let [[held down?] [(atom {}) (atom false)]
+        kept (map-store held down?)]
+    {:open #(answering (map-store (atom @held) down?)
+                       {:save (fn [store {:artifact/keys [id] :as artifact}]
+                                (when-not (p/load-artifact kept id) (p/save kept artifact))
+                                (p/save store artifact))
+                        :link (fn [store parent child]
+                                (p/link kept parent child)
+                                (p/link store parent child))})}))
+
 (defn ^{:stratum 2} forgetful
   "A target whose every opening starts empty."
   []

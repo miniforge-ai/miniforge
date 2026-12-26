@@ -62,16 +62,20 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} found
-  "How often a query of `store` for `criteria` finds each of `artifacts`.
-   Nil when its answer is not a vector, or holds one that `criteria` does
-   not name, or one of `artifacts` other than as it is here."
+  "For each of `artifacts`, 1 when a query of `store` for `criteria` finds
+   it, else 0. Nil when the answer is not a vector, or holds an artifact
+   twice, one that `criteria` does not name, or one that differs: from how
+   it is here, or for others, from how `store` loads it."
   [store criteria artifacts]
   (let [answer (p/query store criteria)
-        ours (into {} (map (juxt :artifact/id comparable)) artifacts)
-        times (frequencies (map :artifact/id answer))]
+        ids (map :artifact/id answer)
+        times (frequencies ids)
+        ours (into {} (map (juxt :artifact/id identity)) artifacts)
+        stored (map #(or (get ours %) (p/load-artifact store %)) ids)]
     (when (and (vector? answer)
                (every? (partial named? criteria) answer)
-               (every? #(= (comparable %) (get ours (:artifact/id %) (comparable %))) answer))
+               (every? #{1} (vals times))
+               (= (map comparable stored) (map comparable answer)))
       (mapv #(get times (:artifact/id %) 0) artifacts))))
 
 (defn ^{:stratum 2} holds?

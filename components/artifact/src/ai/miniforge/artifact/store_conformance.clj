@@ -97,16 +97,17 @@
         [(= {:refused [true true true] :kept? true :missing? true} detail) detail]))))
 
 (defn ^{:stratum 0} changes-outlive-the-store
-  "Once `close` returns true, a store opened next has every save and link,
-   and its queries find them."
+  "Once `close` returns true, a store opened next has every link and the
+   last save of each artifact, and its queries find them."
   [{:keys [open]}]
   (let [[parent child] [(t/artifact {}) (t/artifact {:artifact/type :spec})]
+        replaced (assoc child :artifact/content "before" :artifact/metadata {:language :clojure})
         [parent-id child-id] (map :artifact/id [parent child])
         parent-linked (assoc parent :artifact/children [child-id])
         child-linked (assoc child :artifact/parents [parent-id])
         [linked closed] (t/closing (open)
                           (fn [store]
-                            (t/saved-ids store [parent child])
+                            (t/saved-ids store [parent replaced child])
                             (p/link store parent-id child-id)))]
     (t/using open
       (fn [reopened]
@@ -115,12 +116,24 @@
                       :found (t/found reopened {:artifact/type :spec} [parent-linked child-linked])}]
           [(= {:linked? true :closed? true :parent? true :child? true :found [0 1]} detail) detail])))))
 
+(defn- ^{:stratum 0} cut-off
+  "The store that `open` opens, once `disconnect!` has cut it off. It is
+   closed when that throws."
+  [open disconnect!]
+  (let [store (open)]
+    ;; Plain try, here and in `confirmed?` (dewey 211, exemption 1): this
+    ;; component has no slingshot dependency.
+    (try
+      (disconnect!)
+      store
+      (catch Exception e
+        (p/close store)
+        (throw e)))))
+
 (defn- ^{:stratum 0} confirmed?
   "Whether `store` saves `artifact` and then says that it kept it. It is
    closed when the save throws too."
   [store artifact]
-  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
-  ;; dependency.
   (try
     (true? (peek (t/closing store #(p/save % artifact))))
     (catch Exception _ false)))
@@ -148,9 +161,7 @@
    `disconnect!`."
   [{:keys [open disconnect!]}]
   (when disconnect!
-    (let [store (open)
-          _ (disconnect!)
-          detail {:confirmed? (confirmed? store (t/artifact {}))}]
+    (let [detail {:confirmed? (confirmed? (cut-off open disconnect!) (t/artifact {}))}]
       [(not (:confirmed? detail)) detail])))
 
 ;------------------------------------------------------------------------------ Layer 2
