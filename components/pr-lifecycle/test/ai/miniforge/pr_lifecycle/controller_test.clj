@@ -31,6 +31,7 @@
    [ai.miniforge.pr-lifecycle.merge :as merge]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.first-push :as first-push]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.interface :as release]
@@ -670,104 +671,61 @@
           (is (= :failed (:status result)))
           (is (= "PR creation failed" (:error result))))))))
 
-;; apply-code-to-files!
-(deftest ^{:stratum 2} apply-code-to-files-success
-  (testing "Returns apply result on success"
-    (let [ctrl (make-controller)]
-      (with-redefs [fix/apply-fix-to-worktree (fn [_path _artifact _logger]
-                                                 {:applied true})]
-        (let [result (controller/apply-code-to-files! ctrl "/tmp" {:code/files []} nil)]
-          (is (= {:applied true} result)))))))
+;; commit-and-push!
+(deftest ^{:stratum 2} commit-and-push-hands-the-artifact-to-the-checked-push
+  (testing "given a code artifact → it is committed under the task's title and pushed to the PR's branch"
+    (let [ctrl     (make-controller)
+          artifact {:code/files [{:path "a.clj" :content "" :action :create}]}
+          asked    (atom nil)]
+      (with-redefs [first-push/commit-and-push! (fn [request]
+                                                  (reset! asked request)
+                                                  (dag/ok {:commit-sha "abc123" :branch "feat/x"}))]
+        (let [result (controller/commit-and-push! ctrl "/tmp" "feat/x" "main" artifact)]
+          (is (= "abc123" (get-in result [:data :commit-sha])))
+          (is (= {:worktree-path "/tmp" :branch "feat/x" :base-branch "main" :artifact artifact}
+                 (dissoc @asked :message :logger)))
+          (is (.contains (:message @asked) "Implement feature X")))))))
 
-(deftest ^{:stratum 2} apply-code-to-files-failure
-  (testing "Returns DAG error when fix/apply returns error"
-    (let [ctrl (make-controller)]
-      (with-redefs [fix/apply-fix-to-worktree (fn [_path _artifact _logger]
-                                                 (dag/err :apply-failed "bad artifact"))]
-        (let [result (controller/apply-code-to-files! ctrl "/tmp" {:code/files []} nil)]
-          (is (dag/err? result))
-          (is (= :failed (:status @ctrl))))))))
+(deftest ^{:stratum 2} commit-and-push-failure
+  (testing "given a commit the gates refuse → their error is returned, and the controller has failed"
+    (let [ctrl   (make-controller)
+          refuse (dag/err :fix-rejected "refused")]
+      (with-redefs [first-push/commit-and-push! (constantly refuse)]
+        (is (= refuse (controller/commit-and-push! ctrl "/tmp" "feat/x" "main" {:code/files []})))
+        (is (= :failed (:status @ctrl)))))))
 
-;; commit-changes!
-(deftest ^{:stratum 2} commit-changes-success
-  (testing "Returns commit result on success"
-    (let [ctrl (make-controller)
-          task-id "task-00000001"]
-      (with-redefs [release/commit-changes! (fn [_path _msg]
-                                               (release-success {:commit-sha "abc123"}))]
-        (let [result (controller/commit-changes! ctrl "/tmp" test-task task-id)]
-          (is (schema/succeeded? result))
-          (is (= "abc123" (:commit-sha result))))))))
-
-(deftest ^{:stratum 2} commit-changes-failure
-  (testing "Returns DAG error on commit failure"
-    (let [ctrl (make-controller)]
-      (with-redefs [release/commit-changes! (fn [_path _msg]
-                                               (release-failure "nothing to commit"))]
-        (let [result (controller/commit-changes! ctrl "/tmp" test-task "t-1")]
-          (is (dag/err? result))
-          (is (= :failed (:status @ctrl))))))))
-
-(deftest ^{:stratum 2} commit-changes-uses-task-title-in-message
-  (testing "Commit message includes task title"
-    (let [ctrl (make-controller)
-          captured-msg (atom nil)]
-      (with-redefs [release/commit-changes! (fn [_path msg]
-                                               (reset! captured-msg msg)
-                                               (release-success {:commit-sha "x"}))]
-        (controller/commit-changes! ctrl "/tmp" test-task "t-1")
-        (is (.contains @captured-msg "Implement feature X"))))))
-
-;; push-and-create-pr!
-(deftest ^{:stratum 2} push-and-create-pr-success
+;; open-pr!
+(deftest ^{:stratum 2} open-pr-success
   (testing "Returns PR info map on success"
     (let [ctrl (make-controller)]
-      (with-redefs [release/push-branch! (fn [_path _branch]
-                                            (release-success {}))
-                    release/create-pr! (fn [_path _opts]
+      (with-redefs [release/create-pr! (fn [_path _opts]
                                          (release-success
                                           {:pr-number 42
                                            :pr-url "https://github.com/org/repo/pull/42"}))]
-        (let [commit {:commit-sha "abc123"}
-              result (controller/push-and-create-pr! ctrl "/tmp" "feat/x" "main"
-                                                      test-task "t-1" commit)]
+        (let [result (controller/open-pr! ctrl "/tmp" "feat/x" "main" "abc123")]
           (is (map? result))
           (is (not (dag/err? result)))
           (is (= 42 (:pr/id result)))
           (is (= "feat/x" (:pr/branch result)))
           (is (= "abc123" (:pr/head-sha result))))))))
 
-(deftest ^{:stratum 2} push-and-create-pr-push-failure
-  (testing "Returns DAG error when push fails"
-    (let [ctrl (make-controller)]
-      (with-redefs [release/push-branch! (fn [_path _branch]
-                                            (release-failure "remote rejected"))]
-        (let [result (controller/push-and-create-pr! ctrl "/tmp" "feat/x" "main"
-                                                      test-task "t-1" {:commit-sha "x"})]
-          (is (dag/err? result))
-          (is (= :failed (:status @ctrl))))))))
-
-(deftest ^{:stratum 2} push-and-create-pr-pr-creation-failure
+(deftest ^{:stratum 2} open-pr-failure
   (testing "Returns DAG error when PR creation fails"
     (let [ctrl (make-controller)]
-      (with-redefs [release/push-branch! (fn [_path _branch]
-                                            (release-success {}))
-                    release/create-pr! (fn [_path _opts]
+      (with-redefs [release/create-pr! (fn [_path _opts]
                                          (release-failure "repo not found"))]
-        (let [result (controller/push-and-create-pr! ctrl "/tmp" "feat/x" "main"
-                                                      test-task "t-1" {:commit-sha "x"})]
-          (is (dag/err? result)))))))
+        (is (dag/err? (controller/open-pr! ctrl "/tmp" "feat/x" "main" "x")))
+        (is (= :failed (:status @ctrl)))))))
 
-(deftest ^{:stratum 2} push-and-create-pr-includes-acceptance-criteria
+(deftest ^{:stratum 2} open-pr-includes-acceptance-criteria
   (testing "PR body includes acceptance criteria from task"
     (let [ctrl (make-controller)
           captured-opts (atom nil)]
-      (with-redefs [release/push-branch! (fn [_path _branch] (release-success {}))
-                    release/create-pr! (fn [_path opts]
+      (with-redefs [release/create-pr! (fn [_path opts]
                                          (reset! captured-opts opts)
                                          (release-success {:pr-number 1 :pr-url "url"}))]
-        (controller/push-and-create-pr! ctrl "/tmp" "feat/x" "main"
-                                         test-task "t-1" {:commit-sha "x"})
+        (controller/open-pr! ctrl "/tmp" "feat/x" "main" "x")
+        (is (= "feat/x" (:head-branch @captured-opts)))
         (is (.contains (:body @captured-opts) "Tests pass"))
         (is (.contains (:body @captured-opts) "No lint errors"))))))
 

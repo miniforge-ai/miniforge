@@ -343,7 +343,7 @@
                 {:message "Committing fix"
                  :data {:branch branch :fix-type fix-type}}))
 
-    (dag/when-let-ok [{fixed :data} (fix-commit/commit! worktree-path commit-msg files)]
+    (dag/when-let-ok [{fixed :data} (fix-commit/commit! worktree-path nil commit-msg files)]
       (dag/ok {:commit-sha (:commit-sha fixed)
                :branch     branch}))))
 
