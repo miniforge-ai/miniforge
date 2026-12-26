@@ -858,7 +858,7 @@
   catalog:worker
   {:doc "Configure disposable signing and execute the catalog request inside the worker"
    :requires ([catalog-isolation])
-   :task (catalog-isolation/execute-worker! (System/getenv "RUNNER_TEMP"))}
+   :task (catalog-isolation/execute-worker! (System/getenv))}
 
   catalog:setup-factory
   {:doc "Install pinned factory tools and normal commit hooks"
