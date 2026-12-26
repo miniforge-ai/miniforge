@@ -44,3 +44,6 @@
        (apply distinct? (map :check/id results))
        (every? #(and (contains? (set expected) (:check/id %))
                      (contains? outcomes (:check/outcome %))) results)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (usable? [:check/host-access-refused] [{:check/id :check/host-access-refused :check/outcome :check/passed}]))
