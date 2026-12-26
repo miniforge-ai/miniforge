@@ -40,6 +40,15 @@ path too. It removes what the apply made, deepest first, before it
 writes anything back, so directories the apply made go. And it reads
 and writes nothing through a link.
 
+Its review of 5f5af20d0e found three more (threads 5062576884,
+5062576919 and 5062576945). `path-state` now checks the directories
+above a path one at a time, from the shallowest, reading only each
+one's kind, and stops at the first that is not a real directory. A read
+that fails gives `:unreadable`: the restore leaves that path as it is,
+goes on with the rest, and returns it. A directory's permissions are
+recorded, and set again once what is under it is back. A directory that
+is still one is kept, not removed and made again.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -66,17 +75,24 @@ finishes, outside that binding.
 4. `dag-landing-snapshot` and `dag-landing-state` (both new):
    `snapshot` records the state of each path, and of each directory
    above one, before the apply: a file's bytes and POSIX permissions, a
-   link's target, a directory, or absent. `path-state` reads a path
-   without following a link, and only through real directories: a path
-   under a link reads as `:beyond-link`. `restore!` first removes what
+   link's target, a directory and its POSIX permissions, or absent.
+   `path-state` reads a path without following a link, and only through
+   real directories, checked one at a time from the shallowest by kind
+   alone (`blocking-ancestor`): a path under a link reads as
+   `:beyond-link`, and one whose read fails as `:unreadable`. `restore!` first removes what
    each path holds that it did not, deepest first (`clear!`), so a
    directory the apply made is empty when it goes. A link is removed,
    not its target, and nothing beyond a link is touched. Then it writes
    each missing path, shallowest first, so its directories are back
    before it (`write-state!`). A write fails, and writes nothing, when
-   something is at the path by then, a link included. It returns the
-   paths that do not hold their recorded state. It runs in-process, with no git step, so a
-   passed deadline does not stop it.
+   something is at the path by then, a link included. Then each
+   directory gets its recorded permissions, deepest first (`permit!`).
+   A directory recorded as one that is still one is kept, whatever its
+   permissions now. An `:unreadable` path is neither removed nor
+   written. It returns the
+   paths that do not hold their recorded state or cannot be read. It
+   runs in-process, with no git step, so a passed deadline does not stop
+   it.
 5. `land!` snapshots the diff's paths after `git apply --check` and
    before the apply. When the apply fails, it restores them;
    `partial-landing` returns the apply's anomaly, or, when a path could
@@ -202,13 +218,35 @@ After the restore fixes for the review of fb81b1443e:
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+After the restore fixes for the review of 5f5af20d0e:
+
+1. `dag-landing-snapshot-test` and `dag-combined-output-test` pass, 3
+   runs of 3. The new tests take 4.2 ms or less warm, best of three:
+   `test-a-restore-reads-nothing-beyond-a-link-above-a-path`,
+   `test-a-failed-read-leaves-its-path-and-the-rest-come-back`,
+   `test-a-directory-comes-back-with-its-permissions` and
+   `test-a-directory-that-is-still-one-is-kept-not-made-again`. In
+   `projects/miniforge`, `dag-combined-output-deadline-integration-test`
+   and `dag-combined-output-integration-test` pass, 3 runs of 3.
+2. Each new mutant was caught: the directories above probed in one chunk
+   through `own-state`, 2 failed assertions; a failed read thrown out of
+   the restore, 3; `clear!` removing an unreadable path, 2; an unreadable
+   path counted as restored, 1; directories recorded without
+   permissions, 2; no permissions pass, 5; `clear!` removing a directory
+   that is still one, 1. The earlier mutants were caught again, and so
+   were the three project mutants. With each restored, 0 failures.
+3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
 ### Size
 
-This PR is 606 reportable lines against #3338, over the 600-line
-budget. It was 505 before the review of fb81b1443e. The restore's fixes
-for that review add 101: the directories above each path, no read or
-write through a link, and their tests. They fix the restore this PR
-adds, so they stay with it.
+This PR is 724 reportable lines against #3338, over the 600-line
+budget. It was 606 before the review of 5f5af20d0e. The restore's fixes
+for that review add 118: directories checked one at a time, a read
+that fails, directory permissions, and their tests. It was 505 before
+the review of fb81b1443e, whose fixes added 101: the directories above
+each path, no read or write through a link, and their tests. They fix
+the restore this PR adds, so they stay with it.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the restore this PR adds, and their tests
 

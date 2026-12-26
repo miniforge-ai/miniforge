@@ -61,8 +61,9 @@
 
 (defn ^{:stratum 0} write-state!
   "Put STATE, an `own-state`, at FILE, where nothing is now: a file with
-   its bytes and permissions, a link, or a directory. Nothing for any
-   other state. Each throws an IOException when
+   its bytes and permissions, a link, or a directory, whose permissions
+   `dag-landing-snapshot/restore!` sets once what is under it is back.
+   Nothing for any other state. Each throws an IOException when
    something is at FILE by then, a link included, so nothing is written
    through one."
   [file {:keys [kind bytes permissions target]}]
@@ -78,7 +79,7 @@
 
 (defn ^{:stratum 1} own-state
   "What FILE holds now, without following a link: `{:kind :file :bytes
-   :permissions}`, `{:kind :link :target}`, `{:kind :dir}`,
+   :permissions}`, `{:kind :link :target}`, `{:kind :dir :permissions}`,
    `{:kind :absent}`, or `{:kind :other}` for anything else. The bytes
    are a ByteBuffer, so two states with the same content are equal.
    Throws an IOException when a read fails."
@@ -89,6 +90,7 @@
       :file {:kind        :file
              :bytes       (ByteBuffer/wrap (fs/read-all-bytes file))
              :permissions (permissions-of file)}
+      :dir  {:kind :dir :permissions (permissions-of file)}
       {:kind kind})))
 
 (defn ^{:stratum 1} blocking-ancestor

@@ -217,4 +217,34 @@
               (is (= ["locked.txt"] (sut/restore! root (sut/snapshot root ["locked.txt"])))))
             (finally (fs/set-posix-file-permissions locked "rw-r--r--"))))))))
 
+(deftest ^{:stratum 1} test-a-directory-that-is-still-one-is-kept-not-made-again
+  (testing "given a recorded directory whose permissions changed after the snapshot → the same
+            directory is kept and gets its recorded permissions back"
+    (with-root
+      (fn [root]
+        (let [dir (fs/path root "kept")]
+          (fs/create-dirs dir)
+          (fs/set-posix-file-permissions dir "rwxr-xr-x")
+          (let [before (sut/snapshot root ["kept/new.txt"])]
+            (fs/set-posix-file-permissions dir "rwx------")
+            (fs/set-last-modified-time dir untouched-time)
+            (is (= [] (sut/restore! root before)))
+            (is (= "rwxr-xr-x" (fs/posix->str (fs/posix-file-permissions dir))))
+            (is (= untouched-time (fs/file-time->millis (fs/last-modified-time dir)))
+                "not removed and made again")))))))
+
+(deftest ^{:stratum 1} test-a-directory-comes-back-with-its-permissions
+  (testing "given a private directory a landing replaced with a file → it comes back with its
+            recorded permissions, not the default ones"
+    (with-root
+      (fn [root]
+        (write! root "private/key.txt" "key\n")
+        (fs/set-posix-file-permissions (fs/path root "private") "rwx------")
+        (let [before (sut/snapshot root ["private/key.txt"])]
+          (fs/delete-tree (fs/path root "private"))
+          (write! root "private" "a file\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "rwx------" (fs/posix->str (fs/posix-file-permissions (fs/path root "private")))))
+          (is (= "key\n" (content root "private/key.txt"))))))))
+
 (comment ::dag-landing-snapshot-test)
