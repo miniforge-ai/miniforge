@@ -28,11 +28,18 @@
    [ai.miniforge.gate.lint]
    [ai.miniforge.gate.test]
    [ai.miniforge.gate.policy]
-   [ai.miniforge.gate.format]))
+   [ai.miniforge.gate.registry :as registry]))
 
 (use-fixtures :once (schema/instrument-fixture 'ai.miniforge.gate.interface))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defmethod ^{:stratum 0} registry/get-gate ::response-shaped
+  [_]
+  {:name        ::response-shaped
+   :description "Passes in the canonical response/success shape"
+   :check       (fn [_artifact _ctx] (response/success {}))
+   :repair      nil})
 
 ;; ============================================================================
 ;; Registry tests
@@ -159,11 +166,10 @@
 
 (deftest ^{:stratum 0} check-gates-response-shaped-gate-test
   (testing "check-gates correctly handles gates that return response/success shape"
-    ;; The format gate returns response/success (no :passed? key) — always passes.
     ;; Before the fix, (every? :passed? results) saw nil for response-shaped results
     ;; and declared overall :passed? false despite the gate passing.
     (let [artifact {:code/files [{:path "src/foo.clj" :content "(+ 1 2)" :action :create}]}
-          result   (gate/check-gates [:format] artifact {})]
+          result   (gate/check-gates [::response-shaped] artifact {})]
       (is (true? (:passed? result))
           "check-gates must return :passed? true when gate passes via response/success shape")
       (is (empty? (:failed-gates result))

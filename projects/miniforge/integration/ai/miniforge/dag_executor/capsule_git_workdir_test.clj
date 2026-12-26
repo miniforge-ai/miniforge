@@ -39,6 +39,17 @@
   (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "commit.gpgsign=false"
          "-c" "core.hooksPath=/dev/null" (concat args [:dir dir])))
 
+;; The address `host.containers.internal` reaches differs by host. On macOS
+;; the Podman machine forwards it to the Mac's loopback, so 127.0.0.1 keeps
+;; the server off the LAN. On Linux, rootless Podman 5 networks containers
+;; through pasta, which delivers a connection to that name at the host's own
+;; address, not its loopback, so a server on 127.0.0.1 refuses the clone.
+(defn- ^{:stratum 0} server-ip
+  "The address the test's git server listens on: 0.0.0.0 on Linux, else
+   127.0.0.1."
+  []
+  (if (str/starts-with? (System/getProperty "os.name") "Linux") "0.0.0.0" "127.0.0.1"))
+
 (defn- ^{:stratum 0} file-handler
   "Serves the files under `root`, and nothing else, by request path."
   [root]
@@ -71,7 +82,7 @@
     (if-not (and executable (image-present? executable))
       (println "SKIP capsule-git-workdir-test: podman or" image "is not present")
       (let [[root head] (served-repo!)
-            server (http/run-server (file-handler root) {:ip "127.0.0.1" :port 0 :legacy-return-value? false})
+            server (http/run-server (file-handler root) {:ip (server-ip) :port 0 :legacy-return-value? false})
             url (str "http://host.containers.internal:" (http/server-port server) "/repo.git")
             executor (oci-cli/create-oci-cli-executor {:runtime-kind :podman :executable executable :image image})]
         (try

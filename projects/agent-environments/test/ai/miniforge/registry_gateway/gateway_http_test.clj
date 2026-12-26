@@ -5,10 +5,10 @@
   "The gateway over HTTP, in front of a registry that takes one password."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.hosting-target.registry-http :as http]
+   [ai.miniforge.hosting-target.registry-image :as image]
    [ai.miniforge.registry-gateway.core :as core]
    [ai.miniforge.registry-gateway.forward :as forward]
-   [ai.miniforge.registry-gateway.http-fixture :as http]
-   [ai.miniforge.registry-gateway.image-fixture :as image]
    [ai.miniforge.registry-gateway.registry-stub :as stub]
    [ai.miniforge.registry-gateway.server :as server]
    [ai.miniforge.registry-scope.interface :as registry-scope]
@@ -19,7 +19,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
-   [java.io ByteArrayInputStream ByteArrayOutputStream InputStream IOException]
+   [java.io ByteArrayOutputStream InputStream IOException]
    [java.net InetSocketAddress Socket SocketTimeoutException URI]
    [java.time Instant]
    [java.util Arrays]
@@ -102,13 +102,6 @@
   "A request with no credential that declares a body it never sends."
   "POST /v2/app/blobs/uploads/ HTTP/1.1\r\nHost: here\r\nContent-Length: 10\r\n\r\n")
 
-(defn- ^{:stratum 0} gateway-first
-  "Start a gateway before any test's registry. The registry is a JDK server
-   too, and a process's first one reads the cap on connections for all."
-  [run-tests]
-  (core/stop! (core/start! {:registry/url "http://127.0.0.1"} #(Instant/now)))
-  (run-tests))
-
 (defn- ^{:stratum 0} connected
   "A connection to the gateway at `host` that has sent nothing."
   ^Socket [host]
@@ -126,7 +119,7 @@
 
 (defn- ^{:stratum 0} token-refused
   [host scope]
-  (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
+  (http/outcome :read (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
 (defn- ^{:stratum 0} status-or-refused
   "The status of a request with no credential to the gateway at `host`, or
@@ -364,7 +357,7 @@
     (fn [gateway registry]
       (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
             content (byte-array (take layer-bytes (cycle (range -100 100))))
-            uploaded (image/upload! credential (str prefix "app") content)
+            [_ uploaded] (image/upload! credential (http/uri-of (str prefix "app")) content)
             blob (str "http://" (:host gateway) (header uploaded "Location"))]
         (testing "given a layer → it is stored whole, and its address is on the gateway"
           (is (= 201 (.statusCode uploaded)))
@@ -379,15 +372,16 @@
 (deftest ^{:stratum 2} layers-of-unstated-length-arrive-test
   (testing "given a layer sent in chunks, as image clients do, then finished → it is stored"
     (with-gateway
-      (fn [gateway _]
+      (fn [gateway registry]
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
               content (.getBytes "chunked layer" "UTF-8")
               uri (http/uri-of (str prefix "app"))
               next-of (fn [answer] (str "http://" (:host gateway) (header answer "Location")))
               begun (http/send! credential "POST" (str uri "/blobs/uploads/"))
-              sent (http/send! credential "PATCH" (next-of begun) (ByteArrayInputStream. content))
+              sent (http/send! credential "PATCH" (next-of begun) [content])
               ended (http/send! credential "PUT" (str (next-of sent) "&digest=" (http/digest-of content)))]
           (is (= [202 202 201] (map #(.statusCode %) [begun sent ended])))
+          (is (some #(= ["chunked"] (vec (get % "transfer-encoding"))) @(:seen registry)) "the registry was told no length")
           (is (Arrays/equals content ^bytes (.body (http/send! credential "GET" (next-of ended))))))))))
 
 (deftest ^{:stratum 2} manifest-types-pass-both-ways-test
@@ -445,4 +439,4 @@
         (is (= [:unavailable :unavailable]
                (map :anomaly/type [(protocol/issue! gateway (scope)) (protocol/probe gateway)])))))))
 
-(use-fixtures :once gateway-first)
+(use-fixtures :once stub/gateway-first)

@@ -45,7 +45,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} parse-test-output
-  "Parse Clojure or Cargo summaries; the runner's exit code remains authoritative."
+  "Parse a test runner's summary; the runner's exit code remains authoritative."
   output/parse-test-output)
 
 (def ^{:stratum 0} default-config
@@ -586,7 +586,7 @@
         ;; :metrics carries pass/fail counts and test-output for the evidence bundle.
         env-id     (get ctx :execution/environment-id)
         passed?    (:passed? test-results)
-        pass-count (get test-results :test-count 0)
+        pass-count (get test-results :pass-count 0)
         raw-fails  (get test-results :fail-count 0)
         raw-errors (get test-results :error-count 0)
         ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
@@ -594,6 +594,9 @@
         metrics    (cond-> (phase/test-metrics pass-count
                                                 fail-count
                                                 (get test-results :output ""))
+                     ;; Packages that passed without a count of their tests.
+                     (:package-count test-results)
+                     (assoc :package-count (:package-count test-results))
                      (:parse-error? test-results)
                      (assoc :parse-error? true)
                      (:output-limit? test-results)
@@ -617,7 +620,7 @@
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
-                     (messages/t :verify/tests-passed {:pass-count pass-count})
+                     (output/verify-passed-message test-results)
                      (output/verify-failure-message test-results raw-fails raw-errors))
         result     (verify-result env-id passed? summary metrics)]
 
