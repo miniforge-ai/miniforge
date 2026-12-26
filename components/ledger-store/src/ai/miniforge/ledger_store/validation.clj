@@ -26,6 +26,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} same-row? [expected stored]
+  ;; A nested sorted collection may reject a lookup using an unrelated key type.
+  ;; Use plain try under rule 211 because ledger-store has no Slingshot dependency.
+  (try
+    (and (= expected stored) (= stored expected))
+    (catch ClassCastException _ false)
+    (catch IllegalArgumentException _ false)))
+
 (defn- ^{:stratum 0} store? [x] (satisfies? protocol/LedgerStore x))
 
 (defn- ^{:stratum 0} file? [x] (instance? java.io.File x))

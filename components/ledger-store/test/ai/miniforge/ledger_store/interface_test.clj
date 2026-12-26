@@ -100,12 +100,24 @@
         (is (= {:ledger/revision 1} (store/write-entry! db k nil {:n 1})))
         (let [row (store/read-entry db k)]
           (doseq [bad [nil (sorted-map "rev" 1) store/absent (dissoc row :ledger/entry) (assoc row :ledger/entry {:n 0})
-                       (assoc row :ledger/revision 2) (assoc row :ledger/key [:other])]]
+                       (assoc row :ledger/revision 2) (assoc row :ledger/revision Long/MAX_VALUE)
+                       (assoc row :ledger/key [:other])]]
             (is (conflict? (replace! bad)))
             (is (= row (store/read-entry db k))))
           (is (= {:ledger/revision 2} (replace! row)))
           (is (conflict? (replace! row)))
           (is (= {:ledger/revision 2 :ledger/entry {:n 2}} (store/read-entry db k))))))))
+
+(deftest ^{:stratum 1} test-replace-refuses-incomparable-nested-keys
+  (doseq [db [(sut/memory-ledger) (sut/file-ledger (temp-dir))]
+          [key value expected] [[[:strings] (sorted-map "n" 1) {:n 0}]
+                                [[:keywords] {:n 0} (sorted-map "n" 1)]]]
+    (is (= {:ledger/revision 1} (store/write-entry! db key nil value)))
+    (let [before (store/read-entry db key)]
+      (is (= :anomalies.agent-environment/ledger-conflict
+             (reason (store/replace-entry! db key (assoc before :ledger/entry expected) {:n 2}))))
+      (is (= before (store/read-entry db key)))
+      (is (= {:ledger/revision 2} (store/replace-entry! db key before {:n 2}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

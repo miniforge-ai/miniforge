@@ -30,6 +30,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.store-identity :as identity]
    [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.validation :as validation]
    [ai.miniforge.ledger-store.write-probe :as probe]
    [clojure.java.io :as io]))
 
@@ -56,18 +57,19 @@
    lost race returns, or the refusal. Runs under the key's lock."
   [dir k revision entry expected]
   (let [target (disk/record-file dir k)
-        stored (disk/read-record target)
-        next-revision ((fnil inc 0) revision)
-        record {:ledger/key k :ledger/entry entry :ledger/revision next-revision}]
+        stored (disk/read-record target)]
     (cond
       (anomaly/anomaly? stored) stored
       (not= k (get stored :ledger/key k)) (disk/misplaced k target)
       (or (not= revision (:ledger/revision stored))
-          (and expected (not= expected (select-keys stored [:ledger/entry :ledger/revision]))))
+          (and expected (not (validation/same-row? expected (select-keys stored [:ledger/entry :ledger/revision])))))
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
-      :else (anomaly/let-ok [_ (disk/round-trip-failure target record)
-                             _ (disk/publish! dir target record stored)]
-              {:ledger/revision next-revision}))))
+      :else
+      (let [next-revision ((fnil inc 0) revision)
+            record {:ledger/key k :ledger/entry entry :ledger/revision next-revision}]
+        (anomaly/let-ok [_ (disk/round-trip-failure target record)
+                         _ (disk/publish! dir target record stored)]
+          {:ledger/revision next-revision})))))
 
 (defn- ^{:stratum 0} confirmed [dir k expected]
   (let [file (disk/record-file dir k)
