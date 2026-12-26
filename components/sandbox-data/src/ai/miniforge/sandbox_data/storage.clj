@@ -35,9 +35,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} current [db scope]
+(defn- ^{:stratum 1} current [db scope expected]
   (anomaly/let-ok [{:ledger/keys [entry revision] :as row} (store/read-entry db dataset-key)]
-    (if (and (= scope (:scope entry)) (pos-int? revision) (dataset/matches? scope (:rows entry)))
+    (if (and (= scope (:scope entry)) (pos-int? revision) (or (nil? expected) (= expected revision))
+             (dataset/matches? scope (:rows entry)))
       (anomaly/let-ok [confirmed (if (satisfies? store/ConfirmEntry db)
                                    (store/confirm-entry! db dataset-key row)
                                    row)]
@@ -62,19 +63,17 @@
 
 (defn ^{:stratum 2} replace! [db scope baseline expected]
   (if (= (:fingerprint baseline) (:fingerprint scope))
-    (anomaly/let-ok [{:keys [revision confirmed]} (current db scope)]
-      (if (= expected revision)
-        (publish! db scope confirmed (:rows baseline))
-        (dataset/unavailable)))
+    (anomaly/let-ok [{:keys [confirmed]} (current db scope expected)]
+      (publish! db scope confirmed (:rows baseline)))
     (dataset/unavailable)))
 
 (defn ^{:stratum 2} outstanding [db scope]
-  (anomaly/let-ok [{:keys [revision rows]} (current db scope)]
+  (anomaly/let-ok [{:keys [revision rows]} (current db scope nil)]
     {:revision revision :orders (joined rows)}))
 
 (defn ^{:stratum 2} pay! [db scope id expected]
-  (anomaly/let-ok [{:keys [revision rows confirmed]} (current db scope)]
+  (anomaly/let-ok [{:keys [rows confirmed]} (current db scope expected)]
     (let [order (first (:orders rows))]
-      (if (and (= expected revision) (= id (:id order)) (false? (:paid order)))
+      (if (and (= id (:id order)) (false? (:paid order)))
         (publish! db scope confirmed (assoc-in rows [:orders 0 :paid] true))
         (dataset/unavailable)))))

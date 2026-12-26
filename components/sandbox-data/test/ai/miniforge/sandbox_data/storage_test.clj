@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-data.storage-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-data.interface :as data]
@@ -84,8 +85,10 @@
 
 (deftest ^{:stratum 2} independent-read-after-restart
   (with-storage
-    (fn [open _]
-      (let [binding-b (assoc binding-a :environment (random-uuid))
+    (fn [raw _]
+      (let [pins (into {} (for [name ["source" "clone"]] [name (store/store-identity! (raw name) true)]))
+            open #(ledger/pin-store (raw %) (pins %))
+            binding-b (assoc binding-a :environment (random-uuid))
             a (data/seed-orders! (open "source") binding-a plan)
             b (data/seed-orders! (open "clone") binding-b plan)
             read-source #(data/outstanding-orders (open "source") binding-a)
@@ -168,6 +171,8 @@
                    (assoc binding-a :fingerprint (apply str (repeat 64 "a")))]]
       (is (= :conflict (:anomaly/type (data/outstanding-orders uncertain other)))))
     (is (= :conflict (:anomaly/type (data/reset-orders! uncertain binding-a (update-in plan [:data :seed] inc) 1))))
+    (is (= :conflict (:anomaly/type (data/pay-order! uncertain binding-a 4281 2))))
+    (is (= :conflict (:anomaly/type (data/reset-orders! uncertain binding-a plan 2))))
     (is (zero? @confirmations))
     (is (= :unavailable (:anomaly/type (data/outstanding-orders uncertain binding-a))))
     (is (anomaly/anomaly? (data/reset-orders! uncertain binding-a plan 1)))
@@ -245,3 +250,41 @@
         (is (= :invalid-input (:anomaly/type (data/seed-orders! pinned binding-a plan))))
         (is (empty? (store/entries journal))))
       (finally (doseq [file (reverse (file-seq root))] (Files/delete (.toPath file)))))))
+
+(deftest ^{:stratum 2} distinguish-invalid-orders-inputs
+  (let [db (ledger/memory-ledger)
+        bad (sorted-map "x" 1)
+        invalid [(data/orders-baseline (assoc plan :pins (sorted-map "x" {})))
+                 (data/seed-orders! db (dissoc binding-a :tenant) plan)
+                 (data/pay-order! db binding-a 4281 nil)
+                 (data/seed-orders! nil binding-a plan)]]
+    (is (every? #(= :invalid-input (:anomaly/type %)) invalid))
+    (is (apply distinct? (map :anomaly/message invalid)))
+    (is (anomaly/anomaly? (data/orders-baseline bad)))
+    (is (anomaly/anomaly? (data/orders-baseline (assoc plan :data bad))))
+    (is (anomaly/anomaly? (data/outstanding-orders db bad)))
+    (is (= (data/orders-baseline plan) (data/orders-baseline (update plan :pins #(into (sorted-map) %)))))))
+
+(deftest ^{:stratum 2} reopen-after-failed-publication
+  (with-storage
+    (fn [open _]
+      (let [pin (store/store-identity! (open "orders") true)
+            db #(ledger/pin-store (open "orders") pin)
+            publish durability/publish-bytes!
+            fail! (fn [action]
+                    (let [calls (atom 0)]
+                      (with-redefs [durability/publish-bytes!
+                                    (fn [file content move!]
+                                      (let [result (publish file content move!)]
+                                        (if (= 1 (swap! calls inc))
+                                          (do (is (not (anomaly/anomaly? result)))
+                                              (anomaly/anomaly :unavailable "Force failed" {}))
+                                          result)))]
+                        (is (= :anomalies.agent-environment/ledger-unavailable (anomaly/subtype (action)))))
+                      (is (pos? @calls))))]
+        (fail! #(data/seed-orders! (db) binding-a plan))
+        (is (= [] (store/entries (db))))
+        (is (= 1 (:ledger/revision (data/seed-orders! (db) binding-a plan))))
+        (is (= 2 (:ledger/revision (data/pay-order! (db) binding-a 4281 1))))
+        (fail! #(data/reset-orders! (db) binding-a plan 2))
+        (is (= {:revision 2 :orders []} (data/outstanding-orders (db) binding-a)))))))

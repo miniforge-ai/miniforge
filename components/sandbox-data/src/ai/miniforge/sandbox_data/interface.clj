@@ -28,10 +28,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} valid? [db scope]
-  (and (satisfies? store/LedgerStore db) (satisfies? store/ReplaceEntry db)
-       (or (not (ledger/durable? db)) (satisfies? store/ConfirmEntry db))
-       (dataset/valid-scope? scope)))
+(defn- ^{:stratum 0} check [db requested valid-arguments?]
+  (let [scope (dataset/normalize requested)]
+    (cond
+      (not (dataset/valid-scope? scope)) (dataset/invalid :scope)
+      (not valid-arguments?) (dataset/invalid :arguments)
+      (and (satisfies? store/LedgerStore db) (satisfies? store/ReplaceEntry db)
+           (or (not (ledger/durable? db)) (satisfies? store/ConfirmEntry db))) scope
+      :else (dataset/invalid :storage))))
 
 (defn ^{:stratum 0} orders-catalog
   "Return fresh canonical data entries to combine with the trusted service catalog."
@@ -43,9 +47,10 @@
    revalidate the whole plan and separately authorize seeding or reset.
    The empty profile uses the schema from the pinned service artifact."
   [resolved-plan]
-  (if (dataset/valid-plan? resolved-plan)
-    (dataset/baseline resolved-plan)
-    (dataset/invalid)))
+  (let [plan (dataset/normalize resolved-plan)]
+    (if (dataset/valid-plan? plan)
+      (dataset/baseline (update plan :pins dataset/normalize))
+      (dataset/invalid :recipe))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -67,31 +72,27 @@
    The service supplies the authenticated tenant, environment and approved
    baseline fingerprint in scope. Access checks precede every store operation."
   [db scope]
-  (if (valid? db scope)
-    (storage/outstanding db scope)
-    (dataset/invalid)))
+  (anomaly/let-ok [scope (check db scope true)]
+    (storage/outstanding db scope)))
 
 (defn ^{:stratum 1} pay-order!
   "Record a payment at the expected application revision."
   [db scope id revision]
-  (if (and (valid? db scope) (int? id) (pos-int? revision))
-    (storage/pay! db scope id revision)
-    (dataset/invalid)))
+  (anomaly/let-ok [scope (check db scope (and (int? id) (pos-int? revision)))]
+    (storage/pay! db scope id revision)))
 
 (defn ^{:stratum 1} seed-orders!
   "Initialize an unused store from a revalidated plan for create or clone.
    Each environment needs separate storage, credentials and a live lease."
   [db scope plan]
-  (if (valid? db scope)
-    (anomaly/let-ok [baseline (orders-baseline plan)]
-      (storage/seed! db scope baseline))
-    (dataset/invalid)))
+  (anomaly/let-ok [scope (check db scope true)
+                   baseline (orders-baseline plan)]
+    (storage/seed! db scope baseline)))
 
 (defn ^{:stratum 1} reset-orders!
   "Restore the approved baseline at one revision. Before calling, the
    controller must authorize and confirm reset, fence access and quiesce writers."
   [db scope plan revision]
-  (if (and (valid? db scope) (pos-int? revision))
-    (anomaly/let-ok [baseline (orders-baseline plan)]
-      (storage/replace! db scope baseline revision))
-    (dataset/invalid)))
+  (anomaly/let-ok [scope (check db scope (pos-int? revision))
+                   baseline (orders-baseline plan)]
+    (storage/replace! db scope baseline revision)))

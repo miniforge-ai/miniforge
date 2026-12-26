@@ -6,4 +6,4 @@
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         ai.miniforge/sandbox-definition {:local/root "../sandbox-definition"}
         slingshot/slingshot {:mvn/version "0.12.2"}}
- :aliases {:test {:extra-paths ["test"]}}}
+ :aliases {:test {:extra-paths ["test"] :extra-deps {ai.miniforge/file-durability {:local/root "../file-durability"}}}}}

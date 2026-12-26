@@ -32,6 +32,9 @@
 (def ^{:private true :stratum 0} translate
   (messages/create-translator "config/sandbox-data/messages/system.edn" :sandbox-data/messages))
 
+(defn ^{:stratum 0} normalize [value]
+  (if (and (map? value) (sorted? value)) (into {} value) value))
+
 (def ^{:stratum 0} valid-plan?
   (m/validator [:map [:data :map] [:pins :map]]))
 
@@ -63,12 +66,12 @@
        (= (:fingerprint scope)
           (fingerprint (update rows :orders (fn [items] (mapv #(assoc % :paid false) items)))))))
 
-(defn ^{:stratum 1} invalid []
-  (anomaly/anomaly :invalid-input (translate :invalid) {}))
+(defn ^{:stratum 1} invalid [reason]
+  (anomaly/anomaly :invalid-input (translate reason) {}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} baseline [plan]
-  (if-let [rows (orders/rows (orders/catalog) plan)]
+  (if-let [rows (orders/rows (orders/catalog) (update plan :data normalize))]
     {:rows rows :fingerprint (fingerprint rows)}
-    (invalid)))
+    (invalid :recipe)))
