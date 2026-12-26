@@ -412,6 +412,28 @@
                (map #(dissoc % :ms) entries))
             (str status))))))
 
+(deftest ^{:stratum 1} test-a-first-send-that-throws-gets-the-gateways-502
+  ;; http-kit marks the head sent only once it has encoded it, so a send
+  ;; that throws first leaves the channel unwritten, and a body-only send
+  ;; after it would go out as a 200.
+  (testing "given a first send that throws and a fallback http-kit accepts → a closing 502 gateway-error, not the interrupted event"
+    (let [out   (atom [])
+          calls (atom 0)]
+      (with-redefs [hk/send!     (fn [_ch data close?]
+                                   (when (= 1 (swap! calls inc))
+                                     (throw (IllegalArgumentException. "FAKE unencodable head")))
+                                   (swap! out conj [data close?])
+                                   true)
+                    relay/relay! (fn [_ctx send! _req]
+                                   (send! {:status 200 :headers {}} false)
+                                   {:status 200 :reason nil})]
+        (let [outcome (#'server/relayed! {:interrupted-event interrupted} ::channel {} (atom {}))
+              [[resp close?] :as sent] @out]
+          (is (= {:status 502 :reason :gateway-error} outcome))
+          (is (= 1 (count sent)))
+          (is (= [502 "gateway-error" true]
+                 [(:status resp) (get-in resp [:headers "x-miniforge-egress-refused"]) close?])))))))
+
 (defn- ^{:stratum 1} fail-after
   "Relays with a relay that sends `sends` and then throws. Returns
    `[outcome channel-sends]`."

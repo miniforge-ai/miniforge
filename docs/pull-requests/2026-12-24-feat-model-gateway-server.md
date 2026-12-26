@@ -23,8 +23,8 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 
 ### Size
 
-This PR is 1019 reportable lines against main, 419 over the 600-line budget. The reviewed server and entry point
-came to 476. Eight later commits and the Annex A edit added the rest:
+This PR is 1041 reportable lines against main, 441 over the 600-line budget. The reviewed server and entry point
+came to 476. Nine later commits and the Annex A edit added the rest:
 
 1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
    `start!`, the `:drain-ms` check, and their tests.
@@ -46,16 +46,19 @@ came to 476. Eight later commits and the Annex A edit added the rest:
 8. The Annex A edit, with this doc's updates, 18 lines.
 9. The fix for two review findings, 67 lines: the dependencies the component's namespaces require, and a `205`
    sent whole, with their tests and §5.8.7 item 7's text.
+10. The fix for one review finding, 22 lines: a first send that throws gets the gateway's `502`, not a body-only
+    `200`, with its test.
 
-Tests are 583 of the 1049 lines added under `components`, and the 146 under `projects` are the new test, before the
+Tests are 605 of the 1075 lines added under `components`, and the 146 under `projects` are the new test, before the
 budget's exclusions. Commits 1 to 4 and 6 change `server.clj`, which this PR adds; 2, 3, 4 and 6 fix code the
-earlier ones added; 5 changes only the tests of that code, and 7 tests `-main`, which this PR adds. 9 answers
-this PR's review: the dependencies are this PR's requires, and the `205` fix, though in #3329's relay, needs this
-PR's server to show and test the fault through the real listener. None can move to a PR of its own without the
+earlier ones added; 5 changes only the tests of that code, and 7 tests `-main`, which this PR adds. 9 and 10
+answer this PR's review: 10 fixes `server.clj`'s send wrapper, and in 9 the dependencies are this PR's requires,
+and the `205` fix, though in #3329's relay, needs this PR's server to show and test the fault through the real
+listener. None can move to a PR of its own without the
 code it changes or tests. Only the docstrings could have been cut to fit, and they
 say what each path guarantees.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the drain, five later fixes and two test commits, each kept with the code it covers
+MINIFORGE_PR_BUDGET_OVERRIDE: the drain, six later fixes and two test commits, each kept with the code it covers
 
 ## Changes in Detail
 
@@ -149,6 +152,10 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain, five later fixes and two test commits, 
    `205` relayed as a stream was logged as `client-closed`. The bodyless relay test is renamed for the three
    statuses. N11-delta-2 §5.8.7 item 7 and EG.36 cover the `205`, and item 7 records what each babashka's server
    sends for one.
+9. `http/server` `relayed!`: a response is under way once http-kit accepts a send, so the status is recorded after
+   the send returns true. http-kit marks a head sent only after encoding it, so a first send that throws, or that
+   http-kit rejects, has written nothing. A failure after it gets the `502` with `gateway-error`, as §7.1 says,
+   not the interrupted event, which http-kit would send as a body-only `200`.
 
 ## Testing Plan
 
@@ -213,9 +220,12 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain, five later fixes and two test commits, 
    reaches the capsule as a `205` with `Content-Length: 0` and no body, and its line has no reason. The relay test
    sends a `205` of either type in one closing send with a nil body. With `205` out of the set, both fail on the JVM
    and under babashka 1.13.231 in the gateway image, where the line's reason is `client-closed`. The server and
-   relay tests pass in that image, 43 tests and 444 assertions. The main, server, relay and interface tests pass
-   from `components/model-gateway` on its own classpath, 50 tests and 511 assertions; with the previous deps.edn
-   that run cannot load `org.httpkit.server`.
+   relay tests pass in that image, 44 tests and 447 assertions. The main, server, relay and interface tests pass
+   from `components/model-gateway` on its own classpath, 51 tests and 514 assertions; with the previous deps.edn
+   that run cannot load `org.httpkit.server`. A first send that throws, followed by a fallback http-kit accepts,
+   gives one closing `502` with `gateway-error` and that outcome. With the status recorded before the send, the
+   test fails on the JVM and in the gateway image: the outcome is `200`, and the one send is the interrupted
+   event.
 
 ## Deployment Plan
 

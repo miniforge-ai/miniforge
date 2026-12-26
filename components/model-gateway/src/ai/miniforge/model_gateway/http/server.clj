@@ -136,9 +136,13 @@
    that fails inside the gateway (§7.1 `gateway-error`) gets a `502` when
    nothing was sent yet; once a response is under way it gets the
    `:stream-interrupted` event and close, so an open stream never looks
-   complete. Every send goes through one wrapper, the failure's included,
-   so `state` records each close the gateway itself makes (:done?) before
-   http-kit's `:on-close` runs. A send http-kit rejects before the gateway
+   complete. A response is under way once http-kit accepts a send. A first
+   send that throws while http-kit encodes its head, or that http-kit
+   rejects, has written nothing, so a failure after it still gets the
+   `502`, never a body-only answer that http-kit would send as a `200`. Every
+   send goes through one wrapper, the failure's included, so `state`
+   records each close the gateway itself makes (:done?) before http-kit's
+   `:on-close` runs. A send http-kit rejects before the gateway
    has closed the response marks the request `:client-closed?`: http-kit
    rejects a send on a channel the client closed, and runs `:on-close`
    only after releasing its lock, so that callback can come after the
@@ -150,9 +154,9 @@
   [ctx ch req state]
   (let [sent  (atom nil)
         send! (fn [data close?]
-                (swap! sent #(or % (:status data)))
                 (let [[before] (swap-vals! state #(cond-> % close? (assoc :done? true)))
                       ok?      (hk/send! ch data close?)]
+                  (when ok? (swap! sent #(or % (:status data))))
                   (when-not (or ok? (:done? before)) (swap! state assoc :client-closed? true))
                   ok?))]
     (try (relay/relay! ctx send! req)
