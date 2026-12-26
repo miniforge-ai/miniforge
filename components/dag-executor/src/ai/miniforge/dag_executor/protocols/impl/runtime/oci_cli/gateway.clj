@@ -216,9 +216,10 @@
    drained line last, `:count-mismatch` with the two counts otherwise.
    Neither the ready line nor the drained line is a request line. The last
    line is taken as written, before unreadable and ready lines are dropped,
-   so a drained line any line follows does not end the output."
+   so a drained line any line follows, a blank one included, does not end
+   the output: only the line end that closes the output is dropped."
   [out]
-  (let [entries (mapv log-entry (str/split-lines (str out)))
+  (let [entries (mapv log-entry (str/split (str/replace (str out) #"\r?\n\z" "") #"\r?\n" -1))
         drained (peek entries)
         lines   (into [] (comp (filter some?) (remove :model-gateway/ready))
                       (when (seq entries) (pop entries)))]

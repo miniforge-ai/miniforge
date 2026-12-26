@@ -84,6 +84,9 @@
     (doseq [out ["" ready (str ready line) (str ready (drained 1) line)
                  (str ready line (drained 1) "not edn {\n") (str ready line (drained 1) ready)]]
       (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out)))
+    (testing "given a blank line after the drained line → not drained, as for any other line after it"
+      (doseq [out [(str ready (drained 0) "\n") (str ready line (drained 1) "\r\n\n") (str ready (drained 0) "\n\n")]]
+        (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out))))
     (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 1}}
            (gateway/evidence (str ready line (drained 2))))
         "a count above the lines read")
