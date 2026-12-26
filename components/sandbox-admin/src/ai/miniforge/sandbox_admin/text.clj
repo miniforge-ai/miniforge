@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.text
-  "Words and times as the portal shows them. A state this version
+  "Words, times and amounts as the portal shows them. A state this version
    does not know reads as unknown, never as healthy."
   (:require
    [ai.miniforge.messages.interface :as messages])
@@ -74,11 +74,21 @@
   [group value]
   (if (known? (keyword (name group) (str value))) (get tones value :neutral) :warn))
 
+(defn ^{:stratum 2} elapsed
+  "Time from the reported `start` to the instant `end`."
+  [start end]
+  (span (seconds-between (Instant/parse start) end)))
+
 (defn ^{:stratum 2} until
   "How long until `time`, or that it has passed."
   [now time]
   (let [left (.getSeconds (Duration/between ^Instant now (Instant/parse time)))]
     (if (pos? left) (t :time/left {:span (span left)}) (t :time/expired))))
+
+(defn ^{:stratum 2} cost [{:keys [status amountUsd]}]
+  (if (and (contains? #{"reported" "estimated"} status) amountUsd)
+    (t (keyword "cost" status) {:amount (String/format java.util.Locale/ROOT "%.2f" (object-array [(double amountUsd)]))})
+    (t :cost/unknown)))
 
 (defn ^{:stratum 2} age
   "How old an observation is; says so when it is stale or there is none."
