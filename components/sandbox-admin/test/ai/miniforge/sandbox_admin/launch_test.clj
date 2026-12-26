@@ -66,6 +66,17 @@
     (swap! store assoc-in (into [:plan] path) "something-new")
     (is (= 502 (:status (browser/send! app "/plans" form))) path)))
 
+(deftest ^{:stratum 0} a-form-returns-exactly-what-it-was-given
+  (let [[store app] (browser/opened)
+        id "a&b <\"c'> &amp;"]
+    (swap! store assoc :definitions [(assoc samples/definition :id id)])
+    (let [catalog (browser/visit app "/catalog")]
+      (swap! store assoc :outage true)
+      (is (= id (:definition (browser/hidden-fields (browser/send! app "/plans" (browser/hidden-fields catalog))))))
+      (swap! store dissoc :outage)
+      (browser/send! app "/plans" (browser/hidden-fields catalog))
+      (is (= id (get-in (last (browser/changes store)) [:body :arguments :definition]))))))
+
 (deftest ^{:stratum 0} unavailable-isolation-withholds-create
   (let [[store app] (browser/opened)]
     (swap! store assoc-in [:plan :isolation :available] false)
