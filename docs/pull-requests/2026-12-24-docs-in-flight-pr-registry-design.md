@@ -20,12 +20,13 @@ milestones. No code changes.
 ## Motivation
 
 The design was written on 2026-05-22 as
-`work/in-flight-pr-registry.spec.edn`, on the local branch
-`chris/in-flight-pr-registry-spec` (commit d0c1b3c5e). That branch never
-became a PR. The spec answers a real gap: in May the planner fanned one
-root cause into five sibling PRs (#954, #956, #957, #958, #962), and
-main still has nothing that stops two runs with the same intent from
-each opening a PR.
+`work/in-flight-pr-registry.spec.edn`, on the branch
+`chris/in-flight-pr-registry-spec` (commit d0c1b3c5e, also on GitHub).
+That branch never became a PR. The spec answers a real gap: in May one
+root cause produced eight merged PRs, five of them opened by miniforge
+runs (#954, #955, #960, #961, #962) and three by a split of a dogfood
+run's work (#956, #957, #958), and main still has nothing that stops
+two runs with the same intent from each opening a PR.
 
 It lands as a design doc, not a work spec. Per `agents.md`, work specs
 are task context for agents. This one is not scheduled, and a work spec
@@ -121,6 +122,19 @@ the code it rested on has changed since May. The rewrite:
     trains, and the CLI's `pr list` and fleet commands list open PRs by
     repository or author. What is missing is a lookup by intent across
     runs.
+11. After the sixth review: Copilot's overview asks for human review of
+    the registry's ownership and recovery guarantees. Concurrent claims
+    may overwrite ownership, and an uncertain call or an interrupted L2
+    write may leave a reservation unsettled. This revision leaves the
+    design as it is for that review. A check of each claim against main
+    corrected three: the May PRs (eight, five from miniforge runs), what
+    fails a marker's dependents (`dag-finalize/propagate-failures`, not
+    `skip-dependent-tasks`, which nothing in main's source calls), and
+    where the May branch lives (also on GitHub). It also names more PR
+    listings on main: the TUI, the CLI's web view and
+    `mf pr review-monitor`, through `poll-open-prs`, list PRs too, and
+    pr-sync's `fetch-prs-by-state` lists the state it is given, not only
+    open ones.
 
 The rest of the design is unchanged: the `pr-registry` component, the
 L1, L2 and L3 cache layers, the claim states other than `:suspect`, and
@@ -176,15 +190,16 @@ Documentation only. Each code reference was checked on `github/main`:
     provenance frontmatter unless the body already opens with one, in
     which case it returns the body unchanged.
 13. `resolve-base-branch` returns the default branch for a one-parent
-    task whose parent registered no branch, and `skip-dependent-tasks`
-    skips every task that depends, directly or not, on a failed task.
+    task whose parent registered no branch, and the DAG loop's
+    `dag-finalize/propagate-failures` marks every task that depends,
+    directly or not, on a failed task as failed.
 14. Every `gh pr view` and `gh pr list` in `components/*/src` and
     `bases/*/src` selects a PR by number (`pr-lifecycle`, the CLI's
     `pr` commands), by head branch (release's `pr-lookup`, the CLI
     catalog's `find-pr`), or by the checked-out branch (release's
-    `git.clj`), or lists open PRs by repo or author (`pr-sync`,
-    `pr-lifecycle`'s poller, the dashboard's trains). None selects by
-    intent.
+    `git.clj`), or lists PRs by repo or author (`pr-sync`,
+    `pr-lifecycle`'s poller, the dashboard's trains, the CLI's
+    `pr list`, fleet, TUI and web views). None selects by intent.
 15. `markdownlint` passes on the design doc.
 
 ## Deployment Plan
@@ -196,8 +211,8 @@ None. Nothing reads the doc at run time.
 1. #3327: rewrites the `workflow-resume` comments that cited the missing
    work spec.
 2. #967: the fix those comments now cite.
-3. #954, #956, #957, #958, #962: the sibling PRs that prompted the
-   design.
+3. #954, #955, #960, #961, #962 (miniforge runs) and #956, #957, #958
+   (a dogfood split): the PRs that prompted the design.
 4. N2-delta §10 and §11: limits on resume and recovery that the claim
    FSM must respect.
 

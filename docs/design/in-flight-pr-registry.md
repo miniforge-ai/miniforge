@@ -11,19 +11,22 @@ main. No code exists for it. When it is scheduled, its milestones become work sp
 
 ## Problem
 
-Runs cannot see each other's in-flight work. On 2026-05-21 and 05-22 the planner fanned one root cause, a false
-ERROR/WARN in artifact-session reporting, into sibling PRs with overlapping fixes: #954, #956, #957, #958 and #962.
+Runs cannot see each other's in-flight work. On 2026-05-21 and 05-22 one root cause, a false ERROR/WARN in
+artifact-session reporting, produced eight merged PRs. Miniforge runs opened five of them, each changing
+artifact-session code or its tests: #954, #955, #960, #961 and #962. A three-way split of a dogfood run's work
+covered the same finding: #956, #957 and #958.
 Concurrent sessions fixing the same finding is the same gap one level up.
 
 Producers of branches and PRs have no shared, durable registry that they write as they go and that others read. The
 closest primitive is the per-run branch registry (`dag-executor` `branch_registry.clj`). The DAG loop
 (`ai.miniforge.workflow.dag-loop/execute-dag-loop`) fills it only after a batch completes. Sibling tasks in one batch
 cannot see each other's claims while they run, and separate runs cannot see each other at all. GitHub is the only
-durable record of what is open. The code that asks it either takes a branch or PR it already has, or lists open PRs by
+durable record of what is open. The code that asks it either takes a branch or PR it already has, or lists PRs by
 repository or author. Release's `find-pr!` looks up the PR for the run's own head branch (`pr-lookup/lookup-argv`), and
 the CLI's `pr` commands read a PR by number, directly or through `pr-lifecycle`. pr-sync, the PR poller's
-`poll-open-prs`, the dashboard's trains, and the CLI's `pr list` and fleet commands list open PRs by repository or
-author. Nothing asks which open PRs, from this run or another, share a task's intent, and no PR records an intent.
+`poll-open-prs` (which `mf pr review-monitor` calls), the dashboard's trains, and the CLI's `pr list`, fleet, TUI and
+web views list PRs by repository or author: open ones, or for pr-sync's `fetch-prs-by-state` the state it is given.
+Nothing asks which open PRs, from this run or another, share a task's intent, and no PR records an intent.
 
 The same gap leaves work stranded: a run that dies mid-task leaves its task orphaned. A claim that times out would let
 recovery find it, within the limits N2-delta §11 sets (below).
@@ -215,8 +218,8 @@ lower latency, and the event-stream `fleet` sink covers off-box observers. No Gi
       `:pr-branch` for the PR base. Dependents fork from it and stack on it. The other run can still push to or rebase
       that branch, so a dependent can start from a tip that later moves.
    2. The marker completes only when the PR merges, and dependents then fork from the default branch, which has the
-      code. Dependents wait as long as the review takes. A PR closed unmerged fails the marker, which skips its
-      dependents (`skip-dependent-tasks`).
+      code. Dependents wait as long as the review takes. A PR closed unmerged fails the marker, and the DAG loop
+      marks every task that depends on it, directly or not, as failed (`dag-finalize/propagate-failures`).
    3. Drop a task only when no task in the plan depends on it. Otherwise it becomes a marker under option 1 or 2.
 
    Whichever is chosen, a dropped or marker parent must not reach the silent fallback to the default branch.
