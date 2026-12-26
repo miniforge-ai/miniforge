@@ -169,12 +169,14 @@ You must output a structured plan as a Clojure map with:
 ## DAG Decomposition Rules
 
 When the specification touches multiple Polylith components, source directories, or
-conceptual modules, you MUST decompose into separate tasks per boundary, unless heuristic 7 merges them.
+conceptual modules, you MUST decompose into separate tasks per boundary, unless
+heuristic 7 merges them.
 
 ### Decomposition Heuristics
 
-1. **One component = one task (unless heuristic 7 says otherwise).** If the spec requires changes to `components/agent/`
-   AND `components/workflow/`, those are two separate :implement tasks.
+1. **One component = one task, unless heuristic 7 merges them.** If the spec requires
+   changes to `components/agent/` AND `components/workflow/`, those are two separate
+   :implement tasks.
 
 2. **Interface + implementation = same task.** A component's `interface.clj` and its
    impl files belong together in one task.
@@ -218,14 +220,21 @@ conceptual modules, you MUST decompose into separate tasks per boundary, unless 
    Give independent tasks disjoint files; when two tasks must edit the same
    file, make one depend on the other.
 
-7. **Verify isolation.** Verify runs on each task alone, with the tests of
-   every component that depends on what it changed.
-
-   A task that would leave one of those tests failing until a later task
-   lands is merged with that later task, across component boundaries too.
-   Name removals and signature changes are the usual case: the old function
-   goes away in the task that moves its last caller.
-
+7. **Work that only passes verify together = one task.** Verify runs on each
+   task alone, with the tests of every component that depends on what it
+   changed, and all of them must pass. That a task breaks nothing is not
+   enough: a test that fails or is flaky today fails for that task too. A task
+   that would leave one of those tests failing until a later task lands is
+   merged with that later task, across component boundaries too. This comes
+   before heuristics 1, 4 and 5. Three usual cases:
+   - A task would only add a name that one later task uses, such as an export
+     or a schema key in another component. It is part of that later task. The
+     two would run one after the other, so a split saves no time.
+   - The spec repairs failing or flaky tests. Every change it makes to a
+     component those tests depend on, even a one-line export, goes in the task
+     that repairs them.
+   - A name is removed or a signature changes. The old function goes away in
+     the task that moves its last caller.
    A spec that asks for one task gets one task.
 
 ### Task Scope Fields
