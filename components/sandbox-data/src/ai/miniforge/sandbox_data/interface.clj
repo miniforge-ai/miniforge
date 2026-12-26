@@ -23,6 +23,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-data.dataset :as dataset]
    [ai.miniforge.sandbox-data.orders :as orders]
+   [ai.miniforge.sandbox-data.readiness :as readiness]
    [ai.miniforge.sandbox-data.storage :as storage]
    [ai.miniforge.sandbox-definition.interface :as definition]))
 
@@ -96,3 +97,18 @@
   (anomaly/let-ok [scope (check db scope (pos-int? revision))
                    baseline (orders-baseline plan)]
     (storage/replace! db scope baseline revision)))
+
+(defn ^{:stratum 1} verify-orders!
+  "Verify the seed or reset revision through an independent, trusted application read.
+   The service must authorize first, pin the ledger, bind the reader to the
+   current lease and hold the writer fence through its readiness decision.
+   read! takes one fresh challenge and returns the authenticated application
+   projection with challenge, tenant, environment, revision and orders.
+   Enforce the plan deadline in the reader and return an anomaly on failure.
+   A match confirms data only. It grants no access or provider readiness."
+  [db scope plan revision read!]
+  (if (and (pos-int? revision) (fn? read!))
+    (anomaly/let-ok [scope (check db scope true)
+                     baseline (orders-baseline plan)]
+      (readiness/verify! db scope baseline revision read!))
+    (dataset/invalid :verification)))

@@ -28,7 +28,7 @@
   "One dataset per environment store. A clone needs an unused store."
   [:example/orders])
 
-(defn- ^{:stratum 0} joined [{:keys [customers orders]}]
+(defn ^{:stratum 0} joined [{:keys [customers orders]}]
   (let [names (into {} (map (juxt :id :name)) customers)]
     (mapv (fn [{:keys [id customer due]}] {:order id :customer (names customer) :due due})
           (remove :paid orders))))
@@ -56,6 +56,10 @@
       (assoc written :fingerprint (dataset/fingerprint rows)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} at-baseline? [db scope revision rows]
+  (let [observed (current db scope revision)]
+    (and (not (anomaly/anomaly? observed)) (= revision (:revision observed)) (= rows (:rows observed)))))
 
 (defn ^{:stratum 2} seed! [db scope baseline]
   (if (= (:fingerprint baseline) (:fingerprint scope))
