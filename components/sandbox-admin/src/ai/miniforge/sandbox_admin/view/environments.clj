@@ -20,7 +20,9 @@
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
    [ai.miniforge.sandbox-admin.view.parts :as parts]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   [java.net URI URISyntaxException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,8 +30,18 @@
 
 (defn- ^{:stratum 0} column [k] [:th {:scope "col"} (t k)])
 
-(defn- ^{:stratum 0} web-url [url]
-  (when (re-find #"\Ahttps?://" (str url)) url))
+(defn- ^{:stratum 0} web-url
+  "`url` when a browser could open it as a web page, else nil."
+  [url]
+  (let [uri (try (URI. (str url)) (catch URISyntaxException _ nil))]
+    (when (and uri (re-matches #"(?i)https?" (str (.getScheme uri))) (.getHost uri) (< (.getPort uri) 65536)) url)))
+
+(defn- ^{:stratum 0} pending?
+  "True while the service is still working on the environment."
+  [{:keys [state cleanup operations]}]
+  (or (contains? #{"admitted" "provisioning" "seeding" "verifying" "releasing"} state)
+      (= "pending" cleanup)
+      (not-every? (comp parts/settled? :state) operations)))
 
 (defn- ^{:stratum 0} isolation-value [{:keys [requested observed]}]
   (list (t :isolation/requested {:level (text/label :isolation requested)}) [:br]
@@ -48,7 +60,8 @@
                (if (seq operations)
                  [:ul.rows
                   (for [{:keys [operationId action state changedAt]} operations]
-                    [:li [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
+                    [:li (parts/announced operationId (text/label :verb action) (text/label :operation state))
+                     [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
                           [:small [:time {:datetime changedAt} changedAt]]]
                      (parts/tag :operation state)])]
                  [:p.muted (t :activity/none)])))
@@ -80,7 +93,7 @@
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
                       [:li [:span (if (and (= "active" status) (web-url url))
-                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open)]
+                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
                                     previewId)
                             [:small (text/until now expiresAt)]]
                        (parts/tag :access status (text/stale? now observedAt))])]
@@ -106,8 +119,9 @@
   [{:keys [now scope refresh]} {:keys [state access expiresAt project owner definition isolation data cost cleanup observedAt] :as env}]
   (parts/page
    {:scope scope :title (:name env) :current :environments
-    :refresh (when (#{"admitted" "provisioning" "seeding" "verifying" "releasing"} state) refresh)}
-   [:p.cluster (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))
+    :refresh (when (pending? env) refresh)}
+   [:p.cluster [:span (parts/announced (:environmentId env) (text/label :state state) (text/label :access access))
+                 (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))
@@ -117,7 +131,8 @@
                              :column/isolation (isolation-value isolation)
                              :column/data (parts/data-summary data)
                              :column/cost (text/cost cost)
-                             :column/cleanup (text/label :cleanup cleanup)
+                             :column/cleanup [:span (parts/announced (str (:environmentId env) "/cleanup") (text/label :cleanup cleanup))
+                                              (text/label :cleanup cleanup)]
                              :column/expires [:time {:datetime expiresAt} expiresAt]
                              :column/id [:code (:environmentId env)]))
    (previews now env)

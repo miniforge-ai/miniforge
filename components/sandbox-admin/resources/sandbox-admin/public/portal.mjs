@@ -3,23 +3,30 @@
 const main = () => document.querySelector('#main')
 const connection = document.querySelector('#connection')
 const announcement = document.querySelector('#announcement')
-const stateText = () => document.querySelector('#operation-state')?.textContent ?? ''
+const patience = 10000
+const header = (page) => page.querySelector('header')
+const statuses = () => new Map([...document.querySelectorAll('[data-status]')].map((el) => [el.dataset.status, el.dataset.words]))
 const identity = (el) => [el.id, el.getAttribute('href'), el.form?.getAttribute('action'), el.textContent].join('|')
 
 async function reread() {
-  const response = await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })
+  const response = await fetch(location.href, {
+    headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(patience)
+  })
   if (response.status >= 500) throw new Error('unavailable')
   // Signed out or no longer allowed: show that whole page, header included.
   if (!response.ok) return location.reload()
   const fresh = new DOMParser().parseFromString(await response.text(), 'text/html')
   const next = fresh.querySelector('#main')
   if (!next) throw new Error('incomplete')
+  // Another session, tenant or target now answers: its header must match its page.
+  if (!header(fresh)?.isEqualNode(header(document))) return location.reload()
   if (next.isEqualNode(main())) return
   const focused = main().contains(document.activeElement) ? identity(document.activeElement) : null
-  const before = stateText()
+  const before = statuses()
   main().replaceWith(document.adoptNode(next))
   document.title = fresh.title
-  if (stateText() !== before) announcement.textContent = stateText()
+  const news = [...statuses()].filter(([key, words]) => before.get(key) !== words).map(([, words]) => words)
+  if (news.length > 0) announcement.textContent = news.join('. ')
   if (focused === null) return
   const same = [...main().querySelectorAll('a, button')].find((el) => identity(el) === focused)
   const target = same ?? main()

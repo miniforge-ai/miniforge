@@ -19,6 +19,7 @@
   "Shared markup: the page frame, labelled facts, state tags and forms."
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
+   [clojure.string :as str]
    [hiccup2.core :as hiccup]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,6 +40,17 @@
   "Label and value pairs; a nil value is left out."
   [& pairs]
   [:dl.facts (for [[k v] (partition 2 pairs) :when (some? v)] [:div [:dt (t k)] [:dd v]])])
+
+(defn ^{:stratum 0} announced
+  "Attributes that have the refresh module read `words` out when the status
+   named `id` changes."
+  [id & words]
+  {:data-status (str id) :data-words (str/join ", " words)})
+
+(defn ^{:stratum 0} settled?
+  "True when an operation in `state` will not change again."
+  [state]
+  (contains? #{"applied" "failed" "refused" "cancelled"} state))
 
 (defn ^{:stratum 0} panel [title & body]
   [:section.panel [:h2 title] body])

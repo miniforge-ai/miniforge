@@ -11,8 +11,8 @@
   :time/seconds "{n} s" :time/minutes "{n} min" :time/hours "{n} h" :time/days "{n} d"
   :time/left "{span} left" :time/expired "Expired"
   :time/observed "Observed {span} ago" :time/stale "Stale: last observed {span} ago" :time/never-observed "Not observed yet"
-  :time/ahead "Observation time is ahead of this clock, so its age is unknown"
   :cost/reported "${amount} reported" :cost/estimated "${amount} estimated" :cost/unknown "Unknown"
+  :time/ahead "Observation time is ahead of this clock, so its age is unknown"
 
   :mode/local "Local" :mode/deployed "Deployed"
   :state/admitted "Admitted" :state/provisioning "Provisioning" :state/seeding "Loading data" :state/verifying "Verifying"
@@ -39,7 +39,7 @@
 
   :services/title "Services" :services/verification "Application check:"
   :detail/title "Details" :activity/title "Activity" :activity/none "No operations recorded."
-  :preview/title "Previews" :preview/none "No preview has been shared." :preview/open "Open preview"
+  :preview/title "Previews" :preview/none "No preview has been shared." :preview/open "Open preview {id}"
   :preview/eligible "Can be shared after a separate request" :preview/disabled "Disabled"
   :list/more "Next page"
   :empty/environments "No environments" :empty/environments-help "Create one from the catalog. Environments you can see appear here."

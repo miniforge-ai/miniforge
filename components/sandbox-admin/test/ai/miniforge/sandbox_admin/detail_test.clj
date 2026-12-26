@@ -49,9 +49,11 @@
 (deftest ^{:stratum 1} a-ready-environment-shows-what-was-observed
   (let [page (detail-of samples/environment)]
     (doseq [text ["Ready" "Access active" "2 h left" "Requested: Dedicated kernel" "Observed: Dedicated kernel" "Healthy" "Passed"
-                  "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/"]]
+                  "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/" "Open preview pv-1"]]
       (is (browser/shows? page text) text))
-    (is (not (browser/shows? page "data-refresh")) "a settled page is not reread")))
+    (is (browser/shows? page "data-status=\"env-1\" data-words=\"Ready, Access active\"") "the refresh module announces a change of this")
+    (is (not (browser/shows? page "data-refresh")) "a settled page is not reread")
+    (is (not (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh")))))
 
 (deftest ^{:stratum 1} what-was-not-observed-is-not-claimed
   (doseq [[changes text] [[{:isolation {:requested "dedicated-kernel"}} "Observed: not verified yet"]
@@ -62,13 +64,19 @@
                           [{:state "seed-failed" :verification "unrun"} "dataset is incomplete"]
                           [{:state "admitted"} "data-refresh=\"3\""]
                           [{:state "provisioning"} "data-refresh=\"3\""]
+                          [{:state "expired" :cleanup "pending"} "data-refresh=\"3\""]
+                          [{:state "expired" :cleanup "confirmed"} "data-status=\"env-1/cleanup\" data-words=\"Removal confirmed\""]
+                          [{:operations [samples/operation]} "data-refresh=\"3\""]
+                          [{:operations [samples/operation]} "data-words=\"Reset data, Accepted\""]
                           [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]
                           [{:observedAt "2026-01-15T11:00:00Z" :access "expired"} "data-tone=\"neutral\">Access expired<"]
+                          ;; With no access of its own, the only "Access active" is the preview's tag.
                           [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]]]
     (is (browser/shows? (detail-of (merge samples/environment changes)) text) text)))
 
 (deftest ^{:stratum 1} only-an-active-web-preview-is-linked
-  (doseq [changes [{:status "withdrawn"} {:status "expired"} {:url "javascript:alert(1)"} {:url nil}]]
+  (doseq [changes [{:status "withdrawn"} {:status "expired"} {:url "javascript:alert(1)"} {:url "https://"} {:url "https://:bad"}
+                   {:url "https://pv.test:70000/"} {:url nil}]]
     (let [preview (into {} (remove (comp nil? val)) (merge (first (:previews samples/environment)) changes))
           page (detail-of (assoc samples/environment :previews [preview]))]
       (is (= 200 (:status page)))

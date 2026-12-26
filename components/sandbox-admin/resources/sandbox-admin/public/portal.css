@@ -35,7 +35,8 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none; }
 
-.skip, .offscreen { position: absolute; left: -100vw; }
+.skip { position: absolute; left: -100vw; }
+.offscreen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .skip:focus { left: var(--space-2); top: var(--space-2); padding: var(--space-2); background: var(--surface); }
 .muted { color: var(--muted); }
 .stack { display: grid; gap: var(--space-2); justify-items: start; }
@@ -79,7 +80,7 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .environments thead th { overflow-wrap: normal; color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
 
 @media (max-width: 40rem) {
-  .environments thead { position: absolute; left: -100vw; }
+  .environments thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .environments tr { display: block; border-top: 1px solid var(--border); padding: var(--space-2) 0; }
   .environments th, .environments td { display: block; border: 0; padding: var(--space-1) var(--space-4); }
   .environments td::before { content: attr(data-label) ": "; color: var(--muted); }
