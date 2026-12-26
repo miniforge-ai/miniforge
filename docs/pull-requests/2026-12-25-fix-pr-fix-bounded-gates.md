@@ -360,6 +360,15 @@ linter's `:timeout-ms`.
     `test-a-signal-never-reaches-init-or-this-process`: the stubs for pid 1 and this JVM recorded TERM and KILL. The
     test passes on the code as written. Mutants of signal-sending code do not run on this host; with the test's stubs,
     this one would record its calls there too and signal nothing.
+16. With main (ee8967a63) merged in: main's `gh-output-test` (#3392) stubbed `process/shell` around
+    `github/graphql-query`, `github/reply-to-comment` and `github-conversation/link-fix-pr-to-comment`, which reach gh
+    through `github/run-gh-command`; this PR runs it through `release/run-bounded`, so those cases now stub
+    `release/run-bounded`, beside `process/shell` for `post-review!`, with every assertion as main wrote it. On the
+    JVM, with HOME and MINIFORGE_HOME isolated: the 108 test namespaces of pr-lifecycle, gate and subprocess, with
+    `kubernetes-execute-test` and `task-base-test`, all loaded, 1075 tests, 5386 passing, no failures or errors; the
+    miniforge project's 11 gate namespaces, as `bb test:integration` runs them, 67 tests, no failures. With the
+    `run-bounded` stub taken out of the GitHub-replies test (GM1) it fails 6 assertions, and with the failed-reply log
+    test stubbing `process/shell` in its place (GM2) it fails 1.
 
 ## Size
 
