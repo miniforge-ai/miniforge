@@ -42,11 +42,15 @@
 
 (defn ^{:stratum 0} visible
   "Filter a bounded batch of stored objects before exposing rows, events or totals.
+   Check discovery for projects and read access for all other resources.
    Use a fresh protected snapshot for each page and watch delivery. A failed
    activation or unavailable authority exposes no objects."
   [checker snapshot principal objects]
   (if (and (fn? checker) (vector? objects))
-    (filterv #(= :allow (checker snapshot principal :sandbox/read %)) objects)
+    (filterv (fn [object]
+               (let [action (if (= :sandbox/project (:kind object)) :sandbox/discover :sandbox/read)]
+                 (= :allow (checker snapshot principal action object))))
+             objects)
     []))
 
 ;------------------------------------------------------------------------------ Layer 1

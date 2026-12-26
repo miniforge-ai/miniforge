@@ -154,3 +154,18 @@
       (is (= :deny (decide snapshot worker action object)))
       (when (= kind :sandbox/project)
         (is (= :deny (decide snapshot alice action (assoc object :id foreign))))))))
+
+(deftest ^{:stratum 2} project-discovery-before-paging
+  (let [project {:kind :sandbox/project :tenant fixture/tenant :id fixture/project :project fixture/project}
+        objects [(assoc project :tenant foreign) project own]
+        policy (assoc fixture/policy :sets
+                      {fixture/developer {:kind :sandbox/project :allow #{:sandbox/discover}
+                                          :includes #{} :own #{} :deny #{}}})
+        discover (checker/activate policy)
+        create (checker/activate (assoc-in policy [:sets fixture/developer :allow] #{:sandbox/create}))]
+    (is (= :deny (discover snapshot alice :sandbox/read project)))
+    (is (= [] (checker/visible create snapshot alice objects)))
+    (is (= [] (checker/visible discover snapshot bob objects)))
+    (is (= :allow (discover snapshot alice :sandbox/discover project)))
+    (is (= [project] (checker/visible discover snapshot alice objects)))
+    (is (= {:total 1 :objects [project]} (checker/page discover snapshot alice objects 1 nil)))))
