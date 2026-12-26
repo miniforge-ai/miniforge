@@ -70,12 +70,15 @@ linter's `:timeout-ms`.
 2. The deadline is `:gate/git-timeout-ms` (60000) in `config/gate/timeouts.edn`, the file that already sets the capsule
    read deadline, per `foundations/config-as-data` (dewey 007). The same file now holds `:gate/cleanup-timeout-ms`
    (60000), the bound on a cleanup command (Changes 5). Both are required keys of `timeouts-config/Timeouts`, with no
-   fallback in code: a whole number of milliseconds from 1 to `Integer/MAX_VALUE` (about 24 days), so that the deadline
-   in nanoseconds stays a long. A missing key or a bad value throws when `timeouts-config` loads, so it stops startup
-   instead of reaching a gate. `git-change/run`, `cleanup!` and the two messages that name a deadline read their key
-   from `timeouts-config/timeouts` at each call. A var of their own in `git-change`, as the capsule read deadline has,
-   would move `run` up a layer and put the namespace over stratum lint's three. `pr-lifecycle` now declares
-   `metosin/malli`, which `bounded-git-config` (PR 4i), `fix-spec-config`, `listener-registry`, `monitor-worklist` and
+   fallback in code. Every deadline in that schema, the capsule read deadline now included, is a whole number of
+   milliseconds from 1 to `Integer/MAX_VALUE` (about 24 days): `run-bounded` and the OCI and Kubernetes executors'
+   `environment-deadline/call-deadline` turn it into nanoseconds, which must stay a long. Before this PR the capsule
+   read deadline had no maximum, and a value past about 9.2 × 10^12 ms threw `ArithmeticException` in the executor at
+   the call. A missing key or a bad value throws when `timeouts-config` loads, so it stops startup instead of reaching
+   a gate. `git-change/run`, `cleanup!` and the two messages that name a deadline read their key from
+   `timeouts-config/timeouts` at each call. A var of their own in `git-change`, as the capsule read deadline has, would
+   move `run` up a layer and put the namespace over stratum lint's three. `pr-lifecycle` now declares `metosin/malli`,
+   which `bounded-git-config` (PR 4i), `fix-spec-config`, `listener-registry`, `monitor-worklist` and
    `resume-dispatcher` already required without declaring it.
 3. `git-change/run` reads the deadline and calls `git-change-runner/attempt` (new namespace, for the same layer
    limit), which runs the command through `in-capsule` or `on-host`. Its `catch Exception` is the one `run` had, inside
@@ -183,9 +186,8 @@ linter's `:timeout-ms`.
 
 1. The deadlines' config:
    1. `timeouts-config-test` (brick, changed): the shipped file's three deadlines are the ones loaded. A file with every
-      key at 1, or with the git or cleanup deadline at `Integer/MAX_VALUE`, is taken. One with any of the three keys
-      left out, or with one of them at 0, -1, 1.5, `"60000"` or nil, is refused, and so is the git or cleanup deadline
-      at `Integer/MAX_VALUE` + 1.
+      key at 1, or with any one of them at `Integer/MAX_VALUE`, is taken. One with any of the three keys left out, or
+      with one of them at 0, -1, 1.5, `"60000"`, nil or `Integer/MAX_VALUE` + 1, is refused.
    2. `timeouts-config-load-integration-test` (project, new; it reloads `timeouts-config`): with
       `config/load-config-resource` returning 11, 777 and 888 for the capsule read, git and cleanup keys,
       `timeouts-config/timeouts` holds them, a read through `git-change/run` gets 777 and a cleanup through `cleanup!`
@@ -319,9 +321,11 @@ linter's `:timeout-ms`.
        1900 passing, no failures or errors, and no reflection warning in `git_change.clj`,
        `timeouts_config.clj` or their tests. The miniforge project's 10 gate namespaces, as
        `bb test:integration` runs them, `timeouts-config-load-integration-test` among them: 63 tests,
-       no failures.
+       no failures. The capsule read deadline's cap (Changes 2) came after this run. Under babashka,
+       `timeouts-config-test` and the other tests of 14.5's mutants pass with it, and the commit hook ran the gate
+       brick's tests on the JVM.
 14. Mutation check under babashka, each mutant loaded over the real namespace and the test that should catch it run:
-    all 68 killed.
+    all 70 killed.
     1. `:env` ignored (E1), added to the environment instead of replacing it (E2), with keys (E3) or values (E4) not
        converted, the environment cleared with no `:env` (E5), or not passed on by `run-bounded` (E6).
     2. An interrupted thread starting a command (G1); the host call (G2) or capsule call (G3) without the configured
@@ -346,7 +350,8 @@ linter's `:timeout-ms`.
        git or cleanup deadline taking 0 and negatives (D4, D5), anything (D6, D7) or a value past `Integer/MAX_VALUE`
        (D8, D9); the loaded file left unchecked (D10), or not read, with the deadlines fixed in code (D11); `run` under
        the cleanup key (D12) or a fixed 60 seconds (D13); the unfinished denial naming the cleanup bound (D14);
-       `cleanup!` under a fixed 60 seconds (D15).
+       `cleanup!` under a fixed 60 seconds (D15); the capsule read deadline taking a value past `Integer/MAX_VALUE`
+       (D16), or 0 and negatives (D17).
     6. gh run with trace variables kept (H1), outside the worktree (H2), losing run-bounded's flag (H3), or back on
        `process/shell` (H4).
     7. `signalable?` taking every pid (S1), pid 1 (S2) or this JVM's pid (S3). These mutate only the predicate, and
@@ -358,12 +363,12 @@ linter's `:timeout-ms`.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1181/600 reportable lines, 450 source and 731 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1177/600 reportable lines, 449 source and 728 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
-1. The deadline, 615 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
-   `config/gate/timeouts.edn` with their reload test (Changes 2), `:env`, and the tree kill's pid guard, with the test
-   of its signal site that Copilot asked for (17).
+1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
+   `config/gate/timeouts.edn` with their reload test and one bound for all three (Changes 2), `:env`, and the tree
+   kill's pid guard, with the test of its signal site that Copilot asked for (17).
 2. Failing closed, 273 (Changes 4). A read stopped at the deadline reads as nil, and lint and :stale-references
    skipped on that, so a repository that makes git slow would get a change past them.
 3. An executor's interrupt and output limit, 31 (Changes 3.3). The same skip in a governed run, where the executor
@@ -389,7 +394,8 @@ Exception` stops catching an ex-info, and the `catch Object` form also catches E
 No migration. `config/gate/timeouts.edn` now also ships the gates' 60-second deadline, `:gate/git-timeout-ms`; a file
 without it, or with a value that is not a whole number of milliseconds from 1 to `Integer/MAX_VALUE`, stops startup. A
 consuming application that puts its own `config/gate/timeouts.edn` ahead of the gate's on the classpath must add this
-key and `:gate/cleanup-timeout-ms` to it. In a governed run that deadline replaces the executor's
+key and `:gate/cleanup-timeout-ms` to it. `:gate/capsule-read-timeout-ms` past `Integer/MAX_VALUE` now stops startup
+too. In a governed run that deadline replaces the executor's
 5-minute default for the gates' git, so a repository whose `git add -A` takes longer needs a larger
 `:gate/git-timeout-ms`. A gh call that runs past `:release-executor/default-timeout-ms` (5 minutes, set in
 `config/release-executor/timeouts.edn`) now fails with `:timed-out?` instead of waiting. Lint and :stale-references now
@@ -483,6 +489,10 @@ boundary is PR 4c's, as in PR 4i.
     before this PR, so a pod lookup that runs out is retried for up to `max-runs × timeout-ms`. A budget shared across
     the retries belongs with the run-deadline series (#3328, #3338, #3339). Once a run deadline exists, the gates
     should take the time left from it.
+17. `foundations/config-as-data` (dewey 007) pairs each EDN value with a named fallback in code. The gates' deadlines
+    have none, as main's `timeouts-config` already had none for the capsule read deadline: each value is set in one
+    place, `config/gate/timeouts.edn`. A file without a key fails at load instead, and the error's data names the
+    missing key, as the rule's validation section asks.
 
 ## Related Issues/PRs
 
