@@ -45,7 +45,12 @@
   "SETTINGS, a parsed `path`, when it matches `Settings`. Otherwise
    throws an ex-info whose text names the file and each key's error, as
    `resource/load-config-resource` does for a missing key, so a bad bound
-   fails where it is read and not as the profile read's timed wait."
+   fails where it is read and not as the profile read's timed wait.
+
+   It throws, where load-profile returns :timeout and :unavailable as
+   anomalies: a bad shipped resource is a packaging fault, which the
+   other config schemas checked at load also throw for, while a stalled
+   or interrupted read is a runtime condition."
   [settings]
   (if (m/validate Settings settings)
     settings
