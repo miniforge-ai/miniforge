@@ -333,6 +333,16 @@
       (is (str/includes? text "FAIL in (login-test)"))
       (is (str/includes? text "expected: 200"))))
 
+  (testing "given failed tests → the prompt asks for their cause first, ahead of the write-first rule, then shows the failures"
+    (let [text (impl-prompt/task->text
+                {:task/description "Fix failing tests"
+                 :task/verify-failures {:test-results {:fail-count 1}
+                                        :test-output "FAIL in (login-test)"}})
+          asks (str/index-of text "Find the cause before you change code.")]
+      (is (some? asks))
+      (is (str/includes? text "this comes before the rules to write a file first and to read at most 3 files"))
+      (is (< asks (str/index-of text "FAIL in (login-test)")))))
+
   (testing "includes verify failures without test-results"
     (let [text (impl-prompt/task->text
                  {:task/description "Fix it"
