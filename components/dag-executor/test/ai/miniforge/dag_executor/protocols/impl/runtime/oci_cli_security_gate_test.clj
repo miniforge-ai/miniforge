@@ -206,12 +206,15 @@
             HOST/OWNER/REPO"
     (doseq [[url repo] [["https://github.com/o/r.git" "github.com/o/r"]
                         ["https://github.com/o/r/" "github.com/o/r"]
-                        ["https://ghes.example.com/team-a/my.repo_x.git" "ghes.example.com/team-a/my.repo_x"]]]
+                        ["https://ghes.example.com/team-a/my.repo_x.git" "ghes.example.com/team-a/my.repo_x"]
+                        ["https://github.com/o/.github.git" "github.com/o/.github"]
+                        ["https://github.com/o/-r" "github.com/o/-r"]]]
       (is (= repo (cap-git/remote-repository url)) url)))
-  (testing "given any other URL, or a part with other characters → nil"
+  (testing "given any other URL, a part with other characters, or a repository named . or .. → nil"
     (doseq [url [nil "git@github.com:o/r.git" "http://github.com/o/r.git" "https://github.com/o"
                  "https://github.com/o/r/extra" "https://github.com/o/r;x" "https://github.com/-o/r"
-                 "https://user@github.com/o/r"]]
+                 "https://user@github.com/o/r" "https://github.com/o/." "https://github.com/o/.."
+                 "https://github.com/o/..git"]]
       (is (nil? (cap-git/remote-repository url)) (pr-str url)))))
 
 ;------------------------------------------------------------------------------ Layer 1

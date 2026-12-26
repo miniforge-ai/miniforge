@@ -148,12 +148,16 @@
 (defn ^{:stratum 0} remote-repository
   "`<host>/<owner>/<repo>`, gh's --repo form, for HTTPS-URL, a recorded
    remote's :https-url, or nil when it is not https://<host>/<owner>/<repo>
-   with an optional .git. Each part holds only letters, digits and . _ -."
+   with an optional .git. The host holds letters, digits, . and -; the
+   owner letters, digits and -, starting with a letter or digit; the
+   repository letters, digits and . _ -, and it is not . or .., which
+   name no repository."
   [https-url]
   (when-let [[_ host owner repo]
-             (re-matches #"https://([A-Za-z0-9.-]+)/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_][A-Za-z0-9._-]*?)(?:\.git)?/?"
+             (re-matches #"https://([A-Za-z0-9.-]+)/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?"
                          (str https-url))]
-    (str host "/" owner "/" repo)))
+    (when-not (#{"." ".."} repo)
+      (str host "/" owner "/" repo))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

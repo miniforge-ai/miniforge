@@ -19,7 +19,9 @@ this one uses it.
    `:repository`, the recorded remote's `host/owner/repo`
    (`remote-repository`). A remote that is not
    `https://<host>/<owner>/<repo>`, with an optional `.git`, gives no
-   `:repository`.
+   `:repository`. The repository part holds letters, digits, `.`, `_`
+   and `-`, and may start with any of them, as `.github` and `-r` do;
+   `.` and `..` name no repository and give none.
 3. The config check before a credentialed command (`config-checked-exec`)
    reads the config of the workspace and of the directory the command
    runs in. It lists the recorded workspace's config, then, when the
@@ -60,7 +62,8 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    listing and runs; a command in a directory in no repository gets
    both listings and runs; with no workspace recorded, one listing runs
    where the command runs; acquire's metadata with and without a repo URL;
-   `remote-repository` for accepted and refused URLs.
+   `remote-repository` for accepted and refused URLs, including a
+   repository that starts with `.` or `-`, and `.` and `..`.
 2. The dag-executor namespaces this touches and their neighbours, and
    the Podman project test of the config check, which now also runs a
    command in a directory in no repository and one in a nested
