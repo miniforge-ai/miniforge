@@ -73,6 +73,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    tests each took under 1 ms.
 2. The mutant was caught: 6 failures and 2 errors, all in the two new
    tests.
+3. After merging #3440's head f09ac747ba, which brings in #3387 and main
+   at 730ebcdb06: one conflict, in `capsule_git.clj`'s `ns` requires.
+   This PR requires `capsule-config` for `config-checked-exec`, and main
+   (#3361) requires `capsule-merge` for `merge-parents!`; both stay. The
+   seven namespaces and `capsule-merge-test`: 205 tests, 966 assertions,
+   0 failures, 0 errors. The Podman test took 4475 ms and left no
+   `mf-capsule-config-` container.
 
 ## Deployment Plan
 
