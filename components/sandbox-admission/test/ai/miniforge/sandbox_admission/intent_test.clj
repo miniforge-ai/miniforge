@@ -32,7 +32,8 @@
 (deftest ^{:stratum 0} read-only-retry-after-restart
   (with-store
     (fn [open]
-      (let [result (admission/record-create! (open) context request)
+      (let [ordered #(update-in % [:snapshot :controllers] (partial into (sorted-map)))
+            result (admission/record-create! (open) (ordered context) request)
             {:ledger/keys [entry revision]} (first (store/entries (:ledger (open))))
             reader (assoc context :snapshot (snapshot ["status"]))
             oversized (update-in context [:snapshot :controllers] into (map #(vector % fx/person) (range 40)))
@@ -41,10 +42,11 @@
         (is (= [:sandbox/standalone :queued fx/objects] ((juxt :domain :phase :objects) entry)))
         (is (not-any? #(contains? entry %) [:workflow :grant :signed-identity]))
         (is (= 4 (count (set (map entry [:operation-id :task-id :environment-run :environment-task])))))
-        (is (= result (retry (dissoc reader :targets) (into (sorted-map) request))))
+        (is (= result (retry (dissoc (ordered reader) :targets) (into (sorted-map) request))))
         (let [changed (assoc request :plan-ref "different") revoked (assoc reader :snapshot (snapshot []))]
           (is (= :conflict (:anomaly/type (retry reader changed))))
           (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open)) revoked request))))
+          (is (anomaly/anomaly? (retry (assoc-in reader [:snapshot :controllers] (sorted-map "x" fx/person)) request)))
           (doseq [ctx [revoked oversized (assoc-in context [:snapshot :controllers] {})] req [changed request (assoc request :key "unused")]]
             (is (= :not-found (:anomaly/type (retry ctx req)))))
           (is (= (dissoc (retry revoked request) :anomaly/at)
@@ -112,11 +114,8 @@
         (is (= :unavailable (:anomaly/type (admission/record-create! (open) context request))))))))
 
 (deftest ^{:stratum 0} refuse-missing-ephemeral-or-partial-storage
-  (let [partial-store (reify
-                        store/DurableLedger
-                        (durable? [_] true)
-                        store/ConfirmEntry
-                        (confirm-entry! [_ _ row] row))]
+  (let [partial-store (reify store/DurableLedger (durable? [_] true)
+                             store/ConfirmEntry (confirm-entry! [_ _ row] row))]
     (doseq [backend [nil (ledger/memory-ledger) partial-store]
             :let [db {:ledger backend :expected {:ledger/kind :file} :gate (java.util.concurrent.Semaphore. 1)}]]
       (is (= :invalid-input (:anomaly/type (admission/record-create! db context request)))))))

@@ -50,7 +50,7 @@
   [:map {:closed true}
    [:principal tenancy/Principal] [:caller Reference] [:session :uuid] [:checker fn?]
    ;; The relationship checker budgets the whole snapshot before walking bindings.
-   [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:fn #(and (map? %) (not (sorted? %)))]]]]
+   [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers :map]]]
    [:targets {:optional true} [:map {:closed true} [:plan [:map [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
                                [:project :map] [:definition :map] [:dataset :map]]]])
 
