@@ -67,6 +67,11 @@
                                   (assoc-in [:files key] content)
                                   (assoc-in [:mtimes key] (.lastModified (io/file target)))))))
 
+(defn ^{:stratum 0} record-names!
+  "`state/record-name!` for `path` from both roots: either can have the link."
+  [path]
+  (run! #(state/record-name! % path) [(state/source-root) (state/write-root)]))
+
 (defn- ^{:stratum 0} keyed
   "`entries`, a map from path to value, with each path replaced by its
    `state/source-key`, and without those that have none."
@@ -114,7 +119,7 @@
    source-root are dropped: a cache persisted before reads were confined can
    still hold them, and a fresh cached entry is served without touching the
    disk. A path that is a symlink to its file stays one of the file's names
-   (`state/record-name!`)."
+   (`record-names!`)."
   ([artifact-dir] (load-cache! artifact-dir nil))
   ([artifact-dir source-root]
    (swap! state/cache-state assoc :source-root source-root :artifact-dir artifact-dir)
@@ -129,7 +134,7 @@
            mtimes     (select-keys (merge (keyed (get persistent :mtimes {})) pre-mtimes)
                                    (keys files))]
        (swap! state/cache-state assoc :files files :mtimes mtimes :names (set (:names persistent)))
-       (run! #(state/record-name! (state/source-root) %) (mapcat (comp keys :files) [persistent prepop]))
+       (run! record-names! (mapcat (comp keys :files) [persistent prepop]))
        (when (seq files)
          (binding [*out* *err*]
            (println (msg/t :cache/loaded {:count (count files)})))))
@@ -146,7 +151,7 @@
                                 (assoc-in [:files key] content)
                                 (assoc-in [:mtimes key] (file-mtime key)))))
 
-(defn- ^{:stratum 1} cache-stale?
+(defn ^{:stratum 1} cache-stale?
   "True only when the cached entry can be PROVEN out of date: we recorded an
    mtime for it, the file still exists, and it was modified after we cached.
    When there's no recorded mtime or no on-disk file, staleness cannot be
@@ -161,7 +166,7 @@
 
 (defn ^{:stratum 1} named-files
   "The cached files with their content, once under each name they were reached
-   by (`state/record-name!`), for a glob to match."
+   by (`record-names!`), for a glob to match."
   []
   (into (state/cached-files)
         (keep (fn [name]
@@ -182,7 +187,7 @@
   [path]
   (when-let [key (cached-key path)]
     (let [cached (state/cache-get key)]
-      (state/record-name! (state/source-root) path)
+      (record-names! path)
       (if (and cached (not (cache-stale? key)))
         (do (state/record-read! path :cache)
             cached)

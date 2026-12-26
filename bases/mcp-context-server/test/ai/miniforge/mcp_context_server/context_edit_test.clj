@@ -161,7 +161,16 @@
           (is (not (:isError response)) (response-text response)))
         (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "src/a.clj"}))))
         (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "./src/a.clj"}))))
-        (is (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns b" "path" "./src/a.clj"})) "(ns b)"))))
+        (is (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns b" "path" "./src/a.clj"})) "(ns b)"))
+        (is (not (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns a"})) "(ns a)")))))
+    (testing "given a pattern only ripgrep reads as meant → the line of a cached file is found, as nobody changed it"
+      (swap! cache/cache-state assoc :files {} :mtimes {})
+      (read-text "src/a.clj")
+      (is (= "src/a.clj:1:(ns a)" (response-text (cache/handle-context-grep {"pattern" "n[[:alpha:]] a"})))))
+    (testing "given a search in a directory only the source root links to → a glob finds its files by the names found"
+      (link! (io/file source "linked") "src")
+      (grep-text {"path" "linked"})
+      (is (= "linked/a.clj:1:(ns a)" (grep-text {"glob" "linked/*.clj"}))))
     (testing "given a search by absolute path in a file nobody has read → it is found, and cached under that one name"
       (swap! cache/cache-state assoc :files {} :mtimes {})
       (let [text (response-text (cache/handle-context-grep {"pattern" "ns a" "path" (str (io/file source "src/a.clj"))}))]
@@ -209,18 +218,21 @@
     (.mkdirs source)
     (swap! cache/cache-state assoc :source-root (str source))
     (spit (io/file *worktree* "real.txt") "(ns a)")
-    (run! #(link! (io/file *worktree* %) "real.txt") ["link.clj" "other.clj"])
+    (run! #(link! (io/file *worktree* %) "real.txt") ["link.clj" "other.clj" "third.clj"])
     (is (not (:isError (edit "link.clj" "(ns a)" "(ns b)"))))
     (testing "given a file changed through the link → every name of it reads and searches as the change"
       (doseq [path ["link.clj" "./link.clj" "other.clj" "real.txt"]]
         (is (= "(ns b)" (read-text path)) path)
         (is (= (str path ":1:(ns b)") (grep-text {"path" path})))))
-    (testing "given a glob → it matches the link the change was made through"
-      (is (str/includes? (grep-text {"glob" "l*.clj"}) "link.clj:1:(ns b)"))
-      (is (= "link.clj" (response-text (cache/handle-context-glob {"pattern" "l*.clj"})))))
+    (testing "given a glob → it matches the link the file was changed, read or searched through"
+      (grep-text {"path" "third.clj"})
+      (doseq [[pattern link] [["l*.clj" "link.clj"] ["o*.clj" "other.clj"] ["t*.clj" "third.clj"]]]
+        (is (= (str link ":1:(ns b)") (grep-text {"glob" pattern})))
+        (is (= link (response-text (cache/handle-context-glob {"pattern" pattern}))))))
     (testing "given a newer copy of the file in the source root → a read through the link returns it"
       (spit (io/file source "real.txt") "(ns c)")
       (.setLastModified (io/file source "real.txt") (+ (.lastModified (io/file *worktree* "real.txt")) 60000))
+      (is (= "real.txt:1:(ns c)" (response-text (cache/handle-context-grep {"pattern" "ns c"}))))
       (is (= "(ns c)" (read-text "link.clj"))))))
 
 (deftest ^{:stratum 2} an-edit-that-names-no-single-place-writes-nothing-test

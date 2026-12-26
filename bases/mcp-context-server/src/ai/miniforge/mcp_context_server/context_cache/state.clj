@@ -41,11 +41,29 @@
 
 (def ^{:stratum 0} ^:private persistent-cache-relpath ".miniforge/context-cache.edn")
 
-(defn- ^{:stratum 0} from-root
-  "The file `path` names: `path` itself when absolute, else beneath `root`."
-  ^java.io.File [root path]
-  (let [f (io/file path)]
-    (if (.isAbsolute f) f (io/file root path))))
+(defn ^{:stratum 0} confined-path
+  "Resolve `path` against `root` (an absolute path is taken as is) and
+   return it when it canonicalizes to `root` or somewhere beneath it, else
+   nil. Canonicalizing resolves `..` and symlinks, so neither steps out."
+  [root path]
+  (when path
+    (let [f        (io/file path)
+          resolved (if (.isAbsolute f) f (io/file root path))
+          root-c   (.getCanonicalPath (io/file root))
+          target-c (.getCanonicalPath resolved)]
+      (when (or (= target-c root-c)
+                (str/starts-with? target-c (str root-c java.io.File/separator)))
+        (.getPath resolved)))))
+
+(defn ^{:stratum 0} cache-key
+  "The cache's name for the file `path` names from `root`: its path beneath
+   `root` with `.`, `..` and symlinks resolved, and `/` between the parts.
+   All spellings of a file have this one name, so a write under one of them
+   replaces what a read under another cached."
+  [root ^String path]
+  (let [root      (.toPath (io/file root))
+        canonical #(.toPath (.getCanonicalFile (.toFile ^java.nio.file.Path %)))]
+    (str/join "/" (.relativize (canonical root) (canonical (.resolve root path))))))
 
 (defn- ^{:stratum 0} linked-entry
   "The first entry on the way from `root` down to `relpath` (`root` itself
@@ -82,27 +100,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} confined-path
-  "Resolve `path` against `root` (an absolute path is taken as is) and
-   return it when it canonicalizes to `root` or somewhere beneath it, else
-   nil. Canonicalizing resolves `..` and symlinks, so neither steps out."
-  [root path]
-  (when path
-    (let [resolved (from-root root path)
-          root-c   (.getCanonicalPath (io/file root))
-          target-c (.getCanonicalPath resolved)]
-      (when (or (= target-c root-c)
-                (str/starts-with? target-c (str root-c java.io.File/separator)))
-        (.getPath resolved)))))
-
-(defn ^{:stratum 1} cache-key
-  "The cache's name for the file `path` names from `root`: its path beneath
-   `root` with `.`, `..` and symlinks resolved, and `/` between the parts.
-   All spellings of a file have this one name, so a write under one of them
-   replaces what a read under another cached."
-  [root path]
-  (let [canonical #(.toPath (.getCanonicalFile ^java.io.File %))]
-    (str/join "/" (.relativize (canonical (io/file root)) (canonical (from-root root path))))))
+(defn ^{:stratum 1} record-name!
+  "Remember `path`, as named from `root`, when it reaches its file through a
+   symlink: the file's `cache-key` is another name, and a glob can match either.
+   `.`, `..` and an absolute path are taken out, so they make no name of their
+   own."
+  [root ^String path]
+  (let [from-root (.toPath (io/file root))
+        lexical   #(.normalize (.toAbsolutePath ^java.nio.file.Path %))
+        name      (str/join "/" (.relativize (lexical from-root) (lexical (.resolve from-root path))))]
+    (when-not (or (= name (cache-key root path)) (str/starts-with? name "../"))
+      (swap! cache-state update :names conj name))))
 
 (defn ^{:stratum 1} reset-state!
   "Reset cache state. Intended for test isolation."
@@ -228,17 +236,6 @@
   (let [root (source-root)]
     (when (confined-path root path)
       (cache-key root path))))
-
-(defn ^{:stratum 2} record-name!
-  "Remember `path`, as named from `root`, when it reaches its file through a
-   symlink: the file's `cache-key` is another name, and a glob can match either.
-   `.`, `..` and an absolute path are taken out, so they make no name of their
-   own."
-  [root path]
-  (let [lexical #(.normalize (.toAbsolutePath (.toPath ^java.io.File %)))
-        name    (str/join "/" (.relativize (lexical (io/file root)) (lexical (from-root root path))))]
-    (when-not (or (= name (cache-key root path)) (str/starts-with? name "../"))
-      (swap! cache-state update :names conj name))))
 
 (defn ^{:stratum 2} save-cache!
   "Persist the accumulated in-memory cache (pre-populated + read-through
