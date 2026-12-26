@@ -47,11 +47,11 @@
                :message (messages/t message-key)}]})
 
 (defn- ^{:stratum 0} denied
-  "A denial carrying one error of TYPE, its message MESSAGE-KEY filled
-   with PARAMS."
-  [type message-key params]
+  "A denial carrying one error of ERROR-TYPE, its message MESSAGE-KEY
+   filled with PARAMS."
+  [error-type message-key params]
   {:passed? false
-   :errors  [{:type    type
+   :errors  [{:type    error-type
               :message (messages/t message-key params)}]})
 
 ;------------------------------------------------------------------------------ Layer 1
