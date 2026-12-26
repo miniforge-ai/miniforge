@@ -226,19 +226,31 @@
   [dir]
   (mapv #(.getName ^java.io.File %) (.listFiles (io/file dir ".miniforge"))))
 
+(defn- ^{:stratum 0} disk-mtime [^java.io.File f] (.lastModified f))
+
+(defn- ^{:stratum 0} a-day-ahead [_] (+ (System/currentTimeMillis) 86400000))
+
+(defn- ^{:stratum 0} read-after-load
+  "Load the cache for source root `dir` with no seed, then `context_read` `path`."
+  [dir path]
+  (cache/load-cache! (str dir "/no-prepop") dir)
+  (cache/handle-context-read {"path" path}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} persist-cut-body!
-  "Write `whole` to `path` under `dir`, and a persisted cache holding only
-   `cut` for it at the file's own mtime, as a phase that cached a truncated
-   body leaves it: not stale, since the file has not changed."
-  [dir path whole cut]
+(defn- ^{:stratum 1} persist-entry!
+  "Under `dir`, write `disk` to `path` (no file when nil) and the
+   cross-phase cache holding `cached` for it, in the shape `save-cache!`
+   writes, with `(mtime-of file)` as its stored mtime (none when nil)."
+  [dir path disk cached mtime-of]
   (let [f      (io/file dir path)
         stored (io/file dir ".miniforge" cache-file-name)]
-    (io/make-parents f)
-    (spit f whole)
+    (when disk
+      (io/make-parents f)
+      (spit f disk))
     (io/make-parents stored)
-    (spit stored (pr-str {:files {path cut} :mtimes {path (.lastModified f)}}))))
+    (spit stored (pr-str (cond-> {:files {path cached}}
+                           (mtime-of f) (assoc :mtimes {path (mtime-of f)}))))))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
@@ -496,18 +508,40 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} test-an-evicted-path-is-read-from-disk-not-the-persisted-cache
-  (with-temp-dir
-    (fn [dir]
-      (let [path "src/cut.clj" whole "head\ntail" cut "head"]
-        (persist-cut-body! dir path whole cut)
-        (testing "given a persisted cut body of an unchanged file and no eviction → the cut body"
-          (cache/load-cache! (str dir "/no-prepop") dir)
-          (is (= cut (read-text (cache/handle-context-read {"path" path})))))
-        (testing "given a seed that evicts the path → the whole file from disk"
-          (cache/reset-state!)
-          (spit (io/file dir cache-file-name) (pr-str {:files {} :evict [path]}))
-          (cache/load-cache! dir dir)
-          (is (= whole (read-text (cache/handle-context-read {"path" path})))))))))
+(deftest ^{:stratum 2} test-a-persisted-entry-unlike-the-file-is-read-from-disk
+  (doseq [[given cached mtime-of]
+          [["a body that differs from the file, at the file's mtime" "head" disk-mtime]
+           ["an entry with no stored mtime" "forged" (constantly nil)]
+           ["an entry with other content and a later mtime than the file" "forged" a-day-ahead]]]
+    (testing (str "given a persisted " given " → the file")
+      (with-temp-dir
+        (fn [dir]
+          (persist-entry! dir "src/a.clj" "head\ntail" cached mtime-of)
+          (is (= "head\ntail" (read-text (read-after-load dir "src/a.clj")))))))))
+
+(deftest ^{:stratum 2} test-a-persisted-entry-like-the-file-is-served-until-the-file-changes
+  (testing "given a persisted entry equal to the file → served from the cache"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/a.clj" "same" "same" disk-mtime)
+        (is (= "same" (read-text (read-after-load dir "src/a.clj"))))
+        (is (= :cache (:source (last (:reads @cache/cache-state))))))))
+  (testing "given an entry equal to the file at a later stored mtime, and the file changed after load → the changed file"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/a.clj" "old" "old" a-day-ahead)
+        (cache/load-cache! (str dir "/no-prepop") dir)
+        (let [f (io/file dir "src/a.clj")]
+          (spit f "new")
+          (is (.setLastModified f (+ (System/currentTimeMillis) 60000)) "precondition"))
+        (is (= "new" (read-text (cache/handle-context-read {"path" "src/a.clj"}))))))))
+
+(deftest ^{:stratum 2} test-a-persisted-path-with-no-file-is-not-served
+  (testing "given a persisted entry whose file does not exist → not cached, and the read fails"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/gone.clj" nil "forged" (constantly nil))
+        (is (:isError (read-after-load dir "src/gone.clj")))
+        (is (not (contains? (:files @cache/cache-state) "src/gone.clj")))))))
 
 (use-fixtures :each with-clean-cache)
