@@ -2,5 +2,8 @@
  :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
         slingshot/slingshot {:mvn/version "0.12.2"}
         ai.miniforge/caller-identity {:local/root "../caller-identity"}
-        ai.miniforge/messages {:local/root "../messages"}}
- :aliases {:test {:extra-paths ["test"]}}}
+        ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
+        metosin/malli {:mvn/version "0.16.4"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {ai.miniforge/relation-checker {:local/root "../relation-checker"}}}}}
