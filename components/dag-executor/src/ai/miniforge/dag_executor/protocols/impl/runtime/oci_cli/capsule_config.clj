@@ -23,23 +23,21 @@
    (`listing-argv`, run with `listing-opts`) and refuses the command when
    a scope the capsule can write sets a key outside the allowlist, or
    origin is not the URL the workspace was cloned from
-   (`workspace-config-failure`). The command then runs with `locked-env`.
-   The allowlist and the locks are data, in capsule-git-config.edn."
+   (`workspace-config-failure`). A command whose env would make git read
+   another repository or system config than the listing does is refused
+   before it (`selector-env-failure`). The command then runs with
+   `locked-env`. The allowlist and the locks are data, in
+   capsule-git-config.edn (`capsule-config-rules`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config-rules :refer [rules]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
     :refer [combine-git-env git-config-env git-trace-off-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} ^:private rules
-  "capsule-git-config.edn: the allowlist, the locks and the env."
-  (delay (-> "config/dag-executor/runtime/capsule-git-config.edn" io/resource slurp edn/read-string)))
 
 (def ^{:stratum 0} listing-argv
   "Lists every config entry git reads in the workspace with its scope.
@@ -71,12 +69,15 @@
       (contains? branch-items (second (re-matches #"branch\..+\.([^.]+)" k)))))
 
 (defn ^{:stratum 0} url-protocol
-  "The name git's protocol.<name>.allow gives URL's transport: its scheme
-   (git+ssh and ssh+git are ssh), ssh for an scp-like host:path, and file
-   for a local path."
+  "The name git's protocol.<name>.allow gives URL's transport: the helper
+   of a remote-helper address, `<helper>::<address>`, as written; else
+   its scheme (git+ssh and ssh+git are ssh), ssh for an scp-like
+   host:path, and file for a local path."
   [url]
-  (let [scheme (some-> (second (re-find #"^([A-Za-z][A-Za-z0-9+.-]*)://" (str url))) str/lower-case)]
+  (let [helper (second (re-find #"^([A-Za-z][A-Za-z0-9+.-]*)::" (str url)))
+        scheme (some-> (second (re-find #"^([A-Za-z][A-Za-z0-9+.-]*)://" (str url))) str/lower-case)]
     (cond
+      helper                          helper
       (#{"git+ssh" "ssh+git"} scheme) "ssh"
       scheme                          scheme
       (re-find #"^[^/]*:" (str url))  "ssh"
@@ -102,6 +103,14 @@
       (:timed-out? listed)                                (assoc stopped :timed-out? true)
       (= runtime-process/interrupted-exit-code exit-code) stopped
       :else                                               nil)))
+
+(defn ^{:stratum 0} listing-opts
+  "execute! opts for `listing-argv` before a command with OPTS: the
+   command's :workdir and :timeout-ms, and the config file's :env, so the
+   listing reads the config the command will. Not the command's own :env,
+   which may hold the credential."
+  [opts]
+  (assoc (select-keys opts [:workdir :timeout-ms]) :env (:env @rules)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -129,22 +138,27 @@
 (defn ^{:stratum 1} lock-entries
   "The [key value] git config entries a command with a credential runs
    with after its own: :locks, then protocol.<name>.allow for each of
-   :protocols, always for one of :allowed-protocols or CLONE-URL's own
-   (`url-protocol`), never for the rest."
+   :protocols and for CLONE-URL's own (`url-protocol`), always for that
+   one and :allowed-protocols, never for the rest. protocol.allow is
+   never, so a protocol with no entry is not allowed."
   [clone-url]
   (let [{:keys [locks protocols allowed-protocols]} @rules
-        allowed (conj allowed-protocols (url-protocol clone-url))]
+        own     (url-protocol clone-url)
+        allowed (conj allowed-protocols own)]
     (into locks
           (map (fn [p] [(str "protocol." p ".allow") (if (allowed p) "always" "never")]))
-          protocols)))
+          (distinct (conj protocols own)))))
 
-(defn ^{:stratum 1} listing-opts
-  "execute! opts for `listing-argv` before a command with OPTS: the
-   command's :workdir and :timeout-ms, and the config file's :env, so the
-   listing reads the config the command will. Not the command's own :env,
-   which may hold the credential."
-  [opts]
-  (assoc (select-keys opts [:workdir :timeout-ms]) :env (:env @rules)))
+(defn ^{:stratum 1} selector-env-failure
+  "nil, or the :workspace-config-refused error whose :reason is
+   :selector-env when ENV, a command's string→string env, sets one of
+   :selector-env: a variable that would make git read another repository
+   or system config than the listing checks. The error names the
+   variables, not their values."
+  [env]
+  (when-let [names (seq (sort (filter (:selector-env @rules) (keys env))))]
+    (refusal :selector-env :oci/workspace-env-refused
+             {:names (str/join ", " names)} {:names (vec names)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

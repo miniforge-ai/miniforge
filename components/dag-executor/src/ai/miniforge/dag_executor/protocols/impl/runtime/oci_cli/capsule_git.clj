@@ -24,7 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
-    :refer [listing-argv listing-opts locked-env workspace-config-failure]]
+    :refer [listing-argv listing-opts locked-env selector-env-failure workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
@@ -39,16 +39,18 @@
 
 (defn ^{:stratum 0} config-checked-exec
   "Run COMMAND, whose OPTS carry a credential, through EXEC!, a
-   (fn [cmd opts]) giving an execute! result, once the workspace's git
-   config passes. `listing-argv` runs first with `listing-opts` (OPTS'
-   workdir and deadline, not its env), and a refusal
-   (`workspace-config-failure` for CLONE-URL) is returned in place of the
-   command. The command runs with `locked-env`, after GIT-COUNT (a delay
+   (fn [cmd opts]) giving an execute! result, once OPTS' env and the
+   workspace's git config pass. An env naming another repository or
+   system config (`selector-env-failure`) is refused before anything
+   runs. Then `listing-argv` runs with `listing-opts` (OPTS' workdir and
+   deadline, not its env), and a refusal (`workspace-config-failure` for
+   CLONE-URL) is returned in place of the command. The command runs with `locked-env`, after GIT-COUNT (a delay
    of the container's own entry count) when OPTS' env has no count.
    execute!'s credentialed commands and persist and restore's network
    commands (`workspace-exec-fn`) both run through it."
   [exec! command opts clone-url git-count]
-  (or (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
+  (or (selector-env-failure (:env opts))
+      (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
       (exec! command (update opts :env locked-env clone-url git-count))))
 
 (defn ^{:stratum 0} workspace-opts

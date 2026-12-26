@@ -61,6 +61,8 @@
   :oci/merge-git-too-old     "The task image's git ({version}) is older than {floor}, which merging the task's parent branches needs"
   :oci/merge-parent-check-failed "A check before merging the task's parent branches failed: {command} exited {exit}"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"
+  :oci/deadline-passed       "The run's deadline passed before its capsule launched, so no capsule was started"
+  :oci/invalid-timeout       "A capsule's :resources/timeout-seconds must be a positive whole number of seconds, so no capsule was started"
   :oci/git-token-invalid     "The git token resolved for host kind {host-kind} is not a string, so the git command is refused and does not run"
   :oci/image-env-unreadable  "Cannot read the ENV of image {image}, so an untrusted capsule cannot clear the secrets it sets"
   :oci/image-not-local       "Image {image} is given by tag and has no local digest: it is not present locally, or the runtime could not inspect it. An image given by tag is never pulled. Pull it yourself first, or give it by digest (<repo>@sha256:<digest>), which is pulled when it is missing."
@@ -78,6 +80,8 @@
   :oci/workspace-config-unreadable  "Listing the workspace git config exited {exit}, so the command with a credential did not run"
   :oci/workspace-config-malformed   "The workspace git config listing was not in git's -z form, so the command with a credential did not run"
   :oci/workspace-config-refused     "The workspace git config sets entries a command with a credential does not run with ({entries}): only the keys git clone and the workspace bootstrap write are allowed, with origin's URL as cloned. The command did not run"
+  :oci/workspace-env-refused        "The env of a command with a credential sets {names}, which makes git read another repository or system config than the one checked. The command did not run"
+  :oci/capsule-git-config-invalid   "The packaged capsule git config (capsule-git-config.edn) does not match its schema"
 
   ;; exec-argv
   :executor/exec-argv-env  "exec-argv takes no per-call environment entries ({names}): set them when the environment is acquired"

@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [fake-token recorded-clone-url recorded-remote-executor]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as cc]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config-rules :as ccr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as git-cred]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
@@ -73,7 +74,34 @@
    ["system" "credential.helper" "store"]
    ["command" "safe.directory" "/workspace"]])
 
+(deftest ^{:stratum 0} test-the-packaged-config-is-checked-against-its-schema
+  (testing "given the packaged capsule-git-config.edn → it loads"
+    (is (= #{"https"} (:allowed-protocols @ccr/rules))))
+  (testing "given a config missing a rule, or with a misspelled key → the load fails"
+    (doseq [bad [(dissoc @ccr/rules :locks) (assoc @ccr/rules :lock [])]]
+      (is (thrown? clojure.lang.ExceptionInfo (ccr/checked bad)) (pr-str (keys bad))))))
+
+(deftest ^{:stratum 0} test-a-remote-helper-address-takes-the-helper-s-protocol
+  (testing "given a remote-helper address → the helper's name as written; other addresses as before"
+    (is (= "persistent-https" (cc/url-protocol "persistent-https::https://h/o/r.git")))
+    (is (= "ext" (cc/url-protocol "ext::ssh -i k h %S o/r.git")))
+    (is (= "https" (cc/url-protocol "https://h/o/r.git")))
+    (is (= "ssh" (cc/url-protocol "git@h:o/r.git")))
+    (is (= "file" (cc/url-protocol "/srv/r.git")))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-an-env-that-selects-another-repository-is-refused
+  (testing "given a command env setting GIT_DIR, GIT_COMMON_DIR or GIT_CONFIG_SYSTEM → refused, naming
+            the variable and not its value"
+    (doseq [n ["GIT_DIR" "GIT_COMMON_DIR" "GIT_CONFIG_SYSTEM"]]
+      (let [r (cc/selector-env-failure {n planted "GH_TOKEN" planted})]
+        (is (= :workspace-config-refused (get-in r [:error :code])) n)
+        (is (= :selector-env (get-in r [:error :data :reason])) n)
+        (is (= [n] (get-in r [:error :data :names])) n)
+        (is (not (str/includes? (pr-str r) planted)) n))))
+  (testing "given an env with none of them → nil"
+    (is (nil? (cc/selector-env-failure {"GH_TOKEN" planted "GIT_CONFIG_COUNT" "1"})))))
 
 (def ^{:stratum 1} ^:private timed-out-listing
   "The listing's execute! result when the call's deadline stopped it, with
@@ -175,6 +203,19 @@
       (is (= ["always" "never"] [(ssh "protocol.ssh.allow") (ssh "protocol.file.allow")]))
       (is (= ["always" "never"] [(local "protocol.file.allow") (local "protocol.ssh.allow")])))))
 
+(deftest ^{:stratum 1} test-a-clone-protocol-the-file-does-not-list-stays-allowed
+  (testing "given a clone over ftp, or through a remote helper → that protocol allowed, and ssh not"
+    (doseq [[url p] [["ftp://h/o/r.git" "ftp"] ["persistent-https::https://h/o/r.git" "persistent-https"]]]
+      (let [lock (lock-of (cc/locked-env {} url (delay 0)))]
+        (is (= "always" (lock (str "protocol." p ".allow"))) url)
+        (is (= "never" (lock "protocol.ssh.allow")) url)
+        (is (= "never" (lock "protocol.allow")) url)))))
+
+(deftest ^{:stratum 1} test-a-credentialed-command-runs-ssh-with-no-config-file
+  (testing "given a credentialed command, its caller's env naming another ssh command → ssh -F /dev/null"
+    (is (= "ssh -F /dev/null"
+           (get (cc/locked-env {"GIT_SSH_COMMAND" planted} "ssh://h/o/r.git" (delay 0)) "GIT_SSH_COMMAND")))))
+
 (deftest ^{:stratum 1} test-the-z-listing-is-read-whole-or-not-at-all
   (testing "given entries with a value, a multi-line value, and no value → each read as scope, key and value"
     (is (= [{:scope "local" :key "user.name" :value "miniforge"}
@@ -261,6 +302,14 @@
       (let [[r execs] (execute hooked {:env {"A" "1"}})]
         (is (result/ok? r))
         (is (= [command] (map first execs)))))))
+
+(deftest ^{:stratum 2} test-a-selector-env-stops-the-command-before-the-listing
+  (testing "given a credentialed command with GIT_DIR in its env → refused, and neither the listing
+            nor the command ran"
+    (let [[r execs] (execute (listed cloned) {:credential-env? true
+                                              :env {"GH_TOKEN" planted "GIT_DIR" "/workspace/other.git"}})]
+      (is (= :selector-env (get-in r [:error :data :reason])))
+      (is (empty? execs)))))
 
 (deftest ^{:stratum 2} test-each-config-a-credential-must-not-run-with-refuses-the-command
   (testing "given each entry outside the allowlist in a scope the capsule can write → refused, naming its scope and key"

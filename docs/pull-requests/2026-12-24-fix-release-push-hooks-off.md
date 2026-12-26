@@ -20,7 +20,9 @@ executor adds the recorded remote's credential) or `:credential-env?`
 The follow-up, PR #3440, has the release set `:credential-env?` on
 each command it gives an `:env`.
 
-Before such a command, `execute!` runs
+Before such a command, `execute!` refuses an env that sets `GIT_DIR`,
+`GIT_COMMON_DIR` or `GIT_CONFIG_SYSTEM` (`selector-env-failure`), since
+git would then read another config than the one checked. It then runs
 `git config --list --show-scope -z` in the workspace, within the call's
 deadline, with only the env of `capsule-git-config.edn` and not the
 command's own. `capsule-config/workspace-config-failure` reads the
@@ -48,13 +50,15 @@ so they apply last. They turn off submodule recursion, fsmonitor
 (`core.fsmonitor` false) and the submodule summary
 (`status.submoduleSummary` false), make status and diff ignore
 submodules by default (`diff.ignoreSubmodules` all), and turn off every
-protocol but https and the clone URL's own. They reach the gits the
-command starts through its env, a submodule's included. Its env turns
-off outside config (`GIT_CONFIG_GLOBAL=/dev/null`, and `GH_CONFIG_DIR`
-at a path that does not exist) and git tracing.
+protocol but https and the clone URL's own, a remote helper's included.
+They reach the gits the command starts through its env, a submodule's
+included. Its env turns off outside config (`GIT_CONFIG_GLOBAL=/dev/null`,
+`GIT_SSH_COMMAND="ssh -F /dev/null"`, and `GH_CONFIG_DIR` at a path that
+does not exist) and git tracing.
 
 The allowlist, the locks and the env are data in one place,
-`capsule-git-config.edn`. The allowlist holds what `git clone` and the
+`capsule-git-config.edn`, checked against a Malli schema when it loads
+(`capsule-config-rules`). The allowlist holds what `git clone` and the
 bootstrap's `git config user.*` write: `core.repositoryformatversion`,
 `core.filemode`, `core.bare`, `core.logallrefupdates`,
 `remote.origin.url`, `remote.origin.fetch`, `user.email`, `user.name`,
@@ -83,9 +87,10 @@ gets the check, whichever caller runs it.
 
 | File | Change |
 |------|--------|
-| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols and the env. |
-| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `stopped-listing`, `workspace-config-failure`, `locked-env`. |
-| `runtime/oci_cli.clj` | `execute!` runs the listing and the check before a credentialed command, after #3379's token refusal. |
+| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols, the refused selector variables and the env. |
+| `runtime/oci_cli/capsule_config_rules.clj` (new) | Reads capsule-git-config.edn and checks it against its Malli schema (`checked`). |
+| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `stopped-listing`, `selector-env-failure`, `workspace-config-failure`, `locked-env`. |
+| `runtime/oci_cli.clj` | `execute!` refuses a selector env, then runs the listing and the check before a credentialed command, after #3379's token refusal. |
 | `protocols/executor.clj` | `credentialed?`; `execute!`'s docstring names `:credential-env?`. |
 | `runtime/oci_cli/git_credentials.clj` | `git-config-env` is public, for `lock-entries`. |
 | `runtime/messages/en-US.edn` | Catalog text for each refusal. |
@@ -129,13 +134,15 @@ the testing standard's names:
 
 ### Size
 
-The PR has 621 reportable lines, over the 600 budget. It had 577
-before the fix for Copilot's thread 5058763981 added
-`stopped-listing` and its tests. It is one change: the config check,
-its locks, and a test for each config it refuses. Moving the tests to
-another PR would leave this one's code untested.
+The PR has 713 reportable lines, over the 600 budget. It had 577
+before review. The fix for Copilot's thread 5058763981 added
+`stopped-listing` and its tests (621). The fixes for threads
+5059902830, 5059902858 and 5059902869, and the config's schema, added
+92. It is one change: the config check, its locks, and a test for each
+config it refuses. Moving the tests or the review fixes to another PR
+would leave this one's code untested or with the findings open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; the thread 5058763981 fix took it from 577 to 621.
+MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes took it from 577 to 713.
 
 ## Testing Plan
 
@@ -241,6 +248,85 @@ those five namespaces plus `capsule-merge-test`, `core-pipeline-test`,
 `environment-deadline-integration-test` and
 `kubernetes-job-creation-test` ran 301 tests and 1246 assertions, 0
 failures, 0 errors.
+
+### ssh, selector variables, other protocols, and the schema
+
+Copilot's review of 9e64acb0e0, and a rules review against
+`config-as-data`:
+
+1. Thread 5059902830: `capsule-git-config.edn`'s `:env` sets
+   `GIT_SSH_COMMAND` to `ssh -F /dev/null`, for the listing and the
+   command. With `-F`, ssh reads no user or system config file. The
+   value is merged after the caller's env, and git prefers it to
+   `core.sshCommand`.
+2. Thread 5059902858: `:selector-env` lists `GIT_DIR`,
+   `GIT_COMMON_DIR` and `GIT_CONFIG_SYSTEM`. Each makes git read another
+   repository's config, or another system config, than the listing
+   checks. `selector-env-failure` refuses a credentialed command whose
+   env sets one, before the listing, as `:workspace-config-refused` with
+   `:reason :selector-env`. The error names the variables, not their
+   values. `GIT_CONFIG_PARAMETERS` and the `GIT_CONFIG_*` entries are
+   command scope, which the check trusts as the caller's own;
+   `GIT_CONFIG_NOSYSTEM` only drops the system config.
+3. Thread 5059902869: `lock-entries` also emits protocol.<name>.allow
+   for the clone URL's own protocol when `:protocols` does not list it,
+   so an `ftp://` clone gets `protocol.ftp.allow` always. `url-protocol`
+   read a remote-helper address, `<helper>::<address>`, as ssh, since
+   its scp-like branch matched `<helper>:`. It now gives the helper's
+   name, which is the name git checks.
+4. `config-as-data` requires a schema for each EDN config.
+   `capsule-config-rules` reads the file through
+   `config/load-config-resource` and checks it against a closed Malli
+   map; a mismatch throws, naming the resource. `capsule_config.clj`
+   would use four layers with the loader in it (SL003), so the loader
+   is its own namespace.
+
+Checked by hand:
+
+1. In both task images, as uid 1000 with a `~/.ssh/config` whose
+   `ProxyCommand` writes its env, `git ls-remote ssh://127.0.0.1:1/x`
+   with `GH_TOKEN` set ran it under plain ssh, and did not run it with
+   `GIT_SSH_COMMAND="ssh -F /dev/null"`.
+2. With git 2.54 and `protocol.allow=never`, `git ls-remote` of an
+   `ftp://` and a `persistent-https::` address stopped at "transport
+   not allowed" with the old entries, and passed the protocol check with
+   the new ones.
+
+Tests, in `oci-cli-capsule-config-test`:
+
+1. `test-the-packaged-config-is-checked-against-its-schema` (new): the
+   packaged file loads; one missing a rule, or with a misspelled key,
+   throws.
+2. `test-a-remote-helper-address-takes-the-helper-s-protocol` (new).
+3. `test-an-env-that-selects-another-repository-is-refused` (new): each
+   variable refused, named, its value not held; an env with none passes.
+4. `test-a-clone-protocol-the-file-does-not-list-stays-allowed` (new):
+   an `ftp://` and a helper clone get their protocol, and ssh stays
+   never.
+5. `test-a-credentialed-command-runs-ssh-with-no-config-file` (new): a
+   caller's `GIT_SSH_COMMAND` is replaced.
+6. `test-a-selector-env-stops-the-command-before-the-listing` (new):
+   through `execute!`, neither the listing nor the command runs.
+
+Results, after the merge of main 4aedcdd063 (#3332 and #3449), with
+every CPU shown to the JVM and podman on PATH:
+`oci-cli-capsule-config-test` (19 tests), `oci-cli-test` (80),
+`oci-cli-safe-workdir-test` (3), `oci-cli-fake-runtime-test` (9),
+`oci-cli-security-gate-test` (37), `session-mount-test` (7),
+`environment-deadline-integration-test` (24),
+`keep-alive-path-integration-test` (1),
+`task-image-healthcheck-integration-test` (1), and the release's
+`sandbox-test` (46), `git-test` (31) and `pr-lookup-test` (4) ran 262
+tests and 1276 assertions, 0 failures, 0 errors. Each
+`oci-cli-capsule-config-test` test takes 1 ms or less. Mutants, each
+caught: no `GIT_SSH_COMMAND` in the file, 1 failure;
+`selector-env-failure` finding nothing, 11; no entry for the clone's
+own protocol, 2; no helper branch in `url-protocol`, 4; no schema
+check, 2.
+
+The merge of main conflicted in `oci_cli.clj`'s ns: #3332 drops
+`with-acquisition-timeout` from the acquisition refer, and this PR adds
+the capsule-config refer. The merge keeps both changes.
 
 ## Deployment Plan
 
