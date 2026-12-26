@@ -6,5 +6,12 @@
 ;; the shared .git/config's config.lock) on SIGTERM and cannot on SIGKILL,
 ;; and a lock left in the repository blocks the next provisioning until
 ;; someone removes it.
+;;
+;; :strict-git-config is the git settings every provisioning git bounded
+;; by a governed run's deadline runs with, as `-c` options on its command
+;; line only: no automatic gc or maintenance and no fsmonitor, so git
+;; starts none of those processes, and a repository's own fsmonitor
+;; program does not run. The user's git config is not changed.
 {:submodule-timeout-ms 120000
- :git-term-grace-ms    200}
+ :git-term-grace-ms    200
+ :strict-git-config    ["gc.auto=0" "maintenance.auto=false" "core.fsmonitor=false"]}

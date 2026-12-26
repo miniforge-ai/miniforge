@@ -27,7 +27,10 @@
   "config/dag-executor/worktree.edn")
 
 (def ^{:stratum 0} WorktreeConfig
-  [:map [:submodule-timeout-ms pos-int?] [:git-term-grace-ms pos-int?]])
+  [:map
+   [:submodule-timeout-ms pos-int?]
+   [:git-term-grace-ms pos-int?]
+   [:strict-git-config [:vector {:min 1} [:re #"^[a-z][a-zA-Z0-9.]*=.*$"]]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -46,3 +49,10 @@
    removes its lock files before SIGKILL."
   []
   (:git-term-grace-ms (settings)))
+
+(defn ^{:stratum 2} strict-git-config
+  "The `<key>=<value>` git settings a provisioning git bounded by a
+   deadline runs with, as `-c` options: no automatic gc or maintenance
+   and no fsmonitor."
+  []
+  (:strict-git-config (settings)))

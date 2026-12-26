@@ -23,15 +23,18 @@
    :term-grace-ms. A call without it allows up to 1000 ms more for each.
    With provisioning's bound (`deadline/git-bound`), a git stopped at it
    has that wait to remove its lock files, a descendant git too after the
-   process that started it exits."
+   process that started it exits. Its reads never wait on a stream, and a
+   stream past the capture limit gets the same strict stop."
   (:require [ai.miniforge.dag-executor.oci-output-fixtures :as output]
             [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as runtime]
             [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci]
+            [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
             [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
             [ai.miniforge.dag-executor.protocols.impl.worktree.deadline :as deadline]
             [ai.miniforge.git-repo-fixtures :as fixtures :refer [git!]]
             [babashka.fs :as fs]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]])
+  (:import (java.io FilterInputStream InputStream)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,11 +68,32 @@
    SIGKILL ends it if its wait is cut short, so the test kills nothing."
   "trap 'sleep 0.05; rm -f \"$1\"; : > \"$2\"; exit 143' TERM; : > \"$1\"; sleep 5 & wait")
 
-(def ^{:stratum 0 :private true} early-exit-exits
-  "A strict call's exit with a descendant holding stdout: 124 at its
-   deadline, or the shell's 0 when the JVM closed the inherited pipe at
-   the shell's exit."
-  #{124 0})
+(def ^{:stratum 0 :private true} exiting-script
+  "Write a line and exit at once."
+  "printf 'out\\n'; exit 0")
+
+(def ^{:stratum 0 :private true} limit-bytes
+  "A capture limit that one write of `inc limit-bytes` bytes passes."
+  16)
+
+(def ^{:stratum 0 :private true} past-limit-script
+  "Write $1, one byte more than `limit-bytes`, to stdout, then outlive
+   the bound."
+  "printf '%s' \"$1\"; exec sleep 5")
+
+(defn- ^{:stratum 0} held-stream
+  "STREAM behind a stand-in for the JDK's process reaper, which holds a
+   process's stream while it reads what is left in the pipe at the exit,
+   for as long as a worker keeps the pipe full: every call waits until
+   RELEASED is delivered."
+  ^InputStream [^InputStream stream released]
+  (proxy [FilterInputStream] [stream]
+    (available [] @released (.available stream))
+    (read
+      ([] @released (.read stream))
+      ([b] @released (.read stream ^bytes b))
+      ([b off len] @released (.read stream ^bytes b (int off) (int len))))
+    (close [] @released (.close stream))))
 
 (defn- ^{:stratum 0} pausing-hook
   "A reference-transaction hook that creates MARKER and outlives the bound
@@ -121,6 +145,45 @@
     (run! (fn [^java.lang.ProcessHandle handle] (.destroyForcibly handle))
           (keep recorded-handle [child-file descendant-file]))
     {:reply reply :elapsed-ms elapsed-ms :child-alive? child-alive?}))
+
+(defn- ^{:stratum 1} held-strict-call
+  "The reply of a strict call of `exiting-script` whose streams the JDK
+   holds until RELEASED, or ::held when it has not returned by CEILING-MS."
+  [released ceiling]
+  (let [drain      runtime-process/drain-stream
+        until-exit runtime-process/drain-until-exit
+        descriptor (runtime/make-descriptor {:executable "/bin/sh"})]
+    (with-redefs [runtime-process/drain-stream     (fn [stream opts] (drain (held-stream stream released) opts))
+                  runtime-process/drain-until-exit (fn [stream exited? opts]
+                                                     (until-exit (held-stream stream released) exited? opts))]
+      (deref (future (oci/run-runtime-timed {:timeout-ms bound-ms :strict? true} descriptor "-c" exiting-script))
+             ceiling ::held))))
+
+(defn- ^{:stratum 1} overflowing-strict-call
+  "The reply of a strict call that writes past a `limit-bytes` capture
+   limit, and the stops it made: :strict for `destroy-process-tree-by!`,
+   :untimed for `destroy-process-tree!`. Each stop runs as well."
+  []
+  (let [stops       (atom [])
+        drain       runtime-process/drain-stream
+        until-exit  runtime-process/drain-until-exit
+        strict-stop runtime-process/destroy-process-tree-by!
+        untimed     runtime-process/destroy-process-tree!
+        descriptor  (runtime/make-descriptor {:executable "/bin/sh"})]
+    (with-redefs [runtime-process/drain-stream             (fn [stream opts]
+                                                             (drain stream (assoc opts :max-bytes limit-bytes)))
+                  runtime-process/drain-until-exit         (fn [stream exited? opts]
+                                                             (until-exit stream exited? (assoc opts :max-bytes limit-bytes)))
+                  runtime-process/destroy-process-tree-by! (fn [deadline floor-ms process]
+                                                             (swap! stops conj :strict)
+                                                             (strict-stop deadline floor-ms process))
+                  runtime-process/destroy-process-tree!    (fn [process]
+                                                             (swap! stops conj :untimed)
+                                                             (untimed process))]
+      (let [reply (oci/run-runtime-timed {:timeout-ms bound-ms :strict? true} descriptor
+                                         "-c" past-limit-script "strict-fixture"
+                                         (apply str (repeat (inc limit-bytes) "x")))]
+        {:reply reply :stops @stops}))))
 
 (deftest ^{:stratum 1 :integration true} test-a-provisioning-call-keeps-its-sigterm-wait-for-cleanup
   (testing "given a child under provisioning's bound that takes 50 ms after
@@ -209,12 +272,28 @@
 
 (deftest ^{:stratum 2 :integration true} test-a-strict-call-with-a-descendant-holding-stdout-ends-by-its-deadline
   (testing "given a child that exits at once while its descendant holds stdout →
-            a timeout at the bound, or the child's exit when the pipe closed
-            with it, either before the bound plus the scheduling margin"
+            the child's exit, since the reads end with the child, before the
+            bound plus the scheduling margin"
     (fs/with-temp-dir [directory {}]
       (let [{:keys [reply elapsed-ms]} (strict-call! directory held-pipe-script)]
-        (is (contains? early-exit-exits (:exit reply)) (pr-str (:exit reply)))
+        (is (zero? (:exit reply)) (pr-str (:exit reply)))
         (is (< elapsed-ms ceiling-ms) (str elapsed-ms " ms"))))))
+
+(deftest ^{:stratum 2 :integration true} test-a-strict-call-whose-streams-the-jdk-holds-ends-by-its-deadline
+  (testing "given a child that exits while the JDK holds both its streams, so
+            a close would wait → a timeout before the bound plus the
+            scheduling margin, with no wait on a stream"
+    (let [released (promise)]
+      (try
+        (is (= 124 (:exit (held-strict-call released ceiling-ms))))
+        (finally (deliver released true))))))
+
+(deftest ^{:stratum 2 :integration true} test-a-strict-call-past-the-capture-limit-gets-the-strict-stop
+  (testing "given a strict call whose stdout passes the capture limit → the
+            output-limit exit, after one stop, the strict one"
+    (let [{:keys [reply stops]} (overflowing-strict-call)]
+      (is (= runtime-process/output-limit-exit-code (:exit reply)) (pr-str reply))
+      (is (= [:strict] stops)))))
 
 (deftest ^{:stratum 2 :integration true} test-a-strict-call-kills-a-child-ignoring-sigterm-at-its-deadline
   (testing "given a child that ignores SIGTERM and outlives the bound → a timeout

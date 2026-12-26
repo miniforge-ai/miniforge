@@ -54,11 +54,15 @@
    second or two past it (`run-runtime-timed`): provisioning holds the
    worktree lock. A git still running then gets :term-grace-ms after
    SIGTERM (`settings/git-term-grace-ms`) to remove its lock files before
-   SIGKILL. Every strict provisioning git takes its options from here.
-   Without a deadline, only the timeout."
+   SIGKILL, and runs with :git-config (`settings/strict-git-config`),
+   which `worktree/run-git` passes as `-c` options: no automatic gc or
+   maintenance and no fsmonitor. Every strict provisioning git takes its
+   options from here. Without a deadline, only the timeout."
   [timeout-ms deadline-ms]
   (cond-> {:timeout-ms timeout-ms}
-    deadline-ms (assoc :strict? true :term-grace-ms (settings/git-term-grace-ms))))
+    deadline-ms (assoc :strict? true
+                       :term-grace-ms (settings/git-term-grace-ms)
+                       :git-config (settings/strict-git-config))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

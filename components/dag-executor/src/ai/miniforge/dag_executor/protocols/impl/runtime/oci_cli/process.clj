@@ -81,6 +81,19 @@
     [(runtime-process/drain-stream (.getInputStream process) opts)
      (runtime-process/drain-stream (.getErrorStream process) opts)]))
 
+(defn ^{:stratum 0} polling-drains
+  "Drains for a strict call's `process` (`run-runtime-timed`). They never
+   wait inside a read, and `cancel-poll!` ends them without closing a
+   stream, so a descendant that keeps a pipe full after the CLI exits,
+   while the JDK holds the stream, cannot hold the call past its
+   deadline. A stream that passes the capture limit forces STOP, the
+   call's one strict stop, not `destroy-process-tree!`."
+  [^Process process stop]
+  (let [exited? #(not (.isAlive process))
+        opts    {:on-overflow #(force stop)}]
+    [(runtime-process/drain-until-exit (.getInputStream process) exited? opts)
+     (runtime-process/drain-until-exit (.getErrorStream process) exited? opts)]))
+
 (defn ^{:stratum 0} exited-text-result
   "Result of a runtime call whose process has exited. A process stopped for
    passing the capture limit is a failure, and its cut output is dropped."
@@ -116,14 +129,15 @@
   "After a runtime process exits: wait for its `drain-stream` handles to
    finish, until `deadline-ns` when one is given (`settle-drains!`, which
    stops any still open then), else to end-of-stream. True when every
-   drain finished, so the output is whole. With STRICT?, the reads end at
-   the deadline, with no least wait after the exit."
-  ([drains deadline-ns] (await-output! drains deadline-ns false))
-  ([drains deadline-ns strict?]
+   drain finished, so the output is whole. With a strict call's CANCEL!
+   (`run-runtime-timed`), the reads end at the deadline, with no least
+   wait after the exit, and CANCEL! stops them."
+  ([drains deadline-ns] (await-output! drains deadline-ns nil))
+  ([drains deadline-ns cancel!]
    (cond
      (nil? deadline-ns) (do (doseq [{f :future} drains] @f)
                             true)
-     strict?            (runtime-process/settle-drains! drains deadline-ns 0)
+     cancel!            (runtime-process/settle-drains! drains deadline-ns 0 cancel!)
      :else              (runtime-process/settle-drains! drains deadline-ns))))
 
 (defn ^{:stratum 0} start-stdin!
@@ -165,7 +179,9 @@
    up to `graceful-shutdown-ms` past an exit near it, and the wait after
    SIGTERM is what is left, but at least the bound's :term-grace-ms (0
    when not given; `destroy-process-tree-by!`), so one stopped at the
-   deadline is sent SIGKILL after that. Worktree provisioning
+   deadline is sent SIGKILL after that. Its drains are `polling-drains`,
+   which a pipe the JDK holds cannot hold, and a stream past the capture
+   limit gets that same stop. Worktree provisioning
    uses it, since it holds the worktree lock (`worktree/deadline`)."
   [bound descriptor & args]
   (try
@@ -173,20 +189,23 @@
           pb       (ProcessBuilder. (into-array String (apply runtime-cmd descriptor args)))
           timed?   (and timeout-ms (pos? timeout-ms))
           deadline (when timed? (+ (System/nanoTime) (* timeout-ms 1000000)))
-          kill!    (if (and strict? deadline)
-                     (partial runtime-process/destroy-process-tree-by! deadline term-grace-ms)
-                     runtime-process/destroy-process-tree!)
+          strict-call? (boolean (and strict? deadline))
           process  (.start pb)
-          drains   (stopping-drains process)]
+          ;; One stop, shared with an overflowing drain, which starts it.
+          stop     (delay (if strict-call?
+                            (runtime-process/destroy-process-tree-by! deadline term-grace-ms process)
+                            (runtime-process/destroy-process-tree! process)))
+          drains   (if strict-call? (polling-drains process stop) (stopping-drains process))
+          cancel!  (if strict-call? runtime-process/cancel-poll! runtime-process/cancel-drain!)]
       (try
         (let [completed? (and (if timed?
                                 (.waitFor process timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)
                                 (do (.waitFor process) true))
-                              (await-output! drains deadline strict?))]
+                              (await-output! drains deadline (when strict-call? cancel!)))]
           (if-not completed?
             (do
-              (kill! process)
-              (run! runtime-process/cancel-drain! drains)
+              (force stop)
+              (run! cancel! drains)
               (binding [*out* *err*]
                 (println (messages/t :oci/command-timeout-log {:ms timeout-ms})))
               {:exit 124
@@ -194,8 +213,8 @@
                :err  (messages/t :oci/command-timeout {:ms timeout-ms})})
             (exited-text-result process drains)))
         (catch InterruptedException e
-          (kill! process)
-          (run! runtime-process/cancel-drain! drains)
+          (force stop)
+          (run! cancel! drains)
           (.interrupt (Thread/currentThread))
           {:exit 130 :err (or (ex-message e) (messages/t :oci/command-interrupted)) :out ""})))
     (catch Exception e

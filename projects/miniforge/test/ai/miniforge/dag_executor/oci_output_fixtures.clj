@@ -55,11 +55,20 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} stalled-call! [run]
-  (let [handles (atom [])
-        drain! (partial stalled-drain! capture/drain-stream handles)]
+(defn ^{:stratum 2} stalled-call!
+  "RUN `plain-argv` with every drain stalled once it has read the
+   command's output, the blocking drains and a strict call's polling
+   drains (`capture/drain-until-exit`) alike."
+  [run]
+  (let [handles    (atom [])
+        drain!     (partial stalled-drain! capture/drain-stream handles)
+        until-exit capture/drain-until-exit
+        poll!      (fn [stream exited? options]
+                     (stalled-drain! (fn [s o] (until-exit s exited? o)) handles stream options))]
     (try
-      (with-redefs [capture/drain-stream drain!] (run plain-argv))
+      (with-redefs [capture/drain-stream     drain!
+                    capture/drain-until-exit poll!]
+        (run plain-argv))
       (finally (run! capture/cancel-drain! @handles)))))
 
 (comment timeout-ms)

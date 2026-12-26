@@ -99,6 +99,24 @@
   [handle]
   (capture/cancel-drain! handle))
 
+(defn ^{:stratum 0} drain-until-exit
+  "`drain-stream` for a stream of a process, ending once `exited?`, a
+   no-argument fn, holds and the stream has nothing left. It never waits
+   inside a read, so a worker the process left holding the pipe cannot
+   hold the drain, and `cancel-poll!` ends it without touching the
+   stream. Takes the same `:max-bytes` and `:on-overflow`."
+  [stream exited? opts]
+  (capture/drain-until-exit stream exited? opts))
+
+(defn ^{:stratum 0} cancel-poll!
+  "Stop a `drain-until-exit` drain without waiting on its stream, which
+   the drain closes as it ends. At a process's exit the JDK holds each of
+   its streams while it reads what is left in the pipe, for as long as a
+   worker keeps the pipe full; a close waits out that hold, this does
+   not."
+  [handle]
+  (capture/cancel-poll! handle))
+
 (defn ^{:stratum 0} stop-tree!
   "Stop `process` and every process it started. Its descendants are listed
    first, while it lives. Each live one, leaf first, then the process, gets

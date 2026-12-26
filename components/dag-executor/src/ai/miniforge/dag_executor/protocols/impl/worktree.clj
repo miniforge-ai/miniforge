@@ -34,12 +34,14 @@
 (defn ^{:stratum 0} run-git
   "Execute Git. An optional leading {:timeout-ms n} bounds the owned process
    tree; with :strict? true as well, the call ends at that bound
-   (`run-runtime-timed`)."
+   (`run-runtime-timed`). Each `<key>=<value>` in its :git-config goes
+   before the other args as a `-c` option (`deadline/git-options`)."
   [& args]
   (try
     (if (map? (first args))
-      (apply timed-process/run-runtime-timed (first args)
-             {:runtime/executable "git"} (rest args))
+      (let [bound (first args)]
+        (apply timed-process/run-runtime-timed bound {:runtime/executable "git"}
+               (concat (mapcat #(vector "-c" %) (:git-config bound)) (rest args))))
       (apply shell/sh "git" args))
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out ""})))
