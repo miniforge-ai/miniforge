@@ -719,19 +719,23 @@
                  (get env (str "GIT_CONFIG_VALUE_" (dec n)))))
           (is (not (contains? env "PATH"))))))))
 
-(deftest ^{:stratum 0} persist-without-push-resolves-no-token-test
-  (testing "a persist that reaches no remote (:push? false, nothing to
-            commit) never resolves the credential, so a slow token lookup
-            (gh auth token) cannot hold it up. With :push? true the
-            ls-remote that checks for a held commit needs the credential."
-    (let [lookups (atom 0)]
-      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd _opts _started]
-                                                {:data {:exit-code 0 :stdout ""}})]
-        (is (true? (get-in (proto/persist-workspace! (recorded-remote-executor) "c1"
-                                                     {:branch "task/x" :push? false})
-                           [:data :no-changes?])))
-        (is (zero? @lookups))))))
+(deftest ^{:stratum 0} test-a-held-persist-resolves-no-token
+  (testing "given :push? false, with changes or a clean worktree → no
+            credential is resolved and no remote command runs, so a slow
+            token lookup (gh auth token) cannot hold it up"
+    (let [executor (recorded-remote-executor)]
+      (doseq [status [" M src/a.clj" ""]]
+        (let [lookups (atom 0)
+              cmds    (atom [])]
+          (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
+                        oci-ctr/container-git-count (fn [_ _ _] 0)
+                        oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                                    (swap! cmds conj (str cmd))
+                                                    {:data {:exit-code 0
+                                                            :stdout (if (clojure.string/includes? (str cmd) "status --porcelain") status "")}})]
+            (is (result/ok? (proto/persist-workspace! executor "c1" {:branch "task/x" :push? false})))
+            (is (zero? @lookups) (pr-str status))
+            (is (not-any? #(clojure.string/includes? % "ls-remote") @cmds) (pr-str status))))))))
 
 (deftest ^{:stratum 0} git-credential-env-is-read-by-git-test
   (testing "git takes the credential config from the env over the

@@ -19,7 +19,9 @@
   "A persist that does not happen must say so. Every non-persisting
    outcome of persist-workspace-at-phase-boundary! leaves a log entry
    naming the phase and the reason; a worktree known only to the phase
-   context still persists."
+   context still persists. Each boundary's result is tracked on the run:
+   the phases still unpersisted, those still unpublished and the commit
+   last pushed."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.dag-executor.result :as result]
@@ -27,9 +29,24 @@
             [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.workflow.messages :as messages]
-            [ai.miniforge.workflow.runner-environment :as env]))
+            [ai.miniforge.workflow.context :as ctx]
+            [ai.miniforge.workflow.execution :as execution]
+            [ai.miniforge.workflow.phase-test-support :as phase-test-support]
+            [ai.miniforge.workflow.runner-environment :as env]
+            [ai.miniforge.workflow.runner-events :as events]
+            [ai.miniforge.workflow.runner-phase-step :as phase-step]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private commit-1
+  "A commit a boundary persist pushed, as `git rev-parse HEAD` gives it."
+  (apply str (repeat 40 "1")))
+
+(def ^{:stratum 0} ^:private commit-2
+  (apply str (repeat 40 "2")))
+
+(def ^{:stratum 0} ^:private commit-3
+  (apply str (repeat 40 "3")))
 
 (defn- ^{:stratum 0} capturing-logger
   "A logger whose entries land in `sink`."
@@ -41,6 +58,74 @@
   (mapv (juxt :log/event #(get-in % [:data :reason])) @sink))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-last-pushed-commit-is-kept
+  (testing "given a push, or the remote branch found at HEAD → that commit is
+            recorded; given a held commit, nothing to do, a rejected or a
+            skipped persist → the last one is kept"
+    (let [pushed (env/track-pushed (result/ok {:persisted? true :pushed? true :commit-sha commit-2})
+                                   {:execution/pushed-sha commit-1})]
+      (is (= commit-2 (:execution/pushed-sha pushed)))
+      (is (= commit-3 (:execution/pushed-sha
+                       (env/track-pushed (result/ok {:persisted? false :no-changes? true :on-remote? true
+                                                     :commit-sha commit-3})
+                                         pushed))))
+      (doseq [r [(result/ok {:persisted? true :pushed? false :commit-sha commit-3})
+                 (result/ok {:persisted? false :commit-sha nil :no-changes? true})
+                 (result/err :persist-push-failed "rejected")
+                 nil]]
+        (is (= commit-2 (:execution/pushed-sha (env/track-pushed r pushed))) (pr-str r))))))
+
+(deftest ^{:stratum 1} test-work-is-unpublished-until-a-push
+  (testing "given a held commit, a rejected or a skipped persist → its phase
+            is unpublished; given nothing to do from the local tier → the
+            phases stay as they were; given a push, or the remote branch
+            found at HEAD → they clear"
+    (let [at    (fn [phase] {:execution/current-phase phase})
+          held  (env/track-unpublished (at :implement) (result/ok {:persisted? true :pushed? false :commit-sha commit-1}) {})
+          clean (env/track-unpublished (at :verify) (result/ok {:persisted? false :commit-sha nil :no-changes? true}) held)]
+      (is (= #{:implement} (:execution/unpublished-phases held)))
+      (is (= #{:implement} (:execution/unpublished-phases clean)))
+      (doseq [r [(result/err :persist-push-failed "rejected") nil]]
+        (is (= #{:implement :review} (:execution/unpublished-phases (env/track-unpublished (at :review) r clean)))
+            (pr-str r)))
+      (doseq [r [(result/ok {:persisted? true :pushed? true :commit-sha commit-3})
+                 (result/ok {:persisted? false :no-changes? true :on-remote? true :commit-sha commit-1})]]
+        (is (nil? (:execution/unpublished-phases (env/track-unpublished (at :release) r clean))) (pr-str r))))))
+
+(deftest ^{:stratum 1} test-a-held-persist-at-the-pushed-commit-adds-nothing
+  (testing "given a held persist whose HEAD is the commit the run last put on
+            the branch → nothing is added; given one at another commit → its
+            phase is added"
+    (let [at     (fn [phase] {:execution/current-phase phase})
+          held   (fn [sha] (result/ok {:persisted? true :pushed? false :commit-sha sha}))
+          pushed {:execution/pushed-sha commit-1}]
+      (is (nil? (:execution/unpublished-phases (env/track-unpublished (at :review) (held commit-1) pushed))))
+      (is (= #{:review} (:execution/unpublished-phases (env/track-unpublished (at :review) (held commit-2) pushed))))
+      (is (= #{:review} (:execution/unpublished-phases (env/track-unpublished (at :review) (held commit-1) {})))
+          "nothing pushed yet"))))
+
+(deftest ^{:stratum 1} test-each-phase-step-tracks-its-boundary-persist
+  (testing "given a rejected push → its phase stays unpersisted and
+            unpublished, and the last pushed commit as it was; given a later
+            push → the phase is cleared and its commit recorded"
+    (let [control-state (atom {:paused false :stopped false :adjustments {}})
+          context  (ctx/create-context {:workflow/id :test :workflow/version "1.0.0"
+                                        :workflow/pipeline [{:phase phase-test-support/runner-test-done}]}
+                                       {:task "Test"} {})
+          persists (atom [(result/err :persist-push-failed "rejected")
+                          (result/ok {:persisted? true :pushed? true :commit-sha commit-2})])]
+      (with-redefs [execution/execute-phase-step (fn [_pipeline ctx & _] ctx)
+                    env/persist-workspace-at-phase-boundary! (fn [_ _] (ffirst (swap-vals! persists rest)))
+                    events/check-backend-health-at-boundary! (constantly nil)]
+        (let [rejected (phase-step/execute-phase [] context {} control-state)
+              pushed   (phase-step/execute-phase [] rejected {} control-state)]
+          (is (seq (:execution/unpersisted-phases rejected)))
+          (is (seq (:execution/unpublished-phases rejected)))
+          (is (nil? (:execution/pushed-sha rejected)))
+          (is (empty? (:execution/unpersisted-phases pushed)))
+          (is (empty? (:execution/unpublished-phases pushed)))
+          (is (= commit-2 (:execution/pushed-sha pushed))))))))
 
 (deftest ^{:stratum 1} skipped-persist-is-logged-with-its-reason
   (let [sink (atom [])]

@@ -99,8 +99,10 @@
                                          ctx/merge-metrics
                                          ctx/transition-to-completed
                                          ctx/transition-to-failed)
-        phase-context (->> (env/persist-workspace-at-phase-boundary! context stepped)
-                           (env/track-unpersisted context stepped))
+        persisted (env/persist-workspace-at-phase-boundary! context stepped)
+        phase-context (->> (env/track-unpersisted context stepped persisted)
+                           (env/track-unpublished context persisted)
+                           (env/track-pushed persisted))
         ran (:execution/current-phase context)
         error-message (ran-phase-rate-limit-message ran phase-context control-state)]
     (if (rate-limited? error-message)

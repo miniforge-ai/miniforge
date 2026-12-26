@@ -31,7 +31,8 @@
    [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-failure-event :as failure-event]
-   [ai.miniforge.workflow.runner-failure-source :as failure-source]))
+   [ai.miniforge.workflow.runner-failure-source :as failure-source]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -94,6 +95,23 @@
   (or (:execution/task-branch result)
       (:execution/environment-id result)))
 
+(defn ^{:stratum 0} unpushed-work-anomaly
+  "The failure of a governed task whose run RESULT completed while phases
+   it ran are still unpublished (`:execution/unpublished-phases`): their
+   work is not on BRANCH on the remote, which the task's dependents merge.
+   A push that failed or was held at an earlier boundary and succeeded at
+   a later one leaves none. Nil otherwise, and always in local mode, which
+   keeps work in a bundle, not on a remote."
+  [result branch]
+  (let [phases (sort-by name (:execution/unpublished-phases result))]
+    (when (and (= :governed (:execution/mode result)) (seq phases))
+      {:anomaly/category :anomalies/dag-task-work-not-pushed
+       :anomaly/message (messages/t :dag/task-work-not-pushed
+                                    {:branch (str branch)
+                                     :phases (str/join ", " (map name phases))})
+       :task/branch branch
+       :execution/unpublished-phases (vec phases)})))
+
 (defn ^{:stratum 0} workflow-result->dag-result [task-id description wf-result]
   (if (:success? wf-result)
     (dag/ok (cond-> {:task-id task-id
@@ -102,7 +120,8 @@
                      :artifacts [(:artifact wf-result)]
                      :metrics (:metrics wf-result)}
               (:pr-info wf-result)    (assoc :pr-info (:pr-info wf-result))
-              (:task-branch wf-result) (assoc :task-branch (:task-branch wf-result))))
+              (:task-branch wf-result) (assoc :task-branch (:task-branch wf-result))
+              (:task-commit-sha wf-result) (assoc :task-commit-sha (:task-commit-sha wf-result))))
     (let [error (:error wf-result)
           ;; `run-mini-workflow` short-circuits a v2 multi-parent merge
           ;; failure by putting the FULL typed anomaly map (not a string)
@@ -116,7 +135,8 @@
                (if anomaly (:anomaly/message anomaly) error)
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
                  anomaly (assoc :merge/anomaly anomaly)
-                 (false? (:rate-limited? wf-result)) (assoc :rate-limited? false))))))
+                 (false? (:rate-limited? wf-result)) (assoc :rate-limited? false)
+                 (:pr-info wf-result) (assoc :pr-info (:pr-info wf-result)))))))
 
 (defn ^{:stratum 0} runs-sub-workflow?
   "True when a task in CONTEXT runs its sub-workflow through
@@ -173,7 +193,8 @@
             artifacts    (:execution/artifacts result)
             metrics      (:execution/metrics result)
             pr-info      (extract-pr-info-from-result result task-def)
-            task-branch  (task-result-branch result)]
+            task-branch  (task-result-branch result)
+            unpushed     (when (phase/succeeded? result) (unpushed-work-anomaly result task-branch))]
         ;; `:execution/artifacts` accumulates across phases AND across repair
         ;; iterations (each `update :execution/artifacts into ...` in state.clj
         ;; / execution_lifecycle.clj / execution_dag.clj appends). When a task
@@ -187,12 +208,25 @@
         ;; `(last artifacts)` picks the artifact from the final iteration
         ;; that actually shipped the work. See
         ;; project_dogfood_findings_2026_05_12.md → "Stale verifier feedback".
-        (if (phase/succeeded? result)
+        (cond
+          ;; Its work is not on the remote: done would hand dependents and
+          ;; the PR a branch without it. The run wrote this message, not a
+          ;; provider, so its phase and branch names are no rate limit. A PR
+          ;; release opened before that still exists, so the failure names it.
+          unpushed
+          (cond-> (assoc (dag-plan/workflow-failure unpushed metrics) :rate-limited? false)
+            pr-info (assoc :pr-info pr-info))
+
+          (phase/succeeded? result)
           (cond-> (dag-plan/workflow-success (last artifacts) metrics)
             pr-info (assoc :pr-info pr-info)
             ;; Carry the persisted branch name so the orchestrator can register
-            ;; it for downstream tasks' base resolution.
-            task-branch (assoc :task-branch task-branch))
+            ;; it for downstream tasks' base resolution, and the commit last
+            ;; pushed to it.
+            task-branch (assoc :task-branch task-branch)
+            (:execution/pushed-sha result) (assoc :task-commit-sha (:execution/pushed-sha result)))
+
+          :else
           (let [message (extract-sub-workflow-error result)]
             ;; The phase's own judgement that its message is no rate limit goes
             ;; with it: the DAG would otherwise read the message again.
