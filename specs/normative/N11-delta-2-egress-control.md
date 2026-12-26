@@ -1701,10 +1701,12 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin; and `ready?`
   and `evidence` read its stdout. `topology` (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
   network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
-  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but their tests requires either
-  namespace. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
-  isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
-  them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
+  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but tests requires
+  `gateway_topology.clj`, and only `gateway_sidecar.clj` and tests require `gateway_gate.clj`. `create-network!`,
+  `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's isolated network, check the
+  runtime's qualification for it (§8.1) and remove it; only `gateway_sidecar.clj` and tests call `create-network!` and
+  `remove-network!`, and only tests call `check-isolated`. `components/model-gateway` holds the gateway's request
+  checks (`request.clj`), response rules
   (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code loads
   it yet; `request.clj` and `resolve-gateway` take a map of its shape. The map has no `:drain-ms` field yet.
@@ -1713,10 +1715,13 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
   `ensure-all-images!` does not build it. `ensure-image!` (`oci_cli/gateway_image.clj`) builds it from the Dockerfile
   alone with `--iidfile` and keeps the id the build wrote, per runtime kind, executable and Dockerfile sha256, reusing
-  it only while `image inspect` finds that id; nothing but its tests calls it. No code runs it as a sidecar yet. No
-  code implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
-  drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
-  its count.
+  it only while `image inspect` finds that id. `start!` (`oci_cli/gateway_sidecar.clj`) calls it and runs the image as
+  a sidecar (§5.8.9 steps 1 to 3): it stages the program directory, gates the `run` argv, creates the networks, runs
+  the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line.
+  `release!` reads the sidecar's evidence lines, then removes it, the networks that carry the label and the program
+  directory. Nothing but tests calls either. No code implements the drain of §5.8.9 and §5.8.10 either: no gateway
+  program handles the stop signal or writes the drained line, and `release!` reads the sidecar's output while it runs,
+  then removes it with `rm -f`, so no release stops a sidecar first or checks the drained line and its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git

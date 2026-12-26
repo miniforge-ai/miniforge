@@ -75,6 +75,9 @@ same name from another acquisition stays.
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network.
 3. `runtime/messages/en-US.edn`: the start and release messages.
+4. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `start!` and `release!`,
+   which call `ensure-image!`, `create-network!` and `remove-network!` and have no caller but tests, says
+   `gateway_sidecar.clj` requires `gateway_gate.clj`, and says release reads the sidecar's output while it runs.
 
 ## Testing Plan
 
@@ -149,7 +152,8 @@ it.
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 spec.
-2. #3359: the spec of the evidence marker. It merges before this PR.
+2. #3359, merged: the spec of the evidence marker, and Annex A on main. Each gateway PR updates Annex A for what it
+   adds.
 3. #3342: the gateway image. This PR is stacked on it.
 4. #3334, #3331: the topology, the gate and the launch plan this PR runs.
 5. #3325, #3329 and #3330: the gateway program the sidecar runs.
