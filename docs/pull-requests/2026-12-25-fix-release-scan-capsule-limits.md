@@ -92,17 +92,20 @@ A new test pins this.
    11. R11, the scan goes on past the file that stops it.
    12. R12, `capsule-checkout/too-many-files` never refuses.
    13. R13, `gate/decode-base64` uses the MIME decoder, which skips characters outside the alphabet.
+   14. R14, `rehydrate-files` maps the change's actions before the file count is checked.
 6. With the release, review and capsule suites listed in the results.
 7. stratum-lint on the changed files. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (14 namespaces): 198 tests, 871 assertions, 0 failures, 0 errors.
+On the tree merged with main 55014b039a:
+
+1. The listed suites with the new tests (14 namespaces): 201 tests, 899 assertions, 0 failures, 0 errors.
 2. Each test's fastest of three runs in one JVM: the two new component tests take 0.6 and
-   0.1 ms. The new shell test takes 537 ms; it runs git and a shell, so it sits in
+   0.1 ms. The new shell test takes 582 ms; it runs git and a shell, so it sits in
    `projects/miniforge/test`.
-3. Mutants: all 13 killed, and with the source restored, 0 failures. Failing assertions per mutant: R1 9, R2 1, R3 2,
-   R4 4, R5 6, R6 3, R7 2, R8 2, R9 2, R10 6, R11 1, R12 6, R13 2.
+3. Mutants: all 14 killed, and with the source restored, 0 failures. Failing assertions per mutant: R1 9, R2 1, R3 2,
+   R4 4, R5 6, R6 3, R7 2, R8 2, R9 2, R10 6, R11 1, R12 7, R13 2, R14 1.
 4. stratum-lint on the changed files: no finding, and no definition relabeled. clj-kondo: no error or warning.
 
 ## Deployment Plan
@@ -113,7 +116,9 @@ the capsule's changed files pass a limit. To allow a larger change, raise the li
 
 ## Related Issues/PRs
 
-1. #3438: the capsule read limits and gate's byte read this PR builds on. This PR merges after it.
+1. #3438, merged as 55014b039a: the capsule read limits and gate's byte read this PR builds on. This PR merges main
+   after it. `rehydrate-files` keeps this PR's shared `too-many-files` refusal and #3438's last fix, which builds the
+   map of actions only once the file count is accepted; R14 checks that.
 2. #3265: the governed client wiring. It merges after this PR.
 
 ## Checklist
