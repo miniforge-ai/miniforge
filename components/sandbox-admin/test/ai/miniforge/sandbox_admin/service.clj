@@ -41,7 +41,7 @@
     ["environments" 1] (if (= (select-keys (:plan state) [:planRef :planDigest]) arguments)
                          (rules/admit state "create" nil)
                          [state (rules/answer 409 {})])
-    ["environments" 4] (if-let [refused (rules/fence-problem (rules/visible state id) verb body)]
+    ["environments" 4] (if-let [refused (rules/change-problem (rules/visible state id) verb body)]
                          [state refused]
                          (rules/admit (rules/verb-applied state id verb arguments) verb (when (not= "clone" verb) id)))
     ["operations" 3] (let [{:keys [operationRevision cancellable] :as op} (get-in state [:operations id])]

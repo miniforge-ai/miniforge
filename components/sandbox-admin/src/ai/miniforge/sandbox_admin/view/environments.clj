@@ -79,13 +79,14 @@
 (defn- ^{:stratum 0} evidence
   "Each check with its evidence reference, or why there is none. As in N6, a
    pass without evidence is not shown as one."
-  [now {:keys [checks observedAt]}]
+  [now {:keys [environmentId checks observedAt]}]
   (parts/panel (t :evidence/title)
                (if (seq checks)
-                 [:ul.rows (for [{:keys [check status evidenceRef missingReason]} checks]
-                             [:li [:span check [:small (if evidenceRef [:code evidenceRef] (or missingReason (t :evidence/missing)))]]
-                              (parts/tag :verification (if (and (= "passed" status) (nil? evidenceRef)) "unproven" status)
-                                         (text/stale? now observedAt))])]
+                 [:ul.rows (for [{:keys [check status evidenceRef missingReason]} checks
+                                 :let [shown (if (and (= "passed" status) (nil? evidenceRef)) "unproven" status)]]
+                             [:li (parts/announced (str environmentId "/evidence/" check) check (text/label :verification shown))
+                              [:span check [:small (if evidenceRef [:code evidenceRef] (or missingReason (t :evidence/missing)))]]
+                              (parts/tag :verification shown (text/stale? now observedAt))])]
                  [:p.muted (t :evidence/none)])))
 
 ;------------------------------------------------------------------------------ Layer 1

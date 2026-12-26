@@ -21,6 +21,7 @@
    [ai.miniforge.sandbox-admin.client :as client]
    [ai.miniforge.sandbox-admin.request :as request]
    [ai.miniforge.sandbox-admin.schema :as schema]
+   [ai.miniforge.sandbox-admin.settings :as settings]
    [ai.miniforge.sandbox-admin.text :refer [t]]
    [malli.util :as mu]))
 
@@ -46,11 +47,15 @@
 
 (defn ^{:stratum 0} input-error
   "Why the person's own input stops `verb` before anything is sent, or nil.
-   A preview may last at most `max-minutes`."
-  [verb form max-minutes]
+   A preview is held to the limit its page showed, so that a request sent before
+   the limit changed can be repeated. The service keeps its own limit."
+  [verb form]
   (case verb
     "destroy" (when (or (nil? (:reviewedName form)) (not= (:reviewedName form) (:confirmName form))) (t :confirm/name-mismatch))
-    "preview" (when-not (request/accepted [:map [:lifetimeMinutes [:int {:min 1 :max max-minutes}]]] form) (t :confirm/invalid-minutes {:max max-minutes}))
+    "preview" (let [{:keys [maxMinutes]} (request/accepted [:map [:maxMinutes settings/Minutes]] form)]
+                (cond
+                  (nil? maxMinutes) (t :problem-help/invalid)
+                  (nil? (request/accepted [:map [:lifetimeMinutes [:int {:min 1 :max maxMinutes}]]] form)) (t :confirm/invalid-minutes {:max maxMinutes})))
     nil))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -59,11 +64,13 @@
 
 (defn ^{:stratum 1} reviewed
   "The hidden fields a confirmation carries for `verb`: the revision it shows,
-   the lease when the verb is fenced, and the name a release must repeat."
-  [verb env key]
+   the lease when the verb is fenced, the name a release must repeat, and the
+   longest preview it offers."
+  [verb env key max-minutes]
   (cond-> {:key key :expectedRevision (:revision env)}
     (get-in verbs [verb :fenced?]) (merge (select-keys env [:leaseId :leaseGeneration]))
-    (= "destroy" verb) (assoc :reviewedName (:name env))))
+    (= "destroy" verb) (assoc :reviewedName (:name env))
+    (= "preview" verb) (assoc :maxMinutes max-minutes)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

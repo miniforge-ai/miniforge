@@ -19,8 +19,10 @@
   "Changing environments and the evidence behind them, over the in-memory v1 service."
   (:require
    [ai.miniforge.sandbox-admin.browser :as browser]
+   [ai.miniforge.sandbox-admin.interface :as portal]
    [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
+   [ai.miniforge.sandbox-admin.service :as service]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -97,13 +99,15 @@
 
 (deftest ^{:stratum 0} malformed-forms-reach-no-service
   (let [[store app] (browser/opened samples/environment)
-        fields (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))]
+        [fields preview] (map #(browser/hidden-fields (browser/visit app (str "/environments/env-1/" %))) ["reset" "preview"])]
     (doseq [bad [(dissoc fields :leaseId) (assoc fields :key "bad key") (assoc fields :expectedRevision "x")]]
       (is (= 400 (:status (browser/send! app "/environments/env-1/reset" bad)))))
     (doseq [minutes ["0" "10081" "soon"]]
-      (let [page (browser/send! app "/environments/env-1/preview" (assoc fields :lifetimeMinutes minutes))]
+      (let [page (browser/send! app "/environments/env-1/preview" (assoc preview :lifetimeMinutes minutes))]
         (is (= 400 (:status page)))
         (is (browser/shows? page "from 1 to 10080") minutes)))
+    (doseq [limit [nil "0" "x" "99999999999999999999"]]
+      (is (= 400 (:status (browser/send! app "/environments/env-1/preview" (assoc preview :lifetimeMinutes 5 :maxMinutes limit)))) limit))
     (is (empty? (browser/changes store)))))
 
 (deftest ^{:stratum 0} cancel-names-the-revision-shown
@@ -151,11 +155,34 @@
     (doseq [[to form] [["/environments/env-1/reset" (assoc reset :key "again-1")] [(str uri "/cancel") cancel]]]
       (is (browser/shows? (browser/send! app to form) (str "href=\"/operations/" recorded "\"")) to))))
 
+(deftest ^{:stratum 0} a-target-the-environment-does-not-list-is-refused
+  (let [[store app] (browser/opened samples/environment)
+        uri "/environments/env-1/"
+        clone (browser/hidden-fields (browser/visit app (str uri "clone")))
+        withdraw (browser/hidden-fields (browser/visit app (str uri "revoke-preview?preview=pv-1")))]
+    (is (= 404 (:status (browser/send! app (str uri "clone") (assoc clone :destinationProject "p-hidden")))))
+    (is (= 404 (:status (browser/send! app (str uri "revoke-preview") (assoc withdraw :previewId "pv-other")))))
+    (is (empty? (:operations @store)))))
+
+(deftest ^{:stratum 0} a-preview-is-recovered-after-its-limit-changed
+  (let [store (rules/store samples/environment)
+        limited #(portal/handler {:origin browser/origin :settings {:preview/default-minutes 10 :preview/max-minutes %}
+                                  :authenticate (constantly {:csrf-token "token-1" :request! (service/port store)})})
+        [before after] (map limited [60 30])
+        uri "/environments/env-1/preview"
+        fields (assoc (browser/hidden-fields (browser/visit before uri)) :lifetimeMinutes 60)]
+    (swap! store assoc :lost-reply true)
+    (let [lost (browser/send! before uri fields)]
+      (swap! store dissoc :lost-reply)
+      (is (= 303 (:status (browser/send! after uri (browser/hidden-fields lost)))))
+      (is (= 1 (count (:operations @store)))))
+    (is (= 400 (:status (browser/send! after uri (assoc (browser/hidden-fields (browser/visit after uri)) :lifetimeMinutes 60)))) "a new request keeps the new limit")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} evidence-is-shown-and-never-assumed
   (doseq [[checks texts] [[(:checks samples/environment) ["<code>ev-1</code>" "data-tone=\"ok\">Passed<" "Probe not installed" "Not run"]]
-                          [[{:check "schema" :status "passed"}] ["data-tone=\"warn\">Passed without evidence<" "No reason given"]]
+                          [[{:check "schema" :status "passed"}] ["data-status=\"env-1/evidence/schema\" data-words=\"schema, Passed without evidence\"" "data-tone=\"warn\">Passed without evidence<" "No reason given"]]
                           [[] ["No checks have been reported."]]]
           :let [[_ app] (browser/opened (env-with :checks checks :verification "unrun"))
                 page (browser/visit app "/environments/env-1")]

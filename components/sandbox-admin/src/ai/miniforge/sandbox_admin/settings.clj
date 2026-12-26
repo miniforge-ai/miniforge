@@ -25,11 +25,17 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Settings
+(def ^{:stratum 0} Minutes "How long a preview can last: at most a year." [:int {:min 1 :max 525600}])
+
+(def ^{:private true :stratum 0} defaults
+  (delay (:sandbox-admin/settings (edn/read-string (slurp (io/resource "config/sandbox-admin/portal.edn"))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} Settings
   "A refresh waits at most a day: a browser timer longer than 24 days overflows
    and fires at once, over and over. The default preview must fit the longest."
-  (let [seconds [:int {:min 1 :max 86400}]
-        minutes [:int {:min 1 :max 525600}]]
+  (let [seconds [:int {:min 1 :max 86400}]]
     [:and
      [:map {:closed true}
       [:refresh/pending-seconds seconds]
@@ -37,14 +43,9 @@
       [:refresh/timeout-ms [:int {:min 1 :max 86400000}]]
       [:observation/stale-after-seconds seconds]
       [:form/max-bytes [:int {:min 1024 :max 1048576}]]
-      [:preview/default-minutes minutes]
-      [:preview/max-minutes minutes]]
+      [:preview/default-minutes Minutes]
+      [:preview/max-minutes Minutes]]
      [:fn (fn [{:preview/keys [default-minutes max-minutes]}] (<= default-minutes max-minutes))]]))
-
-(def ^{:private true :stratum 0} defaults
-  (delay (:sandbox-admin/settings (edn/read-string (slurp (io/resource "config/sandbox-admin/portal.edn"))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolved
   "The shipped settings with `overrides` over them."

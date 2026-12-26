@@ -58,23 +58,25 @@
 
 (defn ^{:stratum 1} confirm
   "The confirmation for a verb the service lists for this caller now."
-  [{:keys [session new-key query] :as context} {:keys [id verb]}]
+  [{:keys [session new-key query preview-minutes] :as context} {:keys [id verb]}]
   (let [env (client/environment session id)
         preview (some #{(:preview query)} (map :previewId (:previews env)))]
     (cond
       (client/problem env) (answers/problem context (client/problem env))
       (not (contains? (:actions env) verb)) (answers/problem context :problem/forbidden)
       (and (= "revoke-preview" verb) (nil? preview)) (answers/problem context :problem/not-found)
-      :else (confirmation context env verb (cond-> (actions/reviewed verb env (new-key))
+      :else (confirmation context env verb (cond-> (actions/reviewed verb env (new-key) (:max preview-minutes))
                                              (= "revoke-preview" verb) (assoc :previewId preview))))))
 
 (defn ^{:stratum 1} act!
   "Send a confirmed verb. The environment is read only to show the form again:
    a repeated release must reach the service even when the first one worked."
   [{:keys [session form preview-minutes] :as context} {:keys [id verb]}]
-  (if-let [error (actions/input-error verb form (:max preview-minutes))]
+  (if-let [error (actions/input-error verb form)]
     (let [env (client/environment session id)]
       (if-let [kind (client/problem env)]
         (answers/problem context kind)
-        (confirmation (assoc context :error error) env verb (dissoc form :csrf :confirmName :lifetimeMinutes))))
+        (confirmation (assoc context :error error) env verb
+                      (cond-> (dissoc form :csrf :confirmName :lifetimeMinutes)
+                        (= "preview" verb) (assoc :maxMinutes (:max preview-minutes))))))
     (answers/submitted context (actions/act! session id verb form) (str "/environments/" id "/" verb) form)))
