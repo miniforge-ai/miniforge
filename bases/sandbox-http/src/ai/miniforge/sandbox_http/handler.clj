@@ -32,15 +32,17 @@
   (not (instance? Error value)))
 
 (defn- ^{:stratum 0} dispatch! [{:keys [owner path limit perform!]} raw]
-  (if (and (response/plain? raw) (instance? InputStream (:body raw)))
-    (let [bytes (.readNBytes ^InputStream (:body raw) (int (inc limit)))]
-      (if (> (alength bytes) limit)
-        (response/empty-reply 413)
-        (let [request (local/read-local owner path limit (assoc raw :body bytes))]
-          (if (int? request)
-            (response/empty-reply request)
-            (response/render request (perform! request))))))
-    (response/empty-reply 401)))
+  (let [body (when (response/plain? raw) (:body raw))
+        bytes (when (instance? InputStream body)
+                (.readNBytes ^InputStream body (int (inc limit))))
+        overflow? (and bytes (> (alength ^bytes bytes) limit))
+        request (when (and bytes (not overflow?))
+                  (local/read-local owner path limit (assoc raw :body bytes)))]
+    (cond
+      (nil? bytes) (response/empty-reply 401)
+      overflow? (response/empty-reply 413)
+      (int? request) (response/empty-reply request)
+      :else (response/render request (perform! request)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
