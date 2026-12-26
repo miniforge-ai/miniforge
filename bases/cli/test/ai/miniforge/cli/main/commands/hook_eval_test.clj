@@ -65,9 +65,11 @@
       (testing "a write into the git dir or the configured hooks dir is refused"
         (doseq [path [".git/config" ".git/hooks/pre-commit" ".githooks/pre-commit"]]
           (is (= "deny" (decision root :implementer "Write" {:file_path (str root "/" path)})) path)))
-      (testing "the MCP write tool gets the same check on its relative path"
+      (testing "the MCP write tools get the same check on their relative path"
         (is (= "deny" (decision root :implementer "mcp__context__context_write"
-                                {:path ".githooks/pre-commit" :content "#!/bin/sh"}))))
+                                {:path ".githooks/pre-commit" :content "#!/bin/sh"})))
+        (is (= "deny" (decision root :implementer "mcp__context__context_edit"
+                                {:path ".githooks/pre-commit" :old_string "a" :new_string "b"}))))
       (testing "reads outside the worktree are refused"
         (doseq [path ["/etc/passwd" "~/.aws/credentials" (str root "/../outside")]]
           (is (= "deny" (decision root :releaser "Read" {:file_path path})) path)))

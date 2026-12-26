@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
@@ -43,6 +44,25 @@
 (def ^{:stratum 0} ^:private rooted-descriptor {:runtime/capabilities #{}})
 
 (def ^{:stratum 0} ^:private base-env {:workdir "/workspace" :mounts []})
+
+(def ^{:stratum 0} ^:private one-second-ms
+  "A time limit of exactly one second, in milliseconds: the keep-alive
+   rounding tests go one millisecond past it."
+  1000)
+
+(def ^{:stratum 0} ^:private sleep-path
+  "The time-limited keep-alive's absolute path."
+  "/bin/sleep")
+
+(def ^{:stratum 0} ^:private shadowing-path
+  "A task's PATH that puts a workspace directory, which could hold its own
+   `sleep`, before the system's."
+  "/workspace/bin:/usr/bin:/bin")
+
+(def ^{:stratum 0} ^:private largest-task-seconds
+  "The largest task timeout `invalid-timeout?` accepts: its milliseconds
+   fit a signed 64-bit long."
+  (quot Long/MAX_VALUE 1000))
 
 (defn- ^{:stratum 0} err-rules [r] (set (map :security/rule (get-in r [:error :data :security/findings]))))
 
@@ -88,7 +108,170 @@
         (proto/release-environment! executor "c1")
         (is (= {} @(:git-remotes executor)))))))
 
+(def ^{:stratum 0} ^:private six-hours-ms (* 6 60 60 1000))
+
+(defn- ^{:stratum 0} task-timeout [seconds]
+  {:resources {:resources/timeout-seconds seconds}})
+
+(def ^{:stratum 0} ^:private launch-ms
+  "The clock at launch in the time-limit tests."
+  70000)
+
+(def ^{:stratum 0} ^:private launch-deadline-ms
+  "A run deadline `left-at-launch-ms` after `launch-ms`."
+  100000)
+
+(def ^{:stratum 0} ^:private left-at-launch-ms 30000)
+
+(def ^{:stratum 0} ^:private sooner-limit-ms 5000)
+
+(def ^{:stratum 0} ^:private short-task-seconds 10)
+
+(def ^{:stratum 0} ^:private short-task-ms 10000)
+
+(def ^{:stratum 0} ^:private long-task-seconds 7200)
+
+(def ^{:stratum 0} ^:private acquisition-default-ms 1000)
+
+(def ^{:stratum 0} ^:private acquisition-setting-ms
+  "The executor's acquisition timeout in the acquisition-timeout tests."
+  120000)
+
+(def ^{:stratum 0} ^:private invalid-task-seconds
+  "Task timeouts that are not a positive whole number of seconds within
+   the launch limit."
+  [0 -5 1.5 "60" nil (inc (quot Long/MAX_VALUE 1000))])
+
+(defn- ^{:stratum 0} acquire-stubbed
+  "acquire-environment! on EXECUTOR with DEADLINE-MS, the runtime stubbed:
+   the image is present, RESOLVE! gives its digest, READ-ENV! (when given)
+   runs as the image's ENV is read, and each container starts, its launch
+   plan added to LAUNCHED."
+  [executor launched deadline-ms resolve! & [read-env!]]
+  (with-redefs [oci-img/image-exists?          (fn [_ _] true)
+                oci-img/resolve-image-digest!  (fn [_ _] (resolve!))
+                oci-img/image-env              (fn [_ _] (some-> read-env! (apply [])) {})
+                oci-ctr/create-container       (fn [_d container-name _image _workdir
+                                                    _env _resources _network
+                                                    & {:keys [execution-plan]}]
+                                                 (swap! launched conj execution-plan)
+                                                 (result/ok {:container-id "c1"
+                                                             :container-name container-name}))
+                oci-img/container-image-digest (constantly nil)]
+    (proto/acquire-environment! executor "abcd1234efgh"
+                                {:workdir "/workspace" :deadline-ms deadline-ms})))
+
+(def ^{:stratum 0} ^:private deadline-lead-ms
+  "How far ahead of the launch a test deadline is: ten minutes, far longer
+   than a stubbed acquire takes."
+  600000)
+
+(def ^{:stratum 0} ^:private pull-ms
+  "How long a stubbed image resolve, as after a pull, moves the clock on."
+  20000)
+
+(def ^{:stratum 0} ^:private env-read-ms
+  "How long a stubbed read of the image's ENV moves the clock on."
+  15000)
+
+(def ^{:stratum 0} ^:private near-deadline-ms
+  "A deadline that passes during a `pull-ms` resolve or an `env-read-ms`
+   ENV read."
+  10000)
+
+(def ^{:stratum 0} ^:private acquire-deadline-ms
+  "A deadline a minute ahead, sooner than the 120 s acquisition timeout."
+  60000)
+
+(def ^{:stratum 0} ^:private acquire-bound-floor-ms
+  "The least bound the acquire should get for `acquire-deadline-ms`,
+   allowing for the time the test takes to get there."
+  50000)
+
+(def ^{:stratum 0} ^:private imminent-deadline-ms
+  "A deadline 40 ms ahead, reached while a step runs."
+  40)
+
+(def ^{:stratum 0} ^:private stalled-step-ms
+  "How long a stubbed step waits for its interrupt before it gives up."
+  2000)
+
+(def ^{:stratum 0} ^:private prompt-return-ms
+  "Well under `stalled-step-ms`: an acquire stopped at its deadline returns
+   by then."
+  1000)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-deadline-has-passed-once-no-time-is-left
+  (testing "given the clock before the deadline → not passed"
+    (is (false? (oci-gate/deadline-passed? {:deadline-ms launch-deadline-ms} (dec launch-deadline-ms)))))
+  (testing "given the clock at the deadline → passed"
+    (is (true? (oci-gate/deadline-passed? {:deadline-ms launch-deadline-ms} launch-deadline-ms))))
+  (testing "given no deadline → never passed"
+    (is (false? (oci-gate/deadline-passed? {} launch-deadline-ms)))
+    (is (false? (oci-gate/deadline-passed? nil launch-deadline-ms)))))
+
+(deftest ^{:stratum 1} test-the-acquisition-timeout-is-its-setting-or-a-sooner-deadline
+  (testing "given no deadline → the acquisition timeout is unchanged"
+    (is (= acquisition-setting-ms (oci-gate/acquisition-timeout-ms {} acquisition-setting-ms launch-ms)))
+    (is (= sooner-limit-ms (oci-gate/acquisition-timeout-ms {:acquisition-timeout-ms sooner-limit-ms}
+                                                            acquisition-setting-ms launch-ms)))
+    (is (zero? (oci-gate/acquisition-timeout-ms {:acquisition-timeout-ms 0} acquisition-setting-ms launch-ms))))
+  (testing "given a deadline sooner than the timeout → the time left, with or without a timeout"
+    (is (= left-at-launch-ms (oci-gate/acquisition-timeout-ms {:deadline-ms launch-deadline-ms}
+                                                              acquisition-setting-ms launch-ms)))
+    (is (= left-at-launch-ms (oci-gate/acquisition-timeout-ms {:deadline-ms launch-deadline-ms :acquisition-timeout-ms 0}
+                                                              acquisition-setting-ms launch-ms))))
+  (testing "given a timeout sooner than the deadline → the timeout"
+    (is (= sooner-limit-ms (oci-gate/acquisition-timeout-ms {:deadline-ms launch-deadline-ms
+                                                             :acquisition-timeout-ms sooner-limit-ms}
+                                                            acquisition-setting-ms launch-ms)))))
+
+(deftest ^{:stratum 1} test-the-gate-gives-the-time-left-and-refuses-a-passed-deadline
+  (let [now (atom launch-ms)
+        cfg {:deadline-ms launch-deadline-ms}]
+    (testing "given time left when the gate runs → that time as the limit"
+      (is (= left-at-launch-ms (:time-limit-ms (oci-gate/gate-before-deadline cfg (fn [] @now) identity)))))
+    (testing "given a deadline that passes while the gate runs → :timeout, nothing launched"
+      (is (= :timeout (get-in (oci-gate/gate-before-deadline
+                               cfg (fn [] @now) (fn [c] (reset! now launch-deadline-ms) (result/ok c)))
+                              [:error :code]))))
+    (testing "given a deadline passed before the gate runs → :timeout, the gate skipped"
+      (reset! now launch-deadline-ms)
+      (is (= :timeout (get-in (oci-gate/gate-before-deadline cfg (fn [] @now) (fn [_] (throw (ex-info "ran" {}))))
+                              [:error :code]))))))
+
+(deftest ^{:stratum 1} test-a-capsule-gets-the-soonest-of-its-deadline-limit-and-task-timeout
+  (let [limit #(:time-limit-ms (oci-gate/with-launch-time-limit % launch-ms))
+        due   {:deadline-ms launch-deadline-ms}]
+    (testing "given a deadline and no task timeout → the time left at launch, 6 h included"
+      (is (= left-at-launch-ms (limit due)))
+      (is (= six-hours-ms (limit {:deadline-ms (+ launch-ms six-hours-ms)}))))
+    (testing "given a given limit that ends sooner → it is kept, and a nil one is none"
+      (is (= sooner-limit-ms (limit (assoc due :time-limit-ms sooner-limit-ms))))
+      (is (= left-at-launch-ms (limit (assoc due :time-limit-ms nil)))))
+    (testing "given a task timeout sooner than the time left → the task's timeout"
+      (is (= short-task-ms (limit (merge (task-timeout short-task-seconds) due)))))
+    (testing "given a task timeout later than the time left → the time left"
+      (is (= left-at-launch-ms (limit (merge (task-timeout long-task-seconds) due)))))
+    (testing "given no deadline → the task's timeout or the given limit, else unchanged, nil included"
+      (is (= short-task-ms (limit (task-timeout short-task-seconds))))
+      (is (= {:time-limit-ms sooner-limit-ms}
+             (oci-gate/with-launch-time-limit {:time-limit-ms sooner-limit-ms} launch-ms)))
+      (is (= {:resources {}} (oci-gate/with-launch-time-limit {:resources {}} launch-ms)))
+      (is (nil? (oci-gate/with-launch-time-limit nil launch-ms))))))
+
+(deftest ^{:stratum 1} test-an-invalid-task-timeout-launches-nothing
+  (testing "given a task timeout that is not a positive whole number of seconds →
+            :invalid-capsule-deadline with the catalog text, and the acquire does not run"
+    (doseq [seconds invalid-task-seconds]
+      (let [ran? (atom false)
+            r    (oci-gate/acquire-by-deadline (task-timeout seconds) acquisition-default-ms launch-ms
+                                               #(reset! ran? true) (constantly nil))]
+        (is (= :invalid-capsule-deadline (get-in r [:error :code])) (pr-str seconds))
+        (is (= (messages/t :oci/invalid-timeout) (get-in r [:error :message])) (pr-str seconds))
+        (is (false? @ran?) (pr-str seconds))))))
 
 (def ^{:stratum 1} ^:private good-digest-fn (fn [_descriptor _image] valid-digest))
 
@@ -186,6 +369,31 @@
              plan))
       (is (= {:valid? true} (execution-plan/validate-plan plan))))))
 
+(deftest ^{:stratum 1} test-a-keep-alive-of-part-seconds-sleeps-the-next-whole-second
+  (testing "given a limit that is not whole seconds → the next whole second,
+            so the capsule never stops before the limit"
+    (is (= [sleep-path "2"]
+           (:command (oci-gate/build-launch-plan valid-digest
+                                                 {:time-limit-ms (inc one-second-ms)}))))
+    (is (= [sleep-path "1"]
+           (:command (oci-gate/build-launch-plan valid-digest {:time-limit-ms one-second-ms}))))))
+
+(deftest ^{:stratum 1} test-the-keep-alive-ignores-the-tasks-path
+  (testing "given an untrusted task whose PATH puts its workspace first → the plan
+            keeps that PATH, and its keep-alive is sleep by absolute path"
+    (let [plan (oci-gate/build-launch-plan valid-digest {:time-limit-ms one-second-ms
+                                                         :env           {"PATH" shadowing-path}})]
+      (is (= shadowing-path (get-in plan [:env "PATH"])))
+      (is (= [sleep-path "1"] (:command plan))))))
+
+(deftest ^{:stratum 1} test-the-largest-accepted-task-timeout-gets-its-keep-alive
+  (testing "given the largest task timeout `invalid-timeout?` accepts, and no deadline
+            or limit → a plan whose keep-alive sleeps that many seconds"
+    (let [env-config (oci-gate/with-launch-time-limit (task-timeout largest-task-seconds) launch-ms)]
+      (is (not (oci-gate/invalid-timeout? env-config)))
+      (is (= [sleep-path (str largest-task-seconds)]
+             (:command (oci-gate/build-launch-plan valid-digest env-config)))))))
+
 (deftest ^{:stratum 1} build-launch-plan-passes-optional-fields-through-test
   (testing "optional plan fields thread from env-config when present"
     (let [plan (oci-gate/build-launch-plan
@@ -199,6 +407,8 @@
                  :secrets-refs    ["ref-1"]})]
       (is (= :trusted (:trust-level plan)))
       (is (= 60000 (:time-limit-ms plan)))
+      (is (= [sleep-path "60"] (:command plan))
+          "the time limit bounds the keep-alive, so the capsule stops itself (N11 §2.2)")
       (is (= 1024 (:memory-limit-mb plan)))
       (is (= :none (:network-profile plan)))
       (is (= ["ref-1"] (:secrets-refs plan)))
@@ -448,6 +658,86 @@
           (is (= valid-digest (:image @launched)))
           (is (= valid-digest (get-in @launched [:plan :image-digest])))
           (is (= :untrusted (get-in @launched [:plan :trust-level]))))))))
+
+(deftest ^{:stratum 1} test-a-capsule-sleeps-no-longer-than-the-time-left-at-launch
+  ;; The launch's clock is an atom the stubbed pull and ENV read advance, so
+  ;; the time they take is set by the test, not slept.
+  (let [launched (atom [])
+        start    (System/currentTimeMillis)
+        clock    (atom start)
+        gate     oci-gate/gate-before-deadline
+        acquire  (fn [deadline-ms & {:keys [resolve-ms env-ms]}]
+                   (reset! clock start)
+                   (reset! launched [])
+                   (with-redefs [oci-gate/gate-before-deadline
+                                 (fn [env-config _now-fn gate-fn] (gate env-config #(deref clock) gate-fn))]
+                     (acquire-stubbed (rootless-executor) launched deadline-ms
+                                      (fn [] (some->> resolve-ms (swap! clock +)) valid-digest)
+                                      (fn [] (some->> env-ms (swap! clock +))))))
+        limit    (fn [] (:time-limit-ms (first @launched)))]
+    (testing "given a deadline already passed → :timeout, nothing launched"
+      (let [r (acquire (dec start))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (empty? @launched))))
+    (testing "given a deadline ahead → the capsule sleeps the time left at launch"
+      (let [r    (acquire (+ start deadline-lead-ms))
+            plan (first @launched)]
+        (is (result/ok? r))
+        (is (= deadline-lead-ms (limit)))
+        (is (= [sleep-path (str (quot deadline-lead-ms one-second-ms))] (:command plan)))))
+    (testing "given a slow image resolve, as after a pull → the time left after it"
+      (is (result/ok? (acquire (+ start deadline-lead-ms) :resolve-ms pull-ms)))
+      (is (= (- deadline-lead-ms pull-ms) (limit))))
+    (testing "given a slow read of the image's ENV → the time left after it, and
+              after both"
+      (is (result/ok? (acquire (+ start deadline-lead-ms) :env-ms env-read-ms)))
+      (is (= (- deadline-lead-ms env-read-ms) (limit)))
+      (is (result/ok? (acquire (+ start deadline-lead-ms) :resolve-ms pull-ms :env-ms env-read-ms)))
+      (is (= (- deadline-lead-ms pull-ms env-read-ms) (limit))))
+    (testing "given a deadline that passes during the pull or the ENV read → :timeout,
+              nothing launched"
+      (doseq [delay [{:resolve-ms pull-ms} {:env-ms env-read-ms}]]
+        (let [r (apply acquire (+ start near-deadline-ms) (mapcat identity delay))]
+          (is (= :timeout (get-in r [:error :code])) (pr-str delay))
+          (is (empty? @launched) (pr-str delay)))))))
+
+(deftest ^{:stratum 1} test-an-acquire-ends-at-its-deadline
+  (testing "given a deadline sooner than the 120 s acquisition timeout → the
+            acquire is bounded by the time left"
+    (let [bound (atom nil)]
+      (with-redefs [oci-acq/with-acquisition-timeout (fn [timeout-ms _body-fn _abandon!]
+                                                       (reset! bound timeout-ms)
+                                                       (result/err :timeout "stubbed"))]
+        (acquire-stubbed (rootless-executor) (atom []) (+ (System/currentTimeMillis) acquire-deadline-ms)
+                         (constantly valid-digest)))
+      (is (<= acquire-bound-floor-ms @bound acquire-deadline-ms))))
+  (testing "given a step still running at the deadline → it is cancelled then:
+            the acquire returns :timeout at once and nothing launches. A step
+            that had started is interrupted. The worker may not have
+            started it by the deadline, and then it never runs, so the
+            interrupt is checked only for a step that started."
+    (let [launched (atom [])
+          entered  (promise)
+          stopped  (promise)
+          started  (System/nanoTime)
+          r        (acquire-stubbed (rootless-executor) launched (+ (System/currentTimeMillis) imminent-deadline-ms)
+                                    (fn []
+                                      (deliver entered true)
+                                      ;; Blocks until interrupted, as a pull would run on.
+                                      (try (deref (promise) stalled-step-ms nil)
+                                           (catch InterruptedException e
+                                             (deliver stopped true)
+                                             (throw e)))
+                                      valid-digest))
+          took-ms  (quot (- (System/nanoTime) started) 1000000)]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (< took-ms prompt-return-ms) (str took-ms " ms"))
+      (is (or (not (realized? entered)) (true? (deref stopped prompt-return-ms false))))
+      (is (empty? @launched))))
+  (testing "given the deadline already passed → :timeout, and no step runs"
+    (let [r (acquire-stubbed (rootless-executor) (atom []) (dec (System/currentTimeMillis))
+                             (fn [] (throw (ex-info "a step ran" {}))))]
+      (is (= :timeout (get-in r [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

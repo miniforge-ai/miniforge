@@ -298,7 +298,7 @@
               perms   (-> (session/write-cursor-permissions! (str tmp) :reviewer session/mcp-tools nil)
                           slurp json/parse-string (get "permissions"))
               mcp     (filter #(str/starts-with? % "Mcp(") (concat (get perms "allow") (get perms "deny")))]
-          (is (= 7 (count mcp)) "six allows and the reviewer's context_write deny")
+          (is (= 9 (count mcp)) "seven allows and the reviewer's two write denies")
           (is (every? #(servers (second (re-find #"^Mcp\(([^:]+):" %))) mcp) (pr-str mcp)))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
@@ -321,8 +321,9 @@
            (cli-config/cursor-managed-deny)))))
 
 (deftest ^{:stratum 0} cursor-mcp-deny-from-each-roles-tool-policy-test
-  (testing "each role's tool policy gives its MCP denies: only the reviewer lacks context_write"
-    (doseq [[role expected] [[:reviewer #{"Mcp(artifact:context_write)"}] [:planner #{}] [:implementer #{}]
+  (testing "each role's tool policy gives its MCP denies: only the reviewer lacks context_write and context_edit"
+    (doseq [[role expected] [[:reviewer #{"Mcp(artifact:context_write)" "Mcp(artifact:context_edit)"}]
+                             [:planner #{}] [:implementer #{}]
                              [:tester #{}] [:releaser #{}]]]
       (is (= expected (set (cli-config/cursor-mcp-role-deny (cli-config/role-allowed-tools role)))) (str role))))
   (testing "a role the policy does not list denies every MCP tool, as the hook refuses every tool for it"
@@ -361,9 +362,9 @@
       (testing "under --force only deny rules restrict Cursor: a reviewer-shaped role denies shell, reads and writes"
         (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)"])
                (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"])))
-        (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)" "Mcp(artifact:context_write)"])
+        (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)" "Mcp(artifact:context_write)" "Mcp(artifact:context_edit)"])
                (deny-of :reviewer ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))
-            "the reviewer's tool policy also drops context_write"))
+            "the reviewer's tool policy also drops context_write and context_edit"))
       (testing "a role that keeps Write(**) gets no Read(**): Cursor's edit tool reads the file it edits"
         (is (= managed (deny-of ["Read" "Grep" "Glob" "LS" "Agent"])) "implementer-shaped")
         (is (= managed (deny-of ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])) "tester-shaped")
@@ -425,7 +426,7 @@
           (is (not (some #(= "Write(**)" %) allow))))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f))))))
-  (testing "the rewrite takes the session's role: the reviewer's file denies context_write, the implementer's no MCP tool"
+  (testing "the rewrite takes the session's role: the reviewer's file denies context_write and context_edit, the implementer's no MCP tool"
     (let [tmp (io/file (System/getProperty "java.io.tmpdir") (str "cursor-perms-session-role-" (random-uuid)))
           mcp-deny (fn [role]
                      (->> (session/write-cursor-permissions-for-session!
@@ -437,7 +438,7 @@
         (.mkdirs tmp)
         (shell/sh "git" "init" "-q" (str tmp)
                   :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
-        (is (= ["Mcp(artifact:context_write)"] (mcp-deny :reviewer)))
+        (is (= ["Mcp(artifact:context_write)" "Mcp(artifact:context_edit)"] (mcp-deny :reviewer)))
         (is (= [] (mcp-deny :implementer)))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
@@ -505,11 +506,11 @@
           original "{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}"
           run-session! #(let [s (-> (session/create-session! {:workdir (str tmp)}) (assoc :role :reviewer) session/write-mcp-config!)]
                       (is (contains? (get (json/parse-string (slurp mcp)) "mcpServers") "artifact"))
-                      (is (= ["Mcp(artifact:context_write)"]
+                      (is (= ["Mcp(artifact:context_write)" "Mcp(artifact:context_edit)"]
                              (filter (fn [rule] (str/starts-with? rule "Mcp("))
                                      (get-in (json/parse-string (slurp (io/file tmp ".cursor" "cli.json")))
                                              ["permissions" "deny"])))
-                          "the session's first write takes its role: the reviewer's one MCP deny")
+                          "the session's first write takes its role: the reviewer's MCP denies")
                       (session/write-cursor-permissions-for-session! s ["Write"])
                       (session/cleanup-session! s))]
       (try
