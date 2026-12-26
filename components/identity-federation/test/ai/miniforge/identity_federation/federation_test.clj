@@ -247,3 +247,22 @@
         invalid (sorted-map "issuer" issuer)]
     (doseq [bad [invalid (assoc proof :claims invalid) (assoc proof :signature invalid)]]
       (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
+
+(deftest ^{:stratum 2} elevation-refreshes-every-potential-denial
+  (let [other (signing/memory-custody)
+        source [secondary subject]
+        trust (assoc (get-in enrollment [:sources [issuer subject]]) :require-current? false)
+        config (assoc enrollment :sources {[issuer subject] trust
+                                            source (assoc trust :verification-keys {(protocol/key-id other) other})})
+        second-proof (assertion other (assoc facts :issuer secondary))
+        live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
+        cached (assoc-in live [:sources source :confirmed-for] (random-uuid))
+        elevated (assoc facts :elevated-until 119)
+        check (fn [seen claims]
+                (let [proof (assertion custody claims)]
+                  (federation/qualify evaluation config (-> seen (confirmed proof) (confirmed second-proof))
+                                      [second-proof proof])))]
+    (is (:snapshot (check cached facts)))
+    (is (anomaly/anomaly? (check cached elevated)))
+    (is (anomaly/anomaly? (check (update-in cached [:sources source] dissoc :confirmed-for) elevated)))
+    (is (:snapshot (check live elevated)))))

@@ -57,7 +57,7 @@
         end (min expires (or elevated-until expires) (+' issued max-age))]
     (when (and (= tenant (:tenant claims)) (= audience (:audience claims))
                (= watermark revision) (<= issued confirmed-at now) (< now end)
-               (or (= evaluation confirmed-for) (and (not require-current?) (nil? elevated-until)))
+               (or (= evaluation confirmed-for) (not require-current?))
                (or (not require-elevation?) (some? elevated-until))
                (set/subset? groups allowed)
                custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature)
@@ -79,4 +79,8 @@
                                   [id (verify-source tenant observation trust
                                                      (get-in observation [:sources id]) (actual id))]))
                         expected)]
-        (when (every? some? (vals basis)) basis)))))
+        ;; Elevation may be vetoed by any enrolled source.
+        (when (and (every? some? (vals basis))
+                   (or (not-any? #(get-in % [:claims :elevated-until]) assertions)
+                       (every? #(= (:evaluation observation) (:confirmed-for %)) (vals basis))))
+          basis)))))

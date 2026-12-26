@@ -38,7 +38,9 @@ meaning only within their enrolled source and the customer's reviewed policy.
   response can name that evaluation. Never relabel cached evidence. Timestamp
   equality cannot prove freshness. Every observation, cached or live, must pin
   the lowercase SHA-256 digest of the canonical signed assertion including the
-  signature and its key ID. Compute the pin from the original source response. Elevation requires a live confirmation.
+  signature and its key ID. Compute the pin from the original source response.
+  Elevation requires live confirmation from every enrolled source because
+  another source could supply a denial.
 - Pin every accepted verification key by its custody ID. Reject unnamed
   signatures and any ID shared by different issuers, including retained keys.
   Retirement removes the ID from trusted enrollment.
