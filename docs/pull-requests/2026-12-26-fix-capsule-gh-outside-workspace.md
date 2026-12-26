@@ -89,6 +89,25 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    recorded remote without its workdir.
 3. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
 
+After the second review's fixes (the second listing, and repository
+names), with #3444's head 439bda61c0 merged:
+
+1. Thirteen namespaces, 340 tests, 1619 assertions, 0 failures, 0
+   errors: `oci-cli-test` 83, `release-executor.sandbox-test` 47,
+   `oci-cli-security-gate-test` 39, `interface-test` 33,
+   `workspace-test` 27, `executor-test` 26,
+   `release-executor.core-sandbox-test` 25,
+   `oci-cli-capsule-config-test` 20, `capsule-merge-test` 14,
+   `kubernetes-job-creation-test` 13, `oci-cli-fake-runtime-test` 9,
+   `oci-cli-safe-workdir-test` 3 and `capsule-config-integration-test`
+   1. The Podman test took 5047 ms and left no `mf-capsule-config-`
+   container. Each new or changed test took under 1 ms.
+2. Twelve mutants, each caught and restored: the six above, and no
+   second listing; a second listing in the workspace too; a directory
+   in no repository never passing; one passing whatever it lists in a
+   scope the capsule can write; the former repository pattern; `.` and
+   `..` accepted as repositories.
+
 ## Deployment Plan
 
 No configuration change. Until the release-executor PR stacked on this
