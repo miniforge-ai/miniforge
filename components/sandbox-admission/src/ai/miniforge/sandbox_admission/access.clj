@@ -1,0 +1,45 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admission.access
+  "Check every object against the same current snapshot."
+  (:require
+   [ai.miniforge.sandbox-admission.intent :as intent]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} permits? [{:keys [checker snapshot principal]} record action kind id]
+  (let [target {:tenant (get-in record [:actor :tenant]) :kind kind
+                :project (get-in record [:request :project]) :id id}]
+    (= :allow (checker snapshot principal action
+                       (cond-> target
+                         (= kind :sandbox/operation) (assoc :creator [:tenant (:person record)]))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} readable? [context record]
+  (and (= (intent/actor context) (:actor record))
+       (= (:person record) (get-in context [:snapshot :controllers (get-in record [:actor :principal])]))
+       (permits? context record :sandbox/read :sandbox/operation (:operation-id record))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} creatable? [context {:keys [request] :as record}]
+  (and (readable? context record)
+       (permits? context record :sandbox/create :sandbox/project (:project request))
+       (permits? context record :sandbox/plan :sandbox/definition (:definition request))
+       (permits? context record :sandbox/use :sandbox/dataset (:dataset request))))
