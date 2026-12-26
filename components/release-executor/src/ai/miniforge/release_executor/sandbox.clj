@@ -99,17 +99,6 @@
               (result/shell-success {:sha (dag/ls-remote-sha (str/trim (:output r "")) branch)})
               r))))))
 
-(defn ^{:stratum 0} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh in the sandbox
-   (see pr-lookup). Optional exec-opts supports :env for GH_TOKEN. Returns
-   {:success? true :pr pr-or-nil}, or the failed command's result."
-  [executor env-id branch exec-opts]
-  (or (commands/validate-safe-branch-name branch)
-      (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
-        (if (result/succeeded? r)
-          (result/shell-success {:pr (pr-lookup/parse-lookup (:output r))})
-          r))))
-
 (defn ^{:stratum 0} stage-files!
   "Stage files in the sandbox container. Returns a shell failure result if
    any path is unsafe (see validate-safe-container-path) — an unvalidated
@@ -240,12 +229,14 @@
          result))))))
 
 (defn- ^{:stratum 0} look-up-head
-  "pr-lookup/head-from-lookups for the branch checked out in the sandbox.
-   The git reads take `exec-opts` without its :env, so they run where gh
-   will run and without the token."
-  [executor env-id exec-opts]
+  "pr-lookup/head-from-lookups for `head-branch`, else for the branch
+   checked out in the sandbox. The git reads take `exec-opts` without its
+   :env, so they run where gh will run and without the token."
+  [executor env-id head-branch exec-opts]
   (let [opts (dissoc exec-opts :env)]
-    (pr-lookup/head-from-lookups (commands/exec! executor env-id pr-lookup/branch-argv opts)
+    (pr-lookup/head-from-lookups (if head-branch
+                                   (result/shell-success {:output head-branch})
+                                   (commands/exec! executor env-id pr-lookup/branch-argv opts))
                                  (commands/exec! executor env-id pr-lookup/push-url-argv opts))))
 
 (defn ^{:stratum 0} diff-stats-range
@@ -280,6 +271,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} find-pr!
+  "Look up the PR `branch` already has, in any state, via gh in the sandbox
+   (see pr-lookup). Only a PR from the repository origin pushes to counts
+   (`look-up-head`): another fork's PR from a branch of the same name is
+   not this release's. Optional exec-opts supports :env for GH_TOKEN.
+   Returns {:success? true :pr pr-or-nil}, or the failed command's result.
+   A stopped lookup of the head is that result, and gh does not run."
+  [executor env-id branch exec-opts]
+  (or (commands/validate-safe-branch-name branch)
+      (let [{:keys [stopped head]} (look-up-head executor env-id branch exec-opts)]
+        (or stopped
+            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
+              (if (result/succeeded? r)
+                (result/shell-success {:pr (pr-lookup/parse-lookup head (:output r))})
+                r))))))
+
 (defn ^{:stratum 1} create-pr!
   "Create a pull request using gh CLI inside the sandbox container.
    Optional exec-opts supports :env for GH_TOKEN injection.
@@ -305,7 +312,7 @@
   ([executor env-id {:keys [title body base-branch]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
-         (let [{:keys [stopped branch head]} (look-up-head executor env-id exec-opts)]
+         (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
                (let [escaped-title (str/replace (redaction/redact title) "'" "'\\''")

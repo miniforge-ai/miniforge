@@ -31,32 +31,22 @@
    merged one, then a closed one."
   {"OPEN" 0 "MERGED" 1 "CLOSED" 2})
 
-(defn ^{:stratum 0} lookup-argv
-  "gh command listing every PR, in any state, whose head is `branch`: one
-   tab-separated `number url state head-sha` line per PR, newest first,
-   nothing when there is none."
-  [branch]
-  ["gh" "pr" "list" "--head" branch "--state" "all" "--limit" "20"
-   "--json" "number,url,state,headRefOid"
-   "--jq" ".[] | [.number, .url, .state, .headRefOid] | @tsv"])
-
 (def ^{:private true :stratum 0} every-pr
   "A gh --limit that no listing reaches: gh reads one page after another
    until there are no more."
   (str Integer/MAX_VALUE))
 
-(defn ^{:stratum 0} open-url
-  "The URL in `open-argv` output of the PR whose head is `head`, a
-   `head-ref`: the one from its owner's repository when it names an owner,
-   else the one from the base repository. nil when the output has none."
-  [head output]
-  (let [[_ owner] (re-find #"^([^:]+):" head)
-        ours?     (fn [login fork?]
-                    (if owner (.equalsIgnoreCase ^String owner login) (= "false" fork?)))]
-    (some (fn [line]
-            (let [[url login fork?] (str/split line #"\t")]
-              (when (ours? login fork?) url)))
-          (str/split-lines (str output)))))
+(defn- ^{:stratum 0} from-head?
+  "True when a listed PR's head repository, its owner's `login` and `fork?`
+   as gh prints them, is the one `head`, a `head-ref`, names: its owner's
+   when it names an owner, else the base repository. gh lists a branch's
+   PRs by the branch name alone, so any fork's PR from a branch of that
+   name is listed too."
+  [head login fork?]
+  (let [[_ owner] (re-find #"^([^:]+):" (str head))]
+    (if owner
+      (.equalsIgnoreCase ^String owner login)
+      (= "false" fork?))))
 
 (def ^{:stratum 0} branch-argv
   "git command printing the checked-out branch. It prints nothing for a
@@ -89,6 +79,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} lookup-argv
+  "gh command listing every PR, in any state, whose head is a branch named
+   `branch`, in any fork: one tab-separated `number url state head-sha
+   head-owner fork?` line per PR, newest first, nothing when there is none.
+   No limit: other forks' PRs must not push the branch's own off the list."
+  [branch]
+  ["gh" "pr" "list" "--head" branch "--state" "all" "--limit" every-pr
+   "--json" "number,url,state,headRefOid,headRepositoryOwner,isCrossRepository"
+   "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login, .isCrossRepository]"
+               " | @tsv")])
+
+(defn ^{:stratum 1} open-url
+  "The URL in `open-argv` output of the PR whose head is `head`, a
+   `head-ref` (`from-head?`). nil when the output has none."
+  [head output]
+  (some (fn [line]
+          (let [[url login fork?] (str/split line #"\t")]
+            (when (from-head? head login fork?) url)))
+        (str/split-lines (str output))))
+
 (defn ^{:stratum 1} open-argv
   "gh command listing the open PRs into `base` whose head is a branch
    named `branch`, in any fork: one tab-separated `url head-owner fork?`
@@ -113,15 +123,18 @@
       branch)))
 
 (defn ^{:stratum 1} parse-lookup
-  "The branch's PR from `lookup-argv` output as {:pr-number :pr-url
-   :pr-state :pr-head-sha}: an open PR before a merged one before a closed
-   one, the newest within a state. nil when the output lists none."
-  [output]
+  "The PR of `head`, a `head-ref`, from `lookup-argv` output as {:pr-number
+   :pr-url :pr-state :pr-head-sha}: an open PR before a merged one before a
+   closed one, the newest within a state. A PR from another repository's
+   branch of the same name is not it (`from-head?`). nil when the output
+   lists none."
+  [head output]
   (->> (str/split-lines (str output))
        (keep (fn [line]
-               (let [[number url state head-sha] (str/split (str/trim line) #"\t")
+               (let [[number url state head-sha login fork?] (str/split (str/trim line) #"\t")
                      n (some-> number parse-long)]
-                 (when (and n (not (str/blank? url)) (contains? state-order state))
+                 (when (and n (not (str/blank? url)) (contains? state-order state)
+                            (from-head? head login fork?))
                    {:pr-number n :pr-url url :pr-state state :pr-head-sha head-sha}))))
        ;; sort-by is stable, so gh's newest-first order holds within a state.
        (sort-by (comp state-order :pr-state))

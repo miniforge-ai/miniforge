@@ -712,22 +712,6 @@
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
 
-(defn ^{:stratum 1} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh on the host
-   (see pr-lookup). Returns {:success? true :pr pr-or-nil}, or a failure
-   carrying gh's error."
-  [worktree-path branch github-token]
-  (or
-   (validate-safe-branch-name branch)
-   (try
-     (let [r (shell/run-bounded (pr-lookup/lookup-argv branch)
-                                (gh-shell-opts worktree-path github-token))]
-       (if (zero? (:exit r))
-         (result/shell-success {:pr (pr-lookup/parse-lookup (get r :out ""))})
-         (result/shell-failure (get r :err "") (shell/stop-data r))))
-     (catch Exception e
-       (result/shell-failure (.getMessage e))))))
-
 (defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
    (`repository-hook-keys`), else a shell-failure naming the keys. A
@@ -774,6 +758,28 @@
       (result/shell-failure (.getMessage e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} find-pr!
+  "Look up the PR `branch` already has, in any state, via gh on the host
+   (see pr-lookup). Only a PR from the repository origin pushes to counts
+   (`look-up-head`): another fork's PR from a branch of the same name is
+   not this release's. Returns {:success? true :pr pr-or-nil}, or a failure
+   carrying gh's error. An interrupted lookup of the head is the failure,
+   and gh does not run."
+  [worktree-path branch github-token]
+  (or
+   (validate-safe-branch-name branch)
+   (let [{:keys [stopped head]} (look-up-head worktree-path branch)]
+     (or
+      stopped
+      (try
+        (let [r (shell/run-bounded (pr-lookup/lookup-argv branch)
+                                   (gh-shell-opts worktree-path github-token))]
+          (if (zero? (:exit r))
+            (result/shell-success {:pr (pr-lookup/parse-lookup head (get r :out ""))})
+            (result/shell-failure (get r :err "") (shell/stop-data r))))
+        (catch Exception e
+          (result/shell-failure (.getMessage e))))))))
 
 (defn ^{:stratum 2} remote-branch-sha!
   "The commit origin's `branch` points at, via `git <git-args> ls-remote`
