@@ -25,6 +25,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} plain? [v]
+  (and (map? v) (not (record? v)) (not (sorted? v))))
+
 (def ^{:stratum 0} Reference [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]])
 
 (defn ^{:stratum 0} key-for [{:keys [principal caller]} request]
@@ -47,12 +50,17 @@
     [:plan-ref Reference] [:plan-digest [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]])
 
 (def ^{:stratum 1} Context
-  [:map {:closed true}
-   [:principal tenancy/Principal] [:caller Reference] [:session :uuid] [:checker fn?]
-   ;; The relationship checker budgets the whole snapshot before walking bindings.
-   [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers :map]]]
-   [:targets {:optional true} [:map {:closed true} [:plan [:map [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
-                               [:project :map] [:definition :map] [:dataset :map]]]])
+  [:and
+   [:map {:closed true}
+    [:principal tenancy/Principal] [:caller Reference] [:session :uuid] [:checker fn?]
+    ;; The relationship checker budgets the whole snapshot before walking bindings.
+    [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers :map]]]
+    [:targets {:optional true} [:map {:closed true} [:plan [:map [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
+                                [:project :map] [:definition :map] [:dataset :map]]]]
+   ;; A sorted map can reject an incompatible key. Only look up the actual actor.
+   [:fn (fn [{:keys [principal snapshot]}]
+          (try ((some-fn nil? uuid?) (get (:controllers snapshot) (:principal/id principal)))
+               (catch ClassCastException _ false)))]])
 
 (defn ^{:stratum 1} queued [{:keys [snapshot] :as context} request]
   (let [identity (actor context)
