@@ -21,6 +21,7 @@
    verify, gate-failure, gate-warning, prior-attempt and phase-handoff
    sections, the user prompt, and the submission-retry prompt."
   (:require
+   [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.agent.gate-findings :as gate-findings]
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
@@ -137,12 +138,6 @@
        (messages/t intro-key) "\n\n"
        (str/join "\n" (map #(str "- " (item-text %)) items))))
 
-(defn- ^{:stratum 0} criterion-text
-  "CRITERION with its later lines, after LF, CRLF or a bare CR, indented
-   under its bullet, so a multi-line criterion stays one bullet."
-  [criterion]
-  (str/replace criterion #"\r\n|\r|\n" "\n  "))
-
 (defn- ^{:stratum 0} path-text
   "PATH as an EDN string literal. `pr-str` escapes its quotes and
    backslashes, so no two paths render alike, and its LF and CR characters,
@@ -162,18 +157,6 @@
          (keep #(when (string? %) (not-empty (str/trim %))))
          distinct
          seq)))
-
-(defn- ^{:stratum 0} criteria-items
-  "A task's acceptance criteria as trimmed, non-blank strings, in order. A
-   plan written by hand may give one criterion as a lone string; it is one
-   item. Non-string and blank entries are dropped. Trimming keeps a leading
-   or trailing newline from rendering an empty bullet or a blank line. Nil
-   when none remain or CRITERIA is neither a string nor a collection."
-  [criteria]
-  (->> (cond (string? criteria) [criteria]
-             (coll? criteria) criteria)
-       (keep #(when (string? %) (not-empty (str/trim %))))
-       seq))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -206,7 +189,7 @@
     (string? task) task
     (map? task) (let [desc (or (:task/description task) (:description task) (:content task))
                       files-in-scope (task-paths (:task/files-in-scope task))
-                      acceptance-criteria (criteria-items (:task/acceptance-criteria task))
+                      acceptance-criteria (criteria/items (:task/acceptance-criteria task))
                       plan (:task/plan task)
                       intent (:task/intent task)
                       phase-handoff (:task/phase-handoff task)
@@ -248,7 +231,7 @@
                                    (seq acceptance-criteria)
                                    (conj (format-list-section :prompt/acceptance-criteria-header
                                                               :prompt/acceptance-criteria-intro
-                                                              criterion-text
+                                                              criteria/bullet-text
                                                               acceptance-criteria)))
                       trailing (cond-> []
                                  plan

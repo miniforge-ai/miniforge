@@ -43,6 +43,11 @@
                  (nil? (kubernetes/settings-failure resolved)))
         resolved))))
 
+(defn- ^{:stratum 0} as-principal
+  "Call as `principal`: its kubeconfig and context in place of the provider's."
+  [runner principal settings args stdin]
+  (runner (merge settings principal) args stdin))
+
 (def ^{:stratum 0} worker-scope :egress/hosted-worker)
 
 (defn- ^{:stratum 0} worker-receivers [{:keys [gateway dns]}]
@@ -72,8 +77,9 @@
 
 (defn ^{:stratum 1} refusal-results
   [settings runner config]
-  (safe-call #(kubernetes/run-refusal-checks settings runner
-                                             {:other-class (:cluster/other-class config)})))
+  (let [principals (update-vals (:cluster/other-principals config) #(partial as-principal runner %))
+        options (cond-> {:other-class (:cluster/other-class config)} (seq principals) (assoc :other-principals principals))]
+    (safe-call #(kubernetes/run-refusal-checks settings runner options))))
 
 (defn ^{:stratum 1} probe
   "Probe a worker placement separately from each ordinary isolation level."
