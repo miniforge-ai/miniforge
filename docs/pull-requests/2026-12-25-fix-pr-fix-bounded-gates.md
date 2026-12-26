@@ -419,10 +419,23 @@ linter's `:timeout-ms`.
        and 1 error in `runtime-probe-deadline-integration-test` (a hung probe's pid file), tests this PR does not
        change. Those two namespaces again, alone in an exclusive reservation with a load average of 45: 25 tests, 81
        assertions, no failures.
+19. A finding on a file the base holds while another file's base listing fails, from Copilot's review of bb07c3cc15:
+    1. `git-failed-read-test` (brick),
+       `test-a-finding-on-a-file-the-base-holds-stays-marked-while-another-listing-fails`: with held.clj in the base,
+       failed.clj's base listing failed, and the base run over held.clj clean, a finding on held.clj gives one marked
+       error. Through the `:lint` gate, with failed.clj's listing timed out, the result is the unfinished error
+       alone, with no lint error to repair. The base run covers only the files whose listing succeeded, and a linter
+       that reads its files together can report a finding on held.clj only with failed.clj in the run, so that
+       finding is not taken as one the base lacks.
+    2. Under babashka, 2 mutants, both killed: base-listed files counted as files the base lacks (N1), and a failed
+       listing not counted as a failed read (N2).
+    3. On the JVM: the gate brick's 43 test namespaces, 425 tests, 1936 assertions passing, 0 failures, 0 errors, with
+       no reflection warning in `gate.lint` or the test. `git-failed-read-test` over 6 passes took 34 ms at most on the
+       first and 1 ms at most after (the new case 3 ms, then 0 ms at best), so it stays in the brick.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1397/600 reportable lines, 528 source and 869 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1418/600 reportable lines, 528 source and 890 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
 1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
@@ -449,6 +462,8 @@ defect this PR's deadline opens, so landing the deadline without it would put th
 9. Findings on a file the base lacks, 59: 24 source and 35 test (Changes 4.4). When another file's base read failed,
    the linter's whole error was marked and `checked` dropped its findings on new files, which no base run could
    excuse.
+10. The held-file case, 21 test lines (Testing Plan 19): a finding on a file the base holds stays marked while another
+    file's base listing fails.
 
 ## Standards Review
 

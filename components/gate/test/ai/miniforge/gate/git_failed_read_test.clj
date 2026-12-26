@@ -103,6 +103,28 @@
                               (exited 1 "src/old.clj:1:1: old finding\nsrc/new.clj:2:1: new finding"))]
         (is (= [[["src/old.clj" "src/new.clj"] nil]] (map (juxt :files :check/from-failed-read) all)))))))
 
+(deftest ^{:stratum 1} test-a-finding-on-a-file-the-base-holds-stays-marked-while-another-listing-fails
+  (testing "given a finding on a file the base holds while another file's base listing fails → one marked error and no repair request"
+    (let [head-out "src/held.clj:1:1: held finding"
+          listing  #(when (some #{"src/held.clj"} %) "100644 blob 0123\tsrc/held.clj")]
+      (with-redefs [git-change/run (fn [_ argv] (listing argv))
+                    command/run-linter (constantly (exited 0 ""))]
+        (is (= [[["src/held.clj" "src/failed.clj"] true]]
+               (map (juxt :files :check/from-failed-read)
+                    (base/outcome host-ctx "base" (delay {:tree "/t"}) kondo ["src/held.clj" "src/failed.clj"]
+                                  (exited 1 head-out))))))
+      (with-redefs [git-change/resolve-base (constantly "base")
+                    declaration/declaration (constantly {:status :declared :linters [kondo]})
+                    declaration/changed-paths (constantly ["src/held.clj" "src/failed.clj"])
+                    command/run-linter (fn [ctx _ _] (if (= "/x/tree" (:execution/worktree-path ctx))
+                                                       (exited 0 "")
+                                                       (exited 1 head-out)))
+                    subprocess/run-bounded (fn [argv _]
+                                             (cond (some #{"src/failed.clj"} argv) (ended :timed-out)
+                                                   (some #(str/includes? % "checkout-index") argv) (exited 0 "/x")
+                                                   :else (exited 0 (or (listing argv) ""))))]
+        (is (= [:lint-git-unfinished] (types ((:check (registry/get-gate :lint)) {} host-ctx))))))))
+
 (deftest ^{:stratum 1} test-an-unfinished-check-keeps-only-what-completed-reads-found
   (let [slow (fn [argv _] (if (some #{"slow"} argv) (ended :timed-out) (exited 0 "")))
         run  (fn [check] (with-redefs [subprocess/run-bounded slow]
