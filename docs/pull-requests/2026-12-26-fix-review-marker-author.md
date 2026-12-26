@@ -23,7 +23,10 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
    review.
 2. `pr review-monitor`:
    1. New `--reviewer <login>` flag. A bare `--reviewer` with no login
-      is a parse error (exit 2), not the value `true`.
+      is a parse error (exit 2), not the value `true`. The login must be
+      the one the reviews are posted as: any other login counts none of
+      the monitor's reviews, so the monitor reviews each head again on
+      every pass.
    2. `reviewer-login` picks `--reviewer`, else
       `pr-lifecycle/current-github-login` (`gh api user`).
    3. With neither, the command prints the

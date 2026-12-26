@@ -149,7 +149,10 @@
                      marker-bearing reviews count as done. Defaults to
                      the login gh is authenticated as; with neither, the
                      monitor exits 1 before any PR is listed. A GitHub
-                     App token passes its `<app-slug>[bot]` login.
+                     App token passes its `<app-slug>[bot]` login. It
+                     must be the login the reviews are posted as: any
+                     other counts none of the monitor's reviews, so each
+                     head is reviewed again on every pass.
    - --standards <path> standards dir (default `standards/miniforge`);
                      a named path that is not a directory exits 1
                      before any PR is listed, and so, with no --pack,
