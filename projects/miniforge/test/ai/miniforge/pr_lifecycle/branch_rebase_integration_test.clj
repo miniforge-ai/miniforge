@@ -27,6 +27,7 @@
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.pr-lifecycle.origin-tip :as origin-tip]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -424,7 +425,7 @@
 
 (deftest ^{:stratum 2} a-missing-commit-is-not-fetched-test
   (doseq [[given called ref code] [["the branch" #'fix-head/remote-tip branch :branch-not-at-origin]
-                                   ["the base" #'branch-rebase/fetch! base-branch :git-failed]]]
+                                   ["the base" #'origin-tip/fetch! base-branch :git-failed]]]
     (testing (str "given a checkout that lost the commit of " given ", and a promisor named since the last check → git does not ask the promisor for it")
       (with-stale-repo "b.txt"
         (fn [{:keys [base worktree remote] :as repo}]

@@ -34,34 +34,13 @@
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.origin-config :as origin-config]
+   [ai.miniforge.pr-lifecycle.origin-tip :as origin-tip]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} fetch!
-  "Fetch `ref` from origin under a network call's deadline. No ref moves."
-  [worktree-path ref]
-  (let [{:keys [exit err]} (release/run-bounded
-                            (into ["git"] (concat fix-stage/fix-git-args
-                                                  ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
-                            {:dir (str worktree-path)
-                             :env (fix-stage/git-env (release/local-git-env) nil)})]
-    (if (zero? exit)
-      (dag/ok ref)
-      (dag/err :fetch-failed (str err)))))
-
-(defn- ^{:stratum 0} remote-tip
-  "dag/ok of the commit `branch` names on origin, or dag/err."
-  [worktree-path branch]
-  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
-    (let [{:keys [sha error]} (fix-head/remote-tip worktree-path branch)]
-      (if sha
-        (dag/ok sha)
-        (dag/err :remote-tip-unavailable
-                 (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error}))))))
 
 (defn- ^{:stratum 0} at-origin
   "dag/ok while the worktree has `branch` checked out at commit `sha`,
@@ -102,15 +81,6 @@
                 {:new-sha sha :outcome-unknown? (boolean (some push [:timed-out? :interrupted?]))})))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} base-tip
-  "dag/ok of the commit origin says `base-branch` names, fetched. It is
-   not read from FETCH_HEAD, which any process in the worktree can write."
-  [worktree-path base-branch]
-  (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
-                    _checked (origin-config/checked worktree-path)
-                    _fetched (fetch! worktree-path (fix-stage/branch-ref base-branch))]
-    (replay/git worktree-path "rev-parse" "--verify" (fix-stage/commit-of sha))))
 
 (defn- ^{:stratum 1} replayed
   "dag/ok of the commit that replaying `tip`'s commits on `base` ends in
@@ -157,9 +127,9 @@
    too when :outcome-unknown? is true: origin may have it."
   [worktree-path branch base-branch]
   (try+
-   (dag/when-let-ok [{tip :data} (remote-tip worktree-path branch)
+   (dag/when-let-ok [{tip :data} (origin-tip/named worktree-path branch)
                      _checked-out (at-origin worktree-path branch tip)
-                     {base :data} (base-tip worktree-path base-branch)
+                     {base :data} (origin-tip/fetched worktree-path base-branch)
                      {sha :data} (replayed worktree-path base tip)
                      _pushed (pushed worktree-path branch sha tip)]
      (caught-up worktree-path branch tip sha))

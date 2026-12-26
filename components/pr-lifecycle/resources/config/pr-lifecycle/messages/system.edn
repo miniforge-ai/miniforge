@@ -164,8 +164,6 @@
   "Not pushed: the config that git reads in {path} sets remotes.origin, a group of remotes. Newer git pushes to a group before a remote of the same name. Give the group another name."
 
   ;; branch-rebase — a stale branch not rebased
-  :rebase/tip-unreadable
-  "Not rebased: the tip of {branch} on origin cannot be read from {path}: {error}"
   :rebase/not-at-origin
   "{path} has {ref} at {head}, and not {branch} at {tip}, as origin has it. Its commits and files are left in place."
   :rebase/worktree-behind
@@ -233,4 +231,8 @@
   :checked-push/unexpected-parents
   "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"
   :checked-push/left-in-place
-  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"}}
+  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"
+
+  ;; origin-tip — a branch origin could not be asked about, or lacks
+  :origin-tip/unreadable
+  "The tip of {branch} on origin cannot be read from {path}: {error}"}}
