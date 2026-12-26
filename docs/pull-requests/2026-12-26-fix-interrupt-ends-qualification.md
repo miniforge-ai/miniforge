@@ -29,12 +29,17 @@ Foundations: the `resource-cleanup` component. Domain: `conformance`, `qualifica
    throws on what must end the work: an interrupt, or an `Error` that is no failed
    assertion. For anything else it returns nil, and the boundary records the failure.
 2. It searches causes and suppressed failures, in cycles too. The search is the one that
-   `reaches?` made, now `find-in`. A file operation's interrupt counts as an interrupt.
-3. `conformance/run`: a check that throws an interrupt ends the run.
-4. `qualification/run-gate!`: a scenario that throws one ends the run. The build is not
-   read again and no report is written. An interrupt while the report is written also ends
-   the run. It was recorded as a write failure.
-5. `hosting-target`: an adapter that throws one when it opens, or in its checks, ends the
+   `reaches?` made, now `find-in`. A file operation's interrupt counts as an interrupt,
+   and `propagate!` sets the thread's flag for it too.
+3. `propagate-interrupt!` is new too. Code here often answers an interrupt with a value,
+   such as an anomaly, and sets the thread's flag again. The cluster provider and the
+   directory sync do. So a boundary has to read the flag as well.
+4. `conformance/run`: a check that throws an interrupt, or returns with its thread
+   interrupted, ends the run.
+5. `qualification/run-gate!`: so does a scenario. The build is not read again and no
+   report is written. An interrupt while the build is read again or the report is written
+   also ends the run. The latter was recorded as a write failure.
+6. `hosting-target`: an adapter that throws one when it opens, or in its checks, ends the
    command. The run's temporary directory is still removed.
 
 A failed assertion is still a failed check, and so is every other exception.
@@ -43,10 +48,11 @@ A failed assertion is still a failed check, and so is every other exception.
 
 1. `resource-cleanup`: an interrupt and a fatal error, each thrown itself, as a cause, as
    suppressed, and as suppressed on a cause. A failed assertion, a cycle and nil throw
-   nothing. A file operation's two interrupts.
-2. `conformance`: three checks that throw an interrupt. No later check runs, and the
-   thread stays interrupted.
-3. `qualification`: a scenario and a report that are interrupted.
+   nothing. A file operation's two interrupts, and a thread left interrupted.
+2. `conformance`: three checks that throw an interrupt, and one that returns with its
+   thread interrupted. No later check runs, and the thread stays interrupted.
+3. `qualification`: an interrupted scenario, second read of the build, and directory sync.
+   The last goes through the real report writer.
 4. `hosting-target`: the whole command, on an adapter whose checks are interrupted.
 
 The tests in 2 to 4 fail on the code before this change.

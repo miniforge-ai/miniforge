@@ -20,7 +20,8 @@
    `make-target`. A check takes the target and returns `[passed? detail]`,
    or nil when the target lacks what it needs. One that throws, in making
    its target or after, is failed, and the rest still run. An interrupt,
-   or an Error that is no failed assertion, ends the run: it is thrown on."
+   thrown or left on the thread, or an Error that is no failed assertion
+   ends the run: it is thrown."
   [checks make-target]
   (core/run checks make-target))
 

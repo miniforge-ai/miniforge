@@ -4,6 +4,7 @@
 (ns ai.miniforge.resource-cleanup.interface
   "Exception policy at owned-resource effect boundaries, not domain control flow."
   (:require [ai.miniforge.resource-cleanup.boundary.critical :as critical]
+            [ai.miniforge.resource-cleanup.boundary.interrupts :as interrupts]
             [ai.miniforge.resource-cleanup.boundary.operations :as operations]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -24,8 +25,15 @@
   "For a boundary that records failures and goes on: rethrow what must end the
    work that Throwable came from, else return nil. That is an interrupt, a
    file operation's included, or an Error that is no failed assertion, found
-   among its causes and suppressed failures; tolerates cycles and nil."
+   among its causes and suppressed failures; tolerates cycles and nil. With
+   none there, does what `propagate-interrupt!` does."
   critical/propagate-stop!)
+
+(def ^{:stratum 0} propagate-interrupt!
+  "Throw an InterruptedException when the thread's flag is set, and leave it
+   set, else return nil. For after a call that can answer an interrupt with a
+   value, and then sets the flag again. Args: []."
+  interrupts/propagate-interrupt!)
 
 (def ^{:stratum 0} holding-interrupt
   "Call f with the thread's pending interrupt cleared, and set the flag again

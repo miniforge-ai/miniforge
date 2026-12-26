@@ -34,13 +34,14 @@
                     (constantly {}))))))
 
 (deftest ^{:stratum 0} an-interrupt-ends-the-run-test
-  (doseq [[given thrown] [["an interrupt" (InterruptedException.)]
-                          ["an exception that an interrupt caused" (ex-info "stopped" {} (InterruptedException.))]
-                          ["a failed assertion that keeps an interrupt as suppressed"
-                           (doto (AssertionError. "broken") (.addSuppressed (InterruptedException.)))]]]
-    (testing (str "given a check that throws " given " → it is thrown on, the thread stays interrupted, and no later check runs")
+  (doseq [[given check!] [["throws an interrupt" #(throw (InterruptedException.))]
+                          ["throws an exception that an interrupt caused" #(throw (ex-info "stopped" {} (InterruptedException.)))]
+                          ["fails an assertion that keeps an interrupt as suppressed"
+                           #(throw (doto (AssertionError. "broken") (.addSuppressed (InterruptedException.))))]
+                          ["answers, and leaves its thread interrupted" #(do (.interrupt (Thread/currentThread)) [false {}])]]]
+    (testing (str "given a check that " given " → an interrupt is thrown, the thread stays interrupted, and no later check runs")
       (let [later (atom 0)
-            checks [[:a (fn [_] (throw thrown))] [:b (fn [_] (swap! later inc) [true {}])]]
+            checks [[:a (fn [_] (check!))] [:b (fn [_] (swap! later inc) [true {}])]]
             ended (try (sut/run checks (constantly {})) (catch InterruptedException _ :interrupted))
             ;; Read before `is`, which can clear the flag.
             interrupted? (Thread/interrupted)]

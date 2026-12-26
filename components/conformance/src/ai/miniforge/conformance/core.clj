@@ -75,9 +75,12 @@
                  (resource-cleanup/propagate-stop! failure)
                  (result id :check/failed {:thrown (.getName (class failure))}))]
     (try
-      (if-let [[passed? detail] (check)]
-        (result id (if passed? :check/passed :check/failed) detail)
-        (result id :check/unrun {}))
+      (let [found (check)]
+        ;; A port can answer an interrupt with a value, and leave the thread's flag set.
+        (resource-cleanup/propagate-interrupt!)
+        (if-let [[passed? detail] found]
+          (result id (if passed? :check/passed :check/failed) detail)
+          (result id :check/unrun {})))
       (catch Exception e (thrown e))
       (catch AssertionError e (thrown e)))))
 

@@ -19,8 +19,8 @@
   "run-gate! writes a valid report for every scenario outcome, and only a
    run where every criterion passed exits 0."
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.qualification.interface :as qualification]
-            [ai.miniforge.qualification.writer :as writer]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.pprint :as pprint]
@@ -103,11 +103,13 @@
       (is (= 1 (qualification/exit-code result))))))
 
 (deftest ^{:stratum 1} test-interrupted-scenario-ends-the-run
-  (testing "given a scenario that throws an interrupt, or an exception that one caused → it is thrown on, the thread stays interrupted, the build is not read again, and nothing is written"
-    (doseq [thrown [(InterruptedException.) (ex-info "stopped" {} (InterruptedException.))]]
+  (testing "given a scenario that throws an interrupt, or an exception that one caused, or leaves its thread interrupted → an interrupt is thrown, the thread stays interrupted, the build is not read again, and nothing is written"
+    (doseq [scenario [#(throw (InterruptedException.))
+                      #(throw (ex-info "stopped" {} (InterruptedException.)))
+                      #(do (.interrupt (Thread/currentThread)) ((scenario-returning all-pass)))]]
       (let [dir   (temp-dir)
             reads (atom 0)
-            ended (try (qualification/run-gate! gate (fn [] (throw thrown))
+            ended (try (qualification/run-gate! gate scenario
                                                 {:out-dir dir :command command :build-fn (fn [_] (swap! reads inc) clean-build)})
                        (catch InterruptedException _ :interrupted))
             ;; Read before `is`, which can clear the flag.
@@ -123,11 +125,23 @@
       (is (= (assoc clean-build :build/clean? false) (:report/build report)))
       (is (= :verdict/incomplete (:report/verdict report))))))
 
+(deftest ^{:stratum 1} test-interrupted-build-read-ends-the-run
+  (testing "given an interrupt while the build is read again → an interrupt is thrown, the thread stays interrupted, and nothing is written"
+    (let [dir   (temp-dir)
+          reads (atom 0)
+          read! (fn [_] (when (< 1 (swap! reads inc)) (.interrupt (Thread/currentThread))) clean-build)
+          ended (try (qualification/run-gate! gate (scenario-returning all-pass) {:out-dir dir :command command :build-fn read!})
+                     (catch InterruptedException _ :interrupted))
+          ;; Read before `is`, which can clear the flag.
+          interrupted? (Thread/interrupted)]
+      (is (= [:interrupted true []] [ended interrupted? (vec (.list (io/file dir)))])))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-interrupted-report-ends-the-run
-  (testing "given an interrupt while the report is written → it is thrown on, and the thread stays interrupted"
-    (let [ended (with-redefs [writer/write-report! (fn [_ _] (throw (InterruptedException.)))]
+  (testing "given an interrupt while the report is synced to disk → an interrupt is thrown, and the thread stays interrupted"
+    (let [sync! durability/sync-ancestry!
+          ended (with-redefs [durability/sync-ancestry! (fn [dir] (.interrupt (Thread/currentThread)) (sync! dir))]
                   (try (run-in-temp (scenario-returning all-pass)) (catch InterruptedException _ :interrupted)))
           ;; Read before `is`, which can clear the flag.
           interrupted? (Thread/interrupted)]
