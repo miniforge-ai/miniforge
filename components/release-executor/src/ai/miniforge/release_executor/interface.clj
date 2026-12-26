@@ -25,6 +25,7 @@
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]))
 
@@ -59,7 +60,7 @@
                             {:worktree-path \"/path/to/repo\"
                              :create-pr? false}
                             {:releaser my-releaser-agent})"
-  core/execute-release-phase)
+  pipeline/execute-release-phase)
 
 (def ^{:stratum 0} prepare-release
   "First half of the release: metadata, branch and commit, nothing pushed.
@@ -71,7 +72,7 @@
   "Second half of the release: push the prepared branch and open the PR.
    Args: [prepared context], `prepared` a prepare-release result's
    :prepared. Returns a result as execute-release-phase."
-  core/publish-release)
+  pipeline/publish-release)
 
 ;; Git operations (for testing and advanced use)
 (def ^{:stratum 0} check-gh-auth!
@@ -99,6 +100,22 @@
   "This process's environment without `repository-env-vars`, for a git
    child process. Args: []."
   shell/local-git-env)
+
+(def ^{:stratum 0} run-bounded
+  "Run argv `args` with a deadline, prompts off and empty stdin by default
+   (`ai.miniforge.release-executor.shell/run-bounded`): {:exit :out :err},
+   or, once the deadline killed the process and its descendants, exit 124
+   with :timed-out? true. An interrupt kills them too, and a thread already
+   interrupted starts nothing: either way exit `interrupted-exit-code` with
+   :interrupted? true and an :anomaly, the thread's interrupt flag set. It
+   throws only when the process cannot start. Args: [args opts]; opts :dir
+   :env :extra-env :in :out :timeout-ms :no-trace?."
+  shell/run-bounded)
+
+(def ^{:stratum 0} interrupted-exit-code
+  "`run-bounded`'s :exit for a call an interrupt ended or kept from
+   starting."
+  shell/interrupted-exit-code)
 
 (def ^{:stratum 0} pinned-object-args
   "Global git options that pin what an object id names and what a walk
@@ -136,11 +153,21 @@
    Returns {:success? bool :error string}"
   git/push-commit!)
 
+(def ^{:stratum 0} config-hooks-failure
+  "Nil when the repository's own config sets no hook key, else a failure
+   that names the keys, or says why git could not list that config: the
+   check `push-commit!` makes, for a caller that runs git before it.
+   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+  git/config-hooks-failure)
+
 (def ^{:stratum 0} remote-branch-sha!
   "The commit origin's branch names, via `git <git-args> ls-remote`.
    Args: [worktree-path branch github-token & [git-args]].
    Returns {:success? true :sha sha-or-nil} (nil: no such branch), or a
-   failure when origin cannot be asked or its fetch and push URLs differ."
+   failure when origin cannot be asked or its fetch and push URLs differ.
+   Reading those URLs is local and has a deadline: a read past it fails
+   with :timed-out?, an interrupted one with :interrupted? and the
+   thread's interrupt flag set."
   git/remote-branch-sha!)
 
 (def ^{:stratum 0} create-pr!

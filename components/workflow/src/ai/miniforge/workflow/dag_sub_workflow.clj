@@ -158,12 +158,13 @@
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])
      (assoc :spec/path (get-in context [:execution/input :spec/path]))
-     ;; The spec's test command and test deadline: each task's verify
-     ;; phase reads them from its own input.
+     ;; The spec's test command, test deadline and load deadline: each
+     ;; task's verify phase and load gate read them from its own input.
      :always
      (merge (select-keys (:execution/input context)
                          [:spec/test-command :test-command
-                          :spec/test-timeout-ms :test-timeout-ms]))
+                          :spec/test-timeout-ms :test-timeout-ms
+                          :spec/load-timeout-ms]))
      (get context :execution/id)
      (assoc :workflow/parent-id (get context :execution/id))
      ;; The parent's lineage, which outlives its attempt ids: the task's
@@ -206,6 +207,10 @@
    verify phase draws from the one limit on concurrent test runs, and its
    `:execution/time-limit` as `:run-time-limit`, so every task's run stops
    at the parent's deadline.
+
+   Carries the run's `:policy-packs` when it has the key, empty or not: the
+   run can skip its own verify and review because the tasks' gates ran, so
+   those gates evaluate the packs the run's would.
 
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
@@ -290,6 +295,7 @@
        ;; The task's run inherits the parent's deadline (N11 §2.2), so it
        ;; and any capsule it acquires stop no later than the parent.
        (:execution/time-limit context) (assoc :run-time-limit (:execution/time-limit context))
+       (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
        resolved-branch (assoc :branch resolved-branch)

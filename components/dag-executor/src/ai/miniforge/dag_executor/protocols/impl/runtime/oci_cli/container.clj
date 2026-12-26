@@ -33,6 +33,7 @@
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
             exec-deadline run-runtime run-runtime-process run-runtime-process-timed
             run-runtime-process-until run-runtime-timed shell-quote]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
@@ -147,7 +148,7 @@
 ;; ============================================================================
 ;; Container command execution helper
 ;; ============================================================================
-(defn- ^{:stratum 0} sanitize-token
+(defn ^{:stratum 0} sanitize-token
   "Remove token credentials from a string for safe logging.
    Handles both GitHub (x-access-token) and GitLab (oauth2) auth formats."
   [s]
@@ -179,10 +180,14 @@
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
                 env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
+    (env-deadline/mark-timed-out
+     (runtime-process/mark-ending
+      (result/ok {:exit-code (:exit result)
+                  :stdout (:out result)
+                  :stderr (:err result)
+                  :duration-ms (- (System/currentTimeMillis) start-time)})
+      result)
+     close-at)))
 
 (defn ^{:stratum 0} copy-to-container
   "Copy files from host to container."
@@ -284,6 +289,14 @@
   [task-id]
   (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
 
+(defn ^{:stratum 1} open-egress?
+  "True when a capsule launched from `execution-plan` has open egress: its
+   security args (`build-security-args`) carry no `--network=none`, so it is
+   on the runtime's default network and can reach any host. Read from the
+   args the run gets, so it cannot disagree with them."
+  [descriptor execution-plan]
+  (not-any? #{"--network=none"} (build-security-args descriptor execution-plan)))
+
 (defn ^{:stratum 1} build-resource-args
   "Build resource limit arguments.
    Merges provided resources with the runtime's per-kind defaults from the
@@ -348,8 +361,10 @@
    command. The plan's time limit is carried by its command, the keep-alive
    `launch/build-launch-plan` derives from it: `--stop-timeout` is only the
    wait between SIGTERM and SIGKILL when the container is stopped, and the
-   release passes its own. Absent plan fields do not fall back to the legacy
-   `network` argument; a partial plan therefore means no explicit network
+   release passes its own. A plan with a limit runs its command as the
+   entrypoint, so an image ENTRYPOINT that ignores its arguments cannot
+   replace the keep-alive and run past the limit (N11 §2.2). Absent plan
+   fields do not fall back to the legacy `network` argument; a partial plan therefore means no explicit network
    flag and uses the default keep-alive command when :command is absent.
    Production launch plans conform to
    ai.miniforge.dag-executor.execution-plan/ExecutionPlanSchema, while this
@@ -388,6 +403,9 @@
         network-args  (if (some? execution-plan)
                         [] ; network handled inside build-security-args
                         (when network ["--network" network]))
+        command       (get execution-plan :command ["sleep" "infinity"])
+        ;; A time-limited keep-alive replaces the image's ENTRYPOINT.
+        bounded?      (some? (:time-limit-ms execution-plan))
         cmd-args      (concat ["run" "-d"
                                (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
@@ -401,7 +419,8 @@
                               (mapcat (fn [[k v]] ["-e" (str k "=" v)]) (sort argv-env))
                               (:args env)
                               resource-args
-                              (into [image] (get execution-plan :command ["sleep" "infinity"])))
+                              (when bounded? ["--entrypoint" (first command)])
+                              (into [image] (if bounded? (rest command) command)))
         result        (run-with-runtime-env
                        env #(run-runtime-process descriptor cmd-args))]
     (if (zero? (:exit result))

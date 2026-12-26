@@ -208,8 +208,8 @@
                                 :s            (if (= 1 iterations) "" "s")})
             message (str header "\n\n" body)
             commit (merge-git/run-git worktree-path "commit"
-                            "--no-edit" "--no-gpg-sign" "--no-verify"
-                            "-m" message)]
+                                      "--no-edit" "--no-gpg-sign" "--no-verify"
+                                      "-m" message)]
         (if-not (zero? (:exit commit))
           (commit-failed commit)
           (let [head (merge-git/run-git worktree-path "rev-parse" "HEAD")]

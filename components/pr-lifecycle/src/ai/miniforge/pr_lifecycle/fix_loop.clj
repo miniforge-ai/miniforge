@@ -31,12 +31,14 @@
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.pr-lifecycle.store-push :as store-push]
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [ai.miniforge.schema.interface :as schema]
-   [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -154,7 +156,8 @@
    checkout. The fix loop runs it again on the fix commit's own files
    before the push.
    Returns dag/ok, or dag/err :fix-rejected with each failed gate's
-   errors; the secret gate names a file and line, never the match.
+   errors, redacted: the secret gate names a file and line, never the
+   match, but the syntax gate repeats what the reader could not read.
    BASE-TEXTS, when given, maps paths to their text at BASE as the fix
    loop read and checked it (`fix-head/commit-files`): the gates measure
    the artifact's files from it, not from what git shows at BASE."
@@ -169,9 +172,10 @@
     (if passed?
       (dag/ok {:gates fix-gates})
       (let [gates   (mapv :gate failed-gates)
-            message (messages/system-t :fix/gates-failed
-                                       {:gates  (str/join ", " (map name gates))
-                                        :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))})]
+            message (redaction/redact
+                     (messages/system-t :fix/gates-failed
+                                        {:gates  (str/join ", " (map name gates))
+                                         :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))}))]
         (when logger
           (log/warn logger :pr-lifecycle :fix/gates-failed
                     {:message message :data {:gates gates}}))
@@ -219,11 +223,14 @@
    refused fix was applied, deletes first: a regular file it created is
    deleted, and one it rewrote or deleted gets its bytes, permissions and
    directory back. Each path resolves again, as in `fix-file-bytes`; one
-   that cannot be put back is left as the fix wrote it, uncommitted."
+   that cannot be put back is left as the fix wrote it, uncommitted. The
+   checks run even when an interrupt stopped the fix
+   (`resource-cleanup/holding-interrupt`)."
   [worktree-path before]
   (doseq [[path [content perms]] (sort-by (comp some? first val) before)
-          :let [full (or (policy-fs/safe-worktree-path worktree-path path)
-                         (policy-fs/safe-worktree-entry-path worktree-path path))]
+          :let [full (resource-cleanup/holding-interrupt
+                      #(or (policy-fs/safe-worktree-path worktree-path path)
+                           (policy-fs/safe-worktree-entry-path worktree-path path)))]
           :when full
           :let [p (.toPath (io/file full))]]
     (try+
@@ -367,36 +374,19 @@
 
 (defn ^{:stratum 0} push-fix
   "Push commit `sha` to the PR branch `branch` by its id, with the hooks
-   directory turned off: the remote gets that commit and the history its objects
-   name, whatever a local ref, a replace ref, a graft, the commit-graph
-   file or a pack bitmap says by then (`release/push-commit!`). The fix
-   loop pushes only a commit whose one parent is base.
-   Git reads a store of its own (`fix-head/write-store!`) holding only
-   `objects` ([type id], `fix-head/commit-files`' :objects), each read
-   and checked again as it is copied there, with commit `base` listed as
-   shallow: nothing from the repository's own store and no parent of
-   base, so a forged object there cannot reach the push. A push that
-   needs an object the store lacks fails. The push carries a lease on
-   base, so origin takes it only while the branch is at base: one moved
-   or deleted meanwhile is refused. The store is deleted afterwards.
-   Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
-   is true when the push hit its deadline or was interrupted (:timed-out?
-   or :interrupted?): it may have reached origin, and after an interrupt
-   git may still be running."
+   directory turned off, from a store holding only `objects` and with
+   commit `base` listed as shallow (`store-push/push!`, whose result this
+   returns). The fix loop pushes only a commit whose one parent is base,
+   and origin takes it only while the branch is at base."
   [worktree-path git-env sha base branch objects]
-  (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
-                  (catch Exception _ nil))]
-    (try+
-     (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env base objects))]
-       (let [push-result (release/push-commit! worktree-path sha branch nil
-                                               git-dir/hooks-disabled-args store base)]
-         (if (schema/succeeded? push-result)
-           (dag/ok {:commit-sha sha :branch branch})
-           (dag/err :push-failed (:error push-result)
-                    {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
-       (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
-     (finally (when dir
-                (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))
+  (store-push/push! {:worktree-path worktree-path
+                     :git-env       git-env
+                     :git-args      git-dir/hooks-disabled-args
+                     :sha           sha
+                     :branch        branch
+                     :expected      base
+                     :shallow       [base]
+                     :objects       objects}))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread

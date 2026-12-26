@@ -23,6 +23,7 @@
    nonzero depth if it were defined alongside its callers."
   (:require
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.java.shell :as shell]))
@@ -74,14 +75,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-git
-  "Invoke git in `cwd` with `args`. Returns `{:exit :out :err}` matching
+  "Invoke git in `cwd` with `args`, the hooks directory's hooks off
+   (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
+   agents wrote, and when core.hooksPath is a path in the checkout, a hook
+   they wrote would run here. Returns `{:exit :out :err}` matching
    `clojure.java.shell/sh`. Defensive against shell exceptions so callers
    can branch on `:exit` rather than wrapping in try/catch. With
    `*deadline-ms*` bound, git is stopped at that deadline."
   [cwd & args]
-  (try
-    (if-let [deadline-ms *deadline-ms*]
-      (run-git-by deadline-ms cwd args)
-      (apply shell/sh "git" "-C" cwd args))
-    (catch Exception e
-      {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))
+  (let [args (concat pr-lifecycle/hooks-disabled-git-args args)]
+    (try
+      (if-let [deadline-ms *deadline-ms*]
+        (run-git-by deadline-ms cwd args)
+        (apply shell/sh "git" "-C" cwd args))
+      (catch Exception e
+        {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))}))))

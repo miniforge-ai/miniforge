@@ -22,8 +22,9 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.messages :as messages]
-   [ai.miniforge.pr-lifecycle.pr-poller :as pr-poller]
+   [ai.miniforge.pr-lifecycle.schema :as pr-schema]
    [ai.miniforge.schema.interface :as schema]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -52,7 +53,7 @@
 
 (defn ^{:stratum 0} review-comments
   "The text reviewers submitted with their reviews, as comments of
-   :comment/type :review in the shape `pr-poller/fetch-pr-comments` gives.
+   :comment/type :review in the shape `fetch-comments` gives.
    Their :comment/id is the review's GraphQL node id, a string."
   [reviews]
   (vec (for [{:keys [id author author-association body submitted-at]} reviews
@@ -76,7 +77,7 @@
    (str "repos/{owner}/{repo}/" endpoint "/" pr-number "/comments?per_page=100")])
 
 (defn- ^{:stratum 0} normalize-rest-comment
-  "A REST comment in the shape `pr-poller/fetch-pr-comments` gives."
+  "A REST comment as a `pr-schema/PrComment` map."
   [comment-type {:keys [id body user author_association created_at path line original_line]}]
   (cond-> {:comment/id id
            :comment/body body
@@ -96,12 +97,13 @@
   "`output` parsed as JSON with keyword keys, in an ok result, or an error
    result when it is not JSON. Cheshire throws on bad input; this is where
    that becomes data. The strict parse reads a top-level list whole, so bad
-   input cannot throw later, when a caller walks the list."
+   input cannot throw later, when a caller walks the list. The error
+   describes `output` without quoting it (`gh-output/parse-failure`)."
   [output]
   (try+
     (dag/ok (json/parse-string-strict output true))
     (catch Exception e
-      (dag/err :gh-output-unparseable (ex-message e) {:raw output}))))
+      (gh-output/parse-failure output e))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -118,9 +120,11 @@
                    (into [] (comp cat (map #(normalize-rest-comment comment-type %))) pages))]
     (cond
       (dag/err? parsed) parsed
-      (and comments (every? #(schema/valid? pr-poller/PrComment %) comments)) (dag/ok comments)
-      :else (dag/err :gh-output-unparseable (messages/system-t :review/no-comments-list)
-                     {:raw output}))))
+      (and comments (every? #(schema/valid? pr-schema/PrComment %) comments)) (dag/ok comments)
+      :else (gh-output/unreadable
+             output (messages/system-t :review/no-comments-list)
+             (gh-output/page-fault
+              pages #(schema/valid? pr-schema/PrComment (normalize-rest-comment comment-type %)))))))
 
 (defn- ^{:stratum 1} for-the-fix?
   "True when a classified comment asks for a change, or is a question or a
@@ -151,8 +155,9 @@
       (dag/err? parsed) parsed
       (sequential? reviews) (dag/ok {:reviews (mapv normalize-review reviews)
                                      :decision (:reviewDecision data)})
-      :else (dag/err :gh-output-unparseable (messages/system-t :review/no-reviews-list)
-                     {:raw output}))))
+      :else (gh-output/unreadable
+             output (messages/system-t :review/no-reviews-list)
+             (if (map? data) {:reviews (gh-output/json-type reviews)} {:found (gh-output/json-type data)})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -171,9 +176,8 @@
 
 (defn ^{:stratum 2} fetch-comments
   "Read PR `pr-number`'s inline and conversation comments, as an ok result
-   of {:comments [...]}. Unlike `pr-poller/fetch-pr-comments`, which returns
-   what it can from the first page of each, this is an error result unless
-   every page of both is read and parsed."
+   of {:comments [...]}: an error result unless every page of both is read
+   and parsed. `pr-poller/fetch-pr-comments` reads through this."
   [worktree-path pr-number]
   (let [results (mapv #(read-comments worktree-path pr-number %) comment-endpoints)]
     (or (first (filter dag/err? results))

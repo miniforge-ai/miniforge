@@ -43,14 +43,22 @@
 
 (defn- ^{:stratum 0} keep-alive-command
   "The capsule's main process. With a time limit in milliseconds it is
-   `sleep` for that many seconds, rounded up: when it exits the container
-   stops, and every command running in it ends, so the capsule stops
-   itself once the limit has passed (N11 §2.2). Without a limit it runs
-   until the capsule is released."
+   `/bin/sleep` for that many seconds, rounded up: when it exits the
+   container stops, and every command running in it ends, so the capsule
+   stops itself once the limit has passed (N11 §2.2). Without a limit it
+   is `sleep infinity`, as before, and runs until the capsule is
+   released.
+
+   The limited keep-alive's path is absolute because an untrusted task
+   keeps its PATH (`untrusted-env-names`): a bare `sleep` would run the
+   first `sleep` that PATH names, which need not end by the limit. The
+   rounding cannot overflow, so the largest timeout `invalid-timeout?`
+   accepts still launches."
   [time-limit-ms]
   (let [ms-per-second 1000] ; `sleep` takes whole seconds
     (if time-limit-ms
-      ["sleep" (str (quot (+ time-limit-ms (dec ms-per-second)) ms-per-second))]
+      ["/bin/sleep" (str (cond-> (quot time-limit-ms ms-per-second)
+                           (pos? (rem time-limit-ms ms-per-second)) inc))]
       ["sleep" "infinity"])))
 
 (defn ^{:stratum 0} deadline-passed?
@@ -60,19 +68,25 @@
   [env-config now-ms]
   (boolean (some-> (get env-config :deadline-ms) (<= now-ms))))
 
+(def ^{:stratum 0} ^:private max-timeout-seconds
+  "The largest task timeout whose milliseconds fit a signed 64-bit long."
+  (quot Long/MAX_VALUE 1000))
+
 (defn ^{:stratum 0} with-launch-time-limit
-  "ENV-CONFIG for a capsule launched at NOW-MS: its :deadline-ms becomes
-   the :time-limit-ms left until then, or the given :time-limit-ms when
-   that is earlier. Computed at launch, it keeps the capsule within the
-   deadline however long acquisition took to get there (N11 §2.2).
-   ENV-CONFIG without a deadline is returned unchanged, and a nil
-   :time-limit-ms counts as none."
+  "ENV-CONFIG for a capsule launched at NOW-MS, its :time-limit-ms the
+   soonest of the time left before its :deadline-ms, the given
+   :time-limit-ms and the task's own :resources/timeout-seconds under
+   :resources. So a task without a timeout of its own lives as long as
+   its run, and one with a sooner timeout stops then (N11 §2.2, §5.3).
+   Computed at launch, it keeps the capsule within the deadline however
+   long acquisition took to get there. ENV-CONFIG with none of the three
+   is returned unchanged, and a nil value counts as none."
   [env-config now-ms]
-  (if-let [deadline (get env-config :deadline-ms)]
-    (let [left  (- deadline now-ms)
-          limit (get env-config :time-limit-ms)]
-      (assoc env-config :time-limit-ms (if limit (min left limit) left)))
-    env-config))
+  (let [limits (keep identity [(some-> (get env-config :deadline-ms) (- now-ms))
+                               (get env-config :time-limit-ms)
+                               (some-> (get-in env-config [:resources :resources/timeout-seconds]) (* 1000))])]
+    (cond-> env-config
+      (seq limits) (assoc :time-limit-ms (apply min limits)))))
 
 (defn ^{:stratum 0} deadline-passed-result
   "The result of a launch refused because ENV-CONFIG's :deadline-ms had
@@ -81,6 +95,13 @@
   [env-config]
   (result/err :timeout (messages/t :oci/deadline-passed)
               {:surface :acquire-environment! :deadline-ms (get env-config :deadline-ms)}))
+
+(defn ^{:stratum 0} invalid-timeout-result
+  "The result of an acquire refused for an invalid task timeout
+   (`invalid-timeout?`): nothing is built or launched."
+  []
+  (result/err :invalid-capsule-deadline (messages/t :oci/invalid-timeout)
+              {:surface :acquire-environment!}))
 
 (defn ^{:stratum 0} acquisition-timeout-ms
   "How long an acquire under ENV-CONFIG that starts at NOW-MS may run: its
@@ -98,18 +119,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} acquire-by-deadline
-  "`with-acquisition-timeout` for an acquire under ENV-CONFIG that starts
-   at NOW-MS, bounded by `acquisition-timeout-ms`. When the deadline comes
-   first the acquire is cancelled then: the step running is interrupted,
-   which stops its runtime process, its cleanup runs out of reach of the
-   interrupt, and an acquire that still finishes goes to ABANDON!. With
-   the deadline already passed BODY-FN does not run
-   (`deadline-passed-result`)."
-  [env-config default-ms now-ms body-fn abandon!]
-  (if (deadline-passed? env-config now-ms)
-    (deadline-passed-result env-config)
-    (with-acquisition-timeout (acquisition-timeout-ms env-config default-ms now-ms) body-fn abandon!)))
+(defn ^{:stratum 1} invalid-timeout?
+  "True when ENV-CONFIG's task sets a [:resources :resources/timeout-seconds]
+   (N11 §5.1) that is not a positive integer within `max-timeout-seconds`."
+  [env-config]
+  (let [resources (get env-config :resources)]
+    (and (map? resources)
+         (contains? resources :resources/timeout-seconds)
+         (not (and (pos-int? (:resources/timeout-seconds resources))
+                   (<= (:resources/timeout-seconds resources) max-timeout-seconds))))))
 
 (defn ^{:stratum 1} gate-before-deadline
   "GATE-FN's result for a capsule launch, given ENV-CONFIG with the time
@@ -178,6 +196,20 @@
        (:secrets-refs env-config)    (assoc :secrets-refs (:secrets-refs env-config))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} acquire-by-deadline
+  "`with-acquisition-timeout` for an acquire under ENV-CONFIG that starts
+   at NOW-MS, bounded by `acquisition-timeout-ms`. When the deadline comes
+   first the acquire is cancelled then: the step running is interrupted,
+   which stops its runtime process, its cleanup runs out of reach of the
+   interrupt, and an acquire that still finishes goes to ABANDON!. With
+   an invalid task timeout (`invalid-timeout-result`) or the deadline
+   already passed (`deadline-passed-result`) BODY-FN does not run."
+  [env-config default-ms now-ms body-fn abandon!]
+  (cond
+    (invalid-timeout? env-config)       (invalid-timeout-result)
+    (deadline-passed? env-config now-ms) (deadline-passed-result env-config)
+    :else (with-acquisition-timeout (acquisition-timeout-ms env-config default-ms now-ms) body-fn abandon!)))
 
 (defn ^{:stratum 2} security-gate-check
   "Run the capsule-isolation security gate for a pending launch. Resolves the
