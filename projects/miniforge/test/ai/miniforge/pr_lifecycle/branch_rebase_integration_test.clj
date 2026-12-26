@@ -21,14 +21,13 @@
    Project tests: they build repositories and run git against them."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! repo! sha256-format]]
+   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! legacy-remote! lose-commit! lose-object! marker-script! pushed-repo! repo! sha256-format with-global-config]]
    [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
-   [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -62,16 +61,6 @@
    "gc.recentobjectshook" "filter..clean" "filter.x.clean" "filter.x.smudge" "filter.x.process" "lfs.extension.x.clean"
    "lfs.extension.x.smudge" "lfs.customTransfer.x.path" "lfs.customTransfer.x.args" "gpg.program" "gpg.openpgp.program"
    "gpg.x509.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand" "promisor.acceptfromserverurl"])
-
-(defn- ^{:stratum 0} with-global-config
-  "The answer of `f` while `settings` are all that git reads outside `repo`,
-   and git finds programs in the folder of the repositories too."
-  [{:keys [base]} settings f]
-  (let [file (str (fs/path base "global-config"))
-        env  (shell/parent-env)]
-    (doseq [[k v] settings] (git! base "config" "--file" file k v))
-    (with-redefs [shell/parent-env (constantly (assoc env "GIT_CONFIG_NOSYSTEM" "1" "GIT_CONFIG_GLOBAL" file "PATH" (str base ":" (get env "PATH"))))]
-      (f))))
 
 (defn- ^{:stratum 0} for-checkout
   "Global config that includes `settings` for the repository `worktree` only."
@@ -132,19 +121,6 @@
   (let [marker (str path ".ran")]
     (marker-script! path marker)
     [(str path) #(fs/exists? marker)]))
-
-(defn- ^{:stratum 0} lose-object!
-  "Delete the object `sha`, which is in no pack, from `worktree`'s repository."
-  [worktree sha]
-  (fs/delete-if-exists (fs/path worktree ".git" "objects" (subs sha 0 2) (subs sha 2))))
-
-(defn- ^{:stratum 0} legacy-remote!
-  "Give the remote `named` its `address` where git kept remotes before its
-   config had them, and only there."
-  [worktree named address]
-  (git! worktree "remote" "remove" named)
-  (fs/create-dirs (fs/path worktree ".git" "remotes"))
-  (spit (str (fs/path worktree ".git" "remotes" named)) (str "URL: " address "\n")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -454,11 +430,7 @@
         (fn [{:keys [base worktree remote] :as repo}]
           (let [[program ran?] (spy! (fs/path base "program"))
                 sha   (on-origin repo ref)
-                lose! (fn [answer]
-                        (lose-object! worktree sha)
-                        (doseq [[k v] {"url" remote "uploadpack" program "promisor" "true"}]
-                          (git! worktree "config" (str "remote.mirror." k) v))
-                        answer)]
+                lose! (fn [answer] (lose-commit! worktree sha remote program) answer)]
             (is (= [code false] [(get-in (after called lose! #(rebase! repo)) [:error :code]) (ran?)]))))))))
 
 (deftest ^{:stratum 2} a-program-the-repositorys-own-config-names-is-refused-test
