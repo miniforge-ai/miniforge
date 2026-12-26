@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.identity-federation.interface
-  "Local operator authentication and isolated Sandbox assignment qualification."
+  "API surface class 1 (internal EDN). Trusted local authentication and isolated Sandbox assignment qualification."
   (:require
    [ai.miniforge.identity-federation.core :as core]
    [ai.miniforge.identity-federation.schema :as schema]
