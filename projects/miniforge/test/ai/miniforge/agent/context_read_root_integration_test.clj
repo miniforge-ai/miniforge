@@ -70,14 +70,16 @@
   []
   (text-of (context-cache/handle-context-read {"path" "notes.txt"})))
 
-(defn- ^{:stratum 1} write-then-grep
-  "What the server shows after context_write puts \"after the edit\" in
-   notes.txt: whether a grep for \"work\" still finds the text the write
-   replaced, and whether a grep of the whole tree finds the new text. Both
-   greps miss the cache and run ripgrep in the server's read root."
-  []
-  (context-cache/handle-context-write {"path" "notes.txt" "content" "after the edit"})
-  {:finds-the-replaced-text? (str/includes? (text-of (context-cache/handle-context-grep {"pattern" "work"})) "the work")
+(defn- ^{:stratum 1} change-then-look
+  "What the server shows after `(change!)` makes notes.txt say \"after the
+   edit\": what it reads as by a name the session has not used, whether a
+   grep for \"work\" still finds the replaced text, and whether a grep of
+   the whole tree finds the new text. Both greps miss the cache and run
+   ripgrep in the server's read root."
+  [change!]
+  (change!)
+  {:reads (text-of (context-cache/handle-context-read {"path" "./notes.txt"}))
+   :finds-the-replaced-text? (str/includes? (text-of (context-cache/handle-context-grep {"pattern" "work"})) "the work")
    :finds-the-new-text? (str/includes? (text-of (context-cache/handle-context-grep {"pattern" "edit" "path" "."}))
                                        "after the edit")})
 
@@ -108,17 +110,23 @@
                (through-each-server :implementer {:source-root source} read-notes))))
       (finally (run! fs/delete-tree [source worktree])))))
 
-(deftest ^{:stratum 2} test-a-grep-after-a-write-sees-the-write
-  (let [source (str (fs/create-temp-dir)) worktree (str (fs/create-temp-dir))]
+(deftest ^{:stratum 2} test-a-look-after-a-change-sees-the-change
+  (let [source (str (fs/create-temp-dir)) worktree (str (fs/create-temp-dir))
+        change {"context_write" #(context-cache/handle-context-write
+                                  {"path" "notes.txt" "content" "after the edit"})
+                "context_edit"  #(context-cache/handle-context-edit
+                                  {"path" "notes.txt" "old_string" "work" "new_string" "edit"})}]
     (spit (str source "/notes.txt") "before the work")
-    (spit (str worktree "/notes.txt") "after the work")
     (try
-      (testing "given a worktree session's write → no backend's grep finds the replaced text, and each finds the new text"
-        (let [sees-the-write {:finds-the-replaced-text? false :finds-the-new-text? true}]
-          (is (= {:claude sees-the-write :codex-command-line sees-the-write
-                  :codex-file sees-the-write :cursor-file sees-the-write}
-                 (through-each-server :implementer {:workdir worktree :source-root source}
-                                      write-then-grep)))))
+      (doseq [[tool change!] change]
+        (testing (str "given a worktree session's " tool " → every backend reads and finds the new text, and none finds the replaced text")
+          (let [sees-the-change {:reads "after the edit" :finds-the-replaced-text? false :finds-the-new-text? true}]
+            (is (= {:claude sees-the-change :codex-command-line sees-the-change
+                    :codex-file sees-the-change :cursor-file sees-the-change}
+                   (through-each-server :implementer {:workdir worktree :source-root source}
+                                        (fn []
+                                          (spit (str worktree "/notes.txt") "after the work")
+                                          (change-then-look change!))))))))
       (finally (run! fs/delete-tree [source worktree])))))
 
 ;------------------------------------------------------------------------------ Rich Comment
