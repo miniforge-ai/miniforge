@@ -35,6 +35,7 @@
   "When an answer cannot be recorded, start no more judge calls, say why, and exit 1. The next scan would pay for the same files again"
   "The repository's `.miniforge/config.edn` may name `:repo/scan-globs`. With them the scan judges only paths that match one. Set them for this repository to its Clojure sources and tests under `components`, `bases` and `projects`"
   "The repository key for `ledger-dir` is what `dag-executor.scratch-gc-queue/repo-key` gives, the same for all worktrees of a clone. Export `repo-key` from the dag-executor interface. A directory outside any Git repository tracks no file, so there is nothing to judge"
+  "Name every path from the root of the work tree, in the ledger and in the report, as a run does. `selection/tracked-paths` names them from the directory it is given, so a scan of a directory below the root would judge its files a second time under other names. Given such a directory, judge and report only the files under it. The repository's config file is the one at the root, and its globs match paths from there"
   "Read files as `judge/analyze-file-in-repo` does, with `scanner/read-in-repo`: never through a symbolic link, and only files Git tracks"
   "Files of the size limit or more are not judged. Print their number"
   "The scan was the only caller of `analyze-rules-parallel`, `analyze-rule` and `select-files-for-rule`. Remove what is left without one, `:max-files-per-rule` included, with its tests"
@@ -48,6 +49,7 @@
   "The scan prints how many files it judged, how many are still due and how many are too large"
   "A rule whose enforcement is :warn or :audit is not judged"
   "With `:repo/scan-globs [\"src/**\"]`, a file outside `src` is not judged"
+  "After a scan of the whole repository, a scan of a directory below its root makes no judge call, and reports the findings of the files under that directory only, with the same paths"
   "A judge failure leaves the file due and the scan incomplete"
   "With 4 files due, `--max-files 2` and a judge that fails for the first two by path, the second scan judges the other two, and the third tries the first two again"
   "When the ledger directory cannot be written, the scan starts no judge call after those already running, and exits 1"]

@@ -69,7 +69,8 @@ write to the operator's home directory, and a stored verdict must not pass a cha
 `mf scan --semantic` judges the files that are due, up to a limit per pass, and reports
 every finding the ledger holds for the current files. It uses the rules the gate acts on,
 so a repository the scan finds clean is ready for strict mode. It says how many files are
-still due.
+still due. The ledger names each file by its path from the repository's root, as a run
+does, whichever directory the scan is given.
 
 The files that were sent to the judge longest ago go first, and those never sent before
 them. A file the judge fails for stays due and goes to the back, so a few files that always
@@ -81,8 +82,9 @@ fail cannot keep the scan from the rest.
 would make for a few files. With `--fix` it starts a normal run for it, which goes through
 all gates and opens a PR. It starts none while an earlier hygiene PR is open or another
 pass is fixing the same repository on that machine, and it does not try a finding twice
-until the file or the rule changes. The report works for any path, `--fix` only from the
-root of the repository it fixes. One call is one pass, so cron can drive it.
+until the file or the rule changes. It leaves out files with uncommitted changes, which the
+run would not see. The report works for any path, `--fix` only from the root of the
+repository it fixes. One call is one pass, so cron can drive it.
 
 ## Cost
 
