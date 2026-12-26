@@ -4,19 +4,19 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix: give 31 Clojure and Babashka sources the project header
+# fix: give 32 Clojure and Babashka sources the project header
 
 ## Overview
 
 Rule 810 (`project/header-copyright`) gives the header and copyright
-owner the project's sources carry; 4969 Clojure files under
-`components/`, `bases/` and `projects/` have it. 71 do not: 25 carry a
-short block that attributes copyright to `miniforge.ai`, which 810
-lists as invalid, and 46 have no header.
+owner the project's sources carry; 5099 Clojure files under
+`components/`, `bases/` and `projects/` have it on main (d4ce04d7fa).
+72 do not: 25 carry a short block that attributes copyright to
+`miniforge.ai`, which 810 lists as invalid, and 47 have no header.
 
-This PR gives 27 of them the 17-line header the others use, the same
+This PR gives 28 of them the 17-line header the others use, the same
 text as `bases/cli/.../app_config.clj`: 15 of the short blocks are
-replaced, and 12 files get the header before their `ns` form. Only
+replaced, and 13 files get the header before their `ns` form. Only
 header comment lines change.
 
 The other 44 wait, listed below.
@@ -36,13 +36,13 @@ The header names the owner and the license on every source.
 1. 15 files: the 13-line `Copyright 2025 miniforge.ai` block becomes the
    17-line header. Its license lines are the header's last 12, so each
    diff replaces one line with five.
-2. 12 files: the header is added before line 1.
+2. 13 files: the header is added before line 1.
 3. Four `.bb` scripts: the header is added after the `#!/usr/bin/env bb`
    line, with a blank line before the script's own opening comment. The
    hook's stratum and clj-kondo steps read `.clj`, `.cljc`, `.cljs` and
    `.edn` files only.
 4. Every changed line starts with `;;`, apart from those four blank
-   lines. No file had generated, vendored or third-party code: all 71
+   lines. No file had generated, vendored or third-party code: all 72
    are `ai.miniforge` namespaces added by commits in this repository,
    and the four scripts are this repository's own.
 
@@ -135,21 +135,26 @@ text.
 
 ## Testing Plan
 
-1. `git grep -L 'Christopher Lester'` over the `.clj` and `.cljc` files
-   in `components/`, `bases/` and `projects/`: 71 on main, 44 on this
-   branch, exactly the 44 listed above.
+1. Files with no `;; Copyright 2025-2026 Christopher Lester` line, over
+   the `.clj` and `.cljc` files in `components/`, `bases/` and
+   `projects/`: 72 on main, 44 on this branch, exactly the 44 listed
+   above. A search for the name alone finds 71 on main:
+   `release_executor/core.clj` holds it in a string, the PR doc header
+   it writes, but has no header of its own.
 2. Every changed file read with edamame (`:read-eval false`), main
    against this branch: the same multiset of top-level forms, with
    regexes, auto gensyms, reader conditionals, tagged literals and
-   non-position metadata compared. 27 files, 284 forms, 0 different. A
+   non-position metadata compared. 27 files, 284 forms, 0 different, before
+   `release_executor/core.clj` was added. That file below its new 17
+   lines is byte for byte the same as on main. A
    copy with a changed `:stratum` label, a renamed `defn` and an added
    form gave 3 files different, so the comparison sees such changes.
-3. `bb lint:stratum-files` over the 27 files exits 0 and changes none
+3. `bb lint:stratum-files` over the 28 files exits 0 and changes none
    of them.
-4. clj-kondo reports nothing on the 27 files.
-5. `git grep -L 'Christopher Lester'` over every `.clj`, `.cljc` and
-   `.bb` file: 58 on the first commit, 54 with the scripts, the 44, the
-   4 waiting files outside them, and the 6 vendored ones.
+4. clj-kondo reports nothing on the 28 files.
+5. Files with no header line, over every `.clj`, `.cljc` and `.bb`
+   file on this branch: 54, the 44, the 4 waiting files outside them,
+   and the 6 vendored ones.
 6. The four scripts read with edamame, before and after: the same
    number of top-level forms and the same printed forms in each.
 7. `bb lint:stratum-files` on the four waiting `.clj` files with the
@@ -161,7 +166,7 @@ Comments only.
 
 ## Related Issues/PRs
 
-1. `docs/pr-doc-headers`: the 810 header for 26 PR docs.
+1. #3378 (merged): the 810 header for 26 PR docs.
 
 ## Checklist
 
