@@ -4,6 +4,8 @@
 (ns ai.miniforge.workflow-identity.registration
   "One immutable admission record per workflow UUID. Execution-grant owns live fencing."
   (:require [ai.miniforge.workflow-identity.inputs :as inputs]
+            [ai.miniforge.workflow-identity.recovery :as recovery]
+            [ai.miniforge.workflow-identity.schema :as schema]
             [ai.miniforge.workflow-identity.seal :as seal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,23 +37,47 @@
       (when (and (= 2 revision) (seal/verified-claims controller subject entry))
         entry))))
 
-(defn- ^{:stratum 1} reserve! [{:keys [store ledger]} id]
-  (= 1 (:ledger/revision ((:write-entry! ledger) store (slot id) nil {:workflow/id id :state :reserved}))))
+(defn- ^{:stratum 1} write! [{:keys [store ledger] :as controller} claims consume! verify]
+  (let [id (:workflow/id claims)
+        key (slot id)]
+    (when (and (= (:tenant/id controller) (:tenant/id claims))
+               (= (:authority/root-id controller) (:authority/root-id claims))
+               (qualified? controller)
+               (= 1 (:ledger/revision ((:write-entry! ledger) store key nil {:workflow/id id :state :reserved})))
+               (true? (consume!)))
+      (when-let [signed (seal/issue controller (str (java.time.Instant/now)) claims)]
+        (let [subject (expected controller id (:identity/digest signed))]
+          (when (and (= claims (verify subject signed))
+                     (= 2 (:ledger/revision ((:write-entry! ledger) store key 1 signed))))
+            signed))))))
+
+(defn- ^{:stratum 1} verifier [controller source permit]
+  (let [{:workflow/keys [id identity-digest]} permit
+        trusted {:controller controller :subject (expected controller id identity-digest)}
+        approval (select-keys permit [:authorization/id :checkpoint/digest])]
+    (fn [subject signed]
+      (recovery/verified-claims {:source trusted :authorization approval
+                                 :destination {:controller controller :subject subject}}
+                                source signed))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} register!
   "Consume the UUID before signing. A crash or uncertain acknowledgement never allows reissue."
-  [{:keys [store ledger] :as controller} claims]
-  (let [id (:workflow/id claims)]
-    (when (and (inputs/issuable? claims)
-               (= (:tenant/id controller) (:tenant/id claims))
-               (= (:authority/root-id controller) (:authority/root-id claims))
-               (qualified? controller) (reserve! controller id))
-      (when-let [signed (seal/issue controller (str (java.time.Instant/now)) claims)]
-        (when (and (seal/verified-claims controller (expected controller id (:identity/digest signed)) signed)
-                   (= 2 (:ledger/revision ((:write-entry! ledger) store (slot id) 1 signed)))
-                   (= signed (lookup controller id)))
-          signed)))))
+  [controller claims]
+  (when (inputs/issuable? claims)
+    (when-let [signed (write! controller claims (constantly true) (partial seal/verified-claims controller))]
+      (when (= signed (lookup controller (:workflow/id claims))) signed))))
+
+(defn ^{:stratum 2} register-recovery!
+  "Only the qualified recovery coordinator supplies the permit and the one-shot consumption."
+  [controller source permit consume!]
+  (let [id (:destination/id permit)
+        claims (assoc (:identity/claims source) :workflow/id id :identity/recovery-of (dissoc permit :destination/id))]
+    (when (and (= :governed (:execution/mode claims)) (schema/claims? claims)
+               (= (:identity/digest source) (:workflow/identity-digest permit))
+               (= source (lookup controller (:workflow/id permit))))
+      (when-let [signed (write! controller claims consume! (verifier controller source permit))]
+        (when (= signed (lookup controller id)) signed)))))
 
 (comment (lookup {} (random-uuid)))

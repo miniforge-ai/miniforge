@@ -105,6 +105,12 @@
    cannot be read there (`git-change/capsule-file-head`)."
   git-change/capsule-file-head)
 
+(def ^{:stratum 0} capsule-file-bytes
+  "(capsule-file-bytes ctx path max-bytes): the same read as
+   `capsule-file-head`, as the bytes PATH holds rather than their decoded
+   text, so a caller counts what was read (`git-change/capsule-file-bytes`)."
+  git-change/capsule-file-bytes)
+
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates
 (def ^{:stratum 0 :malli/schema [:=> [:cat [:maybe :map]] :boolean]} passed?

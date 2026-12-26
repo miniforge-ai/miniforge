@@ -104,8 +104,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} cluster-info [kubectl-path]
-  (let [reply (run-kubectl kubectl-path "cluster-info" "--request-timeout=5s")]
+(defn ^{:stratum 2} cluster-info
+  "Whether `kubectl cluster-info` answers. With LEFT-MS, the time left
+   before the run's deadline, kubectl is stopped by then, and with none
+   left it does not run: the cluster counts as unavailable (N11 §2.2).
+   Without, kubectl runs unbounded, as before."
+  [kubectl-path left-ms]
+  (let [args  ["cluster-info" "--request-timeout=5s"]
+        reply (cond
+                (nil? left-ms)     (apply run-kubectl kubectl-path args)
+                (not (pos? left-ms)) {:exit 1 :out "" :err (messages/t :descriptor/probe-deadline-passed)}
+                :else              (apply run-kubectl-bounded kubectl-path left-ms nil args))]
     (if (zero? (:exit reply))
       {:available? true
        :cluster-info (subs (:out reply) 0 (min diagnostic-limit (count (:out reply))))}

@@ -37,6 +37,20 @@
 
 (def ^{:stratum 0} pid "4242.100")
 
+(def ^{:stratum 0} deref-wait-ms
+  "How long a test waits for work to finish. On a host that runs other suites
+   a placement takes many seconds; a passing test never waits this long."
+  60000)
+
+(def ^{:stratum 0} readiness-wait-ms
+  "How long the runtime's readiness probe may take, for the same reason."
+  30000)
+
+(defn ^{:stratum 0} authority-options
+  "The part of a runner's options that builds its hosted authority."
+  [options]
+  (select-keys options [:environment :generate! :credential-ttl-seconds :readiness-wait-ms]))
+
 (defn ^{:stratum 0} with-root [f]
   (let [root (.toFile (Files/createTempDirectory "job-placement" (make-array java.nio.file.attribute.FileAttribute 0)))]
     (try (f (.getCanonicalPath root))
@@ -120,4 +134,5 @@
     {:commands commands :receipts receipts :environment controller :provider provider :pin pin
      :options {:environment controller :model-profile profile :gateway-url "https://fixture.invalid/v1"
                :credential-ttl-seconds 60 :generate! (constantly nil)
+               :readiness-wait-ms readiness-wait-ms
                :placement! (fn [_ id _ resources] (plan root id resources))}}))

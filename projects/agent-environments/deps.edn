@@ -11,12 +11,16 @@
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/sandbox-definition {:local/root "../../components/sandbox-definition"}
         ai.miniforge/relation-checker {:local/root "../../components/relation-checker"}
+        ai.miniforge/sandbox-data {:local/root "../../components/sandbox-data"}
+        ai.miniforge/sandbox-admin {:local/root "../../components/sandbox-admin"}
         ai.miniforge/agent-worker {:local/root "../../components/agent-worker"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/artifact {:local/root "../../components/artifact"}
         ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
+        ai.miniforge/identity-federation {:local/root "../../components/identity-federation"}
         ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
         ai.miniforge/job-contract {:local/root "../../components/job-contract"}
+        ai.miniforge/sandbox-admission {:local/root "../../components/sandbox-admission"}
         ai.miniforge/job-runner {:local/root "../../components/job-runner"}
         ai.miniforge/job-runner-environment {:local/root "../../components/job-runner-environment"}
         ai.miniforge/config {:local/root "../../components/config"}
@@ -49,8 +53,10 @@
  ;; Cross-process tests start their own JVMs, so they run under
  ;; `bb test:integration`, not Polylith's :test alias.
  :aliases {:integration {:extra-paths ["test" "test-resources"]
-                         :extra-deps {ai.miniforge/job-service {:local/root "../../components/job-service"}
+                         :extra-deps {ai.miniforge/hosting-target {:local/root "../../components/hosting-target"}
+                                      ai.miniforge/job-service {:local/root "../../components/job-service"}
                                       ai.miniforge/qualification {:local/root "../../components/qualification"}}}
            ;; Real-cluster tests for the Kubernetes provider; `bb test:kind` runs
            ;; them, CI does not.
-           :kind {:extra-paths ["test" "test-resources" "kind"]}}}
+           :kind {:extra-paths ["test" "test-resources" "kind"]
+                  :extra-deps {ai.miniforge/hosting-target {:local/root "../../components/hosting-target"}}}}}

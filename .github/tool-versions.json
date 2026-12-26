@@ -2,9 +2,9 @@
   "deps-clj": "1.12.4.1618",
   "deps-clj-windows-amd64-sha256": "4226e2570f7f32d925b34808e738ace8fd4f90af9b921b61dcb87ebc1ca9f2d5",
   "clojure-cli": "1.12.6.1673",
-  "babashka": "1.13.229",
-  "babashka-linux-amd64-static-sha256": "64fb984991c6e68f44e8a9391176a9bb411f9b9ae9959a6bca5307c75a7414da",
-  "babashka-windows-amd64-sha256": "eda55ef005e99503f6be97966f9a956f348f29affc7b2df9142d3fc6d239c855",
+  "babashka": "1.13.232",
+  "babashka-linux-amd64-static-sha256": "37fac9e46e36c6675a91154f047c19d5924085c9f9b99c93f602db6c3671e571",
+  "babashka-windows-amd64-sha256": "27ab362e4aeed5bf422458bcc4196d9af468486b0aa2ad85a64d84d5f9394cd4",
   "clj-kondo": "2026.10.26",
   "markdownlint-cli": "0.50.0",
   "opencode": "1.18.30"

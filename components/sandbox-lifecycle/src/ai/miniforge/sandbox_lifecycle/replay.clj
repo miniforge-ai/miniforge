@@ -1,0 +1,62 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-lifecycle.replay
+  "Build a complete result from one authorized operation read. The source
+   holds its read boundary through the final permission check. Check scope,
+   each item or projection, and the complete response including derived fields."
+  (:require
+   [ai.miniforge.sandbox-lifecycle.cursor :as cursor]
+   [ai.miniforge.sandbox-lifecycle.window :as window]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} visible? [context state allowed?]
+  (and (cursor/binding? context) (= (:stream context) (:scope state)) (true? (allowed? (:scope state)))))
+
+(defn- ^{:stratum 0} result [custody context page]
+  (if-let [position (:through page)]
+    (if-let [token (cursor/issue custody context position)]
+      {:events (:events page) :nextCursor token}
+      :unavailable)
+    page))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} page [custody context state token allowed?]
+  (if (visible? context state allowed?)
+    (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
+      (let [response (result custody context (window/page state position 100 allowed?))]
+        (if (and (or (not (map? response)) (true? (allowed? response)))
+                 (visible? context state allowed?))
+          response
+          :forbidden))
+      :invalid)
+    :forbidden))
+
+(defn ^{:stratum 1} snapshot [custody context state projection allowed?]
+  (if (and (visible? context state allowed?) (true? (allowed? projection)))
+    (if-let [token (cursor/issue custody context (:high state))]
+      (let [id (get-in context [:stream "operationId"])
+            response (assoc projection :position (:high state) :cursor token
+                            :operationRevision (:revision state) :operationId id
+                            :eventsUrl (str "/v1/operations/" id "/events"))]
+        (if (and (true? (allowed? response)) (visible? context state allowed?))
+          response
+          :forbidden))
+      :unavailable)
+    :forbidden))
