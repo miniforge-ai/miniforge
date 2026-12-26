@@ -21,10 +21,11 @@
    [ai.miniforge.sandbox-admin.answers :as answers]
    [ai.miniforge.sandbox-admin.client :as client]
    [ai.miniforge.sandbox-admin.request :as request]
+   [ai.miniforge.sandbox-admin.schema :as schema]
    [ai.miniforge.sandbox-admin.view.environments :as environments]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} listing [{:keys [session query] :as context}]
-  (answers/shown context (client/environments session (:cursor (request/accepted [:map [:cursor {:optional true} [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]] query)))
+  (answers/shown context (client/environments session (:cursor (request/accepted [:map [:cursor {:optional true} schema/Reference]] query)))
          environments/listing))

@@ -46,9 +46,12 @@
 (defn ^{:stratum 2} listing [{:keys [now scope]} {:keys [environments nextCursor]}]
   (parts/page
    {:scope scope :title (t :nav/environments) :current :environments}
-   (if (seq environments)
+   (cond
+     (seq environments)
      [:table.environments
       [:thead [:tr (map column [:column/environment :column/owner :column/lifetime :column/status])]]
       [:tbody (map (partial row now) environments)]]
+
+     (nil? nextCursor)
      (parts/panel (t :empty/environments) [:p (t :empty/environments-help)]))
    (when nextCursor [:p [:a {:href (str "/?cursor=" nextCursor)} (t :list/more)]])))

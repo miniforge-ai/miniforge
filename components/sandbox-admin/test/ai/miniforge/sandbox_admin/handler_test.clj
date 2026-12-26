@@ -56,6 +56,16 @@
       (browser/visit app (str "/?" query))
       (is (= path (:path (last (:calls @store)))) query))))
 
+(deftest ^{:stratum 0} a-further-page-is-linked-and-never-called-empty
+  (let [[store _] (browser/opened)
+        answers {"/v1/capabilities" (:capabilities @store) "/v1/environments" {:environments [] :nextCursor "page-2"}}
+        app (portal/handler {:origin browser/origin
+                             :authenticate (constantly {:request! (fn [{:keys [path]}] {:status 200 :body (answers path)})})})
+        page (browser/visit app "/")]
+    (is (= 200 (:status page)))
+    (is (browser/shows? page "href=\"/?cursor=page-2\""))
+    (is (not (browser/shows? page "No environments")))))
+
 (deftest ^{:stratum 0} service-text-cannot-become-markup
   (let [[_ app] (browser/opened (assoc samples/environment :name "<img src=x onerror=alert(1)>"))
         page (browser/visit app "/")]
