@@ -105,6 +105,10 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    tests, 1380 assertions, 0 failures, 0 errors. The Podman test ran
    against both local images in 5949 ms and left no
    `mf-capsule-config-` container.
+5. After merging #3387's head 2a5a1ef859, the trusted `PATH`: the same
+   namespaces and `capsule-path-integration-test`, 324 tests, 1402
+   assertions, 0 failures, 0 errors. The config check's Podman test took
+   2820 ms and the `PATH` one 4118 ms, and neither left a container.
 
 ## Deployment Plan
 
