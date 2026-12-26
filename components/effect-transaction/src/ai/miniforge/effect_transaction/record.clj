@@ -86,6 +86,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} confirm-unowned! [dir expected]
+  (let [refuse #(unresolved (msg/t :reconcile/no-answer) {})]
+    (if (and (string? dir) (.isAbsolute (java.io.File. ^String dir)) (neg? (.indexOf ^String dir (int 0)))
+             (map? expected) (not (record? expected)) (not (sorted? expected))
+             (not (contains? expected :effect/owner-store-id)) (uuid? (:effect/id expected)))
+      (anomaly/let-ok [published (store/read-record dir (:effect/id expected))]
+        (if (and (valid? published) (not (contains? published :effect/owner-store-id)) (= published expected))
+          (store/confirm-exact! dir published)
+          (refuse)))
+      (refuse))))
+
 (defn ^{:stratum 1} next-record [t changes now]
   (assoc (merge t changes) :effect/updated-at (normalize-instant now)))
 
