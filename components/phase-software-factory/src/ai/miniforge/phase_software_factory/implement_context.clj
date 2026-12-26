@@ -270,9 +270,34 @@
         (phase/load-files-in-scope worktree-path files-in-scope))))
 
 (defn ^{:stratum 0} git-command
-  "The command line that runs git with ARGS, each quoted, in a capsule."
+  "The command line that runs git with ARGS, each quoted, in a capsule.
+   Two options come before them. `--no-optional-locks`, git's form of
+   GIT_OPTIONAL_LOCKS=0 (git 2.15 and later), keeps `status` from writing
+   the refreshed index, which runs a post-index-change hook an earlier
+   round may have installed; the hook could change the checkout after
+   status read it clean. `--no-replace-objects` reads the commits and
+   trees the ids name, not the replacements a refs/replace ref gives them."
   [args]
-  (str/join " " (cons "git" (map agent/shell-quote args))))
+  (str/join " " (cons "git" (map agent/shell-quote (concat ["--no-optional-locks" "--no-replace-objects"] args)))))
+
+(def ^{:stratum 0} host-status-args
+  "`checkout/status-args` with untracked files left out: the pack reads
+   only the commit's tracked files (`repo-index/build-index` lists HEAD's
+   tree). Its other options keep config from hiding a tracked change, a
+   file mode or a submodule's commit included, as in the capsule."
+  (replace {"--untracked-files=normal" "--untracked-files=no"} checkout/status-args))
+
+(defn ^{:stratum 0} replace-ref-base
+  "The ref namespace a git that inherits ENV reads replacement refs from,
+   as git reads it: GIT_REPLACE_REF_BASE, else refs/replace/."
+  [env]
+  (get env "GIT_REPLACE_REF_BASE" "refs/replace/"))
+
+(defn ^{:stratum 0} process-env
+  "This process's environment, which `repo-index/build-index`'s git
+   inherits. A function so tests can supply one."
+  []
+  (System/getenv))
 
 (defn ^{:stratum 0} clean-commit
   "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
@@ -301,12 +326,16 @@
   "The commit the host worktree at `worktree-path` is checked out at, or
    nil when a tracked file there differs from it or git cannot say. The
    pack reads only the commit's tracked files (`repo-index/build-index`
-   lists HEAD's tree), so an untracked file does not count. An index entry
-   marked skip-worktree or assume-unchanged counts as a change, as in
-   `capsule-head`."
+   lists HEAD's tree), so an untracked file does not count
+   (`host-status-args`). An index entry marked skip-worktree or
+   assume-unchanged counts as a change, as in `capsule-head`. So does a
+   replacement ref in the namespace `repo-index`'s git reads
+   (`replace-ref-base`), or a git that cannot list them: that git would
+   read another commit's tree than the one status compares."
   [worktree-path]
-  (when (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
-    (clean-commit (host-git worktree-path "status" "--porcelain=v2" "--branch" "--untracked-files=no"))))
+  (when (and (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
+             (= "" (host-git worktree-path "for-each-ref" "--count=1" (replace-ref-base (process-env)))))
+    (clean-commit (apply host-git worktree-path host-status-args))))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
@@ -314,15 +343,16 @@
    the governed CTX runs in. Both sides run `git hash-object
    --no-filters`, so the ids are of the bytes on disk, whatever either
    side's checkout filters did. A pack with no files matches; a git that
-   fails on either side, for a missing file too, does not."
+   fails on either side, for a missing file too, does not. The host is
+   hashed only once the capsule gave its ids, so a capsule that failed
+   adds no host deadline."
   [ctx worktree-path pack-ctx]
   (let [paths (pack-paths pack-ctx)]
     (or (empty? paths)
         (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path)
-                                   (str/join " " (into ["git" "hash-object" "--no-filters" "--"]
-                                                       (map agent/shell-quote paths))))
-              host    (apply host-git worktree-path "hash-object" "--no-filters" "--" paths)]
-          (boolean (and capsule (= capsule host)))))))
+                                   (git-command (into ["hash-object" "--no-filters" "--"] paths)))]
+          (boolean (and capsule
+                        (= capsule (apply host-git worktree-path "hash-object" "--no-filters" "--" paths))))))))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest

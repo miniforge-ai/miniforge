@@ -67,14 +67,16 @@
 (defn- ^{:stratum 0} host-git-at
   "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
    files hash to BLOBS, whose status lists ENTRIES (`status-at`), clean
-   by default, and whose `ls-files -v` prints INDEX. A nil HEAD or BLOBS
-   is a git that fails."
-  [head blobs & {:keys [entries index] :or {entries "" index "H src/a.clj"}}]
+   by default, whose `ls-files -v` prints INDEX, and whose replacement refs
+   are REPLACE-REFS, none by default. A nil HEAD, BLOBS or REPLACE-REFS is
+   a git that fails."
+  [head blobs & {:keys [entries index replace-refs] :or {entries "" index "H src/a.clj" replace-refs ""}}]
   (fn [_worktree-path & args]
     (cond
       (some #{"ls-files"} args)      index
+      (some #{"for-each-ref"} args)  replace-refs
       (= "hash-object" (first args)) blobs
-      (= "status" (first args))      (when head
+      (some #{"status"} args)        (when head
                                        (str "# branch.oid " head "\n# branch.head main"
                                             (when (seq entries) (str "\n" entries))))
       :else                          nil)))
@@ -98,7 +100,7 @@
         {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n" entries)}}
         {:ok? true :data {:exit-code 128 :stdout ""}})
 
-      (str/starts-with? command "git hash-object --no-filters -- ")
+      (str/includes? command "'hash-object'")
       (if blobs
         {:ok? true :data {:exit-code 0 :stdout (str blobs "\n")}}
         {:ok? true :data {:exit-code 128 :stdout ""}})
@@ -218,13 +220,23 @@
     (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
                   release-executor/run-bounded (fn [args opts]
                                                  (reset! seen [args opts])
-                                                 {:exit 0 :out (str (status-at host-sha "") "\n")})]
+                                                 {:exit 0 :out (if (some #{"for-each-ref"} args)
+                                                                 ""
+                                                                 (str (status-at host-sha "") "\n"))})]
       (is (= host-sha (impl-context/host-head "/host/worktree")))
       (testing "given a git hook's GIT_DIR in the environment → host git runs with
                 `release-executor/local-git-env`, which drops it"
         (is (= {"PATH" "/usr/bin"} (:env (second @seen)))))
       (testing "given the worktree's shared config → fsmonitor off, so status starts no program it names"
-        (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false" "status"] (take 6 (first @seen)))))
+        (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false"] (take 5 (first @seen)))))
+      (testing "given a config that hides a file mode or a submodule's commit → status
+                lists both, and leaves untracked files out"
+        (let [argv (vec (first @seen))]
+          (is (some #{"status"} argv))
+          (is (some #{["-c" "core.fileMode=true"]} (partition 2 1 argv)))
+          (is (some #{"--ignore-submodules=none"} argv))
+          (is (some #{"--untracked-files=no"} argv))
+          (is (not-any? #{"--untracked-files=normal"} argv))))
       (testing "given a status that refreshes the index → GIT_OPTIONAL_LOCKS=0, so it
                 writes no index and runs no index hook"
         (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env (second @seen)))))
@@ -238,6 +250,31 @@
         (is (= :capsule (impl-context/context-source
                          (governed-ctx "/host/worktree" (capsule (atom []) nil "")) "/host/worktree")))
         (is (zero? @host-calls))))))
+
+(deftest ^{:stratum 1} test-a-host-replacement-ref-counts-as-a-change
+  (testing "given a host with a replacement ref, which repo-index's git would
+            resolve to another commit's tree, or a ref listing that fails → the capsule"
+    (doseq [refs ["deadbeef commit\trefs/replace/deadbeef" nil]]
+      (with-redefs [impl-context/host-git (host-git-at host-sha nil :replace-refs refs)]
+        (is (= :capsule (impl-context/context-source
+                         (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
+            (pr-str refs)))))
+  (testing "given GIT_REPLACE_REF_BASE → the namespace git reads, else refs/replace/"
+    (is (= "refs/other/" (impl-context/replace-ref-base {"GIT_REPLACE_REF_BASE" "refs/other/"})))
+    (is (= "refs/replace/" (impl-context/replace-ref-base {})))))
+
+(deftest ^{:stratum 1} test-each-capsule-probe-takes-no-optional-lock-and-no-replacement
+  (testing "given a governed run's probes → every capsule git runs with
+            --no-optional-locks, so status writes no index and runs no index
+            hook, and --no-replace-objects, so it reads the objects the ids name"
+    (let [calls (atom [])
+          ctx   (governed-ctx "/host/worktree" (capsule calls host-sha ""))]
+      (with-redefs [impl-context/host-git (host-git-at host-sha blob-a)]
+        (is (= :worktree (impl-context/context-source ctx "/host/worktree")))
+        (is (true? (impl-context/pack-matches-capsule? ctx "/host/worktree" host-pack))))
+      (is (= 3 (count @calls)))
+      (is (every? #(str/starts-with? % "git '--no-optional-locks' '--no-replace-objects' ") @calls)
+          (pr-str @calls)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -347,7 +384,18 @@
         (is host-pack-built?)
         (is (= :capsule context-source))
         (is (nil? (:task/repo-map task)))
-        (is (some #{"git hash-object --no-filters -- 'src/a.clj'"} @calls))))
+        (is (some #{"git '--no-optional-locks' '--no-replace-objects' 'hash-object' '--no-filters' '--' 'src/a.clj'"}
+                  @calls))))
+    (testing "given a capsule whose hash-object fails → the host is not hashed"
+      (let [hashed (atom 0)
+            host   (host-git-at host-sha blob-a)]
+        (with-redefs [impl-context/host-git (fn [path & args]
+                                              (when (= "hash-object" (first args)) (swap! hashed inc))
+                                              (apply host path args))]
+          (is (false? (impl-context/pack-matches-capsule?
+                       (governed-ctx "/host/worktree" (capsule (atom []) host-sha "" :blobs nil))
+                       "/host/worktree" host-pack)))
+          (is (zero? @hashed)))))
     (testing "given a hash-object that fails on the host, in the capsule, or on
               both → no match, so the pack is not used"
       (doseq [[capsule-blobs host-blobs] [[blob-a nil] [nil blob-a] [nil nil]]]
