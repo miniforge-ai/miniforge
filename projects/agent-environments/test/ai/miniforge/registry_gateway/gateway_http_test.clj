@@ -19,7 +19,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
-   [java.io ByteArrayInputStream ByteArrayOutputStream InputStream IOException]
+   [java.io ByteArrayOutputStream InputStream IOException]
    [java.net InetSocketAddress Socket SocketTimeoutException URI]
    [java.time Instant]
    [java.util Arrays]
@@ -372,15 +372,16 @@
 (deftest ^{:stratum 2} layers-of-unstated-length-arrive-test
   (testing "given a layer sent in chunks, as image clients do, then finished → it is stored"
     (with-gateway
-      (fn [gateway _]
+      (fn [gateway registry]
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
               content (.getBytes "chunked layer" "UTF-8")
               uri (http/uri-of (str prefix "app"))
               next-of (fn [answer] (str "http://" (:host gateway) (header answer "Location")))
               begun (http/send! credential "POST" (str uri "/blobs/uploads/"))
-              sent (http/send! credential "PATCH" (next-of begun) (ByteArrayInputStream. content))
+              sent (http/send! credential "PATCH" (next-of begun) [content])
               ended (http/send! credential "PUT" (str (next-of sent) "&digest=" (http/digest-of content)))]
           (is (= [202 202 201] (map #(.statusCode %) [begun sent ended])))
+          (is (some #(= ["chunked"] (vec (get % "transfer-encoding"))) @(:seen registry)) "the registry was told no length")
           (is (Arrays/equals content ^bytes (.body (http/send! credential "GET" (next-of ended))))))))))
 
 (deftest ^{:stratum 2} manifest-types-pass-both-ways-test
