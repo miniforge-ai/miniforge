@@ -25,7 +25,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} plain? [value]
-  (and (map? value) (not (record? value))))
+  (and (map? value) (not (record? value)) (every? keyword? (keys value))))
 
 (def ^{:stratum 0} Label [:and :string [:fn (complement str/blank?)]])
 

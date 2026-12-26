@@ -97,18 +97,24 @@
         both (assoc-in enrollment [:sources source] (assoc trust :verification-keys {(protocol/key-id other-custody) other-custody}))
         live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
         assertion-b (assertion other-custody (assoc facts :issuer secondary))
-        qualify (fn [update-a updated]
+        qualify (fn [check-id update-a updated]
                   (let [proof (assertion custody update-a)]
-                    (federation/qualify evaluation both (-> updated (confirmed proof) (confirmed assertion-b))
+                    (federation/qualify check-id both (-> updated (confirmed proof) (confirmed assertion-b))
                                         [proof assertion-b])))
-        before (qualify facts live)
-        removed (qualify (assoc facts :revision 8 :groups #{})
-                         (-> live (update :revision inc) (assoc-in [:sources [issuer subject] :watermark] 8)))
+        before (qualify evaluation facts live)
+        next-id (random-uuid)
+        withdrawn (assoc facts :revision 8 :groups #{})
+        refreshed (-> live
+                      (update :revision inc)
+                      (assoc-in [:sources [issuer subject] :watermark] 8)
+                      (assoc-in [:sources [issuer subject] :confirmed-for] next-id))
+        removed (qualify next-id withdrawn (assoc-in refreshed [:sources source :confirmed-for] next-id))
         actor (get-in both [:identity :identity/principal])]
     (is (= :allow (check-access (:snapshot before) actor :sandbox/read environment)))
+    (is (anomaly/anomaly? (qualify next-id withdrawn refreshed)))
     (is (= :deny (check-access (:snapshot removed) actor :sandbox/read environment)))
     (is (= #{[secondary "developers"]} (get-in removed [:snapshot :assignments [:tenant person]])))
-    (is (anomaly/anomaly? (qualify facts (assoc-in live [:sources [issuer subject] :watermark] 8))))
+    (is (anomaly/anomaly? (qualify evaluation facts (assoc-in live [:sources [issuer subject] :watermark] 8))))
     (is (anomaly/anomaly? (federation/qualify evaluation both (confirmed live assertion-b) [assertion-b])))))
 
 (deftest ^{:stratum 2} outage-and-temporary-elevation
@@ -228,4 +234,10 @@
   (let [proof (assertion custody facts)
         wrap #(into (->UntrustedMap) %)]
     (doseq [bad [(wrap proof) (update proof :claims wrap) (update proof :signature wrap)]]
+      (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
+
+(deftest ^{:stratum 2} reject-incompatible-map-keys
+  (let [proof (assertion custody facts)
+        invalid (sorted-map "issuer" issuer)]
+    (doseq [bad [invalid (assoc proof :claims invalid) (assoc proof :signature invalid)]]
       (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
