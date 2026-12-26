@@ -44,12 +44,13 @@
 (defn ^{:stratum 0} unowned
   "Repositories just outside `credential`'s prefix, which no run owns: one
    whose name begins with the prefix's text, the tenant's own level, and
-   the registry's top level."
+   the registry's top level. Each holds an id of the run or its tenant, so
+   an image that the registry already has is at none of them."
   [{:credential/keys [prefix]}]
   (let [parts (str/split prefix #"/")]
     (mapv #(str/join "/" %) [(conj (pop parts) (str (peek parts) "0") "app")
                              (conj (pop parts) "app")
-                             [(first parts) "app"]])))
+                             [(first parts) (peek parts)]])))
 
 (def ^{:private true :stratum 0} near-end
   "How far from its end a secret is altered: base64 text can decode to the

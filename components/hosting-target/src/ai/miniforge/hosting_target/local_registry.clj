@@ -8,10 +8,12 @@
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.registry-http :as http]
    [ai.miniforge.hosting-target.registry-image :as image]
    [ai.miniforge.hosting-target.registry-limits :as registry-limits]
    [ai.miniforge.registry-gateway.interface :as gateway]
+   [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
    [java.time Duration Instant]))
@@ -21,11 +23,14 @@
 (defn- ^{:stratum 0} login-in
   "The registry's own login, as a client's credential, from `file`, which
    holds `user:password`. A line's end after it is not part of it, and any
-   other space is. Nil without a file."
+   other space is. Throws when it has no colon. Nil without a file."
   [file]
   (when file
-    (zipmap [:credential/username :credential/secret]
-            (str/split (str/replace (slurp file) #"\r?\n\z" "") #":" 2))))
+    ;; slurp takes a URL too, so it gets a File.
+    (let [[username secret] (str/split (str/replace (slurp (io/file file)) #"\r?\n\z" "") #":" 2)]
+      (when-not secret
+        (throw (ex-info (msg/system-t :registry/login-malformed {:file file}) {})))
+      {:credential/username username :credential/secret secret})))
 
 (defn- ^{:stratum 0} await-expiry!
   [{:credential/keys [expires-at]}]

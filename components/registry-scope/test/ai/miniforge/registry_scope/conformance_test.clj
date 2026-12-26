@@ -8,6 +8,7 @@
    [ai.miniforge.registry-scope.interface :as sut]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
    [ai.miniforge.registry-scope.memory :as memory]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -316,6 +317,16 @@
   (is (= #{:check/unowned-names-refused :check/other-host-refused :check/expired-credential-refused
            :check/unconfirmed-revocation-is-uncertain :check/issue-refused-to-others}
          (:check/unrun (outcomes #(dissoc (target) :seed! :await-expiry! :disconnect! :issue-as-other!))))))
+
+(deftest ^{:stratum 2} the-owner-puts-images-only-at-new-names-test
+  (testing "given two runs of the checks → no name gets an image from the registry's owner in both"
+    (let [seeded (fn []
+                   (let [names (atom #{})]
+                     (outcomes #(assoc (target) :seed! (fn [r] (swap! names conj r) sut/access-granted)))
+                     @names))
+          [one other] (repeatedly 2 seeded)]
+      (is (seq one))
+      (is (= #{} (set/intersection one other))))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
   (testing "given a registry whose every secret is one known text, and which answers a revocation and its owner with it → no result quotes it"

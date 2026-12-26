@@ -9,6 +9,7 @@
    [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.target :as target]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,6 +40,15 @@
     (for [check checks]
       {:check/id check :check/outcome :check/failed :check/detail detail})))
 
+(defn- ^{:stratum 0} found-and-closed
+  "What `run` found of the adapter `opened`, whose `:close!`, when it has
+   one, is called after it. When both throw, the failure of `run` is the
+   one thrown, unless only the other is fatal."
+  [run {:keys [close!] :as opened}]
+  (let [found (volatile! nil)]
+    (resource-cleanup/finish! #(vreset! found (run opened)) (or close! (constantly nil)))
+    @found))
+
 (defn- ^{:stratum 0} observed
   "What the report records beside a check: the adapter, whose it is, and
    what the check saw."
@@ -68,17 +78,13 @@
 (defn- ^{:stratum 1} outcomes
   "What `need`'s fixture found of `adapter`, opened in a directory of its
    own, one result per check. Every check fails when the adapter does not
-   open, as when it fails an assertion, which is not an Exception. Its
-   `:close!`, when it has one, is called after the checks, however they end."
+   open or close, as when it fails an assertion, which is not an Exception."
   [{:need/keys [run checks] :as need} {:adapter/keys [open settings]} directory]
   ;; Plain try (dewey 211, exemption 1): this component has no slingshot
   ;; dependency, and the catch wants the Throwable, which try+ unwraps
   ;; for an ex-info.
   (try
-    (let [{:keys [close!] :as opened} (open settings (own-directory directory need))]
-      (try
-        (run opened)
-        (finally (when close! (close!)))))
+    (found-and-closed run (open settings (own-directory directory need)))
     (catch Exception e (failed-checks checks e))
     (catch AssertionError e (failed-checks checks e))))
 

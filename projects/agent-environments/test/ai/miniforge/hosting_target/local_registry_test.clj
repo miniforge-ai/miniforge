@@ -14,6 +14,8 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [slingshot.slingshot :refer [try+]])
   (:import
+   [clojure.lang ExceptionInfo]
+   [java.io FileNotFoundException]
    [java.net ConnectException Socket]
    [java.time Instant]))
 
@@ -50,6 +52,24 @@
     (try+ (.close (Socket. ^String address (int (parse-long port)))) true
           (catch ConnectException _ false))))
 
+(deftest ^{:stratum 0} a-login-is-read-from-a-file-test
+  (fs/with-temp-dir [directory {}]
+    (let [file (str (fs/path directory "login"))]
+      (doseq [[given text secret] [["no password" "gateway:" ""] ["a password with colons" "gateway:a:b" "a:b"]]]
+        (testing (str "given a login with " given " → it is taken as it is")
+          (spit file text)
+          (is (= {:credential/username "gateway" :credential/secret secret} (#'sut/login-in file)))))
+      (testing "given a file without a colon → the adapter does not open, and the error does not repeat what it holds"
+        (spit file "secret")
+        (is (thrown-with-msg? ExceptionInfo #"^The login file \S+ does not hold user:password$"
+                              (sut/image-registry {:registry/login-file file} nil))))))
+  (testing "given a URL → it is taken for a file's name, which is not there, and nothing is asked for it"
+    (let [{:keys [url seen stop!]} (stub/registry!)]
+      (try
+        (is (thrown? FileNotFoundException (sut/image-registry {:registry/login-file url} nil)))
+        (is (= [] @seen))
+        (finally (stop!))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} the-gateway-passes-in-front-of-a-registry-test
@@ -71,12 +91,18 @@
             (is (= #{:check/expired-credential-refused} unrun))))))))
 
 (deftest ^{:stratum 1} a-check-leaves-no-gateway-of-the-last-test
-  (testing "given an adapter that made two targets → the first one's gateways stopped for the second, whose own stop when it closes"
+  (testing "given an adapter that made two targets → the first one's gateways stopped before the second's start, and those stop when it closes"
     (with-registry "gateway:only"
       (fn [{:keys [make-target close!]}]
-        (let [[before after] (doall (repeatedly 2 make-target))
-              serving? (fn [{:keys [registry other-host]}] (mapv listens? [(gateway/host registry) other-host]))]
-          (is (= [[false false] [true true]] (map serving? [before after])))
+        (let [serving? (fn [{:keys [registry other-host]}] (mapv listens? [(gateway/host registry) other-host]))
+              before   (make-target)
+              start!   gateway/start!
+              at-start (atom [])
+              ;; Asked before a new gateway can get the port of an old one.
+              after    (with-redefs [gateway/start! (fn [options] (swap! at-start conj (serving? before)) (start! options))]
+                         (make-target))]
+          (is (= [false false] (first @at-start)))
+          (is (= [true true] (serving? after)))
           (close!)
           (is (= [false false] (serving? after))))))))
 

@@ -30,12 +30,18 @@ product changes.
 3. The gateways under test wait 30 seconds for the registry, and the client 60 for an
    answer. `registry.edn` has both.
 4. An adapter can return `:close!`, and the suite calls it after the need's checks. This
-   adapter stops its last two gateways there.
+   adapter stops its last two gateways there. When the checks and `:close!` both throw,
+   the report names what the checks threw, and a fatal error still ends the run
+   (`resource-cleanup/finish!`).
 5. `registry-gateway` has a new interface function, `host`: what clients call a gateway.
    The adapter asked each gateway's `probe` before, which needs the registry.
 6. The file with the registry's login can end in a line's end. Any other space in it is
-   part of the login.
-7. `hosting-target-contract.md` and `local.edn` say how a target names the adapter.
+   part of the login. The adapter does not open when the file has no colon. A URL is not
+   fetched.
+7. `registry-scope`'s check of names that no run owns used the fixed name `app` at the
+   registry's top level. It now uses the run's id there. The registry's owner puts an
+   image at each such name, which could have replaced one that the registry held.
+8. `hosting-target-contract.md` and `local.edn` say how a target names the adapter.
 
 ### Decisions
 
@@ -52,15 +58,18 @@ product changes.
    stand-in registry. Ten pass, and the eleventh is unrun without its hook. Another test
    connects to each gateway: none listens after the next check starts, or after `:close!`.
 2. With a login the registry does not take, the checks that use a credential fail. One such
-   login is the right one with a space after it.
+   login is the right one with a space after it. A login without a colon, and a URL in
+   place of a file, open no adapter.
 3. `local_target_integration_test.clj`: the adapter without a registry fails every check in
    the suite's report.
 4. `suite_test.clj`: an adapter is closed after checks that pass, throw or fail an
-   assertion.
-5. A run of the command in front of a real `registry:3` (3.1.5), in a container that only
+   assertion. When closing it fails too, the report names the first failure.
+5. `registry-scope`'s `conformance_test.clj`: two runs of the checks share no name that the
+   registry's owner puts an image at.
+6. A run of the command in front of a real `registry:3` (3.1.5), in a container that only
    this machine reached. With the registry's login, all 11 image registry checks passed.
    With a wrong one, eight failed and one was unrun. The two that need no working login
-   passed. The run was by hand, not in CI. The client and changes 3 to 6 are newer than it,
+   passed. The run was by hand, not in CI. The client and changes 3 to 7 are newer than it,
    and it was not repeated.
 
 ## Deployment Plan
