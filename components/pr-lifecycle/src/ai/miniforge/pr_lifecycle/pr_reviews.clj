@@ -22,6 +22,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.classifier :as classifier]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.schema :as pr-schema]
    [ai.miniforge.schema.interface :as schema]
@@ -96,12 +97,13 @@
   "`output` parsed as JSON with keyword keys, in an ok result, or an error
    result when it is not JSON. Cheshire throws on bad input; this is where
    that becomes data. The strict parse reads a top-level list whole, so bad
-   input cannot throw later, when a caller walks the list."
+   input cannot throw later, when a caller walks the list. The error
+   describes `output` without quoting it (`gh-output/parse-failure`)."
   [output]
   (try+
     (dag/ok (json/parse-string-strict output true))
     (catch Exception e
-      (dag/err :gh-output-unparseable (ex-message e) {:raw output}))))
+      (gh-output/parse-failure output e))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -119,8 +121,10 @@
     (cond
       (dag/err? parsed) parsed
       (and comments (every? #(schema/valid? pr-schema/PrComment %) comments)) (dag/ok comments)
-      :else (dag/err :gh-output-unparseable (messages/system-t :review/no-comments-list)
-                     {:raw output}))))
+      :else (gh-output/unreadable
+             output (messages/system-t :review/no-comments-list)
+             (gh-output/page-fault
+              pages #(schema/valid? pr-schema/PrComment (normalize-rest-comment comment-type %)))))))
 
 (defn- ^{:stratum 1} for-the-fix?
   "True when a classified comment asks for a change, or is a question or a
@@ -151,8 +155,9 @@
       (dag/err? parsed) parsed
       (sequential? reviews) (dag/ok {:reviews (mapv normalize-review reviews)
                                      :decision (:reviewDecision data)})
-      :else (dag/err :gh-output-unparseable (messages/system-t :review/no-reviews-list)
-                     {:raw output}))))
+      :else (gh-output/unreadable
+             output (messages/system-t :review/no-reviews-list)
+             (if (map? data) {:reviews (gh-output/json-type reviews)} {:found (gh-output/json-type data)})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
