@@ -610,7 +610,8 @@ These guidelines are enforced through:
    - PRs may be rejected if guidelines ignored
 
 3. **CI Validation**
-   - Pull requests run stable-derived changed-and-affected tests via `bb test`
+   - Pull requests run stable-derived changed-and-affected tests via `bb test:since-stable`,
+     then the project integration tests and the development tests
    - `main` branch pushes run the full suite via `bb test:all`
    - When every job of a `main` push passes, CI tags that commit `stable-ci-YYYYMMDD-<first 12 digits of its id>`
    - If no stable tag is available, the PR test path falls back to a full Polylith sweep

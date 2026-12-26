@@ -96,12 +96,6 @@
     (with-redefs [impl-context/build-context-pack (fn [& args] (reset! built? true) (apply build! args))]
       (assoc (implement/build-implement-task ctx) :host-pack-built? @built?))))
 
-(defn- ^{:stratum 0} pack-fields
-  "The host pack's fields in `task`: its context pack, repository map and
-   index, each nil when absent."
-  [task]
-  ((juxt :task/context-pack :task/repo-map :task/repo-index) task))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-host-worktree
@@ -152,24 +146,24 @@
     (fn [{:keys [path sha capsule-dir]}]
       (let [ctx #(governed-ctx path capsule-dir (capsule %))]
         (testing "given a placeholder at the capsule's commit and the same bytes on
-                  both sides → the host pack's map, index and context"
+                  both sides → the host pack's repository map"
           (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
             (is (= :worktree context-source))
             (is host-pack-built?)
-            (is (every? some? (pack-fields task)))))
+            (is (some? (:task/repo-map task)))))
         (testing "given the capsule's file changed while its git still reads clean at
                   that commit → the pack is built and not used"
           (spit (io/file capsule-dir "src" "a.clj") "(ns a) ;; capsule")
           (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
             (is host-pack-built?)
             (is (= :capsule context-source))
-            (is (= [nil nil nil] (pack-fields task)))))
+            (is (nil? (:task/repo-map task)))))
         (testing "given task B's placeholder at the host's commit and its capsule
                   at task A's → no host pack, and its files read from the capsule's checkout"
           (let [{:keys [task context-source host-pack-built?]} (build-task (ctx task-a-sha))]
             (is (= :capsule context-source))
             (is (not host-pack-built?))
-            (is (= [nil nil nil] (pack-fields task)))
+            (is (nil? (:task/repo-map task)))
             (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))))
         (testing "given a placeholder at the capsule's commit with a tracked file the
                   pack does not hold changed on the host → no pack built, since its
@@ -179,4 +173,4 @@
           (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
             (is (not host-pack-built?))
             (is (= :capsule context-source))
-            (is (= [nil nil nil] (pack-fields task)))))))))
+            (is (nil? (:task/repo-map task)))))))))

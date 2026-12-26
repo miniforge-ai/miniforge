@@ -101,15 +101,11 @@
   (get-in ctx [:execution/phase-results :review :phase/handoff]))
 
 (defn ^{:stratum 0} assoc-optional-task-fields
-  "Conditionally assoc repo-map, repo-index, context-pack, and knowledge-context onto a task."
+  "Conditionally assoc repo-map and knowledge-context onto a task."
   [task pack-ctx kb-context]
   (cond-> task
     (:repo-map-text pack-ctx)
     (assoc :task/repo-map (:repo-map-text pack-ctx))
-    (:repo-index pack-ctx)
-    (assoc :task/repo-index (:repo-index pack-ctx))
-    (:context-pack pack-ctx)
-    (assoc :task/context-pack (:context-pack pack-ctx))
     kb-context
     (assoc :task/knowledge-context kb-context)))
 
@@ -254,17 +250,15 @@
     (into [] (comp (keep :path) (distinct)) (concat (:files pack) (:search-results pack)))))
 
 (defn ^{:stratum 0} resolve-existing-files
-  "Load existing files from the capsule for a governed run, else from
-   cache, the context pack or disk. A governed run reads them from the
-   capsule's checkout on every entry, confined to it
-   (`capsule-checkout/load-files-in-scope`): an earlier pass can have
-   changed them, so it takes neither the cache nor the pack's files, which
-   index the host worktree, not the checkout the agent edits."
+  "Load the files in scope from the capsule for a governed run, else from
+   the context pack or disk. A governed run reads them from the capsule's
+   checkout, confined to it (`capsule-checkout/load-files-in-scope`), and
+   never takes the pack's files: the pack indexes the host worktree, which
+   holds the base, not the checkout the agent edits."
   [ctx pack-ctx worktree-path files-in-scope]
   (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
     (capsule-checkout/load-files-in-scope capsule files-in-scope {})
-    (or (get-in ctx [:execution/cached-files])
-        (:existing-files pack-ctx)
+    (or (:existing-files pack-ctx)
         (phase/load-files-in-scope worktree-path files-in-scope))))
 
 (defn ^{:stratum 0} clean-commit

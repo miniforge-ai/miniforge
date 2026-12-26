@@ -120,6 +120,10 @@
     (is (nil? (:next next-page)))
     (is (nil? (checker/page check-access snapshot bob objects 1 cursor)))
     (is (nil? (checker/page check-access (update snapshot :revision inc) alice objects 1 cursor)))
+    (let [current (update snapshot :mapping-revision inc)
+          refreshed (checker/activate (update fixture/policy :revision inc))]
+      (is (= [peer] (:objects (checker/page refreshed current alice objects 1 nil))))
+      (is (nil? (checker/page refreshed current alice objects 1 cursor))))
     (is (= {:objects [] :total 0} (checker/page check-access snapshot bob objects 1 nil)))))
 
 (deftest ^{:stratum 2} hidden-cursor-and-watch

@@ -156,10 +156,9 @@
   (= :anomalies/dag-multi-parent-conflict (:anomaly/category outcome)))
 
 (defn- ^{:stratum 0} resolve-in-worktree!
-  [host-repo task-id worktree conflict-anomaly resolution-overrides]
+  [task-id worktree conflict-anomaly resolution-overrides]
   (merge-resolution/resolve-conflict!
    (merge {:conflict-input conflict-anomaly
-           :host-repo host-repo
            :worktree-path worktree
            :task-id task-id}
           resolution-overrides)))
@@ -246,7 +245,7 @@
          iterations 0]
     ;; A failed resolution is the unresolvable anomaly itself; when-let-ok
     ;; passes it through.
-    (dag/when-let-ok [outcome (resolve-in-worktree! host-repo task-id worktree conflict
+    (dag/when-let-ok [outcome (resolve-in-worktree! task-id worktree conflict
                                                     resolution-overrides)]
       (let [resolution (dag/unwrap outcome)
             resolved-iterations (+ iterations (:iterations resolution))

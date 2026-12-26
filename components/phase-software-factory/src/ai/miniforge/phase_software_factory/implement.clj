@@ -35,7 +35,6 @@
    [ai.miniforge.phase-software-factory.run-control :as run-control]
    [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.response.interface :as response]
@@ -67,31 +66,23 @@
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
         governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
-        ;; A local run's pack is built once and carried. A governed run
-        ;; decides and builds afresh on every entry: an earlier pass, a
-        ;; review repair's, can have committed in the capsule since.
-        cached-pack (when-not governed? (get-in ctx [:execution/pack-context]))
+        ;; Decided and built on every round: a retry, and a redirect from
+        ;; verify or review, get the checkout as the previous round left it.
         eligible (impl-context/context-source ctx worktree-path)
-        built (when (and (not cached-pack) (= :worktree eligible))
+        built (when (= :worktree eligible)
                 (impl-context/build-context-pack worktree-path files-in-scope))
         ;; A governed run's host pack is used only when its files' bytes
         ;; are the capsule's.
-        candidate (or cached-pack built)
-        pack-ctx (when (and candidate (or (not governed?)
-                                          (impl-context/pack-matches-capsule? ctx worktree-path candidate)))
-                   candidate)
+        pack-ctx (when (and built (or (not governed?)
+                                      (impl-context/pack-matches-capsule? ctx worktree-path built)))
+                   built)
         ;; A governed run reads its files from the capsule either way; with
-        ;; no pack it has no repository map, index or search.
+        ;; no pack it has no repository map.
         context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
-        existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
+        existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
-        ;; worries render before the content they apply to. Retry iterations
-        ;; reuse :execution/cached-files which already contains the previous
-        ;; pin — drop it so the fresh consultation replaces it instead of
-        ;; rendering twice.
+        ;; worries render before the content they apply to.
         codex-outcome (codex-pin/pin-outcome :implement (get-in ctx [:execution/logger]))
-        existing-files (vec (remove #(= codex-pin/pin-path (:path %))
-                                    (or existing-files [])))
         existing-files (if-let [pin (:entry codex-outcome)]
                          (into [pin] existing-files)
                          existing-files)
@@ -156,8 +147,7 @@
     {:task task
      :rules-manifest manifest
      :codex-outcome codex-outcome
-     :context-source context-source
-     :governed? governed?}))
+     :context-source context-source}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -396,29 +386,18 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome context-source governed?]} (build-implement-task ctx)
+        {:keys [task rules-manifest codex-outcome context-source]} (build-implement-task ctx)
         _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
             (log/warn logger :implement :implement/context-from-capsule
                       {:message (messages/t :implement/context-from-capsule)}))
-        ;; Cache loaded files and context pack for subsequent retries
+        ;; Resolved once and carried: the artifact collector, the
+        ;; :no-secrets gate and every later persistence boundary
+        ;; measure the change from the same resume-aware base.
         ctx (cond-> ctx
-              ;; Resolved once and carried: the artifact collector, the
-              ;; :no-secrets gate and every later persistence boundary
-              ;; measure the change from the same resume-aware base.
               (not (get ctx :execution/task-base-refs))
               (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
-              (not (get-in ctx [:execution/cached-files]))
-              (assoc-in [:execution/cached-files] (:task/existing-files task))
               (and context-source (not= context-source (get ctx :execution/context-source)))
-              (assoc :execution/context-source context-source)
-              (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
-              (assoc-in [:execution/pack-context]
-                        (context-pack/->pack-context
-                          (:task/repo-index task)
-                          (:task/context-pack task)))
-              ;; A governed run's pack is built afresh on each entry, never carried.
-              governed?
-              (dissoc :execution/pack-context))
+              (assoc :execution/context-source context-source))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task
