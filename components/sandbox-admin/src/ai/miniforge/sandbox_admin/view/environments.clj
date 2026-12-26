@@ -60,7 +60,8 @@
                (if (seq operations)
                  [:ul.rows
                   (for [{:keys [operationId action state changedAt]} operations]
-                    [:li [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
+                    [:li (parts/announced operationId (text/label :verb action) (text/label :operation state))
+                     [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
                           [:small [:time {:datetime changedAt} changedAt]]]
                      (parts/tag :operation state)])]
                  [:p.muted (t :activity/none)])))
@@ -92,7 +93,7 @@
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
                       [:li [:span (if (and (= "active" status) (web-url url))
-                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open)]
+                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
                                     previewId)
                             [:small (text/until now expiresAt)]]
                        (parts/tag :access status (text/stale? now observedAt))])]
@@ -118,7 +119,8 @@
   (parts/page
    {:scope scope :title (:name env) :current :environments
     :refresh (when (pending? env) refresh)}
-   [:p.cluster [:span#status (parts/tag :state state (text/stale? now observedAt)) " " (parts/tag :access access (text/stale? now observedAt))]
+   [:p.cluster [:span (parts/announced (:environmentId env) (text/label :state state) (text/label :access access))
+                 (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))

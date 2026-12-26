@@ -37,7 +37,7 @@
 
   :services/title "Services" :services/verification "Application check:"
   :detail/title "Details" :activity/title "Activity" :activity/none "No operations recorded."
-  :preview/title "Previews" :preview/none "No preview has been shared." :preview/open "Open preview"
+  :preview/title "Previews" :preview/none "No preview has been shared." :preview/open "Open preview {id}"
   :list/more "Next page"
   :empty/environments "No environments" :empty/environments-help "Environments you can see appear here."
 
