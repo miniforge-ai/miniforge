@@ -17,9 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-checkout-fixture
   "Local repositories for the PR checkout tests: a bare origin that holds a
-   PR's head, and a clone of it whose `core.hooksPath` is a directory that
-   holds a hook and that the PR adds hooks to. The clone's origin has a
-   github.com URL, and its ssh command serves that from the local one."
+   PR's head, and a clone of it with a relative `core.hooksPath`. The clone's
+   origin has a github.com URL, which its ssh command serves from the bare one."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -40,7 +39,7 @@
    fails."
   [dir & args]
   (str/trim (:out (apply process/shell {:dir dir :out :string :err :string}
-                         "git" "-c" "core.hooksPath=/dev/null" args))))
+                         "git" "-c" "core.hooksPath=/dev/null" "-c" "user.name=t" "-c" "user.email=t@example.com" args))))
 
 (defn- ^{:stratum 0} write-script!
   "Write an executable shell script at `path` that runs `line`."
@@ -61,17 +60,15 @@
   [dir text]
   (spit (str (fs/path dir "notes.txt")) text)
   (git dir "add" "-A")
-  (git dir "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "commit.gpgsign=false"
-       "commit" "-q" "-m" text)
+  (git dir "-c" "commit.gpgsign=false" "commit" "-q" "-m" text)
   (git dir "rev-parse" "HEAD"))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} with-pr
   "Call `f` with an origin whose main is at `:base`, and whose PR 7 is one
-   commit ahead at `:head`; and a `:clone` of it, on main, from before the
-   PR. Main has a hook that git runs whenever it moves a ref, a fetch
-   included, and the PR adds more. Each creates `:marker`."
+   commit ahead at `:head`; and a `:clone` of it from before the PR. Main has
+   a hook for each move of a ref, and the PR adds more. Each creates `:marker`."
   [f]
   (let [root   (str (fs/create-temp-dir {:prefix "pr-checkout"}))
         path   #(str (fs/path root %))

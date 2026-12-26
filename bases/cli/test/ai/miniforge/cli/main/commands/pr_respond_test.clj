@@ -46,14 +46,17 @@
    works or not (`checked-out?`), with GH_HOST, GH_REPO and git's variables
    naming another repository. Answering its comments does nothing but push.
    Returns the arguments of each checkout and push, what those variables hold
-   while the comments are answered, the errors printed and the exit codes. The
-   first exit ends the run."
+   in the checkout and while the comments are answered, the errors printed and
+   the exit codes. The first exit ends the run."
   [head checked-out?]
   (let [seen  (atom {:checkouts [] :pushes [] :asked [] :errors [] :exits []})
         note! (fn [k v] (swap! seen update k conj v))
         ask   #(:out (process/sh "sh" "-c" "printf %s \"$GH_HOST/$GH_REPO $GIT_DIR$GIT_WORK_TREE\""))]
     (with-redefs [pr-checkout/gh-pr-head             (fn [_dir _pr] head)
-                  pr-checkout/checkout-pr!           (fn [& call] (note! :checkouts call) (when checked-out? "feature"))
+                  pr-checkout/checkout-pr!           (fn [& call]
+                                                       (note! :asked (ask))
+                                                       (note! :checkouts call)
+                                                       (when checked-out? "feature"))
                   pr-checkout/push!                  (fn [& call] (note! :pushes call) true)
                   pr-lifecycle/respond-to-comments!  (fn [_url _dir _run-fix push _opts]
                                                        (note! :asked @(future (ask)))
@@ -88,9 +91,9 @@
 (deftest ^{:stratum 1} a-pr-of-this-repository-is-checked-out-and-pushed-with-hooks-off-test
   (let [pr       {:owner "o" :repo "r" :number 7}
         checkout [here pr (head false)]]
-    (testing "given a PR of this repository → pr-checkout checks out its branch and pushes it, and gh asks about this repository"
-      (is (= {:checkouts [checkout] :pushes [checkout] :asked ["github.com/o/r "] :errors [] :exits []}
+    (testing "given a PR of this repository → pr-checkout checks out its branch and pushes it, and each step asks about this repository"
+      (is (= {:checkouts [checkout] :pushes [checkout] :asked ["github.com/o/r " "github.com/o/r "] :errors [] :exits []}
              (respond (head false) true))))
     (testing "given a checkout that fails → exit 1, and nothing is pushed"
-      (is (= {:checkouts [checkout] :pushes [] :asked [] :errors ["Failed to checkout PR branch"] :exits [1]}
+      (is (= {:checkouts [checkout] :pushes [] :asked ["github.com/o/r "] :errors ["Failed to checkout PR branch"] :exits [1]}
              (respond (head false) false))))))

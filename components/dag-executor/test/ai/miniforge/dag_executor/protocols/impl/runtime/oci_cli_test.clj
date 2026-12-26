@@ -149,8 +149,8 @@
 ;; ============================================================================
 (defn- ^{:stratum 0} capture-create-container-args
   "Run create-container with `oci-run/run-runtime-process` stubbed and return
-   the captured argv. Keeps the parameterized stop-timeout tests focused on
-   the assertions rather than mock plumbing. `:resources` is passed as
+   the captured argv. Keeps the parameterized argv tests focused on the
+   assertions rather than mock plumbing. `:resources` is passed as
    create-container's resources argument; the other options are passed
    through as its keyword options."
   [descriptor & {:keys [resources] :as create-opts}]
@@ -173,6 +173,11 @@
   "A process limit a caller passes in :resources: any value other than the
    registry default, so the test can tell which one reached argv."
   512)
+
+(def ^{:stratum 0} ^:private time-limited-plan
+  "A launch plan with a two-minute time limit and the keep-alive command
+   `launch/build-launch-plan` derives from it."
+  {:time-limit-ms 120000 :command ["/bin/sleep" "120"]})
 
 ;; ============================================================================
 ;; acquisition timeout — production-side guard against stuck Docker
@@ -1222,25 +1227,22 @@
       (let [args (capture-create-container-args {:runtime/kind kind})]
         (is (= ["run" "-d" "--pull=never"] (take 3 args)) (str kind))))))
 
-(deftest ^{:stratum 1} create-container-stop-timeout-test
+(deftest ^{:stratum 1} test-a-plans-time-limit-reaches-the-container-as-its-entrypoint
   (doseq [kind supported-kinds-under-test]
     (testing (str "runtime " kind)
-      (testing "  includes --stop-timeout when execution-plan has :time-limit-ms"
+      (testing "  given a plan with a time limit → its keep-alive command is the
+                container's entrypoint, so an image ENTRYPOINT that ignores
+                its arguments cannot replace it"
         (let [args (capture-create-container-args
                     (descriptor-for-kind kind)
-                    :execution-plan {:time-limit-ms 120000})]
-          (is (some #(= "--stop-timeout" %) args))
-          (is (some #(= "120" %) args))))
+                    :execution-plan time-limited-plan)]
+          (is (= ["--entrypoint" "/bin/sleep" "alpine" "120"] (take-last 4 args)))
+          (is (not-any? #{"--stop-timeout"} args))))
 
-      (testing "  omits --stop-timeout when no execution-plan"
+      (testing "  given no plan → the container keeps running until released"
         (let [args (capture-create-container-args (descriptor-for-kind kind))]
-          (is (not (some #(= "--stop-timeout" %) args)))))
-
-      (testing "  enforces minimum 5s stop-timeout"
-        (let [args (capture-create-container-args
-                    (descriptor-for-kind kind)
-                    :execution-plan {:time-limit-ms 2000})]
-          (is (some #(= "5" %) args)))))))
+          (is (= ["alpine" "sleep" "infinity"] (take-last 3 args)))
+          (is (not-any? #{"--stop-timeout" "--entrypoint"} args)))))))
 
 (deftest ^{:stratum 1} bootstrap-workspace-command-failure-returns-error-result-test
   (testing "bootstrap command failures are returned as result data"

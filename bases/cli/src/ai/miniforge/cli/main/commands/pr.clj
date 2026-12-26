@@ -189,7 +189,7 @@
                                              {:number number}))
             (shared/exit! 1))
           (display/print-info (messages/t :pr/respond-checkout {:number number}))
-          (let [branch (pr-checkout/checkout-pr! cwd pr head)]
+          (let [branch (pr-checkout/in-repository-of pr #(pr-checkout/checkout-pr! cwd pr head))]
             (when-not branch
               (display/print-error (messages/t :pr/respond-checkout-failed))
               (shared/exit! 1))

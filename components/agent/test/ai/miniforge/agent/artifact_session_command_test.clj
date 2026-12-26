@@ -37,9 +37,12 @@
              (System/getenv "MINIFORGE_MCP_CMD"))))
 
 (def ^{:stratum 0} ^:private miniforge-bb-edn
-  "A bb.edn defining the tasks the helper commands run, as miniforge's does."
-  "{:tasks {miniforge {:task (println :cli)}
-          mcp-context-server {:task (println :server)}}}")
+  "A bb.edn defining the task the hook command runs, as miniforge's does."
+  "{:tasks {miniforge {:task (println :cli)}}}")
+
+(def ^{:stratum 0} ^:private server-bb-edn
+  "Where miniforge keeps the context server's own config."
+  "bases/mcp-context-server/bb.edn")
 
 (def ^{:stratum 0} ^:private user-bb-edn
   "A user repository's own bb.edn."
@@ -112,6 +115,17 @@
           (is (= ["mf"] (:hook (resolve-from root #{"mf"}))))
           (finally (delete-tree! root)))))))
 
+(deftest ^{:stratum 1} checkout-without-the-server-config-is-not-used-test
+  (when-not env-override?
+    (testing "given a miniforge task and no config for the context server → the installed mf binary"
+      (let [root (temp-dir!)]
+        (try
+          (write-file! root "bb.edn" miniforge-bb-edn)
+          (let [{:keys [server hook]} (resolve-from root #{"mf"})]
+            (is (= "mf" (:command server)))
+            (is (= ["mf"] hook)))
+          (finally (delete-tree! root)))))))
+
 (deftest ^{:stratum 1} miniforge-bb-edn-above-user-bb-edn-wins-test
   (when-not env-override?
     (testing "the walk skips a user bb.edn and finds miniforge's further up"
@@ -119,12 +133,13 @@
             root-path (.getPath root)]
         (try
           (write-file! root "bb.edn" miniforge-bb-edn)
+          (write-file! root server-bb-edn "{}")
           (write-file! root "nested/bb.edn" user-bb-edn)
           (let [{:keys [server hook]} (resolve-from (io/file root "nested") #{"mf"})]
             (is (= "bb" (:command server)))
-            (is (= ["--config" (str root-path "/bb.edn") "--deps-root" root-path
-                    "mcp-context-server"]
-                   (take 5 (:args server))))
+            (is (= ["--config" (str root-path "/" server-bb-edn) "mcp-context-server"
+                    "--artifact-dir" "/tmp/artifacts"]
+                   (:args server)))
             (is (= ["bb" "--config" (str root-path "/bb.edn")
                     "--deps-root" root-path "miniforge"]
                    hook)))

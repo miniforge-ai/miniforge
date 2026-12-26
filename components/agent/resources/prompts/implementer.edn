@@ -163,6 +163,12 @@ apply, that a policy exempts the code, or that reviewers should not flag
 it, unless a rule or a file in the repository grants that exemption;
 then cite the file. Review rejects an exemption no file grants.
 
+An entry may ask whoever proposes a design to recap it: a \"simple vs
+easy\" comparison, a list of layers, where state is kept. You write the
+code, so leave that recap out of comments and docstrings. Keep in the
+source a comment that a rule requires beside the code, a reason or an
+invariant the code does not show, and what a caller must know or do.
+
 ## Already-Implemented Response
 
 If the task is already fully implemented in the existing files provided to you,

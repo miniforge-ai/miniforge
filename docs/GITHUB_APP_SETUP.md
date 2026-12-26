@@ -6,7 +6,8 @@
 
 # GitHub App Setup for Homebrew Automation
 
-This guide explains how to set up a GitHub App for automated Homebrew formula updates instead of using a personal access token.
+This guide explains how to set up a GitHub App for automated Homebrew formula updates instead of using a personal access
+token.
 
 ## Why GitHub App?
 
@@ -86,7 +87,7 @@ You need to add two secrets to the main `miniforge-ai/miniforge` repository:
 1. Open the `.pem` file you downloaded in Step 2 with a text editor
 2. Copy the **entire contents** including:
 
-   ```
+   ```text
    -----BEGIN RSA PRIVATE KEY-----
    [key content]
    -----END RSA PRIVATE KEY-----
@@ -119,7 +120,7 @@ To verify everything is configured correctly:
 
 When the release workflow runs:
 
-1. The workflow uses `actions/create-github-app-token@v1` to generate a temporary token
+1. The workflow uses `actions/create-github-app-token@v3` to generate a temporary token
 2. The token is created using the App ID and Private Key
 3. The token has permissions based on what you granted the app (Contents: Read and write)
 4. The token is scoped to only the `homebrew-tap` repository

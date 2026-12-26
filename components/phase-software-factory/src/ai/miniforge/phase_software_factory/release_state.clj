@@ -157,13 +157,14 @@
      :checks (if (seq checks) checks [{:phase :verify :passed? false :reason :not-configured}])}))
 
 (defn ^{:stratum 1} skip-probe
-  "The scan enter-release skips on: the worktree's dirty files, or when it
-   has none, the files the task branch committed beyond its base. An
-   implement that reports :already-implemented after an earlier iteration
-   committed its work leaves a clean worktree, and that work must still be
-   released. A failed scan is returned as its anomaly, which never reads as
-   \"no changes\": build-workflow-state raises it unless implement's
-   recorded files carry the release."
+  "The worktree's dirty files, or when it has none, the files the task
+   branch committed beyond its base: the scan enter-release skips on, and
+   the files build-workflow-state releases when implement recorded none.
+   An implement that reports :already-implemented after an earlier
+   iteration committed its work leaves a clean worktree, and that work
+   must still be released. A failed scan is returned as its anomaly,
+   which never reads as \"no changes\": build-workflow-state raises it
+   unless implement's recorded files carry the release."
   [ctx]
   (let [wt      (ctx-worktree-path ctx)
         capsule (capsule-target ctx wt)
@@ -172,7 +173,9 @@
       (release-worktree/committed-since-base ctx wt capsule)
       dirty)))
 
-(defn ^{:stratum 1} build-workflow-state
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} build-workflow-state
   "Build workflow state from phase context for the release executor.
 
    In the new environment model, code changes live in the execution
@@ -187,9 +190,12 @@
         so `git-dirty-files` returns empty even though the files exist
         as committed content. Reading the recorded paths off disk is
         the same pattern review_task.clj/rehydrate-from-paths uses.
-     2. `git-dirty-files` (or its capsule-aware twin) for files the
-        agent wrote to the worktree but the boundary did not commit
-        (legacy / partial-write path).
+     2. `skip-probe`: files the agent wrote to the worktree but the
+        boundary did not commit (legacy / partial-write path), or when
+        there are none, the files the task branch committed beyond its
+        base. A run whose plan ran a DAG has no implement artifact: the
+        tasks' combined work lands in the worktree and the plan phase's
+        boundary commit commits it, so the worktree is clean here.
      3. Throw :release/zero-files when both paths come back empty —
         the only legitimate \"nothing to release\" condition. When the
         git scan itself fails, throw its :release/git-status-failed
@@ -211,13 +217,10 @@
         impl-status   (:status impl-result)]
     (log-already-implemented! ctx impl-status)
     (let [worktree-path  (ctx-worktree-path ctx)
-          capsule        (capsule-target ctx worktree-path)
           committed      (rehydrate-committed-files impl-artifact worktree-path)
-          dirty          (when (empty? committed)
-                           (if (some? probe)
-                             probe
-                             (release-worktree/dirty-scan worktree-path capsule)))
-          files          (release-worktree/release-files! committed dirty impl-result worktree-path)
+          scanned        (when (empty? committed)
+                           (if (some? probe) probe (skip-probe ctx)))
+          files          (release-worktree/release-files! committed scanned impl-result worktree-path)
           code-artifacts [{:artifact/type    :code
                            :artifact/content {:code/id        (random-uuid)
                                               :code/language  "mixed"

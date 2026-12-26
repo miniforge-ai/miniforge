@@ -2,33 +2,25 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0
 (ns ai.miniforge.gate.format
-  "Format gate. It runs no formatter: it passes and leaves the checkout
-   unchanged."
+  "Format gate: runs the formatters a repository declares as
+   `:format/formatters` in its `.miniforge/config.edn` over the files a
+   change touches, rewriting them in place. Miniforge names no formatter
+   of its own, and a repository that declares none is left unformatted.
+   The gate writes the checkout, so no policy capability runs it (N4
+   §3.1.1): the `:format` capability is `capabilities.format`. The check
+   lives in `format.check`."
   (:require
+   [ai.miniforge.gate.format.check :as check]
    [ai.miniforge.gate.messages :as messages]
-   [ai.miniforge.gate.registry :as registry]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.gate.registry :as registry]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} check-format
-  "Pass, in the canonical `response/success` shape."
-  [_artifact _ctx]
-  (response/success {}))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defmethod ^{:stratum 1} registry/get-gate :format
+(defmethod ^{:stratum 0} registry/get-gate :format
   [_]
   {:name        :format
    :description (messages/t :format/description)
-   :check       check-format
+   :check       check/check-format
    :repair      nil})
 
 (registry/register-gate! :format)
-
-;------------------------------------------------------------------------------ Rich Comment
-(comment
-  (check-format {:code/files [{:path "src/foo.clj"}]} {})
-  ;; => {:status :success, :output {}, ...}
-  :leave-this-here)
