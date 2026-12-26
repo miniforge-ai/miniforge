@@ -141,10 +141,10 @@
   "The result of a run whose summaries `runner-tally` counted. These runners
    count tests, not assertions, so both fields hold the tests. `:package-count`
    holds the packages whose tests could not be counted."
-  [{:keys [tests packages failures errors broken?]} output exit-code]
+  [{:keys [tests passes packages failures errors broken?]} output exit-code]
   (let [clean?  (and (zero? failures) (zero? errors))
         passed? (and clean? (not broken?) (zero? exit-code))]
-    (cond-> (result/summary passed? tests tests failures errors output)
+    (cond-> (assoc (result/summary passed? tests tests failures errors output) :pass-count passes)
       (pos? packages) (assoc :package-count packages)
       (and clean? (not passed?)) (uncounted-exit-result exit-code nil))))
 
@@ -182,7 +182,7 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
-      (not passed?) (assoc :pass-count (if clean? tests (clojure-passes output)))
+      (not clean?) (assoc :pass-count (clojure-passes output))
       (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized
@@ -237,7 +237,7 @@
          others   (runner-tally/tally later)
          stopped? (and (not clojure?) (some pos? (header-counts later)))
          no-work? (re-find config/no-work-pattern plain)
-         others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
+         others?  (and others (or (not no-work?) (:broken? others) (some pos? (vals (dissoc others :broken?)))))
          rests    (runner-tally/by-workspace later)
          prefixed (for [[prefix text] (runner-tally/by-workspace output)]
                     (parse-test-output text (get rests prefix "") exit-code))

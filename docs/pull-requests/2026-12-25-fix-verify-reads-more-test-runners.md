@@ -78,13 +78,15 @@ the `:tests-pass` gate fails a run that counted no tests.
    clojure.test summary, a line that starts with a count of failures still
    fails the run, whatever follows it.
 9. The `:pass-count` metric of a failing run leaves out the failures. Before,
-   it held every test that ran. It is worked out for each runner on its own.
+   it held every test that ran. It is worked out for each summary on its own, so
+   an error in one run does not take a pass from another.
    For clojure.test and pytest it is the fewest tests that passed.
    clojure.test counts failed assertions, and one test can have several. pytest
    counts a failed teardown apart from the test, which may have passed, failed
    or been skipped.
 10. A run that says "No changed bricks" fails if a workspace in it printed
-    something else and no summary.
+    something else and no summary. It also fails if a runner in it reported an
+    error, even when no test ran, as when a skipped test's teardown fails.
 
 ## Limits
 
@@ -145,6 +147,10 @@ the `:tests-pass` gate fails a run that counted no tests.
 6. Every runner, passing and failing, was run through the parser with a test
    that prints each other runner's output: 1,092 runs. No failed run passes. A
    passing run fails only when the test prints a failure as in limit 8.
+7. A stricter set of 60,000 random runs checks the exact counts, not only the
+   verdict. It mixes split summaries, errors in setup and teardown, skipped
+   tests, workspaces, no-work lines and prose. All match. The same set finds
+   mismatches in each of three earlier versions of this change.
 
 ## Deployment Plan
 

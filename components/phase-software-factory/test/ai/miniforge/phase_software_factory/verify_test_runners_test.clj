@@ -108,8 +108,9 @@
     (str "FAILED test_fail.py::test_x - assert 1 == 2\nERROR test_fail.py::test_y - RuntimeError: boom\n"
          "==================== 1 failed, 1 xfailed, 1 error in 0.02s =====================\n")
     1 0 1 1]
-   ["pytest, a setup and a teardown that failed"
-    "___ ERROR at setup of test_a ___\n___ ERROR at teardown of test_b ___\n=== 2 passed, 2 errors in 0.04s ===\n" 1 1 0 2]
+   ["pytest, a setup and a skipped test's teardown that failed, then a setup and a passing test's teardown"
+    "_ ERROR at setup of a _\n_ ERROR at teardown of b _\n1 skipped, 2 errors in 0.04s\n_ ERROR at setup of c _\n_ ERROR at teardown of d _\n2 passed, 2 errors in 0.01s\n" 1 1 0 4]
+   ["pytest, a skipped test's teardown" "___ ERROR at teardown of test_a ___\n=== 1 skipped, 1 error in 0.04s ===\nNo changed bricks\n" 1 0 0 1]
    ["pytest, broken import" "!!!! Interrupted: 1 error during collection !!!!\n=== 1 error in 0.05s ===\n" 2 0 0 1]
    ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 2 1 0]
    ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 1 2 0]

@@ -118,23 +118,23 @@
 
 (defn- ^{:stratum 1} format-tally
   "What one format finds in `text`, or nil when `text` has neither a summary
-   line nor a line that says the run failed."
+   line nor a line that says the run failed. Each summary is read with the text
+   before it, so that one run's errors leave another run's passes alone."
   [text {:keys [summary passed ran skipped failures errors repeated broken packages]}]
   (let [lines   (when summary (re-seq summary text))
-        broken? (pos? (count-in broken text))]
+        broken? (pos? (count-in broken text))
+        runs    (for [[line before] (map vector lines (when lines (str/split text summary -1)))
+                      :let [failed  (count-in failures line)
+                            errored (count-in errors line)
+                            tests   (if ran
+                                      (- (count-in ran line) (count-in skipped line))
+                                      (- (+ (count-in passed line) failed errored)
+                                         (min errored (count-in repeated before))))]]
+                  {:tests tests :passes (max 0 (- tests failed errored)) :failures failed :errors errored})]
     (when (or lines broken?)
-      (let [summaries (str/join "\n" lines)
-            failed    (count-in failures summaries)
-            errored   (count-in errors summaries)
-            tests     (if ran
-                        (- (count-in ran summaries) (count-in skipped summaries))
-                        (- (+ (count-in passed summaries) failed errored)
-                           (min errored (count-in repeated text))))]
-        {:tests    tests
-         :packages (count-in packages summaries)
-         :failures failed
-         :errors   errored
-         :broken?  broken?}))))
+      (assoc (apply merge-with + {:tests 0 :passes 0 :failures 0 :errors 0} runs)
+             :packages (count-in packages (str/join "\n" lines))
+             :broken? broken?))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
