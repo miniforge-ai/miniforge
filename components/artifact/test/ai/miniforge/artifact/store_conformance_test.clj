@@ -41,16 +41,6 @@
   [& _]
   (throw (ex-info "storage is down" {})))
 
-(defn- ^{:stratum 0} counting
-  "`open`, which adds each store it opens to the count in `opened`."
-  [open opened]
-  (fn [] (swap! opened inc) (open)))
-
-(defn- ^{:stratum 0} saving
-  "A target whose stores save what `change` makes of an artifact."
-  [change]
-  (target {:save (fn [store artifact] (p/save store (change artifact)))}))
-
 (defn- ^{:stratum 0} merging
   "A `save` that keeps the fields the new artifact no longer has."
   [store {:artifact/keys [id] :as artifact}]
@@ -71,11 +61,6 @@
                    (let [answer (p/link store parent child)]
                      (also store parent child)
                      answer))}))
-
-(defn- ^{:stratum 0} loading
-  "A target whose stores answer `change` of what they load."
-  [change]
-  (target {:load (comp change p/load-artifact)}))
 
 (defn- ^{:stratum 0} querying
   "A target whose stores answer `change` of what they find."
@@ -107,11 +92,6 @@
   (cond->> artifact
     (or parents children) (tg/joined-links stored)))
 
-(defn- ^{:stratum 0} links-in-place
-  "`artifact` with the links `stored` has, but for the fields it names."
-  [stored artifact]
-  (merge (select-keys stored [:artifact/parents :artifact/children]) artifact))
-
 (defn- ^{:stratum 0} hiding-saved-links
   "A target whose stores list no link a save gave next to one `link` made."
   []
@@ -123,15 +103,23 @@
              :load (fn [store id]
                      (some-> (p/load-artifact store id) (update :artifact/parents linked) (update :artifact/children linked)))})))
 
-(defn- ^{:stratum 0} keep-first
-  "Save `artifact` in `kept` unless it holds a version of it."
-  [kept {:artifact/keys [id] :as artifact}]
-  (when-not (p/load-artifact kept id) (p/save kept artifact)))
+(defn- ^{:stratum 0} typed-as-first
+  "`artifact` with the links of both, and the type and version `stored` has."
+  [stored artifact]
+  (merge (tg/joined-links stored artifact) (select-keys stored [:artifact/type :artifact/version])))
 
-(defn- ^{:stratum 0} keep-unlinked
-  "Save `artifact` in `kept` without its links."
-  [kept artifact]
-  (p/save kept (dissoc artifact :artifact/parents :artifact/children)))
+(defn- ^{:stratum 0} over-links
+  "What a store keeps when each save drops the links that `link` made."
+  []
+  (let [saves (atom {})]
+    (fn [_ {:artifact/keys [id] :as artifact}] (get (swap! saves update id tg/joined-links artifact) id))))
+
+(defn- ^{:stratum 0} keeping-on-save
+  "A target that keeps for the next store it opens what each save left."
+  []
+  (let [held (atom {})
+        save (fn [store a] (let [id (p/save store a)] (swap! held assoc id (p/load-artifact store id)) id))]
+    {:open #(tg/answering (tg/map-store (atom @held) (atom false)) {:save save})}))
 
 (defn- ^{:stratum 0} claims-kept
   "A `save` that answers with the id though the store threw."
@@ -157,7 +145,7 @@
 
 (deftest ^{:stratum 1} no-detail-holds-what-a-store-answers-test
   (doseq [[given make-target] {"an artifact with a secret in it"
-                               #(saving (fn [a] (assoc a :artifact/content secret)))
+                               #(target {:save (fn [store a] (p/save store (assoc a :artifact/content secret)))})
                                "a store that answers each call with a secret"
                                #(target {:save (constantly secret) :load (constantly {:artifact/content secret})
                                          :query (constantly [secret]) :link (constantly secret) :close (constantly secret)})}]
@@ -173,13 +161,13 @@
     (testing (str "given a store that " given " → each one a check opens is closed, once")
       (let [[opened closed] [(atom 0) (atom [])]
             close (fn [store] (swap! closed conj store) (p/close store))]
-        (outcomes #(-> (target (assoc via :close close)) (update :open counting opened) (merge hooks)))
+        (outcomes #(-> (target (assoc via :close close)) (update :open (fn [open] (fn [] (swap! opened inc) (open)))) (merge hooks)))
         (is (= {1 @opened} (frequencies (vals (frequencies @closed)))))))))
 
 (def ^{:private true :stratum 1} broken
   "Stores broken in one way each: the fault, a target with it, and the
    checks it must fail."
-  [["loads an empty artifact where there is none" #(loading (fn [a] (or a {})))
+  [["loads an empty artifact where there is none" #(target {:load (comp (fn [a] (or a {})) p/load-artifact)})
     #{:check/unsaved-artifact-absent :check/refused-link-changes-nothing :check/save-refused-to-others}]
    ["finds one that no query names" #(querying (fn [found] (conj found {:artifact/id (random-uuid) :artifact/type :other})))
     (conj find-checks :check/unsaved-artifact-absent)]
@@ -201,16 +189,18 @@
    ["returns the artifact from a save" #(target {:save (fn [store artifact] (p/save store artifact) artifact)})
     #{:check/artifacts-read-back :check/save-replaces-all-but-links}]
    ["returns nothing from a save that replaces" #(target {:save silent-on-replacing}) #{:check/save-replaces-all-but-links}]
-   ["drops a field that is nil" #(saving (fn [a] (into {} (remove (comp nil? val)) a))) #{:check/artifacts-read-back}]
+   ["drops a field that is nil" #(target {:save (fn [store a] (p/save store (into {} (filter val) a)))}) #{:check/artifacts-read-back}]
    ["keeps fields a save no longer has" #(target {:save merging})
     #{:check/save-replaces-all-but-links :check/changes-outlive-the-store}]
-   ["drops an artifact's own links" #(saving (fn [a] (dissoc a :artifact/parents))) list-checks]
+   ["drops an artifact's own links" #(target {:save (fn [store a] (p/save store (dissoc a :artifact/parents)))}) list-checks]
    ["lists a link twice" #(listing :artifact/children (fn [ids] (into ids ids))) list-checks]
    ["lists a link twice that two saves gave" #(tg/saving-by (partial tg/joined-links vec))
-    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides}]
-   ["puts the links a save names in place of those it has" #(tg/saving-by links-in-place)
     #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
-   ["hides the links a save gave behind those it linked" hiding-saved-links #{:check/links-listed-on-both-sides}]
+   ["puts the links a save names in place of those it has"
+    #(tg/saving-by (fn [stored a] (merge (select-keys stored [:artifact/parents :artifact/children]) a)))
+    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
+   ["hides the links a save gave behind those it linked" hiding-saved-links
+    #{:check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["loses the links when a save gives none" #(tg/saving-by linked-saves-joined) #{:check/links-listed-on-both-sides}]
    ["lists links in a set" #(listing :artifact/children set) list-checks]
    ["shows a link on the parent's side alone" #(listing :artifact/parents empty) list-checks]
@@ -228,8 +218,14 @@
    ["says it kept a save it lost" #(target {:save claims-kept}) #{:check/lost-change-is-not-confirmed}]
    ["cannot be cut off" #(assoc (target {}) :disconnect! throwing) #{:check/lost-change-is-not-confirmed}]
    ["loses its artifacts when closed" #(tg/keeping (constantly nil)) #{:check/changes-outlive-the-store}]
-   ["loses a replacement when closed" #(tg/keeping keep-first) #{:check/changes-outlive-the-store}]
-   ["loses the links that saves gave when closed" #(tg/keeping keep-unlinked) #{:check/changes-outlive-the-store}]
+   ["loses a replacement when closed" #(tg/keeping (fn [stored a] (or stored a))) #{:check/changes-outlive-the-store}]
+   ["loses the links that saves gave when closed"
+    #(tg/keeping (fn [stored a] (tg/joined-links stored (dissoc a :artifact/parents :artifact/children)))) #{:check/changes-outlive-the-store}]
+   ["keeps its first type and version" #(tg/saving-by typed-as-first)
+    #{:check/save-replaces-all-but-links :check/changes-outlive-the-store}]
+   ["has its first type and version back when closed" #(tg/keeping typed-as-first) #{:check/changes-outlive-the-store}]
+   ["loses its links to a later save when closed" #(tg/keeping (over-links)) #{:check/changes-outlive-the-store}]
+   ["loses a link made after the last save when closed" keeping-on-save #{:check/changes-outlive-the-store}]
    ["takes another identity's saves" open-to-others #{:check/save-refused-to-others}]])
 
 (deftest ^{:stratum 1} a-store-that-keeps-its-promises-passes-test

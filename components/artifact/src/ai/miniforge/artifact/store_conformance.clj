@@ -42,10 +42,10 @@
   (t/using open
     (fn [store]
       (let [[parent-1 parent-2 parent-3 child] (repeatedly random-uuid)
-            before (t/artifact {:artifact/metadata {:language :clojure}
+            before (t/artifact {:artifact/type :spec :artifact/version "0.1.0" :artifact/metadata {:language :clojure}
                                 :artifact/parents [parent-1 parent-2] :artifact/children [child]})
-            after (-> (assoc before :artifact/content "again" :artifact/parents [parent-2 parent-3])
-                      (dissoc :artifact/metadata :artifact/children))
+            after (t/artifact {:artifact/id (:artifact/id before) :artifact/content "again"
+                               :artifact/parents [parent-2 parent-3]})
             merged (assoc after :artifact/parents [parent-1 parent-2 parent-3] :artifact/children [child])
             ids? (= (repeat 2 (:artifact/id before)) (t/saved-ids store [before after]))
             detail {:ids? ids? :replaced? (t/holds? store merged)}]
@@ -105,26 +105,29 @@
 
 (defn ^{:stratum 0} changes-outlive-the-store
   "Once `close` returns true, a store opened next has the last save of
-   each artifact and every link, whether a save or `link` gave it, and its
-   queries find them."
+   each artifact and every link, whether a save or `link` gave it, before
+   the last save or after, and its queries find them."
   [{:keys [open]}]
   (let [[ancestor child-1 child-2] (repeatedly random-uuid)
-        parent (t/artifact {:artifact/type :spec :artifact/parents [ancestor]})
-        child (t/artifact {:artifact/type :spec :artifact/children [child-2]})
-        replaced (assoc child :artifact/content "before" :artifact/metadata {:language :clojure} :artifact/children [child-1])
-        [parent-id child-id] (map :artifact/id [parent child])
-        parent-linked (assoc parent :artifact/children [child-id])
-        child-linked (assoc child :artifact/parents [parent-id] :artifact/children [child-1 child-2])
+        [parent child late] (map (comp t/artifact (partial merge {:artifact/type :spec}))
+                                 [{:artifact/parents [ancestor]} {:artifact/children [child-2]} {}])
+        replaced (assoc child :artifact/type :code :artifact/version "0.1.0" :artifact/content "before"
+                        :artifact/metadata {:language :clojure} :artifact/children [child-1])
+        [parent-id child-id late-id] (map :artifact/id [parent child late])
+        kept [(assoc parent :artifact/children [child-id])
+              (assoc child :artifact/parents [parent-id] :artifact/children [child-1 child-2 late-id])
+              (assoc late :artifact/parents [child-id])]
         [linked closed] (t/closing (open)
                           (fn [store]
-                            (t/saved-ids store [parent replaced child])
-                            (p/link store parent-id child-id)))]
+                            (t/saved-ids store [parent replaced child late])
+                            (let [before (p/link store parent-id child-id)]
+                              (t/saved-ids store [parent child])
+                              [before (p/link store child-id late-id)])))]
     (t/using open
       (fn [reopened]
-        (let [detail {:linked? (true? linked) :closed? (true? closed)
-                      :parent? (t/holds? reopened parent-linked) :child? (t/holds? reopened child-linked)
-                      :found (t/found reopened {:artifact/type :spec} [parent-linked child-linked])}]
-          [(= {:linked? true :closed? true :parent? true :child? true :found [1 1]} detail) detail])))))
+        (let [detail {:linked (mapv true? linked) :closed? (true? closed)
+                      :held (mapv (partial t/holds? reopened) kept) :found (t/found reopened {:artifact/type :spec} kept)}]
+          [(= {:linked [true true] :closed? true :held [true true true] :found [1 1 1]} detail) detail])))))
 
 (defn ^{:stratum 0} lost-change-told
   "A store cut off from its storage does not say it kept a save: the save
@@ -175,5 +178,4 @@
                     [:check/save-refused-to-others others-refused]]
                    make-target))
 
-(comment
-  (run {:make-target (constantly {})}))
+(comment (run {:make-target (constantly {})}))

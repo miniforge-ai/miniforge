@@ -100,14 +100,14 @@
     {:open #(answering (map-store held (atom false)) {:save save})}))
 
 (defn ^{:stratum 2} keeping
-  "A target that keeps for the next store it opens only what `save-kept!`
-   saves, given the store it keeps things in and an artifact, and every
-   link that `link` made."
-  [save-kept!]
-  (let [[held down?] [(atom {}) (atom false)]
-        kept (map-store held down?)]
+  "A target that keeps for the next store it opens what `join` makes of the
+   artifact kept and the one saved, and every link that `link` made."
+  [join]
+  (let [[held down?] [(atom {}) (atom false)]]
     {:open #(answering (map-store (atom @held) down?)
-                       {:save (fn [store artifact] (save-kept! kept artifact) (p/save store artifact))
+                       {:save (fn [store {:artifact/keys [id] :as artifact}]
+                                (swap! held update id join artifact)
+                                (p/save store artifact))
                         :link (fn [store parent child]
-                                (p/link kept parent child)
+                                (p/link (map-store held down?) parent child)
                                 (p/link store parent child))})}))
