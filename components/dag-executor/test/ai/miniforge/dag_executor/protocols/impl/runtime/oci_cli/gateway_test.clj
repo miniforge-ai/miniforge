@@ -96,7 +96,13 @@
         "a count above the lines read")
     (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 1 :lines 2}}
            (gateway/evidence (str ready line line (drained 1))))
-        "a count below the lines read")))
+        "a count below the lines read")
+    (testing "given a drained line with a request line after it on the same line → not drained"
+      (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}}
+             (gateway/evidence (str ready line (str/trim-newline (drained 1)) line)))))
+    (testing "given two request lines on one line before a drained count of 2 → neither is read, so the count does not match"
+      (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 0}}
+             (gateway/evidence (str ready (str/trim-newline line) line (drained 2))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

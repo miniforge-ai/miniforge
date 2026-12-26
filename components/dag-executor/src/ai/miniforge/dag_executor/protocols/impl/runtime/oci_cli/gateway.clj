@@ -39,6 +39,7 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
+   (java.io PushbackReader StringReader)
    (java.net URI)
    (java.security SecureRandom)
    (java.util Base64)))
@@ -162,13 +163,19 @@
 
 (defn- ^{:stratum 0} log-entry
   "One stdout line of the gateway as a map, or nil. The lines are the
-   gateway's own `prn` output, but a line the runtime or bb adds may not
-   read as EDN, so a read that fails is skipped rather than failing
-   release. A skipped request line leaves the drained line's count above
-   the lines read, which `evidence` reports as `:count-mismatch`."
+   gateway's own `prn` output, one map each, but a line the runtime or bb
+   adds may not read as EDN, so a line that does not read as exactly one
+   form is skipped rather than failing release. A line of two forms is not
+   read as its first: a drained line with a request line after it would
+   then end the output. A skipped request line leaves the drained line's
+   count above the lines read, which `evidence` reports as
+   `:count-mismatch`."
   [line]
   (try+
-    (let [v (edn/read-string line)] (when (map? v) v))
+    (let [r   (PushbackReader. (StringReader. line))
+          eof (Object.)
+          v   (edn/read {:eof eof} r)]
+      (when (and (map? v) (identical? eof (edn/read {:eof eof} r))) v))
     (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
