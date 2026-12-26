@@ -18,9 +18,9 @@
 (ns ai.miniforge.workflow.runner-environment-governed-required-test
   "Every pipeline run passes `runner-preparation/acquire-environment`, so
    the config's [:execution :require-governed?] is enforced there: a run
-   that would execute locally (a DAG child task, a resumed run, a chain
-   step, or one handed a pre-acquired executor) is refused before any
-   worktree or capsule is made or reused."
+   that would execute locally (a DAG task of a run that is not governed,
+   a resumed run, a chain step, or one handed a pre-acquired executor) is
+   refused before any worktree or capsule is made or reused."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config]
