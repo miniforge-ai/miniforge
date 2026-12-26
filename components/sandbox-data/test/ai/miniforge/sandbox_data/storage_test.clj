@@ -109,7 +109,7 @@
           (is (= (:ledger/revision a) (:revision (read-source)))))))))
 
 (deftest ^{:stratum 2} refuse-an-invalid-read
-  (doseq [path [[] [:scope] [:rows] [:rows :customers 0] [:rows :orders 0]]]
+  (doseq [path [[] [:scope] [:rows] [:rows :customers 0] [:rows :orders 0] [:future]]]
     (let [db (ledger/memory-ledger)
           _ (data/seed-orders! db binding-a plan)
           {:ledger/keys [key entry revision]} (first (store/entries db))

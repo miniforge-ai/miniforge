@@ -78,7 +78,8 @@
 (defn ^{:stratum 2} stored-rows [scope value]
   (let [entry (normalize value)
         rows (:rows entry)]
-    (when (and (map? entry) (not (record? entry)) (= scope (normalize (:scope entry))) (map? rows))
+    (when (and (map? entry) (not (record? entry)) (= #{:scope :rows} (set (keys entry)))
+               (= scope (normalize (:scope entry))) (map? rows))
       (let [view (-> (normalize rows) (update :customers normalize-items) (update :orders normalize-items))]
         (when (matches? scope view) view)))))
 
