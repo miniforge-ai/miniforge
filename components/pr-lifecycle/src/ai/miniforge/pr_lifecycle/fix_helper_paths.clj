@@ -16,15 +16,23 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-helper-paths
-  "Whether a path, through each hop of its link chain, leads into the
-   worktree or a git dir (`inside?`). Reads the file system and runs no
-   program."
+  "Which file a helper program's bare name runs, found as git finds it,
+   and whether the worktree or a git dir can change that file. `context`
+   reads PATH, git's exec path and the real paths of the worktree and its
+   git dirs; `program-path` looks a name up there; `inside?` tells whether
+   a path, through each hop of its link chain, leads into the worktree or
+   a git dir. Only where a file is gets judged here: a PATH directory or a
+   program outside the worktree and git dirs is safe whoever can write it,
+   and whether its owner could change it is for the caller to judge. Reads
+   the file system and runs no program."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
-   (java.nio.file Files LinkOption Path)))
+   (java.io File)
+   (java.nio.file Files LinkOption Path)
+   (java.nio.file.attribute PosixFilePermission)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -66,6 +74,25 @@
               (recur entry more links (conj seen entry)))))
         seen))))
 
+(defn ^{:stratum 0} owner-executable?
+  "True when file `f` has its owner execute bit, the test git's own PATH
+   lookup makes; the shell's asks instead whether this process may
+   execute it, which is the answer on a file system without POSIX
+   permissions. False when `f` cannot be read."
+  [f]
+  (try+
+   (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
+              PosixFilePermission/OWNER_EXECUTE)
+   (catch UnsupportedOperationException _ (.canExecute (io/file f)))
+   (catch Exception _ false)))
+
+(defn ^{:stratum 0} path-candidates
+  "Every entry named `n` in directories `dirs`, in their order, that
+   exists, a link included whether or not it leads to a file."
+  [dirs n]
+  (filter #(Files/exists (.toPath ^File %) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+          (map #(io/file % n) dirs)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} inside?
@@ -81,7 +108,53 @@
                (followed-paths max-links p))]
     (or (nil? seen) (boolean (some #(under? roots (real-path (str %))) seen)))))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} context
+  "What `program-path` reads for the worktree at `worktree-path`: the real
+   paths of it and of its git dirs `git-dirs` (:roots), the PATH entries of
+   `git-env` (:path), git's exec path `exec-path` (`git --exec-path`), the
+   link limit `max-links`, and :unsafe-path? and :unsafe-exec-path?, true
+   when a PATH entry or the exec path is nil, empty, relative or `inside?`,
+   whether or not it exists, and both true when the worktree or a git dir
+   is not an absolute path that exists, since then where they are is not
+   known. git looks names up on its exec path first, then on PATH, and
+   takes an empty or relative entry from the directory it runs in."
+  [worktree-path git-dirs git-env exec-path max-links]
+  (let [dirs (cons worktree-path git-dirs)
+        ctx {:roots (vec (keep #(when (str/starts-with? (str %) "/") (real-path %)) dirs))
+             :path (str/split (str (get git-env "PATH")) #":" -1)
+             :exec-path exec-path
+             :max-links max-links}
+        unsafe? #(or (nil? %) (< (count (:roots ctx)) (count dirs)) (inside? ctx %))]
+    (assoc ctx
+           :unsafe-path? (boolean (some unsafe? (:path ctx)))
+           :unsafe-exec-path? (unsafe? exec-path))))
+
+(defn ^{:stratum 2} program-path
+  "The file bare name `n` runs, as git looks it up in `ctx` (`context`):
+   on the exec path, then PATH, the first regular file with its owner
+   execute bit (`owner-executable?`), when it is also the first this
+   process may execute, the file the shell runs. Returns :program/path,
+   the file as found there, and :program/real-path, its real path. Nil
+   when `n` holds a `/`, when PATH or the exec path is unsafe, when no
+   file is found or the two lookups pick different files, and when an
+   entry named `n` up to the one found, a link or a file either lookup
+   skips included (`path-candidates`), is `inside?`: the worktree or a git
+   dir could make it the file that runs."
+  [{:keys [path exec-path unsafe-path? unsafe-exec-path?] :as ctx} n]
+  (when-not (or unsafe-path? unsafe-exec-path? (str/includes? n "/"))
+    (let [entries (path-candidates (cons exec-path path) n)
+          files (filter #(.isFile ^File %) entries)
+          run (first (filter #(.canExecute ^File %) files))]
+      (when (and run
+                 (= run (first (filter owner-executable? files)))
+                 (not-any? #(inside? ctx (str %)) (concat (take-while #(not= run %) entries) [run])))
+        {:program/path (str run) :program/real-path (real-path run)}))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (inside? {:roots [(real-path ".")] :max-links 40} (real-path "deps.edn"))
+  (program-path (context (real-path ".") [(real-path ".git")] {"PATH" (System/getenv "PATH")}
+                         "/usr/libexec/git-core" 40)
+                "git")
   :leave-this-here)
