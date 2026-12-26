@@ -25,7 +25,8 @@ rule changed, never blocks and is never reported. Both grow with a codebase and 
    blocks.
 3. `work/repo-finding-scope.spec.edn`: a repository can ask for a stricter scope than the operator's, and `mf init`
    sets the strict one in a new repository.
-4. `work/policy-warnings-in-pr.spec.edn`: the PR lists what the policy gates found and did not block on.
+4. `work/policy-warnings-in-pr.spec.edn`: the PR lists what the policy gates found and did not block on, and a body
+   that GitHub would refuse for its length is cut.
 5. `work/verdict-ledger.spec.edn`: a record of the judge's verdicts that outlives a run.
 6. `work/scan-judges-the-repo.spec.edn`: `mf scan --semantic` covers the repository a part at a time. Today it judges 5
    files per rule, always the same.

@@ -51,7 +51,8 @@ change its own check. `mf init` turns strict mode on in a repository without a c
 
 ### Warnings in the PR
 
-Release adds the policy gates' warnings to the PR's list of known issues.
+Release adds the policy gates' warnings to the PR's list of known issues. GitHub refuses a
+body of more than 65,536 characters, so release cuts a longer one and says so in it.
 
 ### The ledger
 
