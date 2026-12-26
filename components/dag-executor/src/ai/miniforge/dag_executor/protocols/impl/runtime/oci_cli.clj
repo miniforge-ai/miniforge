@@ -34,9 +34,11 @@
    The executor record and its constructors live here. The definitions they
    are built from are split by concern into `oci-cli.process`,
    `oci-cli.env`, `oci-cli.git-credentials`, `oci-cli.image`,
-   `oci-cli.container`, `oci-cli.capsule-git`, `oci-cli.acquisition` and
-   `oci-cli.launch`; this namespace refers to them."
+   `oci-cli.container`, `oci-cli.capsule-git`, `oci-cli.acquisition`,
+   `oci-cli.launch` and `oci-cli.git-helper`; this namespace refers to
+   them."
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
@@ -50,6 +52,8 @@
             exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
             stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as git-helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
@@ -81,7 +85,7 @@
 ;; ============================================================================
 ;; OciCliExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root]
+(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes git-helpers session-root]
   ;; `session-root` is a delay of the host directory that holds each
   ;; container's session files (`session-files`); nil (as in tests that
   ;; build the record directly) mounts none.
@@ -179,43 +183,59 @@
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or
-                ;; throws removes the container that started. Its directory,
-                ;; and so its name's claim, is kept while the container is
-                ;; not gone, as in `release-environment!`.
-                (removing-unless-ok
-                 #(when (get-in (remove-container descriptor container-name) [:data :released?])
-                    (some-> session-dir session-files/delete-tree!))
-                 (fn []
-                   ;; Bootstrap workspace: clone repo into container if repo-url provided (N11 §4.2)
-                   (let [bootstrap-result (bootstrap-workspace! descriptor container-name workdir env-config)]
-                     (if (result/ok? bootstrap-result)
-                       (let [clone-url (get-in bootstrap-result [:data :clone-url])
-                             bootstrap-metadata (dissoc (:data bootstrap-result) :clone-url)
-                             ;; Capture image SHA256 digest for evidence record (N11 §11 SHOULD)
-                             image-digest (container-image-digest descriptor container-name)
-                             ;; Surface the gate's non-blocking findings (rootless
-                             ;; warning, host-mount review) on the environment record.
-                             gate-warnings (get-in gate-result [:data :security/warnings])
-                             gate-review   (get-in gate-result [:data :security/review])
-                             ;; :egress/open? says whether the capsule can reach any
-                             ;; host, for the governed open-egress warning
-                             ;; (N11-delta-2 EG.41).
-                             metadata (cond-> (merge (get create-result :data {})
-                                                      bootstrap-metadata
-                                                      {:egress/open? (open-egress? descriptor launch-plan)})
-                                        image-digest (assoc :image-digest image-digest)
-                                        (seq gate-warnings) (assoc :security/warnings gate-warnings)
-                                        (seq gate-review)   (assoc :security/review gate-review))
-                             remote   (recorded-remote env-config clone-url)]
-                         (when remote
-                           (some-> git-remotes (swap! assoc container-name remote)))
-                         ;; The record is returned to callers, so it carries the
-                         ;; repo URL without any user:password@ it was given.
-                         (result/ok (proto/create-environment-record
-                                     container-name (descriptor/kind descriptor) task-id workdir
-                                     (cond-> (assoc env-config :metadata metadata)
-                                       remote (assoc :repo-url (:repo-url remote))))))
-                       bootstrap-result))))
+                ;; throws removes the container that started, and its git
+                ;; helper. Its directory, and so its name's claim, is kept
+                ;; while the container is not gone, as in
+                ;; `release-environment!`.
+                (let [helper (volatile! nil)]
+                  (removing-unless-ok
+                   #(let [removed (remove-container descriptor container-name)]
+                      (some->> @helper (git-helper/remove! descriptor))
+                      (when (get-in removed [:data :released?])
+                        (some-> session-dir session-files/delete-tree!)))
+                   (fn []
+                     ;; A capsule with a repository gets a git helper
+                     ;; (`git-helper/launch!`), launched before the clone.
+                     (let [launched (if (:repo-url env-config)
+                                      (git-helper/launch! descriptor container-name attempt
+                                                          (:time-limit-ms launch-plan)
+                                                          (config/load-config-resource git-helper-settings/resource-path))
+                                      (result/ok nil))
+                           _ (when (result/ok? launched) (vreset! helper (:data launched)))
+                           ;; Bootstrap workspace: clone repo into container if repo-url provided (N11 §4.2)
+                           bootstrap-result (if (result/ok? launched)
+                                              (bootstrap-workspace! descriptor container-name workdir env-config)
+                                              launched)]
+                       (if (result/ok? bootstrap-result)
+                         (let [clone-url (get-in bootstrap-result [:data :clone-url])
+                               bootstrap-metadata (dissoc (:data bootstrap-result) :clone-url)
+                               ;; Capture image SHA256 digest for evidence record (N11 §11 SHOULD)
+                               image-digest (container-image-digest descriptor container-name)
+                               ;; Surface the gate's non-blocking findings (rootless
+                               ;; warning, host-mount review) on the environment record.
+                               gate-warnings (get-in gate-result [:data :security/warnings])
+                               gate-review   (get-in gate-result [:data :security/review])
+                               ;; :egress/open? says whether the capsule can reach any
+                               ;; host, for the governed open-egress warning
+                               ;; (N11-delta-2 EG.41).
+                               metadata (cond-> (merge (get create-result :data {})
+                                                        bootstrap-metadata
+                                                        {:egress/open? (open-egress? descriptor launch-plan)})
+                                          image-digest (assoc :image-digest image-digest)
+                                          (seq gate-warnings) (assoc :security/warnings gate-warnings)
+                                          (seq gate-review)   (assoc :security/review gate-review))
+                               remote   (recorded-remote env-config clone-url)]
+                           (when remote
+                             (some-> git-remotes (swap! assoc container-name remote)))
+                           (when-let [helper (:data launched)]
+                             (some-> git-helpers (swap! assoc container-name helper)))
+                           ;; The record is returned to callers, so it carries the
+                           ;; repo URL without any user:password@ it was given.
+                           (result/ok (proto/create-environment-record
+                                       container-name (descriptor/kind descriptor) task-id workdir
+                                       (cond-> (assoc env-config :metadata metadata)
+                                         remote (assoc :repo-url (:repo-url remote))))))
+                         bootstrap-result)))))
                 (do (release-attempt!)
                     create-result))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
@@ -275,14 +295,23 @@
   (release-environment! [_this environment-id]
     (try
       (stop-container descriptor environment-id default-stop-timeout)
-      (let [removed (remove-container descriptor environment-id)]
+      (let [removed (remove-container descriptor environment-id)
+            helper  (some-> git-helpers deref (get environment-id))
+            ;; The git helper goes once the capsule is gone, and stays
+            ;; recorded until it is gone too, so a later release retries it.
+            helper-removed (when (and helper (get-in removed [:data :released?]))
+                             (git-helper/remove! descriptor helper))]
         ;; Keep the recorded remote until the container is really gone: a
         ;; capsule that is still there may still have work to persist.
         (when (get-in removed [:data :released?])
           (some-> git-remotes (swap! dissoc environment-id))
           (when (and session-root (realized? session-root))
             (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
-        removed)
+        (when (get-in helper-removed [:data :released?])
+          (swap! git-helpers dissoc environment-id))
+        (if (and helper-removed (not (get-in helper-removed [:data :released?])))
+          helper-removed
+          removed))
       (catch Exception e
         (result/err :release-failed (.getMessage e)))))
 
@@ -332,6 +361,7 @@
       :image       (get config :image (images/default-image))
       :network     (:network config)
       :git-remotes (atom {})
+      :git-helpers (atom {})
       :session-root (delay (session-files/root!))})))
 
 ;------------------------------------------------------------------------------ Layer 2
