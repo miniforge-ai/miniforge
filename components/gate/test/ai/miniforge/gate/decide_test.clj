@@ -236,7 +236,7 @@
       (is (= :allow (:envelope/decision phase-env)))))
   (testing "a canonical response/success result passes, as gate/passed?
             says: no :passed? key is not a failure (#2376)"
-    (let [ok (assoc (response/success {:formattable-files []}) :gate :format)
+    (let [ok (assoc (response/success {}) :gate :format)
           phase-env (decide/gates->envelope {:passed? true :results [ok]} false)]
       (is (= :allow (:envelope/decision phase-env)))
       (is (empty? (:envelope/reasons phase-env)))))
