@@ -43,6 +43,7 @@
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
+            "sandbox" {:alias "sb" :necessary ["sandbox-lifecycle" "anomaly" "messages"]}
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"
