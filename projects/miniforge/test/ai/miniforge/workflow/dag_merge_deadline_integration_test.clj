@@ -1,0 +1,141 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-merge-deadline-integration-test
+  "A multi-parent task's merge runs its host git under the run's deadline
+   (N11 §2.2): `merge-parents` binds it, and `merge-git/run-git` stops git
+   there, and a merge's cleanup past the deadline still removes its
+   worktree. Here, not in the workflow component: it starts git
+   processes and waits for a deadline."
+  (:require
+   [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-merge-attempt :as dag-merge-attempt]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
+   [ai.miniforge.workflow.messages :as messages]
+   [babashka.fs :as fs]
+   [clojure.java.shell :as shell]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} multi-parent-task
+  {:task/id :c :task/deps [:a :b]})
+
+(def ^{:stratum 0 :private true} ahead-ms
+  "How far ahead the first call's deadline is: time for `git --version`."
+  10000)
+
+(def ^{:stratum 0 :private true} refused-within-ms
+  "The most a call past its deadline may take: it starts no git."
+  1000)
+
+(def ^{:stratum 0 :private true} hang-deadline-ms
+  "The time a hanging git step is given before its deadline."
+  300)
+
+(def ^{:stratum 0 :private true} hang-seconds
+  "How long the hanging step would sleep if nothing stopped it."
+  30)
+
+(def ^{:stratum 0 :private true} stopped-within-ms
+  "The most the hanging call may take: far less than `hang-seconds`."
+  5000)
+
+(def ^{:stratum 0 :private true} run-deadline-ms
+  "A run's deadline, as its context carries it."
+  1234)
+
+(defn- ^{:stratum 0} git-by
+  "`merge-git/run-git` ARGS in this directory under DEADLINE-MS, with the
+   milliseconds it took."
+  [deadline-ms & args]
+  (let [started (System/currentTimeMillis)
+        result  (binding [merge-git/*deadline-ms* deadline-ms]
+                  (apply merge-git/run-git "." args))]
+    [result (- (System/currentTimeMillis) started)]))
+
+(defn- ^{:stratum 0} git!
+  "Git ARGS in DIR for the test's setup, with a test identity and no
+   signing. Returns its stdout; a failure fails the setup."
+  [dir & args]
+  (let [{:keys [exit out err]} (apply shell/sh "git" "-C" (str dir)
+                                      "-c" "user.name=Merge Test" "-c" "user.email=merge-test@example.invalid"
+                                      "-c" "commit.gpgsign=false" args)]
+    (when-not (zero? exit) (throw (ex-info err {:args args})))
+    out))
+
+(defn- ^{:stratum 0} registered-worktrees
+  "The worktrees REPO's git still records under .git/worktrees."
+  [repo]
+  (let [admin (fs/path repo ".git" "worktrees")]
+    (if (fs/exists? admin) (mapv str (fs/list-dir admin)) [])))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} deadline-seen-by-the-merge
+  "The `merge-git/*deadline-ms*` a multi-parent task's merge runs under,
+   for a parent run CONTEXT."
+  [context]
+  (let [seen (atom ::unset)]
+    (with-redefs [dag-merge/merge-parent-branches! (fn [_ _] (reset! seen merge-git/*deadline-ms*) {})]
+      (dag-sub-workflow/task-sub-opts context multi-parent-task))
+    @seen))
+
+(deftest ^{:stratum 1} test-merge-git-ends-at-the-deadline
+  (let [now (System/currentTimeMillis)]
+    (testing "given a deadline ahead → git runs as before"
+      (let [[{:keys [exit out]}] (git-by (+ now ahead-ms) "--version")]
+        (is (zero? exit))
+        (is (re-find #"git version" out))))
+    (testing "given a passed deadline → git is not started"
+      (let [[result took] (git-by (dec now) "--version")]
+        (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)} result))
+        (is (< took refused-within-ms))))
+    (testing "given a git step that hangs → it is stopped at the deadline"
+      (let [[{:keys [exit err]} took] (git-by (+ (System/currentTimeMillis) hang-deadline-ms)
+                                              "-c" (str "alias.hang=!sleep " hang-seconds) "hang")]
+        (is (= -1 exit))
+        (is (= (messages/t :dag.merge/git-deadline-passed) err))
+        (is (< took stopped-within-ms) "stopped at the deadline, not after the sleep")))))
+
+(deftest ^{:stratum 1} test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration
+  (testing "given a merge worktree and a run deadline already passed → cleanup
+            removes its directory and git's record of it"
+    (let [repo     (fs/create-temp-dir {:prefix "merge-cleanup-"})
+          worktree (str (fs/path repo "merge-worktree"))]
+      (try
+        (git! repo "init" "-q")
+        (git! repo "commit" "-q" "--allow-empty" "-m" "base")
+        (git! repo "worktree" "add" "-q" "--detach" worktree "HEAD")
+        (is (= 1 (count (registered-worktrees repo))))
+        (binding [merge-git/*deadline-ms* (dec (System/currentTimeMillis))]
+          (dag-merge-attempt/cleanup-worktree! (str repo) worktree))
+        (is (not (fs/exists? worktree)))
+        (is (empty? (registered-worktrees repo)))
+        (finally (fs/delete-tree repo))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-merge-runs-under-the-runs-deadline
+  (testing "given a run with a deadline → the merge runs under it, and given none → under none"
+    (is (= run-deadline-ms
+           (deadline-seen-by-the-merge {:execution/time-limit {:time-limit-ms 1 :deadline-ms run-deadline-ms}})))
+    (is (nil? (deadline-seen-by-the-merge {})))))
+
+(comment
+  (clojure.test/run-tests 'ai.miniforge.workflow.dag-merge-deadline-integration-test))

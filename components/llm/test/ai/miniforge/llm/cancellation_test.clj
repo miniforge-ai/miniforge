@@ -18,18 +18,20 @@
                                #(sut/call-with-cancel-signal (constantly inner)
                                                              (fn [] (some? (sut/cancelled-timeout 0))))))
 
-(deftest ^{:stratum 0} no-check-is-not-cancelled-test
-  (is (nil? (sut/cancelled-timeout 0))))
+(deftest ^{:stratum 0} test-no-cancel-check-means-not-cancelled
+  (testing "given no cancel check → the call is not cancelled"
+    (is (nil? (sut/cancelled-timeout 0)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-nested-check-keeps-the-enclosing-one-test
-  (testing "the parent's cancel or deadline still cancels the inner call"
+(deftest ^{:stratum 1} test-a-nested-cancel-check-keeps-the-enclosing-one
+  (testing "given the parent's check cancels → the inner call is cancelled"
     (is (true? (cancelled-under true false))))
-  (testing "the inner check cancels on its own"
+  (testing "given only the inner check cancels → the inner call is cancelled"
     (is (true? (cancelled-under false true))))
-  (is (false? (cancelled-under false false)))
-  (testing "futures the inner call starts see both"
+  (testing "given neither check cancels → the inner call is not cancelled"
+    (is (false? (cancelled-under false false))))
+  (testing "given the parent's check cancels → a future the inner call starts sees it"
     (is (true? (sut/call-with-cancel-signal (constantly true)
                                             #(sut/call-with-cancel-signal
                                               (constantly false)

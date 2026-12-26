@@ -88,6 +88,10 @@
   "A deadline no command here reaches: the call must end on its own."
   30000)
 
+(def ^{:stratum 0 :private true} own-timeout-code
+  "A command that exits at once with the code a stopped one gets."
+  ["sh" "-c" (str "exit " process/timeout-exit-code)])
+
 (def ^{:stratum 0 :private true} outliving-seconds
   "How long a stand-in child sleeps: past every deadline here, so only a
    stop ends it."
@@ -450,6 +454,7 @@
                                            {:timeout-ms short-deadline-ms} (System/nanoTime))]
       (is (result/ok? reply))
       (is (= process/timeout-exit-code (:exit-code (:data reply))))
+      (is (true? (:timed-out? reply)))
       (is (< (:duration-ms (:data reply)) sut/host-grace-ms) "the supervisor, not the host bound, ended it")
       (is (stopped-within-reap-wait? (pid-in pid-file))))))
 
@@ -462,8 +467,24 @@
                                              {:timeout-ms short-deadline-ms} (System/nanoTime))]
       (is (result/ok? reply))
       (is (= process/timeout-exit-code (:exit-code (:data reply))))
+      (is (true? (:timed-out? reply)))
       (is (< (:duration-ms (:data reply)) sut/host-grace-ms) "the supervisor, not the host bound, ended it")
       (is (stopped-within-reap-wait? (pid-in pid-file))))))
+
+(deftest ^{:stratum 2} a-commands-own-timeout-code-is-not-a-timeout-test
+  (doseq [[adapter reply] [["runtime exec" (oci-ctr/exec-in-container
+                                            (descriptor/make-descriptor
+                                             {:runtime-kind :podman
+                                              :executable (str (runtime-running-on-host (temp-dir)))})
+                                            "c" own-timeout-code {:timeout-ms roomy-deadline-ms}
+                                            (System/nanoTime))]
+                           ["kubectl exec" (kubernetes-exec/exec-in-pod
+                                            (str (kubectl-running-on-host (temp-dir))) "ns" "p"
+                                            own-timeout-code {:timeout-ms roomy-deadline-ms}
+                                            (System/nanoTime))]]]
+    (testing (str "given a command that exits 124 before its deadline, through " adapter " → its exit code, no time-out")
+      (is (= process/timeout-exit-code (:exit-code (:data reply))))
+      (is (nil? (:timed-out? reply))))))
 
 (deftest ^{:stratum 2} a-slow-launch-does-not-extend-the-deadline-test
   (testing "the deadline runs from the call: a CLI slow to start the supervisor gets no extra time"

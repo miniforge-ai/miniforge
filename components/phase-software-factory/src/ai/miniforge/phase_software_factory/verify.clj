@@ -39,7 +39,7 @@
             [babashka.process :as process]
             [babashka.fs :as fs]
             [clojure.string :as str])
-  (:import (java.util.concurrent Semaphore)))
+  (:import (java.util.concurrent Semaphore TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -119,16 +119,27 @@
   (result/test-error-result message))
 
 (defn- ^{:stratum 0} acquire-test-run-slot!
-  "Take one of SLOTS' permits, waiting until one is free. False when the
-   wait is interrupted; the interrupt flag is restored for the caller."
-  [^Semaphore slots]
+  "Take one of SLOTS' permits, waiting until one is free, or for at most
+   TIME-LEFT-MS, the time left before the run's deadline, when it has
+   one. Returns :acquired, :deadline-passed when the deadline came first,
+   or :interrupted, with the interrupt flag restored for the caller."
+  [^Semaphore slots time-left-ms]
   ;; Plain `try`: no slingshot dependency here (rule 211 exemption a).
   (try
-    (.acquire slots)
-    true
+    (cond
+      (nil? time-left-ms) (do (.acquire slots) :acquired)
+      (.tryAcquire slots (max 0 time-left-ms) TimeUnit/MILLISECONDS) :acquired
+      :else :deadline-passed)
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
-      false)))
+      :interrupted)))
+
+(defn- ^{:stratum 0} bounded-test-timeout
+  "TIMEOUT-MS cut to TIME-LEFT-MS, the time left before the run's
+   deadline, when the run has one; at least 1 ms."
+  [timeout-ms time-left-ms]
+  (cond-> timeout-ms
+    time-left-ms (-> (min time-left-ms) (max 1))))
 
 (defn- ^{:stratum 0} run-holding-slot
   "Call RUN-TESTS while the caller holds one of SLOTS' permits, and release
@@ -182,14 +193,19 @@
    2026-05-28 dogfood's bottleneck: verify hit a 30-min timeout, the
    loop redirected to implement, implement wrote a recovery, verify
    timed out AGAIN, repeat. The FSM's `:verdict/terminal?` guard now
-   short-circuits the loop)."
-  [{:keys [phase-failed? on-fail-configured? timeout? rate-limited?]}]
+   short-circuits the loop). `:verify/check-unfinished` comes before it for
+   the same reason: the tests passed and no gate found fault, but a check
+   never finished."
+  [{:keys [phase-failed? on-fail-configured? timeout? rate-limited? check-unfinished?]}]
   (cond
     timeout?
     :verify/timeout
 
     rate-limited?
     :verify/rate-limited
+
+    check-unfinished?
+    :verify/check-unfinished
 
     (and phase-failed? on-fail-configured?)
     :repair-requested
@@ -263,6 +279,8 @@
         result (get-in ctx [:phase :result])
         agent-status (:status result)
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        unfinished-reason (when-not (= :error agent-status)
+                            (phase-gate/unfinished-reason (:phase ctx)))
         ;; A parse-error or output-capture failure's message carries
         ;; test output, as does an uncounted run's list of compile errors,
         ;; which can hold any text: it is never read as a timeout or a
@@ -293,12 +311,14 @@
         iterations (get-in ctx [:phase :iterations] 1)
         on-fail (get-in ctx [:phase-config :on-fail])
         error-message (or (not-empty (get-in result [:error :message]))
+                          unfinished-reason
                           (when gate-failed? (messages/t :verify/gate-failed))
                           (messages/t :verify/failed))
         verdict (compute-verdict {:phase-failed?       (= :failed phase-status)
                                   :on-fail-configured? (some? on-fail)
                                   :timeout?            timeout?
-                                  :rate-limited?       rate-limited?})
+                                  :rate-limited?       rate-limited?
+                                  :check-unfinished?   (some? unfinished-reason)})
         termination (phase-terminal/derive-termination-reason
                       result {:stalled?      timeout?
                               :rate-limited? rate-limited?})
@@ -417,23 +437,34 @@
 (defn ^{:stratum 1} with-test-run-slot
   "Call RUN-TESTS holding one of SLOTS' permits and return its result.
    Every task of a DAG run shares the run's SLOTS (`execute-dag-loop`).
-   Without SLOTS, RUN-TESTS runs directly. An interrupted wait runs no
-   tests and returns an `:interrupted?` result, as `run-tests!` does."
-  [slots run-tests]
-  (cond
-    (nil? slots) (run-tests)
-    (acquire-test-run-slot! slots) (run-holding-slot slots run-tests)
-    :else (assoc (test-error-result (messages/t :verify/interrupted-waiting))
-                 :interrupted? true)))
+   Without SLOTS, RUN-TESTS runs directly. The wait lasts at most
+   TIME-LEFT-MS, the time left before the run's deadline, or nil for none
+   (N11 §2.2). A wait that the deadline or an interrupt ends runs no tests,
+   and returns a `:deadline-passed?` or an `:interrupted?` result, as
+   `run-tests!` does for an interrupt."
+  [slots time-left-ms run-tests]
+  (if (nil? slots)
+    (run-tests)
+    (case (acquire-test-run-slot! slots time-left-ms)
+      :acquired        (run-holding-slot slots run-tests)
+      :deadline-passed (assoc (test-error-result (messages/t :verify/deadline-passed-waiting))
+                              :deadline-passed? true)
+      :interrupted     (assoc (test-error-result (messages/t :verify/interrupted-waiting))
+                              :interrupted? true))))
 
-(defn- ^{:stratum 1} unless-run-stopped
-  "RUN-TESTS's result, or a failure that runs no tests when the run in CTX
-   was cancelled before they start, as when a cancel lands while verify
-   waits for a test-run slot."
-  [ctx run-tests]
-  (if (run-control/run-stopped? ctx)
-    (test-error-result (messages/t :verify/run-stopped))
-    (run-tests)))
+(defn- ^{:stratum 1} unless-run-ended
+  "RUN-TESTS's result for a timeout of TIMEOUT-MS, cut to the time left
+   before the run's deadline as the tests start. A failure that runs no
+   tests when the run in CTX was cancelled, or reached its deadline,
+   before they start, as when either lands while verify waits for a
+   test-run slot."
+  [ctx timeout-ms run-tests]
+  (let [time-left (run-control/time-left-ms ctx)]
+    (cond
+      (run-control/run-stopped? ctx) (test-error-result (messages/t :verify/run-stopped))
+      (some-> time-left (<= 0)) (assoc (test-error-result (messages/t :verify/deadline-passed))
+                                       :deadline-passed? true)
+      :else (run-tests (bounded-test-timeout timeout-ms time-left)))))
 
 (defn ^{:stratum 1} run-tests-in-capsule!
   "Run tests inside a task capsule via execute-fn (N11 §6).
@@ -459,9 +490,11 @@
         ;; Executors signal timeout via :timed-out? (or a sentinel exit) on
         ;; the result. Surface it on the parsed map so leave-verify routes
         ;; through the non-actionable path and doesn't redirect to implement.
+        ;; A run stopped early has no summary: that is not a parse error, and
+        ;; leave-verify reads no time-out from a result marked as one.
         (if (or (:timed-out? result)
                 (:timed-out? data))
-          (assoc parsed
+          (assoc (dissoc parsed :parse-error?)
                  :passed? false
                  :timed-out? true
                  :output (messages/t :verify/timed-out
@@ -500,12 +533,15 @@
         ;; a hung `bb test` (Docker acquire, stdin block, infinite loop)
         ;; freezes the verify phase indefinitely with zero events —
         ;; observed 2026-05-18 on workflow aadac7ce.
+        ;; A run's deadline cuts it further as the tests start (`unless-run-ended`).
         timeout-ms (or (get-in ctx [:execution/input :spec/test-timeout-ms])
                        (get-in ctx [:execution/input :test-timeout-ms])
                        (get config :timeout-ms)
                        default-test-timeout-ms)
 
-        ;; Run the test suite — inside capsule for governed mode, on host otherwise
+        ;; Run the test suite — inside capsule for governed mode, on host
+        ;; otherwise. Each partial ends at :timeout-ms, so `run-tests` takes
+        ;; the timeout `unless-run-ended` computes as the tests start.
         execute-fn (get ctx :execution/execute-fn)
         run-tests (if (and (= :governed (get ctx :execution/mode))
                            execute-fn
@@ -515,12 +551,13 @@
                              (get ctx :execution/environment-id)
                              worktree-path
                              :test-cmd test-cmd
-                             :timeout-ms timeout-ms)
+                             :timeout-ms)
                     (partial run-tests! worktree-path
                              :test-cmd test-cmd
-                             :timeout-ms timeout-ms))
+                             :timeout-ms))
         test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
-                                         (partial unless-run-stopped ctx run-tests))
+                                         (run-control/time-left-ms ctx)
+                                         (partial unless-run-ended ctx timeout-ms run-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.

@@ -11,9 +11,11 @@
    [ai.miniforge.audit-sink.conformance :as conformance]
    [ai.miniforge.audit-sink.conformance.checks :as checks]
    [ai.miniforge.audit-sink.directory :as directory]
+   [ai.miniforge.audit-sink.directory.files :as files]
    [ai.miniforge.audit-sink.memory :as memory]
    [ai.miniforge.audit-sink.sink :as sink]
-   [ai.miniforge.ledger-store.interface :as ledger-store]))
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,6 +37,12 @@
    that."
   [dir]
   (directory/create dir))
+
+(defn ^{:stratum 0} directory-entry-file
+  "The file that holds entry `sequence` of the `directory-entries` in
+   `dir`, for the hooks of `run-conformance` that tamper with it."
+  [dir sequence]
+  (files/entry-file (io/file dir) sequence))
 
 (defn ^{:stratum 0} chained-sink
   "The sink `sink-id` over `entries` and `ledger`, whose checkpoint is

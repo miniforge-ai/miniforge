@@ -22,9 +22,15 @@
     extra (merge extra)))
 
 (defn ^{:stratum 0} terminal-state?
-  "Check if workflow is in terminal state: completed, failed or cancelled."
+  "Check if workflow is in terminal state: completed, completed with
+   warnings, failed or cancelled. `phase/succeeded?` reads :completed
+   only, and a run completed with warnings has ended too: the machine is
+   :completed, and `ctx/sync-machine-projections` reports it as
+   :completed-with-warnings."
   [context]
-  (or (phase/succeeded? context) (phase/failed? context)
+  (or (phase/succeeded? context)
+      (= :completed-with-warnings (:execution/status context))
+      (phase/failed? context)
       (ctx/cancelled? context)))
 
 (defn- ^{:stratum 0} resolve-runtime-class
@@ -164,14 +170,17 @@
 
 (defn ^{:stratum 2} call-before-deadline
   "[(F) nil] for F, a step that runs before the run has a context, such as
-   capsule acquisition, or [nil timeout] when the run's deadline passed
-   before or during it. The timeout is the run's (`timeout-anomaly`): F
-   threw it, or F threw another anomaly after RUN-LIMIT's deadline, whose
-   category becomes :timeout/cause. Any other throw is rethrown. F's own
-   cleanup has run either way."
+   capsule acquisition, or [result timeout] when the run's deadline passed
+   before or during it. The timeout is the run's (`timeout-anomaly`). When
+   F returned after RUN-LIMIT's deadline, result is what it returned, for
+   the caller to release. When F threw the timeout, or threw another
+   anomaly after the deadline, whose category becomes :timeout/cause,
+   result is nil and F's own cleanup has run. Any other throw is rethrown."
   [run-limit f]
   (try+
-    [(f) nil]
+    (let [result (f)]
+      [result (when (time-limit/expired? run-limit (clock/now-ms))
+                (timeout-anomaly run-limit {}))])
     (catch [:execution/error-type :pipeline-timeout] thrown
       [nil thrown])
     (catch map? thrown

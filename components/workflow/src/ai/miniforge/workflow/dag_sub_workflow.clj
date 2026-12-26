@@ -35,6 +35,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
@@ -44,9 +45,10 @@
   "merge-parent-branches! for a multi-parent task, unless the run is
    stopped. The merge runs before the task's sub-workflow, so the run's
    cancel is bound here for the resolution agent's LLM calls
-   (`llm/call-with-cancel-signal`). Git steps run to their end. A merge
-   that ends under a stopped run is the task's stop: the cancel may have
-   cut its resolution short."
+   (`llm/call-with-cancel-signal`), and the run's deadline, when it has
+   one, for its git steps (`merge-git/*deadline-ms*`). A stop does not
+   end a git step. A merge that ends under a stopped run is the task's
+   stop: the cancel may have cut its resolution short."
   [context task-def]
   (let [control-state (:control-state context)
         stopped #(when (stop-signal/stopped? control-state)
@@ -54,7 +56,8 @@
     (or (stopped)
         (let [merged (llm/call-with-cancel-signal
                       #(stop-signal/stopped? control-state)
-                      #(dag-merge/merge-parent-branches! context task-def))]
+                      #(binding [merge-git/*deadline-ms* (get-in context [:execution/time-limit :deadline-ms])]
+                         (dag-merge/merge-parent-branches! context task-def)))]
           (if-let [stop (stopped)]
             ;; The merge's own failure, if any, is kept for the operator.
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
@@ -155,12 +158,13 @@
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])
      (assoc :spec/path (get-in context [:execution/input :spec/path]))
-     ;; The spec's test command and test deadline: each task's verify
-     ;; phase reads them from its own input.
+     ;; The spec's test command, test deadline and load deadline: each
+     ;; task's verify phase and load gate read them from its own input.
      :always
      (merge (select-keys (:execution/input context)
                          [:spec/test-command :test-command
-                          :spec/test-timeout-ms :test-timeout-ms]))
+                          :spec/test-timeout-ms :test-timeout-ms
+                          :spec/load-timeout-ms]))
      (get context :execution/id)
      (assoc :workflow/parent-id (get context :execution/id))
      ;; The parent's lineage, which outlives its attempt ids: the task's
@@ -203,6 +207,10 @@
    verify phase draws from the one limit on concurrent test runs, and its
    `:execution/time-limit` as `:run-time-limit`, so every task's run stops
    at the parent's deadline.
+
+   Carries the run's `:policy-packs` when it has the key, empty or not: the
+   run can skip its own verify and review because the tasks' gates ran, so
+   those gates evaluate the packs the run's would.
 
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
@@ -287,6 +295,7 @@
        ;; The task's run inherits the parent's deadline (N11 §2.2), so it
        ;; and any capsule it acquires stop no later than the parent.
        (:execution/time-limit context) (assoc :run-time-limit (:execution/time-limit context))
+       (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
        resolved-branch (assoc :branch resolved-branch)

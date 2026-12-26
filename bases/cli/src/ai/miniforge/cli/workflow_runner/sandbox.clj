@@ -80,6 +80,9 @@
           env-result
           (dag/ok {:executor executor
                    :environment-id (:environment-id (dag/unwrap env-result))
+                   ;; The capsule's own record, :egress/open? included, for
+                   ;; the run's governed egress warning (N11-delta-2 EG.41).
+                   :environment-metadata (:metadata (dag/unwrap env-result))
                    :sandbox-workdir "/workspace"}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -97,9 +100,9 @@
       (let [run-limit        (get base-context :run-time-limit)
             [result thrown]  (workflow/call-before-deadline
                               run-limit #(prepare-sandbox spec enriched-spec run-limit))
-            timeout          (or thrown
-                                 (when-not (dag/ok? result)
-                                   (workflow/acquisition-timeout run-limit result)))]
+            timeout          (or (when (and result (not (dag/ok? result)))
+                                   (workflow/acquisition-timeout run-limit result))
+                                 thrown)]
         (cond
           timeout
           [(assoc base-context :execution/timed-out-before-start timeout) nil]
@@ -108,11 +111,12 @@
           [(assoc base-context :sandbox-error result) nil]
 
           :else
-          (let [{:keys [executor environment-id sandbox-workdir]} (dag/unwrap result)]
+          (let [{:keys [executor environment-id environment-metadata sandbox-workdir]} (dag/unwrap result)]
             (when-not quiet
               (println (display/colorize :green "  ✓ Sandbox container ready")))
             [(assoc base-context
                     :executor executor
                     :environment-id environment-id
+                    :environment-metadata environment-metadata
                     :sandbox-workdir sandbox-workdir)
              (sandbox-release-fn executor environment-id)]))))))

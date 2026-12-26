@@ -1,0 +1,12 @@
+;; Deadlines for the release executor's git and gh calls, in milliseconds.
+{;; One remote-facing git or gh call (`shell/run-bounded` with no
+ ;; :timeout-ms of its own). Five minutes covers a large push over a slow
+ ;; link; a call still running after that is treated as hung.
+ :release-executor/default-timeout-ms 300000
+
+ ;; The listing of the repository's config before a push, and the
+ ;; `git remote get-url` calls. Each is local, but the config, or a file it
+ ;; includes, can be a FIFO no process writes, and git waits on it with no
+ ;; end. Such a call takes milliseconds; 30 seconds leaves room for a loaded
+ ;; machine and still ends a blocked read.
+ :release-executor/config-list-timeout-ms 30000}

@@ -189,12 +189,15 @@
           :else   false)))))
 
 (defn- ^{:stratum 0} with-stop-aware-wait
-  "`(f)` with the rate-limit wait (`resilience/*sleep!*`) ending on a stop.
-   A wait a caller already bound (a test's fake clock) is left as it is."
-  [control-state f]
-  (if (thread-bound? #'resilience/*sleep!*)
-    (f)
-    (binding [resilience/*sleep!* (partial stop-signal/sleep! control-state)]
+  "`(f)` with the rate-limit wait (`resilience/*sleep!*`) ending on a stop
+   and cut to the time CONTEXT's run has left (`bound-wait-ms`), so a
+   cooldown never runs past the deadline (N11 §2.2). A wait a caller
+   already bound (a test's fake clock) is kept, with the same cut."
+  [control-state context f]
+  (let [sleep! (if (thread-bound? #'resilience/*sleep!*)
+                 resilience/*sleep!*
+                 (partial stop-signal/sleep! control-state))]
+    (binding [resilience/*sleep!* (fn [wait-ms] (sleep! (time-limit/bound-wait-ms context wait-ms)))]
       (f))))
 
 (defn- ^{:stratum 0} cancelled-dag-result
@@ -318,8 +321,11 @@
           (cancelled-dag-result tasks-map completed-ids all-failed all-results
                                 sub-workflow-ids iteration logger)
 
-          ;; Past the run's deadline — start no new batch
-          (and (seq ready-tasks) (time-limit/deadline-passed? context))
+          ;; Past the run's deadline with tasks undone — start no new
+          ;; batch. A task that failed at the deadline takes its
+          ;; dependents down with it, so none may be ready; the run still
+          ;; timed out.
+          (and (not-every? completed-ids (keys tasks-map)) (time-limit/deadline-passed? context))
           (timed-out-dag-result (:execution/time-limit context) tasks-map completed-ids
                                 all-failed all-results sub-workflow-ids iteration logger)
 
@@ -361,12 +367,16 @@
             (emit-failed-checkpoints! other-failed-ids results event-stream workflow-id)
 
             (cond
-              ;; Cancelled while this batch ran: rate-limit recovery would
-              ;; only delay the cancel (a cooldown sleep) or mask it (a
-              ;; :paused? checkpoint that invites auto-resume). Leave the
-              ;; rate-limited tasks undone, keep their spend, and let the
-              ;; next iteration return the cancelled result.
-              (and (seq rate-limited-ids) (some-> control-state deref :stopped))
+              ;; Cancelled, or past the deadline, while this batch ran:
+              ;; rate-limit recovery would only delay the end (a cooldown
+              ;; sleep) or mask it (a :paused? checkpoint that invites
+              ;; auto-resume, with its pause and resume-hint events).
+              ;; Leave the rate-limited tasks undone, keep their spend,
+              ;; and let the next iteration return the cancelled or
+              ;; timed-out result.
+              (and (seq rate-limited-ids)
+                   (or (some-> control-state deref :stopped)
+                       (time-limit/deadline-passed? context)))
               (recur new-completed
                      new-failed
                      (merge all-results results)
@@ -377,12 +387,16 @@
               (seq rate-limited-ids)
               (let [decision (with-stop-aware-wait
                                control-state
+                               context
                                #(dag-rate-limit/handle-rate-limit-in-batch
                                  context rate-limited-ids new-completed new-failed
                                  all-results results event-stream workflow-id logger))]
                 (cond
-                  ;; A cancel during the wait or the decision wins over the decision.
-                  (stop-signal/stopped? control-state)
+                  ;; A cancel, or the deadline, during the wait or the
+                  ;; decision wins over the decision. The cooldown ends by
+                  ;; the deadline (`with-stop-aware-wait`).
+                  (or (stop-signal/stopped? control-state)
+                      (time-limit/deadline-passed? context))
                   (recur new-completed
                          new-failed
                          (merge all-results results)

@@ -51,6 +51,17 @@
             (sut/setup-sandbox-context {:run-time-limit {:deadline-ms deadline}} true {} {} true)
             (is (= deadline (:deadline-ms @acquired)))))))))
 
+(deftest ^{:stratum 0} setup-sandbox-context-carries-the-capsule-metadata-test
+  (testing "the acquired capsule's metadata reaches the run's context, so a
+            governed run can warn about its egress (N11-delta-2 EG.41)"
+    (with-redefs [dag/prepare-runtime-executor! (fn [_] (dag/ok {:executor :executor}))
+                  dag/acquire-environment!      (fn [& _] (dag/ok {:environment-id "env-1"
+                                                                   :metadata {:egress/open? true}}))
+                  clone-target/infer-repo-url   (fn [_ _] "https://github.com/o/r.git")
+                  clone-target/infer-branch     (fn [_ _] "main")]
+      (let [[context _release] (sut/setup-sandbox-context {} true {} {} true)]
+        (is (= {:egress/open? true} (:environment-metadata context)))))))
+
 (def ^{:stratum 0} ^:private start-ms
   "The epoch millisecond the test clock reads when a run starts."
   1000000)

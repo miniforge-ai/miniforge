@@ -87,6 +87,9 @@
    :execution/task-base-refs
    :execution/unpersisted-phases
    :execution/mode
+   ;; A governed run's limit and deadline, as a record: a resume gets the
+   ;; limit its own opts give it (`runner-preparation`), not this one.
+   :execution/time-limit
    :execution/completed-with-warnings?])
 
 (defn ^{:stratum 0} ordered-phase-ids

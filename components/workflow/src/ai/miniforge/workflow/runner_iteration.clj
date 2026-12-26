@@ -92,7 +92,10 @@
         phase-context (if skip-phase?
                         context
                         (execute-cancellable pipeline context callbacks control-state))
-        completed?    (= :completed (:execution/status phase-context))
+        ;; A DAG phase can complete the run with warnings (a task's
+        ;; output unavailable), which the FSM projects as its own status.
+        completed?    (contains? #{:completed :completed-with-warnings}
+                                 (:execution/status phase-context))
         ;; A stop during the phase is recorded once, unless the phase completed the run.
         stop-anomaly (or stopped-before
                          (when-not (or completed? (stop-recorded? phase-context))

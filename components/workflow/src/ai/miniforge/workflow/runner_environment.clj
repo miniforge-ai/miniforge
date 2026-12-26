@@ -80,6 +80,17 @@
     (and (:docker registry-config) (seq runtime-config))
     (update :docker merge runtime-config)))
 
+(defn ^{:stratum 0} with-probe-deadline
+  "Give the registry's :docker and :kubernetes slots DEADLINE-MS, a
+   governed run's deadline or nil, so the probes that pick and check its
+   capsule executor end by then (N11 §2.2)."
+  [registry-config deadline-ms]
+  (reduce (fn [config slot]
+            (cond-> config
+              (and deadline-ms (get config slot)) (assoc-in [slot :deadline-ms] deadline-ms)))
+          registry-config
+          [:docker :kubernetes]))
+
 (defn ^{:stratum 0} select-capsule-executor
   "Select executor for mode; rejects worktree fallback in governed mode (N11 §7.4)."
   [registry mode {:keys [select-exec executor-type]}]
@@ -192,6 +203,19 @@
       (some #(= :no-secrets (:gate %)) (:phase/gate-failures result)) :secrets-detected
       (seq (:phase/gate-errors result)) :gate-denied)))
 
+(defn ^{:stratum 0} refuse-non-executor!
+  "Throw an :anomalies/incorrect anomaly when a run is handed an
+   `executor` that is not a TaskExecutor. Every phase boundary persists
+   through it, and a value that is not one throws there; the persist's
+   catch would log that as a warning and leave the phase unpersisted, while
+   the run went on to complete."
+  [workflow-id executor]
+  (when (and (some? executor) (not (satisfies? dag/TaskExecutor executor)))
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :env/not-an-executor {:workflow-id (str workflow-id)
+                                                               :executor (pr-str (type executor))})
+                             {:workflow/id workflow-id :executor/type (type executor)})))
+
 (defn ^{:stratum 0} refuse-local-when-governed-required!
   "Throw an :anomalies/forbidden anomaly when the user config requires
    governed execution (read strictly, see
@@ -299,7 +323,25 @@
        (:throwable &throw-context)
        #(boundary/release! (:executor environment) (:environment-id environment))))))
 
+(defn- ^{:stratum 0} release-acquired!
+  "Release ENVIRONMENT, and the host worktree a governed capsule holds."
+  [environment]
+  (cleanup/finish!
+   #(boundary/release! (:executor environment) (:environment-id environment))
+   #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} warn-acquired-egress!
+  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`).
+   When the warning throws, as its publication does on an interrupt,
+   ENVIRONMENT and its host worktree are released before the cause
+   propagates: the runner installs its own cleanup only after acquisition
+   returns."
+  [event-stream run-id environment]
+  (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
+    (catch Object _
+      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
@@ -506,6 +548,17 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} warn-pre-acquired-egress!
+  "Warn about the egress of a governed capsule its caller acquired before
+   the run, as `mf run --sandbox` does: `opts` carries its :executor,
+   :environment-id and :environment-metadata. A capsule whose metadata does
+   not report its egress is warned about as not confirmed restricted
+   (`notifications/warn-open-egress!`). Nothing for a local run."
+  [opts]
+  (when (= :governed (:execution-mode opts))
+    (notifications/warn-open-egress! env-logger (:event-stream opts) (:workflow-id opts)
+                                     (select-keys opts [:environment-id :environment-metadata]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Full acquisition and release
@@ -524,16 +577,23 @@
    commit. A worktree that does not start at the pinned commit
    (`start-mismatch`) is released and throws the same anomaly.
 
+   A governed capsule whose egress is open is warned about once it is
+   acquired (`notifications/warn-open-egress!`): on the environment log,
+   and as an event for run `run-id` on `event-stream`. A warning that
+   throws releases the capsule and its host worktree first
+   (`warn-acquired-egress!`).
+
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace deadline-ms]}]
+                       runtime-config resume-workspace deadline-ms event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
           (let [fns      (dag-executor-fns)
-                config   (with-runtime-config (registry-config-for-mode mode executor-config)
-                                              runtime-config)
+                config   (-> (registry-config-for-mode mode executor-config)
+                             (with-runtime-config runtime-config)
+                             (with-probe-deadline (when (= :governed mode) deadline-ms)))
                 registry ((:create-registry fns) config)
                 executor (select-capsule-executor registry mode fns)
                 branch   (or (:branch resume-workspace) branch)
@@ -584,6 +644,8 @@
       (response/throw-anomaly! :anomalies.executor/acquisition-failed
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
+    (when (= :governed mode)
+      (warn-acquired-egress! event-stream run-id acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)

@@ -49,7 +49,8 @@
    Normalizes DAG format to plan format if needed, sets up execution context,
    and delegates to execute-plan-as-dag. `:spec` in `opts` is the path the
    plan was read from: its tasks run in the repository holding that file, or
-   in the working directory's when the file is in none."
+   in the working directory's when the file is in none. `:backend` in `opts`
+   is the LLM backend the tasks use in place of config.edn's."
   [parsed opts]
   (let [format-type (plan-format/detect-plan-format parsed)
         plan (case format-type
@@ -65,7 +66,7 @@
         _correlator (correlator/attach! event-stream)
         workflow-id (random-uuid)
         control-state (es/create-control-state)
-        llm-client (context/create-llm-client workflow nil quiet)
+        llm-client (context/create-llm-client workflow nil quiet (:backend opts))
         callbacks {:on-phase-start (fn [_ctx interceptor]
                                      (when-not quiet
                                        (display/print-info

@@ -28,6 +28,7 @@
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.task-base :as task-base]
+   [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
    [ai.miniforge.agent.interface :as agent]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -154,6 +155,7 @@
         codex-landings (:text codex-outcome)
         changed-paths (changed-file-paths artifact)
         diff (task-base/base-diff artifact ctx changed-paths)
+        criteria (task-criteria/from-input input)
         behavior-addendum (phase/load-and-filter-behaviors
                             :review {:task     {:task/intent (:intent input)}
                                      :artifact {:artifact/paths changed-paths}})
@@ -173,6 +175,8 @@
                ;; `:scope` nested in intent.
                (seq (:files-in-scope input))
                (assoc :task/files-in-scope (vec (:files-in-scope input)))
+               criteria
+               (assoc :task/acceptance-criteria criteria)
                formatted
                (assoc :task/knowledge-context formatted)
                behavior-addendum
