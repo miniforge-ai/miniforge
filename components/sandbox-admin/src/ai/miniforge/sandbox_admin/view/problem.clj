@@ -23,8 +23,15 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} problem [{:keys [scope]} kind]
+(defn ^{:stratum 0} problem
+  "Why a page or request did not work. `retry` repeats a request whose reply
+   was lost, with its original key, so it cannot take effect twice."
+  [{:keys [scope csrf]} kind retry]
   (parts/page
    {:scope scope :title (t kind)}
    (parts/notice :bad (t (keyword "problem-help" (name kind))))
-   (when scope [:p [:a {:href "/"} (t :nav/environments)]])))
+   (if retry
+     (list [:p (t :retry/help)]
+           (parts/form {:action (:action retry) :csrf csrf :hidden (:fields retry)}
+                       [:button {:data-primary true} (t :retry/send)]))
+     (when scope [:p [:a {:href "/"} (t :nav/environments)]]))))

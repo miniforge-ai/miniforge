@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.view.parts
-  "Shared markup: the page frame, labelled facts, and state tags."
+  "Shared markup: the page frame, labelled facts, state tags and forms."
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
    [hiccup2.core :as hiccup]))
@@ -46,12 +46,20 @@
 (defn ^{:stratum 0} notice [tone & body]
   [:div.notice {:data-tone (name tone) :role (if (= :bad tone) "alert" "status")} body])
 
+(defn ^{:stratum 0} form
+  "A POST form. `hidden` holds what the person reviewed, sent back unchanged."
+  [{:keys [action csrf hidden]} & body]
+  [:form.stack {:method "post" :action action}
+   (for [[k v] (assoc hidden :csrf csrf) :when (some? v)]
+     [:input {:type "hidden" :name (name k) :value (str v)}])
+   body])
+
 (defn ^{:stratum 0} data-summary [{:keys [kind profile seed]}]
   (str (text/label :data kind) (when profile (str " · " profile)) (when seed (str " · " (t :data/seed {:seed seed})))))
 
 (defn- ^{:stratum 0} nav [current]
   [:nav.tabs {:aria-label (t :nav/label)}
-   (for [[id href] [[:environments "/"]]]
+   (for [[id href] [[:environments "/"] [:catalog "/catalog"]]]
      [:a (cond-> {:href href} (= id current) (assoc :aria-current "page")) (t (keyword "nav" (name id)))])])
 
 ;------------------------------------------------------------------------------ Layer 1

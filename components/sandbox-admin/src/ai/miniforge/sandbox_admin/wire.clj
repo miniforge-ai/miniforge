@@ -53,3 +53,8 @@
 
 (defn ^{:stratum 2} fetch [{:keys [request!]} path shape]
   (answered shape (request! {:method :get :path path :headers {"Sandbox-Event-Version" event-version}})))
+
+(defn ^{:stratum 2} submit! [{:keys [request!]} path shape idempotency-key body]
+  (answered shape (request! {:method :post :path path
+                             :headers {"Idempotency-Key" idempotency-key}
+                             :body (assoc body :version "1.0")})))

@@ -16,20 +16,27 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.request
-  "Reading the fields a browser sent."
+  "Reading a browser request: its form fields, and whether a change came from
+   one of this portal's own pages."
   (:require
    [clojure.string :as str]
    [malli.core :as m]
    [malli.transform :as mt])
   (:import
    [java.net URLDecoder]
-   [java.nio.charset StandardCharsets]))
+   [java.nio.charset StandardCharsets]
+   [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} max-form-bytes 16384)
 
 (defn- ^{:stratum 0} decoded [text]
   (try (URLDecoder/decode ^String text StandardCharsets/UTF_8)
        (catch IllegalArgumentException _ nil)))
+
+(defn- ^{:stratum 0} same-text? [left right]
+  (MessageDigest/isEqual (.getBytes (str left) StandardCharsets/UTF_8) (.getBytes (str right) StandardCharsets/UTF_8)))
 
 (defn ^{:stratum 0} accepted
   "`form`'s fields as `shape` types them, unlisted fields dropped; nil when
@@ -39,6 +46,13 @@
     (when (m/validate shape value) value)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} body-text [body]
+  (cond
+    (string? body) (when (<= (count body) max-form-bytes) body)
+    (instance? java.io.InputStream body)
+    (let [bytes (.readNBytes ^java.io.InputStream body (inc max-form-bytes))]
+      (when (<= (alength bytes) max-form-bytes) (String. bytes StandardCharsets/UTF_8)))))
 
 (defn ^{:stratum 1} fields
   "The `name=value` pairs of `text` by keyword; nil when one is malformed or a
@@ -50,3 +64,16 @@
               (let [[k v] (map decoded (str/split part #"=" 2))]
                 (if (and k v (not (contains? found (keyword k)))) (assoc found (keyword k) v) (reduced nil))))
             {} (str/split text #"&"))))
+
+(defn ^{:stratum 1} own-page?
+  "True when a change was sent by a page of this portal in this session: its
+   Origin is the portal's and its form carries the session's token."
+  [origin session {:keys [headers]} form]
+  (and (= origin (get headers "origin"))
+       (seq (:csrf-token session))
+       (same-text? (:csrf-token session) (:csrf form))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} form [{:keys [body]}]
+  (some-> (body-text body) fields))

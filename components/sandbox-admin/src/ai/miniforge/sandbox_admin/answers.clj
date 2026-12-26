@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.answers
-  "The page a service answer leads to: the view it fills, or why there is none."
+  "The page a service answer leads to: the view it fills, the operation it
+   started, or why there is neither."
   (:require
    [ai.miniforge.sandbox-admin.client :as client]
    [ai.miniforge.sandbox-admin.view.problem :as view]))
@@ -27,11 +28,16 @@
   {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/not-found 404 :problem/conflict 409
    :problem/unsatisfied 422 :problem/incompatible 502})
 
+(def ^{:private true :stratum 0} unanswered
+  "Problems that leave it unknown whether a request was accepted."
+  #{:problem/offline :problem/unavailable :problem/incompatible})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} problem
-  [context kind]
-  {:status (get problem->status kind 503) :body (view/problem context kind)})
+  ([context kind] (problem context kind nil))
+  ([context kind retry]
+   {:status (get problem->status kind 503) :body (view/problem context kind (when (unanswered kind) retry))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -39,3 +45,10 @@
   (if-let [kind (client/problem answer)]
     (problem context kind)
     {:status 200 :body (render context answer)}))
+
+(defn ^{:stratum 2} started
+  "Follow an accepted operation, or explain why there is none to follow."
+  [context answer action form]
+  (if-let [kind (client/problem answer)]
+    (problem context kind {:action action :fields (dissoc form :csrf)})
+    {:status 303 :headers {"Location" (str "/operations/" (:operationId answer))}}))

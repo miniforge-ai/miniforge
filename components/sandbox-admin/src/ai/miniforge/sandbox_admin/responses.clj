@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.responses
-  "What the portal needs from each v1 response. N5 fixes the routes; these are the response fields the pages read. A response
+  "What the portal needs from each v1 response. N5 fixes the routes and the
+   mutation bodies; these are the response fields the pages read. A response
    missing a required field is reported as incompatible, never guessed at.
    Fields the portal does not read are ignored."
   (:require
@@ -38,6 +39,21 @@
    [:target [:map [:name :string] [:mode :string]]]
    [:tenant schema/Named]
    [:operator [:map [:name :string]]]])
+
+(def ^{:stratum 0} Definitions
+  "GET /v1/definitions"
+  [:map [:definitions
+         [:vector [:map [:id :string] [:version :string] [:project schema/Named] [:isolation :string]
+                   [:lifetimeSeconds pos-int?] [:data schema/Data] [:description {:optional true} :string]]]]])
+
+(def ^{:stratum 0} Plan
+  "POST /v1/plans"
+  [:map
+   [:planRef schema/Reference] [:planDigest schema/Digest] [:project schema/Named] [:definition :string] [:definitionVersion :string]
+   [:services [:vector [:map [:name :string] [:artifact :string]]]]
+   [:data schema/Data]
+   [:isolation [:map [:requested :string] [:available :boolean]]]
+   [:limits schema/Limits] [:lifetimeSeconds pos-int?] [:egress :string] [:preview :boolean] [:cost schema/Cost]])
 
 (def ^{:stratum 0} EnvironmentSummary
   [:map

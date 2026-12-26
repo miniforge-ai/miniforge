@@ -81,6 +81,8 @@
   [group value]
   (if (known? (keyword (name group) (str value))) (get tones value :neutral) :warn))
 
+(defn ^{:stratum 2} duration [seconds] (span seconds))
+
 (defn ^{:stratum 2} elapsed
   "Time from the reported `start` to the instant `end`."
   [start end]

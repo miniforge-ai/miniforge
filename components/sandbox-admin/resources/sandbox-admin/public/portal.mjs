@@ -4,7 +4,7 @@ const main = () => document.querySelector('#main')
 const connection = document.querySelector('#connection')
 const announcement = document.querySelector('#announcement')
 const stateText = () => document.querySelector('#operation-state')?.textContent ?? ''
-const identity = (el) => [el.id, el.getAttribute('href'), el.textContent].join('|')
+const identity = (el) => [el.id, el.getAttribute('href'), el.form?.getAttribute('action'), el.textContent].join('|')
 
 async function reread() {
   const response = await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })
@@ -21,7 +21,7 @@ async function reread() {
   document.title = fresh.title
   if (stateText() !== before) announcement.textContent = stateText()
   if (focused === null) return
-  const same = [...main().querySelectorAll('a')].find((el) => identity(el) === focused)
+  const same = [...main().querySelectorAll('a, button')].find((el) => identity(el) === focused)
   const target = same ?? main()
   target.focus({ preventScroll: true })
 }
@@ -42,4 +42,12 @@ function schedule() {
   }, seconds * 1000)
 }
 
+// A second click while a request is in flight would only repeat it.
+document.addEventListener('submit', (event) => {
+  const button = event.submitter
+  if (button) setTimeout(() => { button.disabled = true })
+})
+addEventListener('pageshow', () => {
+  for (const button of document.querySelectorAll('button:disabled')) button.disabled = false
+})
 schedule()
