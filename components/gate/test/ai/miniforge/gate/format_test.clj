@@ -22,6 +22,7 @@
    [ai.miniforge.gate.git-fixtures :as git-fixture]
    [ai.miniforge.gate.interface :as gate]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -89,6 +90,15 @@
     (is (empty? (:warnings result)))
     (is (= "(ns a)  \n" (contents dir "src/a.clj")))))
 
+(deftest ^{:stratum 1} test-an-unusable-declaration-denies
+  (doseq [[config said] {"{:format/formatters [{:id :x}]}" "declares :format/formatters in an unusable shape"
+                         "[:not :a :map]"                  "does not read as one EDN map"}]
+    (let [[dir base] (attempt config)
+          error      (-> (check dir base) :errors first)]
+      (testing (str "given " config " at the base → denied")
+        (is (= :format-declaration (:type error)))
+        (is (str/includes? (:message error) said))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-formatter-rewrites-only-the-changed-files-it-covers
@@ -107,3 +117,27 @@
     (testing "given a base that declares no formatter and an attempt that declares one → it does not run"
       (is (true? (:passed? (check dir base))))
       (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))
+
+(deftest ^{:stratum 2} test-formatters-run-in-declared-order
+  (let [append     (formatter :append "for f; do printf 'appended\\n' >> \"$f\"; done")
+        [dir base] (attempt (config-edn rewrite append))]
+    (check dir base)
+    (is (= "formatted\nappended\n" (contents dir "src/a.clj")))))
+
+(deftest ^{:stratum 2} test-a-failing-formatter-denies-with-its-output
+  (let [broken         (formatter :broken "echo \"cannot read $1\"; exit 2")
+        [dir base]     (attempt (config-edn broken rewrite))
+        result         (check dir base)
+        [error & more] (:errors result)]
+    (testing "given a formatter that exits 2 → denied with its output, and the next formatter still runs"
+      (is (false? (:passed? result)))
+      (is (nil? more))
+      (is (= [:format-failed :broken ["src/a.clj"]] ((juxt :type :linter :files) error)))
+      (is (str/includes? (:message error) "cannot read src/a.clj"))
+      (is (= "formatted\n" (contents dir "src/a.clj"))))))
+
+(deftest ^{:stratum 2} test-a-governed-run-formats-in-the-capsule
+  (let [[dir base] (attempt (config-edn rewrite))
+        result     (check dir base (git-fixture/capsule-ctx dir))]
+    (is (true? (:passed? result)))
+    (is (= "formatted\n" (contents dir "src/a.clj")))))
