@@ -28,11 +28,13 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-landing-snapshot :as snapshot]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-one-task :as one-task]
    [ai.miniforge.workflow.messages :as messages]
    [babashka.fs :as fs]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -66,14 +68,16 @@
                    {:git/exit (:exit result) :git/stderr (:err result)}))
 
 (defn ^{:stratum 0} raw-entries
-  "The entries `git diff --raw --no-renames` printed in OUT, each as
-   `{:path :modes}` with the entry's mode before and after."
+  "The entries `git diff --raw -z --no-renames` printed in OUT, each as
+   `{:path :modes}` with the entry's mode before and after. With -z a
+   record and its path are separate NUL-terminated fields, and the path
+   is not quoted, so it names the file as the checkout has it."
   [out]
   (into []
-        (keep (fn [line]
-                (when-let [[_ before after path] (re-matches #":(\d{6}) (\d{6}) [^\t]*\t(.*)" line)]
+        (keep (fn [[record path]]
+                (when-let [[_ before after] (re-matches #":(\d{6}) (\d{6}) .*" record)]
                   {:path path :modes (hash-set before after)})))
-        (str/split-lines (str out))))
+        (partition 2 (remove empty? (str/split (str out) #"\u0000")))))
 
 (def ^{:stratum 0} config-proof-diff-args
   "Arguments every `land!` diff passes, so that repository or user config
@@ -85,15 +89,34 @@
   ["--no-textconv" "--ignore-submodules=none"])
 
 (defn ^{:stratum 0} with-patch-file
-  "(F path) for PATH, a new temporary file, deleted once F returns.
-   `land!` writes its patch there and applies it from there, so each of
-   its git steps takes only arguments, as a step under a deadline must
-   (`merge-git/run-git`)."
+  "(F path) for PATH, a new temporary file, deleted once F returns. `land!`
+   writes its patch there and applies it from there, so each of its git
+   steps takes only arguments, as a step under a deadline must
+   (`merge-git/run-git`). F's result stands when the delete fails. An
+   IOException before F returns, making the file or F reading the
+   checkout, is the landing's anomaly."
   [f]
-  (let [file (fs/create-temp-file {:prefix "dag-combined-" :suffix ".patch"})]
-    (try
-      (f (str file))
-      (finally (fs/delete-if-exists file)))))
+  (try+
+    (let [file (fs/create-temp-file {:prefix "dag-combined-" :suffix ".patch"})]
+      (try+
+        (f (str file))
+        (finally
+          (try+ (fs/delete-if-exists file) (catch java.io.IOException _ nil)))))
+    (catch java.io.IOException e
+      (anomaly/anomaly :fault (messages/t :dag/combined-landing-failed {:error (ex-message e)})
+                       {:landing/exception (.getName (class e))}))))
+
+(defn ^{:stratum 0} partial-landing
+  "FAILED, the anomaly of an apply that stopped part-way, once its paths
+   were put back; when some of them, UNRESTORED, could not be, the anomaly
+   that names them, as they may hold part of the landing."
+  [failed unrestored]
+  (if (empty? unrestored)
+    failed
+    (anomaly/anomaly :fault
+                     (messages/t :dag/combined-landing-partial
+                                 {:paths (str/join ", " unrestored) :error (:anomaly/message failed)})
+                     (assoc (:anomaly/data failed) :combined/partial-paths unrestored))))
 
 (def ^{:stratum 0} config-proof-apply-args
   "Arguments of every `land!` apply. `--whitespace=nowarn` keeps
@@ -156,9 +179,12 @@
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
    changes do not apply, or change a submodule's revision, the checkout is
-   left as it was. Returns `{:combined/files paths}`, with
-   `:combined/one-task? true` when `one-task/verified-tree?` holds, or an
-   anomaly. Its git steps end by `merge-git/*deadline-ms*` when bound."
+   left as it was, and when the apply stops part-way, as at the deadline,
+   the paths it changed are put back (`dag-landing-snapshot`). Returns
+   `{:combined/files paths}`, with `:combined/one-task? true` when
+   `one-task/verified-tree?` holds, or an anomaly: `partial-landing`'s
+   when a path could not be put back. Its git steps end by
+   `merge-git/*deadline-ms*` when bound."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
@@ -168,7 +194,7 @@
         (fn [patch-file]
           (let [from    (str/trim (:out base))
                 mark    (when (one-task/verified-tree? worktree sha from) {:combined/one-task? true})
-                raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
+                raw     (apply merge-git/run-git worktree "diff" "--raw" "-z" "--no-renames"
                                (conj config-proof-diff-args from sha))
                 entries (raw-entries (:out raw))
                 blocked (submodule-change entries)
@@ -184,10 +210,13 @@
               (let [check (apply merge-git/run-git worktree (conj config-proof-apply-args "--check" patch-file))]
                 (if-not (zero? (:exit check))
                   (git-failure :conflict :dag/combined-does-not-apply {} check)
-                  (let [applied (apply merge-git/run-git worktree (conj config-proof-apply-args patch-file))]
+                  (let [paths   (mapv :path entries)
+                        before  (snapshot/snapshot worktree paths)
+                        applied (apply merge-git/run-git worktree (conj config-proof-apply-args patch-file))]
                     (if (zero? (:exit applied))
-                      (merge {:combined/files (mapv :path entries)} mark)
-                      (git-failure :fault :dag/combined-landing-failed {} applied))))))))))))
+                      (merge {:combined/files paths} mark)
+                      (partial-landing (git-failure :fault :dag/combined-landing-failed {} applied)
+                                       (snapshot/restore! worktree before)))))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

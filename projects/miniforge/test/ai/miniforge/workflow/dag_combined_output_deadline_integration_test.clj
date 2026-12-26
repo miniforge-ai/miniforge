@@ -19,12 +19,15 @@
   "A finished DAG's combined output merges its leaves' branches and lands
    in the run's checkout by the run's deadline (N11 §2.2):
    `dag-combined-output/combine!` and `execution-dag/apply-dag-success`
-   bind it for their git steps. Here, not in the workflow component: each
-   case merges real branches in a temp repo."
+   bind it for their git steps. A landing stopped part-way, as at the
+   deadline, puts back the paths it changed, or names the ones it could
+   not. Here, not in the workflow component: each case runs real git in a
+   temp repo."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-combined-output :as combined]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
    [ai.miniforge.workflow.messages :as messages]
@@ -51,6 +54,15 @@
    :workflow/version  "1.0.0"
    :workflow/pipeline [{:phase phase-test-support/runner-test-plan}
                        {:phase phase-test-support/runner-test-done}]})
+
+(def ^{:stratum 0} stopped-error
+  "What the final apply reports when a test stops it part-way."
+  "apply stopped part-way")
+
+(def ^{:stratum 0} added-path
+  "A path the landing adds. Not ASCII, so a `git diff --raw` without -z
+   quotes it."
+  "naïve.txt")
 
 (defn ^{:stratum 0} repo-fixture
   "Run F with *repo* bound to a fresh repo on main, with branches task-b
@@ -106,6 +118,24 @@
    ctx/transition-to-completed
    ctx/transition-to-failed))
 
+(defn ^{:stratum 1} land-stopped-by
+  "`combined/land!` on *repo*'s main of a commit, on a new branch off
+   main, that changes README.md and adds `added-path`, with the final `git
+   apply` replaced by STOP: it changes the checkout as an apply cut off
+   part-way would, then reports git stopped."
+  [stop]
+  (run-git! *repo* "checkout" "-q" "-b" "landing" "main")
+  (commit-file! *repo* "README.md" "combined\n" "change README")
+  (commit-file! *repo* added-path "added\n" "add a file")
+  (let [sha     (str/trim (:out (run-git! *repo* "rev-parse" "HEAD")))
+        run-git merge-git/run-git]
+    (run-git! *repo* "checkout" "-q" "main")
+    (with-redefs [merge-git/run-git (fn [dir & args]
+                                      (if (and (some #{"apply"} args) (not (some #{"--check"} args)))
+                                        (do (stop) {:exit -1 :out "" :err stopped-error})
+                                        (apply run-git dir args)))]
+      (combined/land! *repo* {:commit-sha sha}))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-combined-output-merges-and-lands-before-the-deadline
@@ -130,6 +160,34 @@
       (is (= :failed (:execution/status result)))
       (is (nil? (repo-file "src/b.txt")))
       (is (nil? (repo-file "src/c.txt"))))))
+
+(deftest ^{:stratum 2} test-a-file-a-stopped-landing-rewrote-is-put-back
+  (testing "given an apply stopped after it rewrote a file → the file is put back, and the landing fails"
+    (let [result (land-stopped-by #(spit (fs/file *repo* "README.md") "comb"))]
+      (is (= :fault (:anomaly/type result)))
+      (is (str/includes? (:anomaly/message result) stopped-error))
+      (is (= "initial\n" (repo-file "README.md")))
+      (is (nil? (repo-file added-path))))))
+
+(deftest ^{:stratum 2} test-a-file-a-stopped-landing-created-is-removed
+  (testing "given an apply stopped after it created a file → the file is gone"
+    (let [result (land-stopped-by #(spit (fs/file *repo* added-path) "add"))]
+      (is (= :fault (:anomaly/type result)))
+      (is (nil? (repo-file added-path)))
+      (is (= "initial\n" (repo-file "README.md"))))))
+
+(deftest ^{:stratum 2} test-a-path-a-stopped-landing-cannot-put-back-is-named
+  (testing "given an apply stopped after it made a directory with files where README.md was →
+            the anomaly names README.md, and the path it added is gone"
+    (let [result (land-stopped-by (fn []
+                                    (fs/delete (fs/file *repo* "README.md"))
+                                    (spit (fs/file (fs/create-dirs (fs/path *repo* "README.md")) "inside.txt") "in")
+                                    (spit (fs/file *repo* added-path) "add")))]
+      (is (= :fault (:anomaly/type result)))
+      (is (= ["README.md"] (get-in result [:anomaly/data :combined/partial-paths])))
+      (is (str/includes? (:anomaly/message result) "README.md"))
+      (is (not (contains? result :combined/files)))
+      (is (nil? (repo-file added-path))))))
 
 (use-fixtures :each repo-fixture)
 

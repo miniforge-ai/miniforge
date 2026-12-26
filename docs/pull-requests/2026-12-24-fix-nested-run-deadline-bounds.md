@@ -25,6 +25,15 @@ so they are fixed here:
    deadline goes to the executor whenever the run has one. A run with
    no deadline acquires as before.
 
+Copilot's review of this PR found that the landing, now under the
+deadline, could stop part-way. `git apply --check` passing does not make
+the apply after it all or nothing: the deadline can end it, or a write
+can fail, after it has written some files. The landing now records the
+paths it changes before the apply and puts them back when the apply
+fails. A path it cannot put back is named in the anomaly, and the
+landing does not report success. A failure to make or delete its
+temporary patch file no longer throws out of `land!`.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -48,12 +57,30 @@ finishes, outside that binding.
    `merge-git/run-git` under a deadline runs git through
    `subprocess/run-bounded`, which takes git's arguments only. The
    `run-git` and `*deadline-ms*` docstrings say so.
-4. `acquire-execution-environment!` adds `:deadline-ms` to the
+4. `dag-landing-snapshot` (new): `snapshot` records each path's
+   state before the apply, without following links: a file's bytes and
+   POSIX permissions, a link's target, or absent. `restore!` puts back
+   each path that does not hold its recorded state now, absent paths
+   first, so a directory the apply made where a file was is empty again
+   when that file comes back. It returns the paths it could not put
+   back. It runs in-process, with no git step, so a passed deadline
+   does not stop it.
+5. `land!` snapshots the diff's paths after `git apply --check` and
+   before the apply. When the apply fails, it restores them;
+   `partial-landing` returns the apply's anomaly, or, when a path could
+   not be put back, a `:fault` anomaly with the catalog text
+   `:dag/combined-landing-partial` naming those paths, the paths under
+   `:combined/partial-paths`. `git diff --raw` now runs with `-z`, so a
+   path with a tab, a quote or a non-ASCII character is read as the file
+   it names, not quoted (`raw-entries`). `with-patch-file` returns the
+   landing's anomaly when the file cannot be made, and keeps the
+   landing's result when the file cannot be deleted.
+6. `acquire-execution-environment!` adds `:deadline-ms` to the
    env-config whenever the run has a deadline, in either mode. A
    top-level local run has none, so its acquisition is unchanged. On
    main the worktree executor does not read `:deadline-ms`; PR #3352
    makes worktree provisioning end by it.
-5. This is a behavior change for a local run that has a deadline, and
+7. This is a behavior change for a local run that has a deadline, and
    it reverses a test of #3328's. `runner-time-limit-test`'s
    `a-worktree-gets-no-deadline-test` checked that a local run's
    worktree gets no `:deadline-ms` even when the run has one. It is now
@@ -75,19 +102,37 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `test-a-worktree-gets-the-runs-deadline-only-when-the-run-has-one`:
    a local acquisition with a deadline gives the worktree's env-config
    that deadline, and one with none gives it no `:deadline-ms`.
-3. The namespaces these changes reach: `dag-combined-output-test` (every
-   landing case, now through the patch file),
+3. `dag-combined-output-deadline-integration-test`, a landing stopped
+   part-way: an apply that rewrote README.md before it stopped leaves
+   README.md as it was; one that created a file leaves no file; one
+   that made a directory with files where README.md was returns the
+   anomaly naming README.md, not success. The added file's name is not
+   ASCII, so the diff without `-z` would quote it.
+4. `dag-landing-snapshot-test` (new): rewritten, re-moded, deleted,
+   re-pointed and added paths come back; a directory made where a file
+   was; a path left as it was is not written again; a path that cannot
+   be put back is returned while the others come back.
+   `dag-combined-output-test` (new, component): `-z` entries with a tab
+   and a quote in a path, a patch file that cannot be made or deleted,
+   and `partial-landing`.
+5. The namespaces these changes reach: `dag-combined-output-integration-test`
+   (every landing case, now through the patch file),
    `dag-merge-deadline-integration-test`, `runner-environment-test`,
    `acquisition-deadline-test`, `run-deadline-inheritance-test`,
    `runner-preparation-test`, `resume-restore-test`,
    `runner-environment-runtime-config-test`,
    `runner-environment-selection-failure-test` and
    `merge-parent-branches-integration-test`.
-4. Mutants, each must be caught: `combine!` without the deadline, the
+6. Mutants, each must be caught: `combine!` without the deadline, the
    landing without it, `git apply --check` reading the patch on stdin,
    the deadline passed only for a governed run, and `:deadline-ms` added
-   with no deadline.
-5. clj-kondo reports nothing on the changed files, and
+   with no deadline. For the restore: `restore!` putting nothing back,
+   rewriting a path left as it was, or keeping snapshot order;
+   `restore-path!` dropping the permissions; `path-state` following a
+   link; `raw-entries` and `land!` reading the diff without `-z`;
+   `with-patch-file` letting a create failure throw; `partial-landing`
+   ignoring the paths not put back; and `land!` not restoring.
+7. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 Results:
@@ -103,6 +148,23 @@ Results:
    no deadline, 1.
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
+
+After the restore for Copilot's review of this PR:
+
+1. `dag-landing-snapshot-test`, `dag-combined-output-test`,
+   `runner-time-limit-test`, `runner-environment-test`,
+   `run-deadline-inheritance-test` and `runner-preparation-test` pass, 3
+   runs of 3. The new component tests take 9.8 ms or less warm, best of
+   three. In `projects/miniforge`,
+   `dag-combined-output-deadline-integration-test` and
+   `dag-combined-output-integration-test` pass, 3 runs of 3.
+2. Each restore mutant was caught: `restore!` putting nothing back, 8
+   failed assertions; rewriting a path left as it was, 1; snapshot
+   order, 2; no permissions, 1; following a link, 1; `raw-entries`
+   without `-z`, 1; a create failure that throws, 1; `partial-landing`
+   ignoring what was not put back, 2 in the component tests and 2 in
+   the project tests; `land!` not restoring, 5; `land!` without `-z`, 2.
+   With each restored, 0 failures.
 
 ## Deployment Plan
 
@@ -121,7 +183,7 @@ then. A run with no deadline behaves as before.
 
 1. [x] Tests for each change, with mutants.
 2. [x] clj-kondo and stratum lint pass on the changed files.
-3. [x] No user-facing text added; the deadline refusal reuses
-   `:dag.merge/git-deadline-passed`.
+3. [x] One catalog key added, `:dag/combined-landing-partial`; the
+   deadline refusal reuses `:dag.merge/git-deadline-passed`.
 4. [ ] CI green.
 5. [ ] Copilot review addressed.
