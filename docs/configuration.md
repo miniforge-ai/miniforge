@@ -224,8 +224,11 @@ commit, so an edit in the task's worktree does not change them.
   symbolic link, passes through one, or is a file with more than one hard link. A formatter that exits nonzero denies
   the phase with its output. One stopped for writing more output than the run keeps counts as one that reached its
   deadline.
-- The `:lint` gate denies the phase when a linter exits nonzero, with its output. `:lint/required? true` also denies a
-  change when no linter is declared, or when a changed file's extension has no linter.
+- The `:lint` gate denies the phase when a linter exits nonzero, with its output, unless the task's base commit already
+  fails the same way. A failing linter runs again on the base's copy of the files; when that run reports everything
+  the change's run did (for a `:scope :repository` linter, prints each of its lines), the failure is a warning
+  instead. `:lint/required? true` also denies a change when no linter is declared, or when a changed file's extension
+  has no linter.
 - A repository that declares neither key runs no linter or formatter.
 
 ## Container runtime
