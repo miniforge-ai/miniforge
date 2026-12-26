@@ -129,7 +129,7 @@
             (is (= [:unavailable [path]]
                    ((juxt :anomaly/type (comp :paths :anomaly/data)) (sut/rehydrate-files target ["src/a.clj" path] nil))))))
         (testing "given a file over the cap → refused; one at the cap → read whole"
-          (with-redefs [capsule-reads/reads {:capsule/max-file-bytes 6}]
+          (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-file-bytes 6)]
             (is (= [:exhausted ["src/new.clj"]]
                    ((juxt :anomaly/type (comp :paths :anomaly/data)) (sut/rehydrate-files target ["src/new.clj"] nil))))
             (is (= ["edited"] (mapv :content (sut/rehydrate-files target ["src/a.clj"] nil))))))))))
@@ -172,7 +172,7 @@
                              :execution/input {:description "d" :title "t"}
                              :execution/metrics {:tokens 0 :duration-ms 0}
                              :execution/phase-results {:implement {:artifact {:code/file-paths paths}}})
-              result  (with-redefs [capsule-reads/reads {:capsule/max-file-bytes cap}
+              result  (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-file-bytes cap)
                                     agent/invoke (fn [& _] (reset! invoked true) {:status :success})]
                         (get-in (review/enter-review ctx) [:phase :result]))]
           (testing (str "given " (pr-str paths) " under a " cap "-byte cap → refused; the reviewer not run")
@@ -195,8 +195,8 @@
           (is (= [{:path "src/a.clj" :content "base" :action :modify}]
                  (files (dissoc ctx :execution/mode)))))
         (testing "given a file over the cap → no release is built"
-          (is (= {:paths ["src/new.clj"] :max-bytes 6}
-                 (with-redefs [capsule-reads/reads {:capsule/max-file-bytes 6}]
+          (is (= {:limit :capsule/max-file-bytes :paths ["src/new.clj"] :max-bytes 6}
+                 (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-file-bytes 6)]
                    (try+ (files ctx) nil (catch map? data data))))))
         (testing "given a recorded file the capsule cannot read → no release is built"
           (fs/delete (fs/path capsule "src/new.clj"))

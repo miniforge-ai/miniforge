@@ -31,12 +31,19 @@
   "config/phase/capsule-reads.edn")
 
 (def ^{:stratum 0} CapsuleReads
-  "Every limit is required, a whole number of bytes from 1 to
-   Integer/MAX_VALUE. No Java String or byte array holds more, so a
-   larger cap would mean nothing, and the reader asks `head -c` for one
-   byte past the cap (`gate/capsule-file-head`), which at Long/MAX_VALUE
-   would overflow."
-  [:map [:capsule/max-file-bytes [:int {:min 1 :max Integer/MAX_VALUE}]]])
+  "Every limit is required, each a ::limit: a whole number from 1 to
+   Integer/MAX_VALUE. No Java String or byte array holds more, so a larger
+   limit would mean nothing, and the reader asks `head -c` for one byte
+   past a byte limit (`gate/capsule-file-head`), which at Long/MAX_VALUE
+   would overflow. :capsule/max-file-bytes bounds the bytes read of one
+   file, :capsule/max-total-bytes the bytes read of one change, all its
+   files together, and :capsule/max-files the number of files one change
+   may record."
+  [:schema {:registry {::limit [:int {:min 1 :max Integer/MAX_VALUE}]}}
+   [:map
+    [:capsule/max-file-bytes ::limit]
+    [:capsule/max-total-bytes ::limit]
+    [:capsule/max-files ::limit]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

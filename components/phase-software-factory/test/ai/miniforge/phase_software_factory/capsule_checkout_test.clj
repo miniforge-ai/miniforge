@@ -108,7 +108,7 @@
         (testing "given the shipped config → each file is read with capsule-reads.edn's cap"
           (rehydrate ["src/a.clj"] nil)
           (is (= [(:capsule/max-file-bytes capsule-reads/reads)] @caps)))))
-    (with-redefs [capsule-reads/reads {:capsule/max-file-bytes 4}]
+    (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-file-bytes 4)]
       (with-capsule-files files
         (fn [caps]
           (testing "given files within the cap → read whole with their actions; a deletion is not read"
@@ -121,9 +121,9 @@
             (is (= [:modify] (mapv :action (rehydrate ["src/a.clj"] nil)))))
           (testing "given a file one byte over the cap → refused, naming the file and the cap"
             (let [refusal (rehydrate ["src/a.clj" "src/big.clj"] nil)]
-              (is (= [:exhausted {:paths ["src/big.clj"] :max-bytes 4}]
+              (is (= [:exhausted {:limit :capsule/max-file-bytes :paths ["src/big.clj"] :max-bytes 4}]
                      [(:anomaly/type refusal) (:anomaly/data refusal)]))
-              (is (= (messages/t :capsule/files-over-cap {:paths "\"src/big.clj\"" :max-bytes 4})
+              (is (= (messages/t :capsule/file-over-cap {:paths "\"src/big.clj\"" :max-bytes 4})
                      (:anomaly/message refusal)))))
           (testing "given a file within the cap in characters but over it in UTF-8 bytes → refused"
             (is (= ["src/wide.clj"] (get-in (rehydrate ["src/wide.clj"] nil) [:anomaly/data :paths]))))
@@ -150,3 +150,37 @@
     (testing "given the same read answered → the file, so the refusals above are the exec's"
       (is (= [{:path "src/a.clj" :content "abc" :action :modify}]
              (rehydrate (fn [& _] {:ok? true :data {:exit-code 0 :stdout "abc"}})))))))
+
+(deftest ^{:stratum 1} test-a-change-past-the-file-count-is-refused-before-any-read
+  (let [calls  (atom 0)
+        exec   (fn [& _] (swap! calls inc) {:ok? true :data {:exit-code 0 :stdout "ab"}})
+        target (sut/capsule-target (assoc stubbed-ctx :execution/execute-fn exec) "/host/worktree")]
+    (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-files 2)]
+      (testing "given one path more than :capsule/max-files → refused, naming the limit; the capsule not run"
+        (let [refusal (sut/rehydrate-files target ["a.clj" "b.clj" "gone.clj"] [:modify :modify :delete])]
+          (is (= [:exhausted {:limit :capsule/max-files :max-files 2 :file-count 3}]
+                 [(:anomaly/type refusal) (:anomaly/data refusal)]))
+          (is (= (messages/t :capsule/too-many-files {:file-count 3 :max-files 2})
+                 (:anomaly/message refusal)))
+          (is (zero? @calls))))
+      (testing "given :capsule/max-files paths → each read"
+        (is (= ["ab" "ab"] (mapv :content (sut/rehydrate-files target ["a.clj" "b.clj"] nil))))
+        (is (= 2 @calls))))))
+
+(deftest ^{:stratum 1} test-a-change-past-the-total-stops-at-the-file-that-passes-it
+  (let [target (sut/capsule-target stubbed-ctx "/host/worktree")
+        limits (assoc capsule-reads/reads :capsule/max-file-bytes 4 :capsule/max-total-bytes 6)]
+    (with-redefs [capsule-reads/reads limits]
+      (with-capsule-files {"a.clj" "abcd" "b.clj" "abcd" "c.clj" "ab"}
+        (fn [caps]
+          (testing "given a second file past what is left of the total → refused, naming it and the limit; the third unread"
+            (let [refusal (sut/rehydrate-files target ["a.clj" "b.clj" "c.clj"] nil)]
+              (is (= [:exhausted {:limit :capsule/max-total-bytes :paths ["b.clj"] :max-bytes 6}]
+                     [(:anomaly/type refusal) (:anomaly/data refusal)]))
+              (is (= (messages/t :capsule/change-over-total {:paths "\"b.clj\"" :max-bytes 6})
+                     (:anomaly/message refusal)))
+              (is (= [4 2] @caps) "each read asks for at most what is left")))
+          (testing "given files that make exactly the total → read whole"
+            (reset! caps [])
+            (is (= ["abcd" "ab"] (mapv :content (sut/rehydrate-files target ["a.clj" "c.clj"] nil))))
+            (is (= [4 2] @caps))))))))

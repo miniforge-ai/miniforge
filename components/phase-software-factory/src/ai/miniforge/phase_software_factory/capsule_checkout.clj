@@ -84,6 +84,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} past-limit
+  "The :exhausted anomaly that stops a change at `path`, the first file
+   that takes it past `limit`, :capsule/max-file-bytes for one file or
+   :capsule/max-total-bytes for the change, of `max-bytes` bytes."
+  [limit path max-bytes]
+  (anomaly/anomaly :exhausted
+                   (messages/t (case limit
+                                 :capsule/max-file-bytes  :capsule/file-over-cap
+                                 :capsule/max-total-bytes :capsule/change-over-total)
+                               {:paths (quoted-paths [path]) :max-bytes max-bytes})
+                   {:limit limit :paths [path] :max-bytes max-bytes}))
+
 (defn ^{:stratum 1} load-files-in-scope
   "`phase/load-files-in-scope` for a governed run: `files-in-scope` read
    from the `capsule` checkout with `read-file-head`, under the same `opts`
@@ -96,41 +108,55 @@
   (let [opts (merge {:max-bytes-per-file (max-bytes-per-file)} opts)]
     (phase/load-files-with #(read-file-head capsule % (:max-bytes-per-file opts)) files-in-scope opts)))
 
-(defn ^{:stratum 1} rehydrate-files
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} rehydrate-files
   "`agent/rehydrate-files` for a governed run: the `:code/files` entries for
    `paths`, read from the `capsule` checkout with `read-file-head`, each
    with its action from `actions` (parallel to `paths`, default :modify). A
-   deletion carries empty content and is not read. A file is read whole or
-   the change is refused: an :unavailable anomaly, naming the paths under
-   :paths, when `read-file-head` cannot read one, and an :exhausted anomaly,
-   naming them under :paths and the cap under :max-bytes, when one is
-   larger than capsule-reads.edn's :capsule/max-file-bytes. The cap keeps a
-   large file planted in the capsule from reaching the host whole. A phase
-   that judged or released the rest, or part of a file, would pass a change
-   it has not seen whole."
+   deletion carries empty content and is not read. The change is read
+   whole or refused, within capsule-reads.edn's limits, which keep files
+   planted in the capsule from filling the host's heap:
+   1. More paths than :capsule/max-files: an :exhausted anomaly naming the
+      limit under :limit, before any file is read.
+   2. Each file is read at the smaller of :capsule/max-file-bytes and what
+      is left of :capsule/max-total-bytes, counted in UTF-8 bytes. The
+      first file past either stops the reading with an :exhausted anomaly
+      naming the limit under :limit, its value under :max-bytes and the
+      file under :paths. The files after it are not read.
+   3. A path `read-file-head` cannot read, before that point: an
+      :unavailable anomaly naming the paths under :paths, ahead of 2.
+   A phase that judged or released the rest, or part of a file, would pass
+   a change it has not seen whole."
   [capsule paths actions]
-  (let [max-bytes      (:capsule/max-file-bytes capsule-reads/reads)
+  (let [{:capsule/keys [max-file-bytes max-total-bytes max-files]} capsule-reads/reads
         action-by-path (zipmap paths (or actions (repeat :modify)))
-        entries        (mapv (fn [path]
-                               (let [action (get action-by-path path :modify)]
-                                 {:path    path
-                                  :content (if (= :delete action) "" (read-file-head capsule path max-bytes))
-                                  :action  action}))
-                             paths)
-        unread         (into [] (comp (remove :content) (map :path)) entries)
-        over-cap       (into [] (comp (filter #(some->> (:content %) byte-count (< max-bytes))) (map :path)) entries)]
-    (cond
-      (seq unread)
-      (anomaly/anomaly :unavailable
-                       (messages/t :capsule/unreadable-files {:paths (quoted-paths unread)})
-                       {:paths unread})
-
-      (seq over-cap)
+        read-entry     (fn [{:keys [left] :as acc} path]
+                         (let [action (get action-by-path path :modify)
+                               cap    (min max-file-bytes left)
+                               text   (when-not (= :delete action) (read-file-head capsule path cap))
+                               n      (some-> text byte-count)]
+                           (cond
+                             (= :delete action) (update acc :entries conj {:path path :content "" :action action})
+                             (nil? text)        (update acc :unread conj path)
+                             (< cap n)          (reduced (assoc acc :refusal
+                                                                (if (< max-file-bytes n)
+                                                                  (past-limit :capsule/max-file-bytes path max-file-bytes)
+                                                                  (past-limit :capsule/max-total-bytes path max-total-bytes))))
+                             :else              (-> acc
+                                                    (update :entries conj {:path path :content text :action action})
+                                                    (update :left - n)))))]
+    (if (< max-files (count paths))
       (anomaly/anomaly :exhausted
-                       (messages/t :capsule/files-over-cap {:paths (quoted-paths over-cap) :max-bytes max-bytes})
-                       {:paths over-cap :max-bytes max-bytes})
-
-      :else entries)))
+                       (messages/t :capsule/too-many-files {:file-count (count paths) :max-files max-files})
+                       {:limit :capsule/max-files :max-files max-files :file-count (count paths)})
+      (let [{:keys [entries unread refusal]} (reduce read-entry {:entries [] :unread [] :left max-total-bytes} paths)]
+        (cond
+          (seq unread) (anomaly/anomaly :unavailable
+                                        (messages/t :capsule/unreadable-files {:paths (quoted-paths unread)})
+                                        {:paths unread})
+          refusal      refusal
+          :else        entries)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -25,22 +25,33 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} test-the-shipped-limits-are-the-ones-loaded
+(def ^{:stratum 0} limits
+  "A capsule-reads.edn with every limit set, so each case below is refused
+   for the one key it changes."
+  {:capsule/max-file-bytes 16 :capsule/max-total-bytes 64 :capsule/max-files 4})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-shipped-limits-are-the-ones-loaded
   (testing "given the shipped file → its values, checked, are the ones loaded"
     (is (= (config/load-config-resource sut/config-path) sut/reads))
-    (is (pos-int? (:capsule/max-file-bytes sut/reads)))))
+    (is (= (set (keys limits)) (set (keys sut/reads))))
+    (is (every? pos-int? (vals sut/reads)))))
 
-(deftest ^{:stratum 0} test-a-missing-key-or-a-bad-value-is-refused
-  (testing "given a missing key, or a cap that is not a positive whole number of bytes → refused"
-    (doseq [reads [{} {:capsule/max-file-bytes 0} {:capsule/max-file-bytes -1}
-                   {:capsule/max-file-bytes 1.5} {:capsule/max-file-bytes "16777216"}
-                   {:capsule/max-file-bytes nil}]]
+(deftest ^{:stratum 1} test-a-missing-key-or-a-bad-value-is-refused
+  (testing "given every limit set → taken"
+    (is (= limits (sut/configured-reads limits))))
+  (testing "given a missing key, or a limit that is not a positive whole number → refused"
+    (doseq [k (keys limits)
+            reads (cons (dissoc limits k)
+                        (map #(assoc limits k %) [0 -1 1.5 "16777216" nil]))]
       (is (thrown? Exception (sut/configured-reads reads)) (pr-str reads)))))
 
-(deftest ^{:stratum 0} test-a-cap-past-the-largest-java-array-is-refused
-  (testing "given a cap of Integer/MAX_VALUE → taken"
-    (is (= {:capsule/max-file-bytes (long Integer/MAX_VALUE)}
-           (sut/configured-reads {:capsule/max-file-bytes (long Integer/MAX_VALUE)}))))
-  (testing "given a cap one past Integer/MAX_VALUE, or Long/MAX_VALUE → refused"
-    (doseq [cap [(inc (long Integer/MAX_VALUE)) Long/MAX_VALUE]]
-      (is (thrown? Exception (sut/configured-reads {:capsule/max-file-bytes cap})) (str cap)))))
+(deftest ^{:stratum 1} test-a-limit-past-the-largest-java-array-is-refused
+  (doseq [k (keys limits)]
+    (testing (str "given " k " of Integer/MAX_VALUE → taken")
+      (is (= (assoc limits k (long Integer/MAX_VALUE))
+             (sut/configured-reads (assoc limits k (long Integer/MAX_VALUE))))))
+    (testing (str "given " k " one past Integer/MAX_VALUE, or Long/MAX_VALUE → refused")
+      (doseq [limit [(inc (long Integer/MAX_VALUE)) Long/MAX_VALUE]]
+        (is (thrown? Exception (sut/configured-reads (assoc limits k limit))) (str k " " limit))))))
