@@ -254,8 +254,10 @@
     (is (refused? (context-write "apart/config"))))
   (testing "given a nested repository whose common dir has no HEAD → its config and hooks are refused"
     (run! #(.mkdirs (file "repo" "common" %)) ["objects" "refs"])
-    (doseq [path ["common/config" "common/hooks/pre-commit"]]
+    (doseq [path ["common/config" "common/hooks/pre-commit" "common/refs/heads/main"]]
       (is (refused? (context-write path)) path)))
+  (testing "given ordinary directories named objects and refs → files in them are written"
+    (is (not-any? #(:isError (context-write %)) ["src/objects/a.clj" "src/refs/b.clj" "src/refs/b.clj"])))
   (testing "given a linked worktree → its files are written, its .git is not"
     (git! (file "repo") "commit" "-q" "--allow-empty" "-m" "seed")
     (git! (file "repo") "worktree" "add" "-q" (str (file "linked")))
