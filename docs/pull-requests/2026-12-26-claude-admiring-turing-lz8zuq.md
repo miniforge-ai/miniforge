@@ -53,6 +53,7 @@ The operator chose repository-declared formatter commands over making the LSP pa
 | `components/gate/resources/config/gate/messages/en-US.edn` | `:format/description` says the gate formats nothing. `:format/formattable-count` is deleted. |
 | `components/gate/test/ai/miniforge/gate/format_test.clj` | `check-format-reports-formattable-files`, the five `repair-format-*` tests and a listing `testing` block are deleted. `test-format-gate-formats-nothing` pins the new behavior. |
 | `components/gate/test/ai/miniforge/gate/decide_test.clj`, `components/gate/src/ai/miniforge/gate/result.clj` | A fixture and a REPL example used `(response/success {:formattable-files []})`; both now use `(response/success {})`. |
+| `components/gate/src/ai/miniforge/gate/capabilities/format.clj` | The `:format` capability's docstring said the gate repairs through LSP; it now says the gate runs no formatter. |
 
 ### Behavior changes
 
@@ -71,7 +72,7 @@ The operator chose repository-declared formatter commands over making the LSP pa
     component as the registry it extends.
   - This PR keeps the component. Wiring a consumer or deleting it is a separate decision.
 - **The `:format` policy capability** (`gate.capabilities.format`) is a separate, pure check of supplied formatted
-  content. It is unchanged.
+  content. Only its docstring changes.
 - **Specs.** No normative spec describes the `:format` gate.
 
 ## Testing Plan
