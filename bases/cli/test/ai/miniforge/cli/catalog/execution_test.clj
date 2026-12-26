@@ -182,12 +182,28 @@
   (with-redefs [factory/execute! (fn [& _] (throw (InterruptedException. "Fixture interruption")))
                 state/verify-source! (fn [& _] nil) state/execute! (fn [& _] "")]
     (let [observed (try
-                     (worker/execute-request! (state/configuration) "/tmp"
+                     (worker/execute-request! (state/configuration) {:source "/tmp"}
                                               {:candidate {:card (f/card) :assessment (f/assessment)} :record (f/record)} "/tmp")
                      (catch InterruptedException _ {:caught true :interrupted (.isInterrupted (Thread/currentThread))})
                      (finally (Thread/interrupted)))]
       (is (:caught observed))
       (is (:interrupted observed)))))
+
+(deftest ^{:stratum 0} only-the-current-invocation-selects-a-proposal
+  (let [record (f/record)
+        request {:candidate {:card (f/card) :assessment (f/assessment)} :record record}
+        source "/tmp"
+        opts {:source source :retry-id (:id record) :proposal-sha f/target-sha}
+        seen (atom [])]
+    (with-redefs [state/verify-source! (constantly nil)
+                  state/execute! (constantly "")
+                  proposal/worker-input! (fn [_ directory candidate _ retry sha]
+                                           (swap! seen conj [directory retry sha])
+                                           candidate)
+                  factory/execute! (constantly {})]
+      (doseq [options [opts {:source source}]]
+        (worker/execute-request! (state/configuration) options request source)))
+    (is (= [[source (:id record) f/target-sha] [source nil nil]] @seen))))
 
 (deftest ^{:stratum 0} a-different-state-repository-cannot-reset-the-targets-shared-budget
   (let [root (str (fs/create-temp-dir {:prefix "catalog-wrong-state-"}))
