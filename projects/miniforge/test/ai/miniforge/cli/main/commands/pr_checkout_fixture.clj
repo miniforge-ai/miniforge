@@ -17,9 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-checkout-fixture
   "Local repositories for the PR checkout tests: a bare origin that holds a
-   PR's head, and a clone of it whose `core.hooksPath` is a directory that
-   holds a hook and that the PR adds hooks to. The clone's origin has a
-   github.com URL, and its ssh command serves that from the local one."
+   PR's head, and a clone of it with a relative `core.hooksPath`. The clone's
+   origin has a github.com URL, which its ssh command serves from the bare one."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -68,9 +67,8 @@
 
 (defn ^{:stratum 2} with-pr
   "Call `f` with an origin whose main is at `:base`, and whose PR 7 is one
-   commit ahead at `:head`; and a `:clone` of it, on main, from before the
-   PR. Main has a hook that git runs whenever it moves a ref, a fetch
-   included, and the PR adds more. Each creates `:marker`."
+   commit ahead at `:head`; and a `:clone` of it from before the PR. Main has
+   a hook for each move of a ref, and the PR adds more. Each creates `:marker`."
   [f]
   (let [root   (str (fs/create-temp-dir {:prefix "pr-checkout"}))
         path   #(str (fs/path root %))
@@ -87,7 +85,6 @@
             _    (git root "clone" "-q" "-c" (str "core.sshCommand='" ssh "'") "-c" "ssh.variant=simple"
                       "git@github.com:o/r.git" clone)
             _    (run! #(write-hook! author % marker) ["post-checkout" "post-merge" "pre-push"])
-            _    (spit (str (fs/path author "shared.gitconfig")) "[hook \"theirs\"]\n\tcommand = true\n")
             head (commit! author "head")]
         (git author "push" "-q" "origin" (str "HEAD:refs/heads/" head-branch))
         (git clone "config" "core.hooksPath" ".githooks")

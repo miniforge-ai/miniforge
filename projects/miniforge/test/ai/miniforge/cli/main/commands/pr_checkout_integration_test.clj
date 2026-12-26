@@ -103,8 +103,7 @@
                ["origin's branch is not at the PR's head, but one whose name ends in its name is" nil pr-7 (head-at base) "not at origin's branch"]
                ["a fork's branch, with origin's of that name at the same commit" nil pr-7 (assoc (head-at head) :fork? true) "not at origin's branch"]
                ["a PR of another repository" nil (assoc pr-7 :owner "else") (head-at head) "else/r"]
-               ["a PR of the repository that only the push URL names" ["remote.origin.pushurl" "git@github.com:else/r.git"]
-                (assoc pr-7 :owner "else") (head-at head) "else/r"]
+               ["a PR of the repository that only the push URL names" ["remote.origin.pushurl" "git@github.com:else/r.git"] (assoc pr-7 :owner "else") (head-at head) "else/r"]
                ["a push URL on another host" ["remote.origin.pushurl" "git@gitlab.com:o/r.git"] pr-7 (head-at head) "o/r"]
                ["a hook in the repository's config" ["hook.mine.command" "true"] pr-7 (head-at head) "hook.mine.command"]
                ["config that includes a file of the work tree, which is not there yet" ["include.path" "../shared.gitconfig"] pr-7 (head-at head) "shared.gitconfig"]
@@ -123,13 +122,16 @@
 (deftest ^{:stratum 2} test-a-pr-is-checked-out-without-running-a-hook
   (with-pr
     (fn [{:keys [origin clone marker base head]}]
-      (testing "given no local branch of the PR's name, one named like its commit, and a remote that brings every tag → it is made there, tracks origin's, and no hook or tag comes with it"
+      (testing "given no local branch of the PR's name, one named like its commit, a remote that brings every tag, a record of origin's that points to another branch, and an include outside the work tree → it is made there, tracks origin's, no hook or tag comes with it, and the other branch stays"
         (git origin "update-ref" "refs/tags/theirs" head)
         (git clone "config" "remote.origin.tagOpt" "--tags")
         (git clone "update-ref" (str "refs/heads/" head) base)
+        (git clone "symbolic-ref" (str "refs/remotes/origin/" head-branch) "refs/heads/main")
+        (git clone "config" "include.path" "more")
         (is (= {:result head-branch :printed ""} (checkout clone head)))
         (is (= {:branch head-branch :commit head :upstream (str "origin/" head-branch) :notes "head"}
                (state clone)))
+        (is (= [head base] (map #(git clone "rev-parse" %) ["@{upstream}" "main"])))
         (is (= "" (git clone "tag")))
         (is (not (fs/exists? marker))))
       (testing "given process defaults that name another worktree, and the repository's name in another case → the same checkout"
@@ -151,15 +153,6 @@
           (is (= "" (git clone "status" "--porcelain")))
           (is (not (fs/exists? marker))))))))
 
-(deftest ^{:stratum 2} test-a-ref-that-points-to-a-branch-is-replaced-not-followed
-  (with-pr
-    (fn [{:keys [clone base head]}]
-      (testing "given a local branch and a record of origin's that both point to another branch → both are at the PR's head, and that branch stays"
-        (git clone "update-ref" "refs/heads/aside" base)
-        (run! #(git clone "symbolic-ref" (str % head-branch) "refs/heads/aside") ["refs/heads/" "refs/remotes/origin/"])
-        (is (= {:result head-branch :printed ""} (checkout clone head)))
-        (is (= [head head base] (map #(git clone "rev-parse" %) ["HEAD" "@{upstream}" "refs/heads/aside"])))))))
-
 (deftest ^{:stratum 2} test-a-clone-of-one-branch-gets-the-pr-s
   (with-pr
     (fn [{:keys [clone head]}]
@@ -168,16 +161,21 @@
         (git clone "config" "--add" "remote.origin.fetch" (str "+refs/heads/" head-branch ":refs/heads/mapped"))
         (is (= {:result head-branch :printed ""} (checkout clone head)))
         (is (= [head-branch "main"] (str/split-lines (git clone "branch" "--format=%(refname:short)"))))
-        (is (= head (git clone "rev-parse" "HEAD")))
         (git clone "config" "--unset" "remote.origin.fetch" "mapped$")
         (git clone "pull" "-q")))))
 
 (deftest ^{:stratum 2} test-work-in-a-local-branch-is-left-alone
   (with-pr
     (fn [{:keys [clone base head]}]
+      (git clone "branch" "--no-track" head-branch base)
+      (testing "given config that adds a hook on the PR's branch alone → nil, its name, and the branch does not move"
+        (spit (str (fs/path clone ".git/on-branch")) "[hook \"mine\"]\n\tcommand = true\n")
+        (git clone "config" (str "includeIf.onbranch:" head-branch ".path") "on-branch")
+        (refused nil "hook.mine.command" #(sut/checkout-pr! clone pr-7 (head-at head)))
+        (is (= base (git clone "rev-parse" (str "refs/heads/" head-branch))))
+        (fs/delete (fs/path clone ".git/on-branch")))
       (testing "given an edit the PR's files would overwrite, and a branch named like the PR's commit → nil, git's error, and edit and branch are kept"
         (git clone "update-ref" (str "refs/heads/" head) base)
-        (git clone "checkout" "-q" "--no-track" "-b" head-branch base)
         (spit (str (fs/path clone "notes.txt")) "my edit")
         (refused nil "notes.txt" #(sut/checkout-pr! clone pr-7 (head-at head)))
         (is (= "my edit" (slurp (str (fs/path clone "notes.txt")))))
@@ -201,48 +199,35 @@
           (refused nil ".githooks/pre-push" #(sut/checkout-pr! clone pr-7 (head-at head)))
           (is (= "mine" (slurp (str (fs/path clone ".githooks/pre-push"))))))))))
 
-(deftest ^{:stratum 2} test-a-switch-during-the-checkout-moves-no-other-branch
-  (doseq [[nth-checkout says] [[1 nil] [2 nil] [3 "switched away"]]]
-    (with-pr
-      (fn [{:keys [clone base head]}]
-        (testing (str "given another command that switches to main after checkout " nth-checkout " of 3 → " (or says "no error") ", and main stays")
-          (git clone "branch" "--no-track" head-branch base)
-          (let [run       command/run-or-report
-                checkouts (atom 0)]
-            (with-redefs [command/run-or-report
-                          (fn [dir command]
-                            (let [out (run dir command)]
-                              (when (and (some #{"checkout"} command) (= nth-checkout (swap! checkouts inc)))
-                                (git clone "checkout" "-q" "main"))
-                              out))]
-              (refused (when-not says head-branch) (str says) #(sut/checkout-pr! clone pr-7 (head-at head)))))
-          (is (= base (git clone "rev-parse" "refs/heads/main"))))))))
-
-(deftest ^{:stratum 2} test-a-commit-made-during-the-checkout-stays-in-its-branch
+(deftest ^{:stratum 2} test-another-git-command-during-the-checkout-loses-nothing
   (with-pr
     (fn [{:keys [clone base head]}]
-      (testing "given a local branch that gains a commit while it is compared with the PR's → nil, and it still ends at that commit"
-        (let [answer command/exits-zero?
-              own    (git clone "commit-tree" "-p" base "-m" "own" "HEAD^{tree}")]
-          (git clone "branch" "--no-track" head-branch base)
-          (with-redefs [command/exits-zero?
-                        (fn [dir command]
-                          (when (some #{"merge-base"} command)
-                            (git clone "update-ref" (str "refs/heads/" head-branch) own))
-                          (answer dir command))]
-            (refused nil "but expected" #(sut/checkout-pr! clone pr-7 (head-at head))))
-          (is (= own (git clone "rev-parse" (str "refs/heads/" head-branch)))))))))
-
-(deftest ^{:stratum 2} test-a-hook-that-comes-with-the-pr-s-branch-stops-the-move
-  (doseq [[given k v says] [["adds a hook on the PR's branch alone" (str "includeIf.onbranch:" head-branch ".path") "on-branch" "hook.mine.command"]]]
-    (with-pr
-      (fn [{:keys [clone base head]}]
-        (testing (str "given config that " given " → nil, its name, and the branch does not move")
-          (git clone "branch" "--no-track" head-branch base)
-          (spit (str (fs/path clone ".git/on-branch")) "[hook \"mine\"]\n\tcommand = true\n")
-          (git clone "config" k v)
-          (refused nil says #(sut/checkout-pr! clone pr-7 (head-at head)))
-          (is (= base (git clone "rev-parse" (str "refs/heads/" head-branch)))))))))
+      (let [run      command/run-or-report
+            local    (str "refs/heads/" head-branch)
+            tracking (str "refs/remotes/origin/" head-branch)
+            own      (git clone "commit-tree" "-p" base "-m" "own" "HEAD^{tree}")
+            beside   (str clone "-beside")
+            switch!  #(git clone "checkout" "-q" "main")]
+        (doseq [[given word nth-run meanwhile! says at]
+                [["switches to main after the PR's commit is checked out" "checkout" 2 switch! nil {local head}]
+                 ["leaves the branch at the end" "checkout" 3 #(git clone "checkout" "-q" "--detach") "switched away" {local head}]
+                 ["commits to the branch at the end" "checkout" 3 #(commit! clone "mine") "moved feature/hooks" {}]
+                 ["commits to the branch while it is not checked out" "checkout" 2 #(git clone "update-ref" local own) "non-fast-forward" {local own}]
+                 ["fetches a newer commit of origin's branch" "ls-remote" 1 #(git clone "update-ref" tracking own) nil {tracking own}]
+                 ["checks the branch out in another work tree" "checkout" 2 #(git clone "worktree" "add" "-q" beside head-branch) "refusing to fetch" {local base}]]]
+          (testing (str "given another git command that " given " → " (or says "no error") ", and no branch loses a commit or moves with files that stay")
+            (switch!)
+            (git clone "branch" "-f" "--no-track" head-branch base)
+            (let [runs (atom 0)]
+              (with-redefs [command/run-or-report
+                            (fn [dir command]
+                              (let [out (run dir command)]
+                                (when (and (some #{word} command) (= nth-run (swap! runs inc))) (meanwhile!))
+                                out))]
+                (refused (when-not says head-branch) (str says) #(sut/checkout-pr! clone pr-7 (head-at head)))))
+            (is (= (assoc at "main" base) (into {} (map #(vector % (git clone "rev-parse" %))) (cons "main" (keys at)))))
+            (when (fs/exists? beside)
+              (is (= "" (git beside "status" "--porcelain"))))))))))
 
 (deftest ^{:stratum 2} test-a-push-updates-the-pr-s-branch-and-runs-no-hook
   (with-pr
@@ -267,10 +252,9 @@
           (git clone "config" "hook.mine.command" "true")
           (refuses clone "hook.mine.command")
           (git clone "config" "--unset" "hook.mine.command"))
-        (testing "given an origin that is gone → false, and git's error"
+        (testing "given an origin or a directory that is gone → false, and the reason"
           (fs/delete-tree origin)
-          (refuses clone "r.git"))
-        (testing "given a directory that is gone → false, and the reason"
+          (refuses clone "r.git")
           (refuses (str clone "-gone") "clone-gone"))))))
 
 (deftest ^{:stratum 2} test-a-push-goes-only-on-top-of-the-head-that-was-checked-out

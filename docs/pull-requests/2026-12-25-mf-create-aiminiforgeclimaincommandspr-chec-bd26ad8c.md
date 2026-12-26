@@ -32,17 +32,18 @@ hook.
 | File | Change |
 |------|--------|
 | `cli/main/commands/pr_checkout.clj` | `gh-pr-head`, `checkout-pr!` and `push!`. |
-| `cli/main/commands/pr_checkout/command.clj` | Runs git with hooks off, and gh, and prints their errors. |
-| `cli/messages/en-US.edn` | Eight messages. |
+| `cli/main/commands/pr_checkout/command.clj` | Runs git with hooks off, and gh, prints their errors, and checks git's config. |
+| `cli/messages/en-US.edn` | Nine messages. |
 | `pr_checkout_fixture.clj`, `pr_checkout_integration_test.clj` | Tests against a real bare origin and a clone of it. |
 
 `gh-pr-head` asks gh once for the PR's branch, its commit, and whether it is a
 fork's. `checkout-pr!` fetches origin's branch, which moves no ref, checks with
-`git ls-remote` that it is at that commit, and records that. It then makes the local
-branch there, or moves the one that exists, and sets its upstream. To move a branch,
-it checks out the commit with no branch, moves the branch with `git update-ref`,
-which fails if the branch changed in the meantime, and checks the branch out. It does
-not use `git merge`, since the user's config can make that squash or commit.
+`git ls-remote` that it is at that commit, and checks that commit out with no branch.
+`git fetch . <commit>:refs/heads/<branch>` then makes the local branch or moves it
+forward. Git refuses that when the branch would lose a commit, or when any work tree
+has it checked out. Last, the command checks the branch out, checks that it is at the
+PR's commit, and sets its upstream. It does not use `git merge`, since the user's
+config can make that squash or commit.
 
 `push!` pushes that branch to origin's branch of the same name, by full name. It
 pushes to a remote that exists for that one command and has origin's URL: after a
@@ -53,7 +54,10 @@ Both refuse, and say why, in these cases:
 
 1. The repository's own config defines a hook. Git 2.54 and later run those even
    with `core.hooksPath` off.
-2. A fetch or push URL of origin is not the PR's repository on github.com. `push!`
+2. Git reads config from a file in the work tree, or an include names one, even one
+   that is not there yet or whose condition does not hold. A PR can change that file,
+   and with it the programs git runs.
+3. A fetch or push URL of origin is not the PR's repository on github.com. `push!`
    also refuses when a URL rule in the config would still send the push elsewhere.
 
 `checkout-pr!` also refuses a fork's PR, one whose head is not where origin's branch
@@ -97,26 +101,31 @@ The review changed these things in what Miniforge wrote:
    which host it stands for.
 3. A hook in the operator's global git config still runs. That config is theirs, not
    the PR's, and `release/config-hooks-failure` leaves it alone everywhere.
+   So does another program that the operator's config names by a path in the work
+   tree, such as a filter, and it runs in the PR's version.
 4. `git fetch` and `git push` use the operator's git credentials for origin, where
    `gh pr checkout` could use gh's. When origin's URL holds a password, it is in the
    push command's arguments. Git passes such a URL to its own `https` helper the same
    way on every fetch and push.
 5. When a file is in the way of the move, git leaves it alone and the command
    fails, but the PR's branch can by then be the one checked out.
-6. When the local branch gains a commit while the command moves it, the command
-   fails and says so. The branch keeps its commit, and the checkout is left at the
-   PR's commit with no branch checked out.
+6. When another git command adds a commit to the local branch, or checks it out in
+   another work tree, while this one runs, this one fails and says so. The branch
+   keeps its commits, but the checkout can be left at the PR's commit with no branch.
 7. Since the push goes to origin's URL, settings kept under `remote.origin`, such as
    a proxy for that remote alone, do not apply to it.
+8. A checkout whose config includes a file of its own work tree, as some repositories
+   ask for, is refused until that include is gone. `gh pr checkout` works there.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test`: 17 tests, 148 assertions, pass under Babashka.
+1. `pr_checkout_integration_test`: 14 tests, 160 assertions, pass under Babashka.
    CI runs them on the JVM.
-2. Sixty-two breakages each fail a test. They include each refusal left out,
+2. Seventy-seven breakages each fail a test. They include each refusal left out,
    another host accepted, submodules entered, an ignored file overwritten, a branch
-   merged, or moved over a new commit, a push without the lease or to the remote's name, replace refs
-   and grafts obeyed, the inherited environment, and an error not printed.
+   merged, moved over a new commit or moved under another work tree, a push without
+   the lease or to the remote's name, replace refs and grafts obeyed, the inherited
+   environment, and an error not printed.
 
 ## Deployment Plan
 
