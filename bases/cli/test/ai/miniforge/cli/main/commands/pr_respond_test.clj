@@ -43,15 +43,14 @@
 
 (defn- ^{:stratum 0} respond
   "Run `pr respond` on PR 7 when gh gives its `head`, and the checkout
-   works or not (`checked-out?`), with GH_HOST and GH_REPO naming another
-   repository. Answering its comments does nothing but push. Returns the
-   arguments of each checkout and push, the repository gh is told to ask
-   about while the comments are answered, the errors printed and the exit
-   codes. The first exit ends the run."
+   works or not (`checked-out?`), with GH_HOST, GH_REPO and git's variables
+   naming another repository. Answering its comments does nothing but push. Returns the
+   arguments of each checkout and push, what those variables hold while the
+   comments are answered, the errors printed and the exit codes. The first exit ends the run."
   [head checked-out?]
   (let [seen  (atom {:checkouts [] :pushes [] :asked [] :errors [] :exits []})
         note! (fn [k v] (swap! seen update k conj v))
-        ask   #(:out (process/sh "sh" "-c" "printf %s \"$GH_HOST/$GH_REPO\""))]
+        ask   #(:out (process/sh "sh" "-c" "printf %s \"$GH_HOST/$GH_REPO $GIT_DIR$GIT_WORK_TREE\""))]
     (with-redefs [pr-checkout/gh-pr-head             (fn [_dir _pr] head)
                   pr-checkout/checkout-pr!           (fn [& call] (note! :checkouts call) (when checked-out? "feature"))
                   pr-checkout/push!                  (fn [& call] (note! :pushes call) true)
@@ -63,7 +62,9 @@
                   display/print-error    #(note! :errors %)
                   display/print-info     (constantly nil)
                   config-interface/user-config-requires-governed? (constantly false)]
-      (try (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GH_HOST" "example.com" "GH_REPO" "else/r"})]
+      (try (binding [process/*defaults* (assoc process/*defaults*
+                                                 :env (assoc (into {} (System/getenv)) "GIT_DIR" "/else/.git")
+                                                 :extra-env {"GH_HOST" "example.com" "GH_REPO" "else/r" "GIT_WORK_TREE" "/else"})]
              (pr/pr-respond-cmd {:url "https://github.com/o/r/pull/7" :execution-mode :local}))
            (catch clojure.lang.ExceptionInfo e
              (when-not (::exit (ex-data e)) (throw e)))))
@@ -87,7 +88,7 @@
   (let [pr       {:owner "o" :repo "r" :number 7}
         checkout [here pr (head false)]]
     (testing "given a PR of this repository → pr-checkout checks out its branch and pushes it, and gh asks about this repository"
-      (is (= {:checkouts [checkout] :pushes [[here pr "feature"]] :asked ["github.com/o/r"] :errors [] :exits []}
+      (is (= {:checkouts [checkout] :pushes [[here pr "feature"]] :asked ["github.com/o/r "] :errors [] :exits []}
              (respond (head false) true))))
     (testing "given a checkout that fails → exit 1, and nothing is pushed"
       (is (= {:checkouts [checkout] :pushes [] :asked [] :errors ["Failed to checkout PR branch"] :exits [1]}

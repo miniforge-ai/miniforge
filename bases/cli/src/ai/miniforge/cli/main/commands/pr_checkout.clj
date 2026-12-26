@@ -80,10 +80,13 @@
 (defn ^{:stratum 1} in-repository-of
   "Call `f`, and have each gh command it runs ask about the repository of
    `pr`. gh otherwise goes by GH_REPO, GH_HOST and the remotes, and the
-   repository those name can have a PR of the same number."
+   repository those name can have a PR of the same number. The commands also
+   start without the variables that bind git to another repository."
   [pr f]
-  (binding [process/*defaults* (update process/*defaults* :extra-env assoc
-                                       "GH_HOST" "github.com" "GH_REPO" (repository pr))]
+  (binding [process/*defaults* (-> process/*defaults*
+                                   (assoc :env (release/local-git-env))
+                                   (update :extra-env #(assoc (release/without-repository-env %)
+                                                              "GH_HOST" "github.com" "GH_REPO" (repository pr))))]
     (f)))
 
 (defn- ^{:stratum 1} remote-of-pr?
