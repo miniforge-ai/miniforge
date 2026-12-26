@@ -27,6 +27,7 @@
    [ai.miniforge.pr-lifecycle.controller-config :as controller-config]
    [ai.miniforge.pr-lifecycle.controller-state :as state :refer [add-history! update-status!]]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.first-push :as first-push]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fsm :as controller-fsm]
    [ai.miniforge.pr-lifecycle.messages :as messages]
@@ -309,45 +310,38 @@
         (add-history! controller :pr-creation-failed {:error (:error branch-result)})
         (state/fail-controller! controller :branch-creation-failed (:error branch-result))))))
 
-(defn ^{:stratum 0} apply-code-to-files!
-  "Apply the code artifact to the worktree.
-   Returns the apply result or a DAG error."
-  [controller worktree-path code-artifact logger]
-  (let [apply-result (fix/apply-fix-to-worktree worktree-path code-artifact logger)]
-    (if (dag/err? apply-result)
-      (state/fail-controller! controller :artifact-apply-failed (:error apply-result))
-      apply-result)))
+(defn ^{:stratum 0} commit-and-push!
+  "Commit the code artifact on the branch checked out and push it, once it
+   is checked (`first-push/commit-and-push!`). Returns that result; a DAG
+   error also marks the controller failed."
+  [controller worktree-path branch-name base-branch code-artifact]
+  (let [{:keys [task logger] task-id :task/id} @controller
+        pushed (first-push/commit-and-push! {:worktree-path worktree-path
+                                             :branch        branch-name
+                                             :base-branch   base-branch
+                                             :artifact      code-artifact
+                                             :message       (pr-text/commit-message task task-id)
+                                             :logger        logger})]
+    (when (dag/err? pushed)
+      (update-status! controller state/failed-status))
+    pushed))
 
-(defn ^{:stratum 0} commit-changes!
-  "Stage and commit all changes with the given task info.
-   Returns the commit result or a DAG error."
-  [controller worktree-path task task-id]
-  (let [commit-msg (pr-text/commit-message task task-id)
-        commit-result (release/commit-changes! worktree-path commit-msg)]
-    (if (schema/succeeded? commit-result)
-      commit-result
-      (state/fail-controller! controller :commit-failed (:error commit-result)))))
-
-(defn ^{:stratum 0} push-and-create-pr!
-  "Push the branch and open a GitHub PR.
+(defn ^{:stratum 0} open-pr!
+  "Open a GitHub PR for the pushed commit `commit-sha`.
    Returns the PR info map or a DAG error."
-  [controller worktree-path branch-name base-branch task task-id commit-result]
-  (let [push-result (release/push-branch! worktree-path branch-name)]
-    (if-not (schema/succeeded? push-result)
-      (state/fail-controller! controller :push-failed (:error push-result))
-      (let [pr-title (pr-text/title task task-id)
-            pr-body (pr-text/body task)
-            pr-result (release/create-pr! worktree-path
-                                          {:title pr-title
-                                           :body pr-body
-                                           :base-branch base-branch})]
-        (if-not (schema/succeeded? pr-result)
-          (state/fail-controller! controller :pr-creation-failed (:error pr-result))
-          {:pr/id       (:pr-number pr-result)
-           :pr/url      (:pr-url pr-result)
-           :pr/branch   branch-name
-           :pr/base-sha nil
-           :pr/head-sha (:commit-sha commit-result)})))))
+  [controller worktree-path branch-name base-branch commit-sha]
+  (let [{:keys [task] task-id :task/id} @controller
+        pr-result (release/create-pr! worktree-path
+                                      {:title (pr-text/title task task-id)
+                                       :body (pr-text/body task)
+                                       :base-branch base-branch})]
+    (if-not (schema/succeeded? pr-result)
+      (state/fail-controller! controller :pr-creation-failed (:error pr-result))
+      {:pr/id       (:pr-number pr-result)
+       :pr/url      (:pr-url pr-result)
+       :pr/branch   branch-name
+       :pr/base-sha nil
+       :pr/head-sha commit-sha})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -362,7 +356,7 @@
    Returns result with PR info."
   [controller code-artifact]
   (let [{dag-id :dag/id run-id :run/id task-id :task/id
-         :keys [task config event-bus logger]} @controller
+         :keys [config event-bus logger]} @controller
         {:keys [worktree-path branch-name-prefix]} config
         branch-name (str branch-name-prefix (pr-text/task-id-fragment task-id))]
 
@@ -374,23 +368,18 @@
                 {:message (messages/t :controller/creating-pr)
                  :data {:task-id task-id :branch branch-name}}))
 
-    (let [branch-result (create-and-checkout-branch! controller worktree-path branch-name)]
+    (let [branch-result (create-and-checkout-branch! controller worktree-path branch-name)
+          base-branch (:base-branch branch-result)]
       (if (dag/err? branch-result)
         branch-result
-        (let [apply-result (apply-code-to-files! controller worktree-path code-artifact logger)]
-          (if (dag/err? apply-result)
-            apply-result
-            (let [commit-result (commit-changes! controller worktree-path task task-id)]
-              (if (dag/err? commit-result)
-                commit-result
-                (let [pr-info (push-and-create-pr! controller worktree-path branch-name
-                                                   (:base-branch branch-result)
-                                                   task task-id commit-result)]
-                  (if (dag/err? pr-info)
-                    pr-info
-                    (finalize-pr-creation! controller pr-info
-                                           dag-id run-id task-id
-                                           event-bus logger)))))))))))
+        (dag/when-let-ok [{commit :data} (commit-and-push! controller worktree-path branch-name
+                                                           base-branch code-artifact)]
+          (let [pr-info (open-pr! controller worktree-path branch-name base-branch (:commit-sha commit))]
+            (if (dag/err? pr-info)
+              pr-info
+              (finalize-pr-creation! controller pr-info
+                                     dag-id run-id task-id
+                                     event-bus logger))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
