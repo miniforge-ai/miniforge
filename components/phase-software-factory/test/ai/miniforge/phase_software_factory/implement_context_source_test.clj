@@ -66,27 +66,34 @@
 
 (defn- ^{:stratum 0} host-git-at
   "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
-   files hash to BLOBS and whose status lists ENTRIES (`status-at`), clean
-   by default. A nil HEAD or BLOBS is a git that fails."
-  [head blobs & {:keys [entries] :or {entries ""}}]
+   files hash to BLOBS, whose status lists ENTRIES (`status-at`), clean
+   by default, and whose `ls-files -v` prints INDEX. A nil HEAD or BLOBS
+   is a git that fails."
+  [head blobs & {:keys [entries index] :or {entries "" index "H src/a.clj"}}]
   (fn [_worktree-path & args]
-    (case (first args)
-      "hash-object" blobs
-      "status"      (when head
-                      (str "# branch.oid " head "\n# branch.head main" (when (seq entries) (str "\n" entries))))
-      nil)))
+    (cond
+      (some #{"ls-files"} args)      index
+      (= "hash-object" (first args)) blobs
+      (= "status" (first args))      (when head
+                                       (str "# branch.oid " head "\n# branch.head main"
+                                            (when (seq entries) (str "\n" entries))))
+      :else                          nil)))
 
 (defn- ^{:stratum 0} capsule
   "A fake capsule exec at commit `head`, whose status lists `entries`
-   (`status-at`), and `blobs` the ids its files hash to, src/a.clj's by
-   default. A nil `head` makes status fail, and a nil `blobs` hash-object.
-   Records each command in `calls`. It answers as `dag-executor/execute!`
-   does: an ok result with the exit code and output."
-  [calls head entries & {:keys [blobs] :or {blobs blob-a}}]
+   (`status-at`), whose `ls-files -v` prints `index`, and `blobs` the ids
+   its files hash to, src/a.clj's by default. A nil `head` makes status
+   fail, and a nil `blobs` hash-object. Records each command in `calls`.
+   It answers as `dag-executor/execute!` does: an ok result with the exit
+   code and output."
+  [calls head entries & {:keys [blobs index] :or {blobs blob-a index "H src/a.clj"}}]
   (fn [_executor _env-id command _opts]
     (swap! calls conj command)
     (cond
-      (= command "git status --porcelain=v2 --branch")
+      (str/includes? command "'ls-files'")
+      {:ok? true :data {:exit-code 0 :stdout (str index "\n")}}
+
+      (str/includes? command "'status'")
       (if head
         {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n" entries)}}
         {:ok? true :data {:exit-code 128 :stdout ""}})
@@ -265,6 +272,10 @@
   (testing "given a capsule with uncommitted changes, which holds more than its commit → the capsule"
     (is (= :capsule (source host-sha (capsule (atom []) host-sha "1 .M N... 100644 100644 100644 c c src/a.clj"))))
     (is (= :capsule (source host-sha (capsule (atom []) host-sha "? src/new.clj")))))
+  (testing "given the capsule's status → its options list untracked files whatever its config sets"
+    (let [calls (atom [])]
+      (source host-sha (capsule calls host-sha ""))
+      (is (some #(str/includes? % "'--untracked-files=normal'") @calls))))
   (testing "given a capsule exec that throws → the capsule"
     (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {})))))))
   (testing "given a host worktree with a tracked file changed, which its map would
@@ -273,6 +284,18 @@
                                                      :entries "1 .M N... 100644 100644 100644 c c src/b.clj")]
       (is (= :capsule (impl-context/context-source
                        (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))))))
+
+(deftest ^{:stratum 2} test-a-file-the-index-hides-counts-as-a-change
+  (testing "given a capsule file marked skip-worktree or assume-unchanged, whose
+            edits its status does not list → the capsule"
+    (doseq [index ["S src/a.clj" "h src/a.clj"]]
+      (is (= :capsule (source host-sha (capsule (atom []) host-sha "" :index index))) index)))
+  (testing "given the same on the host, or a host index listing that fails → the capsule"
+    (doseq [index ["S src/b.clj" nil]]
+      (with-redefs [impl-context/host-git (host-git-at host-sha nil :index index)]
+        (is (= :capsule (impl-context/context-source
+                         (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
+            (pr-str index))))))
 
 (deftest ^{:stratum 2} test-a-capsule-git-probe-runs-within-its-configured-deadline
   (let [opts (atom [])

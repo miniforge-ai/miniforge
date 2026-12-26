@@ -48,27 +48,33 @@
     (io/delete-file f true)))
 
 (defn- ^{:stratum 0} git!
+  "git with ARGS in DIR, with `release-executor/local-git-env`: a git hook
+   that runs the test exports GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE,
+   and a git that inherits them acts on the hook's repository."
   [dir & args]
   (let [{:keys [exit out err]} (apply shell/sh "git" "-c" "core.hooksPath=/dev/null"
                                       "-c" "user.name=Test" "-c" "user.email=test@example.com"
                                       "-c" "commit.gpgsign=false" "-c" "init.defaultBranch=main"
-                                      (concat args [:dir dir]))]
+                                      (concat args [:dir dir :env (release-executor/local-git-env)]))]
     (when-not (zero? exit) (throw (ex-info err {:args args})))
     (str/trim out)))
 
 (defn- ^{:stratum 0} capsule
-  "A fake capsule exec at commit `head` whose git status reads clean, as a
-   checkout filter or an index flag can leave it whatever its files hold.
-   Any other command, `git hash-object` included, runs with `sh -c` in the
-   opts' workdir, as the OCI and Kubernetes executors run it in a capsule,
-   without a git hook's GIT_DIR, which no capsule has. It answers as
+  "A fake capsule exec at commit `head` whose git status reads clean and
+   whose index lists no flag, as a checkout filter can leave it whatever
+   its files hold. Any other command, `git hash-object` included, and
+   every command for a nil `head`, runs with `sh -c` in the opts' workdir,
+   as the OCI and Kubernetes executors run it in a capsule, without a git
+   hook's GIT_DIR, which no capsule has. It answers as
    `dag-executor/execute!` does: an ok result with the exit code and
    output."
   [head]
   (fn [_executor _env-id command {:keys [workdir]}]
     (cond
-      (= command "git status --porcelain=v2 --branch")
+      (and head (str/includes? command "'status'"))
       {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n")}}
+      (and head (str/includes? command "'ls-files'"))
+      {:ok? true :data {:exit-code 0 :stdout "H src/a.clj\nH src/b.clj\n"}}
       :else
       (let [{:keys [exit out]} (shell/sh "sh" "-c" command
                                          :dir workdir :env (release-executor/local-git-env))]
@@ -117,6 +123,30 @@
         (delete-tree! dir)
         (delete-tree! capsule-dir)))))
 
+(deftest ^{:stratum 1} test-a-capsule-s-config-and-index-flags-do-not-hide-a-change
+  (let [dir (temp-dir)]
+    (try
+      (io/make-parents (io/file dir "src" "a.clj"))
+      (spit (io/file dir "src" "a.clj") "(ns a)")
+      (git! dir "init" "-q")
+      (git! dir "add" ".")
+      (git! dir "commit" "-q" "-m" "capsule")
+      (let [target {:execute-fn (capsule nil) :executor ::capsule :env-id "capsule-env" :workdir dir}]
+        (testing "given a clean capsule checkout → its commit"
+          (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head target))))
+        (testing "given status.showUntrackedFiles=no and an untracked file → no commit"
+          (git! dir "config" "status.showUntrackedFiles" "no")
+          (spit (io/file dir "new.clj") "(ns new)")
+          (is (nil? (impl-context/capsule-head target)))
+          (io/delete-file (io/file dir "new.clj")))
+        (testing "given a tracked file marked skip-worktree and changed, which status
+                  does not list → no commit"
+          (git! dir "update-index" "--skip-worktree" "src/a.clj")
+          (spit (io/file dir "src" "a.clj") "(ns a) ;; changed")
+          (is (nil? (impl-context/capsule-head target)))))
+      (finally
+        (delete-tree! dir)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-host-worktree-s-commit-is-read-from-git
@@ -129,6 +159,12 @@
         (is (= sha (impl-context/host-head path))))
       (testing "given a tracked file changed after checkout → none"
         (spit (io/file path "src" "b.clj") "(ns b) ;; changed")
+        (is (nil? (impl-context/host-head path))))
+      (testing "given a tracked file marked assume-unchanged and changed, which
+                status does not list → none"
+        (git! path "checkout" "--" "src/b.clj")
+        (git! path "update-index" "--assume-unchanged" "src/a.clj")
+        (spit (io/file path "src" "a.clj") "(ns a) ;; changed")
         (is (nil? (impl-context/host-head path))))
       (testing "given a directory that is not a repository → none"
         (let [dir (temp-dir)]

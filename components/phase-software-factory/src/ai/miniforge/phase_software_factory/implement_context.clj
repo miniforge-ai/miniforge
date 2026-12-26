@@ -39,6 +39,7 @@
    [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.repo-index.interface :as repo-index]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.workflow.interface.checkout :as checkout]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
@@ -268,6 +269,11 @@
     (or (:existing-files pack-ctx)
         (phase/load-files-in-scope worktree-path files-in-scope))))
 
+(defn ^{:stratum 0} git-command
+  "The command line that runs git with ARGS, each quoted, in a capsule."
+  [args]
+  (str/join " " (cons "git" (map agent/shell-quote args))))
+
 (defn ^{:stratum 0} clean-commit
   "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
    names, or nil when it lists a change, names no commit (`(initial)`, or
@@ -283,17 +289,24 @@
 (defn ^{:stratum 1} capsule-head
   "The commit `capsule`'s checkout is at, or nil when it holds uncommitted
    changes or git fails there. One status gives both, so a commit between
-   two probes cannot pair one commit with another's status."
+   two probes cannot pair one commit with another's status. Its options
+   (`checkout/status-args`) keep the capsule's config from hiding a change,
+   and an index entry marked skip-worktree or assume-unchanged, whose edits
+   status does not report, counts as one."
   [capsule]
-  (clean-commit (capsule-git capsule "git status --porcelain=v2 --branch")))
+  (when (false? (some-> (capsule-git capsule (git-command checkout/index-args)) checkout/hides-file?))
+    (clean-commit (capsule-git capsule (git-command checkout/status-args)))))
 
 (defn ^{:stratum 1} host-head
   "The commit the host worktree at `worktree-path` is checked out at, or
    nil when a tracked file there differs from it or git cannot say. The
    pack reads only the commit's tracked files (`repo-index/build-index`
-   lists HEAD's tree), so an untracked file does not count."
+   lists HEAD's tree), so an untracked file does not count. An index entry
+   marked skip-worktree or assume-unchanged counts as a change, as in
+   `capsule-head`."
   [worktree-path]
-  (clean-commit (host-git worktree-path "status" "--porcelain=v2" "--branch" "--untracked-files=no")))
+  (when (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
+    (clean-commit (host-git worktree-path "status" "--porcelain=v2" "--branch" "--untracked-files=no"))))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
