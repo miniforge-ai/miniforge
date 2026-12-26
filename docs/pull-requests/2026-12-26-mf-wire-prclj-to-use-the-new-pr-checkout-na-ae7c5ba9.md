@@ -14,7 +14,7 @@
 which runs git with hooks off. Second of three PRs for #3059.
 
 Miniforge wrote this PR from `work/pr-checkout-hooks-off.spec.edn`. The review
-changed three things (see Changes in Detail).
+changed four things (see Changes in Detail).
 
 ## Motivation
 
@@ -26,6 +26,7 @@ checkout. With a relative `core.hooksPath`, both ran hook files the PR brought.
 | File | Change |
 |------|--------|
 | `cli/main/commands/pr.clj` | Its own `checkout-pr!`, `push!` and `gh-pr-cross-repository` are gone, and it asks gh once about the PR's head. `pr-respond-cmd` calls `pr-checkout`. |
+| `cli/main/commands/pr_checkout.clj` | `in-repository-of` has the gh commands of a call ask about the PR's repository. |
 | `pr_respond_test.clj`, `execution_mode_test.clj` | They stub `pr-checkout`. |
 
 `pr-respond-cmd` moves up a layer in the file, since it no longer calls another
@@ -41,6 +42,10 @@ The review changed these things in what Miniforge wrote:
    They now check the arguments.
 3. No test covered the push. One now checks that a successful run pushes through
    `pr-checkout`, and that a failed checkout does not push.
+4. The checkout goes by the PR's URL, but gh, which reads and answers the comments,
+   went by `GH_REPO`, `GH_HOST` and the remotes. With those naming another
+   repository, the command could have answered that one's PR of the same number. gh
+   now gets the repository from the URL too, as the catalog commands do it.
 
 ## Known limits
 

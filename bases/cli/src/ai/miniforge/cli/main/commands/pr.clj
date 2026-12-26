@@ -194,12 +194,11 @@
               (display/print-error (messages/t :pr/respond-checkout-failed))
               (shared/exit! 1))
             (display/print-info (messages/t :pr/respond-on-branch {:branch branch}))
-            (let [result (pr-lifecycle/respond-to-comments!
-                          url cwd
-                          (fn [spec run-opts]
+            (let [run-fix (fn [spec run-opts]
                             (workflow-runner/run-workflow-from-spec! spec (merge {:quiet true} run-opts)))
-                          #(pr-checkout/push! cwd pr branch)
-                          opts)]
+                  push    #(pr-checkout/push! cwd pr branch)
+                  result  (pr-checkout/in-repository-of
+                           pr #(pr-lifecycle/respond-to-comments! url cwd run-fix push opts))]
               (if (anomaly/anomaly? result)
                 (do
                   (display/print-error (:anomaly/message result))
