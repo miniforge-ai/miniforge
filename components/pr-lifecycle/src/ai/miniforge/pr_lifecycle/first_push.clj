@@ -27,7 +27,8 @@
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.origin-tip :as origin-tip]
    [ai.miniforge.release-executor.interface :as release]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -66,16 +67,19 @@
    in the worktree. Nothing is written while the checkout's config defines
    a hook.
    Returns dag/ok {:commit-sha :branch}, or the dag/err of the step that
-   failed."
+   failed: :git-failed when it threw, as when git cannot start."
   [{:keys [worktree-path branch base-branch artifact message logger]}]
-  (dag/when-let-ok [_              (fix-stage/check-hooks worktree-path)
-                    {base :data}   (branch-point worktree-path (release/local-git-env) base-branch)
-                    _              (fix-loop/apply-fix-to-worktree worktree-path artifact logger)
-                    {commit :data} (fix-commit/commit! worktree-path message (:code/files artifact))]
-    (checked-push/push! {:worktree-path worktree-path
-                         :sha           (:commit-sha commit)
-                         :parents       [base]
-                         :base          base
-                         :branch        branch
-                         :expected      (no-commit base)
-                         :logger        logger})))
+  (try+
+   (dag/when-let-ok [_              (fix-stage/check-hooks worktree-path)
+                     {base :data}   (branch-point worktree-path (release/local-git-env) base-branch)
+                     _              (fix-loop/apply-fix-to-worktree worktree-path artifact logger)
+                     {commit :data} (fix-commit/commit! worktree-path message (:code/files artifact))]
+     (checked-push/push! {:worktree-path worktree-path
+                          :sha           (:commit-sha commit)
+                          :parents       [base]
+                          :base          base
+                          :branch        branch
+                          :expected      (no-commit base)
+                          :logger        logger}))
+   (catch Exception e (dag/err :git-failed (fix-stage/error-text e)))
+   (catch map? _ (dag/err :git-failed (fix-stage/error-text (:throwable &throw-context))))))

@@ -468,14 +468,37 @@
 
 ;;------------------------------------------------------ PR head by name
 (deftest ^{:stratum 1} create-pr-from-a-named-branch-test
-  (testing "given a head branch that has a PR, and another branch checked out → gh gets the one named, to open a PR and to find the one there is"
-    (let [heads (atom [])
-          gh    (fn [argv _opts]
-                  (swap! heads conj (second (drop-while #(not= "--head" %) argv)))
-                  (if (some #{"create"} argv) {:exit 1 :out "" :err "already exists"} (git-out "https://github.com/o/r/pull/7")))]
-      (with-redefs [process/shell (constantly (git-out "other")) shell/run-bounded gh]
-        (is (= 7 (:pr-number (git/create-pr! "/tmp/wt" {:title "t" :base-branch "main" :head-branch "named"} "tok")))))
-      (is (= ["named" "named"] @heads)))))
+  (testing "given a head branch that has a PR, and another branch checked out → that PR is the one reused, whatever other forks have"
+    (let [ours   "https://github.com/o/r/pull/7\to\tfalse\n"
+          forked "https://github.com/o/r/pull/8\tforker\ttrue\n"
+          create (fn [listed]
+                   (let [argvs (atom [])]
+                     (with-redefs [process/shell     (fn [_opts & args]
+                                                       (git-out (if (= pr-lookup/push-url-argv args) "git@github.com:o/r.git" "other")))
+                                   shell/run-bounded (fn [argv _opts]
+                                                       (swap! argvs conj argv)
+                                                       (if (some #{"create"} argv)
+                                                         {:exit 1 :out "" :err "a pull request already exists"}
+                                                         (git-out listed)))]
+                       [(git/create-pr! "/tmp/wt" {:title "t" :base-branch "release" :head-branch "named"} "tok") @argvs])))
+          [reused [created looked-up]] (create (str forked ours))
+          [missed]                     (create forked)]
+      (is (= 7 (:pr-number reused)))
+      (is (= "o:named" (last created)))
+      (is (= ["--head" "named" "--base" "release" "--limit" (str Integer/MAX_VALUE)] (subvec looked-up 3 9))
+          "gh filters no owner, so a limit could leave out this branch's PR")
+      (is (false? (:success? missed)))
+      (is (str/ends-with? (:error missed) "via gh pr list: it shows none open from o:named into release")
+          "the error names the command that ran, and no other fork's PR"))))
+
+(deftest ^{:stratum 1} create-pr-refuses-a-blank-head-branch-test
+  (testing "given a head branch with a blank name → an error, and gh does not run: it would take the branch checked out"
+    (doseq [blank ["" " \n"]]
+      (let [ran? (atom false)]
+        (with-redefs [process/shell     (constantly (git-out "other"))
+                      shell/run-bounded (fn [_argv _opts] (reset! ran? true) (git-out "https://github.com/o/r/pull/7"))]
+          (is (false? (:success? (git/create-pr! "/tmp/wt" {:title "t" :head-branch blank} "tok"))) (pr-str blank))
+          (is (false? @ran?)))))))
 
 (deftest ^{:stratum 1} create-branch-stops-at-an-interrupted-fetch-test
   (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"

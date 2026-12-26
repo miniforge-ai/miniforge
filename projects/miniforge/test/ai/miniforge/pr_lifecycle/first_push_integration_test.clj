@@ -157,6 +157,14 @@
           (is (dag/ok? (:result (after-branch #(git! remote "update-ref" base-ref moved)
                                               #(open-pr! worktree artifact))))))))))
 
+(deftest ^{:stratum 2} a-git-that-cannot-start-is-an-error-test
+  (testing "given a worktree deleted before the base is fetched → the error is returned, not thrown"
+    (with-base
+      (fn [{:keys [worktree]}]
+        (let [run release/run-bounded]
+          (with-redefs [release/run-bounded (fn [& args] (fs/delete-tree worktree) (apply run args))]
+            (is (= :git-failed (refused (open-pr! worktree artifact))))))))))
+
 (deftest ^{:stratum 2} a-staged-file-of-another-writer-opens-no-pr-test
   (testing "given a file someone else staged → no PR is opened, and that file is still staged"
     (with-base
