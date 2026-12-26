@@ -24,6 +24,7 @@
   "By need, the checks the local target's adapters cannot run: each needs
    another identity. Every other check of these needs passes."
   {:ledger-store #{"write-refused-to-others"}
+   :artifact-store #{"save-refused-to-others"}
    :artifact-publication #{"write-refused-to-others"}
    :key-custody #{"key-export-refused" "signing-as-other-refused"}
    :audit-sink #{}})
@@ -51,6 +52,16 @@
         (is (= [[settings true] [nil true]] (map (juxt :settings :empty?) [key-custody audit-sink])))
         (is (not= (:directory key-custody) (:directory audit-sink)))
         (is (not-any? (comp fs/exists? :directory) [key-custody audit-sink]))))))
+
+(deftest ^{:stratum 0} an-owners-registry-is-checked-test
+  (testing "given a registry that lets anyone push and pull → it fails, by the names of the checks it broke"
+    (let [{:keys [exit] :as result} (runs/run-text (runs/target {:image-registry [`owner/image-registry nil]}))]
+      (is (= 1 exit))
+      (is (= {:status/pass #{"probe-answers" "own-prefix-allowed" "invalid-scope-refused"}
+              :status/fail #{"outside-prefix-refused" "altered-secret-refused" "revoked-credential-refused"}
+              :status/unrun #{"unowned-names-refused" "other-host-refused" "expired-credential-refused"
+                              "unconfirmed-revocation-is-uncertain" "issue-refused-to-others"}}
+             (runs/statuses result "image-registry"))))))
 
 (deftest ^{:stratum 0} the-report-is-tied-to-the-target-file-test
   (let [texts (map #(runs/target {:key-custody [`owner/key-custody {:key-name %}]}) ["one" "another"])

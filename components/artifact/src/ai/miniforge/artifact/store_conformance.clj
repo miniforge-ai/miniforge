@@ -25,14 +25,17 @@
 
 (defn ^{:stratum 0} read-back
   "A save returns the artifact's id, and the artifact loads as it was
-   saved, one with a nil field included."
+   saved, one with a nil field included. A link that a save gives twice is
+   listed once."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [artifacts [(t/artifact {}) (t/artifact {:artifact/content nil})]
-            ids? (= (map :artifact/id artifacts) (t/saved-ids store artifacts))
+      (let [links {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}
+            artifacts [(t/artifact {}) (t/artifact {:artifact/content nil}) (t/artifact links)]
+            linked-twice (update artifacts 2 #(merge-with into % links))
+            ids? (= (map :artifact/id artifacts) (t/saved-ids store linked-twice))
             detail {:ids? ids? :read? (mapv (partial t/holds? store) artifacts)}]
-        [(= {:ids? true :read? [true true]} detail) detail]))))
+        [(= {:ids? true :read? [true true true]} detail) detail]))))
 
 (defn ^{:stratum 0} save-replaces
   "A second save returns the id too, and replaces the artifact, a field it
@@ -103,32 +106,14 @@
             detail {:refused refused :kept? (t/holds? store artifact) :missing? (nil? (p/load-artifact store missing))}]
         [(= {:refused [true true true] :kept? true :missing? true} detail) detail]))))
 
-(defn ^{:stratum 0} changes-outlive-the-store
-  "Once `close` returns true, a store opened next has the last save of
-   each artifact and every link, whether a save or `link` gave it, before
-   the last save or after, and its queries find them. It has no changes
-   to keep, so its own `close` returns true too."
-  [{:keys [open]}]
-  (let [[ancestor child-1 child-2] (repeatedly random-uuid)
-        [parent child late] (map (comp t/artifact (partial merge {:artifact/type :spec}))
-                                 [{:artifact/parents [ancestor]} {:artifact/children [child-2]} {}])
-        replaced (assoc child :artifact/type :code :artifact/version "0.1.0" :artifact/content "before"
-                        :artifact/metadata {:language :clojure} :artifact/children [child-1])
-        [parent-id child-id late-id] (map :artifact/id [parent child late])
-        kept [(assoc parent :artifact/children [child-id])
-              (assoc child :artifact/parents [parent-id] :artifact/children [child-1 child-2 late-id])
-              (assoc late :artifact/parents [child-id])]
-        [linked closed] (t/closing (open)
-                          (fn [store]
-                            (t/saved-ids store [parent replaced child late])
-                            (let [before (p/link store parent-id child-id)]
-                              (t/saved-ids store [parent child])
-                              [before (p/link store child-id late-id)])))
-        [seen closed-again] (t/closing (open)
-                              (fn [reopened] {:held (mapv (partial t/holds? reopened) kept)
-                                              :found (t/found reopened {:artifact/type :spec} kept)}))
-        detail (assoc seen :linked (mapv true? linked) :closed (mapv true? [closed closed-again]))]
-    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1]} detail) detail]))
+(defn- ^{:stratum 0} changed-first
+  "Make `change` first thing in a store opened over its target. Whether it
+   gives `answer`, and that store then holds each of `expected`, closes,
+   and leaves them so for the next one."
+  [open {:keys [change answer expected]}]
+  (let [held? (fn [store] (every? (partial t/holds? store) expected))
+        [[answered held] closed] (t/closing (open) (fn [store] [(= answer (change store)) (held? store)]))]
+    [answered held (true? closed) (t/using open held?)]))
 
 (defn ^{:stratum 0} lost-change-told
   "A store cut off from its storage does not say it kept a save: the save
@@ -166,7 +151,39 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run
+(defn ^{:stratum 1} changes-outlive-the-store
+  "Once `close` returns true, a store opened next has the last save of
+   each artifact and every link, whether a save or `link` gave it, before
+   the last save or after, and its queries find them, before it loads any.
+   It has no changes to keep, so its own `close` returns true too. The
+   first thing a store does may be to save or link one (`changed-first`)."
+  [{:keys [open]}]
+  (let [[ancestor child-1 child-2 descendant] (repeatedly random-uuid)
+        [parent child late] (map (comp t/artifact (partial merge {:artifact/type :spec}))
+                                 [{:artifact/parents [ancestor]} {:artifact/children [child-2]} {:artifact/children [descendant]}])
+        replaced (assoc child :artifact/type :code :artifact/version "0.1.0" :artifact/content "before"
+                        :artifact/metadata {:language :clojure} :artifact/children [child-1])
+        [parent-id child-id late-id] (map :artifact/id [parent child late])
+        kept [(assoc parent :artifact/children [child-id])
+              (assoc child :artifact/parents [parent-id] :artifact/children [child-1 child-2 late-id])
+              (assoc late :artifact/parents [child-id])]
+        [linked closed] (t/closing (open)
+                          (fn [store]
+                            (t/saved-ids store [parent replaced child late])
+                            (let [before (p/link store parent-id child-id)]
+                              (t/saved-ids store [parent child])
+                              [before (p/link store child-id late-id)])))
+        [seen closed-again] (t/closing (open)
+                              (fn [reopened]
+                                (let [found (t/found reopened {:artifact/type :spec} kept)]
+                                  {:found found :held (mapv (partial t/holds? reopened) kept)})))
+        detail (assoc seen :linked (mapv true? linked) :closed (mapv true? [closed closed-again])
+                      :first (mapv (partial changed-first open) (t/first-changes kept)))]
+    [(= {:linked [true true] :closed [true true] :held [true true true] :found [1 1 1] :first (repeat 3 [true true true true])} detail) detail]))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run
   [{:keys [make-target]}]
   (conformance/run [[:check/unsaved-artifact-absent unsaved-absent]
                     [:check/artifacts-read-back read-back]
