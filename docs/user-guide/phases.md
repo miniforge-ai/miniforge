@@ -211,15 +211,16 @@ implement:
   tasks opened none, those phases run for the run itself.
 - canonical-sdlc marks verify `:skip-after-dag? :one-task`. It is skipped
   when the tasks opened pull requests and one task's branch holds all of
-  their work: the plan had one task, or its tasks form a chain that ends in
-  one. That task's verify already ran on the tree the run's verify would
-  check. In every other case verify runs on the combined changes:
+  their work. That is so when the plan had one task, or its tasks form a
+  chain that ends in one. That task's verify already ran on the tree the
+  run's verify would check. In every other case verify runs on the combined
+  changes:
   1. Two or more of the tasks' branches had to be merged.
   2. A task's phase after implement changed files, so the task's verify may
      not have seen them.
-  3. The run's checkout has uncommitted changes, a file git is told not to
-     report changes of (`assume-unchanged` or `skip-worktree`), or a commit
-     that the task's branch lacks.
+  3. The run's checkout has uncommitted changes, or a commit that the task's
+     branch lacks. A file git is told not to report changes of
+     (`assume-unchanged` or `skip-worktree`) counts too.
   4. The run is governed, or another phase ran between the tasks and verify.
 - Once the tasks have opened pull requests, a failed phase ends the run
   instead of taking its `:on-fail` redirect. Nothing the run does later
