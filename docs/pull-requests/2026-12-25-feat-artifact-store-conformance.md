@@ -28,11 +28,12 @@ Domain, in the `artifact` component.
    nine checks.
    1. An artifact that was never saved is not there.
    2. A saved artifact loads as it was saved, one with a nil field included.
-   3. A second save returns the id too, and replaces everything but the links.
+   3. A second save returns the id too, and replaces everything but the links. A link that
+      both saves give is listed once.
    4. A query finds what matches and nothing else, once each and whole, in a vector.
    5. A link is added to the ones both sides list, once each, however often it is made.
-      A list of links is a vector.
-   6. A refused link changes nothing.
+      A list of links is a vector. A later save of either artifact keeps its links.
+   6. A refused link changes nothing, and the links already there stay.
    7. A store opened next has every change that `close` confirmed, a replacement included.
    8. A store cut off from its storage does not say it kept a save. This needs the
       `:disconnect!` hook.
@@ -40,8 +41,8 @@ Domain, in the `artifact` component.
       `:save-as-other!` hook.
 2. `artifact` interface: `run-store-conformance` and `save-refused`.
 3. `artifact_store_conformance_test.clj` runs the fixture on both bundled stores over a real
-   directory. It replaces `store_promises_test.clj`, whose three tests are now checks 2
-   to 7.
+   directory. Checks 2 to 7 cover the three tests of `store_promises_test.clj`, which the
+   next PR for #2734 deletes. Deleting it here would exceed the PR size limit.
 4. `hosting-target-contract.md` describes the fixture.
 
 ### Decisions
@@ -53,11 +54,12 @@ Domain, in the `artifact` component.
 
 ## Testing Plan
 
-1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 25
+1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 33
    stores, each broken in one way, fail the checks of that fault and no others.
 2. The project test: each bundled store passes every check it has the hooks for.
 3. No result repeats an artifact's content, or what a store answered.
-4. Each store that a check opens is closed once, when a save, a link or a hook throws too.
+4. Each store that a check opens is closed once, when a save, a link or a hook throws or
+   fails an assertion too.
 5. A target may hold other artifacts before the checks.
 
 ## Deployment Plan

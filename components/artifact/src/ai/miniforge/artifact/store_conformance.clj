@@ -36,16 +36,17 @@
 
 (defn ^{:stratum 0} save-replaces
   "A second save returns the id too, and replaces the artifact, a field it
-   no longer has included. Its links are the ones both saves gave it."
+   no longer has included. Its links are the ones both saves gave it, one
+   that both gave listed once."
   [{:keys [open]}]
   (t/using open
     (fn [store]
       (let [[parent-1 parent-2 child] (repeatedly random-uuid)
             before (t/artifact {:artifact/metadata {:language :clojure}
                                 :artifact/parents [parent-1] :artifact/children [child]})
-            after (-> (assoc before :artifact/content "again" :artifact/parents [parent-2])
+            after (-> (assoc before :artifact/content "again" :artifact/parents [parent-1 parent-2])
                       (dissoc :artifact/metadata :artifact/children))
-            merged (assoc after :artifact/parents [parent-1 parent-2] :artifact/children [child])
+            merged (assoc after :artifact/children [child])
             ids? (= (repeat 2 (:artifact/id before)) (t/saved-ids store [before after]))
             detail {:ids? ids? :replaced? (t/holds? store merged)}]
         [(= {:ids? true :replaced? true} detail) detail]))))
@@ -68,8 +69,9 @@
         [(= (map peek queries) found) {:found found}]))))
 
 (defn ^{:stratum 0} links-both-sides
-  "A link is added to those its parent and its child list, once each, and
-   linking two again changes nothing."
+  "A link is added to those its parent and its child list, once each.
+   Linking two again changes nothing, and nor does saving the artifacts
+   again as they were before the links."
   [{:keys [open]}]
   (t/using open
     (fn [store]
@@ -80,16 +82,20 @@
             linked (mapv (fn [[parent child]] (true? (p/link store parent child))) pairs)
             links [{:artifact/children [child-1 child-2]} {:artifact/children [child-1]}
                    {:artifact/parents [parent-1 parent-2]} {:artifact/parents [parent-1]}]
-            detail {:linked linked :listed (mapv #(t/holds? store (merge %1 %2)) artifacts links)}]
-        [(= {:linked [true true true true] :listed [true true true true]} detail) detail]))))
+            all-listed (fn [] (mapv #(t/holds? store (merge %1 %2)) artifacts links))
+            listed (all-listed)
+            _ (t/saved-ids store artifacts)
+            detail {:linked linked :listed listed :saved-again (all-listed)}]
+        [(every? (partial every? true?) (vals detail)) detail]))))
 
 (defn ^{:stratum 0} refused-link
   "A link to an artifact that is not saved, from one, or from an artifact
-   to itself is refused, and changes nothing."
+   to itself is refused, and changes nothing, the links there included."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [{:artifact/keys [id] :as artifact} (t/artifact {})
+      (let [linked {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}
+            {:artifact/keys [id] :as artifact} (t/artifact linked)
             _ (t/saved-ids store [artifact])
             missing (random-uuid)
             pairs [[id missing] [missing id] [id id]]
@@ -117,27 +123,24 @@
                       :found (t/found reopened {:artifact/type :spec} [parent-linked child-linked])}]
           [(= {:linked? true :closed? true :parent? true :child? true :found [1 1]} detail) detail])))))
 
-(defn- ^{:stratum 0} cut-off
-  "The store that `open` opens, once `disconnect!` has cut it off. It is
-   closed when that throws."
-  [open disconnect!]
-  (let [store (open)]
-    ;; Plain try, here and in `confirmed?` (dewey 211, exemption 1): this
-    ;; component has no slingshot dependency.
-    (try
-      (disconnect!)
-      store
-      (catch Exception e
-        (p/close store)
-        (throw e)))))
-
-(defn- ^{:stratum 0} confirmed?
-  "Whether `store` saves `artifact` and then says that it kept it. It is
-   closed when the save throws too."
-  [store artifact]
-  (try
-    (true? (peek (t/closing store #(p/save % artifact))))
-    (catch Exception _ false)))
+(defn ^{:stratum 0} lost-change-told
+  "A store cut off from its storage does not say it kept a save: the save
+   throws, or `close` does not return true. Nil when the target has no
+   `disconnect!`."
+  [{:keys [open disconnect!]}]
+  (when disconnect!
+    (let [cut-off? (volatile! false)
+          cut-off-save (fn [store]
+                         (disconnect!)
+                         (vreset! cut-off? true)
+                         (p/save store (t/artifact {})))
+          ;; Plain try (dewey 211, exemption 1): this component has no
+          ;; slingshot dependency.
+          confirmed? (try
+                       (true? (peek (t/closing (open) cut-off-save)))
+                       (catch Exception e
+                         (if @cut-off? false (throw e))))]
+      [(not confirmed?) {:confirmed? confirmed?}])))
 
 (defn ^{:stratum 0} others-refused
   "Another identity can neither replace an artifact nor save one. Nil when
@@ -156,18 +159,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} lost-change-told
-  "A store cut off from its storage does not say it kept a save: the save
-   throws, or `close` does not return true. Nil when the target has no
-   `disconnect!`."
-  [{:keys [open disconnect!]}]
-  (when disconnect!
-    (let [detail {:confirmed? (confirmed? (cut-off open disconnect!) (t/artifact {}))}]
-      [(not (:confirmed? detail)) detail])))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} run
+(defn ^{:stratum 1} run
   [{:keys [make-target]}]
   (conformance/run [[:check/unsaved-artifact-absent unsaved-absent]
                     [:check/artifacts-read-back read-back]

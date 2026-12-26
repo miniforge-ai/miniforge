@@ -24,10 +24,12 @@
                #(set (map :check/id %))))
 
 (defn ^{:stratum 0} joined-links
-  "`artifact` with the links `stored` has added to its own."
-  [stored artifact]
-  (reduce (fn [a field] (assoc a field (vec (distinct (concat (get stored field) (get artifact field))))))
-          artifact [:artifact/parents :artifact/children]))
+  "`artifact` with the links `stored` has before its own, as `combine`
+   gives them: each once, unless told otherwise."
+  ([stored artifact] (joined-links (comp vec distinct) stored artifact))
+  ([combine stored artifact]
+   (reduce (fn [a field] (assoc a field (combine (concat (get stored field) (get artifact field)))))
+           artifact [:artifact/parents :artifact/children])))
 
 (defn ^{:stratum 0} matches? [criteria artifact]
   (every? (fn [[k v]] (= v (get artifact k))) criteria))
@@ -88,6 +90,19 @@
     {:open #(answering (map-store held down?) via)
      :disconnect! #(reset! down? true)
      :save-as-other! (constantly sut/save-refused)}))
+
+(defn ^{:stratum 2} saving-by
+  "A target that stores what `join` makes of the artifact stored and the
+   one saved."
+  [join]
+  (let [held (atom {})
+        save (fn [_ {:artifact/keys [id] :as artifact}] (swap! held update id join artifact) id)]
+    {:open #(answering (map-store held (atom false)) {:save save})}))
+
+(defn ^{:stratum 2} forgetful
+  "A target whose every opening starts empty."
+  []
+  {:open #(map-store (atom {}) (atom false))})
 
 (defn ^{:stratum 2} first-version-keeping
   "A target that keeps the first version of an artifact: a later one is

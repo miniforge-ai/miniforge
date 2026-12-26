@@ -25,7 +25,8 @@
 
 (def ^{:private true :stratum 0} list-checks
   "The checks that a wrong list of links fails."
-  #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store})
+  #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/refused-link-changes-nothing
+    :check/changes-outlive-the-store})
 
 (def ^{:private true :stratum 0} secret
   "What no result may repeat."
@@ -88,6 +89,24 @@
   (let [relist (fn [found] (cond-> found (seq (get found field)) (update field change)))]
     (target {:load (comp relist p/load-artifact)})))
 
+(defn- ^{:stratum 0} clearing-refused
+  "A target whose stores forget the links of what they refuse to link."
+  []
+  (let [refused (atom #{})]
+    (target {:link (fn [store & pair]
+                     (or (apply p/link store pair)
+                         (do (swap! refused into pair) false)))
+             :load (fn [store id]
+                     (cond-> (p/load-artifact store id)
+                       (@refused id) (dissoc :artifact/parents :artifact/children)))})))
+
+(defn- ^{:stratum 0} linked-saves-joined
+  "What a store keeps of `stored` and a saved `artifact` when only a save
+   that names links leaves those stored alone."
+  [stored {:artifact/keys [parents children] :as artifact}]
+  (cond->> artifact
+    (or parents children) (tg/joined-links stored)))
+
 (defn- ^{:stratum 0} finding-twice
   "A `query` that finds the artifact saved under `id` twice."
   [id store criteria]
@@ -127,7 +146,8 @@
   (doseq [[given via hooks] [["keeps its promises" {} {}]
                              ["throws from a save" {:save throwing} {}]
                              ["throws from a link" {:link throwing} {}]
-                             ["cannot be cut off" {} {:disconnect! throwing}]]]
+                             ["cannot be cut off" {} {:disconnect! throwing}]
+                             ["fails an assertion when cut off" {} {:disconnect! #(throw (AssertionError. "still there"))}]]]
     (testing (str "given a store that " given " → each one a check opens is closed, once")
       (let [[opened closed] [(atom 0) (atom [])]
             close (fn [store] (swap! closed conj store) (p/close store))]
@@ -143,8 +163,10 @@
     (conj find-checks :check/unsaved-artifact-absent)]
    ["finds one it does not hold" #(querying (fn [found] (into found (map (fn [a] (assoc a :artifact/id (random-uuid)))) (take 1 found))))
     find-checks]
+   ["finds one artifact twice" #(querying (fn [found] (into found (take 1 found)))) find-checks]
    ["finds one twice that it held before" #(holding older {:query (partial finding-twice (:artifact/id older))})
     #{:check/queries-find-what-matches}]
+   ["finds ids alone" #(querying (partial mapv (fn [a] (select-keys a [:artifact/id])))) find-checks]
    ["finds artifacts without their content" #(querying (partial mapv (fn [a] (dissoc a :artifact/content)))) find-checks]
    ["finds artifacts without their children" #(querying (partial mapv (fn [a] (dissoc a :artifact/children))))
     #{:check/changes-outlive-the-store}]
@@ -157,9 +179,13 @@
    ["drops a field that is nil" #(saving (fn [a] (into {} (remove (comp nil? val)) a))) #{:check/artifacts-read-back}]
    ["keeps fields a save no longer has" #(target {:save merging})
     #{:check/save-replaces-all-but-links :check/changes-outlive-the-store}]
-   ["drops an artifact's own links" #(saving (fn [a] (dissoc a :artifact/parents))) #{:check/save-replaces-all-but-links}]
+   ["drops an artifact's own links" #(saving (fn [a] (dissoc a :artifact/parents)))
+    #{:check/save-replaces-all-but-links :check/refused-link-changes-nothing}]
    ["lists a link twice" #(listing :artifact/children (fn [ids] (into ids ids))) list-checks]
+   ["lists a link twice that two saves gave" #(tg/saving-by (partial tg/joined-links vec)) #{:check/save-replaces-all-but-links}]
+   ["loses the links when a save gives none" #(tg/saving-by linked-saves-joined) #{:check/links-listed-on-both-sides}]
    ["lists links in a set" #(listing :artifact/children set) list-checks]
+   ["lists how often it has each link" #(listing :artifact/children frequencies) list-checks]
    ["shows a link on the parent's side alone" #(listing :artifact/parents empty) list-checks]
    ["lists one child of several" #(listing :artifact/children (partial into [] (take 1))) #{:check/links-listed-on-both-sides}]
    ["lists one parent of several" #(listing :artifact/parents (partial into [] (take 1)))
@@ -168,9 +194,12 @@
     #{:check/refused-link-changes-nothing}]
    ["links a missing parent to its child" #(linking (fn [store parent child] (relate! store child :artifact/parents parent)))
     #{:check/refused-link-changes-nothing}]
+   ["loses the links of what it refuses to link" clearing-refused #{:check/refused-link-changes-nothing}]
    ["says it linked what it refused" #(target {:link (comp (constantly true) p/link)}) #{:check/refused-link-changes-nothing}]
    ["does not say whether it kept its changes" #(target {:close (constantly nil)}) #{:check/changes-outlive-the-store}]
    ["says it kept a save it lost" #(target {:save claims-kept}) #{:check/lost-change-is-not-confirmed}]
+   ["cannot be cut off" #(assoc (target {}) :disconnect! throwing) #{:check/lost-change-is-not-confirmed}]
+   ["loses its artifacts when closed" tg/forgetful #{:check/changes-outlive-the-store}]
    ["loses a replacement when closed" tg/first-version-keeping #{:check/changes-outlive-the-store}]
    ["takes another identity's saves" open-to-others #{:check/save-refused-to-others}]])
 
