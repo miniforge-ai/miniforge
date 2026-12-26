@@ -26,9 +26,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} process-owner
-  "The OS principal that owns files created by this process. Uses the
-   trusted JVM temporary directory. Handle probe I/O errors at the file
-   boundary and refuse access when the owner cannot be established."
+  "OS principal from a cached creation probe. Before JVM startup, secure
+   the temporary directory and its ancestors against replacement, including
+   by an untrusted directory owner. Refuse access on probe I/O errors."
   []
   (material/process-owner))
 

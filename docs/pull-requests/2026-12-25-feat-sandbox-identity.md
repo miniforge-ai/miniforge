@@ -21,7 +21,11 @@ meaning only within their enrolled source and the customer's reviewed policy.
 - Require an absolute, private POSIX key file in an owner-only directory. Reject
   symlinks, multiple hard links and unsafe permissions. Reopen on each request.
   Compare OS principals using the runtime signing component's owner probe.
-  The service must configure a protected or sticky JVM temporary directory.
+  Before JVM startup, set `java.io.tmpdir` to a private mode 0700 directory
+  owned by the service account under trusted ancestors, outside the key directory.
+  Refuse startup if this cannot be established. The probe caches its first
+  successful result. Restart after correcting a misconfiguration. A sticky
+  directory alone is insufficient because its owner can replace the probe.
   The service must protect parent directories and ACLs and bind the observed request.
   Use a single service JVM. Hold the same monitor for authentication and
   rotation. Wrap every key change in `(locking federation/local-credential-lock ...)`.
