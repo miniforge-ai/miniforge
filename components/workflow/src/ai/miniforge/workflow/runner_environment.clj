@@ -237,9 +237,10 @@
 (defn ^{:stratum 0} refuse-network-access-when-governed!
   "Throw an :anomalies/forbidden anomaly when a governed run's LLM client
    gives the Codex agent network access (`network-access?`, from
-   [:llm :codex :network-access?]). The agent CLI is started by the
-   miniforge process, not inside the capsule, so the capsule's network
-   settings do not bound it; the setting is for local runs only. Called
+   [:llm :codex :network-access?]). In a governed run the agent CLI runs in
+   the task capsule, under the capsule's network settings; this setting
+   lifts the Codex sandbox's own network block inside it, which a governed
+   run keeps, so it is for local runs only. Called
    beside `refuse-local-when-governed-required!`, so it covers the same
    runs: DAG child tasks, resumed runs, chain steps and plan runs."
   [workflow-id execution-mode network-access?]
@@ -439,7 +440,9 @@
    history, and the next successful phase's push sends history. When
    another gate denied it, or the worktree cannot be scanned, the work is
    committed but not pushed (`:push? false`); the next persist that can
-   scan it and finds nothing pushes the held commits."
+   scan it and finds nothing pushes the held commits. A phase a governed
+   run's guard refused (`:execution/governed-refusal`) ran nothing, so
+   nothing is committed or pushed for it."
   [context phase-ctx]
   (let [executor (get context :execution/executor)
         env-id   (get context :execution/environment-id)
@@ -468,6 +471,7 @@
         ;; leak a real commit into the live worktree. So local persistence
         ;; requires a worktree.
         skip     (cond
+                   (get phase-ctx :execution/governed-refusal) :phase-refused
                    (= :secrets-detected denial) :secrets-detected
                    (get-in context [:execution/opts :skip-environment?]) :environment-skipped
                    (nil? executor) :no-executor
@@ -542,11 +546,13 @@
    committed the work of the phase CONTEXT ran. A persist that was skipped,
    rejected or threw leaves that work in the worktree for the next
    boundary commit, which must name this phase too: otherwise implement's
-   work committed at verify's boundary reads as a verify by-product."
+   work committed at verify's boundary reads as a verify by-product. A
+   phase the governed guard refused ran nothing, so it is not noted."
   [context phase-ctx result]
-  (if (and (some? result) (dag/ok? result))
-    (dissoc phase-ctx :execution/unpersisted-phases)
-    (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
+  (cond
+    (and (some? result) (dag/ok? result)) (dissoc phase-ctx :execution/unpersisted-phases)
+    (get phase-ctx :execution/governed-refusal) phase-ctx
+    :else (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
 (defn ^{:stratum 1} warn-pre-acquired-egress!
   "Warn about the egress of a governed capsule its caller acquired before

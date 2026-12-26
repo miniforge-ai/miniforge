@@ -37,7 +37,6 @@
    [ai.miniforge.llm.model-registry :as model-registry]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
-   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-args :as cli-args]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -70,14 +69,6 @@
 (def ^{:stratum 0} build-messages-prompt
   "Alias of `prompts/build-messages-prompt`."
   prompts/build-messages-prompt)
-
-(def ^{:stratum 0} capsule-exec-fn
-  "Alias of `capsule-exec/capsule-exec-fn`."
-  capsule-exec/capsule-exec-fn)
-
-(def ^{:stratum 0} capsule-stream-exec-fn
-  "Alias of `capsule-exec/capsule-stream-exec-fn`."
-  capsule-exec/capsule-stream-exec-fn)
 
 (def ^{:stratum 0} claude-args
   "Alias of `cli-args/claude-args`."
@@ -299,10 +290,13 @@
    the client's backend declares (`system-prompt/call-with-system-prompt`).
    A client whose exec-fn runs the CLI in a task capsule
    (`completion/capsule-exec?`) keeps the prompt in argv: a file this
-   process writes need not exist in the capsule's filesystem."
+   process writes need not exist in the capsule's filesystem. Its request
+   also loses `:resume`: each capsule call has a new HOME, so the session
+   transcript an earlier call's CLI wrote there is gone, and resuming it
+   would fail the call."
   [client request f]
   (if (completion/capsule-exec? (:exec-fn client))
-    (f request)
+    (f (dissoc request :resume))
     (system-prompt/call-with-system-prompt
      (get backends (get-in client [:config :backend])) request f)))
 

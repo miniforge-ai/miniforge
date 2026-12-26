@@ -485,6 +485,13 @@
   "Alias of `cli-config/write-cursor-permissions!`."
   cli-config/write-cursor-permissions!)
 
+(defn ^{:stratum 0} capsule-workdir
+  "The checkout a governed `context`'s capsule session runs in, and its
+   files are collected from: the capsule's own workdir, else the worktree
+   path, else /workspace."
+  [context]
+  (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} governed-session-args
@@ -495,7 +502,7 @@
   [context]
   [(:execution/executor context)
    (:execution/environment-id context)
-   (or (:execution/capsule-workdir context) (:execution/worktree-path context) "/workspace")
+   (capsule-workdir context)
    (or (:execution/execute-fn context) (missing-execute-fn!))
    {:write-session-files!  (:execution/write-session-files-fn context)
     :remove-session-files! (:execution/remove-session-files-fn context)}])

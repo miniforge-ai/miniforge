@@ -1673,11 +1673,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   check probes `169.254.169.254` as a receiver a sandbox must not reach
   (`components/agent-environment/src/ai/miniforge/agent_environment/conformance/egress.clj`), and a Kubernetes
   settings test refuses it as a hosted worker's gateway address.
-- **Agent placement.** `assemble-initial-context`
-  (`components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`) sets `:execution/exec-fn` to
-  `capsule-exec-fn` in governed mode, but no production code reads that key. The governed agent CLI therefore
-  runs on the host, as the `refuse-network-access-when-governed!` docstring in `runner_environment.clj` states.
-  Today the capsule's network carries tool commands (verify, git, `gh`), not the agent.
+- **Agent placement** (updated 2026-12-23, after `21deea8fe`). A governed run's LLM client runs the agent CLI in
+  the task capsule (`with-governed-client` in `components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`,
+  which uses `llm/capsule-client`), through the executor's `execute!` and exec argv. The capsule's network therefore carries
+  the agent's provider traffic as well as tool commands (verify, git, `gh`).
 - **Agent credentials.** `agent-credential-names` (`oci_cli/env.clj`) names `ANTHROPIC_API_KEY`, which
   `filter-env-by-trust` keeps at every trust level. `build-launch-plan` (`oci_cli/launch.clj`) adds the
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to

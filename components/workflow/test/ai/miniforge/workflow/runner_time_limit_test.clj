@@ -202,7 +202,8 @@
   (let [built (preparation/build-initial-context
                {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
                {:task "x"}
-               {:execution-mode :governed :executor ::capsule :environment-id "env-1"
+               {:execution-mode :governed :environment-id "env-1"
+                :executor (reify dag-exec/TaskExecutor (executor-type [_] :docker))
                 :worktree-path "/host/worktrees/task-1" :capsule-workdir "/workspace"
                 :run-time-limit run-limit}
                (constantly nil))]

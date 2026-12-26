@@ -172,4 +172,10 @@
                (messages/t :env/persist-message {:phase "verify"}) [:implement :verify])
              (:message @opts-seen)))
       (is (not (contains? (env/track-unpersisted failed failed (result/ok {:persisted? true}))
-                          :execution/unpersisted-phases))))))
+                          :execution/unpersisted-phases)))))
+  (testing "a phase the governed guard refused ran nothing, so it is not noted"
+    (is (not (contains? (env/track-unpersisted {:execution/current-phase :implement}
+                                               {:execution/current-phase :implement
+                                                :execution/governed-refusal {:phase :implement}}
+                                               nil)
+                        :execution/unpersisted-phases)))))

@@ -12,6 +12,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
@@ -52,7 +53,7 @@
                     {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
      (llm/governed-client
       (llm/create-client {:backend backend
-                          exec-key (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                          exec-key (capsule-exec/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
                                                          :executor ::executor :env-id "env-1"
                                                          :workdir "/workspace"})})))))
 
@@ -138,7 +139,7 @@
                        (swap! executed conj cmd)
                        {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
             client (llm/create-client {:backend :claude
-                                       :exec-fn (llm/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
+                                       :exec-fn (capsule-exec/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
                                                                       :executor ::executor :env-id "env-1"
                                                                       :workdir "/workspace"})})
             {:keys [response starts]} (run-recorded client :complete)]
@@ -158,6 +159,38 @@
       (is (not (refused? response)))
       (is (some #{"agent"} (first @executed)))
       (is (empty? starts)))))
+
+(deftest ^{:stratum 2} test-a-capsule-client-runs-both-paths-in-the-capsule
+  (let [calls   (atom [])
+        capsule {:executor ::executor :env-id "env-1" :workdir "/workspace"
+                 :execute!  (fn [_executor _env-id cmd _opts]
+                              (swap! calls conj [:execute! cmd])
+                              {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
+                 :exec-argv (fn [_executor _env-id cmd _opts]
+                              (swap! calls conj [:exec-argv cmd])
+                              {:ok? true :data {:argv ["podman" "exec" "c1"]}})
+                 :copy-to!  (fn [& _] {:ok? true :data {}})}
+        client  (llm/capsule-client (llm/create-client {:backend :claude}) capsule)]
+    (testing "given a host claude client made a capsule client → governed"
+      (is (llm/client-governed? client)))
+    (testing "and its buffered call → runs through execute!, nothing starts on the host"
+      (let [{:keys [response starts]} (run-recorded client :complete)]
+        (is (= "ok" (:content response)))
+        (is (= [:execute!] (map first @calls)))
+        (is (some #{"claude"} (second (first @calls))))
+        (is (empty? starts))))
+    (testing "and its streaming call → only the exec argv starts on the host; the CLI is in the capsule command"
+      (reset! calls [])
+      (let [{:keys [starts]} (run-recorded client :stream {:prompt "p" :empty-stream-fallback? false})]
+        (is (= [["podman" "exec" "c1"]] starts))
+        (is (= [:exec-argv] (map first @calls)))
+        (is (some #{"claude"} (second (first @calls))))))
+    (testing "and a role's client derived from it → keeps both"
+      (is (= (select-keys client [:exec-fn :stream-exec-fn])
+             (select-keys (llm/client-with-model client "claude-sonnet-4-6") [:exec-fn :stream-exec-fn]))))
+    (testing "given nil or a value that is not a map → returned unchanged"
+      (is (nil? (llm/capsule-client nil capsule)))
+      (is (= ::custom (llm/capsule-client ::custom capsule))))))
 
 (deftest ^{:stratum 2} test-a-refused-call-adds-nothing-to-the-usage-ledger
   (testing "given a governed client with a ledger → a refused call is not counted"

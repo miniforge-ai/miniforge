@@ -22,6 +22,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]))
 
@@ -51,7 +52,7 @@
 (defn- ^{:stratum 0} recording-capsule-exec-fn
   "A `capsule-exec-fn` whose executor records each command it is given."
   [calls]
-  (llm/capsule-exec-fn {:execute! (fn [_executor _env-id cmd _opts]
+  (capsule-exec/capsule-exec-fn {:execute! (fn [_executor _env-id cmd _opts]
                                    (swap! calls conj cmd)
                                    {:ok? true :data {:stdout "ok" :exit-code 0}})
                         :copy-to! (fn [& _] {:ok? true :data {}})
@@ -123,4 +124,12 @@
                           {:prompt "p" :system "You are terse."})
           cmd (first @calls)]
       (is (= "You are terse." (second (drop-while #(not= "--system-prompt" %) cmd))))
-      (is (not-any? #{"--system-prompt-file"} cmd)))))
+      (is (not-any? #{"--system-prompt-file"} cmd))))
+  (testing "given a session to resume → a capsule call starts a new one, a host call resumes it"
+    (let [calls (atom [])
+          _ (llm/complete (llm/create-client {:backend :claude :exec-fn (recording-capsule-exec-fn calls)})
+                          {:prompt "p" :resume "session-1"})
+          host (atom [])
+          _ (llm/complete (recording-claude-client host) {:prompt "p" :resume "session-1"})]
+      (is (not-any? #{"--resume" "session-1"} (first @calls)))
+      (is (= "session-1" (second (drop-while #(not= "--resume" %) (:cmd (first @host)))))))))
