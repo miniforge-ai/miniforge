@@ -15,7 +15,7 @@ with a warning. This change moves each such action in this repository to a relea
 
 | Action | From | To |
 |---|---|---|
-| `DeLaGuardo/setup-clojure` | 12.5 | 13, 13.8.0 |
+| `DeLaGuardo/setup-clojure` | 12.5 | 13.8.0 |
 | `actions/cache` | v4.3.0 | v6.1.0 |
 | `actions/cache/restore` | v4.3.0 | v6.1.0 |
 | `actions/checkout` | 11d5960a3267, v4, v4.4.0 | 3d3c42e5aac5, v7, v7.0.1 |
@@ -42,7 +42,8 @@ Notes:
    which an Actions deployment does not read.
 4. `action-gh-release` was on v0.1.15, which targets Node.js 16. Every input it is given still exists
    in v3.
-5. References pinned to a commit stay pinned to a commit. References to a tag stay on a tag.
+5. `setup-clojure` is third-party, so every use is pinned to the 13.8.0 commit. Other references keep
+   their form: a commit stays a commit and a tag stays a tag.
 
 ## Testing Plan
 
