@@ -82,7 +82,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-renamed-file-is-checked-under-its-new-name
-  (testing "given a rename with an edit, an added, a modified and a deleted file staged → the new name, the added and the modified file, and not the old name or the deleted file"
+  (testing "given renames with an edit, one to a non-ASCII name, and an added, a modified and a deleted file staged → the new names as they are, the added and the modified file, and not the old names or the deleted file"
     (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
                          "staged-files" (into-array java.nio.file.attribute.FileAttribute [])))
           cfg  (io/file tmp "gitconfig")
@@ -92,17 +92,20 @@
         (.mkdirs repo)
         (git! repo cfg "init" "-q" "-b" "main" ".")
         (doseq [[f body] {"old.clj" "(ns old)\n(def a 1)\n(def b 2)\n(def c 3)\n"
+                          "two.clj" "(ns two)\n(def a 1)\n(def b 2)\n(def c 3)\n"
                           "kept.md" "kept\n" "gone.txt" "gone\n"}]
           (spit (io/file repo f) body))
         (git! repo cfg "add" "-A")
         (git! repo cfg "commit" "-qm" "base")
         (git! repo cfg "mv" "old.clj" "new.clj")
         (spit (io/file repo "new.clj") "(ns old)\n(def a 1)\n(def b 2)\n(def c 4)\n")
+        (git! repo cfg "mv" "two.clj" "caf\u00e9.clj")
+        (spit (io/file repo "caf\u00e9.clj") "(ns two)\n(def a 1)\n(def b 2)\n(def c 4)\n")
         (spit (io/file repo "kept.md") "kept, edited\n")
         (spit (io/file repo "added.md") "added\n")
         (git! repo cfg "rm" "-q" "gone.txt")
         (git! repo cfg "add" "-A")
-        (is (= #{"new.clj" "kept.md" "added.md"} (staged-files-at repo cfg)))
+        (is (= #{"new.clj" "caf\u00e9.clj" "kept.md" "added.md"} (staged-files-at repo cfg)))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

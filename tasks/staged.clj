@@ -29,11 +29,13 @@
    renamed, the new name for a rename. Deleted paths are left out, since
    there is no file to check. Without R, a file renamed and edited in
    the same commit was never linted or formatted, because `git diff`
-   detects renames by default."
+   detects renames by default. Paths are read NUL-separated (`-z`), so a
+   name git would quote, such as one with a non-ASCII letter, comes back
+   as it is."
   []
-  (-> (p/sh "git" "diff" "--cached" "--name-only" "--diff-filter=ACMR")
+  (-> (p/sh "git" "diff" "--cached" "--name-only" "-z" "--diff-filter=ACMR")
       :out
-      str/split-lines
+      (str/split #"\u0000")
       (->> (remove str/blank?))))
 
 ;------------------------------------------------------------------------------ Rich Comment

@@ -11,7 +11,8 @@
 The pre-commit hook's lint and format steps listed staged files with `git diff --cached --name-only
 --diff-filter=ACM`. `git diff` detects renames by default, so a staged rename shows as `R` and was left out. A
 file renamed and edited in the same commit was never linted or formatted by the hook. Both steps now take their
-list from one function, `staged/files`, which adds `R` and lists a rename under its new name.
+list from one function, `staged/files`, which adds `R` and lists a rename under its new name. It reads the paths
+NUL-separated (`-z`), so a name git would otherwise quote, such as `café.clj`, is matched by its extension.
 
 ## Motivation
 
@@ -23,17 +24,21 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
 ## Changes in Detail
 
 1. `tasks/staged.clj`, new: `staged/files`, the staged paths that are added, copied, modified or renamed, the new
-   name for a rename. Deleted paths stay out, since there is no file to check.
+   name for a rename. Deleted paths stay out, since there is no file to check. With `-z`, git does not quote a
+   path with a non-ASCII letter, a tab or a `"`, so the path keeps its own extension.
 2. `tasks/lint.clj` and `tasks/fmt.clj`: their identical `staged-files` functions are removed, and each
    `staged-by-ext` calls `staged/files`.
 
 ## Testing Plan
 
 1. `development/test/staged_test.clj`, `test-a-renamed-file-is-checked-under-its-new-name`: in a scratch
-   repository under java.io.tmpdir, with the `GIT_*` environment dropped and empty config scopes, it stages a
-   rename with an edit, an added file, a modified file and a deleted file. It runs the zero-arity `staged/files` in
-   its own bb process in that repository and expects the new name, the added and the modified file only.
-2. Mutant: the old filter, `--diff-filter=ACM`, fails that test. The rename is missing.
+   repository under java.io.tmpdir, with the `GIT_*` environment dropped and empty config scopes, it stages two
+   renames with an edit, one of them to `café.clj`, plus an added file, a modified file and a deleted file. It runs
+   the zero-arity `staged/files` in its own bb process in that repository and expects the two new names as they
+   are, the added and the modified file only.
+2. Mutants, each failing that test:
+   1. The old filter, `--diff-filter=ACM`: the renames are missing.
+   2. No `-z`, split on lines: `café.clj` comes back as `"caf\303\251.clj"`.
 3. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 
