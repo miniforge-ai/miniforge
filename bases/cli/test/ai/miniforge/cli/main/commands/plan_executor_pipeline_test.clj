@@ -76,23 +76,26 @@
 
 (defn- ^{:stratum 1} execute-stubbed-plan
   "Run `execute-plan` on a plan of `n` tasks with `opts`, every effect
-   stubbed, each task's sub-workflow recorded in `calls`."
-  [calls n opts]
-  (let [stream (es/create-event-stream {:sinks []})]
-    (with-redefs [workflow/run-pipeline (completed-sub-workflow calls)
-                  worktree/worktree-root (fn
-                                           ([] cwd-repository)
-                                           ([path] (get repositories path)))
-                  es/create-event-stream (fn [& _] stream)
-                  supervisory/attach! (constantly nil)
-                  correlator/attach! (constantly nil)
-                  context/create-llm-client (constantly :llm-client)
-                  context/create-workflow-context stub-workflow-context
-                  main-display/print-info (constantly nil)
-                  main-display/print-error (constantly nil)
-                  control/register-workflow-control! (constantly nil)
-                  control/release-workflow-control! (constantly nil)]
-      (plan-executor/execute-plan (plan-with-tasks n) opts))))
+   stubbed, each task's sub-workflow recorded in `calls`. `create-client`
+   stands in for `create-llm-client`."
+  ([calls n opts]
+   (execute-stubbed-plan calls n opts (constantly :llm-client)))
+  ([calls n opts create-client]
+   (let [stream (es/create-event-stream {:sinks []})]
+     (with-redefs [workflow/run-pipeline (completed-sub-workflow calls)
+                   worktree/worktree-root (fn
+                                            ([] cwd-repository)
+                                            ([path] (get repositories path)))
+                   es/create-event-stream (fn [& _] stream)
+                   supervisory/attach! (constantly nil)
+                   correlator/attach! (constantly nil)
+                   context/create-llm-client create-client
+                   context/create-workflow-context stub-workflow-context
+                   main-display/print-info (constantly nil)
+                   main-display/print-error (constantly nil)
+                   control/register-workflow-control! (constantly nil)
+                   control/release-workflow-control! (constantly nil)]
+       (plan-executor/execute-plan (plan-with-tasks n) opts)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -124,3 +127,17 @@
       (is (= "/plan-repo" (task-repo "/plan-repo/work/plan.edn"))))
     (testing "given a plan file in no repository → its task runs in the working directory's"
       (is (= cwd-repository (task-repo "/elsewhere/plan.edn"))))))
+
+(deftest ^{:stratum 2} a-plan-runs-on-the-backend-flag-test
+  (let [client-backend (fn [opts]
+                         (let [backend (atom ::no-client)]
+                           (execute-stubbed-plan (atom []) 1 opts
+                                                 (fn [_workflow _spec _quiet & [override]]
+                                                   (reset! backend override)
+                                                   :llm-client))
+                           @backend))]
+    (testing "given --backend → the plan's client is made for that backend"
+      (let [flag-backend :claude]
+        (is (= flag-backend (client-backend {:quiet true :backend flag-backend})))))
+    (testing "without it → no override, so config.edn's backend is used"
+      (is (nil? (client-backend {:quiet true}))))))

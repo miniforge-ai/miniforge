@@ -21,6 +21,7 @@
   (:require [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
             [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
+            [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
             [ai.miniforge.agent.interface :as agent]
             [ai.miniforge.response.interface :as response]))
 
@@ -102,12 +103,15 @@
                                        knowledge-store :planner (get input :tags []))
         behavior-addendum (phase/load-guidance-addendum
                             :plan {:task {:task/intent (:intent input)}})
+        criteria (task-criteria/from-input input)
         task (cond-> {:task/id (random-uuid)
                       :task/type :plan
                       :task/description (:description input)
                       :task/title (:title input)
                       :task/intent (:intent input)
                       :task/constraints (:constraints input)}
+               criteria
+               (assoc :task/acceptance-criteria criteria)
                (seq existing-files)
                (assoc :task/existing-files existing-files)
                formatted

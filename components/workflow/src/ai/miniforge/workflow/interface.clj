@@ -238,7 +238,8 @@
      subscribers still see every event.
    - :logger - the run's structured logger, kept as :execution/logger; the
      default writes human-readable lines.
-   - :policy-packs - the packs the pack gates evaluate. Without it,
+   - :policy-packs - the packs the pack gates evaluate, in the run and in
+     the tasks of its plan. Without it,
      :policy-verify and :policy-review use the shipped standards pack, and
      :policy-pack blocks.
    - :resume-from - a resume's {:from-state :from-phase :skipping}. The run

@@ -41,30 +41,37 @@
 (defn ^{:stratum 0} acquire-environment
   "Acquire an isolated execution environment (worktree or Docker capsule).
    Returns [acquired-env opts'] where acquired-env is nil when pre-acquired.
-   First refuses a run that is not governed when the user config requires
-   governed execution, and a governed run whose LLM client gives the Codex
+   First refuses an `:executor` that is not a TaskExecutor, a run that is
+   not governed when the user config requires governed execution, and a
+   governed run whose LLM client gives the Codex
    agent network access, whether or not its environment was pre-acquired.
    With `:skip-environment?` set, a local run acquires nothing and runs
    with no worktree, for a workflow whose phases only read and write data;
    one that also needs an environment is refused
-   (`refuse-skipped-environment-conflict!`).
+   (`refuse-skipped-environment-conflict!`). A governed capsule acquired
+   before the run is warned about for its egress here
+   (`env/warn-pre-acquired-egress!`), since its acquisition did not.
 
    A governed run's opts' carry its :run-time-limit, from now
    (`time-limit/with-run-time-limit`), or the earlier one opts already
    carry. The capsule it acquires is given the deadline, and its executor
    the time left at launch, so it stops itself by then (N11 §2.2). With
-   none left, or when acquisition fails after the deadline, nothing is
-   acquired and opts' carry the run's timeout as
-   :execution/timed-out-before-start (`outcome/call-before-deadline`):
-   the run then fails with it and starts no phase."
+   none left, or when acquisition fails or returns after the deadline,
+   opts' carry the run's timeout as :execution/timed-out-before-start
+   (`outcome/call-before-deadline`): the run then fails with it and starts
+   no phase. An environment acquired by then is still returned, and merged
+   into opts', so the run releases it."
   [workflow input opts]
+  (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
-    [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))]
+    (do (when (and (:executor opts) (:environment-id opts))
+          (env/warn-pre-acquired-egress! opts))
+        [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))])
     (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           run-limit (get opts :run-time-limit)
           repo-url (get opts :repo-url (get input :repo-url))
@@ -76,17 +83,18 @@
                     :execution-mode  (:execution-mode opts)
                     :executor-config (:executor-config opts)
                     :runtime-config  (:runtime-config opts)
-                    :resume-workspace (:resume-workspace opts)}
+                    :resume-workspace (:resume-workspace opts)
+                    :event-stream    (:event-stream opts)
+                    :run-id          (:workflow-id opts)}
           [acquired timeout] (outcome/call-before-deadline
                               run-limit
                               #(env/acquire-execution-environment!
                                 (:workflow/id workflow)
                                 (assoc env-opts :deadline-ms (outcome/capsule-deadline-ms run-limit))))
           _ (when-not timeout (env/require-start! (:expected-start-commit opts) branch acquired))]
-      [acquired (cond
-                  acquired (merge opts {:branch branch} acquired)
-                  timeout  (assoc opts :execution/timed-out-before-start timeout)
-                  :else    opts)])))
+      [acquired (cond-> opts
+                  acquired (merge {:branch branch} acquired)
+                  timeout  (assoc :execution/timed-out-before-start timeout))])))
 
 (defn ^{:stratum 0} admit-input
   "Caller input as a fresh run admits it, once: without the input keys a

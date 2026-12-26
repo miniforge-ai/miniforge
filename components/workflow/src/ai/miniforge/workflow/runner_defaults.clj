@@ -16,35 +16,23 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.runner-defaults
-  "Configuration-as-data for the workflow runner.
-   All constants live in config/workflow/runner/defaults.edn.
-
-   Malli schema for :runner/defaults (documented in the EDN file header):
-
-     [:map {:closed false}
-      [:max-phases                     {:optional true} :int]
-      [:max-redirects                  {:optional true} :int]
-      [:max-infra-retries              {:optional true} :int]
-      [:max-consecutive-phase-retries  {:optional true} :int]
-      [:max-backoff-ms                 {:optional true} :int]
-      [:merge-cleanup-grace-ms         {:optional true} :int]
-      [:backoff-base-ms                {:optional true} :int]
-      [:pause-poll-interval-ms         {:optional true} :int]
-      [:governed-time-limit-seconds    {:optional true} :int]
-      [:default-workdir                {:optional true} :string]
-      [:task-branch-prefix             {:optional true} :string]
-      [:default-docker-image           {:optional true} :string]]"
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]))
+  "Configuration-as-data for the workflow runner. The active values live
+   in config/workflow/runner/defaults.edn under :runner/defaults, read
+   and checked once (`runner-defaults-resource/read-defaults`); each
+   getter's fallback applies only to a key the resource leaves out."
+  (:require [ai.miniforge.workflow.runner-defaults-resource :as resource]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} default-governed-time-limit-seconds
+  "Fallback wall-clock limit of a governed run, 6 hours, for a
+   defaults.edn without :governed-time-limit-seconds. The active value
+   comes from defaults.edn."
+  21600)
+
 (def ^{:stratum 0} ^:private defaults
-  "Loaded once from classpath resource."
-  (delay
-    (if-let [r (io/resource "config/workflow/runner/defaults.edn")]
-      (:runner/defaults (edn/read-string (slurp r)))
-      {})))
+  "Loaded once, by `resource/read-defaults`."
+  (delay (resource/read-defaults)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,9 +70,10 @@
 
 (defn ^{:stratum 1} governed-time-limit-seconds
   "Wall-clock limit of a governed run whose workflow sets no
-   [:workflow/config :max-total-time-seconds] (`runner-time-limit`). The
-   fallback is N11 §5.3's default :resources/timeout-seconds, one hour."
-  [] (get @defaults :governed-time-limit-seconds (* 60 60)))
+   [:workflow/config :max-total-time-seconds] (`runner-time-limit`):
+   defaults.edn's :governed-time-limit-seconds, 6 hours, else
+   `default-governed-time-limit-seconds`."
+  [] (get @defaults :governed-time-limit-seconds default-governed-time-limit-seconds))
 
 (defn ^{:stratum 1} default-workdir      [] (get @defaults :default-workdir "/workspace"))
 
