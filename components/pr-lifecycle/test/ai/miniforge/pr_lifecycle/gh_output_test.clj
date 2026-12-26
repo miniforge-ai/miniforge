@@ -129,7 +129,7 @@
         (is (not (mentions-marker? result))))))
   (testing "given a review list the parser refuses → a :json-parse-error naming size and position, without the text"
     (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json :err ""})]
-      (let [result (review-scheduler/existing-review-shas "/wt" 7)]
+      (let [result (review-scheduler/existing-review-shas "/wt" 7 "me")]
         (is (= :json-parse-error (get-in result [:error :code])))
         (is (= {:bytes (count not-json)} (dissoc (get-in result [:error :data]) :line :column)))
         (is (at-the-marker? not-json (get-in result [:error :data])))
@@ -196,7 +196,7 @@
     (testing (str "given review output that is JSON but not a list of reviews, " (count reviews)
                   " bytes → an error naming its size, without the text")
       (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out reviews :err ""})]
-        (let [result (review-scheduler/existing-review-shas "/wt" 7)]
+        (let [result (review-scheduler/existing-review-shas "/wt" 7 "me")]
           (is (= :gh-output-unparseable (get-in result [:error :code])))
           (is (= (messages/system-t :review/unusable-review-list) (get-in result [:error :message])))
           (is (= {:bytes (count reviews)} (get-in result [:error :data])))
@@ -205,7 +205,7 @@
     (let [pages (str "[{\"body\": \"a\"}]\n[" marker "]")
           joined (str "[{\"body\": \"a\"}," marker "]")]
       (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out pages :err ""})]
-        (let [result (review-scheduler/existing-review-shas "/wt" 7)
+        (let [result (review-scheduler/existing-review-shas "/wt" 7 "me")
               {:keys [bytes line column]} (get-in result [:error :data])]
           (is (= :json-parse-error (get-in result [:error :code])))
           (is (= (count joined) bytes))

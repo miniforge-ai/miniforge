@@ -602,6 +602,7 @@
   ;; PR Review Monitor (N13 §2.2 auto-trigger)
   :pr/review-monitor-repo-not-found "pr review-monitor: --repo path not found: {path}"
   :pr/review-monitor-author-required "pr review-monitor: --author <login> is required (e.g. --author chrislester)."
+  :pr/review-monitor-reviewer-unknown "pr review-monitor: cannot tell which login posts the reviews (gh api user gave none). Pass --reviewer <login>; with a GitHub App token, pass --reviewer <app-slug>[bot]."
   :pr/review-monitor-poll-failed "pr review-monitor: failed to list PRs: [{code}] {message}"
   :pr/review-monitor-poll-summary "pr review-monitor: {count} open PR(s) authored by {author}"
   :pr/review-monitor-partition "pr review-monitor: {needs} need review, {skip} already reviewed at HEAD"

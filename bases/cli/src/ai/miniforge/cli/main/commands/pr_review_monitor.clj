@@ -29,6 +29,7 @@
   (:require
    [babashka.fs :as fs]
    [clojure.string :as str]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
    [ai.miniforge.cli.main.commands.pr-review-monitor.base-ref :as pr-base]
    [ai.miniforge.cli.main.commands.scan.options :as options]
@@ -41,15 +42,33 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; ── helpers ──────────────────────────────────────────────────────────
+(defn- ^{:stratum 0} reviewer-login
+  "The login the monitor posts reviews as, whose marker-bearing reviews
+   count as its own: `--reviewer` when given, else the login gh is
+   authenticated as, else nil."
+  [base-repo opts]
+  (let [flag (get opts :reviewer)]
+    (if (str/blank? flag)
+      (pr-lifecycle/current-github-login base-repo)
+      flag)))
+
+(defn- ^{:stratum 0} reviewer-refusal
+  "The `:invalid-input` anomaly (subtype
+   `:anomalies.review-monitor/reviewer-unknown`) for a monitor that could
+   not tell which login it posts reviews as."
+  []
+  (anomaly/sub-anomaly :invalid-input :anomalies.review-monitor/reviewer-unknown
+                       (messages/t :pr/review-monitor-reviewer-unknown) {}))
+
 (defn- ^{:stratum 0} existing-shas-by-pr
-  "For each PR in `prs`, look up the marker-bearing review SHAs.
-   Returns a map keyed by `:pr/number`. PRs whose lookup fails get
-   an empty set (so we treat them as needing review and let the
-   per-PR error path catch any subsequent failure)."
-  [base-repo prs]
+  "For each PR in `prs`, look up the SHAs of the marker-bearing reviews
+   `reviewer` posted. Returns a map keyed by `:pr/number`. PRs whose
+   lookup fails get an empty set (so we treat them as needing review and
+   let the per-PR error path catch any subsequent failure)."
+  [base-repo reviewer prs]
   (reduce
    (fn [acc {:pr/keys [number]}]
-     (let [r (pr-lifecycle/existing-review-shas base-repo number)]
+     (let [r (pr-lifecycle/existing-review-shas base-repo number reviewer)]
        (assoc acc number (if (dag/ok? r) (:data r) #{}))))
    {}
    prs))
@@ -89,7 +108,7 @@
 
 (defn- ^{:stratum 1} run-pass!
   "One pass over the in-scope open PR set."
-  [base-repo author review-opts]
+  [base-repo author reviewer review-opts]
   (let [r (pr-lifecycle/poll-open-prs base-repo author)]
     (cond
       (not (dag/ok? r))
@@ -102,7 +121,7 @@
       (let [prs (:prs (:data r))]
         (display/print-info
          (messages/t :pr/review-monitor-poll-summary {:count (count prs) :author author}))
-        (let [existing (existing-shas-by-pr base-repo prs)
+        (let [existing (existing-shas-by-pr base-repo reviewer prs)
               {:keys [needs-review already-reviewed]}
               (pr-lifecycle/partition-needs-review prs existing)]
           (display/print-info
@@ -126,6 +145,11 @@
    - --repo <path>   base repo for `gh pr list` + `git worktree`
                      (defaults to cwd)
    - --author <login> filter PRs by author. Required.
+   - --reviewer <login> the login the reviews are posted as; only its
+                     marker-bearing reviews count as done. Defaults to
+                     the login gh is authenticated as; with neither, the
+                     monitor exits 1 before any PR is listed. A GitHub
+                     App token passes its `<app-slug>[bot]` login.
    - --standards <path> standards dir (default `standards/miniforge`);
                      a named path that is not a directory exits 1
                      before any PR is listed, and so, with no --pack,
@@ -140,7 +164,8 @@
   (let [base-repo (get opts :repo (str (fs/cwd)))
         author    (get opts :author)
         refusal   (or (options/standards-refusal opts) (options/pack-refusal opts)
-                      (pr-review/no-pack-standards-refusal opts))]
+                      (pr-review/no-pack-standards-refusal opts))
+        reviewer  (delay (reviewer-login base-repo opts))]
     (cond
       (not (fs/exists? base-repo))
       (display/print-error
@@ -154,13 +179,17 @@
       (do (display/print-error (:anomaly/message refusal))
           (shared/exit! 1))
 
+      (nil? @reviewer)
+      (do (display/print-error (:anomaly/message (reviewer-refusal)))
+          (shared/exit! 1))
+
       :else
       (try
         (let [review-opts (cond-> {}
                             (:standards opts) (assoc :standards (:standards opts))
                             (:pack opts)      (assoc :pack (:pack opts))
                             (:rules opts)     (assoc :rules (:rules opts)))]
-          (run-pass! base-repo author review-opts))
+          (run-pass! base-repo author @reviewer review-opts))
         (catch Exception e
           (display/print-error
            (messages/t :pr/review-monitor-failed {:message (ex-message e)})))))))

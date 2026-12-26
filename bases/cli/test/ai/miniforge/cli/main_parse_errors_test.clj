@@ -70,6 +70,13 @@
       (is (.contains err "--gap-threshold"))
       (is (.contains err (usage-for "events" "show" "<workflow-id>" "[options]"))))))
 
+(deftest ^{:stratum 1} test-a-bare-reviewer-flag-is-a-parse-error
+  (testing "given `pr review-monitor --reviewer` with no login → exits 2 naming --reviewer"
+    (let [{:keys [exit err thrown]} (run-main "pr" "review-monitor" "--author" "me" "--reviewer")]
+      (is (nil? thrown))
+      (is (= 2 exit))
+      (is (.contains err "--reviewer")))))
+
 (deftest ^{:stratum 1} missing-required-option-exits-2-test
   (let [{:keys [exit err thrown]} (run-main "context-server")]
     (is (nil? thrown))

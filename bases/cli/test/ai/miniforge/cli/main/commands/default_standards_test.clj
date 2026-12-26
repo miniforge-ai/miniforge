@@ -158,7 +158,8 @@
                                  (binding [*err* *out*]
                                    (with-redefs [pr-review/default-standards-path default
                                                  shared/exit!                     #(swap! exits conj %)
-                                                 pr-lifecycle/poll-open-prs       (fn [& _] (swap! lists inc) {})]
+                                                 pr-lifecycle/poll-open-prs       (fn [& _] (swap! lists inc) {})
+                                                 pr-lifecycle/current-github-login (fn [_] "me")]
                                      (monitor/pr-review-monitor-cmd (merge {:repo base :author "me"} opts)))))]
                     {:exits @exits :lists @lists :output output}))]
         (doseq [[label files _] no-rule-cases]
