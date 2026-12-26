@@ -724,7 +724,8 @@
           (is (= "core.hooksPath" (get env "GIT_CONFIG_KEY_1")))
           (is (some #{(str "Authorization: Basic " (basic-auth "x-access-token" fake-token))}
                     (map second ((private-fn 'git-config-entries) env))))
-          (is (not (contains? env "PATH"))))))))
+          (is (= "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" (get env "PATH"))
+              "the rules' PATH, not the container's"))))))
 
 (deftest ^{:stratum 0} persist-without-push-resolves-no-token-test
   (testing "a persist that reaches no remote (:push? false, nothing to

@@ -47,6 +47,10 @@
 
 (def ^{:stratum 0} ^:private timeout-ms 5000)
 
+(def ^{:stratum 0} ^:private trusted-path
+  "The PATH the listing and a credentialed command run with."
+  "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+
 (def ^{:stratum 0} ^:private no-repository-text
   "What git prints, with LC_ALL=C, in a directory in no repository."
   "fatal: not a git repository (or any of the parent directories): .git\n")
@@ -230,6 +234,13 @@
         (is (= "always" (lock (str "protocol." p ".allow"))) url)
         (is (= "never" (lock "protocol.ssh.allow")) url)
         (is (= "never" (lock "protocol.allow")) url)))))
+
+(deftest ^{:stratum 1} test-the-listing-and-a-credentialed-command-find-programs-only-on-the-trusted-path
+  (testing "given a command env whose PATH starts with a workspace directory → the listing and the
+            command both run with the trusted PATH"
+    (let [env {"GH_TOKEN" planted "PATH" "/workspace/bin:/usr/bin"}]
+      (is (= trusted-path (get-in (cc/listing-opts {:env env} "/workspace") [:env "PATH"])))
+      (is (= trusted-path (get (cc/locked-env env "https://h/o/r.git" (delay 0)) "PATH"))))))
 
 (deftest ^{:stratum 1} test-a-credentialed-command-runs-ssh-with-no-config-file
   (testing "given a credentialed command, its caller's env naming another ssh command → ssh -F /dev/null"
