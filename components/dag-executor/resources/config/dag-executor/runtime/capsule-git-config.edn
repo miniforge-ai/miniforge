@@ -25,8 +25,11 @@
 ;; URL's own: always for that one and :allowed-protocols, never for the
 ;; rest. Both reach the gits the command starts through its env, a
 ;; submodule's included. :env is set for the listing and the command: no
-;; global config, ssh reads no config file (-F /dev/null), and gh reads
-;; no config the capsule can write.
+;; global config, ssh reads no config file (-F /dev/null), gh reads no
+;; config the capsule can write, and PATH names only root-owned
+;; directories the capsule user cannot write, in both task images, so the
+;; supervisor's sh, git, ssh and gh are never found through the PATH the
+;; task sets.
 {:trusted-scopes    #{"command" "system"}
  :keys              #{"core.repositoryformatversion" "core.filemode" "core.bare"
                       "core.logallrefupdates" "remote.origin.url" "remote.origin.fetch"
@@ -45,6 +48,7 @@
  :protocols         ["ext" "file" "git" "ssh" "http" "https"]
  :allowed-protocols #{"https"}
  :selector-env      #{"GIT_DIR" "GIT_COMMON_DIR" "GIT_CONFIG_SYSTEM"}
- :env               {"GIT_CONFIG_GLOBAL" "/dev/null"
+ :env               {"PATH"              "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                     "GIT_CONFIG_GLOBAL" "/dev/null"
                      "GIT_SSH_COMMAND"   "ssh -F /dev/null"
                      "GH_CONFIG_DIR"     "/proc/nonexistent/gh"}}

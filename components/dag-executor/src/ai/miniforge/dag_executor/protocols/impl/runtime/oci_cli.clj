@@ -245,7 +245,7 @@
               (if (proto/credentialed? opts)
                 ;; Untrusted code writes the workspace's config, and git reads
                 ;; it with the credential in its environment: check it first,
-                ;; in the recorded workspace, else where the command runs.
+                ;; in the recorded workspace and where the command runs.
                 (let [remote (some-> git-remotes deref (get environment-id))]
                   (config-checked-exec exec! command opts (or (:workdir remote) (:workdir opts))
                                        (:clone-url remote) git-count))

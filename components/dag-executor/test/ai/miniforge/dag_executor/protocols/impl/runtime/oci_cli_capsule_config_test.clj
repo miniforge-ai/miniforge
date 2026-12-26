@@ -21,6 +21,7 @@
    locks the command runs with."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [fake-token recorded-clone-url recorded-remote-executor]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as cc]
@@ -45,6 +46,14 @@
 (def ^{:stratum 0} ^:private container-count 2)
 
 (def ^{:stratum 0} ^:private timeout-ms 5000)
+
+(def ^{:stratum 0} ^:private trusted-path
+  "The PATH the listing and a credentialed command run with."
+  "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+
+(def ^{:stratum 0} ^:private no-repository-text
+  "What git prints, with LC_ALL=C, in a directory in no repository."
+  "fatal: not a git repository (or any of the parent directories): .git\n")
 
 (defn- ^{:stratum 0} lock-of
   "The {key value} the GIT_CONFIG_* entries of ENV set, the last of each
@@ -89,6 +98,10 @@
     (is (= "ssh" (cc/url-protocol "git@h:o/r.git")))
     (is (= "file" (cc/url-protocol "/srv/r.git")))))
 
+(def ^{:stratum 0} ^:private found-repository
+  "`probe-argv`'s execute! result in a repository."
+  (result/ok {:exit-code 0 :stdout ".git\n" :stderr ""}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-an-env-that-selects-another-repository-is-refused
@@ -113,6 +126,16 @@
 (def ^{:stratum 1} ^:private interrupted-listing
   "The listing's execute! result when an interrupt stopped it."
   (result/ok {:exit-code runtime-process/interrupted-exit-code :stdout planted :stderr planted}))
+
+(def ^{:stratum 1} ^:private no-repository
+  "`probe-argv`'s execute! result in a directory in no repository."
+  (result/ok {:exit-code failed-exit :stdout ""
+              :stderr no-repository-text}))
+
+(def ^{:stratum 1} ^:private other-probe-failure
+  "`probe-argv`'s execute! result when git fails for another reason."
+  (result/ok {:exit-code failed-exit :stdout ""
+              :stderr "fatal: detected dubious ownership in repository at '/tmp/mf-gh.x'\n"}))
 
 (defn- ^{:stratum 1} listed
   "`listing-argv`'s execute! result for ENTRIES ([scope key value?])."
@@ -212,6 +235,14 @@
         (is (= "never" (lock "protocol.ssh.allow")) url)
         (is (= "never" (lock "protocol.allow")) url)))))
 
+(deftest ^{:stratum 1} test-the-listing-and-a-credentialed-command-find-programs-only-on-the-trusted-path
+  (testing "given a command env whose PATH starts with a workspace directory → the listing, git's
+            repository check and the command all run with the trusted PATH"
+    (let [env {"GH_TOKEN" planted "PATH" "/workspace/bin:/usr/bin"}]
+      (is (= trusted-path (get-in (cc/listing-opts {:env env} "/workspace") [:env "PATH"])))
+      (is (= trusted-path (get-in (cc/probe-opts {:env env} "/workspace/sub") [:env "PATH"])))
+      (is (= trusted-path (get (cc/locked-env env "https://h/o/r.git" (delay 0)) "PATH"))))))
+
 (deftest ^{:stratum 1} test-a-credentialed-command-runs-ssh-with-no-config-file
   (testing "given a credentialed command, its caller's env naming another ssh command → ssh -F /dev/null"
     (is (= "ssh -F /dev/null"
@@ -231,6 +262,18 @@
                  (entry "" "core.bare")
                  (entry "local" "")]]
       (is (nil? (cc/parse-listing out)) (pr-str out)))))
+
+(def ^{:stratum 1} ^:private timed-out-probe
+  "`probe-argv`'s execute! result when the call's deadline stopped it,
+   marked as `exec-in-container` marks it, after git printed the text of a
+   directory in no repository."
+  (assoc (result/ok {:exit-code runtime-process/timeout-exit-code :stdout "" :stderr no-repository-text})
+         :timed-out? true))
+
+(def ^{:stratum 1} ^:private interrupted-probe
+  "`probe-argv`'s execute! result when an interrupt stopped it."
+  (result/ok {:exit-code runtime-process/interrupted-exit-code :stdout ""
+              :stderr no-repository-text}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -261,16 +304,20 @@
       (is (= failed (cc/workspace-config-failure failed recorded-clone-url))))))
 
 (deftest ^{:stratum 2} test-a-stopped-listing-returns-the-stop-without-its-output
-  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, and none of its output"
+  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, the text
+            naming the stop as stderr, and none of its output"
     (let [r (cc/workspace-config-failure timed-out-listing recorded-clone-url)]
       (is (result/ok? r))
       (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
       (is (true? (:timed-out? r)))
+      (is (= (messages/t :oci/workspace-config-listing-timed-out) (get-in r [:data :stderr])))
       (is (not (str/includes? (pr-str r) planted)))))
-  (testing "given an interrupted listing → its exit code, not a refusal, and none of its output"
+  (testing "given an interrupted listing → its exit code, not a refusal, the text naming the
+            interrupt as stderr, and none of its output"
     (let [r (cc/workspace-config-failure interrupted-listing recorded-clone-url)]
       (is (result/ok? r))
       (is (= runtime-process/interrupted-exit-code (get-in r [:data :exit-code])))
+      (is (= (messages/t :oci/workspace-config-listing-interrupted) (get-in r [:data :stderr])))
       (is (not (str/includes? (pr-str r) planted)))))
   (testing "given a stopped listing and no recorded clone URL → the stop"
     (is (true? (:timed-out? (cc/workspace-config-failure timed-out-listing nil))))))
@@ -312,23 +359,75 @@
       (is (= :selector-env (get-in r [:error :data :reason])))
       (is (empty? execs)))))
 
-(deftest ^{:stratum 2} test-the-listing-runs-in-the-workspace-wherever-the-command-runs
-  (testing "given a credentialed command run outside the workspace → the listing runs in the
-            workspace the remote was recorded with, and the command in its own directory"
-    (let [execs (atom [])
-          gh    ["gh" "pr" "list"]]
-      (with-redefs [oci-ctr/container-git-count (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
-                                                  (swap! execs conj [cmd (:workdir o)])
-                                                  (if (= cc/listing-argv cmd) (listed cloned) (result/ok {:exit-code 0})))]
-        (proto/execute! (recorded-remote-executor {:workdir "/workspace/task"}) "c1" gh
-                        {:workdir "/tmp/mf-gh.x" :credential-env? true :env {"GH_TOKEN" planted}})
-        (is (= [[cc/listing-argv "/workspace/task"] [gh "/tmp/mf-gh.x"]] @execs))
-        (reset! execs [])
-        (testing "and given a recorded remote with no workdir → the listing runs where the command runs"
-          (proto/execute! (recorded-remote-executor) "c1" gh
-                          {:workdir "/tmp/mf-gh.x" :credential-env? true :env {"GH_TOKEN" planted}})
-          (is (= [[cc/listing-argv "/tmp/mf-gh.x"] [gh "/tmp/mf-gh.x"]] @execs)))))))
+(deftest ^{:stratum 2} test-the-config-is-checked-in-the-workspace-and-where-the-command-runs
+  (let [workspace "/workspace/task"
+        nested    "/workspace/task/vendor/lib"
+        fresh     "/tmp/mf-gh.x"
+        no-repo   [["system" "credential.helper" "store"] ["command" "safe.directory" "/workspace"]]
+        probe-env (atom nil)
+        ;; PROBES maps a workdir to `probe-argv`'s result there; any other
+        ;; finds a repository, as git does in one.
+        run-in    (fn run-in
+                    ([executor listings workdir] (run-in executor listings {} workdir))
+                    ([executor listings probes workdir]
+                     (let [execs (atom [])]
+                       (with-redefs [oci-ctr/container-git-count (fn [_ _ _] 0)
+                                     oci-ctr/exec-in-container
+                                     (fn [_d _id cmd o _started]
+                                       (swap! execs conj [cmd (:workdir o)])
+                                       (condp = cmd
+                                         cc/listing-argv (listed (get listings (:workdir o)))
+                                         cc/probe-argv   (do (reset! probe-env (:env o))
+                                                             (get probes (:workdir o) found-repository))
+                                         (result/ok {:exit-code 0})))]
+                         [(proto/execute! executor "c1" command
+                                          {:workdir workdir :credential-env? true :env {"GH_TOKEN" planted}})
+                          @execs]))))
+        recorded  (recorded-remote-executor {:workdir workspace})]
+    (testing "given a command in a nested repository that sets a key outside the allowlist → refused,
+              naming it, after the workspace's listing and the nested one's, and the command did not run"
+      (let [[r execs] (run-in recorded {workspace cloned nested (conj cloned ["local" "core.hookspath" planted])}
+                              nested)]
+        (is (= [{:scope "local" :key "core.hookspath"}] (get-in r [:error :data :findings])))
+        (is (= [[cc/listing-argv workspace] [cc/listing-argv nested]] execs))))
+    (testing "given a nested repository whose origin is not set → refused"
+      (let [[r] (run-in recorded {workspace cloned nested (remove #(= "remote.origin.url" (second %)) cloned)}
+                        nested)]
+        (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])))))
+    (testing "given a command in the workspace → one listing, and the command runs"
+      (let [[r execs] (run-in recorded {workspace cloned} workspace)]
+        (is (result/ok? r))
+        (is (= [[cc/listing-argv workspace] [command workspace]] execs))))
+    (testing "given a command in a directory git finds in no repository → both listings and git's
+              check pass, and the command runs there; the workspace's own check refuses that listing,
+              which sets no origin"
+      (let [[r execs] (run-in recorded {workspace cloned fresh no-repo} {fresh no-repository} fresh)]
+        (is (result/ok? r))
+        (is (= [[cc/listing-argv workspace] [cc/listing-argv fresh] [cc/probe-argv fresh] [command fresh]]
+               execs))
+        (is (= "C" (get @probe-env "LC_ALL")))
+        (is (not (contains? @probe-env "GH_TOKEN")))
+        (is (result/err? (cc/workspace-config-failure (listed no-repo) recorded-clone-url)))))
+    (testing "given a repository whose config lists nothing the capsule can write, as one whose
+              .git/config is empty and whose remote is in .git/remotes or .git/branches → refused,
+              since it sets no origin, and the command did not run"
+      (let [[r execs] (run-in recorded {workspace cloned nested no-repo} nested)]
+        (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])))
+        (is (= [[cc/listing-argv workspace] [cc/listing-argv nested] [cc/probe-argv nested]] execs))))
+    (testing "given git's check stopped by the deadline or an interrupt, or failing for another
+              reason → refused as a repository"
+      (doseq [[label probed] [["timed out" timed-out-probe] ["interrupted" interrupted-probe]
+                              ["another failure" other-probe-failure] ["an error" (result/err :exec-failed "no")]]]
+        (let [[r] (run-in recorded {workspace cloned fresh no-repo} {fresh probed} fresh)]
+          (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])) label))))
+    (testing "given a command that names no workdir, so runs in the capsule's own → one listing, in
+              the workspace, and the command runs"
+      (let [[r execs] (run-in recorded {workspace cloned} nil)]
+        (is (result/ok? r))
+        (is (= [[cc/listing-argv workspace] [command nil]] execs))))
+    (testing "given a recorded remote with no workdir → one listing, where the command runs"
+      (let [[_ execs] (run-in (recorded-remote-executor) {fresh cloned} fresh)]
+        (is (= [[cc/listing-argv fresh] [command fresh]] execs))))))
 
 (deftest ^{:stratum 2} test-each-config-a-credential-must-not-run-with-refuses-the-command
   (testing "given each entry outside the allowlist in a scope the capsule can write → refused, naming its scope and key"

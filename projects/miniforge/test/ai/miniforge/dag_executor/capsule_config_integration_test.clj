@@ -18,7 +18,9 @@
 (ns ai.miniforge.dag-executor.capsule-config-integration-test
   "On a real Podman, in each local task image, a command with a credential
    in its env runs in a workspace that git cloned, with the locks applied,
-   and is refused once the workspace sets a key outside the allowlist. It
+   and in a directory in no repository. It is refused in a nested
+   repository, or once the workspace, that sets a key outside the
+   allowlist. It
    runs only where Podman answers and the image is local, never pulls, and
    creates one container per image under a name of its own, as uid 1000,
    which it removes. The token is a fake."
@@ -77,6 +79,24 @@
   "The scope and key the refusal names for the planted hooks path."
   "local core.hookspath")
 
+(def ^{:stratum 0} fresh-dir
+  "A directory in no repository, as release's gh commands run in."
+  "/tmp/fresh")
+
+(def ^{:stratum 0} nested-repo
+  "A repository the task made inside the workspace."
+  "/tmp/ws/nested")
+
+(def ^{:stratum 0} legacy-repos
+  "Repositories the task made with an empty .git/config, whose origin is
+   in a .git/remotes or a .git/branches file, each [dir file content]."
+  [["/tmp/ws/legacy-remotes" "remotes/origin" "URL: https://elsewhere.invalid/r.git"]
+   ["/tmp/ws/legacy-branches" "branches/origin" "https://elsewhere.invalid/r.git"]])
+
+(def ^{:stratum 0} legacy-url-host "elsewhere.invalid")
+
+(def ^{:stratum 0} no-origin-finding "remote.origin.url")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} clone-script
@@ -89,16 +109,26 @@
        " git config user.email miniforge@miniforge.ai; git config user.name miniforge;"
        " git remote set-url origin " clone-url))
 
+(def ^{:stratum 1} nested-script
+  "`fresh-dir`, `nested-repo` with the planted hooks path in its config,
+   and `legacy-repos`."
+  (str "set -e; export HOME=/tmp; mkdir -p " fresh-dir "; git init -q " nested-repo ";"
+       " git -C " nested-repo " config core.hooksPath " planted ";"
+       (str/join (for [[dir file content] legacy-repos]
+                   (str " git init -q " dir "; : > " dir "/.git/config; mkdir -p " dir "/.git/remotes "
+                        dir "/.git/branches; printf '%s\\n' '" content "' > " dir "/.git/" file ";")))))
+
 (defn- ^{:stratum 1} runtime
   [& argv]
   (apply oci-run/run-runtime-timed runtime-timeout-ms podman argv))
 
 (defn- ^{:stratum 1} credentialed
-  "execute! COMMAND in the workspace of CONTAINER through EXECUTOR, with a
-   fake token in its env."
-  [executor container command]
-  (proto/execute! executor container command {:credential-env? true :env fake-token-env
-                                              :workdir workspace :timeout-ms exec-timeout-ms}))
+  "execute! COMMAND in WORKDIR, by default the workspace, of CONTAINER
+   through EXECUTOR, with a fake token in its env."
+  ([executor container command] (credentialed executor container command workspace))
+  ([executor container command workdir]
+   (proto/execute! executor container command {:credential-env? true :env fake-token-env
+                                               :workdir workdir :timeout-ms exec-timeout-ms})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -123,6 +153,22 @@
                 (str image " " (pr-str recursion)))
             (is (str/includes? (get-in http [:data :stderr] "") http-refusal)
                 (str image " " (pr-str http)))))
+        (testing "given a command in a directory in no repository → it runs; given one in a nested
+                  repository that sets a key outside the allowlist → refused, naming it"
+          (is (zero? (:exit (runtime "exec" container "sh" "-c" nested-script))))
+          (let [fresh  (credentialed executor container ["git" "config" "--get" "submodule.recurse"] fresh-dir)
+                nested (credentialed executor container ["git" "status"] nested-repo)]
+            (is (= 0 (get-in fresh [:data :exit-code])) (str image " " (pr-str fresh)))
+            (is (= :workspace-config-refused (get-in nested [:error :code])) (str image " " (pr-str nested)))
+            (is (str/includes? (get-in nested [:error :message] "") refused-finding))))
+        (testing "given a command in a repository with an empty config whose origin is in a
+                  .git/remotes or .git/branches file, which git reads → refused, as one with no origin"
+          (doseq [[dir] legacy-repos]
+            (let [url (runtime "exec" "-w" dir container "git" "ls-remote" "--get-url" "origin")
+                  r   (credentialed executor container ["git" "status"] dir)]
+              (is (str/includes? (str (:out url)) legacy-url-host) (str image " " dir " " (pr-str url)))
+              (is (= :workspace-config-refused (get-in r [:error :code])) (str image " " dir " " (pr-str r)))
+              (is (str/includes? (get-in r [:error :message] "") no-origin-finding) (str image " " dir)))))
         (testing "given the workspace sets a key outside the allowlist → refused, naming it, without its value"
           (is (zero? (:exit (runtime "exec" "-w" workspace container "git" "config" "core.hooksPath" planted))))
           (let [r (credentialed executor container ["git" "status"])]

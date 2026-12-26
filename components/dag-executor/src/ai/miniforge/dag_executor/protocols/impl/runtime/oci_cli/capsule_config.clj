@@ -20,10 +20,12 @@
    OCI capsule. Untrusted code in the capsule writes the workspace's
    .git/config, and git reads it while the credential is in its
    environment. Before such a command, the executor lists that config
-   (`listing-argv`, run with `listing-opts`) and refuses the command when
-   a scope the capsule can write sets a key outside the allowlist, or
-   origin is not the URL the workspace was cloned from
-   (`workspace-config-failure`). A command whose env would make git read
+   (`listing-argv`, run with `listing-opts`), and the config of the
+   directory the command runs in when that is elsewhere. It refuses the
+   command when a scope the capsule can write sets a key outside the
+   allowlist, or origin is not the URL the workspace was cloned from
+   (`workspace-config-failure`); a directory that git and its listing
+   both show to be in no repository passes (`outside-repository?`). A command whose env would make git read
    another repository or system config than the listing does is refused
    before it (`selector-env-failure`). The command then runs with
    `locked-env`. The allowlist and the locks are data, in
@@ -60,6 +62,12 @@
         (when (every? #(and (seq (:scope %)) (seq (:key %))) entries)
           entries)))))
 
+(defn ^{:stratum 0} writable
+  "The entries of ENTRIES, a parsed listing, in a scope the capsule can
+   write: any but RULES' :trusted-scopes."
+  [{:keys [trusted-scopes]} entries]
+  (remove #(contains? trusted-scopes (:scope %)) entries))
+
 (defn ^{:stratum 0} allowed-key?
   "True when key K may be set in a scope the capsule can write: one of
    :keys in RULES, or branch.<name>.<item> with <item> one of
@@ -92,29 +100,57 @@
 
 (defn- ^{:stratum 0} stopped-listing
   "When the call's deadline or an interrupt stopped LISTED, the listing's
-   execute! result, the stop to return as for any command: its exit code
-   with no output, and `:timed-out? true` when the deadline stopped it.
-   nil when neither did. The listing's output holds config values, so its
-   stdout, stderr and :captured are not kept."
+   execute! result, the stop to return as for any command: its exit code,
+   no stdout, catalog text naming the stop as its stderr, so a caller that
+   reports stderr, as persist and restore do, says why the command did not
+   run, and `:timed-out? true` when the deadline stopped it. nil when
+   neither did. The listing's output holds config values, so its stdout,
+   stderr and :captured are not kept."
   [listed]
   (let [exit-code (get-in listed [:data :exit-code])
-        stopped   (result/ok {:exit-code exit-code :stdout "" :stderr ""})]
+        stopped   #(result/ok {:exit-code exit-code :stdout "" :stderr (messages/t %)})]
     (cond
-      (:timed-out? listed)                                (assoc stopped :timed-out? true)
-      (= runtime-process/interrupted-exit-code exit-code) stopped
-      :else                                               nil)))
+      (:timed-out? listed)
+      (assoc (stopped :oci/workspace-config-listing-timed-out) :timed-out? true)
+
+      (= runtime-process/interrupted-exit-code exit-code)
+      (stopped :oci/workspace-config-listing-interrupted)
+
+      :else nil)))
 
 (defn ^{:stratum 0} listing-opts
   "execute! opts for `listing-argv` before a command with OPTS: WORKDIR,
-   the capsule's workspace, OPTS' :timeout-ms, and the config file's :env.
-   The listing reads the workspace's config wherever the command runs: in
-   the workspace, or in a directory with no repository, as release's gh
-   commands are. Not the command's own :env, which may hold the
-   credential."
+   the directory to list the config of (the capsule's workspace, or where
+   the command runs), OPTS' :timeout-ms, and the config file's :env. Not
+   the command's own :env, which may hold the credential."
   [opts workdir]
   (assoc (select-keys opts [:timeout-ms]) :workdir workdir :env (:env @rules)))
 
+(def ^{:stratum 0} probe-argv
+  "Prints the repository git finds from the directory it runs in, and
+   fails saying the directory is not a git repository when there is none."
+  ["git" "rev-parse" "--git-dir"])
+
+(defn ^{:stratum 0} not-a-repository?
+  "True when PROBED, `probe-argv`'s execute! result, is ok, git exited
+   non-zero with neither the code of a call stopped by its deadline nor
+   that of an interrupt, and said the directory is not a git repository.
+   A success, a stop, or any other failure is false."
+  [probed]
+  (let [{:keys [exit-code stderr]} (:data probed)]
+    (boolean (and (result/ok? probed)
+                  (int? exit-code)
+                  (not (#{0 runtime-process/timeout-exit-code runtime-process/interrupted-exit-code} exit-code))
+                  (str/includes? (str stderr) "not a git repository")))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} probe-opts
+  "execute! opts for `probe-argv` in WORKDIR before a command with OPTS:
+   `listing-opts`, with LC_ALL=C so git's message is the one
+   `not-a-repository?` reads."
+  [opts workdir]
+  (assoc-in (listing-opts opts workdir) [:env "LC_ALL"] "C"))
 
 (defn ^{:stratum 1} findings
   "The entries of ENTRIES, a parsed listing, that refuse a command with a
@@ -123,12 +159,11 @@
    remote.origin.url unless it is set once, to CLONE-URL ({:key
    \"remote.origin.url\"} when none is set); and a branch.<name>.remote
    other than :branch-remote."
-  [{:keys [trusted-scopes branch-remote] :as rules} entries clone-url]
-  (let [named    #(select-keys % [:scope :key])
-        origins  (filter #(= "remote.origin.url" (:key %)) entries)
-        writable (remove #(contains? trusted-scopes (:scope %)) entries)]
+  [{:keys [branch-remote] :as rules} entries clone-url]
+  (let [named   #(select-keys % [:scope :key])
+        origins (filter #(= "remote.origin.url" (:key %)) entries)]
     (distinct
-     (concat (map named (remove #(allowed-key? rules (:key %)) writable))
+     (concat (map named (remove #(allowed-key? rules (:key %)) (writable rules entries)))
              (cond
                (= [clone-url] (map :value origins)) []
                (seq origins)                        (map named origins)
@@ -136,6 +171,20 @@
              (map named (filter #(and (re-matches #"branch\..+\.remote" (:key %))
                                       (not= branch-remote (:value %)))
                                 entries))))))
+
+(defn ^{:stratum 1} outside-repository?
+  "True when the directory LISTED and PROBE! run in is in no repository.
+   LISTED, `listing-argv`'s execute! result there, exited 0 and lists
+   nothing in a scope the capsule can write (`writable`), and PROBE!, a
+   thunk giving `probe-argv`'s execute! result there, says it is not a
+   repository (`not-a-repository?`). git reads a remote from
+   .git/remotes and .git/branches files, which a listing does not show,
+   so a listing with nothing writable is not enough alone. PROBE! runs
+   only after such a listing."
+  [listed probe!]
+  (let [{:keys [exit-code stdout]} (:data listed)
+        entries (when (= 0 exit-code) (parse-listing stdout))]
+    (boolean (and entries (empty? (writable @rules entries)) (not-a-repository? (probe!))))))
 
 (defn ^{:stratum 1} lock-entries
   "The [key value] git config entries a command with a credential runs
