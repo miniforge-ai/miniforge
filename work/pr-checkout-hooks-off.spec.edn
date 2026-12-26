@@ -55,6 +55,7 @@
   "Neither command runs gh pr checkout; gh is used only for read-only lookups (gh pr view)"
   "One checkout function and one cross-repository lookup serve both commands, in a new pr-checkout namespace; the two private checkout-pr! copies and pr.clj's private gh-pr-cross-repository go"
   "Tests build local repositories (a bare origin holding refs/pull/<n>/head) and stub the gh lookup; no network, no real gh"
+  "Every namespace, tests included, has at most three layers: `bb lint:stratum-files <file>` fails one with four"
   "mf pr review is out of scope: it already reviews in a hook-free worktree"]
 
  :spec/acceptance-criteria
@@ -75,8 +76,9 @@
   :blocks []
   :blocked-by []}
 
- ;; Two hours: verify's own limit is 30 minutes, and on a shared host that
- ;; includes waiting for a turn to run the test suite.
+ ;; Two hours each: verify's own limit is 30 minutes and the load check's is
+ ;; 10, and on a shared host both include waiting for a turn to start a JVM.
  :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
 
  :spec/workflow-type :canonical-sdlc}
