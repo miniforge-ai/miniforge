@@ -14,7 +14,8 @@ file renamed and edited in the same commit was never linted or formatted by the 
 list from one function, `staged/files`, which adds `R` and lists a rename under its new name. It reads the paths
 NUL-separated (`-z`), so a name git would otherwise quote, such as `café.clj`, is matched by its extension. The
 list of paths with unstaged changes is read the same way, so the stratum step's partly staged check matches a
-rename's name in both lists.
+rename's name in both lists. The Markdown step now only checks a file with unstaged changes, as the stratum step
+does, instead of fixing it and staging the whole file.
 
 ## Motivation
 
@@ -34,6 +35,11 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    list alone, a staged rename to `café.clj` with an unstaged edit was listed staged as `café.clj` but unstaged
    as `"caf\303\251.clj"`, so `stratum-staged` took it as fully staged and would have restaged the unstaged edit
    after its autofix.
+3. `tasks/fmt.clj`, `md-staged`: it restaged every Markdown file it formatted with `git add`, which also staged
+   changes left unstaged. Listing renames as well would have done that to a renamed, partly staged file too. It
+   now splits the files by `staged/unstaged`. A fully staged file is wrapped, fixed and restaged (`fix-md!`). A
+   partly staged one gets plain `markdownlint` (`check-md-only!`), and a finding fails the commit with a message
+   to stage the file fully or fix it by hand. The two messages are in the task catalog.
 
 ## Testing Plan
 
@@ -47,7 +53,14 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    1. The old filter, `--diff-filter=ACM`: the renames are missing.
    2. No `-z`, split on lines: `café.clj` comes back as `"caf\303\251.clj"`.
    3. The unstaged list read without `-z`: it holds `"caf\303\251.clj"`, not `café.clj`.
-3. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
+3. `test-markdown-with-unstaged-changes-is-checked-not-restaged`: with a stub `markdownlint` on PATH that logs
+   its calls, it stages a Markdown file and leaves a further edit unstaged, and stages a second file fully. After
+   `fmt/md-staged`, the first file's staged content is unchanged and its edit is still unstaged. The stub saw
+   plain `markdownlint` for it and `--fix` only for the second file. With the stub reporting a finding, the step
+   exits 1 and stages nothing more.
+4. Mutants, each failing that test: every file fixed and restaged (5 failures), and a finding that does not fail
+   the commit (1).
+5. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 
 ## Deployment Plan

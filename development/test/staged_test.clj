@@ -18,8 +18,9 @@
 (ns staged-test
   "Pins which staged paths the pre-commit hook's lint and format steps
    check (`staged/files`) and which have unstaged changes
-   (`staged/unstaged`), against a real index in a scratch repository
-   under java.io.tmpdir, deleted afterwards."
+   (`staged/unstaged`), and that the Markdown step (`fmt/md-staged`)
+   leaves those changes unstaged, against a real index in a scratch
+   repository under java.io.tmpdir, deleted afterwards."
   (:require [babashka.process :as p]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -49,6 +50,16 @@
                  "GIT_AUTHOR_EMAIL"    "staged-test@example.invalid"
                  "GIT_COMMITTER_NAME"  "staged-test"
                  "GIT_COMMITTER_EMAIL" "staged-test@example.invalid"}))))
+
+(defn ^{:stratum 0} ^:private stub-markdownlint!
+  "An executable `markdownlint` in DIR that appends each call's arguments,
+   a line a call, to LOG. A `--fix` call exits 0; any other exits with
+   MDL_EXIT, else 0."
+  [dir log]
+  (let [f (io/file dir "markdownlint")]
+    (spit f (str "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" log "'\n"
+                 "[ \"$1\" = --fix ] || exit \"${MDL_EXIT:-0}\"\n"))
+    (.setExecutable f true)))
 
 (defn ^{:stratum 0} ^:private probe
   "A bb program that prints what `expr`, a call into `staged`, lists for
@@ -83,6 +94,18 @@
       (throw (ex-info "staged probe failed" {:expr expr :exit exit :err err})))
     (set (remove str/blank? (str/split-lines out)))))
 
+(defn ^{:stratum 1} ^:private md-staged-at
+  "`fmt/md-staged` run in DIR, in its own bb process on this repository's
+   bb.edn (so its :paths, tasks/ among them, resolve from here), with BIN
+   ahead on PATH and MDL-EXIT as MDL_EXIT. Returns the process result."
+  [dir empty-config bin mdl-exit]
+  (p/sh {:dir dir :out :string :err :string
+         :env (assoc (hermetic-git-env empty-config)
+                     "PATH" (str bin java.io.File/pathSeparator (System/getenv "PATH"))
+                     "MDL_EXIT" (str mdl-exit))}
+        "bb" "--config" (.getAbsolutePath (io/file "bb.edn"))
+        "-e" "(require 'fmt) (fmt/md-staged)"))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-renamed-file-is-checked-under-its-new-name
@@ -114,6 +137,39 @@
         (testing "and a further unstaged edit to the non-ASCII name → listed as unstaged by the same name"
           (spit (io/file repo "caf\u00e9.clj") "(ns two)\n(def a 1)\n(def b 5)\n(def c 4)\n")
           (is (= #{"caf\u00e9.clj"} (listed-at repo cfg "(staged/unstaged)"))))
+        (finally (delete-tree! tmp))))))
+
+(deftest ^{:stratum 2} test-markdown-with-unstaged-changes-is-checked-not-restaged
+  (testing "given a Markdown file with unstaged changes beyond what is staged, and a fully staged one → only the fully staged one is fixed, and the other's unstaged changes stay unstaged"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-md" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          bin  (io/file tmp "bin")
+          log  (io/file tmp "markdownlint.log")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs bin)
+        (stub-markdownlint! bin log)
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "part.md") "# Part\n\nfirst\n")
+        (spit (io/file repo "whole.md") "# Whole\n\nfirst\n")
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (spit (io/file repo "part.md") "# Part\n\nstaged\n")
+        (spit (io/file repo "whole.md") "# Whole\n\nstaged\n")
+        (git! repo cfg "add" "-A")
+        (spit (io/file repo "part.md") "# Part\n\nstaged\n\nunstaged\n")
+        (let [{:keys [exit err]} (md-staged-at repo cfg bin 0)]
+          (is (zero? exit) err))
+        (is (= "# Part\n\nstaged\n" (:out (git! repo cfg "show" ":part.md"))))
+        (is (= #{"part.md"} (listed-at repo cfg "(staged/unstaged)")))
+        (is (= #{"part.md" "--fix whole.md"} (set (str/split-lines (slurp log)))))
+        (testing "and a finding in it → the commit fails, and nothing more is staged"
+          (let [{:keys [exit]} (md-staged-at repo cfg bin 1)]
+            (is (= 1 exit)))
+          (is (= "# Part\n\nstaged\n" (:out (git! repo cfg "show" ":part.md")))))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
