@@ -20,6 +20,7 @@
    bindings and permissions separately, before allocating a stream position."
   (:require
    [ai.miniforge.sandbox-lifecycle.registry :as registry]
+   [ai.miniforge.sandbox-lifecycle.timestamp :as timestamp]
    [cheshire.core :as json]
    [cheshire.factory :as factory]
    [clojure.data.json :as exact]
@@ -43,7 +44,7 @@
           (or target (not (contains? event "leaseGeneration")))
           (or (nil? target) (not= target (get event "sourceEnvironmentId")))
           (or (not= "sandbox.usage" (get event "type"))
-              (neg? (compare (registry/utc (get payload "start")) (registry/utc (get payload "end")))))))))
+              (neg? (compare (timestamp/utc (get payload "start")) (timestamp/utc (get payload "end")))))))))
 
 (defn ^{:stratum 0} matches? [expected event]
   (and (map? expected) (not (record? expected)) (= 6 (count expected))

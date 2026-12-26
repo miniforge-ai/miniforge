@@ -18,9 +18,8 @@
 (ns ai.miniforge.sandbox-lifecycle.registry
   "Closed N3 Sandbox resource registry for version 1.0."
   (:require
-   [malli.core :as m]
-   [slingshot.slingshot :refer [try+]])
-  (:import (java.time DateTimeException OffsetDateTime)))
+   [ai.miniforge.sandbox-lifecycle.timestamp :as timestamp]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,20 +30,13 @@
 
 (def ^{:private true :stratum 0} Ordinal [:int {:min 1 :max 9007199254740991}])
 
-(defn ^{:stratum 0} utc [value]
-  (when (string? value)
-    (when-let [[_ date fraction] (re-matches #"([0-9]{4}-..-..T..:..:..)(?:\.([0-9]+))?Z" value)]
-      (try+
-        [(.toEpochSecond (OffsetDateTime/parse (str date "Z"))) (bigdec (str "0." (or fraction "0")))]
-        (catch DateTimeException _ nil)))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} envelope?
   (m/validator
    [:map {:closed true}
     ["version" [:= "1.0"]] ["type" :string] ["eventId" Id] ["tenantId" Id] ["operationId" Id]
-    ["occurredAt" [:fn utc]] ["recordedAt" [:fn utc]] ["producer" Ref] ["position" Ordinal]
+    ["occurredAt" [:fn timestamp/utc]] ["recordedAt" [:fn timestamp/utc]] ["producer" Ref] ["position" Ordinal]
     ["environmentId" {:optional true} Ref] ["sourceEnvironmentId" {:optional true} Ref]
     ["leaseGeneration" {:optional true} Ordinal] ["payload" :map]]))
 
@@ -61,7 +53,7 @@
                      ["change" [:enum "activate" "withdraw"]] ["result" [:enum "applied" "refused" "unknown"]]]
    "sandbox.cleanup" [:map {:closed true} ["resourceRef" Ref] ["status" [:enum "confirmed" "pending" "unknown"]]
                       ["observationRef" Ref]]
-   "sandbox.usage" [:map {:closed true} ["accountingRef" Ref] ["start" [:fn utc]] ["end" [:fn utc]]
+   "sandbox.usage" [:map {:closed true} ["accountingRef" Ref] ["start" [:fn timestamp/utc]] ["end" [:fn timestamp/utc]]
                     ["status" [:enum "reported" "estimated" "unknown"]]]})
 
 ;------------------------------------------------------------------------------ Layer 2

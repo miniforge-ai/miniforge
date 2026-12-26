@@ -86,3 +86,18 @@
     (doseq [bad [(interval "1" "10") (interval "0002" "0001") (interval "1" "")
                  (interval "" "1") (interval "9999999991" "9999999990")]]
       (is (anomaly/anomaly? (decode (json/generate-string bad)))))))
+
+(deftest ^{:stratum 1} utc-boundaries
+  (let [leap "2016-12-31t23:59:60Z"
+        before "2016-12-31T23:59:59.9999999999Z"
+        after "2017-01-01T00:00:00Z"
+        usage #(-> (sample "sandbox.usage") (assoc-in ["payload" "start"] %1) (assoc-in ["payload" "end"] %2))
+        observed #(assoc (sample "sandbox.decided") "occurredAt" % "recordedAt" %)]
+    (doseq [ok [(observed "2026-01-01t00:00:00Z") (observed leap) (observed "1972-06-30T23:59:60Z")
+                (usage before leap) (usage leap after)
+                (usage "2016-12-31T23:59:60.9999999990Z" "2016-12-31T23:59:60.9999999991Z")]]
+      (is (= ok (decode (json/generate-string ok)))))
+    (doseq [bad [(usage leap before) (usage after leap) (usage leap "2016-12-31T23:59:60.00Z")
+                 (observed "2016-12-31T23:58:60Z") (observed "2017-12-31T23:59:60Z")
+                 (observed "2016-12-31T23:59:61Z") (observed "2016-12-31T23:59:60z")]]
+      (is (anomaly/anomaly? (decode (json/generate-string bad)))))))
