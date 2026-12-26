@@ -30,6 +30,17 @@
   "Classpath resource holding the address rules."
   "config/pr-lifecycle/fix-target.edn")
 
+(def ^{:stratum 0} default-schemes
+  "Transports and default ports used when fix-target.edn leaves
+   :fix-target/schemes out: https 443 and ssh 22, the values that file
+   ships with."
+  {"https" 443 "ssh" 22})
+
+(def ^{:stratum 0} default-http-variables
+  "The http variables allowed when fix-target.edn leaves
+   :fix-target/http-variables out: none, so every http setting is refused."
+  [])
+
 (def ^{:stratum 0} TargetRules
   "The shape of fix-target.edn, and no other key: at least one transport,
    https or ssh, each with a port, and http variable names as git lists
@@ -41,10 +52,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checked-rules
-  "`config`, a parsed fix-target.edn, when it fits `TargetRules`; else
-   throws, so a bad file stops startup instead of reaching a check."
+  "`config`, a parsed fix-target.edn, with `default-schemes` and
+   `default-http-variables` for the keys it leaves out, when it fits
+   `TargetRules`; else throws, so a bad file stops startup instead of
+   reaching a check."
   [config]
-  (m/coerce TargetRules config))
+  (m/coerce TargetRules (merge {:fix-target/schemes default-schemes
+                                :fix-target/http-variables default-http-variables}
+                               config)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

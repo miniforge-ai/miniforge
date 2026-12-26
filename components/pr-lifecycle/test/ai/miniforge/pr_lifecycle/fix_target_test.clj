@@ -38,8 +38,9 @@
   ([key value scope] {:scope scope :origin (str "file:" scope) :key key :value value}))
 
 (deftest ^{:stratum 0} test-the-address-rules-file-is-checked-against-its-schema
-  (testing "given the shipped file → https 443 and ssh 22; given no transport, another transport, port 0, an uppercase variable or another key → each throws"
+  (testing "given the shipped file → https 443 and ssh 22; given neither key → the named defaults; given no transport, another transport, port 0, an uppercase variable or another key → each throws"
     (is (= {"https" 443 "ssh" 22} (:fix-target/schemes rules/rules)))
+    (is (= {:fix-target/schemes rules/default-schemes :fix-target/http-variables []} (rules/checked-rules {})))
     (doseq [bad [(assoc rules/rules :fix-target/schemes {}) (assoc rules/rules :fix-target/schemes {"http" 80})
                  (assoc rules/rules :fix-target/schemes {"ssh" 0}) (assoc rules/rules :fix-target/http-variables ["Proxy"])
                  (assoc rules/rules :fix-target/other 1)]]

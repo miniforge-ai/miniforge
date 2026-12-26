@@ -27,7 +27,8 @@ again.
    the http variables those commands may read: postBuffer, lowSpeedLimit, lowSpeedTime, maxRequests, minSessions,
    version and emptyAuth.
 2. `fix-target-rules` (new): `TargetRules`, a closed malli schema for that file, and `rules`, the file checked
-   against it when the namespace loads. A bad file throws.
+   against it when the namespace loads. A bad file throws. A key the file leaves out takes its named default:
+   `default-schemes`, https 443 and ssh 22, and `default-http-variables`, none.
 3. `fix-target-url` (new):
    1. `url-parts`: the transport, lowercase host, port and path of an https:// or ssh:// URL or an scp-like
       `[user@]host:path`; the path of a file:// URL or a path; only the name of any other scheme or remote helper.
@@ -89,27 +90,27 @@ again.
    2. `test-a-refused-address-is-one-git-would-not-use-as-given`: the push refused as rewritten again is one git
       rewrites again; the URL refused for a remote named by it is one whose `ls-remote --get-url` gives that
       remote's url.
-4. Under babashka: the two component namespaces, 12 tests, 66 assertions passed; the project namespace, 2 tests, 17
+4. Under babashka: the two component namespaces, 12 tests, 67 assertions passed; the project namespace, 2 tests, 17
    assertions passed.
-5. Under babashka, 33 mutants, all killed, with the restored namespaces' 12 tests and 66 assertions passing: a tie
+5. Under babashka, 35 mutants, all killed, with the restored namespaces' 12 tests and 67 assertions passing: a tie
    given to the last base, the first prefix taken over a longer one, rules not grouped by base, a push without a
    pushInsteadOf rule not taking insteadOf, a push reading insteadOf rules as its own, a host's case kept, an
    scp-like address read as a path, a remote helper not recognised, a trailing `.git`, a leading slash or a file
    path's trailing slash kept, each refusal dropped, a local or the first operator protocol.file.allow counted, a
    push given the fetch address, a remote of a longer name refused, a false or 0 promisor refused, a promisor set
-   without a value accepted, every http setting refused, an http variable read after the first dot, and each
-   schema constraint loosened.
+   without a value accepted, every http setting refused, an http variable read after the first dot, each
+   schema constraint loosened, a left-out key given no default, and a default that allows an http setting.
 6. On the JVM, the two component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 12 tests,
-   66 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 72 tests, 396
+   67 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 72 tests, 402
    assertions. The slowest best warm pass was 1 ms (`test-the-address-rules-file-is-checked-against-its-schema`, first
-   pass 8 ms). The project namespace's two tests took 542 ms and 1161 ms at their best warm pass, over the 100 ms a
+   pass 10 ms). The project namespace's two tests took 524 ms and 1122 ms at their best warm pass, over the 100 ms a
    brick test may take; as `bb test:integration` runs it: 2 tests, 17 assertions, 0 failures, 0 errors.
 
 ## Size
 
-442 reportable lines, under the 600-line budget: 219 source, 223 test, counted from `fix/pr-fix-helper-allowlist`.
-Three commits, of 166 lines (the rules file, its schema and `fix-target-url`), 190 (`fix-target`, its messages and
-its address tests) and 86 (the listing-entry tests and the project test).
+456 reportable lines, under the 600-line budget: 232 source, 224 test, counted from `fix/pr-fix-helper-allowlist`.
+Four commits, of 166 lines (the rules file, its schema and `fix-target-url`), 190 (`fix-target`, its messages and
+its address tests), 86 (the listing-entry tests and the project test) and 22 (the rules' named defaults).
 
 ## Deployment Plan
 
