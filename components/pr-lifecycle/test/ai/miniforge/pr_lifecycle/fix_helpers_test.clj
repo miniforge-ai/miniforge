@@ -82,7 +82,8 @@
                  (assoc-in @rules/helper-rules [:fix-helpers/code-options :short] " ")
                  (assoc @rules/helper-rules :fix-helpers/ssh-argument-options " ")
                  (assoc @rules/helper-rules :fix-helpers/ssh-config-keys {"Port" :command})
-                 (assoc @rules/helper-rules :fix-helpers/ssh-config-keys {" " :value})]]
+                 (assoc @rules/helper-rules :fix-helpers/ssh-config-keys {" " :value})
+                 (assoc @rules/helper-rules :fix-helpers/max-links 0)]]
       (is (thrown? Exception (rules/checked-rules (pr-str bad))) (pr-str (keys bad))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -240,7 +241,10 @@
           c (ctx base (str base "/bin"))
           gh (str base "/opt/gh ")]
       (try
-        (doseq [v ["bin/x" (str base "/repo/bin/x") (str base "/repo/d/../../opt/gh")
+        (fs/create-dirs (fs/path base "outside"))
+        (fs/create-sym-link (fs/path base "outside" "link") (fs/path base "repo-other"))
+        (doseq [v ["bin/x" (str base "/repo/bin/x") (str base "/repo/d/../../opt/gh") (str base "/opt/tools/../gh")
+                   (str gh base "/outside/link/../repo/scripts/missing")
                    (str gh base "/repo/bin/x") (str gh base "/repo/d/../../opt/gh")
                    (str gh base "/repo/missing") (str gh base "/gitdir/missing") (str gh "scripts/missing")
                    (str gh "~/repo/missing") (str gh "--file=" base "/repo/missing")
@@ -278,8 +282,6 @@
                        ["alias.x" (str "!" base "/opt/gh pr status")]
                        ["filter.x.clean" (str base "/bin/stdbuf -o0 " base "/bin/python3 " base "/opt/tools/helper.py")]
                        ["alias.l" "!git log --oneline"]
-                       ["filter.x.clean" (str base "/opt/tools/../gh")]
-                       ["filter.x.clean" (str base "/opt/tools/../gh")]
                        ["core.sshcommand" "ssh -oIdentityFile=~/.ssh/id_ed25519"]
                        ["core.sshcommand" (str "ssh -i" base "/.ssh/id_ed25519")]
                        ["core.sshcommand" "ssh -v -p 22 -i/opt/keys/id_ed25519"]
@@ -330,4 +332,26 @@
         (.setExecutable f true)
         (is (helper-paths/owner-executable? f))
         (is (not (helper-paths/owner-executable? (io/file base "missing"))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} test-a-link-chain-is-followed-hop-by-hop
+  (testing "given a link outside whose chain passes through the worktree, as a program, an argument or a bare name on PATH, also by a relative target; a link that loops; a link to no file → each refused; given a two-hop chain that stays outside → accepted"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))
+          gh (str base "/opt/gh ")
+          link! (fn [from to] (fs/create-dirs (fs/parent (fs/path base from)))
+                  (fs/create-sym-link (fs/path base from) (fs/path base to)))]
+      (try
+        (link! "repo/shim" "opt/gh")
+        (link! "chain/helper" "repo/shim")
+        (link! "hop1" "hop2")
+        (link! "hop2" "opt/gh")
+        (link! "loop" "loop")
+        (link! "dangling" "nowhere/x")
+        (fs/create-sym-link (fs/path base "rel") (fs/path "repo" "shim"))
+        (doseq [v [(str base "/chain/helper") (str gh base "/chain/helper") (str gh base "/loop")
+                   (str gh base "/dangling") (str gh base "/rel")]]
+          (is (sut/refused? c "filter.x.clean" v) v))
+        (is (sut/refused? (ctx base (str base "/chain:" base "/bin")) "filter.x.clean" "helper"))
+        (is (not (sut/refused? c "filter.x.clean" (str base "/hop1 " base "/hop1"))))
         (finally (fs/delete-tree base))))))

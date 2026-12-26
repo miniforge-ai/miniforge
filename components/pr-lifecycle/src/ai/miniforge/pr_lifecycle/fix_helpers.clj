@@ -137,8 +137,9 @@
         path  (str/split (str (get git-env "PATH")) #":" -1)
         home  (or (get git-env "HOME") (System/getProperty "user.home"))
         worktree (or (helper-paths/real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
+        max-links (:fix-helpers/max-links @rules/helper-rules)
         unsafe? #(or (not (str/starts-with? % "/"))
-                     (helper-paths/inside? {:worktree worktree :home home :roots roots} %))]
+                     (helper-paths/inside? {:worktree worktree :home home :roots roots :max-links max-links} %))]
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @rules/helper-rules))
      :code-options (:fix-helpers/code-options @rules/helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @rules/helper-rules)
@@ -154,6 +155,7 @@
      :home         home
      :path         path
      :exec-path    exec-path
+     :max-links    max-links
      :unsafe-path? (boolean (some unsafe? path))
      :unsafe-exec-path? (boolean (and exec-path (unsafe? exec-path)))}))
 

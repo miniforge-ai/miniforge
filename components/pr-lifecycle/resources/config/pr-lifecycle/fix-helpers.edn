@@ -49,6 +49,9 @@
 ;; next word, must be one of :ssh-config-keys, which ssh does not run
 ;; anything for (ProxyCommand, LocalCommand, KnownHostsCommand, and any key
 ;; not listed, are refused); the value of a :path one is checked as a path.
+;;
+;; :max-links is how many symbolic links the check follows, one hop at a
+;; time, to resolve one path, as Linux does; a longer chain is refused.
 {:fix-helpers/interpreters
  ["sh" "bash" "dash" "zsh" "ksh" "ksh93" "mksh" "oksh" "ash" "yash" "posh"
   "csh" "tcsh" "fish" "busybox" "python[0-9.]*" "pypy[0-9.]*" "micropython"
@@ -80,4 +83,6 @@
   "GlobalKnownHostsFile" :path "CertificateFile" :path "StrictHostKeyChecking" :value
   "BatchMode" :value "ConnectTimeout" :value "Port" :value "User" :value
   "ServerAliveInterval" :value "ServerAliveCountMax" :value "HostKeyAlgorithms" :value
-  "PubkeyAcceptedAlgorithms" :value "AddKeysToAgent" :value "IdentityAgent" :path}}
+  "PubkeyAcceptedAlgorithms" :value "AddKeysToAgent" :value "IdentityAgent" :path}
+
+ :fix-helpers/max-links 40}
