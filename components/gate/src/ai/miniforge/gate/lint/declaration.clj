@@ -30,7 +30,9 @@
    The changed files are every path the worktree adds, copies, modifies,
    renames or changes the type of (a symlink that became a file) against that
    base, committed or not, plus untracked files git does not ignore: a
-   retry's earlier attempts are already committed."
+   retry's earlier attempts are already committed. A linter of the whole
+   repository is also given the paths the change deletes, since deleting a
+   file can break the repository too."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.config.interface.file :as config-file]
             [ai.miniforge.gate.git-change :as git-change]
@@ -49,9 +51,10 @@
    appended. Exit 0 passes; anything else denies with its output. Its
    `:scope` is `:changed-files` (the default) when it reports findings on
    the paths it is given, or `:repository` when it checks the whole
-   repository and the paths only decide that it runs. A `:repository`
-   linter's lines are compared unchanged with its run at the task's base,
-   so it prints only what fails, without source positions or timings."
+   repository and the paths, deleted ones among them, only decide that it
+   runs. A `:repository` linter's lines are compared unchanged with its
+   run at the task's base, so it prints only what fails, without source
+   positions or timings."
   [:map {:closed true}
    [:id :keyword]
    [:extensions [:vector {:min 1} [:string {:min 1}]]]
@@ -103,6 +106,16 @@
                                                            "--exclude-standard"))]
     (when (and tracked untracked)
       (vec (sort (distinct (concat (nul-separated tracked) (nul-separated untracked))))))))
+
+(defn ^{:stratum 1} deleted-paths
+  "Every path the checkout deleted against BASE, sorted, or nil when git
+   cannot list them."
+  [ctx base]
+  (some->> (git-change/run ctx (git-change/git-argv "diff" "-z" "--name-only"
+                                                    "--diff-filter=D" base "--"))
+           nul-separated
+           sort
+           vec))
 
 (defn ^{:stratum 1} linter-paths
   "The PATHS whose extension LINTER declares."

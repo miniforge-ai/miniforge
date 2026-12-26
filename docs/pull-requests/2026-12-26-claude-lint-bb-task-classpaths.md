@@ -82,6 +82,24 @@ On the round where the doctor command still required the component directly,
    even when it differs only in a digit. `bb check:bb-classpaths` still
    prints the whole report (`:report :full`, the default), and its line for a
    task that loads now comes from the catalog too.
+8. **Each cause line names its task.** Under `:findings`, a `Message:` line
+   follows the task's name. Without it, one task's failure at the base could
+   excuse another task's failure with the same message: a change that fixes
+   `server` and breaks `cli` the way `server` was broken would pass with a
+   warning.
+9. **A check a signal ended keeps its exit code.** `check-all!` returned 1
+   whenever a task failed, so a child Babashka killed with exit 137 looked
+   like a finished check. If the same child was killed in both trees, the
+   gate excused the identical header and passed with a warning, though
+   neither check finished. `exit-code` now returns the highest exit of 128 or
+   more, and the gate treats that run as unfinished and denies it.
+10. **A deletion runs a linter of the whole repository.** The gate lists
+    changed files with `--diff-filter=ACMRT`, which leaves deletions out, so
+    a change that only deleted a namespace a task requires never ran the
+    classpath check. `declaration/deleted-paths` lists the deleted files, and
+    a `:scope :repository` linter now runs when a deleted file matches its
+    extensions. A `:changed-files` linter is still given only files that
+    exist.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
 same remedy line.
@@ -90,11 +108,13 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  6 tests, 22 assertions, 0 failures. New tests cover the missing-namespace
+  7 tests, 27 assertions, 0 failures. New tests cover the missing-namespace
   pattern, the brick search (component with and without `resources`, a base, an
   absent namespace), the remedy line, entries the task already lists, relative
-  paths, the `:findings` report's lines for a failed task, and a task that
-  loads, which only the full report names.
+  paths, the `:findings` report's lines for a failed task, two tasks with the
+  same cause, a task that loads, which only the full report names, and the
+  exit code of a check a signal ended. With the task name taken off the cause
+  line, or the killed exit turned back into 1, a new test fails.
 - The failing round's tree with this change applied: `lint:bb-classpaths` exits
   1 and prints
   `Add to the :extra-paths of task miniforge in bb.edn:
@@ -113,7 +133,9 @@ same remedy line.
   passing base, the gate denies. With a failing base and a failure that
   differs from it only in a digit, the gate denies. With a failing base and
   one more failure, the denial shows only the new line, and lists the shared
-  line after it.
+  line after it. A change that only deletes a file a task requires is
+  denied, and so is a check killed in both trees after the same lines. A
+  `:changed-files` linter is not given a deleted file.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.
 
@@ -146,5 +168,7 @@ miniforge from a checkout that includes this change.
       test
 - [x] Gate report of failures only, compared line for line, with regression
       tests
+- [x] Cause lines named by task, killed checks unfinished, and deletions
+      checked, each with a regression test
 - [x] Tests for each new function
 - [x] Reproduction against the failing round

@@ -28,9 +28,10 @@
    only, no task execution. A failure names the :extra-paths entries
    that hold a namespace the classpath lacks (see the remedy namespace).
 
-   Layer 0: spec extraction, child-program generation, and the lines a
-            failed check prints
-   Layer 1: one task's check, and the lines it prints
+   Layer 0: spec extraction, child-program generation, the lines a
+            failed check prints, and the exit of a check a signal ended
+   Layer 1: one task's check, the lines it prints, and the exit code of
+            every check
    Layer 2: checking every task"
   (:require [ai.miniforge.bb-task-classpath.messages :as msg]
             [ai.miniforge.bb-task-classpath.remedy :as remedy]
@@ -74,11 +75,16 @@
        (map pr-str)
        (str/join " ")))
 
+(def ^{:stratum 0} first-signal-exit
+  "The lowest exit code of a process a signal ended: 128 plus the signal."
+  128)
+
 (defn ^{:stratum 0} failure-lines
   "The lines check-all! prints under REPORT for a task whose entry
    namespaces did not load: a header, the captured output with paths
    relative to REPO-ROOT (under :findings, only its lines that name the
-   cause), and, when that output names a namespace a brick under
+   cause, each after the task's name, so one task's cause never matches
+   another's), and, when that output names a namespace a brick under
    REPO-ROOT holds, the :extra-paths entries the task lacks that would put
    it on the task's classpath."
   [report repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
@@ -86,7 +92,10 @@
                            (remedy/extra-paths-for repo-root)
                            (remove (set listed)))
         path-list (str/join " " (map pr-str paths))
-        shown     (if (= :findings report) (mapcat remedy/cause-lines) (remove str/blank?))]
+        cause     #(msg/system :log/entry-namespaces-cause {:task task :cause %})
+        shown     (if (= :findings report)
+                    (comp (mapcat remedy/cause-lines) (map cause))
+                    (remove str/blank?))]
     (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
                   (comp shown (map #(remedy/without-root repo-root %)))
                   [out err])
@@ -113,6 +122,17 @@
     (= :findings report) []
     :else                [(msg/system :log/entry-namespaces-loaded {:task task})]))
 
+(defn ^{:stratum 1} exit-code
+  "check-all!'s exit code for the check RESULTS: 0 when every task's entry
+   namespaces load; the highest exit of a check a signal ended, so a
+   caller sees that the checks did not all finish; else 1."
+  [results]
+  (let [highest (reduce max 0 (map :exit results))]
+    (cond
+      (zero? highest)                 0
+      (<= first-signal-exit highest) highest
+      :else                           1)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-all!
@@ -122,11 +142,10 @@
    :report: by default one line per task plus, on failure, the captured
    output and any :extra-paths entries to add; under :findings, the lint
    gate's report, only the tasks that fail, each with the lines of its
-   output that name the cause. Returns a process exit code: 0 when every
-   entry namespace loads, 1 otherwise."
+   output that name the cause. Returns exit-code's code for the checks."
   [{:keys [repo-root bb-edn-path report]
     :or   {repo-root "." bb-edn-path "bb.edn" report :full}}]
   (let [bb-edn  (edn/read-string (slurp (io/file repo-root bb-edn-path)))
         results (mapv (partial check-task! repo-root) (check-specs bb-edn))]
     (run! println (mapcat (partial task-lines report repo-root bb-edn-path) results))
-    (if (every? (comp zero? :exit) results) 0 1)))
+    (exit-code results)))

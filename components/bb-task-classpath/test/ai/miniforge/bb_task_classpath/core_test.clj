@@ -19,6 +19,7 @@
   (:require [ai.miniforge.bb-task-classpath.core :as sut]
             [ai.miniforge.bb-task-classpath.remedy :as remedy]
             [clojure.java.io :as io]
+            [clojure.set :as set]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -99,6 +100,14 @@
 (def ^{:stratum 0} loaded-line
   "The line the full report prints for failed-task when it loads."
   "✓ miniforge")
+
+(def ^{:stratum 0} other-task
+  "A second task, whose check fails with the same cause as failed-task's."
+  'cli)
+
+(def ^{:stratum 0} killed-exit
+  "The exit code of a check SIGKILL ended: 128 plus 9."
+  137)
 
 (def ^{:stratum 0} remedy-prefix
   "The start of the remedy line for failed-task in bb-edn-file, before
@@ -194,6 +203,15 @@
       (is (= [] (remedy/extra-paths-for root "ai/miniforge/absent/interface"))))
     (delete-tree! root)))
 
+(deftest ^{:stratum 1} exit-code-test
+  (let [exit-of (fn [& exits] (sut/exit-code (mapv #(hash-map :exit %) exits)))]
+    (testing "0 when every task loads"
+      (is (zero? (exit-of 0 0))))
+    (testing "1 when a task fails to load"
+      (is (= 1 (exit-of 0 1))))
+    (testing "a check a signal ended gives its code, so the caller sees the checks did not finish"
+      (is (= killed-exit (exit-of 1 killed-exit 0))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} failure-lines-test
@@ -204,11 +222,17 @@
         (is (= [failed-header missing-namespace-error remedy-line]
                (sut/failure-lines :full root bb-edn-file
                                   {:task failed-task :exit 1 :out "" :err missing-namespace-error})))))
-    (testing "under :findings, only the output lines that name the cause"
-      (let [remedy-line (str remedy-prefix (pr-str holding-src) " " (pr-str holding-resources))]
-        (is (= [failed-header missing-namespace-cause remedy-line]
+    (testing "under :findings, only the output lines that name the cause, each after the task's name"
+      (let [remedy-line (str remedy-prefix (pr-str holding-src) " " (pr-str holding-resources))
+            cause-line  (str failed-task ": " missing-namespace-cause)]
+        (is (= [failed-header cause-line remedy-line]
                (sut/failure-lines :findings root bb-edn-file
                                   {:task failed-task :exit 1 :out "" :err missing-namespace-report})))))
+    (testing "under :findings, no line of a task's failure matches one of another task's with the same cause"
+      (let [lines-of #(sut/failure-lines :findings root bb-edn-file
+                                         {:task % :exit 1 :out "" :err missing-namespace-report})]
+        (is (= (count (lines-of failed-task)) (count (lines-of other-task))))
+        (is (empty? (set/intersection (set (lines-of failed-task)) (set (lines-of other-task)))))))
     (testing "leaves out an entry the task already lists"
       (is (= (str remedy-prefix (pr-str holding-src))
              (last (sut/failure-lines :full root bb-edn-file
