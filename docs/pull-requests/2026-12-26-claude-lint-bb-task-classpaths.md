@@ -49,9 +49,11 @@ On the round where the doctor command still required the component directly,
 3. **The report names the entries to add.** A new `remedy` namespace reads the
    classpath path Babashka could not locate and finds the brick under
    `components/` or `bases/` whose `src` holds it. `failure-lines` then adds
-   `Add to the :extra-paths of task <task> in bb.edn: "<brick>/src"
-   "<brick>/resources"`, without entries the task already lists, and without
-   `resources` for a brick that has none.
+   `Task <task> in bb.edn needs these in its :extra-paths: "<brick>/src"
+   "<brick>/resources"`, without `resources` for a brick that has none. The
+   line names both while the task lacks either, so a change that adds only
+   one prints the line the base printed and the gate does not deny it. Once
+   the task lists both, the line is left out.
 4. **Paths in the report are relative to the checkout.** Babashka prints
    absolute file paths. The gate compares the report with the base tree's run
    (#3482), and the base tree is a different directory, so the checkout's
@@ -99,23 +101,25 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  7 tests, 33 assertions, 0 failures. New tests cover the missing-namespace
+  7 tests, 34 assertions, 0 failures. New tests cover the missing-namespace
   pattern, the brick search (component with and without `resources`, a base, an
-  absent namespace), the remedy line, entries the task already lists, relative
+  absent namespace), the remedy line, a task that lists one or both entries, relative
   paths, the `:findings` report's lines for a failed task, two tasks with the
   same cause, the same message from another file, a moved position, output
   with no message, a message that spans lines, a task that loads, which only
   the full report names, and the exit code of a check a signal ended. With
   the task name taken off the cause line, the killed exit turned back into 1,
   the location lines left out, the position kept, a multi-line message cut
-  to its first line, or the fallback to the whole output removed, a new test
-  fails.
+  to its first line, the fallback to the whole output removed, the remedy cut
+  to the entries the task lacks, or the remedy kept once the task lists them
+  all, a new test fails.
 - The failing round's tree with this change applied: `lint:bb-classpaths` exits
   1 and prints
-  `Add to the :extra-paths of task miniforge in bb.edn:
+  `Task miniforge in bb.edn needs these in its :extra-paths:
   "components/tech-version-predicates/src"
   "components/tech-version-predicates/resources"`, with no absolute paths in the
-  output. With those two entries added to that tree's `bb.edn`, it exits 0.
+  output. With only the `resources` entry added to that tree's `bb.edn`, it
+  prints the same output byte for byte. With both entries added, it exits 0.
 - A copy of this branch's tree whose `cli/color.clj` requires a namespace no
   brick holds: `lint:bb-classpaths` exits 1 and prints three lines, the
   `miniforge` task's header, Babashka's `Message:` line and the `Location:`
@@ -150,7 +154,8 @@ change. Run miniforge from a checkout that includes #3482.
 ## Checklist
 
 - [x] Linter entry and lint task
-- [x] Remedy line, with entries already listed left out
+- [x] Remedy line, unchanged by a partial repair and left out once the task
+      lists every entry
 - [x] Paths relative to the checkout
 - [x] Report lines from the system catalog
 - [x] Gate report of failures only, compared line for line, with regression

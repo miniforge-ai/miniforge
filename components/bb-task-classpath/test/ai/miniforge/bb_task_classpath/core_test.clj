@@ -150,7 +150,7 @@
 (def ^{:stratum 0} remedy-prefix
   "The start of the remedy line for failed-task in bb-edn-file, before
    the entries it names."
-  "Add to the :extra-paths of task miniforge in bb.edn: ")
+  "Task miniforge in bb.edn needs these in its :extra-paths: ")
 
 (defn ^{:stratum 0} brick-tree!
   "A new temporary repository root holding FILES and DIRS, both given
@@ -273,8 +273,9 @@
                                    [holding-resources])
         remedy-line   (str remedy-prefix (pr-str holding-src) " " (pr-str holding-resources))
         location-line (task-cause (str location-prefix cli-main-file))
-        findings-of   #(sut/failure-lines :findings root bb-edn-file
-                                          {:task failed-task :exit 1 :out "" :err %})]
+        findings-for  #(sut/failure-lines :findings root bb-edn-file
+                                          {:task failed-task :exit 1 :out "" :err %1 :paths %2})
+        findings-of   #(findings-for % nil)]
     (testing "names the :extra-paths entries that hold the missing namespace"
       (is (= [failed-header missing-namespace-error remedy-line]
              (sut/failure-lines :full root bb-edn-file
@@ -302,11 +303,12 @@
              (findings-of spanning-message-error)))
       (is (not= (findings-of spanning-message-error)
                 (findings-of (str/replace spanning-message-error spanning-message-rest changed-message-rest)))))
-    (testing "leaves out an entry the task already lists"
-      (is (= (str remedy-prefix (pr-str holding-src))
-             (last (sut/failure-lines :full root bb-edn-file
-                                      {:task failed-task :exit 1 :out "" :err missing-namespace-error
-                                       :paths ["tasks" holding-resources]})))))
+    (testing "while the task lacks one of the entries, names every one, so a partial repair prints what the base printed"
+      (is (= (findings-of missing-namespace-report)
+             (findings-for missing-namespace-report [holding-resources]))))
+    (testing "no remedy line once the task lists every entry"
+      (is (= (butlast (findings-of missing-namespace-report))
+             (findings-for missing-namespace-report [holding-src holding-resources]))))
     (testing "the header and output alone when no brick holds the namespace"
       (is (= [failed-header unnamed-failure]
              (sut/failure-lines :full root bb-edn-file {:task failed-task :exit 1 :out unnamed-failure :err ""}))))

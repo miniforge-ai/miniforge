@@ -5,4 +5,4 @@
  {:log/entry-namespaces-loaded "✓ {task}"
   :log/entry-namespaces-failed "✗ {task} — entry namespaces failed to load (exit {exit})"
   :log/entry-namespaces-cause "{task}: {cause}"
-  :log/extra-paths-remedy "Add to the :extra-paths of task {task} in {file}: {paths}"}}
+  :log/extra-paths-remedy "Task {task} in {file} needs these in its :extra-paths: {paths}"}}

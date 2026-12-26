@@ -85,12 +85,13 @@
    relative to REPO-ROOT (under :findings, only its lines that name the
    cause, or every line when none does, each after the task's name, so
    one task's cause never matches another's), and, when that output names
-   a namespace a brick under REPO-ROOT holds, the :extra-paths entries the
-   task lacks that would put it on the task's classpath."
+   a namespace a brick under REPO-ROOT holds and the task lacks one of the
+   :extra-paths entries that put it on the task's classpath, every one of
+   those entries, so a partial repair prints the line the base printed."
   [report repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
   (let [paths     (some->> (remedy/missing-resource (str out "\n" err))
-                           (remedy/extra-paths-for repo-root)
-                           (remove (set listed)))
+                           (remedy/extra-paths-for repo-root))
+        lacking?  (some (complement (set listed)) paths)
         path-list (str/join " " (map pr-str paths))
         streams   [out err]
         causes    (into [] (mapcat remedy/cause-lines) streams)
@@ -105,8 +106,8 @@
     (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
                   (map #(remedy/without-root repo-root %))
                   shown)
-      (seq paths) (conj (msg/system :log/extra-paths-remedy
-                                    {:task task :file bb-edn-path :paths path-list})))))
+      lacking? (conj (msg/system :log/extra-paths-remedy
+                                 {:task task :file bb-edn-path :paths path-list})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
