@@ -9,8 +9,11 @@
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
+   [java.io IOException]
    [java.net URI]
-   [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse HttpResponse$BodyHandlers]
+   [java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse
+    HttpResponse$BodyHandler HttpResponse$BodySubscriber HttpResponse$BodySubscribers]
+   [java.nio ByteBuffer]
    [java.security MessageDigest]
    [java.util Base64 HexFormat]
    [java.util.concurrent ExecutionException TimeUnit]
@@ -19,8 +22,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} limits
-  "How long the registry's checks wait, in milliseconds."
+  "How long a client waits for an answer, and how much of one it takes."
   (delay (edn/read-string (slurp (io/resource "config/hosting-target/registry.edn")))))
+
+(def ^{:private true :stratum 0} statuses
+  "The status by which a registry says that it did what a request asks."
+  {:read 200 :created 201 :upload-begun 202})
 
 (def ^{:private true :stratum 0} default-ports
   "The port of an address that names none."
@@ -61,15 +68,35 @@
   ^String [{:credential/keys [username secret]}]
   (str "Basic " (.encodeToString (Base64/getEncoder) (.getBytes (str username ":" secret) "UTF-8"))))
 
-(defn ^{:stratum 0} outcome
-  [^HttpResponse answer]
-  (let [status (.statusCode answer)]
-    (cond
-      (<= 200 status 299) registry-scope/access-granted
-      (contains? #{401 403} status) registry-scope/access-refused
-      :else [:status status])))
+(defn- ^{:stratum 0} at-most
+  "Takes a body as bytes, or fails once it is longer than `limit`."
+  ^HttpResponse$BodyHandler [limit]
+  (reify HttpResponse$BodyHandler
+    (apply [_ _]
+      (let [whole (HttpResponse$BodySubscribers/ofByteArray)
+            room (atom limit)]
+        (reify HttpResponse$BodySubscriber
+          (getBody [_] (.getBody whole))
+          (onSubscribe [_ subscription] (.onSubscribe whole subscription))
+          (onNext [_ buffers]
+            (if (neg? (swap! room - (transduce (map #(.remaining ^ByteBuffer %)) + buffers)))
+              (.onError whole (IOException. (str "An answer of more than " limit " bytes")))
+              (.onNext whole buffers)))
+          (onError [_ thrown] (.onError whole thrown))
+          (onComplete [_] (.onComplete whole)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} outcome
+  "What a request that asks for `done`, :read, :created or :upload-begun,
+   got. Access is granted by that one's status alone: another 2xx does not
+   say that the registry did it."
+  [done ^HttpResponse answer]
+  (let [status (.statusCode answer)]
+    (cond
+      (= (get statuses done) status) registry-scope/access-granted
+      (contains? #{401 403} status) registry-scope/access-refused
+      :else [:status status])))
 
 (defn- ^{:stratum 1} origin
   "The scheme, host and port that `uri` is served at."
@@ -89,17 +116,18 @@
   "The answer, with its body as bytes, to a request to `uri`. `content` is
    bytes, or an InputStream, whose length the request does not state.
    `headers` are pairs. A nil `credential` sends none. Throws when the
-   whole answer has not come within the deadline that `limits` gives."
+   answer is not whole within the deadline that `limits` gives, or is
+   longer than they allow."
   ^HttpResponse [credential method uri & [content headers]]
   (let [builder (.method (HttpRequest/newBuilder (URI/create uri)) method (publisher content))
         client (HttpClient/newHttpClient)
-        deadline-ms (long (:registry-client/deadline-ms @limits))]
+        {:registry-client/keys [deadline-ms answer-bytes]} @limits]
     (doseq [[header value] (cond-> (vec headers) credential (conj ["Authorization" (authorization credential)]))]
       (.header builder header value))
     ;; Plain try (dewey 211, exemption 1): this component has no slingshot
     ;; dependency. The client is not closed, which waits for a request under way.
     (try
-      (.get (.sendAsync client (.build builder) (HttpResponse$BodyHandlers/ofByteArray)) deadline-ms TimeUnit/MILLISECONDS)
+      (.get (.sendAsync client (.build builder) (at-most answer-bytes)) (long deadline-ms) TimeUnit/MILLISECONDS)
       (catch ExecutionException e (throw (ex-cause e)))
       (finally (.shutdownNow client)))))
 

@@ -22,10 +22,17 @@
    [ai.miniforge.sandbox-admin.client :as client]
    [ai.miniforge.sandbox-admin.request :as request]
    [ai.miniforge.sandbox-admin.schema :as schema]
-   [ai.miniforge.sandbox-admin.view.environments :as environments]))
+   [ai.miniforge.sandbox-admin.view.environments :as environments]
+   [ai.miniforge.sandbox-admin.view.operations :as operations]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} listing [{:keys [session query] :as context}]
+(defn ^{:stratum 0} listing [{:keys [session query] :as context} _]
   (answers/shown context (client/environments session (:cursor (request/accepted [:map [:cursor {:optional true} schema/Reference]] query)))
          environments/listing))
+
+(defn ^{:stratum 0} detail [{:keys [session] :as context} {:keys [id]}]
+  (answers/shown context (client/environment session id) environments/detail))
+
+(defn ^{:stratum 0} operation [{:keys [session] :as context} {:keys [id]}]
+  (answers/shown context (client/operation session id) operations/operation))

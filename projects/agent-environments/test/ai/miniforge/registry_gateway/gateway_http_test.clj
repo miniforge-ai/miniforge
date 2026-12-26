@@ -119,7 +119,7 @@
 
 (defn- ^{:stratum 0} token-refused
   [host scope]
-  (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
+  (http/outcome :read (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
 (defn- ^{:stratum 0} status-or-refused
   "The status of a request with no credential to the gateway at `host`, or
@@ -357,7 +357,7 @@
     (fn [gateway registry]
       (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
             content (byte-array (take layer-bytes (cycle (range -100 100))))
-            uploaded (image/upload! credential (http/uri-of (str prefix "app")) content)
+            [_ uploaded] (image/upload! credential (http/uri-of (str prefix "app")) content)
             blob (str "http://" (:host gateway) (header uploaded "Location"))]
         (testing "given a layer → it is stored whole, and its address is on the gateway"
           (is (= 201 (.statusCode uploaded)))

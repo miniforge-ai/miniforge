@@ -20,9 +20,17 @@
    missing a required field is reported as incompatible, never guessed at.
    Fields the portal does not read are ignored."
   (:require
-   [ai.miniforge.sandbox-admin.schema :as schema]))
+   [ai.miniforge.sandbox-admin.schema :as schema]
+   [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Operation
+  "GET /v1/operations/{id}"
+  [:map
+   [:operationId :uuid] [:action :string] [:state :string]
+   [:requestedAt schema/Time] [:changedAt schema/Time]
+   [:environmentId {:optional true} schema/Reference] [:reasonCode {:optional true} schema/Reference]])
 
 (def ^{:stratum 0} Capabilities
   "GET /v1/capabilities"
@@ -41,3 +49,18 @@
 (def ^{:stratum 1} Environments
   "GET /v1/environments"
   [:map [:environments [:vector EnvironmentSummary]] [:nextCursor {:optional true} schema/Reference]])
+
+(def ^{:stratum 1} Environment
+  "GET /v1/environments/{id}. `actions` lists the verbs the caller may use now."
+  (mu/merge
+   EnvironmentSummary
+   [:map
+    [:isolation [:map [:requested :string] [:observed {:optional true} :string]]]
+    [:services [:vector [:map [:name :string] [:status :string]]]]
+    [:verification :string]
+    [:data schema/Data]
+    [:previews [:vector [:map [:previewId schema/Reference] [:status :string] [:expiresAt schema/Time]
+                         [:url {:optional true} :string]]]]
+    [:cost schema/Cost]
+    [:actions [:set :string]]
+    [:operations [:vector [:map [:operationId :uuid] [:action :string] [:state :string] [:changedAt schema/Time]]]]]))

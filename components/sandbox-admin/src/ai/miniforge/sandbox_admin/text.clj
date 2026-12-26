@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.text
-  "Words and times as the portal shows them. A state this version
+  "Words, times and amounts as the portal shows them. A state this version
    does not know reads as unknown, never as healthy."
   (:require
    [ai.miniforge.messages.interface :as messages])
@@ -37,10 +37,13 @@
 (defn- ^{:stratum 0} seconds-between [^Instant start ^Instant end]
   (max 0 (.getSeconds (Duration/between start end))))
 
-(def ^{:stratum 0} stale-after
-  "An observation older than this is called stale beside its age. One dated
-   further ahead than this is not believed: the clocks disagree."
-  (Duration/ofMinutes 2))
+(defn- ^{:stratum 0} seconds-left [^Instant at time]
+  (.getSeconds (Duration/between at (Instant/parse time))))
+
+(defn- ^{:stratum 0} later?
+  "True when `end` is more than `limit` past `start`."
+  [^Duration limit ^Instant start ^Instant end]
+  (pos? (compare (Duration/between start end) limit)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -57,21 +60,23 @@
                        :else [(quot seconds 86400) :time/days])]
     (messages/t catalog unit {:n n})))
 
-(defn- ^{:stratum 1} later?
-  "True when `end` is more than `stale-after` past `start`."
-  [^Instant start ^Instant end]
-  (pos? (compare (Duration/between start end) stale-after)))
+(defn ^{:stratum 1} past?
+  "True when no whole second is left until `time`."
+  [{:keys [at]} time]
+  (not (pos? (seconds-left at time))))
+
+(defn ^{:stratum 1} stale?
+  "True when `time` cannot describe the present: too old, ahead of the clock,
+   or missing. `now` holds the time a page is made, `:at`, and the greatest
+   age an observation may have, `:stale-after`."
+  [{:keys [at stale-after]} time]
+  (or (nil? time) (later? stale-after (Instant/parse time) at) (later? stale-after at (Instant/parse time))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} stale?
-  "True when `time` cannot describe the present: too old, ahead of the clock,
-   or missing."
-  [now time]
-  (or (nil? time) (later? (Instant/parse time) now) (later? now (Instant/parse time))))
-
 (defn ^{:stratum 2} label
-  "The catalog's word for `value` in `group`, e.g. `(label :state \"ready\")`."
+  "The catalog's word for `value` in `group`, e.g. `(label :state \"ready\")`.
+   A label group's prefix holds labels only, so that no value can name other copy."
   [group value]
   (let [k (keyword (name group) (str value))]
     (if (known? k) (t k) (t :label/unknown))))
@@ -81,16 +86,28 @@
   [group value]
   (if (known? (keyword (name group) (str value))) (get tones value :neutral) :warn))
 
+(defn ^{:stratum 2} elapsed
+  "Time from the reported `start` to the instant `end`."
+  [start end]
+  (span (seconds-between (Instant/parse start) end)))
+
 (defn ^{:stratum 2} until
   "How long until `time`, or that it has passed."
-  [now time]
-  (let [left (.getSeconds (Duration/between ^Instant now (Instant/parse time)))]
-    (if (pos? left) (t :time/left {:span (span left)}) (t :time/expired))))
+  [{:keys [at] :as now} time]
+  (if (past? now time)
+    (t :time/expired)
+    (t :time/left {:span (span (seconds-left at time))})))
+
+(defn ^{:stratum 2} cost [{:keys [status amountUsd]}]
+  (if (and (contains? #{"reported" "estimated"} status) amountUsd)
+    (t (keyword "cost" status) {:amount (String/format java.util.Locale/ROOT "%.2f" (object-array [(double amountUsd)]))})
+    (t :cost/unknown)))
 
 (defn ^{:stratum 2} age
   "How old an observation is; says so when it is stale or there is none."
-  [now time]
+  [{:keys [at stale-after]} time]
   (cond
     (nil? time) (t :time/never-observed)
-    (later? now (Instant/parse time)) (t :time/ahead)
-    :else (t (if (later? (Instant/parse time) now) :time/stale :time/observed) {:span (span (seconds-between (Instant/parse time) now))})))
+    (later? stale-after at (Instant/parse time)) (t :time/ahead)
+    :else (t (if (later? stale-after (Instant/parse time) at) :time/stale :time/observed)
+             {:span (span (seconds-between (Instant/parse time) at))})))

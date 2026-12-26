@@ -25,6 +25,6 @@
 
 (defn ^{:stratum 0} problem [{:keys [scope]} kind]
   (parts/page
-   {:scope scope :title (t kind)}
+   {:scope scope :title (t kind) :problem (name kind)}
    (parts/notice :bad (t (keyword "problem-help" (name kind))))
    (when scope [:p [:a {:href "/"} (t :nav/environments)]])))
