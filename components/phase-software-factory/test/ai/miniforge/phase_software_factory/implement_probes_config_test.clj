@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.implement-probes-config-test
-  "Implement's probe deadline comes only from
+  "Implement's probe deadlines come only from
    config/phase/implement-probes.edn: a missing key or a bad value is
    refused."
   (:require
@@ -27,13 +27,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} test-the-shipped-deadline-is-the-one-loaded
-  (testing "given the shipped file → its value, checked, is the one loaded"
+  (testing "given the shipped file → its values, checked, are the ones loaded"
     (is (= (config/load-config-resource sut/config-path) sut/probes))
-    (is (pos-int? (:implement/capsule-git-timeout-ms sut/probes)))))
+    (is (pos-int? (:implement/capsule-git-timeout-ms sut/probes)))
+    (is (pos-int? (:implement/host-git-timeout-ms sut/probes)))))
 
 (deftest ^{:stratum 0} test-a-missing-or-bad-deadline-is-refused
-  (testing "given a deadline of 1 ms → taken"
-    (is (= {:implement/capsule-git-timeout-ms 1} (sut/configured-probes {:implement/capsule-git-timeout-ms 1}))))
-  (testing "given no deadline, or one that is not a positive whole number → refused"
-    (doseq [probes (cons {} (map #(hash-map :implement/capsule-git-timeout-ms %) [0 -1 1.5 "60000" nil]))]
-      (is (thrown? Exception (sut/configured-probes probes)) (pr-str probes)))))
+  (let [good {:implement/capsule-git-timeout-ms 1 :implement/host-git-timeout-ms 1}]
+    (testing "given deadlines of 1 ms → taken"
+      (is (= good (sut/configured-probes good))))
+    (doseq [k (keys good)]
+      (testing (str "given no " k ", or one that is not a positive whole number, the other set → refused")
+        (doseq [probes (cons (dissoc good k) (map #(assoc good k %) [0 -1 1.5 "60000" nil]))]
+          (is (thrown? Exception (sut/configured-probes probes)) (pr-str probes)))))))

@@ -18,7 +18,7 @@
 (ns ai.miniforge.phase-software-factory.implement-context-source-integration-test
   "Where a governed implement takes its context pack from, with a real
    host git repository as the placeholder worktree and a fake capsule exec
-   that answers rev-parse and status and runs every other command, `git
+   that answers status and runs every other command, `git
    hash-object` and the capsule reader's script included, with `sh -c` in
    a temporary capsule checkout. The component test stubs the host's git,
    the capsule's hashes and the reader; this one runs them."
@@ -67,8 +67,8 @@
   [head]
   (fn [_executor _env-id command {:keys [workdir]}]
     (cond
-      (= command "git rev-parse HEAD")   {:ok? true :data {:exit-code 0 :stdout (str head "\n")}}
-      (= command "git status --porcelain") {:ok? true :data {:exit-code 0 :stdout ""}}
+      (= command "git status --porcelain=v2 --branch")
+      {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n")}}
       :else
       (let [{:keys [exit out]} (shell/sh "sh" "-c" command
                                          :dir workdir :env (release-executor/local-git-env))]
@@ -140,8 +140,8 @@
         (let [dir (temp-dir)]
           (try (is (nil? (impl-context/host-head dir)))
                (finally (delete-tree! dir)))))
-      (testing "given a repository with no commit, where rev-parse prints HEAD
-                and fails → none"
+      (testing "given a repository with no commit, whose status names the
+                commit `(initial)` → none"
         (let [dir (temp-dir)]
           (try (git! dir "init" "-q")
                (is (nil? (impl-context/host-head dir)))

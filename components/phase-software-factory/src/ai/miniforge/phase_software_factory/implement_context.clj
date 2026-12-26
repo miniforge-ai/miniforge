@@ -39,7 +39,6 @@
    [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.repo-index.interface :as repo-index]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
-   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
@@ -227,14 +226,20 @@
 
 (defn ^{:stratum 0} host-git
   "The trimmed output of git with ARGS in the host worktree at
-   WORKTREE-PATH, or nil when it exits non-zero or throws. git runs with
+   WORKTREE-PATH, run with `release-executor/run-bounded` within
+   :implement/host-git-timeout-ms, or nil when it exits non-zero, runs past
+   that deadline or throws. An interrupt is rethrown. git runs with
    `release-executor/local-git-env`: a git hook exports GIT_DIR and
    GIT_WORK_TREE, and a git that inherits them reads the hook's
-   repository instead."
+   repository instead. fsmonitor is off: the worktree shares the host
+   checkout's config, and `status` would start the program it names."
   [worktree-path & args]
   (try+
-    (let [{:keys [exit out]} (apply shell/sh "git" "-C" (str worktree-path)
-                                    (concat args [:env (release-executor/local-git-env)]))]
+    (let [{:keys [exit out interrupted?]}
+          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false"] args)
+                                        {:env        (release-executor/local-git-env)
+                                         :timeout-ms (:implement/host-git-timeout-ms probes-config/probes)})]
+      (when interrupted? (cleanup/propagate! (InterruptedException.)))
       (when (zero? exit) (str/trim out)))
     (catch Object _
       (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
@@ -261,16 +266,24 @@
         (or (:existing-files pack-ctx)
             (phase/load-files-in-scope worktree-path files-in-scope)))))
 
+(defn ^{:stratum 0} clean-commit
+  "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
+   names, or nil when it lists a change, names no commit (`(initial)`, or
+   no branch.oid line), or is nil."
+  [status]
+  (when status
+    (let [lines (str/split-lines status)]
+      (when (every? #(str/starts-with? % "# ") lines)
+        (some #(second (re-matches #"# branch\.oid ([0-9a-f]+)" %)) lines)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} capsule-head
   "The commit `capsule`'s checkout is at, or nil when it holds uncommitted
-   changes or git fails there."
+   changes or git fails there. One status gives both, so a commit between
+   two probes cannot pair one commit with another's status."
   [capsule]
-  (let [head   (capsule-git capsule "git rev-parse HEAD")
-        status (capsule-git capsule "git status --porcelain")]
-    (when (= "" status)
-      (not-empty head))))
+  (clean-commit (capsule-git capsule "git status --porcelain=v2 --branch")))
 
 (defn ^{:stratum 1} host-head
   "The commit the host worktree at `worktree-path` is checked out at, or
@@ -278,8 +291,7 @@
    pack reads only the commit's tracked files (`repo-index/build-index`
    lists HEAD's tree), so an untracked file does not count."
   [worktree-path]
-  (when (= "" (host-git worktree-path "status" "--porcelain" "--untracked-files=no"))
-    (not-empty (host-git worktree-path "rev-parse" "HEAD"))))
+  (clean-commit (host-git worktree-path "status" "--porcelain=v2" "--branch" "--untracked-files=no")))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the

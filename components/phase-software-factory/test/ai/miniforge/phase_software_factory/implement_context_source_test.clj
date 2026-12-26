@@ -27,7 +27,6 @@
    projects/miniforge reads a real host repository and runs the reader's
    script."
   (:require
-   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.agent.interface :as agent]
@@ -59,35 +58,38 @@
   "The id for other bytes at src/a.clj, as a host checkout filter leaves."
   (apply str (repeat 40 "d")))
 
+(defn- ^{:stratum 0} status-at
+  "`git status --porcelain=v2 --branch` output for a checkout at `head`
+   whose changed entries are `entries`, a string, empty when clean."
+  [head entries]
+  (str "# branch.oid " head "\n# branch.head main" (when (seq entries) (str "\n" entries))))
+
 (defn- ^{:stratum 0} host-git-at
   "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
-   files hash to BLOBS and whose porcelain status is STATUS, clean by
-   default. A nil for any is a git that fails."
-  [head blobs & {:keys [status] :or {status ""}}]
+   files hash to BLOBS and whose status lists ENTRIES (`status-at`), clean
+   by default. A nil HEAD or BLOBS is a git that fails."
+  [head blobs & {:keys [entries] :or {entries ""}}]
   (fn [_worktree-path & args]
     (case (first args)
-      "rev-parse"   head
       "hash-object" blobs
-      "status"      status
+      "status"      (when head
+                      (str "# branch.oid " head "\n# branch.head main" (when (seq entries) (str "\n" entries))))
       nil)))
 
 (defn- ^{:stratum 0} capsule
-  "A fake capsule exec at commit `head`, with `status` its porcelain status
-   and `blobs` the ids its files hash to, src/a.clj's by default. A nil
-   `head` makes rev-parse fail, and a nil `blobs` hash-object. Records
-   each command in `calls`. It answers as `dag-executor/execute!` does:
-   an ok result with the exit code and output."
-  [calls head status & {:keys [blobs] :or {blobs blob-a}}]
+  "A fake capsule exec at commit `head`, whose status lists `entries`
+   (`status-at`), and `blobs` the ids its files hash to, src/a.clj's by
+   default. A nil `head` makes status fail, and a nil `blobs` hash-object.
+   Records each command in `calls`. It answers as `dag-executor/execute!`
+   does: an ok result with the exit code and output."
+  [calls head entries & {:keys [blobs] :or {blobs blob-a}}]
   (fn [_executor _env-id command _opts]
     (swap! calls conj command)
     (cond
-      (= command "git rev-parse HEAD")
+      (= command "git status --porcelain=v2 --branch")
       (if head
-        {:ok? true :data {:exit-code 0 :stdout (str head "\n")}}
+        {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n" entries)}}
         {:ok? true :data {:exit-code 128 :stdout ""}})
-
-      (= command "git status --porcelain")
-      {:ok? true :data {:exit-code 0 :stdout status}}
 
       (str/starts-with? command "git hash-object --no-filters -- ")
       (if blobs
@@ -149,7 +151,10 @@
    pack was built."
   [ctx host & {:keys [host-blobs pack] :or {host-blobs blob-a pack host-pack}}]
   (let [built? (atom false)]
+    ;; The guidance addendum parses the standards pack on every entry,
+    ;; about 20 ms; these tests do not read it.
     (with-redefs [impl-context/host-git (host-git-at host host-blobs)
+                  phase/load-guidance-addendum (constantly nil)
                   impl-context/build-context-pack
                   (fn [_ _]
                     (reset! built? true)
@@ -166,6 +171,7 @@
   (let [logged (atom [])
         enter (fn [ctx]
                 (with-redefs [impl-context/host-git (host-git-at host-sha nil)
+                              phase/load-guidance-addendum (constantly nil)
                               agent/create-implementer (fn [_] {:type :mock-implementer})
                               agent/invoke (fn [_ _ _]
                                              (response/success {:code/files []} {:tokens 1 :duration-ms 1}))
@@ -196,16 +202,28 @@
         (is (= :capsule (:execution/context-source entry)))
         (is (not (contains? entry :execution/pack-context)))))))
 
+(deftest ^{:stratum 1} test-a-status-gives-its-commit-only-when-clean
+  (testing "given a clean status → its commit"
+    (is (= host-sha (impl-context/clean-commit (status-at host-sha "")))))
+  (testing "given a changed entry, a repository with no commit, no branch.oid line, or no status → none"
+    (doseq [status [(status-at host-sha "1 .M N... 100644 100644 100644 c c src/a.clj")
+                    "# branch.oid (initial)\n# branch.head main" "# branch.head main" "" nil]]
+      (is (nil? (impl-context/clean-commit status)) (pr-str status)))))
+
 (deftest ^{:stratum 1} test-the-host-git-runs-without-the-hook-s-repository
-  (testing "given a git hook's GIT_DIR in the environment → host git runs with
-            `release-executor/local-git-env`, which drops it"
-    (let [seen (atom nil)]
-      (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
-                    shell/sh (fn [& args]
-                               (reset! seen args)
-                               {:exit 0 :out (if (some #{"status"} args) "" (str host-sha "\n"))})]
-        (is (= host-sha (impl-context/host-head "/host/worktree")))
-        (is (= {"PATH" "/usr/bin"} (second (drop-while #(not= :env %) @seen))))))))
+  (let [seen (atom nil)]
+    (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
+                  release-executor/run-bounded (fn [args opts]
+                                                 (reset! seen [args opts])
+                                                 {:exit 0 :out (str (status-at host-sha "") "\n")})]
+      (is (= host-sha (impl-context/host-head "/host/worktree")))
+      (testing "given a git hook's GIT_DIR in the environment → host git runs with
+                `release-executor/local-git-env`, which drops it"
+        (is (= {"PATH" "/usr/bin"} (:env (second @seen)))))
+      (testing "given the worktree's shared config → fsmonitor off, so status starts no program it names"
+        (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false" "status"] (take 6 (first @seen)))))
+      (testing "given the same → implement-probes.edn's host deadline"
+        (is (= (:implement/host-git-timeout-ms probes-config/probes) (:timeout-ms (second @seen))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -235,15 +253,17 @@
 (deftest ^{:stratum 2} test-a-commit-either-side-cannot-read-is-not-equal
   (testing "given a host worktree git cannot read, as a placeholder with no base commit → the capsule"
     (is (= :capsule (source nil (capsule (atom []) host-sha "")))))
-  (testing "given a capsule whose rev-parse fails → the capsule"
+  (testing "given a capsule whose status fails → the capsule"
     (is (= :capsule (source host-sha (capsule (atom []) nil "")))))
   (testing "given a capsule with uncommitted changes, which holds more than its commit → the capsule"
-    (is (= :capsule (source host-sha (capsule (atom []) host-sha " M src/a.clj\n")))))
+    (is (= :capsule (source host-sha (capsule (atom []) host-sha "1 .M N... 100644 100644 100644 c c src/a.clj"))))
+    (is (= :capsule (source host-sha (capsule (atom []) host-sha "? src/new.clj")))))
   (testing "given a capsule exec that throws → the capsule"
     (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {})))))))
   (testing "given a host worktree with a tracked file changed, which its map and
             index would count → the capsule"
-    (with-redefs [impl-context/host-git (host-git-at host-sha nil :status " M src/b.clj")]
+    (with-redefs [impl-context/host-git (host-git-at host-sha nil
+                                                     :entries "1 .M N... 100644 100644 100644 c c src/b.clj")]
       (is (= :capsule (impl-context/context-source
                        (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))))))
 
@@ -256,7 +276,13 @@
       (is (= :capsule (source host-sha exec))))
     (testing "given the same → each probe asked for implement-probes.edn's deadline"
       (is (seq @opts))
-      (is (every? #(= (:implement/capsule-git-timeout-ms probes-config/probes) (:timeout-ms %)) @opts)))))
+      (is (every? #(= (:implement/capsule-git-timeout-ms probes-config/probes) (:timeout-ms %)) @opts)))
+    (testing "given a host git stopped at its deadline, as a stalled checkout filter is → no match"
+      (with-redefs [release-executor/run-bounded (constantly {:exit 124 :out "" :timed-out? true})]
+        (is (nil? (impl-context/host-head "/host/worktree")))))
+    (testing "given a host git that exits non-zero, whatever it printed → no commit"
+      (with-redefs [release-executor/run-bounded (constantly {:exit 128 :out (status-at host-sha "")})]
+        (is (nil? (impl-context/host-head "/host/worktree")))))))
 
 (deftest ^{:stratum 2} test-a-governed-pack-is-checked-again-before-reuse
   (let [cached #(assoc (governed-ctx "/host/worktree" %)
@@ -329,7 +355,15 @@
       (is (= [:interrupted true] (outcome #(source host-sha (fn [& _] (interrupt)))))))
     (testing "given a host git that throws an ex-info caused by an interrupt → the same"
       (is (= [:interrupted true]
-             (outcome #(with-redefs [shell/sh (fn [& _] (interrupt))]
+             (outcome #(with-redefs [release-executor/run-bounded (fn [& _] (interrupt))]
+                         (impl-context/host-head "/host/worktree"))))))
+    (testing "given a host git that `run-bounded` ended at an interrupt, the
+              thread's flag set → the interrupt propagates, not a failed probe"
+      (is (= [:interrupted true]
+             (outcome #(with-redefs [release-executor/run-bounded
+                                     (fn [& _]
+                                       (.interrupt (Thread/currentThread))
+                                       {:exit release-executor/interrupted-exit-code :out "" :interrupted? true})]
                          (impl-context/host-head "/host/worktree"))))))
     (testing "given a capsule exec that returns a result with the thread's interrupt
               flag set, as the command transport does → the interrupt propagates"
@@ -339,10 +373,11 @@
                                           {:ok? false :error {:message "interrupted"}}))))))
     (testing "given a capsule exec or a host git that throws an Error → it propagates"
       (is (thrown? StackOverflowError (source host-sha (fn [& _] (throw (StackOverflowError.))))))
-      (is (thrown? StackOverflowError (with-redefs [shell/sh (fn [& _] (throw (StackOverflowError.)))]
+      (is (thrown? StackOverflowError (with-redefs [release-executor/run-bounded
+                                                    (fn [& _] (throw (StackOverflowError.)))]
                                         (impl-context/host-head "/host/worktree")))))
     (testing "given a host git that throws an ordinary exception → none"
-      (is (nil? (with-redefs [shell/sh (fn [& _] (throw (ex-info "no git" {})))]
+      (is (nil? (with-redefs [release-executor/run-bounded (fn [& _] (throw (ex-info "no git" {})))]
                   (impl-context/host-head "/host/worktree")))))))
 
 (use-fixtures :each

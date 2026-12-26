@@ -16,10 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.implement-probes-config
-  "The deadline for implement's git probes in a governed run's capsule,
-   read from config/phase/implement-probes.edn and checked against
-   `Probes` when this namespace loads. Every key is required: the file is
-   the only place the deadline is set."
+  "The deadlines for implement's git probes in a governed run's capsule
+   and host worktree, read from config/phase/implement-probes.edn and
+   checked against `Probes` when this namespace loads. Every key is
+   required: the file is the only place the deadlines are set."
   (:require
    [ai.miniforge.config.interface :as config]
    [malli.core :as m]))
@@ -27,12 +27,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} config-path
-  "Classpath resource holding implement's probe deadline."
+  "Classpath resource holding implement's probe deadlines."
   "config/phase/implement-probes.edn")
 
 (def ^{:stratum 0} Probes
   "Every deadline is required, a positive whole number of milliseconds."
-  [:map [:implement/capsule-git-timeout-ms [:int {:min 1}]]])
+  [:map
+   [:implement/capsule-git-timeout-ms [:int {:min 1}]]
+   [:implement/host-git-timeout-ms [:int {:min 1}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -46,7 +48,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} probes
-  "Implement's probe deadline, from `config-path`. A missing or malformed
+  "Implement's probe deadlines, from `config-path`. A missing or malformed
    file throws, as `config/load-config-resource` does."
   (configured-probes (config/load-config-resource config-path)))
 
