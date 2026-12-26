@@ -261,6 +261,31 @@
             (is (= base (git clone "rev-parse" tracking)))
             (is (= branches (str/split-lines (git clone "for-each-ref" "--format=%(refname:short)" "refs/heads"))))))))))
 
+(deftest ^{:stratum 2} test-a-link-to-the-directory-keeps-its-target
+  (with-pr
+    (fn [{:keys [clone]}]
+      (let [here     (fs/path clone "here")
+            other    (str clone "-other")
+            link!    #(do (fs/delete-if-exists here) (fs/create-sym-link here %))
+            _        (link! ".githooks")
+            main     (commit! clone "a link")
+            same     (commit! clone "the link as it was")
+            _        (link! other)
+            moved    (commit! clone "another link")
+            propose! #(git clone "push" "-q" "origin" (str % ":refs/heads/" head-branch) "-f")]
+        (git clone "reset" "-q" "--hard" main)
+        (git clone "worktree" "add" "-q" "--detach" other main)
+        (testing "given a path through a link that the PR points at another work tree → nil, the reason, and the other one stays where it is"
+          (propose! moved)
+          (refused nil (str "leads to " (fs/canonicalize other)) #(sut/checkout-pr! (str here) pr-7 (head-at moved)))
+          (is (= [main ""] [(git other "rev-parse" "HEAD") (git other "branch" "--show-current")]))
+          (is (= "main" (git clone "for-each-ref" "--format=%(refname:short)" "refs/heads"))))
+        (git clone "checkout" "-q" "main")
+        (testing "given a path through a link that the PR leaves alone → the PR's branch is checked out"
+          (propose! same)
+          (is (= {:result head-branch :printed ""} (checkout (str here) same)))
+          (is (= same (git clone "rev-parse" "HEAD"))))))))
+
 (deftest ^{:stratum 2} test-an-ignored-file-is-kept
   (doseq [[given local-at] [["no local branch" (constantly nil)] ["one behind the PR" :base] ["one at the PR's head" :head]]]
     (with-pr

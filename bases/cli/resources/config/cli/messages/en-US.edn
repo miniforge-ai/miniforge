@@ -990,6 +990,7 @@
   :pr/checkout-config-hooks   "Stopped, since git could run a hook. {error}"
   :pr/checkout-config-file    "Stopped, since git takes config from {file}, which a PR can change."
   :pr/checkout-config-work-tree "Stopped, since git's config puts the work tree at {path}."
+  :pr/checkout-other-directory "Stopped, since {path} now leads to {now}."
   :pr/checkout-other-remote   "The URLs of the remote {remote} do not all name github.com's {repository}, the PR's repository."
   :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
   :pr/checkout-alias          "Local branch {branch} only points to another branch. It was left as it is."

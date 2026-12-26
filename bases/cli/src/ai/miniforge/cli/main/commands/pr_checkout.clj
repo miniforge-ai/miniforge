@@ -26,6 +26,7 @@
    [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [babashka.fs :as fs]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -58,11 +59,16 @@
 
 (defn- ^{:stratum 0} check-out!
   "Run git's checkout with `args` in `dir`. It leaves submodules and ignored
-   files alone. Then check the config again: another branch or other files
-   can change it. Returns nil, after printing why, when either fails."
+   files alone. Then check what other files or another branch can change:
+   which directory `dir` leads to, when it goes through a link, and the
+   config. Returns nil, after printing why, when any of this fails."
   [dir & args]
-  (when (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args))
-    (command/safe-config? dir)))
+  (let [place (fs/canonicalize dir)]
+    (when (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args))
+      (let [now (fs/canonicalize dir)]
+        (if (= place now)
+          (command/safe-config? dir)
+          (display/print-error (messages/t :pr/checkout-other-directory {:path dir :now now})))))))
 
 (defn- ^{:stratum 0} record!
   "Move `dir`'s record of an origin branch, `ref`, from `old` to `commit`,

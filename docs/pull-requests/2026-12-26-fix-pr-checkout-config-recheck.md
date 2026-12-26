@@ -32,18 +32,22 @@ That PR was at the size limit, and nothing calls the namespace before
 4. The local branch can be a symbolic ref. The fetch that moves it then moves the
    branch it points to, even when another work tree has that one checked out.
 
-The review of this PR found two more, reproduced the same way.
+The review of this PR found three more, reproduced the same way.
 
 1. The file of case 2 can set `core.worktree`. Git then reports another directory as
    the work tree, and the check took that for the place a PR can write to.
 2. A path can enter the work tree through a link elsewhere and leave it again
    through a link in it. Neither its first form nor its last is in the work tree.
+3. The directory given can itself be a path through a link that the repository
+   holds. The PR can point that link at another work tree. The second check then
+   looked at that one, and the PR's branch was checked out there.
 
 ## Changes in Detail
 
-1. **`check-out!`** checks the config after git's checkout, and fails when that
-   check fails. All three checkouts go through it, so cases 1 to 3 stop before the
-   next git command that could act on the config.
+1. **`check-out!`** checks two things after git's checkout, and fails when either
+   check fails: that the directory still leads to the same place, and the config.
+   All three checkouts go through it, so cases 1 to 3, and a link that moved, stop
+   before the next git command.
 2. **`movable?`** refuses a symbolic ref, also one whose target does not exist. It
    now answers for a missing branch too, which `checkout-pr!` asked separately.
 3. **`safe-config?`** follows a config file's path one name at a time, links and `..`
@@ -60,19 +64,21 @@ The review of this PR found two more, reproduced the same way.
 
 A repository whose own config sets `core.worktree` to another directory is refused.
 
+So is a PR that points the link at another directory of the same work tree.
+
 When the check after a checkout refuses, the work tree stays at the PR's commit.
 Going back would need git to run with the config that was refused. That config
 also applies to the operator's next git command there.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test.clj` covers the six cases, and what is allowed: a
-   `.git` that is a link, an include that leads back into `.git`, and another work
-   tree of the same clone. The tests fail with #3458's code, and those for the last
-   two cases also fail with the first commit of this PR. The one with a path of
-   exactly 40 links fails with the second.
-2. All 15 tests of the file pass under Babashka with Git 2.48.1.
-3. 30 changes that each break one part of this fix were tried. The tests caught
+1. `pr_checkout_integration_test.clj` covers the seven cases, and what is allowed:
+   a `.git` that is a link, an include that leads back into `.git`, another work
+   tree of the same clone, and a link that the PR leaves alone. The tests fail with
+   #3458's code. Those for the three cases found here also failed with the code
+   that was reviewed, and so did the one with a path of exactly 40 links.
+2. All 16 tests of the file pass under Babashka with Git 2.48.1.
+3. 33 changes that each break one part of this fix were tried. The tests caught
    every one.
 
 ## Deployment Plan
