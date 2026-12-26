@@ -1,0 +1,136 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-one-task-test
+  "`dag-one-task`'s git probes run bounded, with hooks off and without the
+   calling repository's environment: a probe past its deadline, a git that
+   fails or cannot start counts as no, and an interrupt propagates. git is
+   stubbed at `release-executor/run-bounded`; the real-git cases are in
+   projects/miniforge/test (dag-combined-output-integration-test)."
+  (:require
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.workflow.dag-one-task :as sut]
+   [ai.miniforge.workflow.dag-one-task-config :as probes-config]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} checkout
+  "A checkout at :base with no change and no file the index hides, and
+   :task-sha holding implement's work: what each probe prints for it, by
+   the probe's git command."
+  (let [base "1111111111111111111111111111111111111111"]
+    {:base     base
+     :task-sha "2222222222222222222222222222222222222222"
+     :answers  {"status"   (str "# branch.oid " base "\n# branch.head main\n")
+                "ls-files" "H src/a.clj\n"
+                "log"      "implement\n"}}))
+
+(defn ^{:stratum 0} probe
+  "The probe ARGV runs: the first of status, ls-files and log in it."
+  [argv]
+  (some #{"status" "ls-files" "log"} argv))
+
+(defn ^{:stratum 0} clearing-interrupt
+  "Call F, then clear the thread's interrupt flag, returning whether it
+   was set and what F returned or threw."
+  [f]
+  (let [outcome (try {:value (f)} (catch Throwable t {:thrown t}))]
+    (assoc outcome :flag? (Thread/interrupted))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} answering
+  "A `run-bounded` stub that gives each probe its `checkout` answer,
+   except that the probe named OVERRIDE returns what RESULT gives."
+  [override result]
+  (fn [argv _opts]
+    (let [p (probe argv)]
+      (if (= p override)
+        (result)
+        {:exit 0 :out (get-in checkout [:answers p]) :err ""}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-each-probe-runs-bounded-without-the-hook-s-repository
+  (let [{:keys [base task-sha]} checkout
+        prefix (into ["git" "-C" "/w"] pr-lifecycle/hooks-disabled-git-args)
+        calls  (atom [])]
+    (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
+                  release-executor/run-bounded   (fn [argv opts]
+                                                   (swap! calls conj [argv opts])
+                                                   ((answering nil nil) argv opts))]
+      (testing "given a clean checkout at the base and implement's commit → one task"
+        (is (true? (sut/verified-tree? "/w" task-sha base))))
+      (testing "given each probe → git in the worktree, hooks off, then the probe's own arguments"
+        (is (= [(into prefix sut/status-args) (into prefix sut/index-args) (into prefix (sut/phases-args task-sha))]
+               (mapv first @calls))))
+      (testing "given each probe → the local git environment, no optional locks, the configured deadline"
+        (doseq [[_ opts] @calls]
+          (is (= {"PATH" "/usr/bin"} (:env opts)))
+          (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env opts)))
+          (is (= (:dag/one-task-git-timeout-ms probes-config/probes) (:timeout-ms opts))))))))
+
+(deftest ^{:stratum 2} test-a-probe-git-cannot-answer-counts-as-no
+  (let [{:keys [base task-sha answers]} checkout]
+    (doseq [p (keys answers)
+            [label result] [["past its deadline" #(hash-map :exit 124 :out "" :err "timed out" :timed-out? true)]
+                            ["exiting non-zero"  #(hash-map :exit 128 :out (get answers p) :err "fatal")]
+                            ["unable to start"   #(throw (java.io.IOException. "no git"))]]]
+      (testing (str "given the " p " probe " label " → not one task, and no interrupt")
+        (with-redefs [release-executor/run-bounded (answering p result)]
+          (let [{:keys [value thrown flag?]} (clearing-interrupt #(sut/verified-tree? "/w" task-sha base))]
+            (is (false? value))
+            (is (nil? thrown))
+            (is (false? flag?))))))))
+
+(deftest ^{:stratum 2} test-an-interrupt-during-a-probe-propagates
+  (let [{:keys [base task-sha]} checkout]
+    (doseq [[label result] [["returns interrupted"
+                             #(do (.interrupt (Thread/currentThread))
+                                  {:exit release-executor/interrupted-exit-code :out "" :err "interrupted"
+                                   :interrupted? true})]
+                            ["times out, interrupted in its cleanup"
+                             #(do (.interrupt (Thread/currentThread))
+                                  {:exit 124 :out "" :err "timed out" :timed-out? true})]
+                            ["throws an interrupt"
+                             #(throw (InterruptedException. "stopped"))]]]
+      (testing (str "given a status probe that " label " → InterruptedException, the flag still set")
+        (with-redefs [release-executor/run-bounded (answering "status" result)]
+          (let [{:keys [thrown flag?]} (clearing-interrupt #(sut/verified-tree? "/w" task-sha base))]
+            (is (instance? InterruptedException thrown))
+            (is (true? flag?))))))))
+
+(deftest ^{:stratum 2} test-work-the-checks-did-not-see-is-not-one-task
+  (let [{:keys [base task-sha answers]} checkout]
+    (doseq [[label p out] [["a change in the checkout" "status"
+                            (str (get answers "status") "1 .M N... 100644 100644 100644 a a src/a.clj\n")]
+                           ["a file the index hides"   "ls-files" "S src/a.clj\n"]
+                           ["another phase's commit"   "log"      "implement,review\n"]]]
+      (testing (str "given " label " → not one task")
+        (with-redefs [release-executor/run-bounded (answering p #(hash-map :exit 0 :out out :err ""))]
+          (is (false? (sut/verified-tree? "/w" task-sha base))))))
+    (testing "given the tasks changed nothing → one task, with no log probe"
+      (let [probes (atom [])]
+        (with-redefs [release-executor/run-bounded (fn [argv opts]
+                                                     (swap! probes conj (probe argv))
+                                                     ((answering nil nil) argv opts))]
+          (is (true? (sut/verified-tree? "/w" base base)))
+          (is (= ["status" "ls-files"] @probes)))))))
+
+(comment ::dag-one-task-test)

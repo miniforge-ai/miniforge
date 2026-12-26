@@ -22,10 +22,10 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
+   [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-combined-output :as combined]
-   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
@@ -422,13 +422,13 @@
 
 (deftest ^{:stratum 2} a-git-that-cannot-tell-lands-without-the-mark-test
   (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
-  (let [output  (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
-        run-git merge-git/run-git]
+  (let [output      (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+        run-bounded release-executor/run-bounded]
     (doseq [command ["status" "ls-files" "log"]]
       (testing (str "given a git whose " command " fails → the work lands, unmarked")
-        (with-redefs [merge-git/run-git (fn [dir & args]
-                                          (cond-> (apply run-git dir args)
-                                            (some #{command} args) (assoc :exit 128)))]
+        (with-redefs [release-executor/run-bounded (fn [argv opts]
+                                                     (cond-> (run-bounded argv opts)
+                                                       (some #{command} argv) (assoc :exit 128)))]
           (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))
         (is (= "c\n" (repo-file "src/c.txt")))
         (fs/delete (fs/file *repo* "src/c.txt"))))))
