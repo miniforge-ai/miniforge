@@ -24,8 +24,8 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config]
-   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
    [ai.miniforge.workflow.runner-environment :as env]
    [ai.miniforge.workflow.runner-preparation :as sut]))
 
@@ -45,7 +45,6 @@
    pre-acquired environment, or the stub's ::stop."
   [opts]
   (with-redefs [config/user-config-requires-governed? (constantly false)
-                dag/executor-type                     :type
                 env/dag-executor-fns                  (fn [] (throw (ex-info "stop" {:anomaly/category ::stop})))]
     (try
       (let [[acquired _] (sut/acquire-environment {:workflow/id "wf-1"} {} (merge {:repo-path "."} opts))]
@@ -55,16 +54,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} governed-runs-with-codex-network-access-are-refused-test
-  (testing "a governed run whose client has network access is refused before acquisition"
+(deftest ^{:stratum 1} test-governed-runs-with-codex-network-access-are-refused
+  (testing "given a governed run whose client has network access → refused before acquisition"
     (is (= :anomalies/forbidden (acquire {:execution-mode :governed
                                           :llm-backend (codex-client true)}))))
-  (testing "a pre-acquired capsule does not exempt it"
+  (testing "given a pre-acquired capsule → refused all the same"
     (is (= :anomalies/forbidden (acquire {:execution-mode :governed
-                                          :executor {:type :docker}
+                                          :executor (env-fixtures/task-executor :docker)
                                           :environment-id "e"
                                           :llm-backend (codex-client true)}))))
-  (testing "the refusal names the config key"
+  (testing "given the refusal → it names the config key"
     (let [data (try (env/refuse-network-access-when-governed! "wf-1" :governed true)
                     nil
                     (catch clojure.lang.ExceptionInfo e (ex-data e)))]

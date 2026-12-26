@@ -304,7 +304,9 @@ Where miniforge sends the events it must keep outside its own process.
    check that did not run, are unrun and keep the gate from passing.
 6. A need whose fixture the suite does not run yet has one unrun criterion,
    so no target passes before the suite covers every need. Today it runs
-   the fixtures for key custody and the audit sink.
+   the fixtures for the ledger store, publication storage, key custody and
+   the audit sink. The cluster, the image registry and the artifact store
+   are still to join.
 7. Each result names its adapter, and records whether that is a miniforge
    local adapter or the target owner's. A run against local adapters
    qualifies the local target only.
