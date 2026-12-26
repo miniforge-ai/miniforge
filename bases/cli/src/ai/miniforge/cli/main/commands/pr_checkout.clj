@@ -16,34 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-checkout
-  "PR checkout and push operations using native git with hooks unconditionally
-   disabled via pr-lifecycle/hooks-disabled-git-args.
-
-   Simple vs easy:
-   - Simple: three public functions, zero global state; hooks disabled in
-     exactly one place (the git! helper); gh used only for read-only lookups;
-     checkout policy expressed as a cond with let-bound predicates.
-   - Easy: would call `gh pr checkout` directly — one call, but runs all git
-     hooks and couples the caller to gh for a mutating operation.
-
-   Layers:
-   - Stratum 0: git! helper, gh-pr-cross-repository
-   - Stratum 1: checkout-pr!, push!
-
-   State/concurrency: none. All functions operate on a git working directory
-   supplied by the caller, who is responsible for serialising concurrent git
-   operations in the same worktree.
-
-   Policy — hooks disabled unconditionally: the PR's own .githooks/ trees are
-   agent output and must never execute on the host during checkout or push.
-   core.hooksPath=/dev/null (embedded in pr-lifecycle/hooks-disabled-git-args)
-   overrides any core.hooksPath the clone's config declares."
+  "Checks out a PR in the operator's checkout, and pushes from it, with git
+   hooks off. A PR can add a hook file, and with a relative
+   `core.hooksPath` git would run it during `gh pr checkout` or a plain
+   `git push`. gh is used only to look things up."
   (:require
-   [babashka.process :as process]
-   [clojure.string :as str]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [babashka.process :as process]
+   [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -57,25 +39,19 @@
   (apply process/sh {:dir (str dir)}
          "git" (concat pr-lifecycle/hooks-disabled-git-args args)))
 
-(defn ^{:stratum 0} gh-pr-cross-repository
-  "Return true when PR `pr-number` in the repo at `dir` originates from a
-   fork, false when it is same-repository, nil when gh fails or the
-   response is not a recognisable boolean."
-  [dir pr-number]
+(defn- ^{:stratum 0} git
+  "The command line that runs git with `args` and hooks off."
+  [& args]
+  (into ["git"] cat [pr-lifecycle/hooks-disabled-git-args args]))
+
+(defn- ^{:stratum 0} run-command
+  "Run `command`, a vector, in `dir` and return its `:exit`, `:out` and
+   `:err`. When it cannot start, `:exit` is nil and `:err` says why."
+  [dir command]
   (try+
-   (let [r (process/sh {:dir (str dir)}
-                       "gh" "pr" "view" (str pr-number)
-                       "--json" "isCrossRepository"
-                       "--jq" ".isCrossRepository")]
-     (when (zero? (:exit r))
-       (case (str/trim (str (:out r "")))
-         "true"  true
-         "false" false
-         nil)))
-   (catch Object _
-     (display/print-error
-      (messages/t :pr/cross-repository-check-failed {:n pr-number}))
-     nil)))
+   (apply process/sh {:dir (str dir)} command)
+   (catch java.io.IOException e
+     {:exit nil :out "" :err (ex-message e)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -166,12 +142,32 @@
      (display/print-error (messages/t :pr/checkout-failed {:n pr-number}))
      nil)))
 
-(defn ^{:stratum 1} push!
-  "Push the current branch with git hooks disabled.
-   Returns true on success, false on any failure."
+(defn- ^{:stratum 1} run-or-report
+  "What `command` prints in `dir` when it exits 0. Otherwise prints its
+   error and returns nil."
+  [dir command]
+  (let [{:keys [exit out err]} (run-command dir command)]
+    (if (= 0 exit)
+      out
+      (do (display/print-error
+           (messages/t :pr/command-failed {:program (first command)
+                                           :error   (str/trim (str err out))}))
+          nil))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} gh-pr-cross-repository
+  "Whether the head branch of PR `pr-number` of the repository at `dir` is
+   in another repository (a fork's PR), as gh tells it: true, false, or nil
+   when gh fails or answers neither."
+  [dir pr-number]
+  (when-let [answer (run-or-report dir ["gh" "pr" "view" (str pr-number)
+                                        "--json" "isCrossRepository"
+                                        "--jq" ".isCrossRepository"])]
+    (get {"true" true "false" false} (str/trim answer))))
+
+(defn ^{:stratum 2} push!
+  "Run `git push` in `dir` with hooks off. Returns whether git pushed,
+   after printing its error when it did not."
   [dir]
-  (try+
-   (zero? (:exit (git! dir "push")))
-   (catch Object _
-     (display/print-error (messages/t :pr/push-failed))
-     false)))
+  (some? (run-or-report dir (git "push"))))

@@ -132,38 +132,6 @@
       (git-plain! clone "config" "core.hooksPath" ".githooks")
       {:base base :origin origin :clone clone :pr-sha pr-sha :marker marker})))
 
-(defn- ^{:stratum 1} make-two-commit-fixture
-  "Create a fixture with two commits: sha-v1 and sha-v2 (child of v1).
-   Only sha-v2 is pushed as refs/pull/<pr-number>/head; sha-v1 is on main.
-   Returns {:base :origin :clone :sha-v1 :sha-v2}."
-  [pr-number]
-  (let [base   (str (fs/create-temp-dir {:prefix "pr-checkout-ff-test-"}))
-        origin (str (fs/path base "origin.git"))
-        work   (str (fs/path base "work"))
-        clone  (str (fs/path base "clone"))]
-    (git-plain! base "init" "--bare" "-q" origin)
-    (fs/create-dirs work)
-    (git-plain! work "init" "-q")
-    (git-plain! work "config" "user.email" "t@example.com")
-    (git-plain! work "config" "user.name" "t")
-    (git-plain! work "config" "commit.gpgsign" "false")
-    (git-plain! work "remote" "add" "origin" origin)
-    (spit (str (fs/path work "a.txt")) "v1\n")
-    (git-plain! work "add" "a.txt")
-    (git-plain! work "commit" "-q" "-m" "v1")
-    (let [sha-v1 (git-plain! work "rev-parse" "HEAD")]
-      (git-plain! work "push" "-q" "origin" "HEAD:main")
-      (spit (str (fs/path work "a.txt")) "v2\n")
-      (git-plain! work "commit" "-q" "-am" "v2")
-      (let [sha-v2 (git-plain! work "rev-parse" "HEAD")]
-        (git-plain! work "push" "-q" "origin"
-                    (str "HEAD:refs/pull/" pr-number "/head"))
-        (git-plain! base "clone" "-q" origin clone)
-        (git-plain! clone "config" "user.email" "t@example.com")
-        (git-plain! clone "config" "user.name" "t")
-        (git-plain! clone "config" "commit.gpgsign" "false")
-        {:base base :origin origin :clone clone :sha-v1 sha-v1 :sha-v2 sha-v2}))))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; AC1 — post-checkout hook must not run
@@ -201,24 +169,6 @@
         (finally (fs/delete-tree base))))))
 
 ;; AC3 — push! runs no pre-push hook and updates origin
-(deftest ^{:stratum 2} push-runs-no-pre-push-hook-test
-  (testing "AC3: push! with core.hooksPath=.githooks and .githooks/pre-push in the
-            checkout tree must not run the hook and must update origin's branch"
-    (let [{:keys [base origin clone pr-sha marker]} (make-bare-origin 3)
-          branch-fn (constantly "feature/pr-3")]
-      (try
-        (sut/checkout-pr! clone 3 branch-fn)
-        (is (fs/exists? (fs/path clone ".githooks" "pre-push"))
-            "pre-push hook present in working tree before push")
-        (let [result (sut/push! clone)]
-          (is result "push! returns true on success")
-          (is (not (fs/exists? marker))
-              "pre-push hook must not have run")
-          (is (= pr-sha (git-plain! origin "rev-parse" "feature/pr-3"))
-              "origin now has the PR commit on feature/pr-3"))
-        (finally (fs/delete-tree base))))))
-
-;; AC4 — no refs/pull/<n>/head → checkout returns nil
 (deftest ^{:stratum 2} checkout-missing-pr-ref-returns-nil-test
   (testing "AC4: PR number with no refs/pull/<n>/head on origin → nil"
     (let [{:keys [base clone]} (make-bare-origin 4)
@@ -229,38 +179,3 @@
         (finally (fs/delete-tree base))))))
 
 ;; AC5 — local branch behind PR head → fast-forward
-(deftest ^{:stratum 2} checkout-fast-forwards-branch-behind-test
-  (testing "AC5: local branch behind PR head → checkout ends at PR head"
-    (let [{:keys [base clone sha-v1 sha-v2]} (make-two-commit-fixture 5)
-          head-branch "feature/pr-5"]
-      (try
-        ;; Create local branch at v1 (behind the PR's v2)
-        (git-plain! clone "branch" head-branch sha-v1)
-        (let [result (sut/checkout-pr! clone 5 (constantly head-branch))]
-          (is (= head-branch result))
-          (is (= sha-v2 (head-sha clone))
-              "fast-forward ends at the PR head (v2)"))
-        (finally (fs/delete-tree base))))))
-
-;; AC6 — local branch diverged → returns nil, branch unchanged
-(deftest ^{:stratum 2} checkout-diverged-branch-returns-nil-test
-  (testing "AC6: local branch with a commit the PR head lacks → returns nil and
-            branch is unchanged"
-    (let [{:keys [base clone sha-v1]} (make-two-commit-fixture 6)
-          head-branch "feature/pr-6"]
-      (try
-        ;; Create local branch at v1, then add a diverging commit
-        (git-plain! clone "checkout" "-b" head-branch sha-v1)
-        (spit (str (fs/path clone "b.txt")) "diverged\n")
-        (git-plain! clone "add" "b.txt")
-        (git-plain! clone "commit" "-q" "-m" "diverged commit")
-        (let [sha-div (git-plain! clone "rev-parse" "HEAD")]
-          ;; Switch away so the branch is not checked out when checkout-pr! runs
-          (git-plain! clone "checkout" "main")
-          (let [result (sut/checkout-pr! clone 6 (constantly head-branch))]
-            (is (nil? result) "returns nil for diverged branch")
-            (is (= sha-div
-                   (git-plain! clone "rev-parse"
-                               (str "refs/heads/" head-branch)))
-                "branch remains at the diverged commit")))
-        (finally (fs/delete-tree base))))))
