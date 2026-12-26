@@ -40,5 +40,18 @@
         (anomaly/anomaly :invalid-input (translate :invalid) {}))
     (anomaly/anomaly :unsupported (translate :unsupported) {})))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} decode-bound-event
+  "Match an observation to the trusted lifecycle context. Supply tenant and
+   operation as UUID strings in :tenant and :operation. Provide :producer,
+   :source, :target and :generation. Use nil for absent source, target or
+   lease generation. Authorize separately."
+  [version limit expected data]
+  (anomaly/let-ok [event (decode-event version limit data)]
+    (if (observation/matches? expected event)
+      event
+      (anomaly/anomaly :invalid-input (translate :invalid) {}))))
+
 (comment
   (decode-event "1.0" 1024 (byte-array 0)))

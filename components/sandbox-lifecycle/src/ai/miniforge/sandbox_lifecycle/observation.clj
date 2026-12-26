@@ -45,6 +45,13 @@
           (or (not= "sandbox.usage" (get event "type"))
               (neg? (compare (registry/utc (get payload "start")) (registry/utc (get payload "end")))))))))
 
+(defn ^{:stratum 0} matches? [expected event]
+  (and (map? expected) (not (record? expected)) (= 6 (count expected))
+       (= {:tenant (event "tenantId") :operation (event "operationId") :producer (event "producer")
+           :source (event "sourceEnvironmentId") :target (event "environmentId")
+           :generation (event "leaseGeneration")}
+          (into {} expected))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} parse [bytes]
