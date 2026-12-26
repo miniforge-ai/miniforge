@@ -20,8 +20,9 @@
    host worktree is a placeholder cut on the host; implement builds its
    context pack there only when it is at the commit the capsule's clean
    workspace is at, and otherwise reads the files in scope from the
-   capsule. The capsule is a fake `:execution/execute-fn` and the host
-   worktree's commit a stub of `host-head`; the integration test in
+   capsule. A governed run uses the pack only when its files' bytes are
+   the capsule's. The capsule is a fake `:execution/execute-fn` and the
+   host worktree's git a stub of `host-git`; the integration test in
    projects/miniforge reads a real host repository."
   (:require
    [clojure.java.shell :as shell]
@@ -33,6 +34,7 @@
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
+   [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.response.interface :as response]
    [slingshot.slingshot :refer [try+]]))
 
@@ -46,10 +48,30 @@
   "The commit of the parent task's branch the capsule was cloned at."
   (apply str (repeat 40 "a")))
 
+(def ^{:stratum 0} ^:private blob-a
+  "The id `git hash-object --no-filters` gives for src/a.clj's bytes."
+  (apply str (repeat 40 "c")))
+
+(def ^{:stratum 0} ^:private blob-changed
+  "The id for other bytes at src/a.clj, as a host checkout filter leaves."
+  (apply str (repeat 40 "d")))
+
+(defn- ^{:stratum 0} host-git-at
+  "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
+   files hash to BLOBS. A nil for either is a git that fails."
+  [head blobs]
+  (fn [_worktree-path & args]
+    (case (first args)
+      "rev-parse"   head
+      "hash-object" blobs
+      nil)))
+
 (defn- ^{:stratum 0} capsule
-  "A fake capsule exec at commit `head`, with `status` its porcelain status.
-   A nil `head` makes rev-parse fail. Records each command in `calls`."
-  [calls head status]
+  "A fake capsule exec at commit `head`, with `status` its porcelain status
+   and `blobs` the ids its files hash to, src/a.clj's by default. A nil
+   `head` makes rev-parse fail, and a nil `blobs` hash-object. Records
+   each command in `calls`."
+  [calls head status & {:keys [blobs] :or {blobs blob-a}}]
   (fn [_executor _env-id command _opts]
     (swap! calls conj command)
     (cond
@@ -60,6 +82,11 @@
 
       (= command "git status --porcelain")
       {:data {:exit-code 0 :stdout status}}
+
+      (str/starts-with? command "git hash-object --no-filters -- ")
+      (if blobs
+        {:data {:exit-code 0 :stdout (str blobs "\n")}}
+        {:data {:exit-code 128 :stdout ""}})
 
       (str/starts-with? command "cat ")
       {:data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
@@ -78,47 +105,50 @@
                      :context {:files-in-scope ["src/a.clj"]}}
    :execution/metrics {:tokens 0 :duration-ms 0}})
 
-(defn- ^{:stratum 0} build-task
-  "build-implement-task over `ctx` with the host worktree at `host` and
-   its context pack faked. Returns its result and whether the host pack
-   was built."
-  [ctx host]
-  (let [built? (atom false)]
-    (with-redefs [impl-context/host-head (constantly host)
-                  impl-context/build-context-pack
-                  (fn [_ _]
-                    (reset! built? true)
-                    {:existing-files [{:path "src/a.clj" :content "(ns a) ;; host"}]})]
-      (assoc (implement/build-implement-task ctx) :host-pack-built? @built?))))
+(def ^{:stratum 0} ^:private host-pack
+  "A context pack of src/a.clj, in the shape `context-pack/->pack-context`
+   gives it."
+  (let [file {:path "src/a.clj" :content "(ns a) ;; host"}]
+    {:context-pack {:files [file] :search-results []}
+     :existing-files [file]}))
 
 (deftest ^{:stratum 0} test-a-local-run-uses-its-worktree
   (testing "given no capsule → the worktree, which is the workspace, and no git runs"
     (with-redefs [impl-context/host-head (fn [_] (throw (ex-info "no host git expected" {})))]
       (is (= :worktree (impl-context/context-source {:execution/worktree-path "/w"} "/w"))))))
 
+(deftest ^{:stratum 0} test-the-pack-s-files-include-its-search-results
+  (testing "given a pack with files and search results → each file once, files first"
+    (is (= ["src/a.clj" "src/b.clj"]
+           (impl-context/pack-paths {:context-pack {:files [{:path "src/a.clj"}]
+                                                    :search-results [{:path "src/b.clj"} {:path "src/a.clj"}]}})))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} build-task
+  "build-implement-task over `ctx` with the host worktree at `host`, its
+   pack files hashing to `host-blobs` (src/a.clj's by default), and its
+   context pack faked as `pack`. Returns its result and whether the host
+   pack was built."
+  [ctx host & {:keys [host-blobs pack] :or {host-blobs blob-a pack host-pack}}]
+  (let [built? (atom false)]
+    (with-redefs [impl-context/host-git (host-git-at host host-blobs)
+                  impl-context/build-context-pack
+                  (fn [_ _]
+                    (reset! built? true)
+                    pack)]
+      (assoc (implement/build-implement-task ctx) :host-pack-built? @built?))))
 
 (defn- ^{:stratum 1} source
   "context-source for a host worktree at `host` and the capsule `execute-fn`."
   [host execute-fn]
-  (with-redefs [impl-context/host-head (constantly host)]
+  (with-redefs [impl-context/host-git (host-git-at host nil)]
     (impl-context/context-source (governed-ctx "/host/worktree" execute-fn) "/host/worktree")))
-
-(deftest ^{:stratum 1} test-a-chained-task-reads-its-files-from-the-capsule
-  (testing "given task B's placeholder at the host's commit and its capsule
-            at task A's → no host pack, and B's files come from the capsule"
-    (let [calls (atom [])
-          ctx (governed-ctx "/host/worktree" (capsule calls task-a-sha ""))
-          {:keys [task context-source host-pack-built?]} (build-task ctx host-sha)]
-      (is (= :capsule context-source))
-      (is (not host-pack-built?))
-      (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))
-      (is (some #(str/starts-with? % "cat ") @calls)))))
 
 (deftest ^{:stratum 1} test-implement-records-and-reports-its-context-source
   (let [logged (atom [])
         enter (fn [ctx]
-                (with-redefs [impl-context/host-head (constantly host-sha)
+                (with-redefs [impl-context/host-git (host-git-at host-sha nil)
                               agent/create-implementer (fn [_] {:type :mock-implementer})
                               agent/invoke (fn [_ _ _]
                                              (response/success {:code/files []} {:tokens 1 :duration-ms 1}))
@@ -141,7 +171,27 @@
                     :execution/context-source :capsule))
       (is (= 1 (count @logged)) "a later attempt reuses the decision without a second warning"))))
 
+(deftest ^{:stratum 1} test-the-host-git-runs-without-the-hook-s-repository
+  (testing "given a git hook's GIT_DIR in the environment → host git runs with
+            `release-executor/local-git-env`, which drops it"
+    (let [seen (atom nil)]
+      (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
+                    shell/sh (fn [& args] (reset! seen args) {:exit 0 :out (str host-sha "\n")})]
+        (is (= host-sha (impl-context/host-head "/host/worktree")))
+        (is (= {"PATH" "/usr/bin"} (second (drop-while #(not= :env %) @seen))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-chained-task-reads-its-files-from-the-capsule
+  (testing "given task B's placeholder at the host's commit and its capsule
+            at task A's → no host pack, and B's files come from the capsule"
+    (let [calls (atom [])
+          ctx (governed-ctx "/host/worktree" (capsule calls task-a-sha ""))
+          {:keys [task context-source host-pack-built?]} (build-task ctx host-sha)]
+      (is (= :capsule context-source))
+      (is (not host-pack-built?))
+      (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))
+      (is (some #(str/starts-with? % "cat ") @calls)))))
 
 (deftest ^{:stratum 2} test-a-placeholder-at-the-capsule-s-commit-gives-the-host-pack
   (let [ctx (governed-ctx "/host/worktree" (capsule (atom []) host-sha ""))]
@@ -163,6 +213,30 @@
     (is (= :capsule (source host-sha (capsule (atom []) host-sha " M src/a.clj\n")))))
   (testing "given a capsule exec that throws → the capsule"
     (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {}))))))))
+
+(deftest ^{:stratum 2} test-a-pack-whose-files-differ-from-the-capsule-s-is-not-used
+  (let [calls (atom [])
+        ctx   (governed-ctx "/host/worktree" (capsule calls host-sha ""))]
+    (testing "given a placeholder at the capsule's commit whose file's bytes
+              differ, as a checkout filter or hook leaves them → the pack is
+              built but not used, and the file comes from the capsule"
+      (let [{:keys [task context-source host-pack-built?]} (build-task ctx host-sha :host-blobs blob-changed)]
+        (is host-pack-built?)
+        (is (= :capsule context-source))
+        (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))
+        (is (some #{"git hash-object --no-filters -- 'src/a.clj'"} @calls))))
+    (testing "given a hash-object that fails on the host, in the capsule, or on
+              both → no match, so the pack is not used"
+      (doseq [[capsule-blobs host-blobs] [[blob-a nil] [nil blob-a] [nil nil]]]
+        (with-redefs [impl-context/host-git (host-git-at host-sha host-blobs)]
+          (is (false? (impl-context/pack-matches-capsule?
+                       (governed-ctx "/host/worktree" (capsule (atom []) host-sha "" :blobs capsule-blobs))
+                       "/host/worktree" host-pack))
+              (pr-str [capsule-blobs host-blobs])))))
+    (testing "given a pack that could not be built → the capsule, recorded as such"
+      (let [{:keys [task context-source]} (build-task ctx host-sha :pack nil)]
+        (is (= :capsule context-source))
+        (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-or-an-error-from-git-propagates
   (let [interrupt  #(throw (ex-info "exec stopped" {} (InterruptedException. "run cancelled")))
