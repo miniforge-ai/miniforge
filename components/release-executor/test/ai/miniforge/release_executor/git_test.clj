@@ -466,6 +466,29 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;;------------------------------------------------------ PR head by name
+(deftest ^{:stratum 1} create-pr-from-a-named-branch-test
+  (testing "given a head branch that has a PR, and another branch checked out → that PR is the one reused, whatever other forks have"
+    (let [ours   "https://github.com/o/r/pull/7\to\tfalse\n"
+          forked "https://github.com/o/r/pull/8\tforker\ttrue\n"
+          create (fn [listed]
+                   (let [argvs (atom [])]
+                     (with-redefs [process/shell     (fn [_opts & args]
+                                                       (git-out (if (= pr-lookup/push-url-argv args) "git@github.com:o/r.git" "other")))
+                                   shell/run-bounded (fn [argv _opts]
+                                                       (swap! argvs conj argv)
+                                                       (if (some #{"create"} argv)
+                                                         {:exit 1 :out "" :err "a pull request already exists"}
+                                                         (git-out listed)))]
+                       [(git/create-pr! "/tmp/wt" {:title "t" :base-branch "release" :head-branch "named"} "tok") @argvs])))
+          [reused [created looked-up]] (create (str forked ours))
+          [missed]                     (create forked)]
+      (is (= 7 (:pr-number reused)))
+      (is (= "o:named" (last created)))
+      (is (= ["--head" "named" "--base" "release"] (subvec looked-up 3 7)))
+      (is (false? (:success? missed)))
+      (is (not (str/includes? (:error missed) "/pull/8")) "another fork's PR is not reported as this branch's"))))
+
 (deftest ^{:stratum 1} create-branch-stops-at-an-interrupted-fetch-test
   (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"
     (let [started (atom [])]

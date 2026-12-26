@@ -40,6 +40,28 @@
    "--json" "number,url,state,headRefOid"
    "--jq" ".[] | [.number, .url, .state, .headRefOid] | @tsv"])
 
+(defn ^{:stratum 0} open-argv
+  "gh command listing the open PRs into `base` whose head is a branch
+   named `branch`, in any fork: one tab-separated `url head-owner fork?`
+   line per PR, nothing when there is none."
+  [branch base]
+  ["gh" "pr" "list" "--head" branch "--base" base "--limit" "100"
+   "--json" "url,headRepositoryOwner,isCrossRepository"
+   "--jq" ".[] | [.url, .headRepositoryOwner.login, .isCrossRepository] | @tsv"])
+
+(defn ^{:stratum 0} open-url
+  "The URL in `open-argv` output of the PR whose head is `head`, a
+   `head-ref`: the one from its owner's repository when it names an owner,
+   else the one from the base repository. nil when the output has none."
+  [head output]
+  (let [[_ owner] (re-find #"^([^:]+):" head)
+        ours?     (fn [login fork?]
+                    (if owner (.equalsIgnoreCase ^String owner login) (= "false" fork?)))]
+    (some (fn [line]
+            (let [[url login fork?] (str/split line #"\t")]
+              (when (ours? login fork?) url)))
+          (str/split-lines (str output)))))
+
 (def ^{:stratum 0} branch-argv
   "git command printing the checked-out branch. It prints nothing for a
    detached HEAD."

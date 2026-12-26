@@ -667,27 +667,34 @@
       (result/shell-failure (.getMessage e)))))
 
 (defn- ^{:stratum 1} look-up-head
-  "pr-lookup/head-from-lookups for the branch checked out in `worktree-path`."
-  [worktree-path]
-  (pr-lookup/head-from-lookups (exec! worktree-path pr-lookup/branch-argv)
+  "pr-lookup/head-from-lookups for `head-branch`, else for the branch
+   checked out in `worktree-path`."
+  [worktree-path head-branch]
+  (pr-lookup/head-from-lookups (if head-branch
+                                 (result/shell-success {:output head-branch})
+                                 (exec! worktree-path pr-lookup/branch-argv))
                                (exec! worktree-path pr-lookup/push-url-argv)))
 
 (defn- ^{:stratum 1} reuse-existing-pr!
-  "Resolve the PR already open for the current branch via gh pr view, so a
-   release retry reuses it instead of opening a duplicate.
-   Falls back to a failure carrying the `gh pr view` resolution error (not
-   the original create error) when the PR cannot be resolved via gh pr
-   view — so retries are debuggable."
-  [worktree-path github-token]
+  "Resolve the PR already open, so a release retry reuses it instead of
+   opening a duplicate: the one from `head-branch`, named `head` to gh,
+   into `base` (`pr-lookup/open-argv`), else the current branch's, via gh
+   pr view.
+   Falls back to a failure carrying that lookup's error (not the original
+   create error) when it does not find the PR — so retries are
+   debuggable."
+  [worktree-path {:keys [head-branch head base]} github-token]
   (try
-    (let [r (shell/run-bounded ["gh" "pr" "view" "--json" "url" "--jq" ".url"]
-                               (gh-shell-opts worktree-path github-token))]
-      (if-let [pr (and (zero? (:exit r))
-                       (parse-pr-ref (get r :out "")))]
+    (let [r   (shell/run-bounded (if head-branch
+                                   (pr-lookup/open-argv head-branch base)
+                                   ["gh" "pr" "view" "--json" "url" "--jq" ".url"])
+                                 (gh-shell-opts worktree-path github-token))
+          out (cond->> (get r :out "") head-branch (pr-lookup/open-url head))]
+      (if-let [pr (and (zero? (:exit r)) (parse-pr-ref (str out)))]
         (result/shell-success pr)
         (result/shell-failure (msg/t :pr/reuse-unresolved
                                      {:error (or (not-empty (str/trim (get r :err "")))
-                                                 (not-empty (str/trim (get r :out "")))
+                                                 (not-empty (str/trim (str out)))
                                                  (msg/t :pr/reuse-no-url))})
                               (merge {:pr-url nil :pr-number nil} (shell/stop-data r)))))
     (catch Exception e
@@ -893,10 +900,10 @@
    Two robustness guarantees matching sandbox/create-pr!:
    - A `gh pr create` that exits 0 but prints no PR URL is a FAILURE — release
      must never claim a PR it never opened.
-   - A branch that already has an open PR (retry/resume) reuses that PR via
-     `gh pr view` rather than opening a duplicate.
+   - A branch that already has an open PR (retry/resume) reuses that PR
+     (`reuse-existing-pr!`) rather than opening a duplicate.
 
-   The head is the branch checked out in the worktree, named as origin's
+   The head is `:head-branch`, or the branch checked out, named as origin's
    (`pr-lookup/head-ref`) and passed as `--head`: gh's own head detection
    can miss a pushed branch when the checkout has a second remote for the
    same repository. A detached HEAD leaves the head to gh. An interrupted
@@ -911,7 +918,7 @@
 
    Returns {:success? bool :pr-number int :pr-url string :error string}"
   ([worktree-path pr-opts] (create-pr! worktree-path pr-opts nil))
-  ([worktree-path {:keys [title body base-branch]} github-token]
+  ([worktree-path {:keys [title body base-branch head-branch]} github-token]
    (let [base  (or base-branch "main")
          ;; Title and body are LLM-written and may quote a credential the
          ;; agent saw; a PR is public, so strip secrets before gh sees them.
@@ -919,7 +926,7 @@
          body  (redaction/redact body)]
      (or
       (validate-safe-branch-name base)
-      (let [{:keys [stopped branch head]} (look-up-head worktree-path)]
+      (let [{:keys [stopped branch head]} (look-up-head worktree-path head-branch)]
         (or
          stopped
          (some-> branch validate-safe-branch-name)
@@ -935,7 +942,7 @@
                                        {:pr-url nil :pr-number nil}))
 
                (pr-already-exists? (get result :err ""))
-               (reuse-existing-pr! worktree-path github-token)
+               (reuse-existing-pr! worktree-path {:head-branch head-branch :head head :base base} github-token)
 
                ;; Interrupted mid-create, the PR may exist: :interrupted?
                ;; marks the outcome unknown.
