@@ -53,13 +53,21 @@ any Secret on the cluster and no new permission.
 
 ## Deployment Plan
 
-No configuration change. A Kubernetes environment whose task pod draws on a Secret, from the template or from an
-admission mutation, now fails acquisition.
+No configuration change. A Kubernetes environment whose task pod draws on a Secret in one of those ways, from the
+template or from an admission mutation, now fails acquisition.
+
+### Scope
+
+1. miniforge's own Job carries only `emptyDir` volumes: `build-job-spec` (`protocols/impl/kubernetes.clj`) writes a
+   fixed list of four, and `acquire-environment!` passes it only the job name, namespace, image, workdir, literal
+   env values and resources, so no config reaches the volume list.
+2. The check does not read `imagePullSecrets`. The kubelet uses them to pull images, and no container can read
+   them.
 
 ## Related Issues/PRs
 
 1. #3192 — added the token check this PR extends.
-2. #3359 — rewrites N11-delta-2 Annex A; this PR's Annex A sentence follows it.
+2. #3359, merged — put Annex A on main; this PR's Annex A sentence says the check reads §10 item 5's list.
 
 ## Checklist
 
