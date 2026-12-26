@@ -173,7 +173,7 @@
     (with-redefs [capsule-reads/reads limits]
       (with-capsule-files {"a.clj" "abcd" "b.clj" "abcd" "c.clj" "ab"}
         (fn [caps]
-          (testing "given a second file past what is left of the total → refused, naming it and the limit; the third unread"
+          (testing "given a second file past what is left of the total → refused, naming it and its limit; c.clj unread"
             (let [refusal (sut/rehydrate-files target ["a.clj" "b.clj" "c.clj"] nil)]
               (is (= [:exhausted {:limit :capsule/max-total-bytes :paths ["b.clj"] :max-bytes 6}]
                      [(:anomaly/type refusal) (:anomaly/data refusal)]))
@@ -184,3 +184,26 @@
             (reset! caps [])
             (is (= ["abcd" "ab"] (mapv :content (sut/rehydrate-files target ["a.clj" "c.clj"] nil))))
             (is (= [4 2] @caps))))))))
+
+(deftest ^{:stratum 1} test-a-total-used-up-exactly-reads-the-next-file-at-no-bytes
+  (let [files  {"a.clj" "abcd" "c.clj" "ab" "empty.clj" "" "one.clj" "x"}
+        asked  (atom [])
+        ;; The real capped read runs; this exec answers its `head -c N` as
+        ;; the shell would, from `files`, and records each N.
+        exec   (fn [_executor _env-id command _opts]
+                 (let [[_ path n] (re-find #"'([^']*)' '(\d+)'$" command)
+                       text       (get files path)]
+                   (swap! asked conj n)
+                   {:ok? true :data {:exit-code 0 :stdout (subs text 0 (min (count text) (parse-long n)))}}))
+        target (sut/capsule-target (assoc stubbed-ctx :execution/execute-fn exec) "/host/worktree")
+        limits (assoc capsule-reads/reads :capsule/max-file-bytes 4 :capsule/max-total-bytes 6)]
+    (with-redefs [capsule-reads/reads limits]
+      (testing "given files that use up the total, then an empty file → all taken; the last read is head -c 1"
+        (is (= ["abcd" "ab" ""] (mapv :content (sut/rehydrate-files target ["a.clj" "c.clj" "empty.clj"] nil))))
+        (is (= ["5" "3" "1"] @asked)))
+      (testing "given files that use up the total, then a one-byte file → refused past the total"
+        (reset! asked [])
+        (let [refusal (sut/rehydrate-files target ["a.clj" "c.clj" "one.clj"] nil)]
+          (is (= [:exhausted {:limit :capsule/max-total-bytes :paths ["one.clj"] :max-bytes 6}]
+                 [(:anomaly/type refusal) (:anomaly/data refusal)]))
+          (is (= ["5" "3" "1"] @asked)))))))

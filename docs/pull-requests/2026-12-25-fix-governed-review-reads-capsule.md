@@ -113,6 +113,10 @@ merges main.
       4, 4 and 2 bytes stop at the second file with `{:limit :capsule/max-total-bytes :paths ["b.clj"]
       :max-bytes 6}`. The reads ask for 4 then 2 bytes, and the third file is not read. 4 and 2 bytes, exactly the
       total, are read whole.
+   8. `test-a-total-used-up-exactly-reads-the-next-file-at-no-bytes`, with the real capped read and an exec that
+      answers its `head -c N` from a map: after 4 and 2 bytes use up a 6-byte total, an empty file is taken, and the
+      reads asked for 5, 3 and 1 bytes, so a read at 0 bytes is `head -c 1`. A one-byte file in its place is refused
+      with `:limit :capsule/max-total-bytes`.
 2. `capsule_reads_config_test`: the shipped file has all three keys, each a positive whole number, and they are the
    ones loaded. For each key: missing, 0, -1, 1.5, a string and nil are refused, the other two keys set; a value of
    `Integer/MAX_VALUE` is taken, and one more and `Long/MAX_VALUE` are refused.
@@ -153,19 +157,20 @@ merges main.
    13. M11, the total is not checked: each file is read at the file cap.
    14. M12, reading goes on past the file that stops the change.
    15. M13, a file past the file cap is named as past the total.
+   16. M14, a read asks for at least one byte when the total is used up.
 6. With the release, review, task-base and implement suites listed in the results.
 7. stratum-lint on the changed files (`bb lint:stratum-files`), whose autofix runs in place. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (15 namespaces): 183 tests, 817 assertions, 0 failures, 0 errors.
-2. Each test's fastest of three runs in one JVM: the new component tests take 0.1–2.3 ms. The four new
-   shell tests take 172–412 ms, so they sit in `projects/miniforge/test`. The changed release test,
-   `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 100.7 ms in this run, 79–92 ms in
+1. The listed suites with the new tests (15 namespaces): 184 tests, 821 assertions, 0 failures, 0 errors.
+2. Each test's fastest of three runs in one JVM: the new component tests take 0.1–2.5 ms. The four new
+   shell tests take 187–397 ms, so they sit in `projects/miniforge/test`. The changed release test,
+   `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 296.9 ms in this run, 79–92 ms in
    earlier ones on a less loaded host; `governed-success-release-scans-the-capsule-checkout-test` beside it, which
-   this PR does not change, takes 91.7 ms. The change adds no shell to it: its capsule read is stubbed.
-3. Mutants: all 15 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
-   M4 4, M5 6, M6 12, M7a 15, M7b 11, M7c 1, M8 3, M9 6, M10 4, M11 4, M12 1, M13 4.
+   this PR does not change, takes 107.2 ms. The change adds no shell to it: its capsule read is stubbed.
+3. Mutants: all 16 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
+   M4 4, M5 6, M6 12, M7a 19, M7b 12, M7c 1, M8 3, M9 6, M10 4, M11 7, M12 1, M13 4, M14 3.
 4. stratum-lint: no finding. Its autofix put `past-limit` in Layer 1 and `rehydrate-files` in Layer 2 of
    `capsule_checkout.clj`, both new in this PR. clj-kondo: no error or warning.
 
