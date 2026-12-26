@@ -1,6 +1,9 @@
 # Model Gateway Sidecar Image
-# The JDK base and babashka, nothing else: the model gateway (N11-delta-2
-# §5.8) runs under babashka from source the executor mounts read-only.
+# The per-capsule model gateway's image (N11-delta-2 §5.8.4): the JDK base
+# for its glibc and CA certificates, plus babashka. Nothing else. The
+# gateway program is not in the image: the executor mounts its source files
+# read-only, and every governed capsule's sidecar runs from this image,
+# whatever image the capsule uses.
 #
 # The executor builds this image itself, from this file alone as the
 # build context, and runs the sidecar only from the id its build wrote
@@ -8,12 +11,13 @@
 # Name: docker.io/miniforge/task-gateway:latest, the :gateway entry of
 # runtime/images.edn.
 #
-# Every download is pinned: the base image by digest (its multi-arch index),
-# babashka by version and by the sha256 its project publishes for that
-# release file, checked before the file is used. Nothing is piped into a
-# shell. To update babashka, change its version and both sums together,
-# as in Dockerfile.task-runner-clojure. The RUN step is POSIX sh: podman's
-# default OCI image format ignores SHELL.
+# The base and babashka are the ones the clojure task image pins. Every
+# download is pinned: the base image by digest (its multi-arch index), bb by
+# version and by the sha256 its project publishes for that release file,
+# checked before the file is used. Nothing is piped into a shell. To update
+# bb, change its version and both sums together, here and in
+# Dockerfile.task-runner-clojure. The RUN step is POSIX sh: podman's default
+# OCI image format ignores SHELL.
 
 FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d
 
@@ -34,9 +38,9 @@ RUN case "$(dpkg --print-architecture)" in \
     rm "/tmp/$file" && \
     bb --version
 
-# The sidecar runs as this user; the executor's `--user` names the same.
+# The executor runs the gateway as a numeric non-root user with its own
+# command; with no command the image only reports its bb version.
 USER 1000:1000
-
 CMD ["bb", "--version"]
 
 LABEL maintainer="miniforge@miniforge.ai"

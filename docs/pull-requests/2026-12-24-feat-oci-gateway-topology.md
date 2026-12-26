@@ -58,6 +58,12 @@ so a later change to how the argv is built cannot weaken the sidecar without the
 4. `runtime/registry.edn`: Podman advertises `:network-attach` and declares `:gateway-route-metric`
    (`--opt metric=200`).
 5. `runtime/messages/en-US.edn`: the refusal messages.
+6. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the registry bullet says Podman declares
+   `:network-attach`, that `check-capabilities` joins `check-isolated` with no caller but tests, that
+   `check-sidecar` reads the sidecar's flags as `sidecar-run-args` does, and that only `topology` names
+   `:gateway-route-metric`; the model gateway bullet names `topology` and `check-sidecar`, whose namespaces nothing
+   but their tests requires, and that only the gateway's own namespaces and tests require `oci_cli/gateway.clj`, since
+   `gateway_topology.clj` does.
 
 ## Testing Plan
 
@@ -90,6 +96,7 @@ No runtime change: nothing calls these checks yet.
 2. #3331 — the gateway launch plan; this PR is stacked on it.
 3. #3316 — isolated networks.
 4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+5. #3359, merged — put Annex A on main; each gateway PR updates it for what it adds.
 
 ## Checklist
 

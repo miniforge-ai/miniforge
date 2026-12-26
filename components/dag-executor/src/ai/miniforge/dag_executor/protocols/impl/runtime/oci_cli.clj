@@ -47,10 +47,11 @@
             workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
-            exec-in-container inspect-container remove-attempt-containers remove-container stop-container]]
+            exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
+            stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
+    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
@@ -103,7 +104,10 @@
 
   (available? [_this]
     (try
-      (result/ok (descriptor/runtime-info descriptor))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (if-let [deadline-ms (:deadline-ms config)]
+                   (descriptor/runtime-info descriptor deadline-ms)
+                   (descriptor/runtime-info descriptor)))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 
@@ -114,19 +118,17 @@
     (with-acquisition-timeout
       (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)
       (fn []
-        ;; Lazy image build: ensure the image exists locally before creating the container.
-        ;; Looks up image in task-runner-images by name; builds from bundled Dockerfile if missing.
-        (when-not (image-exists? descriptor image)
-          (when-let [image-key (->> task-runner-images
-                                    (some (fn [[k v]] (when (= image (:image v)) k))))]
-            (ensure-image! descriptor image-key)))
+        ;; Lazy image build: a task image missing locally is built from its
+        ;; bundled Dockerfile and never pulled, so a failed build ends the
+        ;; acquire (`ensure-task-image!`).
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
         (let [session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
-              gate-result (security-gate-check descriptor image session-config
-                                               resolve-image-digest! image-env)]
+              gate-result (result/and-then (ensure-task-image! descriptor image)
+                                           (fn [_] (security-gate-check descriptor image session-config
+                                                                        resolve-image-digest! image-env)))]
           (if (result/err? gate-result)
             gate-result
             (let [container-name (container-name-for task-id)
@@ -182,8 +184,12 @@
                              ;; warning, host-mount review) on the environment record.
                              gate-warnings (get-in gate-result [:data :security/warnings])
                              gate-review   (get-in gate-result [:data :security/review])
+                             ;; :egress/open? says whether the capsule can reach any
+                             ;; host, for the governed open-egress warning
+                             ;; (N11-delta-2 EG.41).
                              metadata (cond-> (merge (get create-result :data {})
-                                                      bootstrap-metadata)
+                                                      bootstrap-metadata
+                                                      {:egress/open? (open-egress? descriptor launch-plan)})
                                         image-digest (assoc :image-digest image-digest)
                                         (seq gate-warnings) (assoc :security/warnings gate-warnings)
                                         (seq gate-review)   (assoc :security/review gate-review))

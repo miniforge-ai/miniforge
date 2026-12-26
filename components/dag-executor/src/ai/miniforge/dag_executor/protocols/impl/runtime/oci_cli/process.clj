@@ -109,11 +109,13 @@
      :err  (runtime-process/drained-text stderr)}))
 
 (defn ^{:stratum 0} exited-bytes-result
-  "`exited-text-result` with the raw bytes of each stream as well."
+  "`exited-text-result` with the raw bytes of each stream as well, and
+   `:reason :output-limit` for a process stopped at the capture limit."
   [^Process process [stdout stderr :as drains]]
   (if-let [cut (first (filter runtime-process/overflowed? drains))]
     (let [err (messages/t :oci/output-limit {:bytes (runtime-process/capture-limit cut)})]
       {:exit      runtime-process/output-limit-exit-code
+       :reason    :output-limit
        :out       ""
        :out-bytes (byte-array 0)
        :err       err
@@ -207,7 +209,8 @@
    When `timeout-ms` is nil or <= 0 the call is unbounded. On timeout,
    including output still open at the deadline, the process tree is
    destroyed forcibly and a result with :exit 124 is returned so callers
-   that check `(zero? :exit)` surface it as a command failure. With
+   that check `(zero? :exit)` surface it as a command failure; what was
+   read until then is in its `:captured`. With
    `close-stdin-at` (System/nanoTime units) and no `stdin-bytes`, the
    CLI's stdin stays open, nothing written, until then."
   [timeout-ms descriptor args & {:keys [stdin-bytes close-stdin-at]}]
@@ -230,6 +233,7 @@
               (binding [*out* *err*]
                 (println (messages/t :oci/command-timeout-log {:ms timeout-ms})))
               {:exit      124
+               :captured  (runtime-process/captured drains)
                :out       ""
                :out-bytes (byte-array 0)
                :err       (messages/t :oci/command-timeout {:ms timeout-ms})

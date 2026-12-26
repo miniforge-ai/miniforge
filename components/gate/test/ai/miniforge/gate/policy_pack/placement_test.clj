@@ -79,6 +79,57 @@
    " \"changed\"]"
    " :b \"base\"}"])
 
+(def ^{:stratum 0} ^:private repeated-lines
+  "EDN data holding `:b \"done\"` on lines 2 and 4, with an entry added on
+   line 3 between them."
+  ["{:a \"First part one\""
+   " :p {:b \"done\"}"
+   " :added 1"
+   " :q {:b \"done\"}}"])
+
+(def ^{:stratum 0} ^:private one-line-lines
+  "EDN data whose first line holds an entry and a map with `:b \"done\"`,
+   with an entry added on line 2 before the map on line 4 that holds it
+   too."
+  ["{:a \"First part one\" :p {:b \"done\"}"
+   " :added 1"
+   " :r 2"
+   " :q {:b \"done\"}}"])
+
+(def ^{:stratum 0} ^:private touching-lines
+  "EDN data whose first line holds two entries with no space between them,
+   with an entry added on line 2."
+  ["{:a \"one\":p \"done\""
+   " :added 1"
+   " :q \"done\"}"])
+
+(def ^{:stratum 0} ^:private shared-line-lines
+  "EDN data whose entry on lines 1-2 ends on the line the next one starts
+   on, with an entry added on line 3."
+  ["{:a   \"First"
+   "   part\"   :p {:b \"done\"}"
+   " :added 1"
+   " :q {:b \"done\"}}"])
+
+(def ^{:stratum 0} ^:private alike-lines
+  "EDN data whose first and last entries hold the same string, with an
+   entry added on line 2 between them."
+  ["{:p/x \"done\""
+   " :added 1"
+   " :q \"done\"}"])
+
+(def ^{:stratum 0} ^:private set-lines
+  "EDN data whose first entry's value is a set of two strings."
+  ["{:s #{\"one two\" \"three four\"}"
+   " :added 1}"])
+
+(def ^{:stratum 0} ^:private keyword-text-lines
+  "EDN data whose first line holds a string that ends in `:k ` and another
+   string, with an entry added on line 2."
+  ["{:a \"see :k \" :p \"x\""
+   " :added 1"
+   " :q \"y\"}"])
+
 (def ^{:stratum 0} ^:private long-lines
   "EDN data whose first entry holds an 8,000-character string."
   [(str "{:a/long \"" (apply str (repeat 8000 "x")) "\"") " :a/two \"Second\"}"])
@@ -197,6 +248,37 @@
         "a double quote in a `#!` comment opens no string, so the ellipsis is outside one")
     (is (= [[1 1]] (placement/quote-spans long-lines {:file data-file :current long-quote}))
         "a string thousands of characters long is read whole")
+    (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current ":a \"First ... :b \"done\""}))
+        "a string left open runs into the next one's opening quote: the code it ends with may be the later copy")
+    (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current "one\" ... \"done"}))
+        "a quote from inside one string to inside another leaves out the code between them; the `one` in line 2's `done` is not the word it quotes")
+    (is (= [[1 3]] (placement/quote-spans keyword-text-lines {:file data-file :current ":k \" ... \""}))
+        "the same, where the first string ends in what reads as a keyword")
+    (is (= [[1 4]] (placement/quote-spans repeated-lines {:file data-file :current ":a \"First ... done\""}))
+        "quoted as one string, but matched from one entry into another")
+    (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... :b \"done\""}))
+        "a string left open, matched inside one line that holds both entries")
+    (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... done\""}))
+        "quoted as one string, but matched across two entries on one line")
+    (is (= [[1 1]] (placement/quote-spans one-line-lines {:file data-file :current ":a \"First ... one\""}))
+        "held by one of the entries that share a line")
+    (is (= [[1 4]] (placement/quote-spans shared-line-lines {:file data-file :current ":a \"First ... done\""}))
+        "matched across two entries that share the line one ends on")
+    (is (= [[1 2]] (placement/quote-spans shared-line-lines {:file data-file :current ":a \"First ... part\""}))
+        "held by an entry that ends on a line another starts on")
+    (is (= [[1 3]] (placement/quote-spans touching-lines {:file data-file :current "\":p ... \""}))
+        "a quote from one string's closing quote to the next one's opening quote")
+    (is (= [[1 1]] (placement/quote-spans touching-lines {:file data-file :current ":p \"do...\""}))
+        "held by an entry that starts right after another's string")
+    (is (= [[1 4]] (placement/quote-spans one-line-lines {:file data-file :current ":p... \"done\""}))
+        "the ellipsis follows the keyword, so it is outside the string")
+    (doseq [quote [":p... \"done\"" ":p ... \"done\"" "p/x ... done"]]
+      (is (= [[1 3]] (placement/quote-spans alike-lines {:file data-file :current quote}))
+          (str "not quoted as one string, so it may end at the later copy: " quote)))
+    (is (= [[1 2]] (placement/quote-spans set-lines {:file data-file :current "\"one ... four\""}))
+        "quoted as one string, but matched across two strings of one entry")
+    (is (= [[1 1]] (placement/quote-spans repeated-lines {:file data-file :current "\"First ... one\""}))
+        "one string with no keyword, cut short in its middle")
     (is (= [[1 5]] (placement/quote-spans nested-lines {:file data-file :current ":a [\"prefix...\"]"}))
         "a bracket outside the strings may close a collection cut short: on to the end of the top-level form"))
   (testing "the file is read as forms only when a place is widened"
@@ -218,6 +300,46 @@
         "the start left out before a form's first line: back to the file's first line")
     (is (empty? (placement/quote-spans lines {:current "\n"})))
     (is (empty? (placement/quote-spans lines {:current "…"})))))
+
+(deftest ^{:stratum 1} a-quote-is-held-only-with-the-tokens-it-ends-on-whole-test
+  (let [file ["(defn a []" "  (try+ (f)" "    (catch Object _ nil)))"
+              "(defn b [] (try (g) (catch Exception _ nil)))"
+              "(defn c [e] (try-self-healing-on-failure e))"]]
+    (testing "an end the judge wrote does not stop inside a longer token"
+      (is (= [[4 4]] (placement/quote-spans file {:file source-file :current "(try"}))
+          "`(try` is not held in `(try+` or in `(try-self-healing-on-failure`")
+      (is (= 4 (placement/placed-line file {:line 2 :current "(try"}))
+          "a finding cited at `(try+` and quoting `(try` moves to the plain `(try`")
+      (is (empty? (placement/quote-spans file {:file source-file :current "y+ (f)"}))
+          "nor does a start the judge wrote")
+      (is (empty? (placement/quote-spans file {:file source-file :current "(defn a []\n  (try"}))
+          "each line of a quote held across lines")
+      (is (= [[1 2]] (placement/quote-spans file {:file source-file :current "(defn a []\n  (try+"}))))
+    (testing "an end the judge cut with an ellipsis may stop inside a token"
+      (is (= [2 4 5] (map first (placement/quote-spans file {:file source-file :current "(try ..."}))))
+      (is (= [1] (map first (placement/quote-spans file {:file source-file :current "... y+ (f)"})))
+          "run back to the start of its form"))
+    (testing "given :inside-tokens? → any end may stop inside a token, and nothing is run on or back"
+      (doseq [[spans quote] [[[[2 2] [4 4] [5 5]] "(try"]
+                             [[[2 2]] "y+ (f)"]
+                             [[[1 2]] "(defn a []\n  (try"]
+                             [[[1 2]] "(defn a\n  (tr"]
+                             [[[1 2]] "(defn a [] (try"]
+                             [[] "(tryst"]]]
+        (is (= spans (placement/quote-spans file {:file source-file :current quote} {:inside-tokens? true})) quote)))
+    (testing "punctuation after a quoted word ends the word"
+      (is (= [[2 2]] (placement/quote-spans ["(defn f" "  \"Uses the default.\"" "  [] 1)"]
+                                            {:file source-file :current "Uses the default"}))))
+    (testing "the reader's quote and var-quote are not part of the symbol after them"
+      (is (= [[1 1] [2 2]] (placement/quote-spans ["(defn f [] 'foo)" "(defn g [] #'foo)"]
+                                                  {:file source-file :current "foo)"})))
+      (is (= 1 (placement/placed-line ["(defn f [] 'foo)" "(def x 1)"] {:line 2 :current "foo)"})))
+      (is (= [[1 1]] (placement/quote-spans ["(defn f [] [1'foo])" "(defn g [] [x'foo])"]
+                                            {:file source-file :current "foo])"}))))
+    (testing "a `.` inside a name is part of it, and so are a run of dots and the second colon of `::`"
+      (is (= [[2 2]] (placement/quote-spans ["(try.foo x)" "(try y)"] {:file source-file :current "(try"})))
+      (is (= [[2 2]] (placement/quote-spans ["(.. x y)" "(. x y)"] {:file source-file :current "(."})))
+      (is (= [[2 2]] (placement/quote-spans ["{::u/k 1}" "{:u/k 2}"] {:file source-file :current ":u/k"}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

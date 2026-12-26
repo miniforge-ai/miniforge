@@ -15,10 +15,20 @@ networks and the program directory, each only when it carries the acquisition's 
 `network/create-network!` now takes the registry option keys the topology names. Stacked on #3342. Nothing calls
 `start!` or `release!` yet: the next PR wires them into acquire and release.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 676 reportable lines, 76 over, all from review fixes to this PR's own start and
-release: rollback on a throw or an interrupt, release out of reach of an interrupt, evidence read only from the
-owned sidecar, the evidence-unavailable marker, and evidence kept on a failed release. `start!`'s rollback is
-`release!`, so the two cannot land in separate PRs. About 380 of the lines are tests.
+### Size
+
+This PR is 700 reportable lines against #3342, 100 over the 600-line budget. About 380 of them are tests. The
+excess comes from review fixes to `start!` and `release!` and from their record:
+
+1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
+2. Evidence read only from the owned sidecar, the evidence-unavailable marker, and evidence kept on a failed
+   release.
+3. Annex A and this doc's record of `start!` and `release!`, and the fifth argument that main's network
+   integration test now passes to `create-network!`.
+
+`start!`'s rollback is `release!`, so the two cannot land in separate PRs.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: start!'s rollback is release!, so both land in one PR; review fixes add the excess
 
 ## Motivation
 
@@ -73,8 +83,12 @@ same name from another acquisition stays.
       does not count.
 2. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
-   gateway network.
+   gateway network. Main's `network_in_use_integration_test.clj` (#3316) passes `[:isolated-network-create]`, the
+   options the four-argument form used.
 3. `runtime/messages/en-US.edn`: the start and release messages.
+4. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `start!` and `release!`,
+   which call `ensure-image!`, `create-network!` and `remove-network!` and have no caller but tests, says
+   `gateway_sidecar.clj` requires `gateway_gate.clj`, and says release reads the sidecar's output while it runs.
 
 ## Testing Plan
 
@@ -139,14 +153,23 @@ No runtime change: nothing calls `start!` or `release!` yet.
 Known limit: a sidecar log past the runner's 64 MiB capture limit is recorded as unavailable (`:capture-limit`),
 not cut short. The runner stops the `logs` call there and drops its output.
 
+Known limit, closed by #3376: release reads the gateway's lines while the gateway still runs. The gateway writes a
+request's line when its relay finishes, so a request in flight at that read loses its line, and release still
+returns the list as whole. #3376, stacked on this PR, stops the sidecar first and keeps the lines only when the
+gateway's drained line and its count show every line was read (#3359's §5.8.9 and §5.8.10). It merges right after
+this PR, and S2b-3, the first caller of `start!` and `release!`, stacks on it, so no caller reaches main without
+it.
+
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 spec.
-2. #3359: the spec of the evidence marker. It merges before this PR.
+2. #3359, merged: the spec of the evidence marker, and Annex A on main. Each gateway PR updates Annex A for what it
+   adds.
 3. #3342: the gateway image. This PR is stacked on it.
 4. #3334, #3331: the topology, the gate and the launch plan this PR runs.
 5. #3325, #3329 and #3330: the gateway program the sidecar runs.
 6. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
+7. #3376: the drain fix, stacked on this PR. It merges right after this PR.
 
 ## Checklist
 

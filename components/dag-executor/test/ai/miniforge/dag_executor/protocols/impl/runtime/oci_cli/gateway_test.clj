@@ -64,7 +64,11 @@
     (is (= ["sha256:0123" "bb" "-cp" "/opt/miniforge-gateway/src" "-m" "ai.miniforge.model-gateway.main"
             "/opt/miniforge-gateway/config.edn"]
            (subvec argv (- (count argv) 7)))))
-  (is (= ["exec" "-i" "sc" "sh" "-c"] (subvec (gateway/deliver-args "sc") 0 5))))
+  (testing "given sidecar sc → stdin goes to an owner-only temp file in the tmpfs, then is renamed into place"
+    (is (= ["exec" "-i" "sc" "sh" "-c"
+            (str "umask 077 && cat > /run/miniforge-gateway/secret.tmp"
+                 " && mv /run/miniforge-gateway/secret.tmp /run/miniforge-gateway/secret.edn")]
+           (gateway/deliver-args "sc")))))
 
 (deftest ^{:stratum 0} test-no-proxy-keeps-what-it-had-and-gains-the-gateway
   (is (= "sc" (oci-env/merge-no-proxy nil ["sc"])))
@@ -112,7 +116,8 @@
         image    {"ANTHROPIC_API_KEY" "from-image" "JAVA_HOME" "/opt/java" "no_proxy" "corp.example.test"}]
     (doseq [level [:untrusted :trusted :privileged]
             :let [env (:env (launch/build-launch-plan "sha256:0" (assoc launch :trust-level level) image))]]
-      (testing (str level)
+      (testing (str "given a " level " plan → the token and the gateway URL, no credential,"
+                    " the image's value blanked")
         (is (= "TOKEN" (get env "ANTHROPIC_AUTH_TOKEN")))
         (is (= "http://sc:8790" (get env "ANTHROPIC_BASE_URL")))
         (is (= "" (get env "ANTHROPIC_API_KEY")) "the image's value is blanked")
@@ -123,7 +128,7 @@
         ;; nothing of the image's; a trusted one keeps the image's entry.
         (is (= (if (= :untrusted level) "sc" "corp.example.test,sc") (get env "no_proxy")))
         (is (not (str/includes? (pr-str env) "FAKE-TEST-VALUE")))))
-    (testing "what the runtime would pass from its own env is kept, except under an untrusted plan"
+    (testing "given the runtime's own NO_PROXY → it is kept, except under an untrusted plan"
       (doseq [level [:untrusted :trusted :privileged]
               :let [runtime {"NO_PROXY" "localhost,.corp" "no_proxy" "localhost"}
                     env     (:env (launch/build-launch-plan
@@ -146,18 +151,18 @@
                                                 (constantly (str "sha256:" (apply str (repeat 64 "a"))))
                                                 (constantly image-env)))]
     (doseq [level [:untrusted :trusted :privileged]]
-      (testing (str level " from the image's ENV")
+      (testing (str "given a provider variable in the image's ENV at " level " → refused, naming it")
         (let [r (gate level {} {"CLAUDE_CODE_USE_BEDROCK" "1"})]
           (is (= :egress/provider-mode-unsupported (code r)))
           (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"} (get-in r [:error :data])))
           (is (str/includes? (get-in r [:error :message]) "CLAUDE_CODE_USE_BEDROCK")))))
-    (testing "from a passed-through variable, even under an untrusted plan"
+    (testing "given a provider variable passed through, even under an untrusted plan → refused, naming it"
       (is (= {:variable "CLAUDE_CODE_USE_GATEWAY"}
              (get-in (gate :untrusted {"CLAUDE_CODE_USE_GATEWAY" "true"} {}) [:error :data]))))
-    (testing "from the launch env at a trusted level"
+    (testing "given a provider variable in a trusted launch env → refused, naming it"
       (is (= {:variable "CLAUDE_CODE_USE_BEDROCK"}
              (get-in (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" "1"} {}) [:error :data]))))
-    (testing "blank, or blanked by the launch over the image's value, the launch proceeds"
+    (testing "given a provider variable blank, or blanked by the launch over the image's value → the launch proceeds"
       (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" " "} {})))
       (is (result/ok? (gate :trusted {"CLAUDE_CODE_USE_BEDROCK" ""} {"CLAUDE_CODE_USE_BEDROCK" "1"}))))))
 
@@ -187,25 +192,25 @@
     (is (result/ok? (resolve-with (assoc env :trust-level :trusted) {})))))
 
 (deftest ^{:stratum 2} test-refusals-name-the-variable-never-the-value
-  (testing "no declaration"
+  (testing "given no declaration → not substitutable, naming the backend"
     (let [r (gateway/resolve-gateway :codex nil #{"OPENAI_API_KEY"} {} {"OPENAI_API_KEY" fake-value})]
       (is (= :egress/credential-not-substitutable (code r)))
       (is (str/includes? (get-in r [:error :message]) "codex"))))
-  (testing "only another of the backend's credentials is set"
+  (testing "given only another of the backend's credentials set → not substitutable, naming it"
     (let [r (resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})]
       (is (= :egress/credential-not-substitutable (code r)))
       (is (str/includes? (get-in r [:error :message]) "CLAUDE_CODE_OAUTH_TOKEN"))))
-  (testing "no value"
+  (testing "given no value → not substitutable"
     (is (= :egress/credential-not-substitutable (code (resolve-with {"ANTHROPIC_API_KEY" " "})))))
-  (testing "a value outside the character set"
+  (testing "given a value outside the character set → refused"
     (is (= :egress/credential-charset (code (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "\n")}))))
     (is (= :egress/credential-charset (code (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+/=")})))))
-  (testing "a value shorter than 16 bytes"
+  (testing "given a value shorter than 16 bytes → refused, naming the variable, not the value"
     (let [r (resolve-with {"ANTHROPIC_API_KEY" "sk-ant-short"})]
       (is (= :egress/credential-too-short (code r)))
       (is (str/includes? (get-in r [:error :message]) "ANTHROPIC_API_KEY"))
       (is (not (str/includes? (pr-str r) "sk-ant-short")))))
-  (testing "an upstream override that is not an https URL with a host"
+  (testing "given an upstream override that is not an https URL with a host → refused"
     (doseq [url ["http://localhost:4000" "https:///missing-host" "https://exa mple.test" "https:"]]
       (is (= :egress/gateway-upstream-invalid
              (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))

@@ -11,7 +11,7 @@
 Adds the OCI executor's model gateway plan as data (N11-delta-2 §5.8.1, §5.8.3, §5.8.4): which credential a
 governed launch's gateway serves and its upstream, or the refusal before anything is created; the run's token;
 the capsule's env; and the sidecar's configuration, `run` argv and secret delivery. The launch plan gives a
-gateway capsule the token and the gateway's URL in place of any credential. Stacked on #3316. The sidecar
+gateway capsule the token and the gateway's URL in place of any credential. The sidecar
 lifecycle that runs this plan comes in the next PR.
 
 ## Motivation
@@ -58,11 +58,16 @@ before any container exists, so every refusal happens with nothing to clean up.
 4. `runtime/registry.edn`: Podman's `:no-host-proxy-env`, `:no-runtime-tmpfs` and `:private-tmpfs-options`,
    measured on Podman 5.8.3.
 5. `runtime/messages/en-US.edn`: the refusal messages.
+6. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `gateway.clj`'s
+   functions and says nothing but their tests calls them; the agent credentials bullet records the launch plan's
+   `:model-gateway/*` handling and its refusals, which nothing sets yet; the registry bullet records the
+   sidecar's Podman flags.
 
 ## Testing Plan
 
 1. `gateway-test`: token form and uniqueness; the sidecar argv's hardening, single tmpfs and single bind, no
-   env and no secret; the delivery argv; readiness and evidence from stdout; every refusal, naming the variable
+   env and no secret; the whole delivery command, with `umask 077`, the temp file in the tmpfs and the rename into
+   place; readiness and evidence from stdout; every refusal, naming the variable
    and not printing the value; the launch env counting only under a trusted plan; an `https` override replacing
    the upstream; the capsule env; the launch plan at each trust level holding the token, the URL and a blanked
    image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order;
@@ -86,9 +91,10 @@ No runtime change: nothing passes `:model-gateway/*` keys to a launch yet.
 ## Related Issues/PRs
 
 1. #3315 — N11-delta-2 §5.8 spec.
-2. #3316 — isolated networks; this PR is stacked on it.
+2. #3316, merged — isolated networks, which the sidecar lifecycle uses.
 3. #3311 — `backends.edn` `:gateway` declarations, which `resolve-gateway` reads in the next PR.
 4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+5. #3359, merged — put Annex A on main; each gateway PR updates it for what it adds.
 
 ## Checklist
 

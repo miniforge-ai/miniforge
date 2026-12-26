@@ -1,0 +1,95 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-one-task
+  "Whether landing a DAG's combined output gives the run's checkout the tree
+   one task's own checks ran on.
+
+   Two things have to hold. The checkout is exactly the commit the work
+   started from. And the commit that lands is one task's implement work,
+   with nothing committed after it, so that task's later phases saw what
+   lands. A merge of two tasks' branches names no phase, so it is not one.
+   Whatever git cannot say counts as no."
+  (:require
+   [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} status-args
+  "The `git status` whose output `clean-commit` reads. The options keep
+   config from hiding a change. fsmonitor is off because git starts the
+   program `core.fsmonitor` names, and a task's worktree shares the config
+   that sets it with the host."
+  ["-c" "core.fsmonitor=false" "-c" "core.fileMode=true"
+   "status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
+
+(def ^{:stratum 0} index-args
+  "The `git ls-files` whose output `hides-file?` reads: every tracked file,
+   in submodules too, after a letter for its state in the index."
+  ["-c" "core.fsmonitor=false" "ls-files" "-v" "--recurse-submodules"])
+
+(defn ^{:stratum 0} phases-args
+  "The `git log` that prints the phases whose work SHA holds, from its
+   phase trailers, joined by commas. An empty line without one."
+  [sha]
+  ["log" "-1" "--no-show-signature"
+   (str "--format=%(trailers:key=" boundary-commit/phase-trailer-key ",valueonly,separator=%x2C)")
+   sha])
+
+(def ^{:stratum 0} implement-phases
+  "What `phases-args` prints for a commit that holds implement's work and no
+   other phase's."
+  (name :implement))
+
+(defn ^{:stratum 0} clean-commit
+  "The commit a checkout is at, read from STATUS, the output of
+   `status-args`. Nil when STATUS lists a change: every line that is not a
+   `# ` header is one."
+  [status]
+  (let [lines (str/split-lines status)]
+    (when (every? #(str/starts-with? % "# ") lines)
+      (some #(second (re-matches #"# branch\.oid (\S+)" %)) lines))))
+
+(defn ^{:stratum 0} hides-file?
+  "True when INDEX, the output of `index-args`, has a file marked
+   assume-unchanged (a lower-case letter) or skip-worktree (S). `git status`
+   does not report an edit to one."
+  [index]
+  (boolean (re-find #"(?m)^[a-zS] " index)))
+
+(defn ^{:stratum 0} git-output
+  "What git printed for ARGS in WORKTREE, or nil when it failed."
+  [worktree args]
+  (let [{:keys [exit out]} (apply merge-git/run-git worktree args)]
+    (when (zero? exit) out)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} verified-tree?
+  "True when landing COMMIT-SHA in WORKTREE gives the tree one task's checks
+   ran on. BASE is the merge base of that commit and the checkout; when they
+   are the same commit, the tasks changed nothing."
+  [worktree commit-sha base]
+  (boolean
+   (and (= base (some-> (git-output worktree status-args) clean-commit))
+        (false? (some-> (git-output worktree index-args) hides-file?))
+        (or (= base commit-sha)
+            (= implement-phases (some-> (git-output worktree (phases-args commit-sha)) str/trim))))))
+
+(comment ::dag-one-task)

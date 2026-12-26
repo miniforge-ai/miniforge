@@ -40,14 +40,14 @@
   "A `run-runtime-timed` that records each build's args and the context's
    files, and writes `iid-text` to the `--iidfile` path when given one. An
    `image inspect` finds an image when `present` holds true, and a build
-   first waits on `gate` when given one."
+   first waits up to 5 s on `gate` when given one."
   ([calls exit iid-text] (fake-build calls exit iid-text (atom true) nil))
   ([calls exit iid-text present gate]
    (fn [_timeout _descriptor & args]
      (if (= ["image" "inspect"] (take 2 args))
        {:exit (if @present 0 1) :out "" :err ""}
        (let [ctx (io/file (last args))]
-         (some-> gate deref)
+         (some-> gate (deref 5000 nil))
          (swap! calls conj {:args (vec args) :context (sort (map #(.getName ^java.io.File %) (.listFiles ctx)))})
          (when iid-text
            (spit (second (drop-while #(not= "--iidfile" %) args)) iid-text))
@@ -92,6 +92,22 @@
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
                                                                  :executable   "/opt/other/podman"})))))))))
 
+(deftest ^{:stratum 1} test-an-image-already-tagged-with-the-gateways-name-is-never-used
+  (testing "given an image tagged with the gateway's name before the first call → the build's id, and no lookup by name"
+    (let [calls  (atom [])
+          looked (atom [])
+          build  (fake-build calls 0 id)]
+      (with-redefs [process/run-runtime-timed
+                    (fn [timeout descriptor & args]
+                      (if (= ["image" "inspect"] (take 2 args))
+                        (do (swap! looked conj (nth args 2))
+                            {:exit 0 :out (str "sha256:" (apply str (repeat 64 "c"))) :err ""})
+                        (apply build timeout descriptor args)))]
+        (is (= {:image id :built? true} (:data (ensure! podman))) "the first call builds whatever the store holds")
+        (is (= {:image id :built? false} (:data (ensure! podman))))
+        (is (= 1 (count @calls)))
+        (is (= [id] @looked) "the only lookup is of the build's own id")))))
+
 (deftest ^{:stratum 1} test-a-kept-id-the-store-no-longer-holds-is-built-again
   (let [calls   (atom [])
         present (atom true)]
@@ -114,10 +130,10 @@
                   gateway-image/claim!      (fn [k kept build]
                                               (when (compare-and-set! first? true false)
                                                 (deliver paused true)
-                                                @resume)
+                                                (deref resume 5000 nil))
                                               (claim k kept build))]
       (let [slow (future (ensure! podman))]
-        @paused
+        (is (deref paused 5000 false) "the first caller paused at its claim")
         (is (= {:image id :built? true} (:data (ensure! podman))) "the other caller builds")
         (deliver resume true)
         (is (= {:image id :built? false} (:data (deref slow 5000 nil))) "the paused caller uses that id")
@@ -208,17 +224,25 @@
         (is (= "FAKE cannot delete" (get-in r [:error :data :cleanup])))))))
 
 (deftest ^{:stratum 1} test-a-build-stores-its-id-under-the-claim-lock
-  (let [started (promise)
+  ;; The build's thread is BLOCKED once it waits to enter the lock this
+  ;; test holds, so the check below runs after its attempt to store. The
+  ;; wait for that state is this file's one poll, bounded at 5000 reads a
+  ;; millisecond apart: no event signals a thread's state.
+  (let [worker  (promise)
         proceed (promise)
         k       [:podman "podman" "fake-sha"]
         running (gateway-image/claim! k nil (fn []
-                                             (deliver started true)
-                                             @proceed
-                                             (result/ok {:image id})))]
-    (deref started 1000 nil)
+                                             (deliver worker (Thread/currentThread))
+                                             (deref proceed 5000 nil)
+                                             (result/ok {:image id})))
+        ^Thread w (deref worker 1000 nil)]
     (locking gateway-image/builds
       (deliver proceed true)
-      (Thread/sleep 50)
+      (is (loop [n 0]
+            (cond (= "BLOCKED" (str (.getState w))) true
+                  (< n 5000)                        (do (Thread/sleep 1) (recur (inc n)))
+                  :else                             false))
+          "the build waits on the claim lock")
       (is (nil? (get @gateway-image/built-ids k)) "the id waits for the lock")
       (is (contains? @gateway-image/builds k)))
     (is (= id (get-in (deref running 1000 nil) [:data :image])))
