@@ -33,10 +33,11 @@ contains. No shipped product changes.
 6. `store_promises_test.clj` is deleted. #3421's fixture checks the same promises on both
    bundled stores, and left the file only to stay within the PR size limit.
 7. The artifact store fixture closes two gaps that a review of #3421 found. It fails a store
-   that lists a link twice when one save gave it twice. It also fails a store that drops an
-   artifact's links when the first thing it does after a reopen is save that artifact. The
-   links are read in that store and, once it says that it closed, in the next one. That
-   artifact has links on both sides. It is saved once without links and once with new ones.
+   that lists a link twice when one save gave it twice. It also fails a store that needs to
+   read an artifact before it can change or find it. Right after a reopen, the fixture saves
+   an artifact without links, saves it with new ones and a new version, or links two. Each
+   of those is the first thing its store does. The result is read in that store and, once
+   it says that it closed, in the next one. A query comes before any load too.
 
 ### Decisions
 
@@ -55,10 +56,11 @@ contains. No shipped product changes.
 3. `interface_test.clj` already compares the checks each need declares with those its
    fixture reports. It now covers both needs.
 4. `store_conformance_test.clj`: a faulty store for the first gap, which passed the fixture
-   before this change. The second has seven. They lose the links of one side, or of both,
-   at the save or when they close, show the artifact without them until then, or do not say
-   that they closed. Each part of the new check, when left out, fails this test. The two
-   bundled stores still pass every check they can run.
+   before this change. The second has 14. They lose links or keep an old version at the
+   save, at the link or when they close, or show the artifact without its links until then.
+   Or they do not say that they closed or linked, or find nothing they have not read. Each
+   part of the new check, when left out, fails this test. The two bundled stores still pass
+   every check they can run.
 
 ## Deployment Plan
 

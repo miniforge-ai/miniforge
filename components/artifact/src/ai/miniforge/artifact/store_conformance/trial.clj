@@ -45,14 +45,21 @@
   [open f]
   (first (closing (open) f)))
 
-(defn ^{:stratum 1} resaves
-  "Two saves over `artifact`, which a store holds as `kept`: without links,
-   and with a new one on each side. With each, how the store must hold the
-   artifact after it."
-  [artifact kept]
-  (let [unlinked (apply dissoc artifact link-fields)
-        links {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}]
-    [[unlinked kept] [(merge unlinked links) (merge-with into kept links)]]))
+(defn ^{:stratum 1} first-changes
+  "What a store that holds these three may do before it reads any: save
+   `child` without links, save it with a new version and a new link on each
+   side, and link `parent` to `late`. With each, what the store answers,
+   and how it must hold the artifacts after it."
+  [[parent child late]]
+  (let [[parent-id child-id late-id] (map :artifact/id [parent child late])
+        unlinked (apply dissoc child link-fields)
+        links {:artifact/parents [(random-uuid)] :artifact/children [(random-uuid)]}
+        renewed (assoc unlinked :artifact/version "2.0.0")]
+    [{:change #(p/save % unlinked) :answer child-id :expected [child]}
+     {:change #(p/save % (merge renewed links)) :answer child-id
+      :expected [(merge renewed (merge-with into (select-keys child link-fields) links))]}
+     {:change #(p/link % parent-id late-id) :answer true
+      :expected [(update parent :artifact/children conj late-id) (update late :artifact/parents conj parent-id)]}]))
 
 (defn ^{:stratum 1} artifact
   "A new artifact with `fields` over the usual ones."
