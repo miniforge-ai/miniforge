@@ -160,9 +160,10 @@
       [(proto/execute! (recorded-remote-executor) "c1" command opts) @execs])))
 
 (deftest ^{:stratum 1} test-the-listing-runs-without-the-commands-env
-  (testing "given a command's opts with a credential in :env → the listing keeps its workdir and
-            timeout, and gets only the config file's env"
-    (let [opts (cc/listing-opts {:env {"GH_TOKEN" planted} :workdir "/workspace" :timeout-ms timeout-ms})]
+  (testing "given a command's opts with a credential in :env and its own workdir → the listing
+            runs in the workspace, keeps the timeout, and gets only the config file's env"
+    (let [opts (cc/listing-opts {:env {"GH_TOKEN" planted} :workdir "/tmp/mf-gh.x" :timeout-ms timeout-ms}
+                                "/workspace")]
       (is (= "/workspace" (:workdir opts)))
       (is (= timeout-ms (:timeout-ms opts)))
       (is (= "/dev/null" (get-in opts [:env "GIT_CONFIG_GLOBAL"])))
@@ -310,6 +311,24 @@
                                               :env {"GH_TOKEN" planted "GIT_DIR" "/workspace/other.git"}})]
       (is (= :selector-env (get-in r [:error :data :reason])))
       (is (empty? execs)))))
+
+(deftest ^{:stratum 2} test-the-listing-runs-in-the-workspace-wherever-the-command-runs
+  (testing "given a credentialed command run outside the workspace → the listing runs in the
+            workspace the remote was recorded with, and the command in its own directory"
+    (let [execs (atom [])
+          gh    ["gh" "pr" "list"]]
+      (with-redefs [oci-ctr/container-git-count (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
+                                                  (swap! execs conj [cmd (:workdir o)])
+                                                  (if (= cc/listing-argv cmd) (listed cloned) (result/ok {:exit-code 0})))]
+        (proto/execute! (recorded-remote-executor {:workdir "/workspace/task"}) "c1" gh
+                        {:workdir "/tmp/mf-gh.x" :credential-env? true :env {"GH_TOKEN" planted}})
+        (is (= [[cc/listing-argv "/workspace/task"] [gh "/tmp/mf-gh.x"]] @execs))
+        (reset! execs [])
+        (testing "and given a recorded remote with no workdir → the listing runs where the command runs"
+          (proto/execute! (recorded-remote-executor) "c1" gh
+                          {:workdir "/tmp/mf-gh.x" :credential-env? true :env {"GH_TOKEN" planted}})
+          (is (= [[cc/listing-argv "/tmp/mf-gh.x"] [gh "/tmp/mf-gh.x"]] @execs)))))))
 
 (deftest ^{:stratum 2} test-each-config-a-credential-must-not-run-with-refuses-the-command
   (testing "given each entry outside the allowlist in a scope the capsule can write → refused, naming its scope and key"

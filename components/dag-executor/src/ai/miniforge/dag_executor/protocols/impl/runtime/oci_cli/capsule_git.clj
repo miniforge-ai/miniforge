@@ -42,15 +42,16 @@
    (fn [cmd opts]) giving an execute! result, once OPTS' env and the
    workspace's git config pass. An env naming another repository or
    system config (`selector-env-failure`) is refused before anything
-   runs. Then `listing-argv` runs with `listing-opts` (OPTS' workdir and
-   deadline, not its env), and a refusal (`workspace-config-failure` for
-   CLONE-URL) is returned in place of the command. The command runs with `locked-env`, after GIT-COUNT (a delay
+   runs. Then `listing-argv` runs in WORKDIR, the capsule's workspace,
+   whatever OPTS' :workdir (`listing-opts`: OPTS' deadline, not its env),
+   and a refusal (`workspace-config-failure` for CLONE-URL) is returned in
+   place of the command. The command runs with `locked-env`, after GIT-COUNT (a delay
    of the container's own entry count) when OPTS' env has no count.
    execute!'s credentialed commands and persist and restore's network
    commands (`workspace-exec-fn`) both run through it."
-  [exec! command opts clone-url git-count]
+  [exec! command opts workdir clone-url git-count]
   (or (selector-env-failure (:env opts))
-      (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
+      (workspace-config-failure (exec! listing-argv (listing-opts opts workdir)) clone-url)
       (exec! command (update opts :env locked-env clone-url git-count))))
 
 (defn ^{:stratum 0} workspace-opts
@@ -130,10 +131,21 @@
       (when (result/err? env) env))))
 
 (defn ^{:stratum 0} recorded-remote
-  "The remote acquire records for persist and restore: `git-remote` of
-   `env-config`, with the :clone-url bootstrap used."
-  [env-config clone-url]
-  (some-> (git-remote env-config) (assoc :clone-url clone-url)))
+  "The remote acquire records for persist, restore and credentialed
+   commands: `git-remote` of `env-config`, with the :clone-url bootstrap
+   used and the capsule's WORKDIR."
+  [env-config clone-url workdir]
+  (some-> (git-remote env-config) (assoc :clone-url clone-url :workdir workdir)))
+
+(defn ^{:stratum 0} remote-repository
+  "`<host>/<owner>/<repo>`, gh's --repo form, for HTTPS-URL, a recorded
+   remote's :https-url, or nil when it is not https://<host>/<owner>/<repo>
+   with an optional .git. Each part holds only letters, digits and . _ -."
+  [https-url]
+  (when-let [[_ host owner repo]
+             (re-matches #"https://([A-Za-z0-9.-]+)/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_][A-Za-z0-9._-]*?)(?:\.git)?/?"
+                         (str https-url))]
+    (str host "/" owner "/" repo)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -163,7 +175,7 @@
         (let [env @cred-env
               cmd (network-command-for cmd env remote)]
           (if (seq env)
-            (config-checked-exec exec-opts! cmd {:workdir workdir :env env} (:clone-url remote) git-count)
+            (config-checked-exec exec-opts! cmd {:workdir workdir :env env} workdir (:clone-url remote) git-count)
             (exec! cmd env)))
         (exec! cmd nil)))))
 

@@ -105,12 +105,14 @@
       :else                                               nil)))
 
 (defn ^{:stratum 0} listing-opts
-  "execute! opts for `listing-argv` before a command with OPTS: the
-   command's :workdir and :timeout-ms, and the config file's :env, so the
-   listing reads the config the command will. Not the command's own :env,
-   which may hold the credential."
-  [opts]
-  (assoc (select-keys opts [:workdir :timeout-ms]) :env (:env @rules)))
+  "execute! opts for `listing-argv` before a command with OPTS: WORKDIR,
+   the capsule's workspace, OPTS' :timeout-ms, and the config file's :env.
+   The listing reads the workspace's config wherever the command runs: in
+   the workspace, or in a directory with no repository, as release's gh
+   commands are. Not the command's own :env, which may hold the
+   credential."
+  [opts workdir]
+  (assoc (select-keys opts [:timeout-ms]) :workdir workdir :env (:env @rules)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

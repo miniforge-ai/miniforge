@@ -201,6 +201,19 @@
    by then."
   1000)
 
+(deftest ^{:stratum 0} test-a-recorded-remote-names-its-repository-in-gh-s-form
+  (testing "given an https URL with a host, an owner and a repository, with or without .git →
+            HOST/OWNER/REPO"
+    (doseq [[url repo] [["https://github.com/o/r.git" "github.com/o/r"]
+                        ["https://github.com/o/r/" "github.com/o/r"]
+                        ["https://ghes.example.com/team-a/my.repo_x.git" "ghes.example.com/team-a/my.repo_x"]]]
+      (is (= repo (cap-git/remote-repository url)) url)))
+  (testing "given any other URL, or a part with other characters → nil"
+    (doseq [url [nil "git@github.com:o/r.git" "http://github.com/o/r.git" "https://github.com/o"
+                 "https://github.com/o/r/extra" "https://github.com/o/r;x" "https://github.com/-o/r"
+                 "https://user@github.com/o/r"]]
+      (is (nil? (cap-git/remote-repository url)) (pr-str url)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-deadline-has-passed-once-no-time-is-left
@@ -755,7 +768,8 @@
               {:repo-url  "git@github.com:o/r.git"
                :https-url "https://github.com/o/r.git"
                :clone-url "git@github.com:o/r.git"
-               :host-kind :github}}
+               :host-kind :github
+               :workdir   "/workspace"}}
              @(:git-remotes executor)))
       (is (not (contains? (get-in r [:data :metadata]) :clone-url)))))
   (testing "the environment record returned to the caller carries the repo URL
@@ -767,6 +781,20 @@
                                                 :clone-url "https://github.com/o/r.git"}))]
       (is (= "https://github.com/o/r.git" (get-in r [:data :repo-url])))
       (is (not (str/includes? (pr-str r) "s3cret"))))))
+
+(deftest ^{:stratum 2} test-an-acquire-says-gh-runs-outside-the-workspace-against-its-repository
+  (testing "given a bootstrapped acquire → the metadata says release's gh commands run outside the
+            workspace, and names the recorded remote's repository"
+    (let [r (acquire-with-bootstrap (rootless-executor)
+                                    {:workdir "/workspace" :repo-url "git@github.com:o/r.git"}
+                                    (result/ok {:base-branch "main" :clone-url "git@github.com:o/r.git"}))]
+      (is (true? (get-in r [:data :metadata :gh/outside-workspace?])))
+      (is (= "github.com/o/r" (get-in r [:data :metadata :repository])))))
+  (testing "given an acquire with no repo-url → gh still runs outside the workspace, with no
+            repository named"
+    (let [r (acquire-with-bootstrap (rootless-executor) {:workdir "/workspace"} (result/ok {}))]
+      (is (true? (get-in r [:data :metadata :gh/outside-workspace?])))
+      (is (not (contains? (get-in r [:data :metadata]) :repository))))))
 
 (deftest ^{:stratum 2} acquire-records-open-egress-test
   (testing "the environment record says whether the capsule's egress is open

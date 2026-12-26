@@ -111,7 +111,9 @@
         (is (zero? (:exit (runtime "run" "-d" "--name" container "--user" container-user "--pull=never"
                                    image "sleep" container-life-seconds))))
         (is (zero? (:exit (runtime "exec" container "sh" "-c" clone-script))) image)
-        (reset! (:git-remotes executor) {container {:clone-url clone-url}})
+        ;; As acquire records it: the clone URL and the workspace, where the
+        ;; config check lists the config.
+        (reset! (:git-remotes executor) {container {:clone-url clone-url :workdir workspace}})
         (testing "given the config git clone and the bootstrap leave → the command runs, with submodule
                   recursion off and the http transport refused"
           (let [recursion (credentialed executor container ["git" "config" "--get" "submodule.recurse"])
