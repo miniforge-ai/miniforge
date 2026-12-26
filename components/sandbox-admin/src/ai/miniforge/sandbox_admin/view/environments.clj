@@ -38,9 +38,9 @@
 
 (defn- ^{:stratum 0} pending?
   "True while the service is still working on the environment."
-  [{:keys [state cleanup operations]}]
+  [{:keys [state access cleanup operations]}]
   (or (contains? #{"admitted" "provisioning" "seeding" "verifying" "releasing"} state)
-      (= "pending" cleanup)
+      (some #{"pending"} [access cleanup])
       (not-every? (comp parts/settled? :state) operations)))
 
 (defn- ^{:stratum 0} isolation-value [{:keys [requested observed]}]
