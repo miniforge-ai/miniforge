@@ -104,8 +104,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} own-summary-pattern
-  "A whole clojure.test or Cargo summary, made of the patterns that count it."
-  (re-pattern (str ran-tests-pattern "\\.\\s+" namespace-summary-pattern "|" cargo-summary-pattern)))
+(def ^{:stratum 1} clojure-summary-pattern
+  "A namespace's whole clojure.test summary: tests, assertions, failures, errors."
+  (re-pattern (str ran-tests-pattern "\\.\\s+" namespace-summary-pattern "\\.[ \\t]*$")))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} own-summary-pattern
+  "A whole clojure.test or Cargo summary."
+  (re-pattern (str clojure-summary-pattern "|" cargo-summary-pattern)))
 
 (comment ::test-output-contract)

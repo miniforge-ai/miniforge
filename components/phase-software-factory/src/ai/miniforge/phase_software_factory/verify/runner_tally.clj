@@ -50,14 +50,13 @@
         broken? (boolean (some :broken? tallies))]
     (assoc counts :broken? broken?)))
 
-(defn- ^{:stratum 0} outside-cargo-tests
+(defn ^{:stratum 0} outside-cargo-tests
   "`text` without what Cargo's finished test binaries printed, from each one's
    `running N tests` to its summary. A binary that crashed has no summary, so
    what it printed stays."
   [text]
-  (->> (str/split text #"(?m)^running \d+ tests?$")
-       (map #(peek (str/split % config/cargo-summary-pattern -1)))
-       (str/join "\n")))
+  (let [[before & binaries] (str/split text #"(?m)^running \d+ tests?$")]
+    (str/join "\n" (cons before (map #(peek (str/split % config/cargo-summary-pattern -1)) binaries)))))
 
 (def ^{:stratum 0} ^:private cargo-format
   "`cargo test --workspace` prints one summary per test binary, and the first

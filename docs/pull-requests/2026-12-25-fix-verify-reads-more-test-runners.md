@@ -33,8 +33,9 @@ the `:tests-pass` gate fails a run that counted no tests.
    another runner's output as data, before its own runner's summary. So when
    such a test ran, other runners' output counts only after the last whole
    clojure.test or Cargo summary. So does a clojure.test failure that no
-   clojure.test summary follows. A run that failed outside any test lists the
-   compile errors found anywhere in its output.
+   clojure.test summary follows. A clojure.test summary does not count between a
+   Cargo binary's `running N tests` and its summary. A run that failed outside
+   any test lists the compile errors found anywhere in its output.
 3. `go test` without `-v` prints no test counts, so verify counts packages. Its
    message and metrics name them apart from tests, and the `:tests-pass` gate
    (`gate/test.clj`) accepts either.
@@ -72,9 +73,10 @@ the `:tests-pass` gate fails a run that counted no tests.
    complete, so prose that starts like one does not count.
 9. The `:pass-count` metric of a failing run leaves out the failures. Before,
    it held every test that ran. It is worked out for each runner on its own.
-   clojure.test counts failed assertions, not tests, so for it the metric is
-   the fewest tests that passed. So it is for a pytest test that fails in its
-   body and again in its teardown.
+   For clojure.test and pytest it is the fewest tests that passed.
+   clojure.test counts failed assertions, and one test can have several. pytest
+   counts a failed teardown apart from the test, which may have passed, failed
+   or been skipped.
 10. A run that says "No changed bricks" fails if a workspace in it printed
     something else and no summary.
 
@@ -99,7 +101,10 @@ the `:tests-pass` gate fails a run that counted no tests.
    `packages/web test:` and `[@acme/ui]:`, so that a log label does not pass
    for one. Lines behind any other prefix are not read.
 8. A line that a pytest, Jest, Vitest, Go or Maven test prints counts if all of
-   it looks like a summary. Text that only quotes one does not count.
+   it looks like a summary. So does a Cargo summary that any test prints, and
+   so can a line in which Cargo or clojure.test names a failure. A test that
+   prints a failure this way fails the run, even one that exits 0. Text that
+   only quotes a summary does not count.
 9. Verify reads stderr after stdout. A passing Clojure or Rust test that prints
    another runner's failure to stderr therefore fails the run. So does one in a
    workspace that prints a failure line with a workspace's name in front.
@@ -128,6 +133,9 @@ the `:tests-pass` gate fails a run that counted no tests.
    heavily loaded machine, 10 MB of log lines took 5.4 s, and 1.4 s on `main`.
    The slowest input tried, 5 MB of log lines from one workspace, took 2.6 s
    alone and 7.2 s beside other checks.
+6. Every runner, passing and failing, was run through the parser with a test
+   that prints each other runner's output: 874 runs. No failed run passes. A
+   passing run fails only when the test prints a failure as in limit 8.
 
 ## Deployment Plan
 

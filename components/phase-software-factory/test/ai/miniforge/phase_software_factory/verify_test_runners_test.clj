@@ -28,6 +28,10 @@
   "What clojure.test prints for a failed test, before its summary."
   "FAIL in (t1) (a_test.clj:3)\nexpected: 1\n")
 
+(def ^{:stratum 0} ^:private failed-clojure-run
+  "One test with two failed assertions."
+  "Ran 1 tests containing 2 assertions.\n2 failures, 0 errors.\n")
+
 (def ^{:stratum 0} ^:private cargo-crash
   "What Cargo prints when a test binary crashes. It goes to stderr, which verify
    reads after stdout unless the command joins the two."
@@ -111,6 +115,8 @@
    ["go test" "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\ta/pay\t0.012s\nok  \ta/web\t0.010s\nFAIL\n" 1 0 1 0]
    ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 1 3 0]
    ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 6 1 0]
+   ["clojure.test, with a clean namespace after it" (str failed-clojure-run clojure-run) 1 5 2 0]
+   ["clojure.test, then a count in Cargo's form" (str failed-clojure-run "test result: ok. 7 passed; 0 failed\n") 1 7 2 0]
    ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1 1]])
 
 (def ^{:stratum 1} ^:private passing-runs
@@ -149,11 +155,11 @@
          "[WARNING] Tests run: 5, Failures: 0, Errors: 0, Skipped: 1\n[INFO] BUILD SUCCESS\n")
     7]
    ["Maven with a flaky test" "[WARNING] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Flakes: 1\r\n" 4]
-   ["Cargo in color" (str printed-failure "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored\n") 7]
-   ["Cargo, then clojure.test" (str cargo-run clojure-run) 12]
+   ["Cargo in color" (str "running 7 tests\n" printed-failure failed-clojure-run "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored\n") 7]
+   ["Cargo, then clojure.test" (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run) 12]
    ["clojure.test, then pytest" (str clojure-run "=== 2 passed in 0.01s ===\n") 7]
    ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
-   ["Cargo whose test prints Cargo's error" (str "running 7 tests\n" cargo-crash "now running 1 test\n" cargo-run) 7]
+   ["Cargo whose tests print other failures" (str "running 7 tests\n" cargo-crash failed-clojure-run "now running 1 test\n" cargo-run) 7]
    ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
    ["pytest whose test prints many prefixes" (str (str/join (repeat 50000 "a:test: ")) "\n=== 2 passed in 0.01s ===\n") 2]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
@@ -169,7 +175,7 @@
    ["pytest, stopped from the keyboard" "!!!! KeyboardInterrupt !!!!\n=== 1 passed in 0.02s ===\n"]
    ["Cargo passed, then a Jest suite did not load"
     (str cargo-run "Test Suites: 1 failed, 1 total\nTests:       0 total\ntest result: ok. 7 passed; 0 failed before\n"
-         "see " cargo-run "0 failures, 0 errors.\n")]
+         "see " cargo-run "0 failures, 0 errors.\n" (str/replace clojure-run "errors." "errors. before"))]
    ["go test, broken build" "ok  \tacme/web\t0.010s\nFAIL\tacme/pay [build failed]\nFAIL\n"]
    ["Jest, a suite that did not load" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       2 passed, 2 total\n"]
    ["Vitest, a file that did not load" " Test Files  1 failed | 1 passed (2)\n      Tests  2 passed (2)\n"]
@@ -251,7 +257,8 @@
 
 (deftest ^{:stratum 1} test-printed-text-does-not-hide-a-stopped-clojure-run
   (doseq [[before exit-code] [["1 passed in 0.02s\n" killed-exit] ["1 passed in 0.02s\n" 0]
-                              [cargo-run killed-exit] [cargo-run 0] [clojure-run killed-exit]]]
+                              [cargo-run killed-exit] [cargo-run 0] [clojure-run killed-exit]
+                              [(str "running 7 tests\n" clojure-run cargo-run) 0]]]
     (testing (str "given a clojure.test run stopped after a failure, and exit " exit-code " → that failure")
       (let [output (str before clojure-failure)
             parsed (verify/parse-test-output output exit-code)]

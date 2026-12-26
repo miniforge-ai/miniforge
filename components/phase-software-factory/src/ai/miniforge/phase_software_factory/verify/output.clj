@@ -111,6 +111,14 @@
   (and (some? (re-find config/ran-tests-pattern output))
        (some? (re-find config/namespace-summary-pattern output))))
 
+(defn- ^{:stratum 0} clojure-passes
+  "The fewest tests that passed in a clojure.test run with failures. It counts
+   failed assertions, several of which can be in one test of a namespace."
+  [output]
+  (reduce + 0 (for [[_ & counts] (re-seq config/clojure-summary-pattern output)
+                    :let [[tests _ failures errors] (map parse-long counts)]]
+                (max 0 (- tests failures errors)))))
+
 (defn- ^{:stratum 0} after-last-summary
   "The part of `output` after its last Cargo or clojure.test summary. A test
    prints before its runner's summary, so what looks like another runner's
@@ -174,8 +182,8 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
-      ;; No summary counts the tests of the namespace these headers are in.
       clean-failure? (assoc :pass-count tests)
+      (not clean?) (assoc :pass-count (clojure-passes output))
       (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized
@@ -217,16 +225,19 @@
    clojure.test summaries count anywhere, other runners' only in `rest-output`."
   ([output exit-code] (parse-test-output output output exit-code))
   ([output rest-output exit-code]
-   (let [cargo    (runner-tally/cargo-tally output)
-         clojure? (clojure-summary? output)
+   (let [plain    (runner-tally/plain-text output)
+         cargo    (runner-tally/cargo-tally output)
+         ;; A Rust test can print a clojure.test summary.
+         outside  (runner-tally/outside-cargo-tests plain)
+         clojure? (clojure-summary? outside)
          own      (cond-> []
                     cargo    (conj (parse-tally cargo output exit-code))
-                    clojure? (conj (parse-clojure output exit-code)))
+                    clojure? (conj (parse-clojure outside exit-code)))
          ;; With no Rust or Clojure test run, none can have printed.
          later    (if (some (comp pos? :test-count) own) (after-last-summary rest-output) rest-output)
          others   (runner-tally/tally later)
          stopped? (and (not clojure?) (some pos? (header-counts later)))
-         no-work? (re-find config/no-work-pattern (runner-tally/plain-text output))
+         no-work? (re-find config/no-work-pattern plain)
          others?  (and others (or (not no-work?) (:broken? others) (pos? (+ (:tests others) (:packages others)))))
          rests    (runner-tally/by-workspace later)
          prefixed (for [[prefix text] (runner-tally/by-workspace output)]
