@@ -53,8 +53,8 @@
             "qualification" {:alias "qual"
                              :necessary ["anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
                                          "file-durability" "hosting-target" "ledger-store" "logging" "messages"
-                                         "policy-clause" "qualification" "redaction" "resource-cleanup"
-                                         "runtime-signing" "schema"]}
+                                         "policy-clause" "qualification" "redaction" "registry-scope"
+                                         "resource-cleanup" "runtime-signing" "schema"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
                               :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "publish-effect" "qualification"]}
