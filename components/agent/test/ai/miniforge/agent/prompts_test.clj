@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent.prompts-test
   (:require
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.prompts :as prompts]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -76,6 +77,26 @@
   "Implementer text forbidding a claim in the source that a rule or
    policy does not apply unless a repository file grants it."
   #"unless a rule or a file in the repository grants that exemption;\s+then cite the file")
+
+(def ^{:stratum 0} whole-body-claim
+  "Implementer text saying every file it needs is given in full. A shed
+   prompt lists files without their bodies, and a truncated body is cut."
+  #"(?i)FULL SOURCE CODE of every file")
+
+(def ^{:stratum 0} read-before-change
+  "Implementer text having the model read a truncated or listed file whole
+   before it changes it."
+  #"Before you change a truncated or listed file, read it whole with\s+`mcp__context__context_read`")
+
+(def ^{:stratum 0} write-first-exception
+  "Implementer turn-budget text letting those reads come before the first
+   write."
+  #"The one exception: first read each truncated\s+or listed file you will change")
+
+(def ^{:stratum 0} shed-list-reference
+  "The implementer's quote of the line above a shed prompt's file list;
+   group 1 holds the quoted text."
+  #"A path listed under \"([^\"]+)\"")
 
 (def ^{:stratum 0} uncited-exemption-blocks
   "Reviewer text making an uncited exemption claim a blocking issue."
@@ -195,6 +216,17 @@
   (testing "given the reviewer prompt → an uncited exemption claim is a blocking issue"
     (is (re-find uncited-exemption-blocks
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-implementer-prompt-rereads-only-files-not-given-in-full
+  (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
+    (testing "given the implementer prompt → it never says every file is given in full"
+      (is (nil? (re-find whole-body-claim system))))
+    (testing "given the implementer prompt → a truncated or listed file is read whole before a change, ahead of the first write"
+      (is (re-find read-before-change system))
+      (is (re-find write-first-exception system)))
+    (testing "given the implementer prompt → the list it names heads a shed prompt's files"
+      (is (some->> (re-find shed-list-reference system) second
+                   (str/includes? context-budget/manifest-header))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
   (testing "given the reviewer prompt → only :blocking issues block, and no rule lets warnings block"
