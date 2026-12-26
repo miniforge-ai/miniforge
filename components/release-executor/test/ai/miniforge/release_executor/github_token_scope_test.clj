@@ -20,6 +20,7 @@
    host is github.com, and checks gh's login for origin's host alone
    (`core/step-scope-github-token`, `core/step-check-gh-auth`)."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
@@ -33,6 +34,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private token "tok-4242")
+
+(def ^{:stratum 0} ^:private refused
+  "A refused token, as the release phase hands one to the executor."
+  (anomaly/anomaly :invalid-input "The GitHub token from :execution/opts is not a non-blank string"
+                   {:type :release/invalid-token :token/source :execution/opts}))
 
 (defn- ^{:stratum 0} step-order
   "The steps RUN-RELEASE reaches before its first failure, in order: the
@@ -60,12 +66,11 @@
   [calls]
   (first (filter #(str/starts-with? (first %) "gh auth status") calls)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} sandbox-release
+(defn- ^{:stratum 0} sandbox-release
   "Scope and check a sandbox release whose origin is ORIGIN-URL (nil: no
-   origin). Returns the state and each [command opts] the executor ran."
-  [origin-url]
+   origin), with GITHUB-TOKEN, `token` when not given. Returns the state
+   and each [command opts] the executor ran."
+  [origin-url & {:keys [github-token] :or {github-token token}}]
   (let [calls (atom [])
         exec  (reify dag/TaskExecutor
                 (executor-type [_] :mock)
@@ -75,28 +80,30 @@
                             {:exit-code (if origin-url 0 2) :stdout (str origin-url "\n") :stderr ""}
                             {:exit-code 0 :stdout "Logged in" :stderr ""}))))
         state (-> {:executor exec :environment-id "env" :worktree-path "/tmp/wt"
-                   :create-pr? true :github-token token}
+                   :create-pr? true :github-token github-token}
                   core/step-validate-inputs
                   core/step-scope-github-token
                   core/step-check-gh-auth)]
     [state @calls]))
 
-(defn- ^{:stratum 1} host-release
+(defn- ^{:stratum 0} host-release
   "Scope and check a host release whose origin is ORIGIN-URL (nil: no
-   origin). Returns the state and the [argv opts] `gh auth status` ran
-   with."
-  [origin-url]
+   origin), with GITHUB-TOKEN, `token` when not given. Returns the state
+   and the [argv opts] `gh auth status` ran with."
+  [origin-url & {:keys [github-token] :or {github-token token}}]
   (let [seen (atom nil)]
     (with-redefs [git/exec!         (fn [_ _] (if origin-url
                                                 {:success? true :output origin-url}
                                                 {:success? false :output "" :error "No such remote"}))
                   fs/which          (constantly "/usr/bin/gh")
                   shell/run-bounded (fn [argv opts] (reset! seen [argv opts]) {:exit 0 :out "Logged in" :err ""})]
-      (let [state (-> {:worktree-path "/tmp/wt" :create-pr? true :github-token token}
+      (let [state (-> {:worktree-path "/tmp/wt" :create-pr? true :github-token github-token}
                       core/step-validate-inputs
                       core/step-scope-github-token
                       core/step-check-gh-auth)]
         [state @seen]))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-each-release-pipeline-scopes-the-token-after-checking-its-inputs
   (testing "given each release entry point → the token is scoped right after the
@@ -108,9 +115,7 @@
              [#'publication/publish-committed-release #(publication/publish-committed-release {} {}) :verify]]]
       (is (= [:validate :scope next-step] (step-order run-release)) (pr-str entry)))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} test-a-github-com-origin-keeps-the-token
+(deftest ^{:stratum 1} test-a-github-com-origin-keeps-the-token
   (testing "given an scp-like, https or ssh origin on github.com → the token, and
             gh's login checked for github.com with it"
     (doseq [url ["git@github.com:o/r.git" "https://github.com/o/r.git" "ssh://git@GitHub.com/o/r.git"]]
@@ -125,7 +130,7 @@
         (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv) url)
         (is (= token (get-in opts [:extra-env "GH_TOKEN"])) url)))))
 
-(deftest ^{:stratum 2} test-a-ghe-com-origin-gets-no-token
+(deftest ^{:stratum 1} test-a-ghe-com-origin-gets-no-token
   (testing "given an origin on a *.ghe.com tenant → no token, and gh's own login
             for that host checked"
     (let [[state calls] (sandbox-release "https://tenant.ghe.com/o/r.git")
@@ -139,7 +144,7 @@
       (is (= ["gh" "auth" "status" "--hostname" "tenant.ghe.com"] argv))
       (is (nil? (:extra-env opts))))))
 
-(deftest ^{:stratum 2} test-a-ghes-origin-gets-no-token-and-its-enterprise-token-is-untouched
+(deftest ^{:stratum 1} test-a-ghes-origin-gets-no-token-and-its-enterprise-token-is-untouched
   (testing "given a GitHub Enterprise Server origin → no token, gh checked for that
             host, and no env set, so the GH_ENTERPRISE_TOKEN gh reads there is
             neither set nor removed"
@@ -152,7 +157,7 @@
       (is (= "gh auth status --hostname ghes.example.com" command))
       (is (= {} (select-keys (:env opts) ["GH_TOKEN" "GH_ENTERPRISE_TOKEN"]))))))
 
-(deftest ^{:stratum 2} test-an-origin-with-no-host-gets-no-token
+(deftest ^{:stratum 1} test-an-origin-with-no-host-gets-no-token
   (testing "given no origin, a local path, file://, https on another port, or a
             host a DNS name cannot be → no token, no :pr-host, and gh's
             login checked unscoped with no token"
@@ -167,6 +172,28 @@
       (let [[state [argv opts]] (host-release url)]
         (is (nil? (:github-token state)) (pr-str url))
         (is (= ["gh" "auth" "status"] argv) (pr-str url))
+        (is (nil? (:extra-env opts)) (pr-str url))))))
+
+(deftest ^{:stratum 1} test-a-refused-token-fails-the-release-only-for-a-github-com-origin
+  (testing "given a refused token and a github.com origin → the release fails with
+            its type and text, and gh is not checked"
+    (let [[state calls] (sandbox-release "https://github.com/o/r.git" :github-token refused)]
+      (is (= {:type :release/invalid-token :message (:anomaly/message refused)} (:failure state)))
+      (is (nil? (auth-call calls))))
+    (let [[state [argv]] (host-release "git@github.com:o/r.git" :github-token refused)]
+      (is (= {:type :release/invalid-token :message (:anomaly/message refused)} (:failure state)))
+      (is (nil? argv))))
+  (testing "given a refused token and any other origin → it is dropped, and gh's
+            login for that host checked without it"
+    (doseq [url ["https://tenant.ghe.com/o/r.git" "https://ghes.example.com/o/r.git" nil]]
+      (let [[state calls] (sandbox-release url :github-token refused)]
+        (is (not (core/failed? state)) (pr-str url))
+        (is (nil? (:github-token state)) (pr-str url))
+        (is (some? (auth-call calls)) (pr-str url)))
+      (let [[state [argv opts]] (host-release url :github-token refused)]
+        (is (not (core/failed? state)) (pr-str url))
+        (is (nil? (:github-token state)) (pr-str url))
+        (is (some? argv) (pr-str url))
         (is (nil? (:extra-env opts)) (pr-str url))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.release-executor.github-token-scope-test))

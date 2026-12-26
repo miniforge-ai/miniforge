@@ -34,6 +34,7 @@
    dispatches: host-mode → `git/*` using `:worktree-path`; sandbox-mode → same
    `sandbox/*` path as before."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.redaction.interface :as redaction]
@@ -440,16 +441,28 @@
    github.com, so the token is set for gh and the push only when the PR
    goes there; any other host uses gh's own per-host login. An origin
    that cannot be read, or a URL with no host `url-host` reads, gives no
-   :pr-host and no token."
+   :pr-host and no token.
+
+   A token that is an anomaly, as the release phase gives a refused one,
+   fails the release with its type and text when the host is github.com,
+   where it would be used, and is dropped for any other host."
   [state]
   (if (failed? state)
     state
     (let [url-r (if (:host-mode? state)
                   (git/exec! (:worktree-path state) ["git" "remote" "get-url" "origin"])
                   (sandbox/exec! (:executor state) (:environment-id state) "git remote get-url origin"))
-          host  (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))]
-      (cond-> (assoc state :pr-host host)
-        (not= push-auth/trusted-host host) (dissoc :github-token)))))
+          host  (when (result/succeeded? url-r) (push-auth/url-host (str/trim (str (:output url-r)))))
+          token (:github-token state)]
+      (cond
+        (not= push-auth/trusted-host host)
+        (dissoc (assoc state :pr-host host) :github-token)
+
+        (anomaly/anomaly? token)
+        (fail state (get-in token [:anomaly/data :type] :release/token-unresolved) (:anomaly/message token))
+
+        :else
+        (assoc state :pr-host host)))))
 
 (defn ^{:stratum 1} step-check-gh-auth
   "Check gh CLI auth, of origin's host (:pr-host) when it is known.
