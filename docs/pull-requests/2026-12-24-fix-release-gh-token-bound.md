@@ -16,10 +16,17 @@ input check in each release entry point. It reads origin's URL, then,
 for a github.com origin with a token, the listing, and drops the token
 for any other host, or for an origin whose host it cannot read or
 reads two ways; gh then authenticates as it does on its own. Every command that carries the
-token runs with `GH_REPO` set empty, which gh reads as unset, so gh
-picks the PR's repository among the checkout's remotes, all on
-github.com. On the host, every gh and git call runs with `GH_REPO` set
-empty, with or without the token. `gh auth status` checks origin's host
+token runs with `GH_REPO` set empty, which gh reads as unset. In the
+sandbox gh then picks the PR's repository among the checkout's
+remotes, all on github.com. On the host, every gh and git call runs
+with `GH_REPO` set empty, with or without the token, and every gh PR
+command (`pr list`, `pr create`, `pr view`, `pr edit`) runs against
+origin's repository: `<host>/<owner>/<repo>` from origin's URL
+(`push-auth/url-repository`), given as `-R` and as `GH_REPO` and
+`GH_HOST`, whatever other remotes the checkout has. A host release
+that opens a PR fails before gh runs when origin's URL names no such
+repository, and any release given a `:target-repository` fails unless
+it is origin's. `gh auth status` checks origin's host
 alone (`--hostname`) when the host is known, on the host and in the
 sandbox. For an SSH origin on a host other than github.com, which gh
 reads through the user's ssh config, it runs with no `--hostname`. This applies to
@@ -91,6 +98,15 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. `git/gh-shell-opts` builds its env with `cleared-repo-env` and `token-env`, so every host gh and git call clears `GH_REPO`, with or without a token. `sandbox/exec!` marks an executor error `:pod-timeout` `:timed-out?` and `:pod-interrupted` `:interrupted?`. |
 | `github_token_scope_test.clj` | New: github.com, `*.ghe.com`, GitHub Enterprise Server and hostless origins, on the host and in the sandbox; a refused token, by origin; a release with no token; a stopped read; and the scope step's place in each release entry point. The remote listing: a fork, a remote or pushurl on another host, a stopped listing; the cleared `GH_REPO`; an `ssh.github.com` origin; the hint for another host; a `?`, `#` or `\` before an `@github.com`; a pod lookup stopped during a read; an anomaly with no `:type` in its data. |
 | `core_sandbox_test.clj`, `step_update_pr_body_test.clj` | The token env they check includes `GH_REPO` set empty; the two tests are renamed to `test-gh-exec-opts-carry-the-token-with-gh-repo-cleared` and `test-the-pr-body-update-carries-the-token-env`. |
+| `release_executor/push_auth.clj` (again) | New `url-repository`: `<host>/<owner>/<repo>` of a URL, the host as `login-host` maps `url-host`'s, the path `<owner>/<repo>` with an optional `.git` and `/`; nil otherwise, also for an SSH address on a host other than github.com. `remote-urls` reads a row only as a name and a URL with no whitespace, and `url-host` gives no host for a remote-helper address, `<transport>::<address>`. |
+| `release_executor/core.clj` (again) | `step-scope-github-token` sets `:pr-repository`, origin's `url-repository`. On the host, a release that opens a PR fails as `:pr-repository-unknown` when there is none, and a release that reads origin fails as `:pr-repository-differs` when its `:target-repository` is set and is not `:pr-repository`, ignoring case. `release-state` takes `:target-repository` from the context. New `stop-message`: a stopped read's error, or, when it wrote none, `:scope/origin-read-timed-out` or `:scope/origin-read-interrupted` naming the command. |
+| `release_executor/git.clj` (again) | New `repo-env` (`GH_REPO` and `GH_HOST` of a repository), `pinned-argv` (`-R <repository>` after `gh pr <command>`) and `view-selector`. `find-pr!` and `edit-pr-body!` take the repository, and `create-pr!` takes it as `:repository` in its options; each runs gh with `pinned-argv` and `repo-env`. A PR that already exists is read back with `gh pr view -R <repository> <head>`, the head without its owner when that is the repository's. With no repository, as from the 2-arity `create-pr!`, gh picks it from the checkout as before. |
+| `release_executor/pipeline.clj` (again) | `step-create-pr` and `step-update-pr-body` pass `:pr-repository` to the host calls. |
+| `release_executor/shell.clj` | `run-bounded` passes the child's whole environment as `:env` with an empty `:extra-env`, so an `:extra-env` bound in `babashka.process/*defaults*` adds nothing. |
+| `release-executor/messages/en-US.edn` (again) | `:scope/origin-read-timed-out`, `:scope/origin-read-interrupted`, `:scope/origin-repository-unknown`, `:scope/target-repository-differs`. |
+| `cli/catalog/publisher.clj` | `remote-publication!` passes the catalog's target repository to the release as `:target-repository`. |
+| `gh_repository_pin_test.clj` (new) | `url-repository`; a worktree with an `upstream` or `github` remote and a stacked release, whose gh commands run against origin's repository; an origin with no repository; a target repository other than origin's; a PR read back after "already exists". |
+| `github_token_scope_test.clj`, `shell_test.clj`, `git_test.clj`, `pr_redaction_test.clj`, `job_test.clj` (again) | A listing row with whitespace and remote-helper addresses drop the token; a stopped read that wrote no error names the command; host origins with no repository fail before gh runs; `*defaults*` binding `GH_REPO` reaches no child; the catalog passes its target repository; the new arities. |
 | `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, the cleared `GH_REPO`, and `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`. |
 
 ### Behaviour change
@@ -107,7 +123,16 @@ sees no change, except that a stalled gh no longer blocks the phase.
 
 With a token, a release whose checkout has any remote URL off
 github.com, a remote at a local path included, now runs gh and the push
-without the token, on gh's own login. gh on the host, with or without
+without the token, on gh's own login.
+
+On the host, a worktree with an `upstream` or `github` remote now gets
+its release PR in origin, where gh picked that remote before. A fork
+checkout, origin a fork and `upstream` its parent, now gets its PR in
+the fork. A stacked release keeps its `--base`. A host release that
+opens a PR now fails before gh runs, as `:pr-repository-unknown`, when
+origin is a local path, a `file://` URL or an SSH address on a host
+other than github.com. The catalog's publish fails, as
+`:pr-repository-differs`, when its target repository is not origin's. gh on the host, with or without
 the token, and gh in the sandbox with it, no longer read an inherited
 `GH_REPO`.
 
@@ -230,9 +255,9 @@ Copilot's review of 50d28a1ed9:
    pushInsteadOf; the fetch URL for push when there is no pushurl) is
    on github.com, and every command carrying it runs with `GH_REPO` set
    empty. A fork checkout, origin and upstream both on github.com,
-   keeps the token, and gh still picks upstream as the PR's base, as
-   `pr-lookup/head-ref` expects. Pinning `GH_REPO` to origin's
-   repository would have opened a fork's PR inside the fork.
+   keeps the token. Since the review of 3f45be3abd, below, host gh PR
+   commands run against origin's repository, so a fork's PR opens in
+   the fork.
 
 Copilot's review of e5dee03706:
 
@@ -282,15 +307,44 @@ Copilot's review of 58697a295d:
    origin now gives no `:pr-host`, and the login check runs with no
    `--hostname`. `ssh.github.com` still maps to github.com.
 
+Copilot's review of 3f45be3abd:
+
+1. Thread 5062282204: gh chose the PR's base repository from the
+   checkout, which `remote.<name>.gh-resolved` can point at a
+   repository no listed URL names. Every host gh PR command now runs
+   against origin's repository, `-R` with `GH_REPO` and `GH_HOST`, so
+   gh resolves no remote to pick one.
+2. Thread 5062282221: gh translates an SSH remote's host through ssh
+   config. A host gh PR command now names its host itself, through
+   `-R` and `GH_HOST`: github.com for a kept token. An SSH origin on
+   another host names no repository (`login-host`), and such a release
+   fails before gh runs.
+3. Thread 5062282242: `run-bounded` passes the child's whole
+   environment as `:env` with an empty `:extra-env`, so a
+   `*defaults*` `:extra-env` adds nothing. The catalog passes its
+   target repository as `:target-repository`, which the scope step
+   compares with origin's.
+4. Thread 5062282284: the repository host gh PR commands run against is
+   the one the scope step read before branch creation and commit.
+5. Thread 5062282308: `remote-urls` gives no URLs for a row with
+   whitespace in its name or URL, so the token is dropped.
+6. Thread 5062282331: `url-host` gives no host for a remote-helper
+   address, so an origin or remote that is one drops the token.
+7. Thread 5062282354: a stopped read that wrote no error fails the
+   release with a catalog message naming the command and whether it
+   timed out or was interrupted, for both reads (`stop-message`).
+
 ### Size
 
-`bb pr-budget` counts 890 reportable lines against main, over its 600
+`bb pr-budget` counts 1210 reportable lines against main, over its 600
 line limit. The PR counted 529 before the reviews of 50d28a1ed9 and
-e5dee03706. The last 361 lines fix review findings in this PR's own
-change, from those reviews and the review of 58697a295d, and about two
-thirds of them are tests.
+e5dee03706, and 890 before the review of 3f45be3abd. The last 681
+lines fix review findings in this PR's own change: 361 from the
+reviews of 50d28a1ed9, e5dee03706 and 58697a295d, about two thirds of
+them tests, and 320 from the review of 3f45be3abd, which pins host gh
+PR commands to origin's repository.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the last 361 lines fix review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: the last 681 lines fix review findings in this PR's own change.
 
 ## Testing Plan
 
@@ -461,6 +515,34 @@ Run with a temporary `MINIFORGE_HOME`:
     of `:anomaly/type`. For items 4 and 5, `GH_REPO` kept; the SSH form
     not checked; `ssh.github.com` no longer mapped; `ssh://` not read
     as SSH; the scp form not read as SSH. Each must be caught.
+27. For Copilot's review of 3f45be3abd:
+    `test-an-extra-env-bound-in-the-process-defaults-is-not-applied`
+    (new, `shell-test`): `*defaults*` binding `GH_REPO` and another
+    variable in `:extra-env` reaches no child, and a caller's cleared
+    `GH_REPO` stays cleared. In `github-token-scope-test`:
+    `test-a-listing-row-with-whitespace-drops-the-token` (new),
+    `test-a-stopped-read-that-wrote-no-error-names-the-command` (new),
+    remote-helper addresses as origin and as another remote, and host
+    origins with no repository failing before gh runs. In
+    `gh-repository-pin-test` (new): `url-repository`'s forms; a
+    worktree with an `upstream` or `github` remote, whose `pr list`,
+    `pr create` and `pr edit` get origin's repository as `-R`,
+    `GH_REPO` and `GH_HOST`; a stacked release with `--base
+    feat/parent`; an origin at a local path or an SSH address off
+    github.com; a target repository other than origin's, and origin's
+    in another case; a PR read back after "already exists", by branch
+    and as `<owner>:<branch>`. `job-test` checks the catalog's
+    `:target-repository`.
+28. Source mutants for item 27, each run and restored: `*defaults*`'s
+    `:extra-env` applied; a whitespace row read; a helper address given
+    a host; a blank stop error kept; the stop error ignored; the stop
+    kind ignored; `pr create`, `pr list`, `pr edit` and `pr view` each
+    not pinned; `repo-env` empty; `GH_HOST` unset; the stacked base
+    replaced by main; the head's owner kept for `pr view`; a host
+    origin with no repository allowed; the target ignored; the target
+    compared with case; the scope step's repository dropped;
+    `release-state`'s target dropped; an SSH origin off github.com
+    pinned; the catalog's target unset. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -574,6 +656,25 @@ passes on the changed files and changes none. The commit hooks ran 415
 tests and 1710 assertions, and 56 tests and 2127 assertions, with 0
 failures.
 
+For the review of 3f45be3abd (items 27 and 28): every release-executor
+test namespace, `release-test`, `release-publish-test`, the catalog's
+`execution-test`, `publication-test` and `job-test`, and
+`pr-lifecycle.controller-test` ran 491 tests and 1939 assertions, with
+0 failures and 0 errors: `core-pipeline-test` 69,
+`metadata-comprehensive-test` 66, `controller-test` 53, `sandbox-test`
+46, `release-test` 35, `git-test` 29, `core-sandbox-test` 25,
+`execution-test` 23, `github-token-scope-test` 21, `metadata-test` 18,
+`file-writing-test` 15, `crash-matrix-test` 11, `release-retry-test` 9,
+`step-update-pr-body-test` 8, `shell-test` 8, `pr-body-test` 6,
+`gh-repository-pin-test` 6, `release-publish-test` 6,
+`release-write-redaction-test` 5, `files-test` 5, `job-test` 5,
+`push-config-integration-test` 4, `pr-lookup-test` 3,
+`interrupt-integration-test` 3, `publication-test` (catalog) 3,
+`timeouts-config-test` 2, `publication-test` 2, `pr-redaction-test` 2
+and `git-env-test` 2. All 21 mutants of item 28 were caught. The new
+tests take 7 ms or less. clj-kondo: 0 errors, 0 warnings.
+`bb lint:stratum-files` passes on the changed files.
+
 ## Deployment Plan
 
 None.
@@ -596,7 +697,9 @@ None.
 
 - [x] Apache 2.0 header on the PR doc
 - [x] User-facing text in the message catalog (`:release/invalid-token`,
-      `:gh/auth-login-host-hint`)
+      `:gh/auth-login-host-hint`, `:scope/origin-read-timed-out`,
+      `:scope/origin-read-interrupted`, `:scope/origin-repository-unknown`,
+      `:scope/target-repository-differs`)
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
 - [x] New component tests take under 100 ms; the 261 ms release phase
