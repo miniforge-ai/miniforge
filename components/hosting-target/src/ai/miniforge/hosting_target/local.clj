@@ -61,7 +61,18 @@
   [_settings directory]
   {:make-target (comp local-sink/target (partial new-folder directory))})
 
+(defn- ^{:stratum 1} artifact-files
+  "An artifact store target over a new folder under `directory`."
+  [directory]
+  (let [folder (new-folder directory)]
+    {:open (partial artifact/create-transit-store {:dir folder}) :disconnect! (partial cut-off! folder)}))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} artifact-store
+  "Artifacts and their links in Transit files."
+  [_settings directory]
+  {:make-target (partial artifact-files directory)})
 
 (defn ^{:stratum 2} key-custody
   "The owner-only key file."

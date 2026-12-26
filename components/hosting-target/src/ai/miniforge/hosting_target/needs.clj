@@ -8,6 +8,7 @@
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.audit-sink.interface :as audit-sink]
    [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.runtime-signing.interface :as signing]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -18,14 +19,27 @@
    reports. A need without `:need/run` has no fixture here yet. Its one check
    is never run, so no target passes before the suite covers every need."
   [{:need/id :cluster :need/checks [:check/conformance]}
-   {:need/id :image-registry :need/checks [:check/conformance]}
+   {:need/id :image-registry
+    :need/run registry-scope/run-conformance
+    :need/checks [:check/probe-answers :check/own-prefix-allowed
+                  :check/outside-prefix-refused :check/unowned-names-refused
+                  :check/other-host-refused :check/altered-secret-refused
+                  :check/expired-credential-refused :check/revoked-credential-refused
+                  :check/unconfirmed-revocation-is-uncertain :check/invalid-scope-refused
+                  :check/issue-refused-to-others]}
    {:need/id :ledger-store
     :need/run ledger-store/run-conformance
     :need/checks [:check/unwritten-key-absent :check/writes-read-back
                   :check/stale-write-refused :check/revisions-only-grow
                   :check/one-writer-wins :check/writes-survive-a-restart
                   :check/cut-off-store-is-unavailable :check/write-refused-to-others]}
-   {:need/id :artifact-store :need/checks [:check/conformance]}
+   {:need/id :artifact-store
+    :need/run artifact/run-store-conformance
+    :need/checks [:check/unsaved-artifact-absent :check/artifacts-read-back
+                  :check/save-replaces-all-but-links :check/queries-find-what-matches
+                  :check/links-listed-on-both-sides :check/refused-link-changes-nothing
+                  :check/changes-outlive-the-store :check/lost-change-is-not-confirmed
+                  :check/save-refused-to-others]}
    {:need/id :artifact-publication
     :need/run artifact/run-publication-conformance
     :need/checks [:check/unstored-record-absent :check/records-read-back
