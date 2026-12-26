@@ -1,0 +1,52 @@
+{:spec/title "A PR lists what the policy gates found and did not block on"
+
+ :spec/description
+ "The gates `:policy-verify` and `:policy-review` turn a judge finding that
+  predates the change, or that is minor, into a warning. The phase result keeps
+  it under `:phase/gate-warnings`, and the run's checkpoint has it. No later
+  step reads it for verify or review, so nobody who merges the PR sees it. On
+  2026-12-26 a run's verify recorded an exception thrown in an old test helper
+  this way, and neither its log nor any later phase named it.
+
+  Release already lists the reviewer's non-blocking issues in the PR, under
+  `Known issues (non-blocking)`. Add the policy gates' warnings to that list.
+  The design is in `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/phase-software-factory/src/ai/miniforge/phase_software_factory/release_state.clj"
+          "components/phase-software-factory/resources/config/phase/defaults.edn"
+          "components/phase-software-factory/resources/config/phase/messages/en-US.edn"
+          "components/phase-software-factory/test/ai/miniforge/phase_software_factory/release_test.clj"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one"
+  "Read `[:execution/phase-results <phase> :phase/gate-warnings]` for `:verify` and then `:review`. It is a vector of `{:gate <keyword> :warnings [...]}`. Take the `:message` of each warning of the gates `:policy-verify` and `:policy-review` that has a `:code`, the rule's id. The warning that a run had no policy pack has none"
+  "Add them, each once, after the reviewer's own issues, to the `:review/warnings` of the `:review` artifact that `release_state.clj` builds. A plain string is a valid entry: `release-executor` renders it as it is"
+  "A review with no issue of its own still gets the artifact when a policy gate warned. With no warning from either, there is no `:review` artifact, as now"
+  "GitHub refuses a PR body of more than 65536 characters. Keep the text of the added warnings under a limit set in `defaults.edn`, 20000 characters. When some are left out, a last entry says how many and that the run's checkpoint has them"
+  "Do not change the release-executor component: `metadata.clj` is over the layer limit already"
+  "Leave `implement_context/prior-gate-warnings` as it is: the implementer is not asked to fix these"
+  "New emitted text goes in the message catalog"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["A `:policy-verify` warning in verify's result is in the `:review/warnings` of the release's `:review` artifact, also when the reviewer had no issue"
+  "A warning that verify and review both raised is there once"
+  "Warnings of other gates, and the one for a run without a policy pack, are not there"
+  "Warnings over the character limit are left out, and the last entry gives their number"
+  "A run without warnings and without reviewer issues has no `:review` artifact"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :high
+  :axes #{:observation :correctness}
+  :theme :policy-enforcement
+  :rationale "The gate finds violations in old code and tells no one."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
