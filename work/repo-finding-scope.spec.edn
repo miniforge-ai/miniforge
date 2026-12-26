@@ -31,7 +31,7 @@
   "The base is the one `scope/change-scope` resolves: `git-change/resolve-base` over `git-change/base-candidates`. With no checkout or no base, the operator's setting applies alone"
   "A `:repo/finding-scope` that is no scope, and a config file that git lists but that cannot be read or parsed, fail the gate with `:policy-pack/finding-scope-invalid`, as a mistyped operator setting does. The message names the file"
   "A repository setting looser than the operator's has no effect and is no error"
-  "`mf init` replaces an existing config file. It keeps the `:repo/finding-scope` that file has"
+  "`mf init` replaces an existing config file. Without `--strict` it keeps the `:repo/finding-scope` that file has. With `--strict` it writes `:changed-files`, whatever the file has"
   "`mf init` prints the scope it wrote, or, when it wrote none, that `--strict` sets one. A directory that is no Git repository gets none without `--strict`"
   "`--strict` is a boolean option: in `mf init --strict <path>` the path is not its value"
   "`init.clj` has four layers, one more than allowed. Make `config-path` one literal that uses no other definition, which leaves three"
@@ -45,7 +45,7 @@
   "An unknown `:repo/finding-scope` at the base commit fails the gate, and the message names the value and the file"
   "`mf init` in a repository with no commit writes `:repo/finding-scope :changed-files`"
   "`mf init` in a repository with a commit writes no `:repo/finding-scope`, and with `--strict` writes `:changed-files`"
-  "`mf init` on a config file with `:repo/finding-scope :edited-forms` keeps that value"]
+  "`mf init` on a config file with `:repo/finding-scope :edited-forms` keeps that value, in a repository with no commit too, and with `--strict` writes `:changed-files`"]
 
  ;; The JVM queue on the development host counts towards both limits.
  :spec/test-timeout-ms 7200000
