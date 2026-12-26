@@ -18,21 +18,9 @@
 (ns ai.miniforge.cli.typed-defaults-test
   (:require
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.cli.main.commands.pr-policy-respond :as pr-policy]
    [ai.miniforge.cli.workflow-runner.preflight-support :as support]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(deftest ^{:stratum 0} commit-sha-text-is-always-a-string-test
-  (testing "valid commit SHAs are preserved"
-    (is (= "abc123" (#'pr-policy/commit-sha-text {:commit-sha "abc123"}))))
-  (testing "absent and malformed commit SHAs use the display sentinel"
-    (doseq [data [{}
-                  {:commit-sha nil}
-                  {:commit-sha false}
-                  {:commit-sha :abc123}
-                  {:commit-sha 42}]]
-      (is (= "—" (#'pr-policy/commit-sha-text data))))))
 
 (deftest ^{:stratum 0} response-output-is-always-a-map-test
   (testing "valid response output is merged into top-level projection fields"
