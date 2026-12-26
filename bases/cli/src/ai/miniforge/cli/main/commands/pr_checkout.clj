@@ -29,6 +29,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -75,6 +76,15 @@
                                              "--json" "headRefName,headRefOid,isCrossRepository"])]
     (let [{:keys [headRefName headRefOid isCrossRepository]} (json/parse-string out true)]
       {:branch headRefName :commit headRefOid :fork? isCrossRepository})))
+
+(defn ^{:stratum 1} in-repository-of
+  "Call `f`, and have each gh command it runs ask about the repository of
+   `pr`. gh otherwise goes by GH_REPO, GH_HOST and the remotes, and the
+   repository those name can have a PR of the same number."
+  [pr f]
+  (binding [process/*defaults* (update process/*defaults* :extra-env assoc
+                                       "GH_HOST" "github.com" "GH_REPO" (repository pr))]
+    (f)))
 
 (defn- ^{:stratum 1} remote-of-pr?
   "Whether each URL that `dir` fetches from and pushes to as `remote` names
