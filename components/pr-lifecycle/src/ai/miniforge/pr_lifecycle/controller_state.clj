@@ -72,7 +72,8 @@
 (defn ^{:stratum 0} fix-completion-data
   "Create history payload for a completed fix attempt."
   [fix-result]
-  {:result-status (if (schema/succeeded? fix-result) :succeeded :failed)})
+  (let [status (if (schema/succeeded? fix-result) :succeeded :failed)]
+    {:result-status status}))
 
 (defn- ^{:stratum 0} transition-status
   "The controller snapshot with its status moved to `new-status`, or a

@@ -141,7 +141,6 @@
                :data {:pr-url (:pr/url pr-info)}}))
   (dag/ok pr-info))
 
-;; PR creation steps
 ;; Monitoring
 (defn ^{:stratum 0} start-ci-monitoring!
   "Start CI monitoring for the PR."
