@@ -119,9 +119,10 @@
            steps)))
 
 (defn- ^{:stratum 0} dockerfiles
-  "Each bundled Dockerfile's image key and text."
+  "Each bundled Dockerfile's image key and text, the gateway sidecar's
+   included."
   []
-  (for [[image-key {:keys [dockerfile]}] (images/task-runner-images)]
+  (for [[image-key {:keys [dockerfile]}] (assoc (images/task-runner-images) :gateway (images/entry :gateway))]
     [image-key (slurp (io/resource dockerfile))]))
 
 (defn- ^{:stratum 0} unchecked?

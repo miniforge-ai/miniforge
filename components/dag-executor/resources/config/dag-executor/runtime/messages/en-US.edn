@@ -137,4 +137,16 @@
   :gateway/capability-missing
   "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
   :gateway/gate-refused
-  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."}}
+  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
+  :gateway/image-failed
+  "Could not build the model gateway image, so the governed launch stopped before anything was created: {reason}"
+  :gateway/image-building
+  "The model gateway image {image} was still building after {ms} ms, so the governed launch stopped before anything was created. The build goes on while this process runs, and a later acquisition in it uses the image; the layers it has fetched stay cached either way. Retry the run."
+  :gateway/image-no-id
+  "the build wrote no image id to its --iidfile"
+  :gateway/image-not-in-store
+  "the store the runtime reaches now does not hold the image the build made, as when the runtime has moved to another store; the next acquisition builds it there"
+  :gateway/image-interrupted
+  "The model gateway image step was interrupted."
+  :gateway/image-no-dockerfile
+  "the Dockerfile {path} is not on the classpath"}}

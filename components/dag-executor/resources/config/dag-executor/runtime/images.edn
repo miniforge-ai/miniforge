@@ -31,8 +31,9 @@
            :description "Full Clojure image with clj, bb, clj-kondo, node."}
 
  ;; Not a capsule image: the per-capsule model gateway sidecar runs from it
- ;; (N11-delta-2 §5.8.4), whatever image the capsule uses. Like the task
- ;; images it is built here from its Dockerfile and never pulled.
+ ;; (N11-delta-2 §5.8.4), whatever image the capsule uses. The executor
+ ;; builds it itself and runs only the id its build wrote, never this name
+ ;; (§8.3), so `task-runner-images` leaves it out.
  :gateway {:image       "docker.io/miniforge/task-gateway:latest"
            :dockerfile  "executor/docker/Dockerfile.task-gateway"
            :description "Model gateway sidecar: the JDK base and bb, nothing else."}}
