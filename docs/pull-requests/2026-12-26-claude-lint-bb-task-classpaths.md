@@ -58,9 +58,10 @@ On the round where the doctor command still required the component directly,
 4. **Paths in the report are relative to the checkout.** Babashka prints
    absolute file paths. The gate compares the report with the base tree's run
    (#3482), and the base tree is a different directory, so the checkout's
-   path is taken out of the captured output before its lines are picked. A
-   message that names a file then reads the same whatever backslashes the
-   checkout's path holds, as a Windows path does.
+   path is taken out of the captured output, and out of each cause before
+   it is escaped onto one line. A message that names a file then reads the
+   same whatever backslashes the checkout's path holds, as a Windows path
+   does.
 5. **The report's lines come from a system-locale catalog.** The component gets
    `messages.clj` and `resources/config/bb-task-classpath/messages/system.edn`.
    Its `deps.edn` adds the `messages` component and `resources`, and the root
@@ -68,27 +69,34 @@ On the round where the doctor command still required the component directly,
 6. **The gate's report lists only what fails.** `check-all!` takes
    `:report :findings`, which `lint:bb-classpaths` passes. A task that loads
    prints nothing. A failed task prints its header, its cause lines, and the
-   remedy line. Its cause lines are one line for each message in Babashka's
-   report, and the file each `Location:` line names. A message that spans
-   lines is joined into one line, with `\n` between its lines and each
-   backslash of its own doubled, so a change to any of them, or to where
-   they break, changes the line. It runs to the report's next section, less
-   the `Data:`, `Location:` and `Phase:` fields Babashka prints after it,
-   which are taken off its end, so a line of the message that starts like a
-   field stays in it. The file is kept without its line and
-   column, so the same message from another file is another failure. The
-   source positions and stack trace are left out, because an edit to any
-   file in the require chain moves them, and a failure already on main would
-   then differ from the base run's. When the output has no message and no
-   location, as when the child fails before Babashka's report, each of its
-   non-blank lines is shown instead, so two such failures are never taken
-   for the same one. A passing task's line is left out: a change that fixes
+   remedy line. The cause lines come from data, not from Babashka's printed
+   report: the child runs its steps in one `try`, and its `catch` prints the
+   exception and each of its causes to stderr as one EDN map under
+   `:bb-task-classpath/failure`, each as its message and the `:file` its
+   data names, then exits 1. A new `failure` namespace reads that map: the
+   cause lines are each distinct message and file in the chain, the file
+   relative to the checkout. A message that
+   spans lines is one line, with `\n` between its lines and each backslash
+   of its own doubled, so a change to any of them, or to where they break,
+   changes the line. Nothing is cut from a message, so a line inside it that
+   reads like a report field or section rule stays in it. Source positions
+   and stack traces are left out, because an edit to any file in the
+   require chain moves them, and a failure already on main would then
+   differ from the base run's. A read error's data names the file it is in,
+   so the same message from another file is another failure. A namespace
+   no classpath entry holds has no file in its data: Babashka names the
+   requiring file only in its top-level report, which the `catch` replaces.
+   The remedy is the same whichever file asked. When the child prints no
+   failure map, as when it fails before its program runs, each non-blank
+   output line is shown instead, so two such failures are never taken for
+   the same one. A passing task's line is left out: a change that fixes
    one of two failing tasks, or adds a task that loads, would otherwise
    print a line the base lacks. The gate compares lines exactly, so a
    different missing namespace is a new failure even when it differs only in
-   a digit. `bb check:bb-classpaths` still prints the whole report
-   (`:report :full`, the default), and its line for a task that loads now
-   comes from the catalog too.
+   a digit. `bb check:bb-classpaths` (`:report :full`, the default) prints
+   the output's non-blank lines with the failure map shown as its cause
+   lines, and its line for a task that loads now comes from the catalog
+   too.
 7. **Each cause line names its task.** Under `:findings`, each cause line
    follows the task's name. Without it, one task's failure at the base could
    excuse another task's failure with the same message: a change that fixes
@@ -124,23 +132,27 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  7 tests, 41 assertions, 0 failures. New tests cover the missing-namespace
+  10 tests in two namespaces, 47 assertions, 0 failures. New tests cover the missing-namespace
   pattern, the brick search (a component's `src` without its `resources`, any
   extension, a base, an absent namespace), the remedy line, a task that lists
   `resources` or `src`, a brick without `resources`, relative paths, a message
-  that names a file under a checkout path holding a backslash, the
-  `:findings` report's lines for a failed task, two tasks with the same cause,
-  the same message from another file, a moved position, output with no
-  message, a message that spans lines or spells out a `\n` on one line, a
-  message line that starts like a report field or section rule, a task that
-  loads, which only the full report names, and the exit code of a check a
-  signal ended. With the task name taken off the cause line, the killed exit
-  turned back into 1, the location lines left out, the position kept, a
-  multi-line message cut to its first line, a message cut at its first line
-  that starts like a field, a message's own backslashes left as they are, the
-  checkout's path taken out after the lines are picked, the brick's
-  `resources` named again, the fallback to the whole output removed, or the
-  remedy kept once the task lists `src`, a new test fails.
+  that names a file under a checkout path holding a backslash, the child
+  program's single `try`, the `:findings` report's lines for a failed task,
+  two tasks with the same cause, a read error's message and the file its data
+  names, the failure map among other output or printed twice, output with no
+  failure map, a message that spans lines or spells out a
+  `\n` on one line, message lines that read like a report section rule or a
+  `Data:` or `Location:` field, with a change after or inside them, a task
+  that loads, which only the full report names, the exit code of a check a
+  signal ended, and two checks that start a real `bb` child: a namespace no
+  classpath entry holds, and a file the child cannot read, named from the
+  checkout's root. With the task name taken off the cause line, the killed
+  exit turned back into 1, a message cut to its first line, a message's own
+  backslashes left as they are, the checkout's path taken out after the
+  message is escaped, the file left out of the causes, the brick's
+  `resources` named again, the fallback to the whole output removed, the
+  remedy kept once the task lists `src`, or the failure map ignored, a test
+  fails.
 - The failing round's tree with this change applied: `lint:bb-classpaths` exits
   1 and prints
   `Task miniforge in bb.edn needs these in its :extra-paths, each with its
@@ -150,11 +162,11 @@ same remedy line.
   prints the same output byte for byte. With only the `src` entry added, or
   both, it exits 0.
 - A copy of this branch's tree whose `cli/color.clj` requires a namespace no
-  brick holds: `lint:bb-classpaths` exits 1 and prints three lines, the
-  `miniforge` task's header, Babashka's `Message:` line and the `Location:`
-  file without its position, with no line for the tasks that load.
-  `bb check:bb-classpaths` prints the whole report.
-- A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 5.7 s.
+  brick holds: `lint:bb-classpaths` exits 1 and prints two lines, the
+  `miniforge` task's header and the message after the task's name, with no
+  line for the tasks that load. `bb check:bb-classpaths` prints the header
+  and the message.
+- A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 6.6 s.
 - Java starts, counted by a `JAVA_CMD` that logs each start, in two fresh
   copies of the tree: 4 in each on Babashka 1.12.215, none in either on
   1.13.229. With `JAVA_CMD` and `JAVA_HOME` pointing at no working Java and
@@ -204,9 +216,10 @@ change. Run miniforge from a checkout that includes #3482.
 - [x] Report lines from the system catalog
 - [x] Gate report of failures only, compared line for line, with regression
       tests
-- [x] Cause lines named by task, messages joined across lines, location
-      files kept, output with no message shown whole, and killed checks
-      keeping their exit, each with a regression test
+- [x] Causes read from the child's failure map, named by task, messages
+      kept whole on one line, files the failure's data names kept, output
+      with no failure map shown whole, and killed checks keeping their exit,
+      each with a regression test
 - [x] Tests for each new function
 - [x] Reproduction against the failing round
 - [x] Minimum Babashka raised to the first pinned version that resolves

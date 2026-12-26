@@ -76,14 +76,6 @@
    for a file a failure names."
   "bases/cli/src/ai/miniforge/cli/main.clj")
 
-(def ^{:stratum 0} location-prefix
-  "How Babashka's report starts the line that says where an error is."
-  "Location: ")
-
-(def ^{:stratum 0} require-position
-  "Where in cli-main-file Babashka places a require, as line:column."
-  ":41:3")
-
 (def ^{:stratum 0} failed-task
   "The task whose failed check the failure-lines tests report."
   'miniforge)
@@ -109,43 +101,6 @@
   "The exit code of a check SIGKILL ended: 128 plus 9."
   137)
 
-(def ^{:stratum 0} spanning-message-start
-  "The first line of a message that spans two, as Babashka labels it."
-  "Message:  dependency load failed")
-
-(def ^{:stratum 0} spanning-message-rest
-  "The second line of that message, which Babashka prints unlabelled."
-  "Required version1/interface")
-
-(def ^{:stratum 0} changed-message-rest
-  "spanning-message-rest after a change to it."
-  "Required version2/interface")
-
-(def ^{:stratum 0} field-like-message-line
-  "A line of a message that starts the way the report's Phase field does."
-  "Phase: resolving version1")
-
-(def ^{:stratum 0} rule-like-message-line
-  "A line of a message that starts the way a section rule does."
-  "-----")
-
-(def ^{:stratum 0} stack-trace-rule
-  "The rule that starts the stack section of Babashka's report."
-  "----- Stack trace -----")
-
-(def ^{:stratum 0} escaped-newline
-  "How a cause line shows a line break inside a message."
-  "\\n")
-
-(def ^{:stratum 0} other-file
-  "A second source file the same task loads, where the same message can
-   come from."
-  "bases/cli/src/ai/miniforge/cli/color.clj")
-
-(def ^{:stratum 0} moved-position
-  "Where cli-main-file's require is after an edit above it."
-  ":44:3")
-
 (def ^{:stratum 0} startup-error
   "Output of a check whose child failed before its program ran, with no
    failure line."
@@ -154,16 +109,6 @@
 (def ^{:stratum 0} other-startup-error
   "Another such failure, which differs from startup-error."
   "Exception in thread \"main\" java.lang.NoClassDefFoundError: c/D")
-
-(def ^{:stratum 0} checkout-dir
-  "A directory under a test root whose name holds a backslash, so its
-   path has one on every platform, as a Windows checkout's path does."
-  "checkout\\copy")
-
-(def ^{:stratum 0} unreadable-file-message
-  "The start of a Babashka message that names a file by its absolute
-   path."
-  "Message:  Could not read ")
 
 (def ^{:stratum 0} unnamed-failure
   "Output of a check that names no missing namespace."
@@ -220,17 +165,6 @@
   "CAUSE as the :findings report prints it for failed-task."
   [cause]
   (str failed-task ": " cause))
-
-(def ^{:stratum 1} spanning-message-error
-  "Babashka's report for an error whose message spans two lines, up to the
-   start of its next section."
-  (str "Type:     clojure.lang.ExceptionInfo\n"
-       spanning-message-start "\n"
-       spanning-message-rest "\n"
-       "Data:     {}\n"
-       location-prefix cli-main-file require-position "\n"
-       "\n"
-       "----- Context -----\n"))
 
 (def ^{:stratum 1} missing-namespace-error
   "What a check's child prints for a require of a namespace no classpath
