@@ -76,6 +76,14 @@
   (str "sh -c 'exec 4>&1; s=$( { { head -c \"$0\" \"$1\"; echo $? >&3; } | base64 >&4; } 3>&1 )"
        " && [ \"$s\" = 0 ]' \"$2\""))
 
+(defn ^{:stratum 0} decode-base64
+  "The bytes `out`, `base64-head`'s output, encodes, or nil when, its line
+   breaks removed, it is not strict base64: any other character refuses it."
+  [^String out]
+  (try+
+    (.decode (Base64/getDecoder) ^String (str/replace out #"[\r\n]" ""))
+    (catch IllegalArgumentException _ nil)))
+
 (def ^{:stratum 0} capsule-read-timeout-ms
   "How long `capsule-file-head` lets one read run in the capsule, from
    config/gate/timeouts.edn (`timeouts-config`). Without a deadline a FIFO
@@ -297,13 +305,11 @@
    is a third longer, so a read past the exec's capture limit fails too."
   [ctx path max-bytes]
   (when (checkout-relative-path? path)
-    (when-let [out (completed-stdout
-                    (capsule-exec ctx (shell-quote/command-line ["sh" "-c" (checkout-file-script base64-head)
-                                                                 "sh" path (str (inc max-bytes))])
-                                  capsule-read-timeout-ms))]
-      (try+
-        (.decode (Base64/getDecoder) ^String (str/replace out #"[\r\n]" ""))
-        (catch IllegalArgumentException _ nil)))))
+    (some-> (completed-stdout
+             (capsule-exec ctx (shell-quote/command-line ["sh" "-c" (checkout-file-script base64-head)
+                                                          "sh" path (str (inc max-bytes))])
+                           capsule-read-timeout-ms))
+            decode-base64)))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git

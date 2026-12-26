@@ -111,6 +111,17 @@
    text, so a caller counts what was read (`git-change/capsule-file-bytes`)."
   git-change/capsule-file-bytes)
 
+(def ^{:stratum 0} base64-head
+  "A POSIX sh read of at most $2 bytes of the file given as its last
+   argument, written in base64; it exits 0 only when head and base64 both
+   do (`git-change/base64-head`)."
+  git-change/base64-head)
+
+(def ^{:stratum 0} decode-base64
+  "(decode-base64 out): the bytes `base64-head`'s output encodes, or nil
+   when it does not decode (`git-change/decode-base64`)."
+  git-change/decode-base64)
+
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates
 (def ^{:stratum 0 :malli/schema [:=> [:cat [:maybe :map]] :boolean]} passed?
