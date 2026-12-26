@@ -30,6 +30,7 @@
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.messages :as messages]
+   [babashka.fs :as fs]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -82,6 +83,17 @@
    from `submodule-change`."
   ["--no-textconv" "--ignore-submodules=none"])
 
+(defn ^{:stratum 0} with-patch-file
+  "(F path) for PATH, a new temporary file, deleted once F returns.
+   `land!` writes its patch there and applies it from there, so each of
+   its git steps takes only arguments, as a step under a deadline must
+   (`merge-git/run-git`)."
+  [f]
+  (let [file (fs/create-temp-file {:prefix "dag-combined-" :suffix ".patch"})]
+    (try
+      (f (str file))
+      (finally (fs/delete-if-exists file)))))
+
 (defn ^{:stratum 0} submodule-change
   "The anomaly for ENTRIES, `raw-entries`, that change a submodule's
    revision, or nil. An uncommitted change cannot carry a revision, so
@@ -109,7 +121,10 @@
      combined commit and in no task's branch or pull request
    - nil when no task completed, or no leaf has a branch in CONTEXT's
      registry: a leaf that ran in this attempt without one ran without a
-     worktree, so there is no branch of it to merge"
+     worktree, so there is no branch of it to merge
+
+   The merge's git steps end by CONTEXT's run deadline, when it has one
+   (`merge-git/*deadline-ms*`, N11 §2.2)."
   [context tasks-map completed-ids]
   (let [leaves   (leaf-task-ids tasks-map completed-ids)
         registry (some-> (:dag/branch-registry context) deref)
@@ -119,10 +134,11 @@
       (seq earlier)     {:combined/status :unavailable :combined/missing earlier}
       (empty? branched) nil
       :else
-      (let [merged (dag-merge/merge-parent-branches!
-                    (update context :dag/resolution-overrides
-                            assoc :budget no-resolution-budget)
-                    {:task/id combined-task-id :task/deps branched})]
+      (let [merged (binding [merge-git/*deadline-ms* (get-in context [:execution/time-limit :deadline-ms])]
+                     (dag-merge/merge-parent-branches!
+                      (update context :dag/resolution-overrides
+                              assoc :budget no-resolution-budget)
+                      {:task/id combined-task-id :task/deps branched}))]
         (if (dag/ok? merged)
           (assoc (select-keys (:data merged) [:branch :commit-sha])
                  :combined/status :ready
@@ -133,33 +149,36 @@
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
    changes do not apply, or change a submodule's revision, the checkout is
-   left as it was. Returns `{:combined/files paths}` or an anomaly."
+   left as it was. Returns `{:combined/files paths}` or an anomaly. Its
+   git steps end by `merge-git/*deadline-ms*` when bound."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
-      (let [from    (str/trim (:out base))
-            raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
-                           (conj config-proof-diff-args from sha))
-            entries (raw-entries (:out raw))
-            blocked (submodule-change entries)
-            patch   (apply merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
-                           "--src-prefix=a/" "--dst-prefix=b/"
-                           (conj config-proof-diff-args from sha :out-enc :bytes))]
-        (cond
-          (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
-          (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
-          (empty? entries)            {:combined/files []}
-          blocked                     blocked
-          :else
-          (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
-            (if-not (zero? (:exit check))
-              (git-failure :conflict :dag/combined-does-not-apply {} check)
-              (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
-                (if (zero? (:exit applied))
-                  {:combined/files (mapv :path entries)}
-                  (git-failure :fault :dag/combined-landing-failed {} applied))))))))))
+      (with-patch-file
+        (fn [patch-file]
+          (let [from    (str/trim (:out base))
+                raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
+                               (conj config-proof-diff-args from sha))
+                entries (raw-entries (:out raw))
+                blocked (submodule-change entries)
+                patch   (apply merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
+                               "--src-prefix=a/" "--dst-prefix=b/" (str "--output=" patch-file)
+                               (conj config-proof-diff-args from sha))]
+            (cond
+              (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
+              (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
+              (empty? entries)            {:combined/files []}
+              blocked                     blocked
+              :else
+              (let [check (merge-git/run-git worktree "apply" "--check" "--binary" patch-file)]
+                (if-not (zero? (:exit check))
+                  (git-failure :conflict :dag/combined-does-not-apply {} check)
+                  (let [applied (merge-git/run-git worktree "apply" "--binary" patch-file)]
+                    (if (zero? (:exit applied))
+                      {:combined/files (mapv :path entries)}
+                      (git-failure :fault :dag/combined-landing-failed {} applied))))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

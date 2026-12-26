@@ -31,6 +31,7 @@
             [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.dag-combined-output :as dag-combined]
             [ai.miniforge.workflow.dag-finalize :as dag-finalize]
+            [ai.miniforge.workflow.dag-merge-git :as merge-git]
             [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
             [ai.miniforge.workflow.execution-events :as exec-events]
             [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
@@ -249,10 +250,12 @@
   (let [artifacts    (:artifacts dag-result)
         task-count   (count artifacts)
         ;; The phases after the DAG check the run's checkout, so the
-        ;; tasks' combined changes go there first.
+        ;; tasks' combined changes go there first, by the run's deadline
+        ;; when it has one.
         parent-wt    (or (get ctx :execution/worktree-path)
                          (System/getProperty "user.dir"))
-        landed       (dag-combined/land-combined! parent-wt (:combined-output dag-result))
+        landed       (binding [merge-git/*deadline-ms* (get-in ctx [:execution/time-limit :deadline-ms])]
+                       (dag-combined/land-combined! parent-wt (:combined-output dag-result)))
         ;; The DAG finished, so its artifacts, its spend and the pull
         ;; requests its tasks opened are kept whether or not the landing
         ;; below succeeds: that work happened and the run summary must show

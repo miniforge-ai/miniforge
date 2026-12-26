@@ -35,8 +35,10 @@
 
 (def ^{:stratum 0 :dynamic true} *deadline-ms*
   "The epoch millisecond a merge's git commands must end by: the run's
-   deadline, which `dag-sub-workflow/merge-parents` binds for a run that
-   has one (N11 §2.2). Nil runs git with no bound."
+   deadline, which `dag-sub-workflow/merge-parents`, the combined
+   output's merge (`dag-combined-output/combine!`) and its landing
+   (`execution-dag/apply-dag-success`) bind for a run that has one
+   (N11 §2.2). Nil runs git with no bound."
   nil)
 
 (defn- ^{:stratum 0} run-git-by
@@ -77,7 +79,8 @@
   "Invoke git in `cwd` with `args`. Returns `{:exit :out :err}` matching
    `clojure.java.shell/sh`. Defensive against shell exceptions so callers
    can branch on `:exit` rather than wrapping in try/catch. With
-   `*deadline-ms*` bound, git is stopped at that deadline."
+   `*deadline-ms*` bound, git is stopped at that deadline, and ARGS are
+   git's arguments only: no `clojure.java.shell/sh` option such as `:in`."
   [cwd & args]
   (try
     (if-let [deadline-ms *deadline-ms*]
