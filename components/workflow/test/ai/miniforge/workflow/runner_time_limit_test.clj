@@ -343,7 +343,18 @@
     (let [[acquired opts' checked?] (acquire-returning-at configured-workflow (inc start-ms))]
       (is (= acquired-env acquired))
       (is (not (contains? opts' :execution/timed-out-before-start)))
-      (is (true? checked?)))))
+      (is (true? checked?))))
+  (testing "given a run that acquires nothing, past its deadline → opts' carry the run's timeout"
+    (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))]
+      (let [[acquired opts'] (preparation/acquire-environment configured-workflow {}
+                                                              {:skip-environment? true :run-time-limit run-limit})]
+        (is (nil? acquired))
+        (is (= :pipeline-timeout (get-in opts' [:execution/timed-out-before-start :execution/error-type]))))))
+  (testing "given a run that acquires nothing, before its deadline → no timeout"
+    (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
+      (is (not (contains? (second (preparation/acquire-environment configured-workflow {}
+                                                                   {:skip-environment? true :run-time-limit run-limit}))
+                          :execution/timed-out-before-start))))))
 
 (deftest ^{:stratum 2} test-a-governed-runs-host-worktree-gets-the-deadline-too
   (testing "given a governed acquisition, which provisions the host worktree first → its
