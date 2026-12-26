@@ -54,6 +54,7 @@
 (deftest ^{:stratum 1} test-program-files-require-only-each-other-and-babashka
   (let [listed (set gateway/program-files)]
     (doseq [path gateway/program-files
+            :when (str/ends-with? path ".clj")
             sym  (required (ns-form path))]
       (is (or (str/starts-with? (name sym) "clojure.")
               (str/starts-with? (name sym) "org.httpkit.")
