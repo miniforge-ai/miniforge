@@ -244,6 +244,15 @@ Copilot's review of e5dee03706:
    `github.com:o/r.git`, had no host, so it lost the token. `url-host`
    reads that form; the push retry's `https-url` does not change.
 
+### Size
+
+`bb pr-budget` counts 785 reportable lines against main, over its 600
+line limit. The PR counted 529 before the reviews of 50d28a1ed9 and
+e5dee03706. The last 256 lines fix review findings in this PR's own
+change, and about two thirds of them are tests.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the last 256 lines fix review findings in this PR's own change.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`:
@@ -468,6 +477,24 @@ tests and 119 assertions, with 0 failures; the new test takes under
 the new test; skipped whenever there is no token, 6, in the PR test;
 never skipped, 4, in the no-PR test.
 
+After the reviews of 50d28a1ed9 and e5dee03706, on the merge with main
+6b2777722d: the 15 release-executor test namespaces,
+`config.profile-test`, `release-publish-test` and `release-test` ran
+300 tests, with 0 failures and 0 errors. The first run, before the
+merge, failed `push-https-fallback-test` twice: the push retry's env
+now has `GH_REPO` set empty. The test now expects it and is renamed
+(item 23). Each mutant of item 24 was caught: the listing ignored, 14
+failed assertions; push URLs skipped, 2; `GH_REPO` not cleared, 12;
+the sandbox reads given no bound, 2; `ssh.github.com` not mapped, 3;
+the host hint never chosen, 2; the gh fallback without `--hostname`, 1;
+the scp form with no user not read, 7; a one-letter scp host read, 3.
+The new tests take 30 ms or less;
+`test-a-command-carrying-the-token-clears-gh-repo`, which runs `sh`, is
+the 30 ms one. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
+passes on the changed files and changes none. The commit hooks ran 415
+tests and 1710 assertions, and 56 tests and 2127 assertions, with 0
+failures.
+
 ## Deployment Plan
 
 None.
@@ -481,7 +508,8 @@ None.
    that thread 5056288414 is about.
 4. PR #3401 (`refactor/release-executor-core-split`): moves the release
    pipelines out of `core.clj`, so the file passes stratum lint and can
-   take this PR's edits. This PR is based on it and merges after it.
+   take this PR's edits. It merged as 2a54f57a07, and this PR now targets
+   main.
 5. `fix/release-token-destination`, stacked on this PR: the inherited
    environment of host gh calls and pushes.
 
