@@ -52,13 +52,33 @@
       (messages/t :oci/address-withheld)
       (str (if at (subs host-part (inc at)) host-part) ":" path))))
 
+(defn ^{:stratum 0} url-name
+  "The part after `<scheme>://` of a URL, REST, as text may show it, with
+   no userinfo. git's HTTP transport takes https:/// as https://, so for a
+   scheme other than file a slash before the authority is dropped with
+   it; a file:/// path keeps its own. An authority that still holds
+   `%40` is withheld: git decodes percent escapes in an ssh:// URL before
+   it reads the user, so the `%40` can end a password."
+  [scheme rest]
+  (let [shown (str/replace-first rest (if (= "file" (str/lower-case scheme)) #"^[^/]*@" #"^/?[^/]*@") "")]
+    (if (re-find #"(?i)%40" (first (str/split shown #"/" 2)))
+      (messages/t :oci/address-withheld)
+      shown)))
+
+(defn ^{:stratum 0} single-line
+  "S with each control character and Unicode line or paragraph separator
+   written as its \\uXXXX escape, so a name shown in an error stays on one
+   line and cannot move the terminal's cursor."
+  [s]
+  (str/replace s #"[\p{Cc}\u2028\u2029]" (fn [m] (format "\\u%04X" (int (.charAt ^String m 0))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} repo-name
+(defn ^{:stratum 1} shown-name
   "REPO-URL as text may show it, with no credential. A URL with a scheme
-   shows its host and path, with no scheme, userinfo, query or fragment.
-   An scp-like `[user@]host:path` shows as `scp-name` gives it, and a
-   local path as it is: `@`, `?` and `#` are literal in both. A
+   shows its host and path, with no scheme, userinfo, query or fragment
+   (`url-name`). An scp-like `[user@]host:path` shows as `scp-name` gives
+   it, and a local path as it is: `@`, `?` and `#` are literal in both. A
    remote-helper address, `<transport>::<address>`, shows its transport
    and its address, shown this way when it is a URL with a scheme, else
    withheld, since an opaque address can hold anything. `git-remote`
@@ -68,13 +88,21 @@
   [repo-url]
   (let [url    (str repo-url)
         helper (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
-        scheme (re-matches #"(?is)[a-z][a-z0-9+.-]*://(.*)" (first (str/split url #"[?#]" 2)))
+        scheme (re-matches #"(?is)([a-z][a-z0-9+.-]*)://(.*)" (first (str/split url #"[?#]" 2)))
         scp    (scp-split url)]
     (cond
       helper (let [[_ transport address] helper]
                (str transport "::" (if (re-matches #"(?is)[a-z][a-z0-9+.-]*://.*" address)
-                                     (repo-name address)
+                                     (shown-name address)
                                      (messages/t :oci/address-withheld))))
-      scheme (str/replace-first (second scheme) #"^[^/]*@" "")
+      scheme (url-name (nth scheme 1) (nth scheme 2))
       scp    (scp-name scp)
       :else  url)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} repo-name
+  "REPO-URL as an error may show it: `shown-name` on one line
+   (`single-line`)."
+  [repo-url]
+  (single-line (shown-name repo-url)))

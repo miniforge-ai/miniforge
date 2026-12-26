@@ -335,6 +335,49 @@ assertions, 0 failures, 0 errors. The new tests take under 2 ms. The
 mutants were caught: merging into the run's `:branch`, 5 failures;
 no withholding, 5; no bracket handling, 1; the old text, 3.
 
+### Fifth review's fixes
+
+Copilot's review of 038fd43215:
+
+1. Thread 5061914488: git's HTTP transport reads `https:///` as
+   `https://`, so `https:///user:pw@h/o/r.git` kept its userinfo: the
+   third slash stopped the userinfo pattern. `url-name` (new) drops a
+   slash before the authority with the userinfo for every scheme but
+   `file`, whose `file:///` path keeps its own.
+   `test-a-third-slash-does-not-keep-the-userinfo` (new) covers
+   `https:///`, `HTTPS:///` and `ssh:///` with a password, and
+   `file:///` paths holding an `@` in their first part or later.
+2. Thread 5061914517: git decodes percent escapes in an ssh:// URL
+   before it reads the user, so `ssh://bob:pw%40h/o/r.git` has the user
+   `bob:pw`. An authority that still holds `%40` after the userinfo is
+   dropped is now withheld.
+   `test-an-encoded-at-in-the-authority-withholds-the-address` (new)
+   covers `%40` in the authority, and `%40` before a literal `@` or in
+   the path, which are shown as before.
+3. Thread 5061914552: a control character or a line separator in an
+   address split the error or could move the terminal's cursor.
+   `repo-name` now writes each control character and U+2028 or U+2029
+   as its `\uXXXX` escape (`single-line`), after redaction; the
+   redaction is `shown-name`, the former body of `repo-name`.
+   `test-an-address-with-a-line-separator-is-redacted-and-shown-on-one-line`,
+   renamed from `test-an-address-with-a-line-separator-is-still-redacted`,
+   expects the escapes and adds an escape character in a local path.
+
+Results: `oci-cli-test` 80, `oci-cli-security-gate-test` 37,
+`interface-test` 33, `workspace-test` 27,
+`environment-deadline-integration-test` 24, `capsule-merge-test` 15,
+`capsule-clone-default-branch-test` 13, `kubernetes-job-creation-test`
+12, `oci-cli-fake-runtime-test` 9, `session-mount-test` 7 and
+`capsule-clone-default-branch-integration-test` 6: 263 tests, 1271
+assertions, 0 failures, 0 errors. The three new or renamed tests take
+under 1 ms each. Mutants, each caught and restored: the third slash
+kept (3 failures); `file` read as the other schemes, which first
+survived and is caught since a `file:///` case with an `@` in the
+path's first part was added (1); `%40` shown (3); `%40` looked for in
+the path too (1); the address left on several lines (10).
+`capsule-clone-default-branch-test` alone after that case: 13 tests, 67
+assertions, 0 failures.
+
 ## Deployment Plan
 
 A run that names its branch is unchanged. A governed run that names

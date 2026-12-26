@@ -84,19 +84,41 @@
     (doseq [url ["[::1]:o/r.git" "git@[::1]:o/r.git" "u:pw-4242@[::1]:o/r.git"]]
       (is (= "[::1]:o/r.git" (repo-address/repo-name url)) url))))
 
-(deftest ^{:stratum 0} test-an-address-with-a-line-separator-is-still-redacted
-  (testing "given addresses holding a newline, a carriage return or U+2028 →
-            the same redaction as without one"
-    (doseq [[url shown] [["https://user:pw-4242@h/o\n/r.git" "h/o\n/r.git"]
-                         ["ssh://user:pw-4242@h/o/r.git\r" "h/o/r.git\r"]
+(deftest ^{:stratum 0} test-an-address-with-a-line-separator-is-redacted-and-shown-on-one-line
+  (testing "given addresses holding a newline, a carriage return, U+2028 or an
+            escape → the same redaction as without one, each of those written
+            as its \\uXXXX escape"
+    (doseq [[url shown] [["https://user:pw-4242@h/o\n/r.git" "h/o\\u000A/r.git"]
+                         ["ssh://user:pw-4242@h/o/r.git\r" "h/o/r.git\\u000D"]
                          ["persistent-https::https://user:pw-4242@h/o/r\u2028.git"
-                          "persistent-https::h/o/r\u2028.git"]
+                          "persistent-https::h/o/r\\u2028.git"]
+                         ["/tmp/o\u001b[2Kr" "/tmp/o\\u001B[2Kr"]
                          ["ext::ssh -i key-4242\nh %S o/r.git"
                           (str "ext::" (messages/t :oci/address-withheld))]
                          ["user:pw-4242@h:o/r\n.git" (messages/t :oci/address-withheld)]
-                         ["me-4242@h:o/r\n.git" "h:o/r\n.git"]]]
+                         ["me-4242@h:o/r\n.git" "h:o/r\\u000A.git"]]]
       (is (= shown (repo-address/repo-name url)) (pr-str url))
-      (is (not (re-find #"4242" (repo-address/repo-name url))) (pr-str url)))))
+      (is (not (re-find #"4242|[\n\r\u2028\u001b]" (repo-address/repo-name url))) (pr-str url)))))
+
+(deftest ^{:stratum 0} test-a-third-slash-does-not-keep-the-userinfo
+  (testing "given https:/// with userinfo, which git's HTTP transport reads as
+            https:// → the host and path only"
+    (doseq [url ["https:///user:pw-4242@h/o/r.git" "HTTPS:///user:pw-4242@h/o/r.git"
+                 "ssh:///user:pw-4242@h/o/r.git"]]
+      (is (= "h/o/r.git" (repo-address/repo-name url)) url)))
+  (testing "given file:/// with an @ in its path, in its first part or later → the path as it is"
+    (doseq [path ["/srv/a@b/r.git" "/a@b/r.git"]]
+      (is (= path (repo-address/repo-name (str "file://" path))) path))))
+
+(deftest ^{:stratum 0} test-an-encoded-at-in-the-authority-withholds-the-address
+  (testing "given %40 left in the authority, which git can read as the end of an
+            ssh:// password → withheld"
+    (doseq [url ["ssh://bob:pw-4242%40h/o/r.git" "ssh://bob%3Apw-4242%40h/o/r.git"
+                 "https://pw-4242%40h/o/r.git"]]
+      (is (= (messages/t :oci/address-withheld) (repo-address/repo-name url)) url)))
+  (testing "given %40 before a literal @, or in the path → shown as before"
+    (is (= "h/o/r.git" (repo-address/repo-name "https://bob:p%40ss-4242@h/o/r.git")))
+    (is (= "h/o%40x/r.git" (repo-address/repo-name "ssh://h/o%40x/r.git")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
