@@ -90,6 +90,25 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-pin-preserves-confirmation-support
+  (doseq [[kind open] (durable-stores)]
+    (testing (name kind)
+      (let [db (open)
+            pin (store/store-identity! db true)
+            guarded (sut/pin-store db pin)
+            row {:ledger/revision 1 :ledger/entry {:n 1}}]
+        (is (sut/durable? guarded))
+        (is (identical? guarded (sut/pin-store guarded pin)))
+        (is (= (satisfies? store/ConfirmEntry db) (satisfies? store/ConfirmEntry guarded)))
+        (is (= {:ledger/revision 1} (store/write-entry! guarded k nil {:n 1})))
+        (is (= row (store/read-entry guarded k)))
+        (is (= [(assoc row :ledger/key k)] (store/entries guarded)))
+        (is (= pin (store/store-identity! guarded false)))
+        (when (= :file kind)
+          (is (= row (store/confirm-entry! guarded k row)))
+          (is (= :anomalies.agent-environment/ledger-conflict
+                 (reason (store/confirm-entry! guarded k (assoc row :ledger/revision 2))))))))))
+
 (deftest ^{:stratum 2} test-each-store-compares-and-sets
   (doseq [[kind open] (into [[:memory sut/memory-ledger]] (durable-stores))]
     (testing (str kind)

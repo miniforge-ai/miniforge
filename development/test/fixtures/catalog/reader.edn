@@ -9,7 +9,7 @@
          :permission-contents "read"
          :skip-token-revoke true}}
  :tool
- {:uses "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+ {:uses "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
   :with {:repository "miniforge-ai/stratum-lint"
          :token "${{ steps.reader.outputs.token }}"
          :path "lint"
@@ -20,7 +20,7 @@
   :env {:GH_TOKEN "${{ steps.reader.outputs.token }}"}
   :run "gh api --method DELETE installation/token"}
  :source
- {:uses "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+ {:uses "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
   :with {:ref "${{ github.sha }}"
          :path "source"
          :fetch-depth 0
