@@ -1,0 +1,120 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.git-helper-image-integration-test
+  "On a real Podman, the git helper launched from the image
+   Dockerfile.git-helper builds (images.edn :git-helper): how it runs,
+   what the image holds, and that its git refuses a crafted bundle. It
+   runs only where Podman answers and the image is local, never builds or
+   pulls it, and removes the helper it launches."
+  (:require
+   [ai.miniforge.config.interface :as config]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
+   [ai.miniforge.dag-executor.result :as result]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
+
+(def ^{:stratum 0} runtime-timeout-ms 60000)
+
+(def ^{:stratum 0} confinement
+  "A `podman inspect --format` template for a running helper's user, root,
+   ipc and pid namespaces, capabilities, security options, mounts and
+   networks."
+  (str "user={{.Config.User}} ro={{.HostConfig.ReadonlyRootfs}} ipc={{.HostConfig.IpcMode}} "
+       "pid={{.HostConfig.PidMode}} caps={{.EffectiveCaps}} opts={{.HostConfig.SecurityOpt}} "
+       "mounts={{len .Mounts}} nets={{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}"))
+
+(def ^{:stratum 0} bundle-script
+  "Makes three bundles in /tmp, each of one branch: good, a plain commit;
+   dotgit, a commit whose tree has an entry named .git; noemail, a commit
+   whose author has no email. Fetches each into a new bare repository with
+   transfer.fsckObjects, and prints `<branch> <exit> <refs fetched>` for each."
+  (str/join "\n"
+            ["export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null"
+             "d=$(mktemp -d /tmp/bundles.XXXXXX) && cd \"$d\" && git init -q src && cd src || exit 1"
+             "blob=$(echo x | git hash-object -w --stdin)"
+             "empty=$(git hash-object -t tree -w --stdin </dev/null)"
+             "good=$(echo m | git -c user.email=t@t -c user.name=t commit-tree \"$empty\")"
+             "tree=$(printf '100644 blob %s\\t.git\\n' \"$blob\" | git mktree)"
+             "dotgit=$(echo m | git -c user.email=t@t -c user.name=t commit-tree \"$tree\")"
+             (str "noemail=$(printf 'tree %s\\nauthor noemail 1 +0000\\ncommitter t <t@t> 1 +0000\\n\\nm\\n' \"$empty\""
+                  " | git hash-object -t commit --literally -w --stdin)")
+             "git update-ref refs/heads/good \"$good\" && git update-ref refs/heads/dotgit \"$dotgit\" || exit 1"
+             "git update-ref refs/heads/noemail \"$noemail\" || exit 1"
+             "for b in good dotgit noemail; do git bundle create -q ../$b.bundle refs/heads/$b || exit 1; done"
+             "cd .."
+             "for b in good dotgit noemail; do"
+             "  git init -q --bare --template= dst-$b.git"
+             (str "  git -C dst-$b.git -c transfer.fsckObjects=true -c protocol.allow=never -c protocol.file.allow=always"
+                  " fetch -q \"$d/$b.bundle\" refs/heads/$b:refs/heads/$b 2>/dev/null")
+             "  x=$?"
+             "  echo \"$b $x $(git -C dst-$b.git for-each-ref --format='%(refname)')\""
+             "done"]))
+
+(defn- ^{:stratum 0} fetched
+  "{branch [exit refs]} from `bundle-script`'s output OUT."
+  [out]
+  (into {} (for [line (str/split-lines (str out))
+                 :let [[branch exit refs] (str/split (str/trim line) #" " 3)]]
+             [branch [exit (str refs)]])))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} runtime
+  [& argv]
+  (apply oci-run/run-runtime-timed runtime-timeout-ms podman argv))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-the-built-helper-runs-confined-and-its-git-refuses-crafted-bundles
+  (when (zero? (:exit (runtime "image" "exists" (images/image :git-helper))))
+    (let [attempt  (str (random-uuid))
+          launched (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt 600000
+                                       (config/load-config-resource helper-settings/resource-path))
+          helper   (:data launched)
+          exec     (fn [& argv] (apply runtime "exec" (:container helper) argv))]
+      (try
+        (is (result/ok? launched) (pr-str (:error launched)))
+        (when (result/ok? launched)
+          (testing "given the running helper → uid 10001, no capability, a read-only root, private ipc and pid,
+                    no-new-privileges, no mount, and only its own network"
+            (is (= (str "user=10001:10001 ro=true ipc=private pid=private caps=[] opts=[no-new-privileges] "
+                        "mounts=0 nets=" (:network helper))
+                   (str/trim (:out (runtime "inspect" "--format" confinement (:container helper)))))))
+          (testing "given the image → git 2.56.1, gh and ssh, and no curl, which only its build stage installs"
+            (is (= "git version 2.56.1" (str/trim (:out (exec "git" "--version")))))
+            (is (zero? (:exit (exec "gh" "--version"))))
+            (let [packages (set (str/split-lines (:out (exec "apk" "info"))))]
+              (is (every? packages ["git" "openssh-client-default" "ca-certificates"]))
+              (is (not (contains? packages "curl")))))
+          (testing "given a bundle with a tree entry named .git, or a commit whose author has no email → the
+                    fetch fails and fetches nothing; a plain bundle fetches its branch"
+            (let [r (fetched (:out (exec "sh" "-c" bundle-script)))]
+              (is (= ["0" "refs/heads/good"] (get r "good")) (pr-str r))
+              (doseq [b ["dotgit" "noemail"]]
+                (is (not= "0" (first (get r b))) (pr-str r))
+                (is (= "" (second (get r b))) (pr-str r))))))
+        (finally
+          (when helper (git-helper/remove! podman helper)))))))

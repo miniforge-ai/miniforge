@@ -15,7 +15,11 @@ in it; in this change it runs only its git version check.
 
 1. The helper runs from its own image, the `:git-helper` entry of
    `images.edn`, built from `Dockerfile.git-helper` and never pulled:
-   git, gh, openssh-client and CA certificates.
+   Alpine 3.25 by its index digest, with git 2.56.1-r0,
+   openssh-client-default 10.6_p2-r0 and ca-certificates 20261020-r0,
+   each version pinned, and gh 2.107.0, checked by sha256. curl, which
+   fetches gh, is installed only in the build stage and is not in the
+   image.
 2. It runs as uid and gid 10001, not the capsule's 1000, on a network
    of its own (`network/create-network!`), with `--ipc=private`, no
    mount, no pid or ipc namespace of another container, a read-only
@@ -24,7 +28,8 @@ in it; in this change it runs only its git version check.
 3. It carries the capsule's launch-attempt label and is removed by it,
    then its network. Release removes it once the capsule is gone, and a
    failed acquire after it started removes it too.
-4. Its git must be 2.53 or later (`git-version/floors` :bundle-fsck),
+4. Its git must be 2.56 or later (`git-version/floors` :bundle-fsck),
+   the git its image pins,
    or the helper is removed and the acquire fails
    (`:git-helper/git-too-old`).
 5. Its settings are `config/dag-executor/runtime/git-helper.edn` over
@@ -41,23 +46,25 @@ as git bundles. A bundle's objects are checked on fetch only from git
 2.53 here: on git 2.43.7 a fetch from a bundle holding a tree entry
 named `.git`, or a commit whose author has no email, succeeded with
 `transfer.fsckObjects` and `fetch.fsckObjects` set; 2.53.0 and 2.54.0
-refused both.
+refused both, and so does the image's 2.56.1. The floor is the image's
+version, so a helper running an older git is refused.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `oci_cli/git_helper.clj` (new) | `helper-for`, `run-argv`, `network-refusal`, `version-refusal`, `gate-refusal`, `remove!`, `start!`, `launch!`. |
+| `oci_cli/git_helper.clj` (new) | `helper-for`, `run-argv` (the runtime's `:no-pull` flag is one argument), `network-refusal`, `version-refusal`, `gate-refusal`, `remove!`, `start!`, `launch!`. |
 | `oci_cli/git_helper_settings.clj` (new) | `default-settings`, `Settings`, `settings`, `tmpfs-options`. |
 | `config/dag-executor/runtime/git-helper.edn` (new) | The packaged settings. |
-| `executor/docker/Dockerfile.git-helper` (new) | The helper image. |
+| `executor/docker/Dockerfile.git-helper` (new) | The helper image: Alpine 3.25 by index digest; git, openssh-client-default and ca-certificates at pinned versions; gh 2.107.0 from a build stage that installs curl 8.24.0-r0 and checks the tarball's sha256. |
 | `runtime/images.edn` | The `:git-helper` entry. |
-| `oci_cli/git_version.clj` | The `:bundle-fsck` floor; `version` and `at-least?`; `below?` reads `version`. |
+| `oci_cli/git_version.clj` | The `:bundle-fsck` floor, 2.56, the image's git; `version` and `at-least?`; `below?` reads `version`. |
 | `oci_cli/launch.clj` | `keep-alive-command` is public: the helper stops by the capsule's time limit. |
 | `oci_cli.clj` | The record's `git-helpers` atom; acquire launches the helper for a repository, records it, and removes it when a later step fails; release removes it after the capsule. |
 | `runtime/messages/en-US.edn` | Six messages for the helper's refusals. |
 | `oci_cli_git_helper_test.clj` (new) | The helper's unit tests. |
 | `git_helper_runtime_version_test.clj` (new, project) | The runtime version check against a stand-in CLI, which starts a process per call. |
+| `git_helper_image_integration_test.clj` (new, project) | On Podman, the helper launched from the built image: its confinement, its packages, and its git refusing crafted bundles. |
 | `oci_cli_security_gate_test.clj` | Acquires with a repository stub `git-helper/launch!`; a new test covers acquire and release with the helper. |
 | `images_test.clj`, `dockerfile_pins_test.clj` | The `:git-helper` entry and its Dockerfile. |
 
@@ -79,11 +86,12 @@ refused both.
 
 ### Size
 
-The PR has 706 reportable lines, over the 600 budget:
+The PR has 799 reportable lines, over the 600 budget:
 
-1. Source, 368: `git_helper.clj` 182, `oci_cli.clj` 85,
-   `git_helper_settings.clj` 61, `git_version.clj` 38 and `launch.clj` 2.
-2. Tests, 287: `oci_cli_git_helper_test.clj` 162,
+1. Source, 369: `git_helper.clj` 182, `oci_cli.clj` 85,
+   `git_helper_settings.clj` 61, `git_version.clj` 39 and `launch.clj` 2.
+2. Tests, 379: `oci_cli_git_helper_test.clj` 164,
+   `git_helper_image_integration_test.clj` 90,
    `oci_cli_security_gate_test.clj` 65, `git_helper_runtime_version_test.clj`
    53, `images_test.clj` 5 and `dockerfile_pins_test.clj` 2.
 3. `Dockerfile.git-helper`, 51.
@@ -92,7 +100,7 @@ The helper, its image and the executor's launch and release of it are
 one change. Without the wiring `launch!` has no caller; without the
 image the wiring has nothing to start.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper, its image and its wiring are one change; 287 of the 706 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper, its image and its wiring are one change; 379 of the 799 lines are tests.
 
 ## Testing Plan
 
@@ -101,8 +109,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 
 1. `oci-cli-git-helper-test` (new): the packaged settings are valid and
    name a uid that is not the capsule's; a bad setting is refused naming
-   its key; the run argv on Podman and Docker joins only the helper's
-   network as uid 10001 with private ipc and mounts nothing; the git
+   its key; the run argv on Podman and Docker is all strings, passes
+   `--pull=never` as one argument, joins only the helper's network as
+   uid 10001 with private ipc and mounts nothing; the git
    floor; the gate refuses an image not pinned by digest; a launch
    starts the helper and checks its git; a failed launch removes what it
    made, and so does a start stopped by a throw, which is rethrown; a
@@ -123,41 +132,54 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `oci-cli-test`, `oci-cli-security-gate-test`,
    `oci-cli-fake-runtime-test`, `oci-cli-safe-workdir-test`,
    `registry-test`, `interface-test`, `capsule-merge-test`.
-5. A Podman project test against the built image: the helper runs as
-   10001 with `--cap-drop=ALL`, a read-only root, its own network and no
-   shared pid or ipc namespace (`podman inspect`), and the crafted
-   bundles are refused by its git.
+5. `git-helper-image-integration-test` (new, project test), on Podman
+   against the built image, which it never builds or pulls: `launch!`
+   starts the helper, which runs as 10001:10001 with no capability, a
+   read-only root, private ipc and pid namespaces, no-new-privileges, no
+   mount and only its own network (`podman inspect`); its git is 2.56.1
+   and gh runs; git, openssh-client-default and ca-certificates are
+   installed and curl is not (`apk info`); and its git,
+   with `transfer.fsckObjects`, refuses a bundle with a tree entry named
+   `.git` and one with a commit whose author has no email, fetching
+   nothing, and fetches a plain one.
 6. Mutants, each run and restored in one JVM.
 7. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 ### Results
 
-The base image is not chosen yet, so item 5 and the Dockerfile pins
-are not run: `dockerfile-pins-test` fails on the placeholder `FROM`.
+The image was built with `podman build --pull=never` on Podman 5.8.3,
+linux/arm64. Its ID is
+`sha256:d83f249f1e52065490f0e940d257cdf388fd14369d3c63744fc0f65d41fef710`,
+67,146,986 bytes. The build's sha256 check of the gh tarball passed, and
+the final stage installed 19 packages, 26.2 MiB. In the image git is
+2.56.1, gh 2.107.0 and ssh OpenSSH_10.6p2, and curl is not installed.
 
-1. Items 1 to 4: 221 tests over 13 namespaces, 0 errors, and 2
-   failures, both in `dockerfile-pins-test` on the placeholder:
-   `oci-cli-test` 80, `oci-cli-security-gate-test` 38, `interface-test`
-   33, `capsule-merge-test` 14, `registry-test` 12,
+1. The first run of item 5 failed: `run-argv` spliced the `:no-pull`
+   flag, a string, into the argv as characters, and the run stopped
+   with "array element type mismatch". `run-argv` now passes it as one
+   argument, and item 1 checks that every argument is a string.
+2. Items 1 to 5: 222 tests over 14 namespaces, 1295 assertions, 0
+   failures, 0 errors: `oci-cli-test` 80, `oci-cli-security-gate-test`
+   38, `interface-test` 33, `capsule-merge-test` 14, `registry-test` 12,
    `oci-cli-git-helper-test` 10, `oci-cli.network-test` 9,
    `oci-cli-fake-runtime-test` 9, `images-test` 5,
    `dockerfile-pins-test` 5, `oci-cli-safe-workdir-test` 3,
-   `oci-cli-git-version-test` 2 and `git-helper-runtime-version-test`
-   1.
-2. After the wiring test got its own stubs and the throw test was
-   added: `oci-cli-security-gate-test`, `oci-cli-git-helper-test` and
-   `git-helper-runtime-version-test`, 49 tests, 305 assertions, 0
-   failures. The project test takes 998 ms; each unit test 3 ms or
-   less.
-3. Thirteen mutants, each caught and restored: the git floor ignored;
+   `oci-cli-git-version-test` 2, `git-helper-runtime-version-test` 1
+   and `git-helper-image-integration-test` 1.
+3. The project tests take 12.8 s (item 5) and 909 ms (item 2); each
+   unit test takes 1 ms or less.
+4. Seventeen mutants, each caught and restored: the git floor ignored;
    output naming no version accepted; the runtime's minimum version
    ignored; the runtime version check skipped; the capsule's uid
    allowed; a failed start not removed; a thrown start not removed; the
    network removed while a container stays; ipc shared with the host;
    the helper not recorded; the helper left after a failed acquire; the
-   helper forgotten while its removal fails; that failure hidden.
-4. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
+   helper forgotten while its removal fails; that failure hidden; the
+   floor at 2.53; the helper run with `--pid=host`; `--read-only`
+   removed; the `:no-pull` flag spliced into the argv.
+5. After item 5 no `mf-helper-it-` container or network was left.
+6. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
 
 ## Deployment Plan
 
@@ -172,5 +194,5 @@ image from its Dockerfile, as for the task images.
 ## Checklist
 
 1. [x] Apache header present on the new Clojure files and this doc.
-2. [ ] Results recorded above.
-3. [ ] stratum-lint passes on the changed files without warn mode.
+2. [x] Results recorded above.
+3. [x] stratum-lint passes on the changed files without warn mode.
