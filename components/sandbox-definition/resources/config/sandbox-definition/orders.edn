@@ -1,0 +1,17 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:id :example/orders
+ :version "1.0.0"
+ :isolation :isolation/shared-kernel
+ :limits {:cpu-millicores 1000 :memory-mib 2048 :storage-mib 4096}
+ :lifetime-seconds 1800
+ :services [{:name :db :artifact :example/orders-db-v1}
+            {:name :api :artifact :example/orders-api-v1
+             :depends-on [:db] :ports [8080]}]
+ :data {:kind :synthetic :profile :example/overdue-order
+        :generator-version "1.0.0" :schema-version "1"
+        :seed 4281 :clock "2026-01-01T00:00:00Z"}
+ :readiness [{:service :api :check :example/read-overdue-order
+              :timeout-seconds 60}]}
