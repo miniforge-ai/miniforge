@@ -236,6 +236,13 @@
       (is (false? (:over-after-shed? r)))
       (is (str/includes? (:user-prompt r) pin-body)))))
 
+(deftest ^{:stratum 2} test-a-manifest-past-the-window-gives-way-to-a-full-prompt-that-fits
+  (testing "given a prompt over the cap that fits the window and a shed past it → the full prompt, not over"
+    (let [r (budget input (estimate 80 150))]
+      (is (false? (:shed? r)))
+      (is (false? (:over-after-shed? r)))
+      (is (str/includes? (:user-prompt r) body)))))
+
 (deftest ^{:stratum 2} test-without-context-tools-nothing-sheds
   (testing "given no context tools and a prompt over the cap that fits the window → the full prompt"
     (let [r (budget input (estimate 80 30) false)]
