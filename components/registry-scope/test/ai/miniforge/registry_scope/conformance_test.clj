@@ -265,7 +265,7 @@
            {"opens a tenant's runs to each other" #(also-allowing (target) (another-run true "app"))
             "opens a run to other tenants" #(also-allowing (target) (another-run false "app"))
             "opens a run's nested repositories to other tenants" #(also-allowing (target) (another-run false "group/tool"))}
-           #{:check/own-prefix-allowed}
+           #{:check/own-prefix-allowed :check/unowned-names-refused :check/other-host-refused}
            {"answers for another host"
             #(answering (target) {:probe (constantly {:registry/host "other.invalid"})})
             "gives a credential for another run"
@@ -327,6 +327,14 @@
           [one other] (repeatedly 2 seeded)]
       (is (seq one))
       (is (= #{} (set/intersection one other))))))
+
+(deftest ^{:stratum 2} the-owner-puts-no-image-for-a-prefix-that-is-not-the-runs-test
+  (testing "given a registry that gives every run one fixed prefix → its owner is asked for no image"
+    (let [asked (atom [])
+          fixed #(assoc (answering (target) {:issue (fn [c] (cond-> c (:credential/id c) (assoc :credential/prefix "registry.invalid/team/app/")))})
+                        :seed! (fn [r] (swap! asked conj r) sut/access-granted))]
+      (is (set/subset? #{:check/unowned-names-refused :check/other-host-refused} (:check/failed (outcomes fixed))))
+      (is (= [] @asked)))))
 
 (deftest ^{:stratum 2} evidence-holds-no-credential-test
   (testing "given a registry whose every secret is one known text, and which answers a revocation and its owner with it → no result quotes it"

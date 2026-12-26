@@ -40,14 +40,19 @@
     (for [check checks]
       {:check/id check :check/outcome :check/failed :check/detail detail})))
 
-(defn- ^{:stratum 0} found-and-closed
-  "What `run` found of the adapter `opened`, whose `:close!`, when it has
-   one, is called after it. When both throw, the failure of `run` is the
-   one thrown, unless only the other is fatal."
-  [run {:keys [close!] :as opened}]
-  (let [found (volatile! nil)]
-    (resource-cleanup/finish! #(vreset! found (run opened)) (or close! (constantly nil)))
-    @found))
+(defn- ^{:stratum 0} attempt
+  "`[value nil]` when `f` returns, or `[nil thrown]` when it throws what a
+   report can hold: an Exception, or a failed assertion, which is not one.
+   Any other Error, and an interrupt, pass."
+  [f]
+  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
+  ;; dependency, and the report wants the Throwable, which try+ unwraps
+  ;; for an ex-info.
+  (try
+    [(f) nil]
+    (catch InterruptedException e (throw e))
+    (catch Exception e [nil e])
+    (catch AssertionError e [nil e])))
 
 (defn- ^{:stratum 0} observed
   "What the report records beside a check: the adapter, whose it is, and
@@ -77,16 +82,19 @@
 
 (defn- ^{:stratum 1} outcomes
   "What `need`'s fixture found of `adapter`, opened in a directory of its
-   own, one result per check. Every check fails when the adapter does not
-   open or close, as when it fails an assertion, which is not an Exception."
+   own, one result per check. Its `:close!`, when it has one, is called
+   after them. Every check fails when the adapter does not open, the
+   fixture throws or the adapter does not close, and names the first."
   [{:need/keys [run checks] :as need} {:adapter/keys [open settings]} directory]
-  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
-  ;; dependency, and the catch wants the Throwable, which try+ unwraps
-  ;; for an ex-info.
-  (try
-    (found-and-closed run (open settings (own-directory directory need)))
-    (catch Exception e (failed-checks checks e))
-    (catch AssertionError e (failed-checks checks e))))
+  (let [[{:keys [close!] :as opened} unopened] (attempt #(open settings (own-directory directory need)))
+        [ran closed] (repeatedly #(volatile! nil))]
+    (when-not unopened
+      (resource-cleanup/finish! #(vreset! ran (attempt (partial run opened)))
+                                #(vreset! closed (attempt (or close! (constantly nil))))))
+    (let [[found unfinished] @ran
+          [_ unclosed] @closed
+          thrown (or unopened unfinished unclosed)]
+      (if thrown (failed-checks checks thrown) found))))
 
 (defn- ^{:stratum 1} criterion-result
   "The criterion result for `found`, one of `need`'s fixture results of

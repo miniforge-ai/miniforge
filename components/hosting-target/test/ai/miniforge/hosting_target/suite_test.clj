@@ -41,11 +41,22 @@
         (is (= [[:checked :closed] [status]] [@steps (map :criterion/status results)]))))))
 
 (deftest ^{:stratum 1} a-close-that-fails-hides-no-failure-test
-  (let [close! (throwing (IllegalStateException. "not closed"))]
-    (doseq [[given checks reported] [["checks that pass" passing "java.lang.IllegalStateException"]
-                                     ["a fixture that throws" (throwing (ex-info "broken" {})) "clojure.lang.ExceptionInfo"]]]
-      (testing (str "given " given " and an adapter that fails to close → each check failed, and names the first failure")
+  (let [broken    (throwing (ex-info "broken" {}))
+        assertion (throwing (AssertionError. "broken"))
+        fatal     (throwing (Error. "fatal"))]
+    (doseq [[given checks close! reported]
+            [["checks that pass, and a close that throws" passing broken "clojure.lang.ExceptionInfo"]
+             ["a fixture and a close that both throw" (throwing (IllegalStateException. "first")) broken "java.lang.IllegalStateException"]
+             ["a fixture that throws, and a close that fails an assertion" broken assertion "clojure.lang.ExceptionInfo"]]]
+      (testing (str "given " given " → each check failed, and names the first failure")
         (is (= [[:status/fail reported]]
                (map (juxt :criterion/status (comp :thrown :check/detail :criterion/observed)) (results-of checks close!))))))
-    (testing "given a fixture that ends in a fatal error and an adapter that fails to close → that error ends the run"
-      (is (thrown-with-msg? Error #"^fatal$" (results-of (throwing (Error. "fatal")) close!))))))
+    (doseq [[given checks close!] [["a fixture, and a close that throws" fatal broken]
+                                   ["a close, after a fixture that fails an assertion" assertion fatal]]]
+      (testing (str "given a fatal error in " given " → that error ends the run")
+        (is (thrown-with-msg? Error #"^fatal$" (results-of checks close!)))))
+    (testing "given a fixture that is interrupted → the run ends"
+      (try
+        (is (thrown? InterruptedException (results-of (throwing (InterruptedException.)) (constantly nil))))
+        ;; The run sets the thread's flag again. The next test starts without it.
+        (finally (Thread/interrupted))))))

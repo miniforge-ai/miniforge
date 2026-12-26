@@ -7,6 +7,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
+   [ai.miniforge.registry-scope.schema :as schema]
    [clojure.string :as str])
   (:import
    [java.time Instant]))
@@ -66,6 +67,13 @@
   "Whether `credential` ends no later than `scope` asked."
   [credential scope]
   (not (.isAfter ^Instant (:credential/expires-at credential) (:scope/expires-at scope))))
+
+(defn ^{:stratum 0} run-prefix?
+  "Whether `credential`'s prefix is that of the run `scope` names, on the
+   host `registry` gives."
+  [registry credential scope]
+  (= (:credential/prefix credential)
+     (schema/run-prefix (:registry/host (protocol/probe registry)) scope)))
 
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an

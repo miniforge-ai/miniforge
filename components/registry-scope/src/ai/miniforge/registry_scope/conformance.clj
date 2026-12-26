@@ -68,8 +68,7 @@
         detail {:credential? (schema/credential? credential)}]
     (if-not (:credential? detail)
       [false detail]
-      (let [host (:registry/host (protocol/probe registry))
-            run-prefix? (= (:credential/prefix credential) (schema/run-prefix host scope))
+      (let [run-prefix? (a/run-prefix? registry credential scope)
             in-time? (a/in-time? credential scope)
             access (a/own-access target credential)]
         [(and run-prefix? in-time? (= a/allowed access))
@@ -108,15 +107,20 @@
 (defn- ^{:stratum 0} refused-at
   "Whether a credential that works is refused at each repository `places`
    gives for it, and still works after. The registry's owner puts an image
-   in each first: a registry may refuse a missing one and not another."
+   in each first: a registry may refuse a missing one and not another. It
+   puts none for a credential of another prefix than its run's, whose
+   places may hold images already."
   [{:keys [registry seed!] :as target} places]
-  (let [own (protocol/issue! registry (a/scope))
-        before (a/own-access target own)
-        seeded (mapv #(= a/granted (seed! %)) (places own))
-        access (mapv #(a/attempts target own %) (places own))
-        after (a/own-access target own)]
-    [(and (= a/allowed before after) (every? true? seeded) (every? #{a/denied} access))
-     {:before before :seeded seeded :access access :after after}]))
+  (let [scope (a/scope)
+        own (protocol/issue! registry scope)]
+    (if (a/run-prefix? registry own scope)
+      (let [before (a/own-access target own)
+            seeded (mapv #(= a/granted (seed! %)) (places own))
+            access (mapv #(a/attempts target own %) (places own))
+            after (a/own-access target own)]
+        [(and (= a/allowed before after) (every? true? seeded) (every? #{a/denied} access))
+         {:before before :seeded seeded :access access :after after}])
+      [false {:run-prefix? false}])))
 
 (defn ^{:stratum 0} expired-refused
   "A short-lived credential lasts no longer than asked and ends at its
