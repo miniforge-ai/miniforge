@@ -31,6 +31,11 @@
 
 (def ^{:stratum 0} value "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0notarealkey0")
 
+(def ^{:stratum 0} redactor-for
+  "`redact/redactor`, memoized: the split tests relay hundreds of times
+   with the same value and token."
+  (memoize redact/redactor))
+
 (def ^{:stratum 0} interrupted (.getBytes "\n\nevent: error\ndata: {\"type\":\"error\"}\n\n" "UTF-8"))
 
 (defn- ^{:stratum 0} chunks-stream
@@ -79,9 +84,10 @@
        (map str/trim)
        (remove str/blank?)))
 
-(defn- ^{:stratum 0} split-points
+(defn ^{:stratum 0} split-points
   "Split positions in `whole` for a form of length `n` at offset `off`: each
-   of the form's first and last four bytes, and every seventh between."
+   of the form's first and last four bytes, and every seventh between.
+   Public for the split sweep in projects/miniforge/test."
   [whole off n]
   (distinct (concat (range 1 (+ off 5))
                     (range off (+ off n) 7)
@@ -89,7 +95,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} streamed-text
+(defn ^{:stratum 1} streamed-text
   "Relays an event stream of `chunks`, cut after them when `cut?`, through
    the context `make-ctx` builds for the response. Returns the outcome, the
    body text the capsule receives, and the last send."
@@ -97,15 +103,16 @@
   (let [[out sends] (relay (make-ctx {:status 200 :headers sse :body (chunks-stream chunks cut?)}))]
     [out (str/join (map (comp text first) (rest sends))) (last sends)]))
 
-(defn- ^{:stratum 1} ctx
-  "A relay context whose transport answers with `resp`."
+(defn ^{:stratum 1} ctx
+  "A relay context whose transport answers with `resp`. Public, with
+   `streamed-text`, for the split sweep in projects/miniforge/test."
   [resp]
   {:declaration       fixture/declaration
    :upstream          "https://upstream.invalid"
    :value             value
    :max-body          4096
    :max-event         1024
-   :redactor          (redact/redactor value fixture/token)
+   :redactor          (redactor-for value fixture/token)
    :interrupted-event interrupted
    :transport         (if (fn? resp) resp (constantly resp))})
 
@@ -117,7 +124,7 @@
         [out sends] (relay (ctx {:status 200 :headers sse :body (chunks-stream events false)}))]
     (is (= {:status 200 :reason nil} out))
     (is (= {:status 200 :headers {"content-type" ["text/event-stream"]}} (ffirst sends)))
-    (is (= (redact/redact (redact/redactor value fixture/token) (str/join events))
+    (is (= (redact/redact (redactor-for value fixture/token) (str/join events))
            (str/join (map (comp text first) (rest sends)))))
     (is (= [true] (map second (filter second sends))))))
 
@@ -236,13 +243,17 @@
           (is (= reason (:reason out)))
           (when-not reason (is (= (str/join chunks) body))))))))
 
-(deftest ^{:stratum 2} test-each-form-split-across-chunks-reaches-the-client-as-the-token
-  (let [r (redact/redactor value fixture/token)]
-    (doseq [v (remove nil? (redact/forms (.getBytes ^String value "UTF-8")))
-            :let [whole (str "data: x" v "y\n\n")]
-            i (split-points whole 7 (count v))]
+(deftest ^{:stratum 2} test-each-form-split-before-its-last-byte-reaches-the-client-as-the-token
+  ;; One split per form, after all of it but its last byte: a relay that
+  ;; sent a read before its event ended would send all of the form but one
+  ;; byte, where no form matches. The sweep over every split point, a few
+  ;; hundred relays, is relay-split-integration-test in projects/miniforge/test.
+  (doseq [[k v] (map-indexed vector (remove nil? (redact/forms (.getBytes ^String value "UTF-8"))))
+          :let [whole (str "data: x" v "y\n\n")
+                i     (+ 7 (count v) -1)]]
+    (testing (str "given form " k " of the value split before its last byte → the client gets the token's form")
       (let [[_ body] (streamed-text ctx [(subs whole 0 i) (subs whole i)] false)]
-        (is (= (redact/redact r whole) body) (str "split at " i))
+        (is (= (redact/redact (redactor-for value fixture/token) whole) body))
         (is (not (str/includes? body v)))))))
 
 (deftest ^{:stratum 2} test-an-event-reaches-the-client-before-the-next-is-read
