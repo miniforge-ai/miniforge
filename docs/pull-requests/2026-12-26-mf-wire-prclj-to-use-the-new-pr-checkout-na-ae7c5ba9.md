@@ -13,7 +13,7 @@
 `mf pr respond <url>` now checks out the PR and pushes through `pr-checkout`,
 which runs git with hooks off. Second of three PRs for #3059.
 
-Miniforge wrote this PR from `work/pr-checkout-hooks-off.spec.edn`. The review
+Miniforge wrote this PR from the spec `pr-checkout-hooks-off.spec.edn`. The review
 changed four things (see Changes in Detail).
 
 ## Motivation

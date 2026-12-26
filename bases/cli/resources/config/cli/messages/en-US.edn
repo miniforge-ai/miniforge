@@ -992,7 +992,10 @@
   :pr/checkout-config-hooks   "Git was not run, since it could run a hook. {error}"
   :pr/checkout-other-remote   "The URLs of the remote {remote} do not all name github.com's {repository}, the PR's repository."
   :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
-  :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. Nothing was checked out."
+  :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. It was left as it is."
+  :pr/checkout-switched       "Another git command switched away from {branch} during the checkout."
+  :pr/push-without-head       "Nothing was pushed. Local branch {branch} no longer has the commit that was checked out."
+  :pr/push-moves-branch       "Nothing was pushed. The config of {remote} maps its branch {branch} to {mapped}, which the push would move here."
 
   ;; ---------- `mf pr list` row format ----------
   :pr/list-row                "  #{number} {state-badge} {title} ({author})"
