@@ -48,7 +48,7 @@
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} record-create!
-  "Record a standalone create for an authenticated human. Supply the original session,
+  "Pass the idempotency key, version, plan reference and digest. Supply the session,
    current policy, authoritative objects and the resolver pin at [:targets :plan].
    Replay needs current read access. The operation ID confers no authority."
   [db context request]

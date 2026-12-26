@@ -64,6 +64,9 @@
              store/ConfirmEntry
              (confirm-entry! [_ k row] (confirm backing k row))))))
 
+(def ^{:stratum 0} request
+  {:key "orders_1" :version "1.0" :plan-ref "orders" :plan-digest (apply str (repeat 64 "a"))})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-replacement [check]
@@ -93,9 +96,7 @@
 (def ^{:stratum 1} principal
   {:principal/kind :human :principal/id actor :principal/tenant-id tenant :principal/display-name "Example"})
 
-(def ^{:stratum 1} request
-  {:key "orders_1" :version "1.0" :project project :plan-ref "orders"
-   :plan-digest (apply str (repeat 64 "a")) :definition (random-uuid) :dataset (random-uuid)})
+(def ^{:stratum 1} objects {:project project :definition (random-uuid) :dataset (random-uuid)})
 
 (def ^{:stratum 1} policy
   {:revision 1 :limits {:depth 1 :fan-out 8 :work 32}
@@ -114,7 +115,7 @@
 
 (def ^{:stratum 2} context
   {:principal principal :session (random-uuid) :caller "operator"
-   :targets (into {:plan (dissoc request :version :key)}
+   :targets (into {:plan (merge objects (dissoc request :version :key))}
                   (for [k [:project :definition :dataset]]
-                    [k {:tenant tenant :project project :kind (keyword "sandbox" (name k)) :id (request k)}]))
+                    [k {:tenant tenant :project project :kind (keyword "sandbox" (name k)) :id (objects k)}]))
    :checker (checker/activate policy) :snapshot (snapshot ["create" "plan" "use" "status"])})

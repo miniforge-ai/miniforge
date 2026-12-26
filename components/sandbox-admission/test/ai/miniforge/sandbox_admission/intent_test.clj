@@ -32,7 +32,7 @@
     (fn [open]
       (let [db (open)]
         (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
-                     (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :dataset)
+                     (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :plan-ref)
                      (assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))
                      (assoc request :project (random-uuid))]]
           (is (anomaly/anomaly? (admission/record-create! db context bad))))
@@ -60,8 +60,7 @@
             retry #(admission/record-create! (open) %1 %2)]
         (is (uuid? (:operation-id result)))
         (is (= #{:operation-id} (set (keys result))))
-        (is (= :sandbox/standalone (:domain entry)))
-        (is (= :queued (:phase entry)))
+        (is (= [:sandbox/standalone :queued fx/objects] ((juxt :domain :phase :objects) entry)))
         (is (not-any? #(contains? entry %) [:workflow :grant :signed-identity]))
         (is (= 4 (count (set (map entry [:operation-id :task-id :environment-run :environment-task])))))
         (is (= result (retry (dissoc reader :targets) (into (sorted-map) request))))
@@ -110,7 +109,7 @@
                                  (anomaly/anomaly :timeout "No reply" {})))
                              store/confirm-entry!)
             initial (admission/record-create! lost context request)
-            after (admission/record-create! (open) context request)
+            after (admission/record-create! (open) (dissoc context :targets) request)
             records (store/entries (:ledger (open)))]
         (is (anomaly/anomaly? initial))
         (is (anomaly/anomaly? (admission/record-create! (unconfirmed backing) context request)))
@@ -132,7 +131,7 @@
         db {:ledger partial-store :expected {:ledger/kind :file}}]
     (is (= :invalid-input (:anomaly/type (admission/record-create! db context request))))))
 
-(defrecord ^{:stratum 0} WireRequest [key version project definition dataset plan-ref plan-digest])
+(defrecord ^{:stratum 0} WireRequest [key version plan-ref plan-digest])
 
 (deftest ^{:stratum 0} authoritative-creators
   (with-store

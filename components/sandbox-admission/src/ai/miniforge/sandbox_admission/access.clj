@@ -24,7 +24,7 @@
 
 (defn- ^{:stratum 0} permits? [{:keys [checker snapshot principal targets]} record action kind id]
   (let [target {:tenant (get-in record [:actor :tenant]) :kind kind
-                :project (get-in record [:request :project]) :id id}]
+                :project (get-in record [:objects :project]) :id id}]
     (if (= kind :sandbox/operation)
       (= :allow (checker snapshot principal action (assoc target :creator [:tenant (:person record)])))
       (let [object (get targets (keyword (name kind)))]
@@ -42,9 +42,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} creatable? [context {:keys [request] :as record}]
+(defn ^{:stratum 2} creatable? [context {:keys [request objects] :as record}]
   (and (readable? context record)
-       (= (dissoc request :version :key) (get-in context [:targets :plan]))
-       (permits? context record :sandbox/create :sandbox/project (:project request))
-       (permits? context record :sandbox/plan :sandbox/definition (:definition request))
-       (permits? context record :sandbox/use :sandbox/dataset (:dataset request))))
+       (= (merge objects (dissoc request :version :key)) (get-in context [:targets :plan]))
+       (permits? context record :sandbox/create :sandbox/project (:project objects))
+       (permits? context record :sandbox/plan :sandbox/definition (:definition objects))
+       (permits? context record :sandbox/use :sandbox/dataset (:dataset objects))))

@@ -25,15 +25,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Caller [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]])
-
-(def ^{:stratum 0} Request
-  [:and [:fn (complement record?)]
-   [:map {:closed true}
-    [:key [:and :string [:re #"\A[a-zA-Z0-9_-]{1,128}\z"]]] [:version [:= "1.0"]]
-    [:project :uuid] [:definition :uuid] [:dataset :uuid]
-    [:plan-ref [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]]]
-    [:plan-digest [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]])
+(def ^{:stratum 0} Reference [:and :string [:re #"\A[a-zA-Z0-9_-]{1,256}\z"]])
 
 (defn ^{:stratum 0} key-for [{:keys [principal caller]} request]
   [:sandbox/standalone (:principal/tenant-id principal) caller :sandbox/create (:key request)])
@@ -49,28 +41,39 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} Request
+  [:and [:fn (complement record?)]
+   [:map {:closed true}
+    [:key [:and :string [:re #"\A[a-zA-Z0-9_-]{1,128}\z"]]] [:version [:= "1.0"]]
+    [:plan-ref Reference] [:plan-digest [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]])
+
 (def ^{:stratum 1} Context
   [:map {:closed true}
-   [:principal tenancy/Principal] [:caller Caller]
+   [:principal tenancy/Principal] [:caller Reference]
    [:session :uuid] [:checker fn?]
    [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:map-of :uuid :uuid]]]]
-   [:targets {:optional true} [:map {:closed true} [:plan :map] [:project :map] [:definition :map] [:dataset :map]]]])
+   [:targets {:optional true} [:map {:closed true} [:plan [:map [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
+                               [:project :map] [:definition :map] [:dataset :map]]]])
 
-(def ^{:stratum 1} Record
+(defn ^{:stratum 1} queued [{:keys [snapshot] :as context} request]
+  (let [identity (actor context)
+        objects (select-keys (get-in context [:targets :plan]) [:project :definition :dataset])
+        row {:domain :sandbox/standalone :action :sandbox/create :phase :queued
+             :operation-id (random-uuid) :task-id (random-uuid)
+             :environment-run (random-uuid) :environment-task (random-uuid)
+             :attempt 1 :correlation (random-uuid) :actor identity :request request :objects objects
+             :person (get-in snapshot [:controllers (:principal identity)])
+             :mapping-revision (:mapping-revision snapshot) :revision (:revision snapshot)
+             :digest (fingerprint identity [request objects])}]
+    (assoc row :checksum (fingerprint :immutable-record row))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Record
   [:map {:closed true}
    [:domain [:= :sandbox/standalone]] [:action [:= :sandbox/create]] [:phase [:= :queued]]
    [:operation-id :uuid] [:task-id :uuid] [:environment-run :uuid] [:environment-task :uuid]
    [:attempt [:= 1]] [:correlation :uuid] [:request Request]
-   [:actor [:map {:closed true} [:tenant :uuid] [:principal :uuid] [:session :uuid] [:caller Caller]]]
+   [:objects [:map {:closed true} [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
+   [:actor [:map {:closed true} [:tenant :uuid] [:principal :uuid] [:session :uuid] [:caller Reference]]]
    [:person :uuid] [:digest :string] [:checksum :string] [:mapping-revision pos-int?] [:revision pos-int?]])
-
-(defn ^{:stratum 1} queued [{:keys [snapshot] :as context} request]
-  (let [identity (actor context)
-        row {:domain :sandbox/standalone :action :sandbox/create :phase :queued
-             :operation-id (random-uuid) :task-id (random-uuid)
-             :environment-run (random-uuid) :environment-task (random-uuid)
-             :attempt 1 :correlation (random-uuid) :actor identity :request request
-             :person (get-in snapshot [:controllers (:principal identity)])
-             :mapping-revision (:mapping-revision snapshot) :revision (:revision snapshot)
-             :digest (fingerprint identity request)}]
-    (assoc row :checksum (fingerprint :immutable-record row))))

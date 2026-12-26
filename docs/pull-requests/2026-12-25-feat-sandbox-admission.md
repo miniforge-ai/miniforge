@@ -19,11 +19,13 @@ Retries must preserve the operation ID and the remaining parent budget across re
 - Bind the authenticated tenant, caller, principal and original session to a pinned
   plan and resolved targets. On first use, supply the trusted resolver's plan
   reference, digest, project, definition and dataset IDs in `[:targets :plan]`.
-  Compare all five fields with the request. Never build this pin from client input.
+  Match the request reference and digest and check each object against its descriptor.
+  Store the three IDs separately from the original request. Reject client-supplied IDs.
   Verify authoritative creators, creation rights and
   operation visibility before inserting independent task and environment IDs.
 - Require the same human and fresh read rights before confirming a retry or
-  exposing conflicts. Replay without resolving the plan again. A new login
+  exposing conflicts. The original key, version, reference and digest suffice for
+  a retry. Check read access against the stored project without resolution. A new login
   cannot change the session or repeat the effect.
 - Use conditional writes for spend, count and concurrency. Bind each claim to
   its root, tenant and project. Limit each root to 64 claims including settlements.
