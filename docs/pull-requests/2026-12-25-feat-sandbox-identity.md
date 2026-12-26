@@ -1,0 +1,66 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(sandbox): Authenticate local operators and qualify isolated assignments
+
+## Overview
+
+Add two opt-in entry points for N16 §2. One authenticates a request from an explicitly
+enrolled local operator. The other tests assignment verification in isolation.
+
+## Motivation
+
+A caller name or loopback address cannot establish the owner. External groups have
+meaning only within their enrolled source and the customer's reviewed policy.
+
+## Changes in Detail
+
+- Require an absolute, private POSIX key file in an owner-only directory. Reject
+  symlinks, multiple hard links and unsafe permissions. Reopen on each request.
+  Compare OS principals using the runtime signing component's owner probe.
+  The service must configure a protected or sticky JVM temporary directory.
+  The service must protect parent directories and ACLs and bind the observed request.
+  Another process running as the same OS user can use the credential.
+- Authenticate through caller-identity. No Jobs run permissions accompany the key.
+  The service still has to authorize the actual object and prevent request replay.
+- For isolated qualification, pin issuer and subject, tenant, audience, key custody
+  and allowed groups. Require a complete signed assertion per enrolled source,
+  including sources that could supply a denial. Keep the assignment basis private.
+- Rebuild the snapshot at every check. The harness supplies the trusted clock,
+  operation-specific freshness limits, live observations and revocation watermarks.
+  The harness creates a fresh evaluation UUID before checking sources. Only a live
+  response can name that evaluation. Never relabel cached evidence. Timestamp
+  equality cannot prove freshness. Every observation, cached or live, must pin
+  the lowercase SHA-256 digest of the canonical signed assertion including the
+  signature and its key ID. Compute the pin from the original source response. Elevation requires a live confirmation.
+- Pin every accepted verification key by its custody ID. Reject unnamed
+  signatures and any ID shared by different issuers, including retained keys.
+  Retirement removes the ID from trusted enrollment.
+
+## Testing Plan
+
+Exercise permissions, replacement, wrong identity and signed requests. Verify assignment
+withdrawal against the relation checker, including colliding group names, incomplete
+observations, expiry, unavailable custody and bad signatures. Run the Jobs integration
+suite, opt-in checks, Polylith checks and full tests.
+
+## Deployment Plan
+
+No route, server enrollment, new default dependency or remote traffic. Keep the
+qualification harness isolated. Revert this registration and component together
+before any dependent integration. N6 server qualification remains open.
+
+## Related Issues/PRs
+
+- [Identity and assignments](https://github.com/miniforge-ai/miniforge/issues/3164)
+- [Checker](https://github.com/miniforge-ai/miniforge/pull/3426)
+- [Sandbox](https://github.com/miniforge-ai/miniforge/issues/3162)
+
+## Checklist
+
+- [x] Cover local refusal and credential rotation.
+- [x] Exercise revocation and source isolation with synthetic identities.
+- [x] Leave remote access disabled.

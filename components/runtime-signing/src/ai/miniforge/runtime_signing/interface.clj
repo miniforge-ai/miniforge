@@ -25,6 +25,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} process-owner
+  "The OS principal that owns files created by this process. Uses the
+   trusted JVM temporary directory. Handle probe I/O errors at the file
+   boundary and refuse access when the owner cannot be established."
+  []
+  (material/process-owner))
+
 (defn ^{:stratum 0} default-key-file
   "`<miniforge-home>/keys/runtime-signing.key`."
   []
