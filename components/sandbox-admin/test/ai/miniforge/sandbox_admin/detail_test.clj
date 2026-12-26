@@ -41,7 +41,7 @@
 
 (deftest ^{:stratum 0} an-unlisted-path-has-no-page
   (let [[_ app] (browser/opened samples/environment)]
-    (doseq [uri ["/environments" "/environments/" "/environments/env-1/reset" "/environments/a.b" "/operations"]]
+    (doseq [uri ["/environments" "/environments/" "/environments/env-1/exec" "/environments/a.b" "/operations"]]
       (is (= 404 (:status (browser/visit app uri))) uri))))
 
 ;------------------------------------------------------------------------------ Layer 1

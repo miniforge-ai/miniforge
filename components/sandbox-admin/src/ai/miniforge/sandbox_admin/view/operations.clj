@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.view.operations
-  "Following one operation."
+  "Confirming an action and following the operation it starts."
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
    [ai.miniforge.sandbox-admin.view.parts :as parts])
@@ -25,9 +25,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} field [id label attributes help]
+  [:div.stack [:label {:for id} label]
+   [:input (merge {:id id :name id :required true :autocomplete "off" :aria-describedby (str id "-help")} attributes)]
+   [:small {:id (str id "-help")} help]])
+
 (defn ^{:stratum 0} operation
   "One operation until it settles. An uncertain outcome is said to be one."
-  [{:keys [scope refresh now]} {:keys [operationId action state reasonCode environmentId] :as op}]
+  [{:keys [scope csrf new-key refresh now]} {:keys [operationId action state cancellable reasonCode environmentId] :as op}]
   (parts/page
    {:scope scope :title (text/label :verb action) :refresh (when-not (parts/settled? state) refresh)}
    [:p (parts/announced operationId (text/label :operation state) (text/label :operation-help state))
@@ -39,4 +44,43 @@
                                                            (if (parts/settled? state) (Instant/parse (:changedAt op)) now))
                              :column/reason (when reasonCode [:code reasonCode])
                              :column/id [:code (str operationId)]))
-   (when environmentId [:p [:a {:href (str "/environments/" environmentId)} (t :operation/environment)]])))
+   [:div.cluster
+    (when environmentId [:a.button {:href (str "/environments/" environmentId)} (t :operation/environment)])
+    (when cancellable
+      (parts/form {:action (str "/operations/" operationId "/cancel") :csrf csrf
+                   :hidden {:key (new-key) :operationRevision (:operationRevision op)}}
+                  [:button (t :verb/cancel)]))]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} input-for [verb {:keys [name lifetimes]} projects]
+  (case verb
+    "destroy" (field "confirmName" (t :confirm/type-name) {:spellcheck "false"} (t :confirm/type-name-help {:name name}))
+    "preview" (field "lifetimeMinutes" (t :preview/minutes) {:type "number" :min 1 :value lifetimes} (t :preview/minutes-help))
+    "clone" [:div.stack [:label {:for "destinationProject"} (t :clone/destination)]
+             [:select#destinationProject {:name "destinationProject"}
+              (for [{:keys [id name]} projects] [:option {:value id} name])]]
+    nil))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} confirm
+  "What `verb` will affect, before the control that does it. The form returns
+   the revision and lease shown here, so a changed environment is refused."
+  [{:keys [scope csrf error] :as context} verb env hidden projects]
+  (parts/page
+   {:scope scope :title (t :confirm/title {:verb (text/label :verb verb) :name (:name env)}) :current :environments}
+   (when error (parts/notice :bad error))
+   (parts/panel (t (keyword "confirm" verb))
+                (parts/facts :column/target (str (get-in scope [:target :name]) " · " (get-in scope [:tenant :name]))
+                             :column/project (get-in env [:project :name])
+                             :column/id [:code (:environmentId env)]
+                             :column/preview (when-let [id (:previewId hidden)] [:code id])
+                             :column/data (when (#{"reset" "destroy" "clone"} verb) (parts/data-summary (:data env)))
+                             :column/previews (when (parts/destructive-verbs verb)
+                                                (count (filter #(= "active" (:status %)) (:previews env))))))
+   (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :hidden hidden}
+               (input-for verb (assoc env :lifetimes (:default-preview-minutes context)) projects)
+               [:div.cluster
+                [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]
+                [:a.button {:href (str "/environments/" (:environmentId env))} (t :confirm/keep)]])))

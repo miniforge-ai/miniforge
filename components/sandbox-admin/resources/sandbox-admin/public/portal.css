@@ -55,6 +55,7 @@ button, .button, input, select { font: inherit; min-height: 2.5rem; padding: var
 button, .button { display: inline-flex; align-items: center; cursor: pointer; text-decoration: none; }
 button:hover, .button:hover { background: var(--raised); }
 button:disabled { opacity: 0.6; cursor: progress; }
+.button[data-tone="bad"], button[data-tone="bad"] { color: var(--bad); border-color: var(--bad); }
 .button[data-primary], button[data-primary] { color: var(--on-brand); background: var(--brand); border-color: var(--brand); font-weight: 600; }
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); margin-bottom: var(--space-4); }

@@ -35,12 +35,18 @@
     ["operations" true] (if-let [op (get-in state [:operations id])] (rules/answer 200 op) (rules/answer 404 {}))
     (rules/answer 404 {})))
 
-(defn- ^{:stratum 0} change [state [kind :as path] {:keys [arguments]}]
+(defn- ^{:stratum 0} change [state [kind id _ verb :as path] {:keys [arguments] :as body}]
   (case [kind (count path)]
     ["plans" 1] [state (rules/answer 200 (:plan state))]
     ["environments" 1] (if (= [(:planRef samples/plan) samples/digest] [(:planRef arguments) (:planDigest arguments)])
                          (rules/admit state "create" nil)
                          [state (rules/answer 409 {})])
+    ["environments" 4] (if-let [refused (rules/fence-problem (rules/visible state id) verb body)]
+                         [state refused]
+                         (rules/admit (rules/verb-applied state id verb arguments) verb id))
+    ["operations" 3] (if (= (:operationRevision arguments) (get-in state [:operations id :operationRevision]))
+                       (rules/admit state "cancel" nil)
+                       [state (rules/answer 409 {})])
     [state (rules/answer 404 {})]))
 
 ;------------------------------------------------------------------------------ Layer 1

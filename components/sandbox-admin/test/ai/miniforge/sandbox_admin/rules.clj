@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.rules
-  "The N5 rules the test service keeps: project scope and uniform 404s."
+  "The N5 rules the test service keeps: project scope, uniform 404s,
+   revisions and leases."
   (:require
    [ai.miniforge.sandbox-admin.samples :as samples]))
 
@@ -25,6 +26,8 @@
 (defn ^{:stratum 0} answer [status body] {:status status :body body})
 
 (defn ^{:stratum 0} operation-id [n] (format "00000000-0000-4000-8000-%012d" n))
+
+(def ^{:stratum 0} fenced #{"reset" "clone" "preview"})
 
 (defn ^{:stratum 0} store
   "A service holding `environments`, a caller who may use project Apollo, and
@@ -39,12 +42,24 @@
   (let [env (get environments id)]
     (when (contains? projects (get-in env [:project :id])) env)))
 
+(defn ^{:stratum 0} verb-applied [state id verb {:keys [previewId]}]
+  (cond-> (update-in state [:environments id :revision] inc)
+    (= "revoke-preview" verb)
+    (update-in [:environments id :previews] (partial mapv #(cond-> % (= previewId (:previewId %)) (assoc :status "withdrawn"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} admit
   "Record an operation on `environment-id` and answer 202 with it."
   [state action environment-id]
   (let [id (operation-id (inc (count (:operations state))))
-        op (cond-> {:operationId id :action action :state "admitted" :requestedAt samples/now :changedAt samples/now}
+        op (cond-> {:operationId id :operationRevision 1 :action action :state "admitted" :requestedAt samples/now :changedAt samples/now :cancellable true}
              environment-id (assoc :environmentId environment-id))]
     [(assoc-in state [:operations id] op) (answer 202 {:operationId id})]))
+
+(defn ^{:stratum 1} fence-problem [env verb {:keys [expectedRevision leaseId leaseGeneration]}]
+  (cond
+    (nil? env) (answer 404 {})
+    (not-any? #{verb} (:actions env)) (answer 403 {})
+    (not= expectedRevision (:revision env)) (answer 409 {})
+    (and (fenced verb) (not= [leaseId leaseGeneration] [(:leaseId env) (:leaseGeneration env)])) (answer 409 {})))

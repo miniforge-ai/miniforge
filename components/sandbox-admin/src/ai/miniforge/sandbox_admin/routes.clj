@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-admin.routes
   "Which page answers a method and path. Anything not listed has no page."
   (:require
+   [ai.miniforge.sandbox-admin.actions :as actions]
    [ai.miniforge.sandbox-admin.pages :as pages]
    [ai.miniforge.sandbox-admin.schema :as schema]
    [clojure.string :as str]
@@ -28,14 +29,17 @@
 (defn ^{:stratum 0} route
   "The page `method` and `uri` name, with its path parameters."
   [method uri]
-  (let [[_ kind id & more] (str/split uri #"/" -1)
-        target [method kind (some? id)]]
+  (let [[_ kind id verb & more] (str/split uri #"/" -1)
+        target [method kind (some? id) (some? verb)]]
     (when (and (nil? more) (or (nil? id) (m/validate schema/Reference id)))
       (condp = target
-        [:get "" false] [pages/listing {}]
-        [:get "catalog" false] [pages/catalog {}]
-        [:post "plans" false] [pages/plan! {}]
-        [:post "environments" false] [pages/create! {}]
-        [:get "environments" true] [pages/detail {:id id}]
-        [:get "operations" true] [pages/operation {:id id}]
+        [:get "" false false] [pages/listing {}]
+        [:get "catalog" false false] [pages/catalog {}]
+        [:post "plans" false false] [pages/plan! {}]
+        [:post "environments" false false] [pages/create! {}]
+        [:get "environments" true false] [pages/detail {:id id}]
+        [:get "operations" true false] [pages/operation {:id id}]
+        [:post "operations" true true] (when (= "cancel" verb) [pages/cancel! {:id id}])
+        [:get "environments" true true] (when (actions/verbs verb) [pages/confirm {:id id :verb verb}])
+        [:post "environments" true true] (when (actions/verbs verb) [pages/act! {:id id :verb verb}])
         nil))))
