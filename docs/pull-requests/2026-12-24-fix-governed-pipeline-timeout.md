@@ -294,9 +294,10 @@ This PR alone bounds a single run. Read with it: #3338 and #3339.
    config, not from the run's deadline: `activeDeadlineSeconds` is
    `:resources/timeout-seconds`, 3600 by default. So a 6-hour governed
    run on Kubernetes is still cut at 1 hour, when its Job is stopped,
-   until #3370 lands. #3370 gives a task with no explicit
-   `:resources/timeout-seconds` the time left before the run's deadline.
-   The runner's deadline applies to a Kubernetes run too.
+   until #3370 lands. #3370 makes the packaged 3600 apply only to a run
+   with no deadline. An executor `:resources/timeout-seconds` that an
+   operator sets still caps the Job. The runner's deadline applies to a
+   Kubernetes run too.
 3. `mf run --sandbox` acquires its capsule in the CLI
    (`workflow-runner.sandbox/prepare-sandbox`), before `run-pipeline`
    computes the run's limit. That capsule still runs `sleep infinity`
@@ -463,6 +464,11 @@ can merge before or after them.
    `feat/n11-artifact-export-timeout`.
 7. `work/done/capsule-timeout-enforcement.spec.edn`: the earlier plan.
 8. N11 §2.2 and §5.3; N11 §12 N11.CP.2 (time bounds).
+9. PR #3370 (`fix/kubernetes-run-deadline`), off main: the Kubernetes
+   Job's deadline follows the run's (Known limits, item 2).
+10. PR #3388 (`fix/terminal-state-completed-with-warnings`), off main:
+    the pipeline loop ends a run completed with warnings. This PR merges
+    after it.
 
 ## Checklist
 
