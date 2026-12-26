@@ -188,7 +188,7 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 810 reportable lines against PR #3332, over the 600-line
+This PR is 843 reportable lines against PR #3332, over the 600-line
 budget. Since the split, these commits added to it or changed it:
 
 1. The fourth review, 100 lines: the crash path in
@@ -206,8 +206,12 @@ budget. Since the split, these commits added to it or changed it:
    (`test-<behavior>`, and "given … → …" strings), 95 lines in its
    commit. It adds no behavior, and no lines against PR #3332, since
    the tests are new here.
+7. The merge of PR #3332's branch, 4 lines: main's changes to lines this PR
+   edits in `runner-preparation`.
+8. The full-loop test of a run completed with warnings at its deadline,
+   29 lines.
 
-472 of the 810 are tests, 340 of them in `runner-time-limit-test`.
+501 of the 843 are tests, 340 of them in `runner-time-limit-test`.
 
 The parts that stand alone are already split out: the worktree
 executor as PR #3352, and the runtime probes as PR #3364. The rest
