@@ -34,7 +34,8 @@ contains. No shipped product changes.
    bundled stores, and left the file only to stay within the PR size limit.
 7. The artifact store fixture closes two gaps that a review of #3421 found. It fails a store
    that lists a link twice when one save gave it twice. It also fails a store that drops an
-   artifact's links when the first thing it does after a reopen is save that artifact.
+   artifact's links when the first thing it does after a reopen is save that artifact. The
+   links are read in that store and, once it says that it closed, in the next one.
 
 ### Decisions
 
@@ -52,8 +53,11 @@ contains. No shipped product changes.
    `outside-prefix-refused`, `altered-secret-refused` and `revoked-credential-refused`.
 3. `interface_test.clj` already compares the checks each need declares with those its
    fixture reports. It now covers both needs.
-4. `store_conformance_test.clj`: a faulty store for each of the two gaps. Both passed the
-   fixture before this change. The two bundled stores still pass every check they can run.
+4. `store_conformance_test.clj`: a faulty store for the first gap, which passed the fixture
+   before this change. The second has four. They lose the links at the save or when they
+   close, show the artifact without them until then, or do not say that they closed. Each
+   part of the new check, when left out, fails this test. The two bundled stores still pass
+   every check they can run.
 
 ## Deployment Plan
 

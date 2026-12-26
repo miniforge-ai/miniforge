@@ -137,6 +137,20 @@
         store-with (fn [seen] (tg/answering (tg/map-store held (atom false)) {:save (partial save-in seen) :load (partial read-in seen)}))]
     {:open #(store-with (atom #{}))}))
 
+(defn- ^{:stratum 0} saving-over-earlier
+  "A target whose stores' answers `via` changes. It is given the atom that
+   holds the artifacts, and one of those the store saved over artifacts
+   that were there when it opened."
+  [via]
+  (let [held (atom {})
+        store-with (fn [earlier saved]
+                     (tg/answering (tg/map-store held (atom false))
+                                   (assoc (via held saved)
+                                          :save (fn [store {:artifact/keys [id] :as artifact}]
+                                                  (when (get earlier id) (swap! saved assoc id artifact))
+                                                  (p/save store artifact)))))]
+    {:open #(store-with @held (atom {}))}))
+
 (defn- ^{:stratum 0} silent-when-unchanged
   "A target whose stores close with nil when nothing was saved in them."
   []
@@ -202,6 +216,13 @@
    ["lists a link twice that its first save gave twice" #(tg/saving-by (fn [stored a] (if stored (tg/joined-links stored a) a)))
     #{:check/artifacts-read-back}]
    ["loses the links of an artifact it had not read when a save replaces it" joining-seen-links #{:check/changes-outlive-the-store}]
+   ["loses the links of an earlier artifact it saved when closed"
+    #(saving-over-earlier (fn [held saved] {:close (fn [_] (swap! held merge @saved) true)})) #{:check/changes-outlive-the-store}]
+   ["shows an earlier artifact it saved without its links until it is closed"
+    #(saving-over-earlier (fn [_ saved] {:load (fn [store id] (or (get @saved id) (p/load-artifact store id)))}))
+    #{:check/changes-outlive-the-store}]
+   ["does not say whether it kept a save over an earlier artifact"
+    #(saving-over-earlier (fn [_ saved] {:close (fn [_] (empty? @saved))})) #{:check/changes-outlive-the-store}]
    ["lists a link twice that two saves gave" #(tg/saving-by (partial tg/joined-links vec))
     #{:check/artifacts-read-back :check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
    ["puts the links a save names in place of those it has"
