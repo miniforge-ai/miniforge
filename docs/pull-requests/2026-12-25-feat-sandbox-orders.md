@@ -29,7 +29,8 @@ dataset. A payment in a clone must leave the source unchanged.
   joining orders to customers. Validate the scope and rows before requesting
   exact confirmation on durable stores.
 - Seed only an unused store. Require the current application revision to pay
-  an order or restore the baseline. A clone needs its own unused store.
+  an order or restore the baseline. Reject a different baseline before reading storage.
+  A clone needs its own unused store.
 
 ## Testing Plan
 
@@ -42,7 +43,10 @@ read-only application query before declaring a real environment ready.
 ## Deployment Plan
 
 Register the component only in the opt-in environment project and development.
-The service must authenticate each request, revalidate the approved plan, supply
+Call `resolve-orders-plan` before approval and again with the approved digest
+before allocation. It reproduces the baseline without opening storage. Even a
+canonical clock can be too early for the overdue-order calculation.
+The service must authenticate each request, supply
 separate credentials and storage, and enforce the live lease. Before reset it must
 confirm the action, fence access and quiesce writers. Disable callers and preserve
 the stores on rollback. This component provides no provider qualification.

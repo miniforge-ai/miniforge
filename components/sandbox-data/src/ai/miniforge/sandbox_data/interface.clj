@@ -23,7 +23,8 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-data.dataset :as dataset]
    [ai.miniforge.sandbox-data.orders :as orders]
-   [ai.miniforge.sandbox-data.storage :as storage]))
+   [ai.miniforge.sandbox-data.storage :as storage]
+   [ai.miniforge.sandbox-definition.interface :as definition]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,6 +48,19 @@
     (dataset/invalid)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} resolve-orders-plan
+  "Use before approval or allocation. Resolve the current trusted catalog and
+   target, then reproduce the baseline before returning the candidate plan.
+   Supply the approved digest on revalidation. No storage or provider calls."
+  ([limits text catalog target]
+   (anomaly/let-ok [resolved (definition/resolve-plan limits text catalog target)
+                    _ (orders-baseline (:plan resolved))]
+     resolved))
+  ([limits text catalog target approved-digest]
+   (anomaly/let-ok [resolved (definition/resolve-plan limits text catalog target approved-digest)
+                    _ (orders-baseline (:plan resolved))]
+     resolved)))
 
 (defn ^{:stratum 1} outstanding-orders
   "Join unpaid orders to their customers from the current committed revision.

@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-data.interface :as data]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is]]))
 
@@ -30,6 +31,32 @@
 
 (defn ^{:stratum 0} pins []
   (into {} (map (fn [[ref entry]] [ref (select-keys entry [:kind :version :sha256])])) (data/orders-catalog)))
+
+(deftest ^{:stratum 0} resolve-only-reproducible-orders
+  (let [limits {:bytes 2048 :depth 8 :lifetime-seconds 3600}
+        sample (edn/read-string (slurp (io/resource "config/sandbox-definition/orders.edn")))
+        form #(pr-str (assoc-in sample [:data :clock] %))
+        target {:capabilities {:capabilities/provider :provider/kubernetes
+                               :capabilities/isolation #{:isolation/shared-kernel}
+                               :capabilities/max-limits {:limits/cpu-millicores 2000 :limits/memory-mib 2048
+                                                         :limits/ephemeral-storage-mib 4096}}
+                :policy-revision 1 :verified-isolation #{:isolation/shared-kernel}
+                :egress :none :service-graph? true :preview? false :access :private}
+        catalog (data/orders-catalog)
+        artifact (assoc (:example/orders-schema catalog) :kind :artifact)
+        services {:example/orders-api-v1 artifact :example/orders-db-v1 artifact
+                  :example/read-overdue-order (assoc artifact :kind :check)}
+        combined (merge services catalog)
+        resolve! #(data/resolve-orders-plan limits (form %) combined target)
+        first-clock "-1000000000-01-02T00:00:00Z"
+        earliest (resolve! first-clock)]
+    (is (string? (:digest earliest)))
+    (is (= earliest (data/resolve-orders-plan limits (form first-clock) combined target (:digest earliest))))
+    (is (anomaly/anomaly? (data/resolve-orders-plan limits (form first-clock) combined target "stale")))
+    (is (= "-1000000000-01-01T00:00:00Z"
+           (get-in (data/orders-baseline (:plan earliest)) [:rows :orders 0 :due])))
+    (doseq [clock ["-1000000000-01-01T00:00:00Z" "-1000000000-01-01T23:59:59.999999999Z"]]
+      (is (anomaly/anomaly? (resolve! clock))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

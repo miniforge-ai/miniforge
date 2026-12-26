@@ -58,10 +58,12 @@
     (dataset/unavailable)))
 
 (defn ^{:stratum 2} replace! [db scope baseline expected]
-  (anomaly/let-ok [{:keys [revision]} (current db scope)]
-    (if (and (= expected revision) (= (:fingerprint baseline) (:fingerprint scope)))
-      (publish! db scope revision (:rows baseline))
-      (dataset/unavailable))))
+  (if (= (:fingerprint baseline) (:fingerprint scope))
+    (anomaly/let-ok [{:keys [revision]} (current db scope)]
+      (if (= expected revision)
+        (publish! db scope revision (:rows baseline))
+        (dataset/unavailable)))
+    (dataset/unavailable)))
 
 (defn ^{:stratum 2} outstanding [db scope]
   (anomaly/let-ok [{:keys [revision rows]} (current db scope)]

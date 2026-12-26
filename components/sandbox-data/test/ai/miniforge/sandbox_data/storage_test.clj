@@ -158,6 +158,7 @@
                    (assoc binding-a :environment (random-uuid))
                    (assoc binding-a :fingerprint (apply str (repeat 64 "a")))]]
       (is (= :conflict (:anomaly/type (data/outstanding-orders uncertain other)))))
+    (is (= :conflict (:anomaly/type (data/reset-orders! uncertain binding-a (update-in plan [:data :seed] inc) 1))))
     (is (zero? @confirmations))
     (is (= :unavailable (:anomaly/type (data/outstanding-orders uncertain binding-a))))
     (is (anomaly/anomaly? (data/reset-orders! uncertain binding-a plan 1)))
