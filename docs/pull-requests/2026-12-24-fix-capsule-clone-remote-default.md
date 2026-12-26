@@ -32,8 +32,12 @@ from http(s) URLs, but not from an `ssh://user:password@` URL, a URL a
 remote helper wraps (`<transport>::<url>`), or any URL's query or
 fragment, which can hold a token. A URL with a scheme shows its host
 and path; a helper shows its transport, and its URL shown that way or
-`<address withheld>` for an opaque address; an scp-like address shows
-`host:path`; a local path shows as it is.
+`<address withheld>` for an opaque address; a local path shows as it
+is. An scp-like address is split where git splits it, at the first `:`
+outside the IPv6 brackets git allows, and shows `host:path` with no
+user. With no user and an `@` before the path's first `/`, as in
+`h:repo@v2:archive.git`, it is withheld: that spelling reads as
+`user:password@host:path`, though git's host there is `h`.
 
 The lookup's output is split on newlines and only empty lines are
 dropped. Trimming it also dropped non-ASCII whitespace, which git
@@ -44,7 +48,14 @@ name is not valid UTF-8 comes back with U+FFFD in place of its invalid
 bytes, a name the clone does not have. A looked-up name holding U+FFFD
 fails the bootstrap with `:capsule-default-branch-not-utf8` and the
 catalog text `:oci/default-branch-not-utf8`, which names the repository
-and no part of the branch name, and says to name the branch.
+and no part of the branch name. A valid name that holds U+FFFD itself
+reads the same, so the text gives both causes and a way out for each:
+name that branch in the run, or rename it on the remote or name
+another.
+
+With merge parents (#3361), the lookup runs before the merge, and
+`merge-parents!` merges into the branch it found. With no branch named,
+the first parent must be the remote's default.
 
 ## Motivation
 
@@ -63,9 +74,11 @@ checked out costs one local git command and no network.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `repo-name`: the repository for the error, with no credential. `bootstrap-workspace!` uses them and no longer defaults to "main". |
-| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, `:oci/default-branch-not-utf8`, and `:oci/helper-address-withheld` for an opaque helper address. |
-| `capsule_clone_default_branch_test.clj` (new) | Nine tests of the functions. |
+| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `bootstrap-workspace!` uses them, no longer defaults to "main", and merges a task's parents into the looked-up branch. |
+| `oci_cli/repo_address.clj` (new) | `repo-name`: the repository for the error, with no credential. An scp-like address is split as git splits it (`scp-split`) and shown or withheld (`scp-name`). |
+| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, `:oci/default-branch-not-utf8`, and `:oci/address-withheld` for an address it withholds. |
+| `capsule_clone_default_branch_test.clj` (new) | Eleven tests of the functions. |
+| `capsule_merge_test.clj` | The bootstrap fake answers the branch lookup; a test of a no-branch bootstrap with parents. |
 | `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. |
 | `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config. |
 
@@ -102,7 +115,7 @@ git 2.54:
 1. A valid UTF-8 branch name that holds U+FFFD itself is refused as not
    UTF-8 too, since the decoded name cannot tell the two apart. Such a
    name is rare. Naming the branch in the run's `:branch` avoids the
-   lookup, and so the refusal.
+   lookup, and so the refusal; the refusal's text says so.
 
 ## Testing Plan
 
@@ -277,6 +290,51 @@ mutant without the refusal was caught with 2 failures, both in the new
 test. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes
 and changes no file.
 
+### Fourth review's fixes, and the merge parents
+
+Merging main e75f7670fd, which has #3361, conflicted in
+`bootstrap-workspace!`'s result. The merge keeps this PR's looked-up
+`:base-branch` and #3361's `:merged-parents` and its refusal of parents
+with no repository. The next commit passes `merge-parents!` the
+looked-up branch in place of the run's `:branch`, which is nil when the
+run names none.
+
+1. Merge parents: `test-a-bootstrap-naming-no-branch-merges-into-the-remote-s-default`
+   (new) runs a no-branch bootstrap of a remote whose default is
+   `develop`. With `develop` as the first parent the merge runs into it,
+   and with another first parent the refusal names `develop` as the
+   checked-out branch and no merge runs. The bootstrap fake in
+   `capsule-merge-test` answers the branch lookup, `main` unless a test
+   says otherwise, so #3361's `test-bootstrap-merges-into-its-default-branch`
+   keeps its meaning.
+2. Thread 5058813715: `repo-name` showed `h:repo@v2:archive.git` as
+   `v2:archive.git`. `scp-split` now splits as git does, at the first
+   `:` after the IPv6 brackets git allows, and `scp-name` withholds an
+   address with no user and an `@` before its path's first `/`. Such an
+   address, and `user:pw@h:o/r.git`, which earlier showed as `h:o/r.git`,
+   are now withheld. `:oci/helper-address-withheld` is renamed
+   `:oci/address-withheld`, since both cases use it. With the two
+   helpers, capsule_git.clj would use four layers (SL003), so
+   `repo-name` and its helpers move to a new namespace,
+   `oci-cli.repo-address`.
+   `test-an-scp-address-is-split-where-git-splits-it` (new) covers no
+   user, the withheld spellings, and IPv6 brackets with and without a
+   password.
+3. Thread 5058813742: the not-UTF-8 text gives both causes and both ways
+   out. `test-the-not-utf-8-refusal-gives-a-way-out-for-each-cause`
+   (new) checks the text names U+FFFD, naming the branch, and renaming
+   it on the remote.
+
+Results: `capsule-clone-default-branch-integration-test` (6 tests,
+real git), `capsule-clone-default-branch-test` (11),
+`capsule-merge-test` (15), `oci-cli-test` (80),
+`oci-cli-fake-runtime-test` (9), `oci-cli-security-gate-test` (37),
+`session-mount-test` (7), `kubernetes-job-creation-test` (12) and
+`environment-deadline-integration-test` (24): 201 tests, 1041
+assertions, 0 failures, 0 errors. The new tests take under 2 ms. The
+mutants were caught: merging into the run's `:branch`, 5 failures;
+no withholding, 5; no bracket handling, 1; the old text, 3.
+
 ## Deployment Plan
 
 A run that names its branch is unchanged. A governed run that names
@@ -284,15 +342,11 @@ none now clones the remote's default rather than "main".
 
 Merge order:
 
-1. PR #3361 merges first. With this PR's nil branch it fails closed
-   (`:merge-parent-invalid`), so nothing merges at the wrong base in
-   between.
-2. This PR then merges main and, in `bootstrap-workspace!`, passes
+1. PR #3361 merged first (bff4de209d).
+2. This PR merged main and, in `bootstrap-workspace!`, passes
    `merge-parents!` the branch the clone read back, the `:base-branch`
    the result reports, in place of #3361's `(assoc env-config :branch
-   branch)`. That commit adds tests of a no-branch run with two parents:
-   the merge runs when the first parent is the remote's default, and the
-   refusal names the default branch when it is another.
+   branch)`, with the tests above.
 3. `fix/run-default-branch` merges after this PR: it takes a governed
    run's branch from the `:base-branch` this PR reports.
 
@@ -303,13 +357,8 @@ Merge order:
    the "main" defaults left.
 2. `fix/worktree-base-fail-closed`: the worktree executor's base.
 3. N11 §4.2: the capsule's workspace bootstrap.
-4. PR #3361, open: `bootstrap-workspace!` calls `merge-parents!` with
-   `(assoc env-config :branch branch)`, where `branch` was "main" when
-   the run named none. After this PR `branch` is nil then, and #3361
-   fails closed with `:merge-parent-invalid`, so nothing merges at the
-   wrong base. #3361 merges first; this PR then merges main and passes
-   `merge-parents!` the branch the clone read back, the `:base-branch`
-   the result reports, with tests of a no-branch run with two parents.
+4. PR #3361, merged: `bootstrap-workspace!` merges a DAG task's parents
+   (`merge-parents!`). This PR passes it the branch the clone read back.
 
 ## Checklist
 

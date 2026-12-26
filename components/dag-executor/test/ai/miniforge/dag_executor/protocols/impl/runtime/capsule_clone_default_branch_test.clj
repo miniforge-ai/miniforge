@@ -21,7 +21,9 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.repo-address :as repo-address]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -53,22 +55,34 @@
   (testing "given a helper wrapping a URL with a password → the helper, and
             the URL's host and path"
     (is (= "persistent-https::h/o/r.git"
-           (capsule-git/repo-name "persistent-https::https://user:pw-4242@h/o/r.git?t=tok-4242"))))
+           (repo-address/repo-name "persistent-https::https://user:pw-4242@h/o/r.git?t=tok-4242"))))
   (testing "given a helper with an opaque address → the helper, and the
             address withheld"
-    (is (= (str "ext::" (messages/t :oci/helper-address-withheld))
-           (capsule-git/repo-name "ext::ssh -i key-4242 h %S o/r.git")))))
+    (is (= (str "ext::" (messages/t :oci/address-withheld))
+           (repo-address/repo-name "ext::ssh -i key-4242 h %S o/r.git")))))
 
 (deftest ^{:stratum 0} test-local-and-scp-paths-keep-their-literal-characters
   (testing "given a local path with @, ? and # → the path as it is"
-    (is (= "/srv/a@b/r?x#y" (capsule-git/repo-name "/srv/a@b/r?x#y")))
-    (is (= "a@b/r" (capsule-git/repo-name "a@b/r"))))
-  (testing "given an scp-like address → no user or password, and the path
+    (is (= "/srv/a@b/r?x#y" (repo-address/repo-name "/srv/a@b/r?x#y")))
+    (is (= "a@b/r" (repo-address/repo-name "a@b/r"))))
+  (testing "given an scp-like address with a user → no user, and the path
             as it is"
-    (is (= "h:o/r@v2.git?x#y" (capsule-git/repo-name "git@h:o/r@v2.git?x#y")))
-    (is (= "h:repo@v2:archive.git" (capsule-git/repo-name "git@h:repo@v2:archive.git")))
-    (is (= "h:o/r.git" (capsule-git/repo-name "user:pw-4242@h:o/r.git")))
-    (is (= "h:o/r.git" (capsule-git/repo-name "user:p@ss-4242@h:o/r.git")))))
+    (is (= "h:o/r@v2.git?x#y" (repo-address/repo-name "git@h:o/r@v2.git?x#y")))
+    (is (= "h:repo@v2:archive.git" (repo-address/repo-name "git@h:repo@v2:archive.git")))))
+
+(deftest ^{:stratum 0} test-an-scp-address-is-split-where-git-splits-it
+  (testing "given no user → git's host, the part before the first `:`, and
+            the path as it is"
+    (is (= "h:o/r.git" (repo-address/repo-name "h:o/r.git")))
+    (is (= "h:o/r@v2.git" (repo-address/repo-name "h:o/r@v2.git"))))
+  (testing "given no user and an `@` before the path's first `/` → the
+            address withheld, since it reads as user:password@host"
+    (doseq [url ["h:repo@v2:archive.git" "user:pw-4242@h:o/r.git" "user:p@ss-4242@h:o/r.git"]]
+      (is (= (messages/t :oci/address-withheld) (repo-address/repo-name url)) url)))
+  (testing "given IPv6 brackets → the split at the `:` after `]`, with no
+            user or password"
+    (doseq [url ["[::1]:o/r.git" "git@[::1]:o/r.git" "u:pw-4242@[::1]:o/r.git"]]
+      (is (= "[::1]:o/r.git" (repo-address/repo-name url)) url))))
 
 (deftest ^{:stratum 0} test-an-address-with-a-line-separator-is-still-redacted
   (testing "given addresses holding a newline, a carriage return or U+2028 →
@@ -78,10 +92,11 @@
                          ["persistent-https::https://user:pw-4242@h/o/r\u2028.git"
                           "persistent-https::h/o/r\u2028.git"]
                          ["ext::ssh -i key-4242\nh %S o/r.git"
-                          (str "ext::" (messages/t :oci/helper-address-withheld))]
-                         ["user:pw-4242@h:o/r\n.git" "h:o/r\n.git"]]]
-      (is (= shown (capsule-git/repo-name url)) (pr-str url))
-      (is (not (re-find #"4242" (capsule-git/repo-name url))) (pr-str url)))))
+                          (str "ext::" (messages/t :oci/address-withheld))]
+                         ["user:pw-4242@h:o/r\n.git" (messages/t :oci/address-withheld)]
+                         ["me-4242@h:o/r\n.git" "h:o/r\n.git"]]]
+      (is (= shown (repo-address/repo-name url)) (pr-str url))
+      (is (not (re-find #"4242" (repo-address/repo-name url))) (pr-str url)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -112,6 +127,14 @@
   (testing "given a lookup that failed, such as a stopped container → its error, not a request to name a branch"
     (let [failed (result/err :container-command-failed "container c1 is not running")]
       (is (= failed (capsule-git/cloned-base-branch nil failed repo-url))))))
+
+(deftest ^{:stratum 1} test-the-not-utf-8-refusal-gives-a-way-out-for-each-cause
+  (testing "given the refusal's text → it names U+FFFD, and both ways out:
+            name the branch, or rename it on the remote"
+    (let [text (messages/t :oci/default-branch-not-utf8 {:repo shown-repo})]
+      (is (str/includes? text "U+FFFD"))
+      (is (str/includes? text "name that branch in the run"))
+      (is (str/includes? text "rename the branch on the remote")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

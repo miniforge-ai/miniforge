@@ -28,6 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
     :refer [combine-git-env credential-git-check git-auth git-config-entries git-credential-env
             git-network-command? git-remote git-trace-off-env]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.repo-address :refer [repo-name]]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -98,35 +99,6 @@
       (cond-> branch (into ["--branch" (str branch)]))
       (into ["--" clone-url workdir])))
 
-(defn ^{:stratum 0} repo-name
-  "REPO-URL as text may show it, with no credential. A URL with a scheme
-   shows its host and path, with no scheme, userinfo, query or fragment.
-   An scp-like `[user@]host:path` shows host and path, and a local path
-   shows as it is: `@`, `?` and `#` are literal in both. A remote-helper
-   address, `<transport>::<address>`, shows its transport and its
-   address, shown this way when it is a URL with a scheme, else
-   withheld, since an opaque address can hold anything. `git-remote`
-   strips userinfo from http(s) URLs only; an ssh:// URL or a helper's
-   URL can still carry a password, and any URL a token in its query.
-   Each pattern matches across line separators. An scp-like address
-   whose user has no `:` or `@` keeps every `@` and `:` of its path;
-   one with a password, which may hold `@`, drops everything up to the
-   last `@` before its first `/`."
-  [repo-url]
-  (let [url    (str repo-url)
-        helper (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
-        scheme (re-matches #"(?is)[a-z][a-z0-9+.-]*://(.*)" (first (str/split url #"[?#]" 2)))
-        scp    (or (re-matches #"(?s)[^/:@]+@([^@/:]+:.*)" url)
-                   (re-matches #"(?s)(?:[^/]*@)?([^@/:]+:.*)" url))]
-    (cond
-      helper (let [[_ transport address] helper]
-               (str transport "::" (if (re-matches #"(?is)[a-z][a-z0-9+.-]*://.*" address)
-                                     (repo-name address)
-                                     (messages/t :oci/helper-address-withheld))))
-      scheme (str/replace-first (second scheme) #"^[^/]*@" "")
-      scp    (second scp)
-      :else  url)))
-
 (defn- ^{:stratum 0} network-command-for
   "`cmd` as a remote command runs with credential env `env`: with no HTTP
    credential, the recorded `remote`'s :https-url becomes its :clone-url,
@@ -180,10 +152,10 @@
 
    A branch name that is not valid UTF-8 reaches here decoded, with
    `decode-replacement` in place of its bytes: a name the clone does not
-   have. A looked-up name holding that character is refused, with an
-   error naming the repository and no part of the name. A valid name
-   that holds U+FFFD itself is refused too; a run that names its branch
-   is not looked up."
+   have. A valid name that holds U+FFFD itself reads the same. A
+   looked-up name holding that character is refused either way, with an
+   error naming the repository and no part of the name; its text gives
+   the way out for each. A run that names its branch is not looked up."
   [branch listed repo-url]
   (let [checked-out (when (result/ok? listed)
                       (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))
