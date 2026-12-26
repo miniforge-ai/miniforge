@@ -1694,7 +1694,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
 - **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
-  holds the sidecar's plan as data, and nothing but its tests requires it: `resolve-gateway` gives §5.8.1's refusals,
+  holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
+  it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin; and `ready?`
