@@ -134,10 +134,12 @@ linter's `:timeout-ms`.
       base in the worktree.
    4. An error a failed or unfinished read made is marked `:check/from-failed-read` where the read fails, and
       `git-change/checked` keeps only the unmarked errors beside the unfinished one, so a finding a completed read made,
-      such as lint's uncovered paths, still asks the implementer for a repair. Lint marks its error for changed files
-      it could not list (`:lint-unlisted-changes`), for a declaration git cannot read (`:lint-declaration` from
+      such as lint's uncovered paths, still asks the implementer for a repair. Lint marks its error for changed files it
+      could not list (`:lint-unlisted-changes`), for a declaration git cannot read (`:lint-declaration` from
       `:unreadable`), and for a linter's findings when the base export or a `base-has?` listing returned nil, so the
-      base was not compared (`lint-base/outcome`; `base-has?` now returns nil for a listing git cannot read).
+      base was not compared (`lint-base/outcome`; `base-has?` now returns nil for a listing git cannot read). A linter's
+      findings on files whose base listing showed the base lacks them are an error of their own, unmarked, since no base
+      run could excuse them; `lint-base/outcome` returns the entries for one linter, and `lint.check` concatenates them.
       stale-references marks its errors per run, not per read: when any of its watched calls ended without exiting,
       `git-change/marked-per-run` marks every error (`git-change-watch/unfinished?`), so the gate denies as before.
 5. `no-secrets`' `snapshot-tree` removes its index copy and the `<copy>.lock` that a `git add` killed there can leave,
@@ -398,10 +400,29 @@ linter's `:timeout-ms`.
        namespaces, 429 tests, 1954 assertions passing, 0 failures. `git-failed-read-test` over 6 passes took 183 ms at
        most on the first and 38 ms at most after, so it stays in the brick. The miniforge project's gate namespaces,
        with `unfinished-repair-integration-test`: 68 tests, 265 assertions, 0 failures.
+18. A finding on a file the base lacks (Changes 4.4), from Copilot's review of a478a5ccdc:
+    1. `git-failed-read-test` (brick), `test-a-finding-on-a-file-the-base-lacks-is-not-marked`: with old.clj's base
+       listing failed and new.clj absent from the base, findings on both give an unmarked error for new.clj and a
+       marked one for old.clj; findings only on new.clj give one unmarked error, and only on old.clj one marked error;
+       with every read done, findings on both give one unmarked error naming both files.
+       `test-an-unfinished-check-keeps-only-what-completed-reads-found` adds the `:lint` gate through `checked` with
+       old.clj's base listing timed out: the unfinished error and new.clj's lint error.
+    2. Under babashka, 9 mutants, all killed: no split, run against each test (M1, M1b), a failed listing read as
+       the base lacking the file (M2), the other lines dropped (M3) or left unmarked (M4), the new-file error given
+       every line (M5), a split with every read done (M6), every line keyed to a file taken as on a new file (M7), and
+       `lint.check` keeping one entry per linter (M8).
+    3. On the JVM: the gate brick's 43 test namespaces, 424 tests, 1934 assertions passing, 0 failures, with no
+       reflection warning in `gate.lint` or the test. `git-failed-read-test` over 6 passes took 60 ms at most on the
+       first and 19 ms at most after, so it stays in the brick. The miniforge project's gate and dag-executor
+       namespaces, as `bb test:integration` runs them, on a host with a load average over 100: 147 tests and 504
+       assertions, with 2 failures in `environment-deadline-integration-test` (a sleep rounded up to whole seconds)
+       and 1 error in `runtime-probe-deadline-integration-test` (a hung probe's pid file), tests this PR does not
+       change. Those two namespaces again, alone in an exclusive reservation with a load average of 45: 25 tests, 81
+       assertions, no failures.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1338/600 reportable lines, 504 source and 834 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1397/600 reportable lines, 528 source and 869 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
 1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
@@ -425,6 +446,9 @@ defect this PR's deadline opens, so landing the deadline without it would put th
 8. The failed-read marks, 155: 55 source and 100 test (Changes 4.4). An unfinished denial dropped the errors
    that completed reads found, such as lint's uncovered paths, so implement ended unfinished where it should have
    asked for their repair.
+9. Findings on a file the base lacks, 59: 24 source and 35 test (Changes 4.4). When another file's base read failed,
+   the linter's whole error was marked and `checked` dropped its findings on new files, which no base run could
+   excuse.
 
 ## Standards Review
 
