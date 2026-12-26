@@ -66,7 +66,22 @@
   (testing "given an scp-like address → no user or password, and the path
             as it is"
     (is (= "h:o/r@v2.git?x#y" (capsule-git/repo-name "git@h:o/r@v2.git?x#y")))
-    (is (= "h:o/r.git" (capsule-git/repo-name "user:pw-4242@h:o/r.git")))))
+    (is (= "h:repo@v2:archive.git" (capsule-git/repo-name "git@h:repo@v2:archive.git")))
+    (is (= "h:o/r.git" (capsule-git/repo-name "user:pw-4242@h:o/r.git")))
+    (is (= "h:o/r.git" (capsule-git/repo-name "user:p@ss-4242@h:o/r.git")))))
+
+(deftest ^{:stratum 0} test-an-address-with-a-line-separator-is-still-redacted
+  (testing "given addresses holding a newline, a carriage return or U+2028 →
+            the same redaction as without one"
+    (doseq [[url shown] [["https://user:pw-4242@h/o\n/r.git" "h/o\n/r.git"]
+                         ["ssh://user:pw-4242@h/o/r.git\r" "h/o/r.git\r"]
+                         ["persistent-https::https://user:pw-4242@h/o/r\u2028.git"
+                          "persistent-https::h/o/r\u2028.git"]
+                         ["ext::ssh -i key-4242\nh %S o/r.git"
+                          (str "ext::" (messages/t :oci/helper-address-withheld))]
+                         ["user:pw-4242@h:o/r\n.git" "h:o/r\n.git"]]]
+      (is (= shown (capsule-git/repo-name url)) (pr-str url))
+      (is (not (re-find #"4242" (capsule-git/repo-name url))) (pr-str url)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

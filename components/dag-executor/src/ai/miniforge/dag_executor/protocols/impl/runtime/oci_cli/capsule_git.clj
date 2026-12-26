@@ -105,15 +105,20 @@
    address, shown this way when it is a URL with a scheme, else
    withheld, since an opaque address can hold anything. `git-remote`
    strips userinfo from http(s) URLs only; an ssh:// URL or a helper's
-   URL can still carry a password, and any URL a token in its query."
+   URL can still carry a password, and any URL a token in its query.
+   Each pattern matches across line separators. An scp-like address
+   whose user has no `:` or `@` keeps every `@` and `:` of its path;
+   one with a password, which may hold `@`, drops everything up to the
+   last `@` before its first `/`."
   [repo-url]
   (let [url    (str repo-url)
-        helper (re-matches #"([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
-        scheme (re-matches #"(?i)[a-z][a-z0-9+.-]*://(.*)" (first (str/split url #"[?#]" 2)))
-        scp    (re-matches #"(?:[^/]*@)?([^@/:]+:.*)" url)]
+        helper (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::(.*)" url)
+        scheme (re-matches #"(?is)[a-z][a-z0-9+.-]*://(.*)" (first (str/split url #"[?#]" 2)))
+        scp    (or (re-matches #"(?s)[^/:@]+@([^@/:]+:.*)" url)
+                   (re-matches #"(?s)(?:[^/]*@)?([^@/:]+:.*)" url))]
     (cond
       helper (let [[_ transport address] helper]
-               (str transport "::" (if (re-matches #"(?i)[a-z][a-z0-9+.-]*://.*" address)
+               (str transport "::" (if (re-matches #"(?is)[a-z][a-z0-9+.-]*://.*" address)
                                      (repo-name address)
                                      (messages/t :oci/helper-address-withheld))))
       scheme (str/replace-first (second scheme) #"^[^/]*@" "")

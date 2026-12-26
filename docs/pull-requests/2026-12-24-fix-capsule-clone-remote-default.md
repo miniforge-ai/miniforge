@@ -207,6 +207,34 @@ Copilot's review of 11ce0d19dd:
    whitespace that git allows in a branch name, so `:base-branch` could
    name another branch. Only empty lines are dropped now.
 
+### Third review's fixes
+
+Copilot's review of b34e7f372f:
+
+1. Thread 5056999172: a line separator in an address made `repo-name`'s
+   patterns miss it, and the address then reached the error whole, with
+   its password or token. The helper, scheme, helper-URL and scp
+   patterns now match across line separators (`(?s)`).
+2. Thread 5056999194: the scp pattern's optional user part was greedy,
+   so `git@h:repo@v2:archive.git` showed as `v2:archive.git`. A user
+   part with no `:` or `@` is now matched first, and the path keeps its
+   `@` and `:`. An address with a password, which may hold `@`, still
+   drops everything up to the last `@` before its first `/`.
+
+Tests: `test-local-and-scp-paths-keep-their-literal-characters` adds
+`git@h:repo@v2:archive.git` and a password holding `@`.
+`test-an-address-with-a-line-separator-is-still-redacted` (new) runs a
+URL, a helper URL, an opaque helper and an scp address, each with a
+newline, a carriage return or U+2028, and checks the redaction and that
+no planted secret shows. `capsule-clone-default-branch-test`, its
+integration test, `oci-cli-test`, `oci-cli-security-gate-test` and
+`session-mount-test` ran 123 tests with 525 assertions, 0 failures and
+0 errors; the redaction tests take under 1 ms. The five mutants were
+caught: the helper pattern on one line, 4 failures; the scheme pattern,
+6; the helper-URL check, 1; the scp fallback, 2; no strict scp match, 1.
+clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+changes no file.
+
 ## Deployment Plan
 
 A run that names its branch is unchanged. A governed run that names
