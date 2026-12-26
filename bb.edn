@@ -498,6 +498,11 @@
   {:doc  "Initialise + start a default Podman machine on macOS (no-op on Linux)"
    :task (platform/init-podman-machine!)}
 
+  image:build-minimal
+  {:doc      "Build the :minimal task image from its Dockerfile with Podman, as CI does before the capsule tests"
+   :requires ([task-image])
+   :task     (task-image/build! :minimal)}
+
   install:deps
   {:doc     "Install all required dependencies"
    :depends [install:java install:clojure install:clj-kondo install:markdownlint install:opencode install:poly install:podman]

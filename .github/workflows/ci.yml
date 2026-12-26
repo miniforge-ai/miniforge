@@ -230,6 +230,21 @@ jobs:
           fi
           echo "::endgroup::"
 
+      # capsule_git_workdir_test, capsule_session_mount_test and
+      # kubernetes_pod_images_test run capsules under Podman, and print SKIP
+      # when Podman or the task image is absent: they never pull or build an
+      # image. The runner image ships Podman. `bb image:build-minimal`
+      # (tasks/task_image.clj) builds the :minimal task image of
+      # runtime/images.edn as the executor's `build-image!` does, from its
+      # Dockerfile, whose base is alpine:3.19 pinned by digest, so those
+      # tests run here. The cases that need the :clojure image or the
+      # Kubernetes default image still skip.
+      - name: Build the minimal task image
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          bb image:build-minimal 2>&1 | tee task-image-build.log
+
       # Every *_test.clj under the project test roots in
       # tasks/test_runner.clj (`project-test-roots`), on pull requests and
       # main alike.
@@ -290,6 +305,7 @@ jobs:
           name: test-logs-${{ github.sha }}
           path: |
             test-output.log
+            task-image-build.log
             integration-output.log
             dev-test-output.log
             graalvm-output.log
