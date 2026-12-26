@@ -98,6 +98,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    assertions, 0 failures, 0 errors. The Podman test ran against both
    local images in 2781 ms, with 16 assertions, and left no
    `mf-capsule-config-` container.
+4. After merging #3387's head 505ea25897, which brings in main at
+   4aedcdd063 and #3387's selector-variable check: the six namespaces,
+   `oci-cli-test`, `oci-cli-fake-runtime-test`, `git-test`,
+   `pr-lookup-test` and `environment-deadline-integration-test`, 322
+   tests, 1380 assertions, 0 failures, 0 errors. The Podman test ran
+   against both local images in 5949 ms and left no
+   `mf-capsule-config-` container.
 
 ## Deployment Plan
 
