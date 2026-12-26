@@ -19,7 +19,8 @@ The checker also placed internal decisions and pagination in its interface.
 ## Changes in Detail
 
 Keep policy compilation, workload bounds and filtering together in the internal namespace.
-The interface delegates activation, visibility and paging without changing their arguments.
+The interface validates policy shape and sanitizes invalid input before forwarding.
+Only validated policies reach the compiler. Visibility and paging keep their arguments.
 Cover a mapping revision change between pages while tenant and assignment revision stay fixed.
 
 ## Testing Plan

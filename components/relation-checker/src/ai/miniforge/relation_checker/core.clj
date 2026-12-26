@@ -32,18 +32,6 @@
 
 (def ^{:private true :stratum 0} valid-query? (m/validator schema/Query))
 
-(defn- ^{:stratum 0} invalid-shape [policy]
-  ;; Never forward raw Malli errors. Map keys may contain issuer and group labels.
-  (let [[section k i] (-> (m/explain schema/Policy policy) :errors first :in)]
-    (case section
-      :sets (cond-> {:reason :invalid-set} (m/validate schema/Pin k) (assoc :pin k))
-      :limits (cond-> {:reason :invalid-limit} (#{:work :fan-out :depth} k) (assoc :limit k))
-      :bindings (cond-> {:reason :invalid-binding}
-                  (and (map? (:bindings policy)) (contains? (:bindings policy) k))
-                  (assoc :group-index (.indexOf (vec (keys (:bindings policy))) k))
-                  (nat-int? i) (assoc :binding-index i))
-      {:reason :invalid-policy})))
-
 (defn- ^{:stratum 0} bounded? [{:keys [work fan-out]} snapshot]
   (let [assignments (:assignments snapshot)
         controllers (:controllers snapshot)]
@@ -61,6 +49,9 @@
     []))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} refusal [diagnostic]
+  (anomaly/anomaly :invalid-input (translate :invalid-policy) diagnostic))
 
 (defn ^{:stratum 1} page [checker snapshot principal objects limit continuation]
   (when (pos-int? limit)
@@ -87,7 +78,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} activate [policy]
-  (let [result (if (m/validate schema/Policy policy) (graph/resolve-sets policy) (invalid-shape policy))]
+  (let [result (graph/resolve-sets policy)]
     (if-let [resolved (:resolved result)]
       (evaluator policy resolved)
-      (anomaly/anomaly :invalid-input (translate :invalid-policy) result))))
+      (refusal result))))

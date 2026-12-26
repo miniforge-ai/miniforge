@@ -18,9 +18,23 @@
 (ns ai.miniforge.relation-checker.interface
   "Versioned authorization on trusted Sandbox objects. Jobs retains its own closed ports."
   (:require
-   [ai.miniforge.relation-checker.core :as core]))
+   [ai.miniforge.relation-checker.core :as core]
+   [ai.miniforge.relation-checker.schema :as schema]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} invalid-shape [policy]
+  ;; Never forward raw Malli errors. Map keys may contain issuer and group labels.
+  (let [[section k i] (-> (m/explain schema/Policy policy) :errors first :in)]
+    (case section
+      :sets (cond-> {:reason :invalid-set} (m/validate schema/Pin k) (assoc :pin k))
+      :limits (cond-> {:reason :invalid-limit} (#{:work :fan-out :depth} k) (assoc :limit k))
+      :bindings (cond-> {:reason :invalid-binding}
+                  (and (map? (:bindings policy)) (contains? (:bindings policy) k))
+                  (assoc :group-index (.indexOf (vec (keys (:bindings policy))) k))
+                  (nat-int? i) (assoc :binding-index i))
+      {:reason :invalid-policy})))
 
 (defn ^{:stratum 0} visible
   "Filter a bounded batch of stored objects before exposing rows, events or totals.
@@ -37,7 +51,9 @@
   [checker snapshot principal objects limit continuation]
   (core/page checker snapshot principal objects limit continuation))
 
-(defn ^{:stratum 0} activate
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} activate
   "Compile a trusted policy revision or return an invalid-input anomaly.
    Keep diagnostics private to the publisher. Group and binding indexes are
    zero-based in the submitted map iteration order and binding vector.
@@ -46,7 +62,9 @@
    :deny and :indeterminate both withhold access. The identity adapter must supply
    complete verified memberships and current controller bindings at each use."
   [policy]
-  (core/activate policy))
+  (if (m/validate schema/Policy policy)
+    (core/activate policy)
+    (core/refusal (invalid-shape policy))))
 
 (comment
   (activate {}))
