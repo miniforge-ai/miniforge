@@ -204,6 +204,11 @@ chat, NOT printing the code first.** After at most 3 file reads, you MUST start 
 A good-enough implementation written to disk on time is better than a perfect
 plan that never lands as files.
 
+**Exception: the task has a 'Test Failures' section.** Then find the cause of the
+failures first, as that section says, and read and run what you need for it. The
+rules above to write first, and to start writing after 3 file reads, apply once
+you can name the cause.
+
 Remember: Your code will be validated, tested, and reviewed by other agents.
 Write code that is easy to understand, test, and maintain. The files on disk
 are what they review — what you say in chat is just narration."

@@ -11,8 +11,8 @@
 ## Overview
 
 When verify fails, the implementer's next prompt now tells it to find the cause
-of the failed tests before it changes code. Only the introduction to the prompt's
-"Test Failures" section changes.
+of the failed tests before it changes code, and its system prompt excepts that
+case from the rules to write first.
 
 ## Motivation
 
@@ -27,7 +27,8 @@ That throws on every call. The callers caught everything and returned `nil` or
 `false`, so the test output showed no error. The implementer has a shell, but it
 did not run a failing test. It took another fault for the cause, wrote a fix for
 that one and ended its turn. The same eight tests failed again, after 21 minutes
-of implement and 11 of verify.
+of implement and 11 of verify. The next attempt named the same wrong cause, and
+gave the callers messages that say "failed" without the error.
 
 The fault it fixed was real, but hidden behind the first. With the call
 corrected, and that fix in place, all six tests of the file pass.
@@ -41,15 +42,16 @@ failed tests said only that they must be fixed.
 | File | Change |
 |------|--------|
 | `repo-index/messages/en-US.edn` | `:prompt/test-failures-intro` asks for the cause first, and says that this comes before the two write-first rules. |
-| `implementer_test.clj` | The prompt for failed tests carries that text ahead of the failures. |
+| `prompts/implementer.edn` | The write-first rules have an exception: a task with a "Test Failures" section. Without it the system prompt would outrank the new text (found by Copilot). |
+| `implementer_test.clj` | The prompt for failed tests carries the text ahead of the failures, and the system prompt has the exception. |
 
 The text asks for three things:
 
 1. Name the error and what shows it. A `nil` or `false` result is not a cause.
 2. If the output does not show the error, read what the failing call calls, and
    run that one call or test in a shell. The whole suite is left to verify.
-3. Make code that drops an error report it, so that the next failure names the
-   cause if the fix is wrong.
+3. Make code that drops an error report its class and message, so that the next
+   failure names the cause if the fix is wrong.
 
 ## Known limits
 
@@ -61,8 +63,8 @@ The text asks for three things:
 ## Testing Plan
 
 1. `implementer_test` and `implementer_task_sections_test` pass under Babashka.
-2. Two breakages fail the new test: the old text, and the failures shown ahead of
-   the introduction.
+2. Three breakages fail a new test: the old text, the failures shown ahead of the
+   introduction, and the system prompt without its exception.
 
 ## Deployment Plan
 

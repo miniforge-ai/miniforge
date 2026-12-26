@@ -72,7 +72,7 @@ Find the cause before you change code. Here this comes before the rules to write
 
 1. Name the error, and the line of output or code that shows it. A result such as `nil` or `false` is not a cause: the code may catch an error and drop it.
 2. If the output does not show the error, follow the code from the failing call inward, and read the definition of everything it calls that you did not write. In a shell, run that one call or its one test and read the error. Do not run the whole test suite.
-3. Where the code drops an error, change it to report that error. If your fix is wrong, the next failure then names the cause."
+3. Where the code drops an error, change it to report the error's class and message. If your fix is wrong, the next failure then names the cause."
   :prompt/test-results-label      "Test results:"
   :prompt/verify-details-label    "Verify failure details:"
   :prompt/test-output-label       "Test output:"
