@@ -17,17 +17,23 @@
 ;; limitations under the License.
 (ns ai.miniforge.ledger-store.interface-test
   "Each store through the interface: compare-and-set, read-back, listing,
-   and for the durable stores a reopen; boundary validation; and export and
-   restore deciding placement by the check their caller passes."
+   and for the durable stores a reopen and a write that fails once placed;
+   boundary validation; and export and restore deciding placement by the
+   check their caller passes."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.fixtures :refer [arrived? arriving failing-placements forcing-failed latch-timeout-ms pausing
+                                               placed-then-failing]]
    [ai.miniforge.ledger-store.interface :as sut]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file.attribute FileAttribute]
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,6 +47,8 @@
 
 (defn- ^{:stratum 0} detail [result] (get-in result [:anomaly/data :ledger-export/detail]))
 
+(defn- ^{:stratum 0} ledger-detail [result] (get-in result [:anomaly/data :ledger/detail]))
+
 (def ^{:stratum 0} never (constantly false))
 
 (def ^{:stratum 0} always (constantly true))
@@ -53,12 +61,32 @@
   [[:file (partial sut/file-ledger (temp-dir))]
    [:journal (partial sut/journal-ledger (temp-dir))]])
 
+(defn- ^{:stratum 1} first-write-left-unsettled!
+  "Fail `s`'s first write of `k` once its record is placed, and the forcing of
+   its removal: the record is gone, but not durably, so `k` is unsettled."
+  [s]
+  (with-redefs [durability/publish-bytes! (failing-placements 1)
+                durability/sync-ancestry! (constantly forcing-failed)]
+    (store/write-entry! s k nil {:n 1})))
+
 (defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "export.edn")))
 
 (defn- ^{:stratum 1} holding
   "A memory store holding `entry` under `k`."
   [entry]
   (doto (sut/memory-ledger) (store/write-entry! k nil entry)))
+
+(deftest ^{:stratum 1} test-reading-an-unwritten-key-adds-no-file
+  (doseq [open [sut/file-ledger sut/journal-ledger]
+          :let [dir (io/file (temp-dir) "store")]]
+    (testing "given no store directory → the key, its history and the listing are empty, and nothing is created"
+      (is (= [store/absent [] []] [(store/read-entry (open dir) k) (sut/ledger-history dir k) (store/entries (open dir))]))
+      (is (not (.exists dir))))
+    (testing "given another key is stored → reading this one adds no lock file"
+      (store/write-entry! (open dir) [:tenant :run :other] nil {:n 1})
+      (let [before (set (.list dir))]
+        (is (= [store/absent []] [(store/read-entry (open dir) k) (sut/ledger-history dir k)]))
+        (is (= before (set (.list dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -74,6 +102,14 @@
         (is (= {:ledger/entry {:n 2} :ledger/revision 2} (store/read-entry s k)))
         (is (= [{:ledger/key k :ledger/entry {:n 2} :ledger/revision 2}] (store/entries s)))))))
 
+(deftest ^{:stratum 2} test-a-durable-store-refuses-a-first-write-it-could-not-undo
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a first write whose removal was not forced → the key is refused, not read as absent")
+      (let [s (open)
+            failed (first-write-left-unsettled! s)]
+        (is (some? (get-in failed [:anomaly/data :ledger/undo])))
+        (is (= :ledger/undo-failed (ledger-detail (store/read-entry s k))))))))
+
 (deftest ^{:stratum 2} test-a-durable-store-reopened-reads-what-was-acknowledged
   (doseq [[kind open] (durable-stores)]
     (testing (str kind)
@@ -82,6 +118,80 @@
       (let [reopened (open)]
         (is (= {:ledger/entry {:n 2} :ledger/revision 2} (store/read-entry reopened k)))
         (is (= {:ledger/revision 3} (store/write-entry! reopened k 2 {:n 3})))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-never-reads-a-write-that-failed
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a write that fails once its record is in place → it and a reopened store read the earlier entry")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k 1 {:n 2}))]
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason failed)))
+        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry s k)))
+        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry (open) k)))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-whose-undo-failed-refuses-the-key-until-reopened
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given the write and its undo both failing → the key is refused, then readable once reopened")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            failed (with-redefs [durability/publish-bytes! (failing-placements 2)
+                                 durability/sync-ancestry! (constantly forcing-failed)]
+                     (store/write-entry! s k 1 {:n 2}))]
+        (is (some? (get-in failed [:anomaly/data :ledger/undo])))
+        (is (= [:ledger/undo-failed :ledger/undo-failed :ledger/undo-failed]
+               (mapv ledger-detail [(store/read-entry s k) (store/write-entry! s k 1 {:n 2}) (store/entries s)])))
+        (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry (open) k)))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-answers-again-after-writes-that-placed-nothing
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given no file can be written, as on a full disk → the write is refused with nothing to undo, then the store answers")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            failed (with-redefs [durability/publish-bytes! (constantly forcing-failed)] (store/write-entry! s k 1 {:n 2}))]
+        (is (= [:anomalies.agent-environment/ledger-unavailable nil] [(reason failed) (get-in failed [:anomaly/data :ledger/undo])]))
+        (is (= [{:ledger/key k :ledger/entry {:n 1} :ledger/revision 1}] (store/entries s)))
+        (is (= {:ledger/revision 2} (store/write-entry! s k 1 {:n 2})))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-refuses-callers-queued-behind-a-failed-undo
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a read, a write and a listing queued behind a write whose undo fails → each is refused")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            placed (CountDownLatch. 1)
+            resume (CountDownLatch. 1)
+            arrived (CountDownLatch. 4)] ; the failing writer and the three queued callers
+        (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 2 (pausing placed resume))
+                      durability/sync-ancestry! (constantly forcing-failed)
+                      disk/with-lock (arriving disk/with-lock arrived)
+                      disk/with-record-lock (arriving disk/with-record-lock arrived)]
+          (let [writer (future (store/write-entry! s k 1 {:n 2}))
+                _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+                queued [(future (store/read-entry s k)) (future (store/write-entry! s k 1 {:n 3})) (future (store/entries s))]]
+            (is (arrived? arrived))
+            (is (not-any? realized? queued))
+            (.countDown resume)
+            (is (some? (get-in (deref writer latch-timeout-ms nil) [:anomaly/data :ledger/undo])))
+            (is (= [:ledger/undo-failed :ledger/undo-failed :ledger/undo-failed]
+                   (mapv #(ledger-detail (deref % latch-timeout-ms nil)) queued)))))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-never-lists-a-first-write-that-failed
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a listing queued behind a key's first write, which fails → the listing has no row for it")
+      (let [s (open)
+            placed (CountDownLatch. 1)
+            resume (CountDownLatch. 1)
+            arrived (CountDownLatch. 2)] ; the writer and the lister
+        (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))
+                      disk/with-lock (arriving disk/with-lock arrived)
+                      disk/with-record-lock (arriving disk/with-record-lock arrived)]
+          (let [writer (future (store/write-entry! s k nil {:n 1}))
+                _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+                lister (future (store/entries s))]
+            (is (arrived? arrived))
+            (is (not (realized? lister)))
+            (.countDown resume)
+            (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
+            (is (= [] (deref lister latch-timeout-ms nil)))))))))
 
 (deftest ^{:stratum 2} test-invalid-inputs-are-refused-as-data
   (doseq [result [(sut/file-ledger "")

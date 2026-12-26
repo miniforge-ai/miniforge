@@ -18,16 +18,21 @@
 (ns ai.miniforge.ledger-store.file-ledger-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.fixtures :refer [arrived? arriving failing-placements forcing-failed latch-timeout-ms pausing
+                                               placed-then-failing]]
    [ai.miniforge.ledger-store.interface :as env]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
+   [java.io IOException]
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]
    [java.time Instant]
-   [java.util Date]))
+   [java.util Date]
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -81,7 +86,30 @@
     (store/write-entry! (env/file-ledger dir) sibling nil value)
     dir))
 
+(deftest ^{:stratum 1} test-a-probe-answers-again-once-files-can-be-written
+  (testing "given a probe while no file can be written → refused, then true on the same open store, which still lists"
+    (let [s (env/file-ledger (temp-dir))
+          probe-key [:fixture/write-probe]]
+      (is (true? (store/probe-write! s probe-key)))
+      (is (= unavailable (reason (with-redefs [durability/publish-bytes! (constantly forcing-failed)]
+                                   (store/probe-write! s probe-key)))))
+      (is (true? (store/probe-write! s probe-key)))
+      (is (= [probe-key] (mapv :ledger/key (store/entries s)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-pinned-probe-is-not-a-lease-record
+  (let [dir (temp-dir)
+        ledger (env/file-ledger dir)
+        _ (store/write-entry! ledger k nil entry)
+        before (store/entries ledger)
+        identity (store/store-identity! ledger true)]
+    (is (= identity (store/store-identity! (env/file-ledger dir) false)))
+    (is (true? (store/probe-pinned! ledger)))
+    (spit (io/file dir ".lease-ledger-probe") "damaged probe")
+    (is (= before (store/entries ledger)))
+    (is (true? (store/probe-pinned! ledger)))
+    (is (= before (store/entries ledger)))))
 
 (deftest ^{:stratum 2} test-a-fresh-store-reads-what-an-earlier-one-wrote
   (let [dir (temp-dir)]
@@ -89,6 +117,74 @@
     (let [restarted (env/file-ledger dir)]
       (is (= {:ledger/entry entry :ledger/revision 1} (store/read-entry restarted k)))
       (is (= [{:ledger/key k :ledger/entry entry :ledger/revision 1}] (store/entries restarted))))))
+
+(deftest ^{:stratum 2} test-a-replaced-record-not-forced-is-undone
+  (let [later (assoc entry :entry/generation 2)]
+    (testing "given a record replaced and then not forced → the earlier record is read, at its revision"
+      (let [dir (temp-dir)
+            s (env/file-ledger dir)
+            _ (store/write-entry! s k nil entry)
+            failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k 1 later))]
+        (is (= [unavailable nil] [(reason failed) (get-in failed [:anomaly/data :ledger/undo])]))
+        (is (= {:ledger/entry entry :ledger/revision 1} (store/read-entry (env/file-ledger dir) k)))
+        (is (= {:ledger/revision 2} (store/write-entry! s k 1 later)))))))
+
+(deftest ^{:stratum 2} test-a-first-record-not-forced-is-undone
+  (testing "given a first record not forced → the key reads as absent"
+    (let [dir (temp-dir)
+          s (env/file-ledger dir)
+          failed (with-redefs [durability/publish-bytes! (failing-placements 1)] (store/write-entry! s k nil entry))]
+      (is (= unavailable (reason failed)))
+      (is (= store/absent (store/read-entry (env/file-ledger dir) k)))
+      (is (= [] (store/entries (env/file-ledger dir))))
+      (is (= {:ledger/revision 1} (store/write-entry! s k nil entry))))))
+
+(deftest ^{:stratum 2} test-an-undo-not-forced-either-is-named
+  (let [later (assoc entry :entry/generation 2)]
+    (testing "given the undo not forced either → the refusal names it, and the earlier record is read"
+      (let [dir (temp-dir)
+            s (env/file-ledger dir)
+            _ (store/write-entry! s k nil entry)
+            failed (with-redefs [durability/publish-bytes! (failing-placements 2)] (store/write-entry! s k 1 later))]
+        (is (= unavailable (reason failed)))
+        (is (= :write (get-in failed [:anomaly/data :ledger/undo :ledger/operation])))
+        (is (= {:ledger/entry entry :ledger/revision 1} (store/read-entry (env/file-ledger dir) k)))))))
+
+(deftest ^{:stratum 2} test-a-move-that-throws-after-replacing-the-record-is-undone
+  (testing "given a move that replaces the record and then throws → the earlier record is read"
+    (let [s (env/file-ledger (temp-dir))
+          move @#'disk/move-into-place!
+          thrown? (atom false)
+          replacing-then-throwing (fn [tmp target]
+                                    (let [moved (move tmp target)]
+                                      (if (compare-and-set! thrown? false true) (throw (IOException. "lost reply")) moved)))
+          _ (store/write-entry! s k nil entry)
+          failed (with-redefs-fn {#'disk/move-into-place! replacing-then-throwing}
+                   #(store/write-entry! s k 1 (assoc entry :entry/generation 2)))]
+      (is (= [true unavailable] [@thrown? (reason failed)]))
+      (is (= {:ledger/entry entry :ledger/revision 1} (store/read-entry s k))))))
+
+(deftest ^{:stratum 2} test-a-read-waits-for-a-write-to-finish-or-undo
+  (let [dir (temp-dir)
+        s (env/file-ledger dir)
+        placed (CountDownLatch. 1)
+        resume (CountDownLatch. 1)
+        arrived (CountDownLatch. 3) ; the writer, the reader and the lister
+        pause (pausing placed resume)]
+    (store/write-entry! s k nil entry)
+    (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 pause)
+                  disk/with-lock (arriving disk/with-lock arrived)
+                  disk/with-record-lock (arriving disk/with-record-lock arrived)]
+      (let [writer (future (store/write-entry! s k 1 (assoc entry :entry/generation 2)))
+            _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+            reader (future (store/read-entry (env/file-ledger dir) k))
+            lister (future (store/entries (env/file-ledger dir)))]
+        (is (arrived? arrived))
+        (is (not-any? realized? [reader lister]))
+        (.countDown resume)
+        (is (= unavailable (reason (deref writer latch-timeout-ms nil))))
+        (is (= {:ledger/entry entry :ledger/revision 1} (deref reader latch-timeout-ms nil)))
+        (is (= [{:ledger/key k :ledger/entry entry :ledger/revision 1}] (deref lister latch-timeout-ms nil)))))))
 
 (deftest ^{:stratum 2} test-a-write-naming-a-stale-revision-is-a-conflict
   (let [s (env/file-ledger (temp-dir))]

@@ -18,13 +18,12 @@
 (ns ai.miniforge.llm.network-health
   "URL-driven network connectivity probe.
 
-   Detects connectivity loss to an upstream HTTP endpoint before the
-   per-phase progress monitor's stagnation timer would (2-3 minutes of
-   dead air). The 2026-06-04 eliminate-requiring-resolve dogfood post-
-   mortem identified network drops as an undetected failure mode — a
-   CLI agent waits on socket I/O indefinitely when its provider goes
-   away, looking identical to a model 'thinking' until the slow
-   stagnation cutoff fires.
+   Detects connectivity loss to an upstream HTTP endpoint well before the
+   stream's idle timeout would. The 2026-06-04 eliminate-requiring-resolve
+   dogfood post-mortem identified network drops as an undetected failure
+   mode — a CLI agent waits on socket I/O indefinitely when its provider
+   goes away, looking identical to a model 'thinking' until a slow
+   timeout fires.
 
    This namespace is intentionally backend-agnostic. The caller (e.g.
    `stream-exec-fn` in PR-B) resolves the provider-specific probe URL
@@ -39,7 +38,8 @@
    same proxy (`proxy-request-opts`). A probe that went direct would
    fail on every attempt behind a proxy, and the monitor would kill a
    healthy agent."
-  (:require [ai.miniforge.llm.tls-trust :as tls-trust]
+  (:require [ai.miniforge.llm.proxy-connect :as proxy-connect]
+            [ai.miniforge.llm.tls-trust :as tls-trust]
             [clojure.string :as str]
             [org.httpkit.client :as http]
             [slingshot.slingshot :refer [try+]]))
@@ -51,7 +51,7 @@
   "Maximum time a single probe is allowed to wait for an HTTP response
    before being considered failed. 3s is a generous ceiling — a healthy
    provider responds in <500ms; a 3s ceiling tolerates a slow CDN edge
-   without making the probe itself a stagnation source."
+   without making the probe itself a source of false drops."
   3000)
 
 (def ^{:stratum 0} ^:private https-proxy-env-vars
@@ -67,11 +67,6 @@
 (def ^{:stratum 0} ^:private no-proxy-env-vars
   "Where the proxy exemption list is looked up, first non-blank wins."
   ["no_proxy" "NO_PROXY"])
-
-(def ^{:stratum 0} ^:private default-ports
-  "Port implied by a URL scheme when the URL names none."
-  {"http" 80
-   "https" 443})
 
 ;; Proxy selection
 (defn- ^{:stratum 0} env-value
@@ -121,6 +116,14 @@
     :probe-untrusted
     :unreachable))
 
+(defn- ^{:stratum 0} send-request
+  "Send a probe's `request`; returns a deref-able of an http-kit-shaped
+   response."
+  [request]
+  (if (:tunnel? request)
+    (proxy-connect/request request)
+    (http/request request)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Probe primitive
@@ -155,25 +158,20 @@
       :unreachable)))
 
 (defn ^{:stratum 1} proxy-request-opts
-  "http-kit request options that send a probe of `probe-url` through the
-   proxy the agent CLI would use, read from `env` (a map of environment
+  "Request options that send a probe of `probe-url` through the proxy the
+   agent CLI would use, read from `env` (a map of environment
    variable names to values). Returns {} when no proxy applies: none is
    set for the URL's scheme, or NO_PROXY exempts its host.
 
    An https URL goes through a CONNECT tunnel (`:tunnel? true`); the
-   proxy's answer to the CONNECT is the probe's response. http-kit writes
-   the CONNECT target from the URL and leaves out a default port, which
-   proxies reject, so the returned `:url` names the port. An http URL is
-   sent to the proxy as an absolute URI.
-
-   Keep-alive is off (`:keepalive -1`): after a CONNECT the connection is
-   a tunnel to the provider, and http-kit would otherwise reuse it to
-   send the next probe's CONNECT into that tunnel."
+   proxy's answer to the CONNECT is the probe's response. The returned
+   `:url` names the port, default or not: proxies reject a CONNECT target
+   without one. An http URL is sent to the proxy as an absolute URI."
   [probe-url env]
   (let [uri (java.net.URI. probe-url)
         scheme (some-> (.getScheme uri) str/lower-case)
         host (some-> (.getHost uri) str/lower-case)
-        port (if (neg? (.getPort uri)) (get default-ports scheme) (.getPort uri))
+        port (proxy-connect/port uri)
         proxy (env-value env (if (= "https" scheme)
                                https-proxy-env-vars
                                http-proxy-env-vars))
@@ -186,8 +184,7 @@
       {}
       {:url (str scheme "://" host ":" port (.getRawPath uri) query)
        :proxy-url (with-proxy-scheme proxy)
-       :tunnel? (= "https" scheme)
-       :keepalive -1})))
+       :tunnel? (= "https" scheme)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -231,7 +228,7 @@
      `default-probe-timeout-ms`.
    - `:http-client` — override for tests; expects an http-kit-shaped
      function `(fn [request-map] (promise/deref-able))`. Defaults to
-     `org.httpkit.client/request`.
+     http-kit, or to `proxy-connect/request` for a tunnel.
    - `:env`         — environment variables the proxy is read from
      (see `proxy-request-opts`); defaults to `(System/getenv)`.
 
@@ -242,7 +239,7 @@
    (probe-network probe-url {}))
   ([probe-url {:keys [timeout-ms http-client env]
                :or   {timeout-ms  default-probe-timeout-ms
-                      http-client http/request
+                      http-client send-request
                       env         (System/getenv)}}]
    (try
      (let [request (merge {:url     probe-url

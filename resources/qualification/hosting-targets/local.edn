@@ -1,0 +1,11 @@
+;; Miniforge's local adapters, as a hosting target.
+;;
+;; Each need names the function that opens its adapter, called with the
+;; adapter's settings (a map, or nil) and an empty directory for its files.
+;; A need that is missing here is reported as not run.
+{:target/id :local
+ :target/adapters
+ {:ledger-store {:adapter/name ai.miniforge.hosting-target.local/ledger-store}
+  :artifact-publication {:adapter/name ai.miniforge.hosting-target.local/artifact-publication}
+  :key-custody {:adapter/name ai.miniforge.hosting-target.local/key-custody}
+  :audit-sink {:adapter/name ai.miniforge.hosting-target.local/audit-sink}}}

@@ -60,10 +60,11 @@
   (boolean (some #(and (:controller %) (contains? owners (:uid %))) (get-in object [:metadata :ownerReferences]))))
 
 (defn ^{:stratum 0} controlled?
-  "True when an owner reference marks its owner as `object`'s controller. The provider's own pod names its Namespace
-   as owner, not as controller."
+  "True when an owner reference marks its owner as `object`'s controller, unless that owner is a Namespace. The
+   provider's own pods name their Namespace as controller only so that no other controller adopts them; such a pod
+   still stands alone."
   [object]
-  (boolean (some :controller (get-in object [:metadata :ownerReferences]))))
+  (boolean (some #(and (:controller %) (not= "Namespace" (:kind %))) (get-in object [:metadata :ownerReferences]))))
 
 (defn ^{:stratum 0} deleting?
   "True once `object` is being deleted: a pod stays Ready through its grace period."

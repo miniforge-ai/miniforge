@@ -26,7 +26,6 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.execution :as execution]
-   [ai.miniforge.workflow.monitoring :as monitoring]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-defaults :as defaults]
@@ -65,7 +64,7 @@
       (let [control-state (paused-control-state)
             iteration (future
                         (runner/execute-single-iteration
-                         [] (test-context) {} 1 control-state))]
+                         [] (test-context) {} control-state))]
         (try
           ;; Let the iteration enter the pause wait before the stop lands.
           (Thread/sleep 100)
@@ -88,8 +87,7 @@
             the run is cancelled mid-phase"
     (let [control-state (atom {:paused false :stopped false :adjustments {}})
           seen          (atom [])]
-      (with-redefs [monitoring/check-workflow-supervision (constantly {:status :ok})
-                    llm/call-with-cancel-signal (fn [cancelled? f]
+      (with-redefs [llm/call-with-cancel-signal (fn [cancelled? f]
                                                   (swap! seen conj (cancelled?))
                                                   (let [result (f)]
                                                     (swap! seen conj (cancelled?))
@@ -97,7 +95,7 @@
                     phase-step/execute-phase (fn [_ context _ _control-state]
                                                (swap! control-state assoc :stopped true)
                                                context)]
-        (runner/execute-single-iteration [] (test-context) {} 1 control-state)
+        (runner/execute-single-iteration [] (test-context) {} control-state)
         (is (= [false true] @seen)
             "false while the run is live, true once it is cancelled")))))
 
@@ -109,12 +107,11 @@
           ran           (:execution/current-phase context)
           stepped       (assoc-in context [:execution/phase-results ran :error :message]
                                   "HTTP 429 rate limit")]
-      (with-redefs [monitoring/check-workflow-supervision (constantly {:status :ok})
-                    execution/execute-phase-step (constantly stepped)
+      (with-redefs [execution/execute-phase-step (constantly stepped)
                     environment/persist-workspace-at-phase-boundary!
                     (fn [_ _] (swap! control-state assoc :stopped true) nil)
                     events/check-backend-health-at-boundary! (constantly nil)]
-        (let [result (runner/execute-single-iteration [] context {} 1 control-state)]
+        (let [result (runner/execute-single-iteration [] context {} control-state)]
           (is (some? ran))
           (is (= :cancelled (:execution/status result)))
           (is (not-any? #(= :rate-limited (:type %)) (:execution/errors result))))))))

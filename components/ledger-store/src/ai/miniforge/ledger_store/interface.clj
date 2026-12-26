@@ -24,15 +24,22 @@
    anomaly keywords keep the names they had in agent-environment, where
    these stores began."
   (:require
+   [ai.miniforge.ledger-store.conformance :as conformance]
+   [ai.miniforge.ledger-store.conformance.trial :as trial]
    [ai.miniforge.ledger-store.file :as file]
+   [ai.miniforge.ledger-store.interface.protocol :as protocol]
    [ai.miniforge.ledger-store.history-transfer :as history-transfer]
    [ai.miniforge.ledger-store.journal :as journal]
+   [ai.miniforge.ledger-store.pinned :as pinned]
    [ai.miniforge.ledger-store.memory :as memory]
    [ai.miniforge.ledger-store.refusal :as refusal]
    [ai.miniforge.ledger-store.transfer :as transfer]
    [ai.miniforge.ledger-store.validation :as v]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} durable? [store]
+  (and (satisfies? protocol/DurableLedger store) (protocol/durable? store)))
 
 (defn ^{:stratum 0} memory-ledger
   "An empty ledger store held in memory. It does not survive its process:
@@ -43,12 +50,14 @@
 (defn ^{:stratum 0} file-ledger
   "A durable ledger store keeping one record file per key under `dir`,
    created on first write. A write returns only once its record is on
-   stable storage, and stores in any process sharing `dir` share its
-   entries. Instants in entries read back as Instants. Each write replaces
-   the key's record; `journal-ledger` keeps every revision. A key is a
-   vector of UUIDs, strings, keywords and integers other than BigInts that
-   reads back as written; any other is refused as invalid input, since its
-   file name could be another key's."
+   stable storage, and a read returns only acknowledged writes: reading a
+   stored key holds its lock, so it needs write access to `dir`. Stores in
+   any process sharing `dir` share its entries. Instants in entries read
+   back as Instants. Each write replaces the key's record;
+   `journal-ledger` keeps every revision. A key is a vector of UUIDs,
+   strings, keywords and integers other than BigInts that reads back as
+   written; any other is refused as invalid input, since its file name
+   could be another key's."
   [dir]
   (or (v/check v/LocalPath dir) (file/create dir)))
 
@@ -56,10 +65,16 @@
   "A durable ledger store under `dir` that keeps every revision as a
    hash-chained series of record files per key, appended and never
    replaced. Stores sharing `dir` share its entries, as with `file-ledger`,
-   and refuse the same keys; a record changed, missing or out of place
-   makes that key's ledger unavailable."
+   refuse the same keys, and read only acknowledged writes, under the key's
+   lock; a record changed, missing or out of place makes that key's ledger
+   unavailable."
   [dir]
   (or (v/check v/LocalPath dir) (journal/create dir)))
+
+(defn ^{:stratum 0} pin-store
+  "Guard ledger operations against changes to an acknowledged durable generation."
+  [ledger identity]
+  (pinned/create ledger identity))
 
 (defn ^{:stratum 0} ledger-history
   "Every revision of key `k` in the journal ledger under `dir`, oldest
@@ -136,3 +151,22 @@
   [dir file misplaced?]
   (or (v/check v/LocalPath dir v/LocalPath file v/Placement misplaced?)
       (history-transfer/restore! dir file misplaced?)))
+
+(def ^{:stratum 0} write-refused
+  "What a `run-conformance` hook returns when the target refused the
+   write."
+  trial/refused)
+
+(defn ^{:stratum 0} run-conformance
+  "Run the checks every ledger store must pass. `:make-target` makes a
+   target for each check, a map whose `:store` is the store. Three optional
+   hooks. `:reopen` opens another store over the same storage, as after a
+   restart or in another process. `:disconnect!` cuts the target's stores
+   off from their storage. `:write-as-other!` takes a key, a revision and
+   an entry, and tries that write as an identity that is not miniforge's.
+   It returns `write-refused` when the target refused it. Returns one
+   `{:check/id :check/outcome :check/detail}` per check. Only
+   `:check/passed` counts. A check whose hook the target lacks is
+   `:check/unrun`."
+  [opts]
+  (conformance/run opts))

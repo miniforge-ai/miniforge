@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.interface
   "Phase interceptor registry interface.
 
@@ -39,39 +38,217 @@
    ;; from this namespace.
    [ai.miniforge.phase.done]
    [ai.miniforge.phase.file-context :as file-context]
+   [ai.miniforge.phase.file-context-config :as file-context-config]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.phase.phase-result :as phase-result]
    [ai.miniforge.phase.registry :as registry]
    [ai.miniforge.phase.telemetry :as telemetry]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Phase-result pass-throughs
 
-(def enter-context
+;; Phase-result pass-throughs
+(def ^{:stratum 0} enter-context
   "Build canonical phase result context."
   phase-result/enter-context)
 
-(def exception-error
+(def ^{:stratum 0} exception-error
   "Build error map from exception."
   phase-result/exception-error)
 
-;------------------------------------------------------------------------------ Layer 0
 ;; Re-export registry functions
-
-(defn ensure-phase-implementations-loaded!
+(defn ^{:stratum 0} ensure-phase-implementations-loaded!
   "Ensure configured phase implementations have been required."
   []
   (loader/ensure-phase-implementations-loaded!))
 
-(def configured-phase-namespaces
+(def ^{:stratum 0} configured-phase-namespaces
   "Return the configured phase implementation namespaces discovered from resources."
   loader/configured-phase-namespaces)
 
-(def reset-phase-loader!
+(def ^{:stratum 0} reset-phase-loader!
   "Reset phase implementation loader state for tests."
   loader/reset-loader!)
 
-(defn get-phase-interceptor
+(def ^{:stratum 0} merge-with-defaults
+  "Merge user config with phase defaults."
+  registry/merge-with-defaults)
+
+(def ^{:stratum 0} register-phase-defaults!
+  "Register default configuration for a phase type."
+  registry/register-phase-defaults!)
+
+(def ^{:stratum 0} get-phase-interceptor-method
+  "The raw multimethod for registering phase interceptor implementations.
+   Use defmethod on this for new phase types."
+  registry/get-phase-interceptor)
+
+(def ^{:stratum 0} extract-status
+  "Extract a status keyword from a map by trying known status keys."
+  registry/extract-status)
+
+(def ^{:stratum 0} succeeded?
+  "Check if a result map indicates success."
+  registry/succeeded?)
+
+(def ^{:stratum 0} failed?
+  "Check if a result map indicates failure."
+  registry/failed?)
+
+(def ^{:stratum 0} already-done?
+  "Check if a result map indicates work was already complete (neutral outcome)."
+  registry/already-done?)
+
+(def ^{:stratum 0} succeeded-or-done?
+  "Check if a result map indicates success or already-done (neutral)."
+  registry/succeeded-or-done?)
+
+(def ^{:stratum 0} retrying?
+  "Check if a result map indicates retry."
+  registry/retrying?)
+
+(def ^{:stratum 0} transition-request
+  "Return the transition request attached to a phase result, if any."
+  phase-result/transition-request)
+
+(def ^{:stratum 0} transition-target
+  "Return the requested transition target phase, if any."
+  phase-result/transition-target)
+
+(def ^{:stratum 0} redirect-requested?
+  "True when a phase result requests a redirect transition."
+  phase-result/redirect-requested?)
+
+(def ^{:stratum 0} blocked?
+  "True when a phase result carries a refusal reason (a blocked outcome)."
+  phase-result/blocked?)
+
+(def ^{:stratum 0} blocked-reason
+  "Return the RefusalReason keyword for a blocked phase result, if any."
+  phase-result/blocked-reason)
+
+(def ^{:stratum 0} outcome
+  "Resolve a completed phase's typed act (:phase/outcome) from its result and
+   a success verdict — the single derivation shared by the event stream and
+   the views. See phase-result/outcome for the precedence rules."
+  phase-result/outcome)
+
+(def ^{:stratum 0} create-streaming-callback
+  "Create a phase-scoped streaming callback when an event stream is available."
+  telemetry/create-streaming-callback)
+
+(def ^{:stratum 0} resolve-event-stream
+  "Locate the event-stream atom from an execution context.
+   Checks :event-stream and :execution/event-stream keys."
+  telemetry/resolve-event-stream)
+
+(def ^{:stratum 0} create-streaming-callback-or-noop
+  "Create a phase-scoped streaming callback, or no-op if unavailable.
+   Never returns nil — always returns a callable function."
+  telemetry/create-streaming-callback-or-noop)
+
+(def ^{:stratum 0} emit-agent-started!
+  "Emit an :agent/started event when a phase begins agent execution."
+  telemetry/emit-agent-started!)
+
+(def ^{:stratum 0} emit-agent-completed!
+  "Emit an :agent/completed event when a phase finishes agent execution."
+  telemetry/emit-agent-completed!)
+
+(def ^{:stratum 0} emit-milestone-started!
+  "Emit a :phase/milestone-started event when a milestone checkpoint begins.
+   Called from phase :enter functions."
+  telemetry/emit-milestone-started!)
+
+(def ^{:stratum 0} emit-milestone-completed!
+  "Emit a :phase/milestone-completed event when a milestone checkpoint succeeds.
+   Called from emit-phase-milestone! on :success outcome."
+  telemetry/emit-milestone-completed!)
+
+(def ^{:stratum 0} emit-milestone-failed!
+  "Emit a :phase/milestone-failed event when a milestone checkpoint fails.
+   Called from emit-phase-milestone! on non-:success outcome."
+  telemetry/emit-milestone-failed!)
+
+(def ^{:stratum 0} emit-phase-milestone!
+  "Emit the milestone events for a finished phase: (emit-phase-milestone! ctx
+   phase-kw result). An :outcome of :success in `result` emits
+   :phase/milestone-completed then :workflow/milestone-reached; any other
+   outcome emits :phase/milestone-failed, with `result`'s :error :message as
+   the reason when present. Publishes no :workflow/phase-completed: the
+   workflow runner publishes that from the phase's result. Safe no-op when
+   event-stream is absent or publishing fails."
+  telemetry/emit-phase-milestone!)
+
+(def ^{:stratum 0} determine-phase-status
+  "Resolve the outcome status for a phase from its result and gate outputs."
+  registry/determine-phase-status)
+
+(def ^{:stratum 0} load-files-in-scope
+  "Load file contents for a phase's configured in-scope paths."
+  file-context/load-files-in-scope)
+
+(def ^{:stratum 0} load-files-with
+  "(load-files-with read-text files-in-scope opts): `load-files-in-scope`'s
+   limits and shape, each path read with READ-TEXT, a function of the
+   relative path returning its text or nil."
+  file-context/load-files-with)
+
+(def ^{:stratum 0} file-context-limits
+  "The limits `load-files-in-scope` reads with by default:
+   {:max-files :max-lines-per-file}, from `file-context-config/limits`."
+  file-context-config/limits)
+
+(def ^{:stratum 0} load-and-filter-behaviors
+  "Load and filter rule-pack agent-behavior entries applicable to a phase.
+   Full path (behavior + knowledge) — for enforcement-adjacent consumers."
+  agent-behavior/load-and-filter-behaviors)
+
+(def ^{:stratum 0} load-guidance-addendum
+  "N13 guidance tier: compact, behavior-only, seed-restricted, capped addendum
+   for authoring sessions (plan/implement). See agent-behavior namespace."
+  agent-behavior/load-guidance-addendum)
+
+(def ^{:stratum 0} success
+  "Build a successful environment-model phase result."
+  phase-result/success)
+
+(def ^{:stratum 0} error
+  "Build an error environment-model phase result."
+  phase-result/error)
+
+(def ^{:stratum 0} blocked
+  "Build a blocked (refused) phase result tagged with a RefusalReason cause."
+  phase-result/blocked)
+
+(def ^{:stratum 0} skipped
+  "Build a skipped-phase result for phases that short-circuit."
+  phase-result/skipped)
+
+(def ^{:stratum 0} fail-phase
+  "Mark a phase state as failed and attach the error map."
+  phase-result/fail-phase)
+
+(def ^{:stratum 0} request-redirect
+  "Attach a redirect transition request to a phase result."
+  phase-result/request-redirect)
+
+(def ^{:stratum 0} fail-and-request-redirect
+  "Mark a phase state as failed and request a redirect transition."
+  phase-result/fail-and-request-redirect)
+
+(def ^{:stratum 0} test-metrics
+  "Build a standard test-phase metrics map."
+  phase-result/test-metrics)
+
+(def ^{:stratum 0} result-succeeded?
+  "True when a phase result map has :status :success.
+   Distinct from `succeeded?` which inspects multiple status keys across
+   execution/step/chain shapes."
+  phase-result/succeeded?)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} get-phase-interceptor
   "Get interceptor for a phase configuration.
 
    Arguments:
@@ -84,7 +261,7 @@
   (ensure-phase-implementations-loaded!)
   (registry/get-phase-interceptor config))
 
-(defn list-phases
+(defn ^{:stratum 1} list-phases
   "List all registered phase types.
 
    Returns:
@@ -93,7 +270,7 @@
   (ensure-phase-implementations-loaded!)
   (registry/list-phases))
 
-(defn phase-defaults
+(defn ^{:stratum 1} phase-defaults
   "Get default configuration for a phase type.
 
    Arguments:
@@ -105,165 +282,7 @@
   (ensure-phase-implementations-loaded!)
   (registry/phase-defaults phase-kw))
 
-(def merge-with-defaults
-  "Merge user config with phase defaults."
-  registry/merge-with-defaults)
-
-(def register-phase-defaults!
-  "Register default configuration for a phase type."
-  registry/register-phase-defaults!)
-
-(def get-phase-interceptor-method
-  "The raw multimethod for registering phase interceptor implementations.
-   Use defmethod on this for new phase types."
-  registry/get-phase-interceptor)
-
-(def extract-status
-  "Extract a status keyword from a map by trying known status keys."
-  registry/extract-status)
-
-(def succeeded?
-  "Check if a result map indicates success."
-  registry/succeeded?)
-
-(def failed?
-  "Check if a result map indicates failure."
-  registry/failed?)
-
-(def already-done?
-  "Check if a result map indicates work was already complete (neutral outcome)."
-  registry/already-done?)
-
-(def succeeded-or-done?
-  "Check if a result map indicates success or already-done (neutral)."
-  registry/succeeded-or-done?)
-
-(def retrying?
-  "Check if a result map indicates retry."
-  registry/retrying?)
-
-(def transition-request
-  "Return the transition request attached to a phase result, if any."
-  phase-result/transition-request)
-
-(def transition-target
-  "Return the requested transition target phase, if any."
-  phase-result/transition-target)
-
-(def redirect-requested?
-  "True when a phase result requests a redirect transition."
-  phase-result/redirect-requested?)
-
-(def blocked?
-  "True when a phase result carries a refusal reason (a blocked outcome)."
-  phase-result/blocked?)
-
-(def blocked-reason
-  "Return the RefusalReason keyword for a blocked phase result, if any."
-  phase-result/blocked-reason)
-
-(def outcome
-  "Resolve a completed phase's typed act (:phase/outcome) from its result and
-   a success verdict — the single derivation shared by the event stream and
-   the views. See phase-result/outcome for the precedence rules."
-  phase-result/outcome)
-
-(def create-streaming-callback
-  "Create a phase-scoped streaming callback when an event stream is available."
-  telemetry/create-streaming-callback)
-
-(def resolve-event-stream
-  "Locate the event-stream atom from an execution context.
-   Checks :event-stream and :execution/event-stream keys."
-  telemetry/resolve-event-stream)
-
-(def emit-phase-started!
-  "Emit a :workflow/phase-started event. Safe no-op when event-stream is absent."
-  telemetry/emit-phase-started!)
-
-(def emit-phase-completed!
-  "Emit a :workflow/phase-completed event. Safe no-op when event-stream is absent."
-  telemetry/emit-phase-completed!)
-
-(def create-streaming-callback-or-noop
-  "Create a phase-scoped streaming callback, or no-op if unavailable.
-   Never returns nil — always returns a callable function."
-  telemetry/create-streaming-callback-or-noop)
-
-(def emit-agent-started!
-  "Emit an :agent/started event when a phase begins agent execution."
-  telemetry/emit-agent-started!)
-
-(def emit-agent-completed!
-  "Emit an :agent/completed event when a phase finishes agent execution."
-  telemetry/emit-agent-completed!)
-
-(def emit-milestone-started!
-  "Emit a :phase/milestone-started event when a milestone checkpoint begins.
-   Called automatically from emit-phase-started!; also available for direct use."
-  telemetry/emit-milestone-started!)
-
-(def emit-milestone-completed!
-  "Emit a :phase/milestone-completed event when a milestone checkpoint succeeds.
-   Called automatically from emit-phase-completed! on :success outcome."
-  telemetry/emit-milestone-completed!)
-
-(def emit-milestone-failed!
-  "Emit a :phase/milestone-failed event when a milestone checkpoint fails.
-   Called automatically from emit-phase-completed! on non-:success outcome."
-  telemetry/emit-milestone-failed!)
-
-(def determine-phase-status
-  "Resolve the outcome status for a phase from its result and gate outputs."
-  registry/determine-phase-status)
-
-(def load-files-in-scope
-  "Load file contents for a phase's configured in-scope paths."
-  file-context/load-files-in-scope)
-
-(def load-and-filter-behaviors
-  "Load and filter rule-pack agent-behavior entries applicable to a phase.
-   Full path (behavior + knowledge) — for enforcement-adjacent consumers."
-  agent-behavior/load-and-filter-behaviors)
-
-(def load-guidance-addendum
-  "N13 guidance tier: compact, behavior-only, seed-restricted, capped addendum
-   for authoring sessions (plan/implement). See agent-behavior namespace."
-  agent-behavior/load-guidance-addendum)
-
-(def success
-  "Build a successful environment-model phase result."
-  phase-result/success)
-
-(def error
-  "Build an error environment-model phase result."
-  phase-result/error)
-
-(def blocked
-  "Build a blocked (refused) phase result tagged with a RefusalReason cause."
-  phase-result/blocked)
-
-(def skipped
-  "Build a skipped-phase result for phases that short-circuit."
-  phase-result/skipped)
-
-(def fail-phase
-  "Mark a phase state as failed and attach the error map."
-  phase-result/fail-phase)
-
-(def request-redirect
-  "Attach a redirect transition request to a phase result."
-  phase-result/request-redirect)
-
-(def fail-and-request-redirect
-  "Mark a phase state as failed and request a redirect transition."
-  phase-result/fail-and-request-redirect)
-
-(def test-metrics
-  "Build a standard test-phase metrics map."
-  phase-result/test-metrics)
-
-(defn handle-error
+(defn ^{:stratum 1} handle-error
   "Standard interceptor `:error` handler. Replaces the
    `(defn error-<phase> [ctx ex] …)` boilerplate that every
    phase-software-factory interceptor used to repeat verbatim:
@@ -321,16 +340,10 @@
        :else
        (assoc ctx :phase (fail-phase (:phase ctx) error-map))))))
 
-(def result-succeeded?
-  "True when a phase result map has :status :success.
-   Distinct from `succeeded?` which inspects multiple status keys across
-   execution/step/chain shapes."
-  phase-result/succeeded?)
+;------------------------------------------------------------------------------ Layer 2
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Pipeline construction
-
-(defn build-pipeline
+(defn ^{:stratum 2} build-pipeline
   "Build interceptor pipeline from workflow config.
 
    Arguments:
@@ -342,7 +355,7 @@
   (ensure-phase-implementations-loaded!)
   (mapv get-phase-interceptor (:workflow/pipeline workflow)))
 
-(defn validate-pipeline
+(defn ^{:stratum 2} validate-pipeline
   "Validate a workflow pipeline configuration.
 
    Arguments:

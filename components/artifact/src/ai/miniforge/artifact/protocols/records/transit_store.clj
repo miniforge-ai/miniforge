@@ -61,7 +61,7 @@
     (impl/load-artifact-impl this id))
 
   (query [this criteria]
-    (impl/query-artifacts this criteria))
+    (vec (impl/query-artifacts this criteria)))
 
   (link [this parent-id child-id]
     (impl/link-artifacts this parent-id child-id))

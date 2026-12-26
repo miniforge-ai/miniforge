@@ -35,7 +35,7 @@
    [java.nio.channels FileChannel]
    [java.nio ByteBuffer]
    [java.nio.charset CodingErrorAction StandardCharsets]
-   [java.nio.file Files NoSuchFileException Path StandardCopyOption StandardOpenOption]
+   [java.nio.file Files LinkOption NoSuchFileException Path StandardCopyOption StandardOpenOption]
    [java.nio.file.attribute FileAttribute]
    [java.security MessageDigest]))
 
@@ -94,6 +94,19 @@
       (str (.decode decoder (ByteBuffer/wrap (Files/readAllBytes (.toPath file))))))
     (catch NoSuchFileException _ nil)))
 
+(defn ^{:stratum 0} missing?
+  "Whether `file` is known not to exist. False when the lookup fails or a
+   file stands where one of its directories should, so a store that cannot
+   be reached is never taken for an empty one. (Java 25 calls a path under
+   a file missing; Java 21 does not.) The stores remove a record only to
+   undo a key's first write, and replace one in a single move. A missing
+   record therefore means that no acknowledged write exists, and a read can
+   say so without the key's lock."
+  [^File file]
+  (let [parent (.getParentFile file)]
+    (and (Files/notExists (.toPath file) (into-array LinkOption []))
+         (or (nil? parent) (.isDirectory parent) (recur parent)))))
+
 (defn- ^{:stratum 0} directory-files
   "The files in `dir`, or none only when it does not exist; a directory
    that cannot be listed throws to the I/O boundary."
@@ -109,10 +122,10 @@
                           {:ledger/operation operation :ledger/path (.getPath file) :ledger/detail detail}))
 
 (defn ^{:stratum 0} misplaced
-  "The refusal for a record that does not hold key `k`."
-  [k]
+  "The refusal for the record in `file`, which does not hold key `k`."
+  [k ^File file]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
-                          {:ledger/key k :ledger/detail :ledger/misplaced-record}))
+                          {:ledger/key k :ledger/detail :ledger/misplaced-record :ledger/path (.getPath file)}))
 
 (defn- ^{:stratum 0} lossless-bytes
   "`value` encoded, or nil when the encoding does not read back as `value`
@@ -121,6 +134,31 @@
   (let [bytes (codec/encode value)]
     (when (= [value] (codec/read-values (String. bytes StandardCharsets/UTF_8)))
       bytes)))
+
+(defn- ^{:stratum 0} unsettled
+  "The refusal for key `k` once a write to it failed and its undo failed
+   too, so this store cannot tell which record the key holds; else nil.
+   `unsettled-keys` belongs to one open store: a store opened later reads
+   whatever the disk holds, as it would after a crash."
+  [unsettled-keys k]
+  (when (contains? @unsettled-keys k)
+    (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
+                            {:ledger/key k :ledger/detail :ledger/undo-failed})))
+
+(defn- ^{:stratum 0} noting-unsettled!
+  "`result`, a write's result for key `k`, after adding `k` to
+   `unsettled-keys` when the write's undo failed."
+  [unsettled-keys k result]
+  (when (get-in result [:anomaly/data :ledger/undo]) (swap! unsettled-keys conj k))
+  result)
+
+(defn- ^{:stratum 0} refusal-after-undo
+  "`failed`, a write's refusal, once the write was undone with result
+   `undo`: unchanged when the undo held, else carrying the undo's anomaly
+   data as `:ledger/undo`, since a read may then return the failed write."
+  [failed undo]
+  (cond-> failed
+    (anomaly/anomaly? undo) (assoc-in [:anomaly/data :ledger/undo] (:anomaly/data undo))))
 
 (defn- ^{:stratum 0} move-into-place!
   ^File [^File tmp ^File target]
@@ -169,6 +207,29 @@
     (not= record decoded) (unavailable :encode target :ledger/round-trip-mismatch)
     :else nil))
 
+(defn- ^{:stratum 1} withdrawn!
+  "Remove `file` and force its directory: nil once that is durable, else
+   the refusal. A file that cannot be removed throws to the I/O boundary."
+  [^File file]
+  (Files/deleteIfExists (.toPath file))
+  (let [synced (durability/sync-ancestry! (.getParentFile file))]
+    (when (anomaly/anomaly? synced) (unavailable :withdraw file (:anomaly/message synced)))))
+
+(defn ^{:stratum 1} settled
+  "`thunk`'s result, a read or write of key `k` made holding its lock,
+   unless `k` is unsettled; `k` is noted when the thunk was a write whose
+   undo failed. Both happen under the lock, so a caller queued behind that
+   write is refused rather than reading it."
+  [unsettled-keys k thunk]
+  (or (unsettled unsettled-keys k) (noting-unsettled! unsettled-keys k (thunk))))
+
+(defn ^{:stratum 1} settled-listing
+  "`listing`, read under each key's lock, unless a key is unsettled once it
+   is done: then that key's refusal. A key's write can fail while the
+   listing waits for its lock, so this is checked after listing."
+  [unsettled-keys listing]
+  (or (some (partial unsettled unsettled-keys) @unsettled-keys) listing))
+
 (defn- ^{:stratum 1} with-io-failure
   "Run `thunk` at the store's file I/O boundary: a thrown exception becomes
    the ledger being unavailable, naming `operation` and `file`."
@@ -177,6 +238,22 @@
     (thunk)
     (catch Exception e
       (unavailable operation file (ex-message e)))))
+
+(defn- ^{:stratum 1} moved-noting!
+  "`move-into-place!` of `tmp` as `target`, setting `moving?` first: a move
+   that throws may still have replaced `target`, but one never attempted
+   has not."
+  ^File [moving? ^File tmp ^File target]
+  (vreset! moving? true)
+  (move-into-place! tmp target))
+
+(defn- ^{:stratum 1} linked-noting!
+  "`link-into-place!` of `tmp` as `target`, setting `placed?` once the link
+   holds: from then on a failed publish has left `target` behind."
+  ^File [placed? ^File tmp ^File target]
+  (let [linked (link-into-place! tmp target)]
+    (vreset! placed? true)
+    linked))
 
 (defn- ^{:stratum 1} written-via-temp!
   "Publish `bytes` as `target` through a fresh temporary file, placed by
@@ -201,6 +278,13 @@
 (defn ^{:stratum 1} record-file ^File [dir k] (File. ^File dir (str (key-name k) record-suffix)))
 
 (defn- ^{:stratum 1} lock-file ^File [dir k] (File. ^File dir (str (key-name k) lock-suffix)))
+
+(defn- ^{:stratum 1} lock-beside
+  "The lock file of the key whose record file is `record-file`."
+  ^File [^File record-file]
+  (let [record-name (.getName record-file)]
+    (File. (.getParentFile record-file)
+           (str (subs record-name 0 (- (count record-name) (count record-suffix))) lock-suffix))))
 
 (defn- ^{:stratum 1} monitor-for
   "The stripe for a lock file, chosen by its key-hash name so every path
@@ -261,11 +345,22 @@
   (with-io-failure :encode target #(mismatch target record (decode target (String. (codec/encode record) StandardCharsets/UTF_8)))))
 
 (defn ^{:stratum 2} publish!
-  "Write `record` as `target`, forced to stable storage with its directory
-   entry before `record` is returned. A record that cannot be encoded
-   losslessly is refused before anything is written."
-  [^File dir ^File target record]
-  (with-io-failure :write target #(written-via-temp! dir target (codec/encode record) record move-into-place!)))
+  "Write `record` as `target` in place of `previous`, forced to stable
+   storage with its directory entry before `record` is returned. A record
+   that cannot be encoded losslessly is refused before anything is
+   written. A write that fails once it has tried to put `record` in place
+   writes `previous` back first, or removes `target` when `previous` is
+   the absent record: under the key's lock, no read sees the failed write.
+   When that fails too, the refusal says so (`refusal-after-undo`). A write
+   that fails earlier, as on a full disk, has nothing to undo."
+  [^File dir ^File target record previous]
+  (let [moving? (volatile! false)
+        write (fn [value place!] (with-io-failure :write target #(written-via-temp! dir target (codec/encode value) value place!)))
+        published (write record (partial moved-noting! moving?))]
+    (cond
+      (not (and (anomaly/anomaly? published) @moving?)) published
+      (:ledger/revision previous) (refusal-after-undo published (write previous move-into-place!))
+      :else (refusal-after-undo published (with-io-failure :withdraw target (partial withdrawn! target))))))
 
 (defn ^{:stratum 2} write-document!
   "Write `value` alone as `file`, forced to stable storage with its
@@ -282,13 +377,23 @@
   "Write `value` alone as `file`, which must not exist yet, forced to
    stable storage with its directory entry before the SHA-256 of the bytes
    written is returned. An existing `file` is never replaced: the write is
-   refused instead, as is a value that does not read back as written."
+   refused instead, as is a value that does not read back as written. A
+   publish that fails once its link holds removes `file` again, whatever a
+   later lookup says, and only then: a file it did not link stays. When
+   the removal fails too, the refusal says so (`refusal-after-undo`)."
   [^File file value]
-  (let [target (.getAbsoluteFile file)]
-    (with-io-failure :write target
-      #(if-let [bytes (lossless-bytes value)]
-         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)
-         (unavailable :encode target :ledger/round-trip-mismatch)))))
+  (let [target (.getAbsoluteFile file)
+        placed? (volatile! false)
+        encoded (with-io-failure :encode target
+                  #(or (lossless-bytes value) (unavailable :encode target :ledger/round-trip-mismatch)))
+        published (if (anomaly/anomaly? encoded)
+                    encoded
+                    (with-io-failure :write target
+                      #(written-via-temp! (.getParentFile target) target encoded (bytes-digest encoded)
+                                          (partial linked-noting! placed?))))]
+    (if (and (anomaly/anomaly? published) @placed?)
+      (refusal-after-undo published (with-io-failure :withdraw target (partial withdrawn! target)))
+      published)))
 
 (defn ^{:stratum 2} directory-entries
   "Every entry directly under `dir`; none when `dir` does not exist, and
@@ -324,10 +429,22 @@
          (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)))))
 
 (defn ^{:stratum 2} with-lock
-  "Run `thunk` holding key `k`'s lock in `dir` against every other writer,
-   in this process or another; returns its result or the lock's anomaly."
+  "Run `thunk` holding key `k`'s lock in `dir` against every other reader
+   and writer, in this process or another; returns its result or the
+   lock's anomaly. Reads of a key that has a file hold it too, so a write
+   that fails after its file is in place is undone before anyone reads it.
+   Taking the lock leaves the key's lock file behind, so a read of a key
+   with no file does not (`missing?`)."
   [dir k thunk]
   (let [file (lock-file dir k)
+        monitor (monitor-for file)]
+    (locking monitor
+      (with-io-failure :lock file (partial locked-call file thunk)))))
+
+(defn ^{:stratum 2} with-record-lock
+  "`with-lock` for the key whose record file is `record-file`."
+  [^File record-file thunk]
+  (let [file (lock-beside record-file)
         monitor (monitor-for file)]
     (locking monitor
       (with-io-failure :lock file (partial locked-call file thunk)))))

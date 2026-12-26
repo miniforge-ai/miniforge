@@ -612,6 +612,7 @@ These guidelines are enforced through:
 3. **CI Validation**
    - Pull requests run stable-derived changed-and-affected tests via `bb test`
    - `main` branch pushes run the full suite via `bb test:all`
+   - When every job of a `main` push passes, CI tags that commit `stable-ci-YYYYMMDD-<first 12 digits of its id>`
    - If no stable tag is available, the PR test path falls back to a full Polylith sweep
    - Cannot merge with failing checks
 

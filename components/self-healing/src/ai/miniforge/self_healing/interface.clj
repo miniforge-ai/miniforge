@@ -67,11 +67,11 @@
   detector/match-error-to-workaround)
 
 (def ^{:stratum 0} apply-workaround
-  "Apply workaround based on type."
+  "Apply a workaround, or suggest the command when it changes the host."
   detector/apply-workaround)
 
 (def ^{:stratum 0} detect-and-apply-workaround
-  "Detect workaround for error and apply it."
+  "Find the workaround for an error and apply or suggest it."
   detector/detect-and-apply-workaround)
 
 ;;------------------------------------------------------------------------------ Backend Health

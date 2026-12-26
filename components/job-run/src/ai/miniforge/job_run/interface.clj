@@ -40,6 +40,10 @@
    fields a control or a candidate carries."
   schema/Event)
 
+(def ^{:stratum 0} ControlProof
+  "The private, receipt-backed binding of a provider control."
+  schema/ControlProof)
+
 (defn ^{:stratum 0} next-history-hash
   "The `:run/history-hash` a run has after `event`, from `history-hash`, its
    hash before it: the step `transition` chains. A store that keeps events
@@ -59,7 +63,8 @@
   "`run` after `event`, which enters `:event/to` in `:event/dimension` at
    `:event/at`. A control event names `:event/control-id`; the one that
    queues it carries `:event/kind` and, for a decision kind,
-   `:event/decision`. Entering `:candidate` carries `:event/candidate-hash`.
+   `:event/decision`. It may carry a private `:event/control-intent` from
+   the service. Entering `:candidate` carries `:event/candidate-hash`.
    A recorded event raises `:run/revision` by one and chains
    `:run/history-hash`.
 
@@ -71,6 +76,14 @@
       (refusal/invalid schema/Event event)
       (transition/transition model/model run event)))
 
+(defn ^{:stratum 0} event-record
+  "`event` as job-contract's `Event` record. An :invalid-input anomaly for
+   an event job-run's `Event` schema refuses; whether the state belongs to
+   its dimension, the contract checks when it writes the record."
+  [event]
+  (or (refusal/invalid schema/Event event)
+      (projection/event event)))
+
 (defn ^{:stratum 0} job
   "`run` as job-contract's `Job` record. Pending approvals are not part of
    the run model yet, so that list is empty. An :invalid-input anomaly for
@@ -78,3 +91,9 @@
   [run]
   (or (refusal/invalid schema/Run run)
       (projection/job run)))
+
+(comment
+  (let [at (java.time.Instant/now)
+        admission {:run/id (random-uuid) :run/workflow {:id "implement" :version "1.0.0"}
+                   :run/created-at at :run/policy-revision "bundle-42"}]
+    [(job (admit admission)) (event-record {:event/dimension :execution :event/to :running :event/at at})]))

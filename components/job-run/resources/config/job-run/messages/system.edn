@@ -7,6 +7,11 @@
   :anomalies.job-run/invalid-input      "Run admission, run or event failed validation"
   :anomalies.job-run/transition-refused "The machine has no transition from its current state to this one"
   :anomalies.job-run/unknown-control    "The run has no control with this id"
+  :anomalies.job-run/cannot-record-active-cancel "The run can no longer enter the cancelled state"
+  :anomalies.job-run/invalid-control-proof "The provider receipt does not match the control intent and attempt"
+  :anomalies.job-run/invalid-acceptance-proof "The trusted acceptance receipt does not match this decision and candidate"
+  :anomalies.job-run/stale-control-intent "The control intent is bound to a different job, candidate or policy revision"
+  :anomalies.job-run/cannot-cancel-before-start "An authorized queued cancellation requires an admitted run with no acquired environment"
   :anomalies.job-run/invariant-broken   "The event would leave the run breaking an invariant"
   :schema.job-run/control-decision      "A control of a decision kind carries its decision; other kinds carry none"
   :schema.job-run/state-entered         "An instance lacks the time it entered its current state"}}

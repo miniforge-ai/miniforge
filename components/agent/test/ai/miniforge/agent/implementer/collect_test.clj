@@ -75,6 +75,26 @@
     (git! dir "commit" "-q" "-m" "base")
     dir))
 
+(deftest ^{:stratum 1} the-checkpoint-is-never-written-through-a-link-test
+  (doseq [[link to] [[".miniforge" "cfg"] [".miniforge" :out] [impl-session/session-checkpoint-path :out-file]]]
+    (testing (str link " committed as a link to " to ": no checkpoint is written or read through it")
+      (let [base (fs/create-temp-dir {:prefix "checkpoint-link-"})
+            wt (str (fs/create-dirs (fs/path base "wt")))
+            out (fs/create-dirs (fs/path base "out"))]
+        (try
+          (spit (str (fs/path out "file")) "outside\n")
+          (spit (str (fs/create-dirs (fs/path wt "cfg")) "/keep.edn") "{}\n")
+          (fs/create-dirs (fs/parent (fs/path wt link)))
+          (fs/create-sym-link (fs/path wt link) (get {:out (str out) :out-file (str (fs/path out "file"))} to to))
+          (doseq [args [["init" "-q"] ["config" "core.excludesFile" "/dev/null"] ["add" "-A"] ["commit" "-qm" "base"]]]
+            (apply git! wt args))
+          (#'impl-session/write-session-checkpoint! wt "a-session-id")
+          (is (nil? (#'impl-session/read-session-checkpoint wt)))
+          (is (= "" (:out (git! wt "-c" "core.excludesFile=/dev/null" "status" "--porcelain"))))
+          (is (= ["file"] (map (comp str fs/file-name) (fs/list-dir out))))
+          (is (= "outside\n" (slurp (str (fs/path out "file")))))
+          (finally (fs/delete-tree base)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} session-checkpoint-is-not-collected-test
@@ -84,16 +104,16 @@
         (testing "given no ignore rule for .miniforge/ → git does not ignore the checkpoint"
           (is (= "" (:out (git! dir "check-ignore" impl-session/session-checkpoint-path)))))
         (testing "given a session that wrote its checkpoint and one file → only that file"
-          (is (= [task-file] (:code/files (sut/collect-session-artifact {} :local dir pre)))))
+          (is (= [task-file] (:code/files (sut/collect-session-artifact {} :local dir pre nil true)))))
         (testing "given the same session in a capsule → only that file"
           (is (= [task-file]
                  (:code/files (sut/collect-session-artifact
-                               {:execution/execute-fn local-exec} :capsule dir pre))))))
+                               {:execution/execute-fn local-exec} :capsule dir pre nil true))))))
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} checkpoint-alone-is-no-artifact-test
   (testing "given a session that wrote only its checkpoint → no artifact"
     (let [dir (repo)]
       (try
-        (is (nil? (sut/collect-session-artifact {} :local dir (session! dir []))))
+        (is (nil? (sut/collect-session-artifact {} :local dir (session! dir []) nil true)))
         (finally (fs/delete-tree dir))))))

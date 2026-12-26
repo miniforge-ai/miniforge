@@ -1,9 +1,5 @@
 name: Catalog runtime
 description: Install the pinned toolchain for catalog implementation or isolated regression comparison
-inputs:
-  factory:
-    description: Install the factory provider and normal commit hooks
-    default: 'false'
 runs:
   using: composite
   steps:
@@ -15,12 +11,11 @@ runs:
       shell: bash
       working-directory: source
       run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
-    - uses: DeLaGuardo/setup-clojure@12.5
+    - uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
       with:
         cli: ${{ steps.tools.outputs.clojure-cli }}
         bb: ${{ steps.tools.outputs.babashka }}
         clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
-    - if: inputs.factory == 'true'
-      shell: bash
-      working-directory: source
-      run: bb catalog:setup-factory
+        # Jobs that can write use this action, so it downloads the tools
+        # instead of restoring them from a cache.
+        invalidate-cache: true

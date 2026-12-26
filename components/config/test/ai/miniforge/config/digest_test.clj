@@ -53,6 +53,7 @@
       (is (contains? manifest :risk))
       (is (contains? manifest :tiers))
       (is (contains? manifest :knowledge-safety))
+      (is (contains? manifest :policy-judge))
       (is (every? #(.startsWith % "sha256:") (vals manifest))))))
 
 (deftest ^{:stratum 0} verify-governance-file-test
@@ -61,6 +62,10 @@
           content (slurp (io/resource "config/governance/readiness.edn"))]
       (when (and manifest (:readiness manifest))
         (is (= :ok (digest/verify-governance-file :readiness content))))))
+
+  (testing "the shipped policy judge config matches its digest"
+    (is (= :ok (digest/verify-governance-file
+                :policy-judge (slurp (io/resource "config/governance/policy-judge.edn"))))))
 
   (testing "returns :mismatch for tampered content"
     (let [manifest (digest/load-digest-manifest)]

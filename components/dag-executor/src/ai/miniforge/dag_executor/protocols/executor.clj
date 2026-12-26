@@ -87,7 +87,33 @@
      {:exit-code int
       :stdout string            ; If capture-output?
       :stderr string            ; If capture-output?
-      :duration-ms long}")
+      :duration-ms long}
+     A command stopped at its deadline also has `:timed-out? true` on the
+     result itself, beside :data: its :exit-code alone could be the
+     command's own. When a container executor had to stop the runtime CLI
+     as well, `:captured {:stdout string :stderr string}` there is what it
+     had read by then. A container command stopped because its output passed
+     the capture limit has `:output-limit? true`.")
+
+  (exec-argv [this environment-id command opts]
+    "The host argv that runs `command` in the environment the way `execute!`
+     runs it, for a caller that starts the process and reads its output
+     itself (a streaming agent CLI call).
+
+     Arguments:
+     - environment-id: ID from acquire-environment!
+     - command: Command to run (string or vector)
+     - opts: {:timeout-ms long   ; the in-environment supervisor's deadline,
+                                 ; with execute!'s default when absent
+              :workdir string}   ; as execute! applies it
+       An :env entry is refused: per-call entries need files the executor
+       removes after its own call, which a caller-run process cannot do.
+
+     With a deadline the argv passes the host process's stdin to the
+     supervisor, which stops the command when that stdin closes, so the
+     caller holds the stdin open until the command ends or must stop.
+
+     Returns result with {:argv [string ...]}")
 
   (copy-to! [this environment-id local-path remote-path]
     "Copy files from host to environment.
@@ -132,7 +158,24 @@
      - opts: {:branch string         ; task branch to restore
               :workdir string}        ; workspace directory
 
-     Returns result with {:restored? bool :commit-sha string}"))
+     Returns result with {:restored? bool :commit-sha string}")
+
+  (write-session-files! [this environment-id session-id files]
+    "Write an agent session's config files where the environment reads them
+     and its task user cannot change them: `capsule-paths/session-dir` of
+     `session-id`, on a mount that is read-only in the task container.
+
+     Arguments:
+     - environment-id: ID from acquire-environment!
+     - session-id: a plain name (`capsule-paths/session-id-pattern`)
+     - files: {file-name content-string}, plain names only
+
+     Returns result with {:dir string}, the directory's path in the
+     environment.")
+
+  (remove-session-files! [this environment-id session-id]
+    "Remove `session-id`'s session files written by write-session-files!.
+     Returns result with {:removed? bool}"))
 
 ;; ============================================================================
 ;; Environment Record

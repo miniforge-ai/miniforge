@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.connector-file.interface-test
   (:require [ai.miniforge.response.interface :as response]
             [clojure.test :refer [deftest is testing use-fixtures]]
@@ -25,56 +24,93 @@
             [ai.miniforge.connector-file.impl :as impl]
             [ai.miniforge.connector.interface :as conn]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; ---------------------------------------------------------------------------
 ;; Test fixtures — temp directory with sample files
 ;; ---------------------------------------------------------------------------
+(def ^{:stratum 0} ^:private test-dir "target/test-connector-file")
 
-(def ^:private test-dir "target/test-connector-file")
+(def ^{:stratum 0} ^:private csv-content "id,name,value\n1,alpha,100\n2,beta,200\n3,gamma,300\n4,delta,400\n5,epsilon,500\n")
 
-(def ^:private csv-content "id,name,value\n1,alpha,100\n2,beta,200\n3,gamma,300\n4,delta,400\n5,epsilon,500\n")
-
-(def ^:private json-content
+(def ^{:stratum 0} ^:private json-content
   [{:id 1 :name "alpha" :value 100}
    {:id 2 :name "beta"  :value 200}
    {:id 3 :name "gamma" :value 300}])
 
-(def ^:private edn-content
+(def ^{:stratum 0} ^:private edn-content
   [{:id 1 :name "alpha" :value 100}
    {:id 2 :name "beta"  :value 200}])
-
-(defn- setup-test-files []
-  (.mkdirs (io/file test-dir))
-  (spit (str test-dir "/test.csv") csv-content)
-  (with-open [wtr (io/writer (str test-dir "/test.json"))]
-    (json/generate-stream json-content wtr))
-  (spit (str test-dir "/test.edn") (pr-str edn-content)))
-
-(defn- cleanup-test-files []
-  (doseq [f (.listFiles (io/file test-dir))]
-    (.delete f))
-  (.delete (io/file test-dir)))
-
-(use-fixtures :each
-  (fn [f]
-    (setup-test-files)
-    (try (f) (finally (cleanup-test-files)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Connector metadata
 ;; ---------------------------------------------------------------------------
-
-(deftest connector-metadata-test
+(deftest ^{:stratum 0} connector-metadata-test
   (testing "File connector metadata"
     (let [meta file-conn/connector-metadata]
       (is (= :bidirectional (:connector/type meta)))
       (is (= #{:cap/batch} (:connector/capabilities meta)))
       (is (= #{:none} (:connector/auth-methods meta))))))
 
+(deftest ^{:stratum 0} connect-missing-path-test
+  (testing "Connect fails without :file/path"
+    (let [fc (file-conn/create-file-connector)]
+      (is (thrown? Exception (conn/connect fc {:file/format :csv} {}))))))
+
+(deftest ^{:stratum 0} connect-missing-format-test
+  (testing "Connect fails without :file/format"
+    (let [fc (file-conn/create-file-connector)]
+      (is (thrown? Exception (conn/connect fc {:file/path "foo.csv"} {}))))))
+
+(deftest ^{:stratum 0} connect-unsupported-format-test
+  (testing "Connect fails with unsupported format"
+    (let [fc (file-conn/create-file-connector)]
+      (is (thrown? Exception (conn/connect fc {:file/path "foo.xml"
+                                               :file/format :xml} {}))))))
+
+;; ---------------------------------------------------------------------------
+;; Migrated handle-lookup helper — connector boundaries return response
+;; anomalies.
+;; ---------------------------------------------------------------------------
+(deftest ^{:stratum 0} discover-returns-anomaly-on-unknown-handle-test
+  (testing "do-discover returns an anomaly with :handle when handle is missing"
+    (let [result (impl/do-discover "no-such-handle")]
+      (is (response/anomaly-map? result))
+      (is (= :anomalies/not-found (:anomaly/category result)))
+      (is (= "no-such-handle" (:handle result))))))
+
+(deftest ^{:stratum 0} extract-returns-anomaly-on-unknown-handle-test
+  (testing "do-extract returns an anomaly with :handle when handle is missing"
+    (let [result (impl/do-extract "no-such-handle" {})]
+      (is (response/anomaly-map? result))
+      (is (= :anomalies/not-found (:anomaly/category result)))
+      (is (= "no-such-handle" (:handle result))))))
+
+(deftest ^{:stratum 0} publish-returns-anomaly-on-unknown-handle-test
+  (testing "do-publish returns an anomaly with :handle when handle is missing"
+    (let [result (impl/do-publish "no-such-handle" [] {})]
+      (is (response/anomaly-map? result))
+      (is (= :anomalies/not-found (:anomaly/category result)))
+      (is (= "no-such-handle" (:handle result))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} setup-test-files []
+  (.mkdirs (io/file test-dir))
+  (spit (str test-dir "/test.csv") csv-content)
+  (with-open [wtr (io/writer (str test-dir "/test.json"))]
+    (json/generate-stream json-content wtr))
+  (spit (str test-dir "/test.edn") (pr-str edn-content)))
+
+(defn- ^{:stratum 1} cleanup-test-files []
+  (doseq [f (.listFiles (io/file test-dir))]
+    (.delete f))
+  (.delete (io/file test-dir)))
+
 ;; ---------------------------------------------------------------------------
 ;; Connect / close lifecycle
 ;; ---------------------------------------------------------------------------
-
-(deftest connect-close-lifecycle-test
+(deftest ^{:stratum 1} connect-close-lifecycle-test
   (testing "Connect and close lifecycle"
     (let [fc (file-conn/create-file-connector)
           connect-result (conn/connect fc {:file/path (str test-dir "/test.csv")
@@ -84,27 +120,10 @@
       (let [close-result (conn/close fc (:connection/handle connect-result))]
         (is (= :closed (:connector/status close-result)))))))
 
-(deftest connect-missing-path-test
-  (testing "Connect fails without :file/path"
-    (let [fc (file-conn/create-file-connector)]
-      (is (thrown? Exception (conn/connect fc {:file/format :csv} {}))))))
-
-(deftest connect-missing-format-test
-  (testing "Connect fails without :file/format"
-    (let [fc (file-conn/create-file-connector)]
-      (is (thrown? Exception (conn/connect fc {:file/path "foo.csv"} {}))))))
-
-(deftest connect-unsupported-format-test
-  (testing "Connect fails with unsupported format"
-    (let [fc (file-conn/create-file-connector)]
-      (is (thrown? Exception (conn/connect fc {:file/path "foo.xml"
-                                               :file/format :xml} {}))))))
-
 ;; ---------------------------------------------------------------------------
 ;; Extract — CSV
 ;; ---------------------------------------------------------------------------
-
-(deftest extract-csv-all-test
+(deftest ^{:stratum 1} extract-csv-all-test
   (testing "Extract all records from CSV"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -117,7 +136,7 @@
       (is (= "1" (:id (first (:records result)))))
       (conn/close fc handle))))
 
-(deftest extract-csv-pagination-test
+(deftest ^{:stratum 1} extract-csv-pagination-test
   (testing "Extract with batch pagination"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -145,8 +164,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Extract — JSON
 ;; ---------------------------------------------------------------------------
-
-(deftest extract-json-test
+(deftest ^{:stratum 1} extract-json-test
   (testing "Extract all records from JSON"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -160,8 +178,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Extract — EDN
 ;; ---------------------------------------------------------------------------
-
-(deftest extract-edn-test
+(deftest ^{:stratum 1} extract-edn-test
   (testing "Extract all records from EDN"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -175,8 +192,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Extract — file not found
 ;; ---------------------------------------------------------------------------
-
-(deftest extract-file-not-found-test
+(deftest ^{:stratum 1} extract-file-not-found-test
   (testing "Extract returns anomaly when file does not exist"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -190,8 +206,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Publish — JSON overwrite
 ;; ---------------------------------------------------------------------------
-
-(deftest publish-json-overwrite-test
+(deftest ^{:stratum 1} publish-json-overwrite-test
   (testing "Publish records to JSON file (overwrite mode)"
     (let [fc (file-conn/create-file-connector)
           out-path (str test-dir "/output.json")
@@ -199,9 +214,8 @@
                   (conn/connect fc {:file/path out-path
                                     :file/format :json} {}))
           records [{:id 10 :name "x"} {:id 20 :name "y"}]
-          result (conn/publish fc handle "out" records {:publish/mode :overwrite})]
-      (is (= 2 (:publish/records-written result)))
-      (is (= 0 (:publish/records-failed result)))
+          result (conn/publish fc handle "out" records {:publish/mode :overwrite :publish/record-ids ["x" "y"]})]
+      (is (= (conn/acknowledge-all ["x" "y"]) result))
       ;; Verify file contents
       (let [written (with-open [rdr (io/reader out-path)]
                       (json/parse-stream rdr true))]
@@ -212,8 +226,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Publish — JSON append
 ;; ---------------------------------------------------------------------------
-
-(deftest publish-json-append-test
+(deftest ^{:stratum 1} publish-json-append-test
   (testing "Publish records to JSON file (append mode)"
     (let [fc (file-conn/create-file-connector)
           out-path (str test-dir "/append.json")
@@ -225,8 +238,8 @@
           ;; Append
           h2 (:connection/handle
               (conn/connect fc {:file/path out-path :file/format :json} {}))
-          result (conn/publish fc h2 "out" [{:id 2}] {:publish/mode :append})]
-      (is (= 1 (:publish/records-written result)))
+          result (conn/publish fc h2 "out" [{:id 2}] {:publish/mode :append :publish/record-ids ["2"]})]
+      (is (= (conn/acknowledge-all ["2"]) result))
       ;; Verify both records present
       (let [written (with-open [rdr (io/reader out-path)]
                       (json/parse-stream rdr true))]
@@ -236,8 +249,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Publish — EDN
 ;; ---------------------------------------------------------------------------
-
-(deftest publish-edn-test
+(deftest ^{:stratum 1} publish-edn-test
   (testing "Publish records to EDN file"
     (let [fc (file-conn/create-file-connector)
           out-path (str test-dir "/output.edn")
@@ -245,8 +257,8 @@
                   (conn/connect fc {:file/path out-path
                                     :file/format :edn} {}))
           records [{:id 1 :val "a"} {:id 2 :val "b"}]
-          result (conn/publish fc handle "out" records {:publish/mode :overwrite})]
-      (is (= 2 (:publish/records-written result)))
+          result (conn/publish fc handle "out" records {:publish/mode :overwrite :publish/record-ids ["a" "b"]})]
+      (is (= (conn/acknowledge-all ["a" "b"]) result))
       (let [written (read-string (slurp out-path))]
         (is (= 2 (count written))))
       (conn/close fc handle))))
@@ -254,8 +266,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Discover
 ;; ---------------------------------------------------------------------------
-
-(deftest discover-test
+(deftest ^{:stratum 1} discover-test
   (testing "Discover returns schema info for connected file"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -269,8 +280,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Checkpoint
 ;; ---------------------------------------------------------------------------
-
-(deftest checkpoint-test
+(deftest ^{:stratum 1} checkpoint-test
   (testing "Checkpoint persists cursor state"
     (let [fc (file-conn/create-file-connector)
           handle (:connection/handle
@@ -282,28 +292,7 @@
       (is (uuid? (:checkpoint/id result)))
       (conn/close fc handle))))
 
-;; ---------------------------------------------------------------------------
-;; Migrated handle-lookup helper — connector boundaries return response
-;; anomalies.
-;; ---------------------------------------------------------------------------
-
-(deftest discover-returns-anomaly-on-unknown-handle-test
-  (testing "do-discover returns an anomaly with :handle when handle is missing"
-    (let [result (impl/do-discover "no-such-handle")]
-      (is (response/anomaly-map? result))
-      (is (= :anomalies/not-found (:anomaly/category result)))
-      (is (= "no-such-handle" (:handle result))))))
-
-(deftest extract-returns-anomaly-on-unknown-handle-test
-  (testing "do-extract returns an anomaly with :handle when handle is missing"
-    (let [result (impl/do-extract "no-such-handle" {})]
-      (is (response/anomaly-map? result))
-      (is (= :anomalies/not-found (:anomaly/category result)))
-      (is (= "no-such-handle" (:handle result))))))
-
-(deftest publish-returns-anomaly-on-unknown-handle-test
-  (testing "do-publish returns an anomaly with :handle when handle is missing"
-    (let [result (impl/do-publish "no-such-handle" [] {})]
-      (is (response/anomaly-map? result))
-      (is (= :anomalies/not-found (:anomaly/category result)))
-      (is (= "no-such-handle" (:handle result))))))
+(use-fixtures :each
+  (fn [f]
+    (setup-test-files)
+    (try (f) (finally (cleanup-test-files)))))

@@ -147,6 +147,13 @@
       (sandbox/remote-branch-sha! exec "env-1" "feat/test" {:workdir "/repo"})
       (is (= ["/repo" "/repo" "/repo"] @seen)))))
 
+;; ============================================================================
+;; remote-branch-sha! tests
+;; ============================================================================
+(def ^{:stratum 0} ^:private origin-url-response
+  "What the get-url checks of `remote-branch-sha!` read: one origin URL."
+  {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} create-pr-lookups-run-where-gh-runs-test
@@ -287,6 +294,25 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} remote-branch-sha-reads-the-exact-ref-test
+  (testing "a decoy ref listed before the branch: the branch's own sha"
+    (let [[exec _] (create-mock-executor
+                    :responses {"ls-remote" {:exit-code 0 :stderr ""
+                                             :stdout (str "decoy\trefs/heads/a/refs/heads/main\n"
+                                                          "real\trefs/heads/main\n")}}
+                    :default-response origin-url-response)
+          r (sandbox/remote-branch-sha! exec "env-1" "main" {})]
+      (is (:success? r))
+      (is (= "real" (:sha r)))))
+  (testing "only a decoy ref: the branch does not exist"
+    (let [[exec _] (create-mock-executor
+                    :responses {"ls-remote" {:exit-code 0 :stderr ""
+                                             :stdout "decoy\trefs/heads/a/refs/heads/main\n"}}
+                    :default-response origin-url-response)
+          r (sandbox/remote-branch-sha! exec "env-1" "main" {})]
+      (is (:success? r))
+      (is (nil? (:sha r))))))
+
 ;; ============================================================================
 ;; check-gh-auth! tests
 ;; ============================================================================
@@ -404,16 +430,6 @@
         (is (clojure.string/includes? cmd "mkdir -p"))
         ;; Should contain base64 decode
         (is (clojure.string/includes? cmd "base64 -d"))))))
-
-;; ============================================================================
-;; delete-file! tests
-;; ============================================================================
-(deftest ^{:stratum 2} delete-file-command-test
-  (testing "delete-file! issues rm -f command"
-    (let [[exec cmds] (create-mock-executor)]
-      (sandbox/delete-file! exec "env-1" "src/old.clj")
-      (is (= 1 (count @cmds)))
-      (is (clojure.string/includes? (first @cmds) "rm -f")))))
 
 ;; ============================================================================
 ;; stage-files! tests
@@ -600,35 +616,6 @@
           "error surfaces the gh pr view resolution failure, not the create error"))))
 
 ;; ============================================================================
-;; write-and-stage-files! tests
-;; ============================================================================
-(deftest ^{:stratum 2} write-and-stage-files-success-test
-  (testing "write-and-stage-files! processes all code artifacts"
-    (let [[exec cmds] (create-mock-executor)
-          code-artifacts [{:code/files [{:action :create :path "src/a.clj" :content "(ns a)"}
-                                        {:action :modify :path "src/b.clj" :content "(ns b)"}
-                                        {:action :delete :path "src/old.clj"}]}]
-          result (sandbox/write-and-stage-files! exec "env-1" code-artifacts)]
-      (is (:success? result))
-      (is (= 1 (get-in result [:metrics :files-written])))
-      (is (= 1 (get-in result [:metrics :files-modified])))
-      (is (= 1 (get-in result [:metrics :files-deleted])))
-      (is (= 3 (get-in result [:metrics :total-operations])))
-      ;; Should have: write, write, delete, stage = 4 commands
-      (is (= 4 (count @cmds)))
-      ;; Last command should be path-specific git add
-      (is (= "git add 'src/a.clj' 'src/b.clj' 'src/old.clj'" (last @cmds))))))
-
-(deftest ^{:stratum 2} write-and-stage-files-failure-test
-  (testing "write-and-stage-files! reports errors from failed operations"
-    (let [[exec _cmds] (create-mock-executor
-                        :default-response {:exit-code 1 :stdout "" :stderr "permission denied"})
-          code-artifacts [{:code/files [{:action :create :path "src/a.clj" :content "(ns a)"}]}]
-          result (sandbox/write-and-stage-files! exec "env-1" code-artifacts)]
-      (is (not (:success? result)))
-      (is (seq (:errors result))))))
-
-;; ============================================================================
 ;; push-branch! HTTPS fallback tests
 ;; ============================================================================
 (deftest ^{:stratum 2} push-branch-success-test
@@ -686,22 +673,6 @@
     (let [[exec _cmds] (create-mock-executor)]
       (assert-rejected-path
        (sandbox/write-file! exec "env-1" "src/a;rm -rf /;b.clj" "evil")
-       :shell-injection
-       #"Shell injection rejected"))))
-
-(deftest ^{:stratum 2} delete-file-rejects-path-traversal-test
-  (testing "delete-file! returns failure on path containing .. segment"
-    (let [[exec _cmds] (create-mock-executor)]
-      (assert-rejected-path
-       (sandbox/delete-file! exec "env-1" "../etc/shadow")
-       :path-traversal
-       #"Path traversal rejected"))))
-
-(deftest ^{:stratum 2} delete-file-rejects-single-quote-injection-test
-  (testing "delete-file! returns failure on path containing single-quote (shell injection)"
-    (let [[exec _cmds] (create-mock-executor)]
-      (assert-rejected-path
-       (sandbox/delete-file! exec "env-1" "src/a' || rm -rf /;b.clj")
        :shell-injection
        #"Shell injection rejected"))))
 

@@ -1,0 +1,6 @@
+;; The hosted authority's readiness probe: how long a caller waits for its
+;; answer, how long it retries a busy ledger, and the pause between retries.
+{:worker-model/readiness
+ {:readiness/wait-ms 1000
+  :readiness/retry-budget-ms 750
+  :readiness/retry-pause-ms 25}}

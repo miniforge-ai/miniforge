@@ -19,9 +19,11 @@
   "An in-memory provider for contract tests and fake-backed pilots. Options
    inject faults: `:fake/fail-step` stops provisioning at that step after
    the earlier ones apply, `:fake/uncertain-deletes?` leaves deletes
-   unconfirmed, `:fake/probe-failures` fails the live probe, `:fake/exec-fn`
+   unconfirmed, `:fake/probe-failures` fails the live probe, which first
+   calls `:fake/probe-fn` with the request when given, `:fake/exec-fn`
    scripts exec results, `:fake/omit-uid?` creates the namespace but never
-   reports its UID, `:fake/uncertain-steps?` reports the steps it applied as
+   reports its UID, `:fake/workload-uid` supplies a workload create receipt,
+   `:fake/uncertain-steps?` reports the steps it applied as
    uncertain, and `:fake/recreated-after-provision?` has an outside actor
    recreate it at once, and `:fake/no-steps?` answers cancel and delete with
    no steps. A namespace that already exists fails its create, as an API
@@ -45,7 +47,9 @@
 (defrecord ^{:stratum 0} FakeProvider [state opts]
   protocol/EnvironmentProvider
   (capabilities [_] (get opts :fake/capabilities world/default-capabilities))
-  (probe [_ _request] (get opts :fake/probe-failures []))
+  (probe [_ request]
+    (when-let [probed (:fake/probe-fn opts)] (probed request))
+    (get opts :fake/probe-failures []))
   (provision! [_ target _request]
     (let [walked (world/walk-steps (:fake/fail-step opts))
           fresh (str (random-uuid))
@@ -55,6 +59,7 @@
           reported (if (:fake/uncertain-steps? opts) :outcome/uncertain :outcome/applied)]
       (when (and uid (:fake/recreated-after-provision? opts)) (swap! state world/recreated (:target/namespace target)))
       {:provision/uid (when-not (:fake/omit-uid? opts) uid)
+       :provision/workload-uid (:fake/workload-uid opts)
        :provision/steps (cond-> (mapv #(world/step % reported) applied)
                           failed (conj (world/step failed :outcome/failed)))}))
   (observe [_ target]
@@ -78,6 +83,18 @@
           [before _] (swap-vals! state world/delete target uncertain?)]
       (when-not (:fake/no-steps? opts)
         {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]})))
+
+  protocol/NamespaceKeyProvider
+  (revoke-key! [_ target]
+    (let [updated (swap! state world/revoked target)]
+      (if (world/live updated target) :outcome/applied :outcome/uncertain)))
+
+  protocol/ModelObservationProvider
+  (observe-model-target [this target timeout-ms]
+    (let [result (protocol/observe this target)]
+      (if-let [interpose! (:fake/model-observe! opts)]
+        (interpose! result timeout-ms)
+        result)))
 
   protocol/ReadinessProvider
   (observe-state [_ target timeout-ms]
@@ -103,6 +120,9 @@
    generation, as an outside actor reusing the name would."
   [provider namespace]
   (swap! (:state provider) world/recreated namespace))
+
+(defn ^{:stratum 0} key-revoked? [provider namespace]
+  (true? (get-in @(:state provider) [namespace :key-revoked?])))
 
 (defn ^{:stratum 0} commands
   "Every command exec'd in `namespace`, in order."

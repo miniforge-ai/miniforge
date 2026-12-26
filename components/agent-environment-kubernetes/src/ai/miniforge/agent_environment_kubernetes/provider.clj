@@ -22,9 +22,11 @@
    the cluster and namespace UID the handle names, and the profile for exec,
    file and check calls; an unreadable namespace is an anomaly, never absent.
    For the readiness judge it reads the namespace's objects in one list and
-   runs checks in the workload container."
+   runs TCP and HTTP checks in check pods, command checks in the workload
+   container; a cancel also deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
    [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.files :as files]
@@ -34,10 +36,16 @@
    [ai.miniforge.agent-environment-kubernetes.observation :as observation]
    [ai.miniforge.agent-environment-kubernetes.readiness :as readiness]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment-kubernetes.termination :as termination]
+   [ai.miniforge.agent-environment-kubernetes.worker-guard :as guard]
+   [ai.miniforge.agent-environment-kubernetes.workload :as workload]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -69,9 +77,10 @@
                        {:target target :namespace/profile (:namespace/profile known)}))
 
 (defn- ^{:stratum 0} on-namespace
-  "`target` with its namespace's own UID, as manifests and file calls take it."
-  [target bound]
-  (assoc target :target/uid (:handle/namespace-uid bound)))
+  "`target` with its namespace's own UID, as manifests and file calls take it, and the isolation level `known`, the
+   namespace as read, records, which a check pod is labelled and placed for."
+  [target bound known]
+  (assoc target :target/uid (:handle/namespace-uid bound) :target/isolation (:namespace/isolation known)))
 
 (defn- ^{:stratum 0} workload-exec
   [run placed argv stdin]
@@ -116,31 +125,27 @@
     (or (nil? created) (cluster/refused? created) (cluster/unsent? created)) :outcome/failed
     :else :outcome/uncertain))
 
-(defn- ^{:stratum 0} pod-steps
-  "Bind the provider's pod access in the namespace `placed` names, then,
-   once bound, create the pod there. Once it is created, wait up to the
-   ready timeout and add the readiness steps from a read after the wait,
-   whose exit is not trusted."
-  [settings run isolation placed request]
-  (let [runtime (get-in settings [:kubernetes/runtimes isolation])
-        namespace (:target/namespace placed)
-        pod-name (manifests/pod-name (:target/uid placed))
-        access (cluster/create! run (manifests/pod-access-manifest placed request))
-        pod (when (cluster/ok? access) (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
-        seen (when (and pod (cluster/ok? pod))
-               (cluster/await-ready! run namespace pod-name (:kubernetes/ready-timeout-seconds settings))
-               (cluster/pod-state run namespace pod-name))]
-    (cond-> [(step/named :step/pod-access (cluster/created-outcome access))]
-      pod (conj (step/named :step/workload (cluster/created-outcome pod)))
-      seen (into (readiness/steps settings runtime (name isolation) seen)))))
+(defn- ^{:stratum 0} revoke!
+  "Delete by the verified namespace UID. Repeating an acknowledged delete succeeds."
+  [run target]
+  (let [args ["rolebinding" (room/binding-name target) "-n" (:target/namespace target) "--ignore-not-found"]
+        deleted (run (into ["delete"] (conj args "--wait=false")) nil)
+        after (when (cluster/ok? deleted) (run (into ["get"] (conj args "-o" "name")) nil))]
+    (if (and after (cluster/ok? after) (= "" (:kubectl/out after))) :outcome/applied :outcome/uncertain)))
+
+(defn ^{:stratum 0} system-now
+  "The provider's clock: the current time."
+  []
+  (Instant/now))
 
 (defn- ^{:stratum 0} capabilities-of
   "What the settings offer: each isolation level they map, and the ceilings."
   [settings]
   (let [offered (set (keys (:kubernetes/runtimes settings)))]
-    {:capabilities/provider :provider/kubernetes
-     :capabilities/isolation offered
-     :capabilities/max-limits (:kubernetes/max-limits settings)}))
+    (cond-> {:capabilities/provider :provider/kubernetes
+             :capabilities/isolation offered
+             :capabilities/max-limits (:kubernetes/max-limits settings)}
+      (room/supported? settings) (assoc :capabilities/namespace-key? true))))
 
 (defn- ^{:stratum 0} observed-state
   "What `observe` reports for a namespace read as `known`. Ready only when
@@ -149,13 +154,15 @@
    carries that same label, runs on that mapping's RuntimeClass and shows
    every declared service ready: a replacement pod labelled or placed for
    weaker isolation is never ready."
-  [settings run namespace known]
+  [settings run {:target/keys [namespace] :as target} known]
   (let [uid (:namespace/uid known)
         label (:namespace/isolation known)
         runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
         pod (when uid (cluster/pod-state run namespace (manifests/pod-name uid)))
         environment-uid (when uid (handle/environment-uid (:cluster/uid known) uid))
-        ready? (and (handle/current-profile? settings known) (readiness/ready? settings runtime label pod))]
+        ready? (and (not (:namespace/terminating? known))
+                    (handle/current-profile? settings known) (readiness/ready? settings runtime label pod)
+                    (guard/allowed? settings run target known pod))]
     {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
 
 (defn- ^{:stratum 0} namespace-read
@@ -165,12 +172,14 @@
   [settings target run placed]
   (let [namespace (:target/namespace placed)
         listed (run ["get" observation/listed-kinds "-n" namespace "-o" "json"] nil)
-        nodes (when (cluster/ok? listed) (run observation/node-query nil))]
+        nodes (when (cluster/ok? listed) (run observation/node-query nil))
+        objects (cluster/parsed listed)]
     (cond
       (not (cluster/ok? listed)) (cluster/unreadable listed)
+      (anomaly/anomaly? objects) objects
       (not (cluster/ok? nodes)) (cluster/unreadable nodes)
       :else (observation/observed-state (:target/uid target) namespace (:kubernetes/cluster-domain settings)
-                                        (observation/node-architectures (:kubectl/out nodes)) (cluster/parsed listed)))))
+                                        (observation/node-architectures (:kubectl/out nodes)) objects))))
 
 (defn- ^{:stratum 0} observe-answer
   "A namespace read's `state` as the port promises: `observe-interrupted`
@@ -192,11 +201,12 @@
     (env/port-anomaly :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})
     result))
 
-(defn- ^{:stratum 0} dispatched
-  "A call's result once it was sent into the pod, told apart from a refusal
-   before dispatch."
-  [result]
-  {:dispatched result})
+(defn- ^{:stratum 0} check-pods-outcome
+  "Applied once the check pods are gone. Failed when none was deleted: the
+   cancel refused first, `cleared` then nil, or the delete refused or never
+   started. Uncertain otherwise, as when the wait timed out with one left."
+  [cleared]
+  (if (nil? cleared) :outcome/failed (cluster/created-outcome cleared)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -226,15 +236,29 @@
    something still runs after the signal, or when the call was sent but its
    answer lost (a timeout or interrupt) or its exit unreported, since the
    signal may have gone out. Failed when the call was refused before
-   dispatch or never started, or the script itself exited with another status."
-  [stopped]
-  (let [result (:dispatched stopped)]
-    (cond
-      (or (nil? result) (cluster/unsent? result)) :outcome/failed
-      (anomaly/anomaly? result) :outcome/uncertain
-      (cluster/ok? result) :outcome/applied
-      (= still-running-exit (:kubectl/exit result)) :outcome/uncertain
-      :else :outcome/failed)))
+   dispatch (nil) or never started, or the script exited another way."
+  [result]
+  (cond
+    (or (nil? result) (cluster/unsent? result)) :outcome/failed
+    (anomaly/anomaly? result) :outcome/uncertain
+    (cluster/ok? result) :outcome/applied
+    (= still-running-exit (:kubectl/exit result)) :outcome/uncertain
+    :else :outcome/failed))
+
+(defn- ^{:stratum 1} stopped
+  "Run `argv`, which signals the workload container's processes, through
+   `run`, then delete `placed`'s check pods and wait. Each call's result."
+  [argv run placed]
+  (let [workload (workload-exec run placed argv nil)
+        check-pods (check-pod/cleared! run (:target/namespace placed))]
+    {:stop/workload workload
+     :stop/check-pods check-pods}))
+
+(defn ^{:stratum 1} observe-termination! [provider environment]
+  (if (termination/bound-environment? environment)
+    (let [budget (get-in provider [:settings :kubernetes/command-timeout-ms])]
+      (termination/observe! (runner-for provider budget :operation) environment))
+    termination/unresolved))
 
 (defn- ^{:stratum 1} guarded
   "`(f run placed)` only while a read through `run` on the target's cluster
@@ -254,12 +278,17 @@
       (not= (:handle/cluster-uid bound) (:cluster/uid known)) (cluster-mismatch target known)
       (not= (:handle/namespace-uid bound) (:namespace/uid known)) (missing target)
       (and (= :checks/profile checks) (not (handle/current-profile? settings known))) (profile-changed target known)
-      :else (f run (on-namespace target bound)))))
+      (and (= :checks/profile checks) (or (:target/placement-id target) (:namespace/placement-id known))
+           (not (:observed/ready? (observed-state settings run target known))))
+      (env/port-anomaly :anomalies.agent-environment/environment-not-ready {})
+      :else (f run (on-namespace target bound known)))))
 
-(defn- ^{:stratum 1} preflight-failures [{:keys [settings] :as provider} request]
+(defn- ^{:stratum 1} preflight-failures [{:keys [settings clock] :as provider} request]
   (let [run (runner-for provider nil)
         {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
+      (guard/unavailable? settings request) [:anomalies.agent-environment-kubernetes/invalid-settings]
+      (room/unavailable? settings request (clock)) [:anomalies.agent-environment/namespace-key-unavailable]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
@@ -271,32 +300,37 @@
    unreadable. Once the pod is created, wait up to the ready timeout and
    add the readiness steps, so a service that never passes its probe fails
    the acquire. Returns the joined UID."
-  [{:keys [settings] :as provider} target request]
+  [{:keys [settings clock] :as provider} target request]
   (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
         created (when cluster-uid (cluster/create! run (manifests/namespace-manifest target request profile)))
         uid (some-> created cluster/parsed :metadata :uid)
-        placed (when uid (assoc target :target/uid uid))
+        placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
+                                :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
-        steps (into [(step/named :step/namespace (namespace-outcome created uid))]
-                    (when placed (pod-steps settings run isolation placed request)))]
-    {:provision/uid environment-uid
-     :provision/steps steps}))
+        pod (when placed (workload/provision! settings run isolation placed request clock))
+        first-step (step/named :step/namespace (namespace-outcome created uid))]
+    (assoc pod
+           :provision/uid environment-uid
+           :provision/steps (into [first-step] (:provision/steps pod)))))
 
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names
    another cluster: an environment there is never reported absent."
-  [{:keys [settings] :as provider} target]
-  (let [run (runner-for provider nil)
-        namespace (:target/namespace target)
+  [settings target run & [verify-namespace?]]
+  (let [namespace (:target/namespace target)
         uid (:target/uid target)
         known (cluster/namespace-identity run namespace)]
     (cond
       (anomaly/anomaly? known) known
       (and uid (not= (:handle/cluster-uid (handle/parts uid)) (:cluster/uid known))) (cluster-mismatch target known)
-      :else (observed-state settings run namespace known))))
+      :else (let [seen (observed-state settings run target known)]
+              (if (and verify-namespace? (:observed/ready? seen))
+                (anomaly/let-ok [current (cluster/namespace-identity run namespace)]
+                  (assoc seen :observed/ready? (= known current)))
+                seen)))))
 
 (defn- ^{:stratum 1} deprovision
   "Delete the target's namespace only under its UID, on its cluster. A target
@@ -312,12 +346,18 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defrecord ^{:stratum 2} KubernetesProvider [settings runner]
+(defrecord ^{:stratum 2} KubernetesProvider [settings runner clock]
   protocol/EnvironmentProvider
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
-  (provision! [this target request] (provision this target request))
-  (observe [this target] (observe this target))
+  (provision! [this target request]
+    (cond
+      (guard/unavailable? settings request)
+      {:provision/uid nil :provision/steps [(step/named :step/worker-policy :outcome/failed)]}
+      (room/unavailable? settings request (clock))
+      {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
+      :else (provision this target request)))
+  (observe [this target] (observe settings target (runner-for this nil)))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile
              #(exec-result (workload-exec %1 %2 (:exec/argv command) (:exec/stdin command)))))
@@ -326,14 +366,25 @@
   (read-file [this target path]
     (or (files/scope-refusal path) (guarded this target (runner-for this nil) :checks/profile #(files/read-back %2 path %1))))
   (cancel! [this target]
-    (let [stopped (guarded this target (runner-for this nil) :checks/identity
-                           #(dispatched (workload-exec %1 %2 ["sh" "-c" cancel-script "sh" proc-root] nil)))]
-      {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome stopped))]}))
+    (let [argv ["sh" "-c" cancel-script "sh" proc-root]
+          results (guarded this target (runner-for this nil) :checks/identity (partial stopped argv))]
+      {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome (:stop/workload results)))
+                      (step/named :step/check-pods-stopped (check-pods-outcome (:stop/check-pods results)))]}))
   (deprovision! [this target] (deprovision this target))
+
+  protocol/ModelObservationProvider
+  (observe-model-target [this target timeout-ms]
+    (let [deadline (kubectl/deadline-in timeout-ms)]
+      (observe-answer (observe settings target (runner-for this timeout-ms :operation) true) timeout-ms deadline)))
+
+  protocol/NamespaceKeyProvider
+  (revoke-key! [this target]
+    (guarded this target (runner-for this nil) :checks/identity revoke!))
 
   ;; A read of the namespace ends within its budget, all its calls on one
   ;; deadline. A check is stopped in the pod at its timeout; its call, the
-  ;; identity read included, may take `:kubernetes/check-grace-ms` longer.
+  ;; identity read included, may take `:kubernetes/check-grace-ms` longer,
+  ;; and `:kubernetes/check-start-ms` more for a check run in a pod of its own.
   protocol/ReadinessProvider
   (observe-state [this target timeout-ms]
     (let [deadline (kubectl/deadline-in timeout-ms)]
@@ -341,5 +392,5 @@
                                (partial namespace-read settings target))
                       timeout-ms deadline)))
   (run-check! [this target check timeout-ms]
-    (check-answer (guarded this target (runner-for this (+ timeout-ms (:kubernetes/check-grace-ms settings)) :operation)
-                           :checks/profile #(checks/ran %1 %2 check timeout-ms)))))
+    (check-answer (guarded this target (runner-for this (checks/call-ms settings check timeout-ms) :operation)
+                           :checks/profile #(checks/ran settings %1 %2 check timeout-ms)))))

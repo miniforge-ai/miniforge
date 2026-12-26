@@ -88,8 +88,11 @@
     :then {:delivery #{:delivered}}}
    ;; A control is applied once its effect shows in the run's state.
    {:id   :applied-cancel-means-cancelled
-    :if   {:control {:kind :cancel :states #{:applied :verified}}}
+    :if   {:control {:kind :cancel :states #{:applied :verified} :provider-backed? false}}
     :then {:execution #{:cancelled}}}
+   {:id   :provider-cancel-needs-terminal-execution
+    :if   {:control {:kind :cancel :states #{:applied :verified} :provider-backed? true}}
+    :then {:execution #{:cancelled :completed :failed}}}
    {:id   :applied-approval-means-accepted
     :if   {:control {:kind :acceptance-decision :decision :approve :states #{:applied :verified}}}
     :then {:domain #{:accepted :published}}}

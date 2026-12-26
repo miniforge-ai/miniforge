@@ -37,6 +37,7 @@
    [ai.miniforge.llm.model-registry :as model-registry]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-args :as cli-args]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -71,8 +72,12 @@
   prompts/build-messages-prompt)
 
 (def ^{:stratum 0} capsule-exec-fn
-  "Alias of `completion/capsule-exec-fn`."
-  completion/capsule-exec-fn)
+  "Alias of `capsule-exec/capsule-exec-fn`."
+  capsule-exec/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "Alias of `capsule-exec/capsule-stream-exec-fn`."
+  capsule-exec/capsule-stream-exec-fn)
 
 (def ^{:stratum 0} claude-args
   "Alias of `cli-args/claude-args`."
@@ -81,6 +86,10 @@
 (def ^{:stratum 0} claude-mcp-allowlist-string
   "Alias of `cli-args/claude-mcp-allowlist-string`."
   cli-args/claude-mcp-allowlist-string)
+
+(def ^{:stratum 0} codex-abilities
+  "Alias of `cli-args/codex-abilities`."
+  cli-args/codex-abilities)
 
 (def ^{:stratum 0} codex-args
   "Alias of `cli-args/codex-args`."
@@ -606,7 +615,7 @@
    - `:env`    — entries added to the agent environment"
   ([cmd] (default-exec-fn cmd {}))
   ([cmd {:keys [stdin workdir env]}]
-   (let [timeout-ms 600000
+   (let [timeout-ms (completion/default-exec-timeout-ms)
          process (start-capture-process! cmd {:stdin stdin
                                               :workdir workdir
                                               :env env})]
@@ -619,8 +628,7 @@
         {:keys [streaming? cmd]} backend-config
         progress-monitor (or (:progress-monitor request)
                              (pm/create-progress-monitor
-                              {:stagnation-threshold-ms (stream-exec/default-stagnation-threshold-ms)
-                               :max-total-ms (stream-exec/default-max-total-ms)}))]
+                              {:max-total-ms (stream-exec/default-max-total-ms)}))]
 
     ;; Handle HTTP backends
     (if (= cmd "http")

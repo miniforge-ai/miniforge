@@ -172,11 +172,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} parse-test-output [output exit-code]
+(defn ^{:stratum 2} parse-test-output
+  "Parse a test run's output. A test summary wins over a runner's no-work
+   line: a multi-command run can print both, and the summary counts the
+   tests that ran."
+  [output exit-code]
   (cond
-    (re-find #"(?i)No changed bricks|nothing to test" output) (parse-no-tests output exit-code)
     (re-find #"test result:" output) (parse-cargo output exit-code)
     (clojure-summary? output) (parse-clojure output exit-code)
+    (re-find #"(?i)No changed bricks|No changed or affected projects|nothing to test" output) (parse-no-tests output exit-code)
     :else (parse-unsummarized output exit-code)))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]

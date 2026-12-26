@@ -36,7 +36,7 @@
   {:phase :implement
    ;; :lint runs the linters the repo declares in .miniforge/config.edn
    ;; (its pre-commit lint, which hook-free task commits skip).
-   :gates [:syntax :lint :no-secrets]
+   :gates [:syntax :load :lint :no-secrets]
    ;; Self-repair on failure: a gate-denied implement re-enters with the
    ;; denial's structured errors in its prompt instead of dying
    ;; :exhausted. Bounded by max-consecutive-phase-retries (3) before
@@ -44,10 +44,17 @@
    :on-fail :implement
    :budget {:tokens 50000}}
   {:phase :verify
-   :on-fail :implement}
+   :on-fail :implement
+   ;; When one task's branch holds all of the tasks' work, that task has
+   ;; already verified the tree this phase would check.
+   :skip-after-dag? :one-task}
+  ;; When the plan's tasks opened their own pull requests, each task has
+  ;; already reviewed and released its work: the run skips these two.
   {:phase :review
-   :on-fail :implement}
-  {:phase :release}
+   :on-fail :implement
+   :skip-after-dag? true}
+  {:phase :release
+   :skip-after-dag? true}
   {:phase :observe}
   {:phase :done}]
 

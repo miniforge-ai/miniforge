@@ -42,6 +42,7 @@
   :checkpoint/read-failed    "Checkpoint file {path} could not be read: {error}"
   :checkpoint/no-record      "it holds no checkpoint record"
   :checkpoint/unreadable     "The checkpoint for run {run-id} cannot be restored. {files}"
+  :checkpoint/recovery-source-refused "The committed checkpoint could not be verified for recovery."
   :checkpoint/newer-format   "Checkpoint file {path} was written in checkpoint format {version}; this miniforge reads up to format {supported}. Resume it with a newer miniforge."
 
   ;; Event publishing warnings
@@ -122,15 +123,16 @@
 
   ;; DAG run failure, with each failed task's message
   :dag/tasks-failed           "Parallel task execution failed: {reasons}"
+  :dag/delivered-phase-failed "Phase {phase} failed after the plan's tasks opened their own pull requests, which the run cannot change, so the run ends here: {reason}"
+  :dag/delivered-phase-ended  "Phase {phase} failed after the plan's tasks opened their own pull requests. The run cannot change those pull requests, so it ends here."
   :dag/task-failure           "task {task-id}: {message}"
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
-
-  ;; DAG sub-worktree sync into the parent worktree
-  :dag.sync/git-failed
-  "Could not list a DAG sub-worktree's changes: git {args} exited {exit}"
-  :dag.sync/apply-failed
-  "Could not apply a DAG sub-worktree's changes to the parent worktree"
+  :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"
+  :dag/combined-does-not-apply "The tasks' combined changes do not apply to the run's checkout, which is left as it was: {error}"
+  :dag/combined-landing-failed "Could not copy the tasks' combined changes into the run's checkout: {error}"
+  :dag/combined-submodule-change "The tasks' combined changes move the submodule revision of {paths}, which cannot land uncommitted; the run's checkout is left as it was."
+  :dag/combined-unavailable   "Phases after the plan's tasks check the run's checkout without the work of {tasks}: those tasks finished in an earlier attempt, so this run has no branch for them."
 
   ;; Configurable workflow execution
   :configurable/missing-phase-handler
@@ -149,8 +151,6 @@
   :phase/agent-failed-phase  "Agent failed in phase {phase}"
 
   ;; Supervision
-  :supervision/unsupported-supervisor
-  "Unsupported workflow supervisor id: {supervisor-id}"
   :supervision/terminal-state
   "Cannot transition from terminal state: {state}"
   :supervision/invalid-state
@@ -159,6 +159,8 @@
   "Guard function rejected supervision transition"
   :supervision/invalid-transition
   "No supervision transition defined for [{state} {event}]"
+
+  :resume/controller-required "The host cannot establish a local run from this history. Use the workflow controller."
 
   ;; Execution mode
   :governed/no-capsule      "No capsule executor available for governed workflow"
@@ -189,7 +191,11 @@
   :env/acquisition-failed   "Environment acquisition failed: {error}"
   :env/governed-required    "Refused: the config requires governed execution ([:execution :require-governed?]), and workflow {workflow-id} would run locally. DAG child tasks, resumed runs and other runs that do not carry the governed mode are refused too."
   :env/network-access-local-only "Refused: workflow {workflow-id} runs governed, and its LLM client gives the Codex agent network access ([:llm :codex :network-access?] is true). That setting applies to local runs only."
+  :env/not-an-executor     "Refused: workflow {workflow-id} was handed an :executor that is not a TaskExecutor ({executor}). Its phases could not run or persist their work through it."
+  :env/skip-conflict        "Refused: workflow {workflow-id} was asked to run without an execution environment (:skip-environment?), but {option} needs one."
   :env/release-failed       "Environment release failed: {error}"
+  :env/open-egress          "Governed capsule {capsule} has open egress: its network is not restricted, so it can reach any host."
+  :env/egress-unconfirmed   "Governed capsule {capsule} does not report its egress, so it could not be confirmed as restricted: it may reach any host."
   :env/persist-message      "{phase} phase completed"
   :env/persist-failed       "Workspace persist failed: {error}"
   :env/persist-skipped      "Workspace persist skipped at {phase}: {reason}"

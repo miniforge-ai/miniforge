@@ -53,6 +53,33 @@
   [name-key entry-name entries]
   (some #(when (= entry-name (get % name-key)) %) entries))
 
+(deftest ^{:stratum 0} test-a-check-pod-is-no-evidence
+  (let [labelled {:miniforge.ai/readiness-check "true"}
+        check-pod {:kind "Pod" :metadata {:name "check-1" :labels labelled} :status {:phase "Failed"}}
+        other {:kind "Pod" :metadata {:name "app" :labels {:miniforge.ai/readiness-check "false"}} :status {:phase "Failed"}}
+        db {:kind "StatefulSet" :metadata {:name "db" :uid "s1" :generation 1}
+            :spec {:replicas 1} :status {:observedGeneration 1 :replicas 1 :updateRevision "r1"}}
+        db-pod {:kind "Pod"
+                :metadata {:name "db-0" :labels (assoc labelled :controller-revision-hash "r1")
+                           :ownerReferences [{:kind "StatefulSet" :uid "s1" :controller true}]}
+                :status {:conditions fx/ready-conditions}}
+        read #(mapv (juxt :workload/name :workload/ready (comp (partial mapv :pod/name) :workload/pods))
+                    (:observed/workloads (observation/observed-state "c/n" "mf-env-a" "cluster.local" {} {:items %})))]
+    (testing "a pod labelled as a readiness check no controller owns → left out; one without that label → read"
+      (is (= [["app" 0 ["app"]]] (read [check-pod other]))))
+    (testing "the label on a pod a controller owns does not take it from its workload"
+      (is (= [["db" 1 ["db-0"]]] (read [db db-pod]))))
+    (let [by-namespace {:kind "Namespace"
+                        :uid "n1"
+                        :controller true}
+          by-config-map {:kind "ConfigMap"
+                         :uid "c1"}
+          owned #(assoc-in %1 [:metadata :ownerReferences] [%2])]
+      (testing "a Namespace as controller → the provider's own pod still read alone, its check pod still left out"
+        (is (= [["app" 0 ["app"]]] (read [(owned check-pod by-namespace) (owned other by-namespace)]))))
+      (testing "an owner not marked as controller → the pod still read alone"
+        (is (= [["app" 0 ["app"]]] (read [(owned other by-config-map)])))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} verdict-for

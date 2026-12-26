@@ -18,30 +18,34 @@
 (ns ai.miniforge.caller-identity.reference.directory
   "The reference adapter's static directory: callers to the principals they may act for,
    principals to their one tenant, and principals to the run actions they may take on
-   their own runs and on any run in their tenant. Not the production identity model."
+   their own runs and on any run in their tenant, for runs of the workflows their grants
+   name. Not the production identity model."
   (:require
+   [ai.miniforge.caller-identity.reference.edn :as reference-edn]
+   [ai.miniforge.caller-identity.reference.request :as request]
    [ai.miniforge.caller-identity.refusal :as refusal]
    [ai.miniforge.caller-identity.schema :as schema]
    [ai.miniforge.tenancy.interface :as tenancy]
-   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [malli.core :as m]
-   [malli.error :as me]
-   [slingshot.slingshot :refer [throw+ try+]])
-  (:import
-   [java.io PushbackReader]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} Directory
-  "CLOSED. Tenants and members are keyed by id, callers by caller id."
+  "CLOSED. Tenants and members are keyed by id, callers by caller id. A member's grants
+   hold only on runs of the workflows `:member/workflows` names by id, every version.
+   `:directory/signing-keys` holds each caller's request-signing key, no two alike, which
+   only the signed-request adapter reads; the directory file is then a secret."
   [:map {:closed true}
    [:directory/tenants [:map-of :uuid tenancy/Tenant]]
    [:directory/members [:map-of :uuid [:map {:closed true}
                                        [:member/principal tenancy/Principal]
                                        [:member/own-runs [:set schema/Action]]
-                                       [:member/tenant-runs [:set schema/Action]]]]]
-   [:directory/callers [:map-of schema/NonBlank [:set :uuid]]]])
+                                       [:member/tenant-runs [:set schema/Action]]
+                                       [:member/workflows [:set schema/NonBlank]]]]]
+   [:directory/callers [:map-of schema/NonBlank [:set :uuid]]]
+   [:directory/signing-keys {:optional true} [:map-of schema/NonBlank request/SigningKey]]])
 
 (defn- ^{:stratum 0} mismatched-ids [id-path entries]
   (vec (for [[k v] entries :when (not= k (get-in v id-path))] k)))
@@ -52,6 +56,11 @@
 (defn ^{:stratum 0} tenant-id-of [member]
   (get-in member [:member/principal :principal/tenant-id]))
 
+(defn- ^{:stratum 0} shared-keys
+  "Count callers sharing a signing key."
+  [keys-held]
+  (reduce + (filter #(< 1 %) (vals (frequencies keys-held)))))
+
 ;; A local file only, never a URL. It holds exactly one EDN value: a second form, whole or
 ;; truncated, is refused, so an edit appended to the file is never silently ignored.
 ;; Whitespace and comments may follow. `Object` also matches ex-info under try+; an Error
@@ -61,34 +70,54 @@
                      (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory
                                       (assoc data :path (str path))))]
     (try+
-     (with-open [reader (PushbackReader. (io/reader (io/file path)))]
-       (let [end (Object.)
-             value (edn/read reader)]
-         (if (identical? end (edn/read {:eof end} reader))
-           value
-           (unreadable {:problem :directory/more-than-one-form}))))
+     (if-let [[value] (reference-edn/read-form (io/file path))]
+       value
+       (unreadable {:problem :directory/more-than-one-form}))
      (catch Error _ (throw+))
-     (catch Object _ (unreadable {:message (ex-message (:throwable &throw-context))})))))
+     (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
+     ;; Not the reader's message: it can quote the text it stopped at, a signing key included.
+     (catch Object _ (unreadable {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} reference-problems [{:directory/keys [tenants members callers]}]
+(defn- ^{:stratum 1} redacted
+  "Name only declared top-level fields. An unknown field or root error is :directory/entry."
+  [explained]
+  (let [fields (into #{} (map first) (m/entries Directory))]
+    (into {} (map (fn [{[field] :in}]
+                    [(get fields field :directory/entry) [:directory/malformed]]))
+          (:errors explained))))
+
+(defn- ^{:stratum 1} reference-problems [{:directory/keys [tenants members callers signing-keys]}]
   (let [tenant-keys (mismatched-ids [:tenant/id] tenants)
         member-keys (mismatched-ids [:member/principal :principal/id] members)
         member-tenants (undefined tenants (map tenant-id-of (vals members)))
-        delegated (undefined members (mapcat seq (vals callers)))]
-    (into {} (filter (comp seq val))
-          {:tenant/key-not-id tenant-keys
-           :member/key-not-id member-keys
-           :member/undefined-tenant member-tenants
-           :caller/undefined-principal delegated})))
+        delegated (undefined members (mapcat seq (vals callers)))
+        keys-held (vals (select-keys signing-keys (keys callers)))
+        shared (shared-keys keys-held)
+        zero (count (filter #{request/zero-key} keys-held))
+        keyed (undefined callers (keys signing-keys))]
+    (cond-> (into {} (filter (comp seq val))
+                  {:tenant/key-not-id tenant-keys
+                   :member/key-not-id member-keys
+                   :member/undefined-tenant member-tenants
+                   :caller/undefined-principal delegated})
+      ;; Counted, not named: a mistake can put a signing key where a caller id goes.
+      (pos? shared) (assoc :signing-key/shared shared)
+      (pos? zero) (assoc :signing-key/zero zero)
+      (seq keyed) (assoc :signing-key/undefined-callers (count keyed)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} validate [candidate]
-  (let [problems (or (some-> (m/explain Directory candidate) me/humanize)
+  (let [problems (or (some-> (m/explain Directory candidate) redacted)
                      (not-empty (reference-problems candidate)))]
     (if problems
       (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-directory
                        {:problems problems})
       candidate)))
+
+(comment
+  (validate {:directory/tenants {} :directory/members {} :directory/callers {}})
+  (validate {:directory/tenants {} :directory/members {} :directory/callers {"app-a" #{(random-uuid)}}})
+  (read-edn "directory.edn"))

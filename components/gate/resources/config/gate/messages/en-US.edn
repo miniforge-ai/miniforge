@@ -61,15 +61,15 @@
 
   ;; Lint gate — a declared linter outlived its deadline
   :lint/timed-out
-  "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped. Output before the stop:\n{output}"
+  "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped.\n{output}"
 
   ;; Lint gate — the run was interrupted (the phase is stopping)
   :lint/interrupted
   "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
 
-  ;; Lint gate — the declared command could not start where the checkout is
+  ;; Lint gate — the declared command could not start where the checkout is, or its capsule was lost
   :lint/not-started
-  "The repository's {linter} check (`{command}`) could not start in this environment.\n{output}"
+  "The repository's {linter} check (`{command}`) could not start, or was cut off, in this environment.\n{output}"
 
   ;; Lint gate — output past the per-denial limit was dropped
   :lint/output-cut
@@ -106,6 +106,14 @@
   ;; Lint gate — required lint, and changed files no declared linter covers
   :lint/uncovered
   "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
+
+  ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
+  :lint/base-findings
+  "The repository's {linter} check reports findings on files this change touches, but the task's base commit reports each of them at least as often, so they do not block this change:\n{output}"
+
+  ;; Lint gate — the base's own findings, after the ones it lacks
+  :lint/base-had
+  "The task's base commit already reports these on the same files. They do not block; only the findings above, which the base lacks, do:\n{output}"
 
   ;; Review-approved gate — verdict not approved (carries the decision read)
   :review/not-approved
@@ -180,6 +188,14 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings on code the change left as the base had it
+  :policy-pack/pre-existing
+  "Already in the base, on lines this change leaves alone, so not blocking: {message} ({sites})"
+
+  ;; Policy-pack gate — a finding scope setting it does not know
+  :policy-pack/unknown-finding-scope
+  "Unknown policy judge finding scope {value} at [:governance :policy-judge :policy-judge/finding-scope]; use :edited-lines or :edited-forms."
+
   ;; Policy-pack gate — judge findings the judge graded :minor
   :policy-pack/graded-minor
   "Graded minor by the judge, so not blocking: {message} ({sites})"
@@ -222,6 +238,10 @@
 
   ;; Tests-pass gate — the change-aware test runner reported nothing to test
   :tests-pass/nothing-to-test "The test runner reported nothing to test for this change; no test ran"
+
+  ;; Tests-pass gate — the task was reported already done and no test ran
+  :tests-pass/claim-untested
+  "The task was reported already done, but the test runner ran no test for it. Add tests that show each acceptance criterion holds; another already-done report is not accepted"
 
   ;; Format capability — artifact content differs from its formatted form
   :format/not-formatted
@@ -266,6 +286,43 @@
   ;; Lint gate — registry description
   :lint/description
   "Runs the lint commands the repository declares in .miniforge/config.edn over the files a change touches"
+
+  ;; Load gate — registry description
+  :load/description
+  "Requires the Clojure namespaces a change wrote, so code that does not load fails the phase"
+
+  ;; Load gate — a written namespace failed to load; {output} is the JVM's error
+  :load/failed
+  "The written Clojure namespaces do not load:\n{output}"
+
+  ;; Load gate — the load check ran past its time bound and was stopped
+  :load/timed-out
+  "Loading the written Clojure namespaces did not finish within {timeout-ms} ms; the load check was stopped."
+
+  ;; Load gate — the JVM exited 0 before reporting, so a loaded namespace ended it
+  :load/cut-short
+  "The load check ended before it finished; a written namespace may exit the JVM when loaded:\n{output}"
+
+  ;; Load gate — the worktree is not a deps.edn project, so nothing was loaded
+  :load/no-deps
+  "The worktree has no deps.edn, so the written Clojure namespaces were not loaded."
+
+  ;; Load gate — a host run's command is not on the host's PATH, so nothing was loaded
+  :load/no-host-command
+  "`{command}` is not on this host's PATH, so the written Clojure namespaces were not loaded."
+
+  ;; Load gate — the load script's sh finds no clojure where the checkout is
+  :load/no-clojure
+  "`clojure` is not on the PATH where the checkout is, so the written Clojure namespaces could not be loaded."
+
+  ;; Load gate — a required namespace's file declares another namespace; the
+  ;; load JVM appends the {required declared} pairs
+  :load/misnamed
+  "Required namespaces whose files declare another namespace, so a later require of that one skips its own file: "
+
+  ;; Load gate — a written file sits outside the classpath, so it was not loaded
+  :load/not-on-classpath
+  "{path} is not on the {aliases} classpath, so it was not loaded."
 
   ;; Plan gate — no plan in the artifact
   :plan/no-plan

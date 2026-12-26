@@ -41,10 +41,10 @@
         (if (anomaly/anomaly? result) result (recur more))))))
 
 (defn- ^{:stratum 0} run-entry
-  "What a run's key holds: the claim and request digest it was admitted
-   for, its scope, and the run."
-  [claim-key digest scope run]
-  {:job-store/claim claim-key :job-store/request-digest digest :job-store/scope scope :job-store/run run})
+  [claim-key {:submission/keys [request-digest scope request]} run]
+  (cond-> {:job-store/claim claim-key :job-store/request-digest request-digest
+           :job-store/scope scope :job-store/run run}
+    request (assoc :job-store/request request)))
 
 (defn- ^{:stratum 0} kept-result
   "The create's result from the run entry `[stored written?]`: the run when
@@ -100,8 +100,19 @@
                      run-id (get-in claim [:submission/admission :run/id])
                      _ (listed-everywhere! store scope run-id)
                      run (job-run/admit (:submission/admission claim))
-                     kept (e/held store (e/run-key run-id) (run-entry claim-key request-digest scope run))]
+                     kept (e/held store (e/run-key run-id) (run-entry claim-key claim run))]
       (kept-result kept claim-key request-digest run-id))))
+
+(defn- ^{:stratum 1} admitted [store scope idempotency-key request-digest]
+  (let [k (e/claim-key scope idempotency-key)]
+    (anomaly/let-ok [found (e/read! store k)
+                     claim (:ledger/entry found)
+                     run-id (get-in claim [:submission/admission :run/id])
+                     answer (when run-id (e/read! store (e/run-key run-id)))]
+      (let [row (:ledger/entry answer)]
+        (when (= k (:job-store/claim row))
+          (or (history/claim-refusal claim request-digest)
+              (kept-result [row false] k request-digest run-id)))))))
 
 (defn- ^{:stratum 1} appended
   [store run-id revision event]
@@ -137,8 +148,11 @@
   (create-run! [_ submission] (created store submission))
   (read-run [_ run-id]
     (anomaly/let-ok [stored (e/stored-run store run-id)]
-      (select-keys stored [:job-store/run :job-store/scope])))
+      (select-keys stored [:job-store/run :job-store/scope :job-store/request])))
   (list-runs [_ scope] (listed-runs store scope))
   (append-event! [_ run-id revision event] (appended store run-id revision event))
   (run-history [_ run-id] (replayed-history store run-id))
-  (uncommitted-events [_ run-id] (uncommitted store run-id)))
+  (uncommitted-events [_ run-id] (uncommitted store run-id))
+  protocol/AdmissionLookup
+  (admitted-run [_ scope idempotency-key request-digest]
+    (admitted store scope idempotency-key request-digest)))

@@ -25,6 +25,7 @@
    [ai.miniforge.event-stream.messages :as msg]
    [ai.miniforge.event-stream.opsv :as opsv]
    [ai.miniforge.event-stream.opsv-draft-spec :as draft]
+   [ai.miniforge.event-stream.opsv-replay-spec :as replay]
    [ai.miniforge.event-stream.schema.opsv :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,6 +37,14 @@
 (def ^{:stratum 0} ExperimentPlanned
   "Schema for :opsv.experiment/planned."
   schema/ExperimentPlanned)
+
+(def ^{:stratum 0} RetainedExperimentPlanned
+  "Reader schema for the compatible retained planning profile, not for writes."
+  replay/ExperimentPlanned)
+
+(def ^{:stratum 0} normalize-retained-plan
+  "Canonicalize optional nil envelope fields when comparing retained planning records."
+  replay/normalize-plan)
 
 (def ^{:stratum 0} ExperimentStarted
   "Schema for :opsv.experiment/started."

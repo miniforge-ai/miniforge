@@ -22,12 +22,16 @@
    - requires `:base-ref`,
    - delegates to `scan` with `:since` populated from `:base-ref`,
    - never invokes `execute!` (the auto-fix path),
-   - returns the rendered comment vector + summary."
+   - returns the rendered comment vector + summary,
+   - fails with an anomaly when the scan refused a rule, as
+     `compliance-run!` does."
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.classify  :as classify-impl]
             [ai.miniforge.compliance-scanner.scan      :as scan-impl]
-            [ai.miniforge.compliance-scanner.execute   :as execute-impl]))
+            [ai.miniforge.compliance-scanner.execute   :as execute-impl]
+            [ai.miniforge.compliance-scanner.report    :as report-impl]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,6 +72,30 @@
                                {:base-ref "origin/main"})]
         (is (= [] comments))
         (is (zero? (:total summary)))))))
+
+(deftest ^{:stratum 0} standards-directory-that-does-not-compile-fails-review-and-run
+  (testing "pr-review and compliance-run! on a real scan of a standards directory
+            with two files of one name return the anomaly; no report is written"
+    (let [dir    (doto (java.io.File/createTempFile "cs-dup-standards" nil) (.delete) (.mkdirs))
+          writes (atom [])]
+      (try
+        (doseq [sub ["a" "b"]]
+          (let [f (java.io.File. dir (str sub "/dup.mdc"))]
+            (.mkdirs (.getParentFile f))
+            (spit f "---\ndewey: \"001\"\n---\nBody")))
+        (with-redefs [report-impl/write-report!    (fn [& args] (swap! writes conj args))
+                      report-impl/write-work-spec! (fn [& args] (swap! writes conj args))]
+          (let [path    (str dir)
+                review  (scanner/pr-review path path {:base-ref "HEAD"})
+                run     (scanner/compliance-run! path path {:rules :all})
+                refused (fn [r] (mapv :anomaly/data (get-in r [:anomaly/data :rules-refused])))]
+            (is (anomaly/anomaly? review))
+            (is (= [{:standards-dir path :duplicate-slugs ["dup"]}] (refused review)))
+            (is (anomaly/anomaly? run))
+            (is (= (refused review) (refused run)))
+            (is (empty? @writes))))
+        (finally
+          (doseq [f (reverse (file-seq dir))] (.delete f)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -130,6 +158,31 @@
                  (get-in result [:pr-review/comments 0
                                  :comment/payload :violation/pack-id])))
           (is (= 1 (get-in result [:pr-review/summary :total]))))))))
+
+(deftest ^{:stratum 2} refused-rule-fails-the-review
+  (testing "a scan that refused a rule fails the review even with findings: no
+            comments, and the anomaly carries the refusals"
+    (let [refused [(anomaly/anomaly :invalid-input "refused" {:rule/id :std/x})]]
+      (with-redefs [scan-impl/scan-repo (fn [_ _ _] (assoc fake-scan-result :rules-refused refused))]
+        (let [result (scanner/pr-review "/some/repo" ".standards" {:base-ref "origin/main"})]
+          (is (anomaly/anomaly? result))
+          (is (= :invalid-input (:anomaly/type result)))
+          (is (= refused (get-in result [:anomaly/data :rules-refused])))
+          (is (re-find #"1 refusal\(s\), so not every rule ran" (:anomaly/message result)))
+          (is (nil? (:pr-review/comments result))))))))
+
+(deftest ^{:stratum 2} refused-rule-fails-compliance-run
+  (testing "compliance-run! on a scan that refused a rule returns the anomaly and
+            writes no report"
+    (let [refused [(anomaly/anomaly :invalid-input "refused" {:rule/id :std/x})]
+          writes  (atom [])]
+      (with-redefs [scan-impl/scan-repo (fn [_ _ _] (assoc fake-scan-result :rules-refused refused))
+                    report-impl/write-report!    (fn [& args] (swap! writes conj args))
+                    report-impl/write-work-spec! (fn [& args] (swap! writes conj args))]
+        (let [result (scanner/compliance-run! "/some/repo" ".standards" {:rules :all})]
+          (is (anomaly/anomaly? result))
+          (is (= refused (get-in result [:anomaly/data :rules-refused])))
+          (is (empty? @writes)))))))
 
 (deftest ^{:stratum 2} pack-info-default
   (testing "no :pack-info supplied → default pack-id/version filled in"

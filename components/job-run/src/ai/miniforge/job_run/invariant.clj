@@ -29,9 +29,10 @@
           expected))
 
 (defn- ^{:stratum 0} control-matches?
-  [{:keys [states] :as pattern} control]
-  (let [fields (dissoc pattern :states)]
+  [{:keys [states provider-backed?] :as pattern} control]
+  (let [fields (dissoc pattern :states :provider-backed?)]
     (and (contains? states (:state control))
+         (or (nil? provider-backed?) (= provider-backed? (contains? control :control-proof)))
          (= fields (select-keys control (keys fields))))))
 
 ;------------------------------------------------------------------------------ Layer 1

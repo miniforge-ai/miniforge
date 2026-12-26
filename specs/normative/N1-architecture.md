@@ -6,8 +6,8 @@
 
 # N1 — Core Architecture & Concepts
 
-**Version:** 0.9.1-draft
-**Date:** 2026-11-04
+**Version:** 0.11.0-draft
+**Date:** 2026-12-13
 **Status:** Draft
 **Conformance:** MUST
 
@@ -1765,6 +1765,105 @@ edits and reruns. A title alone MUST NOT determine identity: distinct work may
 share a title. N5's supervisory amendment owns its display projection.
 N2 owns execution; observing or editing a projection MUST NOT authorize execution.
 
+### 2.34 Attested Workflow Run Identity
+
+A workflow definition, Work Specification (§2.33), admitted run, execution attempt and mutable machine state
+are distinct objects. A **WorkflowRunIdentity** is the immutable runtime-issued attestation of the claims
+under which a run is admitted. Its subject is the existing Workflow UUID, not a second workflow namespace.
+A controller MUST NOT derive this identity from mutable state, event projections, invocation flags or defaults.
+
+#### 2.34.1 Claims and signed representation
+
+The v1 envelope and claims map MUST be closed. All fields below are required unless stated otherwise.
+UUIDs retain their domain type. SHA-256 digests are 64 lowercase hex characters; identifiers are stable,
+nonblank values in the issuer's namespace. Instants MUST round-trip exactly through UTC `Instant.toString`.
+The decoder MUST reject duplicate keys, malformed UTF-8, extra input and ambiguous type conversions.
+Optional fields MUST be absent when inapplicable. The v1 HMAC tag is 64 lowercase hexadecimal characters.
+
+| Envelope field | Type and meaning |
+|----------------|------------------|
+| `:identity/type`, `:identity/version` | Keyword `:workflow-run`, integer `1` |
+| `:identity/issuer`, `:identity/key-id`, `:identity/issued-at` | Strings: trusted issuer, key ID, issuance instant |
+| `:identity/encoding`, `:identity/algorithm` | Keywords: versioned canonical encoding and approved signing algorithm |
+| `:identity/claims` | Closed map below |
+| `:identity/digest`, `:identity/signature` | Strings: digest and authentication tag/signature |
+
+| Claim | Type and meaning |
+|-------|------------------|
+| `:workflow/id` | UUID: logical run |
+| `:workflow/definition-id`, `:workflow/definition-version`, `:workflow/definition-digest` | Keyword, string, SHA-256: exact resolved definition, never a floating selector |
+| `:workflow/spec-digest`, `:workflow/contract-digest`, `:workflow/intent-digest` | SHA-256: exact admitted specification, execution contract and intent/input declaration |
+| `:tenant/id`, `:principal/id`, `:authority/root-id` | Tenant and originating principal UUIDs (tenancy contract); stable authority-domain string, including explicit deployment-local identities where applicable |
+| `:execution/mode`, `:execution/isolation` | Keywords: `:local`/`:host` or `:governed`/`:capsule` respectively |
+| `:execution/allowed-runtime-classes`, `:execution/constraints-digest` | Nonempty set of registered runtime-class keywords; SHA-256 of resolved isolation, network, secret-reference and resource constraints |
+| `:policy/revision`, `:policy/digest` | String and SHA-256: admitted policy baseline and retained resolved policy |
+| `:identity/recovery-of` | Closed map present if and only if recovering an attested prior run: `:workflow/id` UUID, `:workflow/identity-digest` SHA-256, `:authorization/id` string; `:checkpoint/digest` SHA-256 required when restoring checkpoint state, otherwise absent |
+
+At fresh admission the issuer MUST default to `:governed` with `:capsule` isolation. It MAY sign `:local`
+with `:host` isolation only on an explicit request that policy and task constraints permit (N11 §7).
+A verifier MUST reject a missing mode or isolation claim. Only the issuer applies the fresh admission default.
+
+The issuer MUST resolve claims from trusted admission inputs before signing, including explicit local identities.
+It MUST retain resolvable immutable snapshots of all hashed inputs in the protected domain, even for runs not
+sourced from files. This includes the target repository identity and admitted source revision where applicable.
+Digests MUST refer to exact retained bytes or a versioned canonical representation, not paths or titles.
+Raw secrets, private keys, bearer grants and credential values MUST NOT enter claims or public snapshots.
+The original principal identifies who started the run. The controller MUST authenticate and authorize each
+resuming operator separately. For recovery, verify the distinct source run, digest and explicit authorization
+against protected records. A caller cannot assert recovery by supplying a source UUID.
+
+Digest and signature MUST cover the complete envelope excluding only `:identity/digest` and
+`:identity/signature`. Compute SHA-256 and the signature over the same strict UTF-8 canonical bytes.
+The first `:miniforge/canonical-v1` profile uses the lossless runtime-signing canonical encoding at revision
+`04e700eb5a5b43f306ffcf401413ee36be118007`; implementations MUST freeze its behavior with golden vectors.
+The `:hmac-sha256` profile is permitted within one protected controller trust domain; it is not a public-key
+signature. Cross-domain verification MUST NOT expose issuance credentials to untrusted verifiers.
+Verifiers MUST select trusted keys by issuer, key ID, purpose and profile from an independent registry.
+They MUST match the expected authority root, tenant and run against protected admission records. Reject unknown
+profiles, invalid signatures and digest mismatches. Key loss MUST NOT trigger replacement issuance.
+Rotation MUST preserve trusted historical verification or the verifier MUST refuse.
+
+#### 2.34.2 Authority, attempts and record bindings
+
+The trusted controller MUST reserve the Workflow UUID and publish its identity durably, create-only, before
+acknowledging admission, creating workload clients, or acquiring execution environments. Missing or conflicting
+reserved state MUST NOT be reissued from checkpoints or events. A duplicate request MAY return the already
+committed identity after verification. A crash during reservation MUST leave the UUID unavailable for new issuance.
+The issuer MUST bind the reservation to the subject and digest atomically before returning success.
+Workloads, including same-user host agents, MUST NOT be able to sign, alter, delete or roll back trusted
+identities, keys, revocation or fence state.
+A deployment lacking this protection MUST refuse admission under this contract, including local mode. A separate
+nonconforming development runtime MUST NOT resume attested runs or represent its work as governed evidence.
+
+Each initial start or ownership-changing resume MUST have a fresh `:workflow/attempt-id` (UUID) and strictly
+increasing `:authority/fence-generation` (positive integer) within the run. An in-process pause/resume retaining
+live ownership keeps its attempt. The controller MUST durably authenticate the attempt's run/identity binding,
+current authorization and generation, and fence superseded ownership before new work is admitted. Current
+policy, grants, revocation and fencing remain separate from the signed identity; a valid identity never grants
+execution by itself. Admission and effect dispatch MUST check live authority. Ownership transfer MUST serialize
+against dispatch and full stop. No fenced attempt may start new work after the transfer commits.
+Full stop remains irreversible (N8 §3.5).
+
+A **RunBinding** is an authenticated association of one record with the run. The v1 `:record/binding` map is closed:
+
+- `:binding/type` is `:workflow-record`; `:binding/version` is `1`.
+- `:binding/record-kind` is a namespaced keyword; `:binding/record-id` is the record's canonical nonempty string ID.
+- `:binding/content-digest` is SHA-256 of the record in the declared canonical encoding, with `:record/binding`
+  absent. The owning spec defines any other seal fields excluded to avoid a hash cycle. Binary artifacts are
+  hashed over their exact bytes and the content digest is bound with their provenance metadata.
+- `:workflow/id` and `:workflow/identity-digest` identify the subject; attempt-owned records additionally require
+  `:workflow/attempt-id` and `:authority/fence-generation`. Control records not owned by an attempt omit both.
+- `:binding/issuer`, `:binding/key-id`, `:binding/encoding`, `:binding/algorithm` identify a trusted signing profile;
+  `:binding/signature` authenticates the whole binding except itself, using the encoding rules of §2.34.1.
+
+Verifiers MUST check actual content, expected subject, kind, ID and ownership, not merely compare copied digests.
+The binding type separates identity and record signatures. The issuer MUST validate the closed data shape for
+each purpose before signing. Workloads MUST NOT be able to request signatures over arbitrary values.
+Historical generations MAY verify for evidence or authorized checkpoint selection, never for live dispatch.
+Identity, key metadata and bindings MUST remain verifiable for the lifetime of dependent state and evidence.
+N2 owns execution and recovery; N3 events, N4 authorization, N6 evidence, N8 fencing, N10 effects and N11 isolation
+specialize this contract. A valid identity establishes the admitted conditions, not proof that work complied.
+
 ## 3. Three-Layer Architecture
 
 miniforge is structured as three cooperating layers:
@@ -2050,53 +2149,38 @@ All components MUST:
 
 #### 4.2.2 Polylith Stability Tagging
 
-Implementations MUST use git tags to mark stable points for Polylith test tracking.
+Implementations MUST mark Polylith's stable points with git tags, as Polylith's
+[tagging guide](https://github.com/polyfy/polylith/blob/master/doc/tagging.adoc) describes.
 
-**When to create stable tags:**
+**A commit is stable when the whole workspace is valid at it:**
 
-1. After **E2E test verification** - All integration tests pass
-2. After **dogfooding runs** - Core workflows tested in real usage
-3. Before **release candidates** - Preparing for production deployment
-4. After **major milestone completion** - Significant features fully functional
+1. All code compiles.
+2. All tests pass: every brick's, every project's integration tests and the development tests.
+3. `poly check` succeeds.
 
-**Stable tag format:**
+**Tagging:**
 
-```bash
-git tag -a stable-YYYYMMDD -m "Stable: <milestone description>"
-git push --tags
-```
+1. CI MUST tag each commit that heads a push to `main`, once every check, build and test job of its run
+   has passed.
+   The tag is `stable-ci-YYYYMMDD-<first 12 digits of the commit id>`.
+2. A tag MUST NOT be written on a commit that has not met all three conditions.
+3. A CI tag MUST NOT be moved. A commit that already has a stable tag needs no second one.
+4. Failing to write a tag MUST NOT fail the CI run. The commit is as tested either way.
+5. A person MAY add a `stable-` tag to a commit that meets the conditions.
+   `bb stable` and `bb release` write `stable-YYYYMMDD`.
+6. `workspace.edn` MUST set the `:stable` tag pattern to `^stable-.*`. Poly searches for the pattern
+   inside every tag and branch name on a commit, so an unanchored one can match a branch.
 
-Example:
+**What a stable tag is for:** `poly info`, `poly diff` and `poly test` compare with the newest stable
+tag behind `HEAD`. A pull request therefore tests the bricks and projects its own change affects.
+When the newest tag is old, every pull request also retests what main has already tested.
 
-```bash
-git tag -a stable-20260206 -m "Stable: DAG orchestration + PR lifecycle integration"
-```
+**What it is not for:** a stable tag makes no claim that a commit is ready to release. Before tagging
+a release (`vYYYY.MM.DD.N`):
 
-**DO NOT tag on every merge:**
-
-- Stable tags represent verified production-ready snapshots
-- Tagging every merge defeats incremental test tracking
-- Between stable points, `poly info` shows which components have changed since last verification
-- This enables focused testing of changed components only
-
-**Verification checklist before tagging stable:**
-
-- [ ] All `poly test` runs pass (0 failures, 0 errors)
-- [ ] Pre-commit hooks pass on all changed files
-- [ ] E2E integration tests pass
-- [ ] Dogfooding: Core workflows execute successfully in real repository
-- [ ] No known P0/P1 bugs in changed components
-
-**Stable tag lifecycle:**
-
-```text
-[Initial Commit] → [Development] → [E2E Pass] → [Dogfood Success] → [Tag Stable]
-     stable-init      stx flags       verify         verify           stable-YYYYMMDD
-                      (tests marked)                               (tests unmarked)
-```
-
-After tagging stable, `poly info` will show `s--` (stable, has tests, not marked) for
-unchanged components and `stx` only for components modified since the tag.
+- [ ] The commit is stable: its CI run on `main` passed
+- [ ] Dogfooding: Core workflows execute successfully in a real repository
+- [ ] No known P0/P1 bugs in components changed since the last release
 
 ### 4.3 OSS Component Boundaries
 
@@ -2630,6 +2714,8 @@ IDs are never reused; a withdrawn requirement is marked withdrawn, not deleted.
 | N1.DM.5 | MUST NOT | Introduce an entity in an extension spec that duplicates a §2 concept rather than specializing it (§2, standard 020). |
 | N1.DM.6 | MUST | Separate chain definition, run, step, and edge identities; retain the resolved immutable composition (§2.32). |
 | N1.DM.7 | MUST | Preserve Work Specification identity across edits and reruns, independently of titles and frozen run snapshots (§2.33). |
+| N1.DM.8 | MUST | Issue, protect and verify WorkflowRunIdentity before any execution (§2.34). |
+| N1.DM.9 | MUST | Authenticate record/attempt bindings and independently enforce current authority and monotonic fencing (§2.34). |
 
 #### Architecture and boundaries
 
@@ -2643,6 +2729,11 @@ IDs are never reused; a withdrawn requirement is marked withdrawn, not deleted.
 | N1.AR.6 | MUST | Tag every namespace with its stratum, and keep dependencies flowing one way through the strata (§3, §4). |
 
 ### 8.5 Test Obligations
+
+Identity tests MUST cover cross-runtime canonical vectors, missing or altered claims,
+unknown trust profiles, and the wrong run or tenant. Tests MUST also cover duplicate issuance,
+key loss, workload access to authority storage, swapped bindings, and dispatch under a stale generation.
+A valid old signature MUST NOT reopen a stopped run.
 
 A conformance suite MUST cover, at minimum:
 
@@ -2934,6 +3025,14 @@ N1 states the model; the gaps surface downstream.
 
 **Version History:**
 
+- 0.11.0-draft (2026-12-13): Define immutable attested workflow run identity and authenticated attempt/record
+  bindings (§2.34).
+
+- 0.10.0-draft (2026-12-13): §4.2.2 follows Polylith's tagging guide. A stable tag marks a commit where
+  the workspace compiles, all tests pass and `poly check` succeeds. CI writes one for each passing
+  commit on `main`. Previous drafts allowed a tag only after dogfooding and never on every merge.
+  Dogfooding and the P0/P1 check now precede a release tag instead. Product-owner approval is recorded
+  in SPEC_INDEX's approved contract decisions.
 - 0.9.1-draft (2026-11-04): Clarified the operator-approved separation between
   OPSV final actuation and independently authorized temporary staging experiments.
 - 0.9.0-draft (2026-10-04): Added chain definitions/runs/steps/edges and durable

@@ -20,6 +20,7 @@
    and pluggable execution backends. Nodes run to profile-defined terminal success."
   (:require
    [ai.miniforge.dag-executor.branch-registry :as branch-registry]
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.scratch-commit :as scratch-commit]
    [ai.miniforge.dag-executor.state-profile :as state-profile]
@@ -32,7 +33,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.selector :as selector]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree-impl]
    [ai.miniforge.dag-executor.protocols.impl.worktree.registry :as worktree-registry]
-   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]))
+   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]
+   [ai.miniforge.dag-executor.workspace :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,14 +70,29 @@
    its message, code and data."
   result/unwrap-anomaly)
 
+;; Workspace primitives
+(def ^{:stratum 0} ls-remote-sha
+  "Parse `git ls-remote` stdout and return the SHA for exactly
+   `refs/heads/<branch>`, or nil when no such line exists.
+
+   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
+   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
+   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
+   ignored, and so is an exact line with an empty sha. Empty or nil output
+   returns nil.
+
+   Example:
+     (ls-remote-sha \"abc123\\trefs/heads/main\\n\" \"main\") ;=> \"abc123\""
+  workspace/ls-remote-sha)
+
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
 (defmacro ^{:stratum 0} when-let-ok
-  "Sequentially bind each symbol to its expression's value. If any
-   expression returns a non-ok DAG result (i.e. `(not (ok? value))`),
-   short-circuit and return that value as the form's value. If every
-   binding produces an ok result, evaluate `body` with all bindings
-   in scope and return its value.
+  "Sequentially bind each symbol, or destructuring form, to its
+   expression's value. If any expression returns a non-ok DAG result
+   (i.e. `(not (ok? value))`), short-circuit and return that value as the
+   form's value. If every binding produces an ok result, evaluate `body`
+   with all bindings in scope and return its value.
 
    Replaces nested `(if-not (dag/ok? r) r (let [next-r ...] ...))`
    chains with a flat binding vector — see the per-codebase rule:
@@ -104,11 +121,14 @@
     (throw (IllegalArgumentException. "when-let-ok requires an even number of binding forms")))
   (let [pairs (partition 2 bindings)]
     (reduce
-     (fn [acc [sym expr]]
-       `(let [~sym ~expr]
-          (if (ai.miniforge.dag-executor.result/ok? ~sym)
-            ~acc
-            ~sym)))
+     (fn [acc [binding expr]]
+       ;; Checked under a name of its own: a destructuring form read back as
+       ;; an expression is a new map, not the result.
+       `(let [value# ~expr]
+          (if (ai.miniforge.dag-executor.result/ok? value#)
+            (let [~binding value#]
+              ~acc)
+            value#)))
      `(do ~@body)
      (reverse pairs))))
 
@@ -494,6 +514,17 @@
    See executor-execute! for full documentation."
   executor/execute!)
 
+(def ^{:stratum 0} exec-argv
+  "The host argv that runs a command in an environment as execute! does,
+   for a caller that runs the process itself. See
+   `protocols.executor/exec-argv`."
+  executor/exec-argv)
+
+(def ^{:stratum 0} copy-to!
+  "Copy a host file into an environment: [executor environment-id
+   local-path remote-path] -> result with {:copied-bytes long}."
+  executor/copy-to!)
+
 (def ^{:stratum 0} persist-workspace!
   "Persist workspace state from an execution environment."
   executor/persist-workspace!)
@@ -501,6 +532,24 @@
 (def ^{:stratum 0} restore-workspace!
   "Restore workspace state into an execution environment."
   executor/restore-workspace!)
+
+(def ^{:stratum 0} write-session-files!
+  "Write an agent session's config files read-only into an environment:
+   [executor environment-id session-id {file-name content}] -> result with
+   {:dir path-in-environment}. See `protocols.executor/write-session-files!`."
+  executor/write-session-files!)
+
+(def ^{:stratum 0} remove-session-files!
+  "Remove an agent session's config files from an environment."
+  executor/remove-session-files!)
+
+(def ^{:stratum 0} capsule-session-mount
+  "Where session files are mounted, read-only, in every task capsule."
+  capsule-paths/session-mount)
+
+(def ^{:stratum 0} capsule-home
+  "HOME in every task capsule: writable scratch space."
+  capsule-paths/home)
 
 (def ^{:stratum 0} with-environment
   "Execute a function within an acquired environment.

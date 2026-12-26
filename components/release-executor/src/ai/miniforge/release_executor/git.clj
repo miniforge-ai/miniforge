@@ -27,16 +27,22 @@
    Calls that reach a remote (git fetch, git push, gh) go through
    `shell/run-bounded`: a deadline, empty stdin, and prompts disabled, so a
    stalled connection or a credential prompt fails the call instead of
-   blocking the release phase. Local git calls use process/shell directly."
+   blocking the release phase. So do some local calls that read config,
+   which a FIFO in the config can block: the push's config listing
+   (`config-hooks-failure`) and `remote-branch-sha!`'s `git remote
+   get-url` calls (`bounded-exec!`). Other local git calls use
+   process/shell through `shell/shell-unless-interrupted`, which starts
+   nothing on an interrupted thread."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.shell :as shell]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [babashka.fs :as fs]
-   [babashka.process :as process]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -106,11 +112,71 @@
   [branch]
   (str "refs/heads/" branch ":refs/heads/" branch))
 
-(defn- ^{:stratum 0} timeout-data
-  "The :timed-out? flag and :timeout anomaly of a shell/run-bounded result,
-   to carry into a shell-failure; {} when the call did not time out."
-  [run-result]
-  (select-keys run-result [:timed-out? :anomaly]))
+(def ^{:stratum 0} pinned-object-args
+  "Global git options under which git reads the object stored under an
+   id, not a replacement, and a walk from it reaches only the parents its
+   commits record: replace refs (`refs/replace/`), the commit-graph file
+   (which also records each commit's root tree) and pack bitmaps off, and
+   git's grafts-deprecation advice off, which git prints whenever it reads
+   a graft file, /dev/null included. Used with `pinned-object-env` for the
+   fix's push and the fix loop's object reads, so both see one set of
+   objects. `cat-file` and `pack-objects` do not check stored content
+   against its id."
+  ["--no-replace-objects" "-c" "core.commitGraph=false" "-c" "pack.useBitmaps=false"
+   "-c" "advice.graftFileDeprecated=false"])
+
+(def ^{:stratum 0} pinned-object-env
+  "The environment half of `pinned-object-args`: GIT_GRAFT_FILE=/dev/null,
+   so `.git/info/grafts` gives no commit another parent."
+  {"GIT_GRAFT_FILE" "/dev/null"})
+
+(def ^{:stratum 0} store-args
+  "Global git options for a push that reads objects only from the store
+   `store-env` names: no lazy fetch of a missing object from a promisor
+   remote, in git and in the processes it starts. A git that does not
+   know the option refuses to run."
+  ["--no-lazy-fetch"])
+
+(defn- ^{:stratum 0} store-env
+  "The environment under which git, and every process it starts, reads
+   and writes objects only in `store`'s :objects directory
+   (GIT_OBJECT_DIRECTORY) and, when :shallow names a file, treats the
+   commits it lists as having no parents (GIT_SHALLOW_FILE), in place of
+   the repository's own shallow file. Git then reads the alternates
+   :objects' own info/alternates lists, and none from this process:
+   `shell/run-bounded` drops the GIT_ALTERNATE_OBJECT_DIRECTORIES it
+   inherits. Git clears both variables for a git it runs on a local
+   remote."
+  [{:keys [objects shallow]}]
+  (cond-> {"GIT_OBJECT_DIRECTORY" (str objects)}
+    shallow (assoc "GIT_SHALLOW_FILE" (str shallow))))
+
+(defn- ^{:stratum 0} commit-refspec
+  "Refspec pushing commit `sha` to the remote branch `branch`. Git
+   matches a push source against local ref names before it reads it as an
+   object id, so a branch named exactly `sha` would be pushed instead;
+   `^{commit}` matches no ref name."
+  [sha branch]
+  (str sha "^{commit}:refs/heads/" branch))
+
+(defn- ^{:stratum 0} lease-arg
+  "The push option that makes git refuse a push to the remote branch
+   `branch` unless the remote reports it at commit `expected`."
+  [branch expected]
+  (str "--force-with-lease=refs/heads/" branch ":" expected))
+
+(def ^{:stratum 0} full-commit-id
+  "A full commit id as git prints it: 40 lowercase hex digits (SHA-1) or
+   64 (SHA-256)."
+  #"[0-9a-f]{40}|[0-9a-f]{64}")
+
+(def ^{:stratum 0} config-list-timeout-ms
+  "Deadline for `config-hooks-failure`'s listing of the repository's
+   config and for `remote-branch-sha!`'s `git remote get-url` calls, from
+   config/release-executor/timeouts.edn. Each is local, but the config, or
+   a file it includes, can be a FIFO no process writes, and git waits on
+   it with no end."
+  (get timeouts-config/timeouts :release-executor/config-list-timeout-ms))
 
 ;; Generic command runner
 (defn ^{:stratum 0} exec!
@@ -120,18 +186,19 @@
    there is no command-injection surface even if an argument carries
    untrusted data. Returns {:success? bool :output string :error string}.
    An interrupt comes back as a failure with :interrupted? true and the
-   thread's interrupt flag set again, so the caller can stop.
+   thread's interrupt flag set, so the caller can stop; on a thread already
+   interrupted nothing starts (`shell/shell-unless-interrupted`).
    For ad-hoc git commands (rev-parse, diff --name-only, add, amend)."
   [worktree-path args]
   (try
-    (let [r (apply process/shell
+    (let [r (apply shell/shell-unless-interrupted
                    {:dir (str worktree-path) :out :string :err :string :continue true
                     :env (shell/local-git-env)}
                    args)]
       (if (zero? (:exit r))
         (result/shell-success {:output (str/trim (get r :out ""))})
         (result/shell-failure (str/trim (get r :err ""))
-                              {:output (str/trim (get r :out ""))})))
+                              (merge {:output (str/trim (get r :out ""))} (shell/stop-data r)))))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (result/shell-failure (.getMessage e) {:output "" :interrupted? true}))
@@ -146,7 +213,7 @@
     (let [git-args (if (= file-paths :all)
                      ["git" "add" "."]
                      (into ["git" "add"] (map str file-paths)))
-          r (apply process/shell
+          r (apply shell/shell-unless-interrupted
                    {:dir (str worktree-path)
                     :out :string
                     :err :string
@@ -155,7 +222,7 @@
                    git-args)]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") {:output (get r :out "")})))
+        (result/shell-failure (get r :err "") (merge {:output (get r :out "")} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -165,7 +232,7 @@
    Returns {:additions N :deletions N :files N} or nil on error."
   [worktree-path]
   (try
-    (let [r (process/shell
+    (let [r (shell/shell-unless-interrupted
              {:dir (str worktree-path) :out :string :err :string :continue true
               :env (shell/local-git-env)}
              "git" "diff" "--cached" "--numstat")]
@@ -187,7 +254,7 @@
    Returns {:added N :removed N} or nil on error."
   [worktree-path]
   (try
-    (let [r (process/shell
+    (let [r (shell/shell-unless-interrupted
              {:dir (str worktree-path) :out :string :err :string :continue true
               :env (shell/local-git-env)}
              "git" "diff" "--cached" "-U0")]
@@ -199,41 +266,31 @@
     (catch Exception _ nil)))
 
 (defn ^{:stratum 0} commit-changes!
-  "Commit staged changes with the given message. Optional `git-args` are
-   global git options placed before `commit`, such as
-   `[\"-c\" \"core.hooksPath=/dev/null\"]` to keep every hook from running.
-   Optional `extra-env` is merged into both git calls' environment, such
-   as `{\"GIT_INDEX_FILE\" tmp}` to commit from a temporary index.
+  "Commit staged changes with the given message.
 
    Secrets in `commit-message` are replaced with the redaction marker
    (components/redaction) before git records it: a commit is pushed and
    kept in history, so the message is written once, redacted.
 
    Returns {:success? bool :commit-sha string :error string}"
-  ([worktree-path commit-message]
-   (commit-changes! worktree-path commit-message nil))
-  ([worktree-path commit-message git-args]
-   (commit-changes! worktree-path commit-message git-args nil))
-  ([worktree-path commit-message git-args extra-env]
-   (try
-     (let [opts     (cond-> {:dir (str worktree-path) :out :string :err :string :continue true
-                             :env (shell/local-git-env)}
-                      extra-env (assoc :extra-env extra-env))
-           commit-r (apply process/shell opts
-                           "git" (concat git-args ["commit" "-m" (redaction/redact commit-message)]))]
-       (if (zero? (:exit commit-r))
-         (let [sha-r (process/shell opts "git" "rev-parse" "HEAD")]
-           (if (zero? (:exit sha-r))
-             (result/shell-success {:commit-sha (str/trim (get sha-r :out ""))
-                                    :output (get commit-r :out "")})
-             ;; The commit itself succeeded, but resolving its sha didn't — do
-             ;; NOT report shell-success with an empty/missing :commit-sha,
-             ;; which would mislead callers that expect a real sha. Surface
-             ;; the rev-parse failure instead.
-             (result/shell-failure (get sha-r :err "") {:commit-sha nil})))
-         (result/shell-failure (get commit-r :err "") {:commit-sha nil})))
-     (catch Exception e
-       (result/shell-failure (.getMessage e) {:commit-sha nil})))))
+  [worktree-path commit-message]
+  (try
+    (let [opts     {:dir (str worktree-path) :out :string :err :string :continue true
+                    :env (shell/local-git-env)}
+          commit-r (shell/shell-unless-interrupted opts "git" "commit" "-m" (redaction/redact commit-message))]
+      (if (zero? (:exit commit-r))
+        (let [sha-r (shell/shell-unless-interrupted opts "git" "rev-parse" "HEAD")]
+          (if (zero? (:exit sha-r))
+            (result/shell-success {:commit-sha (str/trim (get sha-r :out ""))
+                                   :output (get commit-r :out "")})
+            ;; The commit itself succeeded, but resolving its sha didn't — do
+            ;; NOT report shell-success with an empty/missing :commit-sha,
+            ;; which would mislead callers that expect a real sha. Surface
+            ;; the rev-parse failure instead.
+            (result/shell-failure (get sha-r :err "") (merge {:commit-sha nil} (shell/stop-data sha-r)))))
+        (result/shell-failure (get commit-r :err "") (merge {:commit-sha nil} (shell/stop-data commit-r)))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e) {:commit-sha nil}))))
 
 (defn- ^{:stratum 0} inside-worktree?
   "True when `file` resolves inside `worktree-path` after canonicalization
@@ -275,15 +332,19 @@
    already exists and holds HEAD: a retried or resumed release of the same
    run, whose branch name is fixed, carries on with the branch it made.
    Fails when the branch is missing (the create failed for another reason)
-   or does not contain HEAD (it holds other work)."
+   or does not contain HEAD (it holds other work), and with :interrupted?
+   when an interrupt kept one of its git calls from starting."
   [dir-opts branch-name base-branch create-error]
-  (let [exists?  (zero? (:exit (process/shell dir-opts "git" "rev-parse" "--verify" "--quiet"
-                                              (str "refs/heads/" branch-name))))
-        holds?   (and exists?
-                      (zero? (:exit (process/shell dir-opts "git" "merge-base" "--is-ancestor"
-                                                   "HEAD" branch-name))))
-        checkout (when holds? (process/shell dir-opts "git" "checkout" branch-name))]
+  (let [exists-r (shell/shell-unless-interrupted dir-opts "git" "rev-parse" "--verify" "--quiet"
+                                                 (str "refs/heads/" branch-name))
+        exists?  (zero? (:exit exists-r))
+        holds-r  (when exists?
+                   (shell/shell-unless-interrupted dir-opts "git" "merge-base" "--is-ancestor" "HEAD" branch-name))
+        holds?   (and exists? (zero? (:exit holds-r)))
+        checkout (when holds? (shell/shell-unless-interrupted dir-opts "git" "checkout" branch-name))
+        stopped  (first (filter :interrupted? [exists-r holds-r checkout]))]
     (cond
+      stopped       (result/shell-failure (get stopped :err "") (merge {:branch nil} (shell/stop-data stopped)))
       (not exists?) (result/shell-failure (str "Failed to create branch: " create-error)
                                           {:branch nil})
       (not holds?)  (result/shell-failure (msg/t :branch/diverged {:branch branch-name})
@@ -293,7 +354,56 @@
       :else (result/shell-failure (str "Failed to check out branch: " (get checkout :err ""))
                                   {:branch nil}))))
 
+(defn- ^{:stratum 0} repository-hook-keys
+  "The keys in `git config --list --show-scope --name-only -z` output
+   `out` that set up a hook in the repository's own config: the local and
+   worktree scopes, files they include counted, which a process that
+   writes the repository can change, unlike the user's global or system
+   config or the command line. A hook is defined (git 2.54 and later) by
+   hook.<name>.command, its program, and hook.<name>.event, the events it
+   runs on; hook.<name>.enabled can turn one back on, and the nameless
+   hook.command and hook.event count too. core.hooksPath does not turn
+   these off."
+  [out]
+  (let [repository-scopes #{"local" "worktree"}
+        hook-key          #"(?s)hook\.(?:.*\.)?(?:command|event|enabled)"]
+    (into []
+          (comp (filter (comp repository-scopes first))
+                (map second)
+                (filter (partial re-matches hook-key)))
+          (partition 2 (str/split (str out) #"\u0000")))))
+
+(defn- ^{:stratum 0} validate-store
+  "Nil when `store`'s :objects names a directory, else a shell-failure."
+  [{:keys [objects]}]
+  (when-not (and objects (fs/directory? (str objects)))
+    (result/shell-failure (msg/t :push/no-object-dir {:dir (pr-str objects)}))))
+
+(defn ^{:stratum 0} bounded-exec!
+  "`exec!` under `timeout-ms` (`shell/run-bounded`), for a local git call
+   that reads config, which a FIFO can hold with no end: a call past the
+   deadline is killed and fails with :timed-out? and its anomaly. An
+   interrupt kills it too and fails with :interrupted?, the thread's
+   interrupt flag set."
+  [worktree-path args timeout-ms]
+  (try
+    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms})
+          out (str/trim (get r :out ""))]
+      (if (zero? (:exit r))
+        (result/shell-success {:output out})
+        (result/shell-failure (str/trim (get r :err "")) (merge {:output out} (shell/stop-data r)))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e) {:output ""}))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} validate-commit-sha
+  "Nil when `sha` is a full commit id (`full-commit-id`), else a
+   shell-failure: an abbreviated id or a ref name could name another
+   commit by the time the push runs."
+  [sha]
+  (when-not (re-matches full-commit-id (str sha))
+    (result/shell-failure (msg/t :push/invalid-commit {:sha (pr-str sha)}))))
 
 (defn ^{:stratum 1} check-gh-auth!
   "Check if gh CLI is available and authenticated on the host. The optional
@@ -303,7 +413,8 @@
    inherits the ambient environment.
 
    Returns {:available? bool :authenticated? bool :user string :error string},
-   plus :timed-out? and :anomaly when `gh auth status` hit its deadline."
+   plus :timed-out? or :interrupted?, and :anomaly, when `gh auth status`
+   hit its deadline or was interrupted."
   ([] (check-gh-auth! nil))
   ([github-token]
    (try
@@ -317,13 +428,13 @@
           (let [output (get auth-r :out "")
                 user-match (re-find #"Logged in to [^\s]+ account (\S+)" output)]
             (gh-authenticated (or (second user-match) "unknown")))
-          ;; A timeout is not an auth failure: report its own message and
-          ;; carry :timed-out? / :anomaly like the other bounded calls.
+          ;; A timeout or an interrupt is not an auth failure: report its own
+          ;; message and carry its flag and :anomaly like the other bounded calls.
           (merge (gh-available-unauthenticated
-                  (if (:timed-out? auth-r)
+                  (if (some auth-r [:timed-out? :interrupted?])
                     (get auth-r :err "")
                     (str "gh not authenticated. Run: gh auth login\n" (get auth-r :err ""))))
-                 (timeout-data auth-r)))))
+                 (shell/stop-data auth-r)))))
     (catch Exception e
       (gh-unavailable (.getMessage e))))))
 
@@ -345,8 +456,8 @@
    (try
     (let [dir-opts {:dir (str worktree-path) :out :string :err :string :continue true
                     :env (shell/local-git-env)}
-          default-branch-r (process/shell dir-opts
-                                          "git" "symbolic-ref" "refs/remotes/origin/HEAD")
+          default-branch-r (shell/shell-unless-interrupted dir-opts
+                                                           "git" "symbolic-ref" "refs/remotes/origin/HEAD")
           default-branch (if (zero? (:exit default-branch-r))
                            (-> (get default-branch-r :out "")
                                str/trim
@@ -357,13 +468,16 @@
           ;; against current tips (sandbox/create-branch! fetches too).
           ;; Best-effort: a fetch failure (offline worktree) degrades to a
           ;; possibly-stale base rather than aborting the release.
-          _ (shell/run-bounded ["git" "fetch" "origin" default-branch]
-                               (gh-shell-opts worktree-path nil))
-          checkout-r (process/shell dir-opts
-                                    "git" "checkout" "-b" branch-name)]
-      (if (zero? (:exit checkout-r))
-        (result/shell-success {:branch branch-name :base-branch default-branch})
-        (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
+          fetch-r (shell/run-bounded ["git" "fetch" "origin" default-branch]
+                                     (gh-shell-opts worktree-path nil))
+          ;; An interrupt does not degrade: a checkout started on the
+          ;; interrupted thread would run on unwatched.
+          checkout-r (when-not (:interrupted? fetch-r)
+                       (shell/shell-unless-interrupted dir-opts "git" "checkout" "-b" branch-name))]
+      (cond
+        (:interrupted? fetch-r)   (result/shell-failure (get fetch-r :err "") (merge {:branch nil} (shell/stop-data fetch-r)))
+        (zero? (:exit checkout-r)) (result/shell-success {:branch branch-name :base-branch default-branch})
+        :else                      (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:branch nil})))))
 
@@ -381,7 +495,7 @@
                                 (gh-shell-opts worktree-path nil))]
        (if (zero? (:exit r))
          (result/shell-success {:output (get r :out "")})
-         (result/shell-failure (get r :err "") (timeout-data r))))
+         (result/shell-failure (get r :err "") (shell/stop-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
 
@@ -392,7 +506,7 @@
   [worktree-path base-branch]
   (when-not (validate-safe-branch-name base-branch)
     (try
-      (let [r (process/shell
+      (let [r (shell/shell-unless-interrupted
                {:dir (str worktree-path) :out :string :err :string :continue true
                 :env (shell/local-git-env)}
                "git" "rev-list" "--count" "--right-only"
@@ -410,7 +524,7 @@
   [worktree-path base-branch]
   (when-not (validate-safe-branch-name base-branch)
     (try
-      (let [r (process/shell
+      (let [r (shell/shell-unless-interrupted
                {:dir (str worktree-path) :out :string :err :string :continue true
                 :env (shell/local-git-env)}
                "git" "diff" (str "origin/" base-branch "...HEAD") "--numstat")]
@@ -432,7 +546,7 @@
   [worktree-path base-branch]
   (when-not (validate-safe-branch-name base-branch)
     (try
-      (let [r (process/shell
+      (let [r (shell/shell-unless-interrupted
                {:dir (str worktree-path) :out :string :err :string :continue true
                 :env (shell/local-git-env)}
                "git" "diff" (str "origin/" base-branch "...HEAD") "-U0")]
@@ -444,24 +558,21 @@
       (catch Exception _ nil))))
 
 (defn- ^{:stratum 1} raw-push!
-  "One `git <git-args> push -u origin <branch-refspec>` with GH_TOKEN and
-   `auth-env` (nil, or the fallback's `push-auth/retry-plan` env) injected.
-   Returns a shell-result."
-  [worktree-path branch-name github-token auth-env git-args]
+  "One `git <git-args> push <push-args>` (push-branch!: `-u origin
+   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, or the fallback's
+   `push-auth/retry-plan` env) injected. Returns a shell-result."
+  [worktree-path push-args github-token auth-env git-args]
   (try
-    (let [r (shell/run-bounded (into ["git"] (concat git-args ["push" "-u" "origin"
-                                                                (branch-refspec branch-name)]))
+    (let [r (shell/run-bounded (into ["git"] (concat git-args ["push"] push-args))
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (timeout-data r))))
-    ;; Interrupted mid-push, it may have reached origin: :interrupted?
-    ;; marks the outcome unknown, and the flag is set again.
-    (catch InterruptedException e
-      (.interrupt (Thread/currentThread))
-      (result/shell-failure (.getMessage e) {:interrupted? true}))
+        ;; Stopped mid-push, it may have reached origin: :timed-out? or
+        ;; :interrupted? marks the outcome unknown.
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
+    ;; An exception with no message is named by its class.
     (catch Exception e
-      (result/shell-failure (.getMessage e)))))
+      (result/shell-failure (or (.getMessage e) (str e))))))
 
 (defn- ^{:stratum 1} with-https-token-fallback!
   "Run `push!` (a 1-arg fn: extra env map or nil -> shell-result) with no
@@ -475,7 +586,7 @@
    the original failure comes back with the reason no credential was sent
    appended to :error and the message key in :token-retry-skipped. origin
    and .git/config are never modified.
-   Shared by push-branch! and force-push!."
+   Shared by push-branch!, push-commit! and force-push!."
   [worktree-path github-token push!]
   (let [result (push! nil)]
     ;; A push stopped at its deadline or interrupted may have reached
@@ -507,9 +618,9 @@
 (defn- ^{:stratum 1} raw-force-push!
   "One `git push --force-with-lease origin <branch-refspec>` with GH_TOKEN
    and `auth-env` (nil, or the fallback's `push-auth/retry-plan` env)
-   injected. Names origin and the full refspec, the same target as
-   raw-push!, so pushRemote/pushDefault and remote.origin.push cannot send
-   it elsewhere. Returns a shell-result."
+   injected. Names origin and the full refspec, as push-branch!'s
+   raw-push! call does, so pushRemote/pushDefault and remote.origin.push
+   cannot send it elsewhere. Returns a shell-result."
   [worktree-path branch-name github-token auth-env]
   (try
     (let [r (shell/run-bounded ["git" "push" "--force-with-lease" "origin"
@@ -517,7 +628,7 @@
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (timeout-data r))))
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -551,7 +662,7 @@
                                (gh-shell-opts worktree-path github-token))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
-        (result/shell-failure (get r :err "") (timeout-data r))))
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -578,32 +689,9 @@
                                      {:error (or (not-empty (str/trim (get r :err "")))
                                                  (not-empty (str/trim (get r :out "")))
                                                  (msg/t :pr/reuse-no-url))})
-                              (merge {:pr-url nil :pr-number nil} (timeout-data r)))))
+                              (merge {:pr-url nil :pr-number nil} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
-
-(defn ^{:stratum 1} remote-branch-sha!
-  "The commit origin's `branch` points at, via `git ls-remote` on the host:
-   {:success? true :sha sha-or-nil} (nil: no such branch), or a failure
-   when the remote did not answer."
-  [worktree-path branch github-token]
-  (or
-   (validate-safe-branch-name branch)
-   (let [fetch  (exec! worktree-path ["git" "remote" "get-url" "origin"])
-         pushes (exec! worktree-path ["git" "remote" "get-url" "--push" "--all" "origin"])]
-     ;; ls-remote asks origin's fetch URL; it speaks for the push only when
-     ;; the push goes there and nowhere else.
-     (if-not (and (result/succeeded? fetch) (result/succeeded? pushes)
-                  (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes)))))
-       (result/shell-failure (msg/t :push/probe-destination-differs))
-       (try
-         (let [r (shell/run-bounded ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
-                                    (gh-shell-opts worktree-path github-token))]
-           (if (zero? (:exit r))
-             (result/shell-success {:sha (-> (str/trim (get r :out "")) (str/split #"\s+") first not-empty)})
-             (result/shell-failure (get r :err "") (timeout-data r))))
-         (catch Exception e
-           (result/shell-failure (.getMessage e))))))))
 
 (defn ^{:stratum 1} find-pr!
   "Look up the PR `branch` already has, in any state, via gh on the host
@@ -617,11 +705,88 @@
                                 (gh-shell-opts worktree-path github-token))]
        (if (zero? (:exit r))
          (result/shell-success {:pr (pr-lookup/parse-lookup (get r :out ""))})
-         (result/shell-failure (get r :err "") (timeout-data r))))
+         (result/shell-failure (get r :err "") (shell/stop-data r))))
      (catch Exception e
        (result/shell-failure (.getMessage e))))))
 
+(defn ^{:stratum 1} config-hooks-failure
+  "Nil when the repository's own config sets no hook key
+   (`repository-hook-keys`), else a shell-failure naming the keys. A
+   failure too when `git <git-args> config --list` fails, cannot start,
+   runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
+   or is interrupted, so a hook cannot be ruled out. An interrupt kills
+   the listing's git (`shell/run-bounded`), which leaves the thread's
+   interrupt flag set. No failure carries :timed-out? or :interrupted?: on a
+   push result those keys say the push may have reached origin, and this
+   refusal comes before any push. A hook the config defines can run
+   whatever core.hooksPath says, during a push as well
+   (reference-transaction, when the push updates the remote-tracking ref)."
+  [worktree-path git-args]
+  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
+    (try
+      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
+            found  (repository-hook-keys (:out listed))]
+        (cond
+          (:timed-out? listed)
+          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
+
+          (:interrupted? listed)
+          (result/shell-failure (msg/t :push/config-interrupted))
+
+          (not= 0 (:exit listed))
+          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
+
+          (seq found)
+          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
+      (catch Exception e
+        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
+
+(defn- ^{:stratum 1} ls-remote-branch-sha!
+  "The commit origin's `branch` points at, from `git <git-args> ls-remote`
+   on the host (`dag/ls-remote-sha`), or a failure."
+  [worktree-path branch github-token git-args]
+  (try
+    (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+          r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
+      (if (zero? (:exit r))
+        (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} remote-branch-sha!
+  "The commit origin's `branch` points at, via `git <git-args> ls-remote`
+   on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
+   or a failure when the remote did not answer. Only the exact ref is read
+   (`dag/ls-remote-sha`). The two `git remote get-url` calls that check where
+   the push goes run under `config-list-timeout-ms` (`bounded-exec!`); the
+   first one that times out or is interrupted is the result, and the
+   second does not run after the first stopped. An interrupt fails the
+   call with :interrupted? and the thread's interrupt flag set."
+  [worktree-path branch github-token & [git-args]]
+  (or
+   (validate-safe-branch-name branch)
+   (let [get-url  #(bounded-exec! worktree-path (into ["git" "remote" "get-url"] %) config-list-timeout-ms)
+         stopped? #(or (:timed-out? %) (:interrupted? %))
+         fetch    (get-url ["origin"])
+         ;; Both calls read the same config: after a stop the second would
+         ;; only wait out its deadline too.
+         pushes   (when-not (stopped? fetch) (get-url ["--push" "--all" "origin"]))
+         stopped  (first (filter stopped? [fetch pushes]))]
+     ;; ls-remote asks origin's fetch URL; it speaks for the push only when
+     ;; the push goes there and nowhere else.
+     (cond
+       stopped
+       stopped
+
+       (not (and (result/succeeded? fetch) (result/succeeded? pushes)
+                 (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes))))))
+       (result/shell-failure (msg/t :push/probe-destination-differs))
+
+       :else
+       (ls-remote-branch-sha! worktree-path branch github-token git-args)))))
 
 (defn ^{:stratum 2} edit-pr-body!
   "Update the body of an existing PR using gh CLI on the host. Secrets in
@@ -642,19 +807,68 @@
 
    The optional `github-token` drives GH_TOKEN injection and the HTTPS
    fallback; the 2-arity keeps the historical public-interface signature
-   (ambient credentials, no fallback). Optional `git-args` are global git
-   options placed before `push`, such as `[\"-c\" \"core.hooksPath=/dev/null\"]`.
+   (ambient credentials, no fallback).
 
    Returns {:success? bool :error string}"
   ([worktree-path branch-name] (push-branch! worktree-path branch-name nil))
   ([worktree-path branch-name github-token]
-   (push-branch! worktree-path branch-name github-token nil))
-  ([worktree-path branch-name github-token git-args]
    (or
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
      worktree-path github-token
-     #(raw-push! worktree-path branch-name github-token % git-args)))))
+     #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
+                 github-token % nil)))))
+
+(defn ^{:stratum 2} push-commit!
+  "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
+   <pinned-object-args> <store-args> push --no-verify --no-signed
+   --no-follow-tags --recurse-submodules=no
+   --force-with-lease=refs/heads/<branch>:<expected> origin
+   <sha>^{commit}:refs/heads/<branch>`, with `pinned-object-env` and
+   `store-env`): the remote gets that commit and the history its objects
+   name, whatever a local ref names by then. `store` is {:objects
+   :shallow}. Git reads objects only from the :objects directory, and a
+   push that needs one it lacks fails: nothing is read from the
+   repository's own store unless :objects is that store. Refused when
+   :objects is not a directory. No replace ref, graft, commit-graph file
+   or pack bitmap can turn the id into another object or add objects the
+   commit does not reach. No tag is sent, even with push.followTags set:
+   a tag the gates did not read, its annotation included. Submodule
+   recursion is off, so push.recurseSubmodules=only cannot skip this push
+   and still succeed. Refused while the repository's own config sets a
+   hook key, or when git cannot list that config: the listing fails,
+   takes over `config-list-timeout-ms` or is interrupted
+   (`config-hooks-failure`). A hook the config defines can run whatever
+   core.hooksPath says.
+   `--no-verify` keeps a pre-push hook from running even when `git-args`
+   leave the hooks directory on; it also skips a pre-push hook the user's
+   global or system config defines.
+   `--no-signed` keeps push.gpgSign from running the signing program.
+   The push carries a lease on `expected` (`lease-arg`): git refuses it
+   (\"stale info\") unless origin reports the branch at that commit, so a
+   branch moved or deleted meanwhile is refused; a branch already at
+   `sha` is reported up to date and left alone. At `expected` the lease
+   turns off git's own fast-forward checks: git replaces the branch even
+   when `sha` does not descend from `expected`, or when the store lacks
+   `expected` (a plain push's \"fetch first\"). The caller pushes only a
+   commit whose one parent is `expected`. Git reads parents only down to
+   the commits :shallow lists. `sha` and `expected` must be full commit
+   ids. Token handling as push-branch!.
+   Returns {:success? bool :error string}"
+  [worktree-path sha branch-name github-token git-args store expected]
+  (let [push-git-args (into (vec git-args) (concat pinned-object-args store-args))]
+    (or
+     (validate-safe-branch-name branch-name)
+     (validate-commit-sha sha)
+     (validate-commit-sha expected)
+     (validate-store store)
+     (config-hooks-failure worktree-path push-git-args)
+     (with-https-token-fallback!
+      worktree-path github-token
+      #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
+                                 "--recurse-submodules=no" (lease-arg branch-name expected)
+                                 "origin" (commit-refspec sha branch-name)]
+                  github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting
@@ -723,13 +937,10 @@
                (pr-already-exists? (get result :err ""))
                (reuse-existing-pr! worktree-path github-token)
 
+               ;; Interrupted mid-create, the PR may exist: :interrupted?
+               ;; marks the outcome unknown.
                :else
                (result/shell-failure (get result :err "")
-                                     (merge {:pr-url nil :pr-number nil} (timeout-data result)))))
-           ;; Interrupted mid-create, the PR may exist: :interrupted? marks the
-           ;; outcome unknown, and the flag is set again.
-           (catch InterruptedException e
-             (.interrupt (Thread/currentThread))
-             (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil :interrupted? true}))
+                                     (merge {:pr-url nil :pr-number nil} (shell/stop-data result)))))
            (catch Exception e
              (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil})))))))))

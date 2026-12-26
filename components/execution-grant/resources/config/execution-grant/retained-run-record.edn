@@ -1,0 +1,6 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+{:record/limit-bytes 65536
+ :record/startup-timeout-ms 10000
+ :record/timeout-ms 5000
+ :record/exit-timeout-ms 1000}

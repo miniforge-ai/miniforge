@@ -38,8 +38,8 @@
   "Where, relative to its working directory, the implementer keeps its
    Claude session id between sessions. Not task work: a repository that
    does not ignore `.miniforge/` shows it to git as a changed file, so
-   file collection (`implementer.collect`) and the PR monitor's dirty
-   check skip this path."
+   file collection (`implementer.collect`) skips this path, and so must
+   any check of the worktree for changes."
   ".miniforge/session-id")
 
 (def ^{:stratum 0} implementer-disallowed-tools
@@ -79,7 +79,8 @@
   "Read the Claude session UUID from the worktree's runtime directory.
 
    Returns nil on any failure (missing file, permission error, garbage
-   content). Iter 24 receipt: the previous path (`.miniforge-session-id`
+   content), and when a link is on its path below `working-dir`. Iter 24
+   receipt: the previous path (`.miniforge-session-id`
    at the worktree root) got committed into git and every fresh worktree
    inherited a stale UUID — passing `--resume <stale>` to Claude CLI
    caused the session to die in ~5s with no output. Path is now under
@@ -88,7 +89,7 @@
   (when working-dir
     (try
       (let [f (io/file working-dir session-checkpoint-path)]
-        (when (.exists f)
+        (when (and (.exists f) (not (artifact-session/linked-config? working-dir f)))
           (let [s (str/trim (slurp f))]
             (when-not (str/blank? s) s))))
       (catch Exception _ nil))))
@@ -96,8 +97,10 @@
 (defn- ^{:stratum 1} write-session-checkpoint! [working-dir session-id]
   (when (and working-dir session-id)
     (let [f (io/file working-dir session-checkpoint-path)]
-      (io/make-parents f)
-      (spit f session-id))))
+      ;; Never through a link: a repository may commit `.miniforge/` as one.
+      (when-not (artifact-session/linked-config? working-dir f)
+        (io/make-parents f)
+        (spit f session-id)))))
 
 (defn ^{:stratum 1} base-ref-candidates
   "Return candidate refs for computing the promoted task diff."
@@ -140,7 +143,6 @@
     (let [files-map (into {} (map (fn [f] [(:path f) (:content f)])
                                   existing-files))]
       (artifact-session/write-context-cache-for-session! session files-map)))
-  (artifact-session/write-cursor-permissions-for-session! session implementer-disallowed-tools)
   (let [budget-usd (budget/resolve-cost-budget-usd :implementer config context)
         max-turns (get @impl-prompt/implementer-prompt-data :prompt/max-turns 10)
         resume-id (read-session-checkpoint working-dir)
@@ -150,11 +152,13 @@
                    working-dir (assoc :workdir working-dir)
                    resume-id   (assoc :resume resume-id)
                    monitor     (assoc :progress-monitor monitor))
-        result (if on-chunk
-                 (llm/chat-stream llm-client user-prompt on-chunk
-                                  (merge {:system effective-system-prompt} mcp-opts))
-                 (llm/chat llm-client user-prompt
-                           (merge {:system effective-system-prompt} mcp-opts)))]
+        refusal (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
+        result (cond
+                 refusal  refusal
+                 on-chunk (llm/chat-stream llm-client user-prompt on-chunk
+                                           (merge {:system effective-system-prompt} mcp-opts))
+                 :else    (llm/chat llm-client user-prompt
+                                    (merge {:system effective-system-prompt} mcp-opts)))]
     (when-let [new-session-id (:session-id result)]
       (write-session-checkpoint! working-dir new-session-id))
     result))

@@ -241,8 +241,7 @@
                                       :phase/verdict :repair-requested})
         s4 (fsm/transition-execution machine s3 :pause)
         s5 (fsm/transition-execution machine s4 :resume)
-        s6 (fsm/transition-execution machine s5 :phase/succeed)
-        s7 (fsm/transition-execution machine s6 :phase/already-done)]
+        s6 (fsm/transition-execution machine s5 :phase/succeed)]
     (testing "success transitions advance through the compiled phase graph"
       (is (= :implement (fsm/current-phase-id machine s1)))
       (is (= :verify (fsm/current-phase-id machine s2))))
@@ -253,9 +252,8 @@
       (is (= :paused (fsm/execution-status machine s4)))
       (is (= :implement (fsm/current-phase-id machine s4)))
       (is (= :running (fsm/execution-status machine s5))))
-    (testing "already-done transitions jump to :done and then completion"
-      (is (= :verify (fsm/current-phase-id machine s6)))
-      (is (= :done (fsm/current-phase-id machine s7))))))
+    (testing "a resumed phase advances on success"
+      (is (= :verify (fsm/current-phase-id machine s6))))))
 
 ;; Phase 4a removed the `:phase/terminal-fail` event + the test that
 ;; pinned its bypass-on-fail semantics. The verdict-driven guarded
@@ -380,12 +378,13 @@
               "infra verdict retries the SAME phase, not on-fail :implement")
           (is (= 1 (get after :infra-retry-count 0)) "consumes the infra budget")
           (is (= 0 (get after :redirect-count 0)) "redirect budget untouched")))
-      (testing ":verify/rate-limited retries verify on the infra budget"
-        (let [evt {:type :phase/fail :phase/verdict :verify/rate-limited}
-              after (fsm/transition-execution machine at-verify evt)]
-          (is (= :verify (fsm/current-phase-id machine after)))
-          (is (= 1 (get after :infra-retry-count 0)))
-          (is (= 0 (get after :redirect-count 0)) "redirect budget untouched")))
+      (doseq [verdict [:verify/rate-limited :verify/check-unfinished]]
+        (testing (str verdict " retries verify on the infra budget")
+          (let [evt {:type :phase/fail :phase/verdict verdict}
+                after (fsm/transition-execution machine at-verify evt)]
+            (is (= :verify (fsm/current-phase-id machine after)))
+            (is (= 1 (get after :infra-retry-count 0)))
+            (is (= 0 (get after :redirect-count 0)) "redirect budget untouched"))))
       (testing "verify infra budget spent → terminal :failed (never on-fail)"
         (let [maxed (engine/update-context
                      at-verify assoc :infra-retry-count (defaults/max-infra-retries))
@@ -440,8 +439,9 @@
             retries the implement phase on a dedicated infra budget, goes
             terminal once it is spent, and never redirects to on-fail.
             :implement/network-dropped and :implement/backend-timeout come
-            only after implement spent its own in-place retries, so they
-            go terminal without the infra retry."
+            only after implement spent its own in-place retries, and
+            :implement/check-unfinished after the gate reran the check, so
+            they go terminal without the infra retry."
     (let [workflow {:workflow/id :impl-verdict-test
                     :workflow/pipeline [{:phase :plan}
                                         {:phase :implement :on-fail :plan}
@@ -473,9 +473,10 @@
                    :phase/verdict :implement/already-implemented-invalid}
               after (fsm/transition-execution machine at-implement evt)]
           (is (= :failed (fsm/execution-status machine after)))))
-      (doseq [verdict [:implement/network-dropped :implement/backend-timeout]]
-        (testing (str verdict " comes after implement's own retries →
-                       terminal with the infra budget unspent; never
+      (doseq [verdict [:implement/network-dropped :implement/backend-timeout
+                       :implement/check-unfinished]]
+        (testing (str verdict " → terminal with the infra budget unspent,
+                       since another implement turn cannot help; never
                        redirects to on-fail :plan")
           (let [evt {:type :phase/fail :phase/verdict verdict}
                 after (fsm/transition-execution machine at-implement evt)]

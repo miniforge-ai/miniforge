@@ -21,11 +21,13 @@
    against a single file's content — the leaf-level detection primitives
    for :content-scan rules.
 
-   Layer 0: Header/pattern presence + positive-match line finder
+   Layer 0: Header/pattern presence + positive-match finders (per line, or
+            whole content for a `:multiline?` rule)
    Layer 1: Positive/negative rule scanning for one file
    Layer 2: Per-file scan dispatch by :detect-mode"
   (:require [ai.miniforge.compliance-scanner.factory  :as factory]
             [ai.miniforge.compliance-scanner.messages :as msg]
+            [ai.miniforge.policy-pack.interface       :as policy-pack]
             [clojure.string                           :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,15 +51,26 @@
 
 (defn ^{:stratum 0} positive-matches
   "Find all lines in content matching pattern.
-   Returns seq of {:line int :text string :match string}."
+   Returns seq of {:line int :column int :text string :match string}, where
+   :column is the 1-based position of the line's first match."
   [pattern content]
   (->> (str/split-lines content)
-       (map-indexed (fn [idx line]
-                      (let [m (re-find pattern line)]
-                        {:line  (inc idx)
-                         :text  line
-                         :match (if (string? m) m (first m))})))
-       (filter :match)))
+       (keep-indexed (fn [idx line]
+                       (let [m (re-matcher pattern line)]
+                         (when (.find m)
+                           {:line   (inc idx)
+                            :column (inc (.start m))
+                            :text   line
+                            :match  (.group m)}))))))
+
+(defn ^{:stratum 0} whole-content-matches
+  "Match pattern against the whole content, for a rule whose pattern spans
+   lines (`:multiline?`). Returns the first match as a one-element seq of
+   maps carrying :line, :column, :match and :text (the content it was
+   matched in), or an empty seq."
+  [pattern content]
+  (map #(assoc % :text content)
+       (policy-pack/any-pattern-matches-multiline? [pattern] content)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -71,18 +84,23 @@
         title    (get rule-cfg :title)
         pattern  (get rule-cfg :pattern)
         suggest  (get rule-cfg :suggest-fn)
-        matches  (positive-matches pattern content)]
-    (mapv (fn [{:keys [line match]}]
-            (factory/->violation
-             rule-id
-             rule-cat
-             title
-             file-path
-             line
-             match
-             (suggest match)
-             false          ; classify phase fills this in
-             ""))           ; classify phase fills this in
+        matches  (if (get rule-cfg :multiline?)
+                   (whole-content-matches pattern content)
+                   (positive-matches pattern content))]
+    (mapv (fn [{:keys [line column match text]}]
+            (-> (factory/->violation
+                 rule-id
+                 rule-cat
+                 title
+                 file-path
+                 line
+                 match
+                 (suggest text)
+                 false          ; classify phase fills this in
+                 "")            ; classify phase fills this in
+                ;; The patcher replaces at this column, not at the first
+                ;; occurrence of the matched text on the line.
+                (assoc :column column)))
           matches)))
 
 (defn- ^{:stratum 1} violations-for-negative-rule

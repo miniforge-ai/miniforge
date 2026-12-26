@@ -2,13 +2,12 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under Apache 2.0.
 (ns ai.miniforge.workflow.runner-iteration
-  "Apply dashboard control and supervision around one checkpointed phase step."
+  "Apply dashboard control around one checkpointed phase step."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.llm.interface :as llm]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.context :as ctx]
             [ai.miniforge.workflow.messages :as messages]
-            [ai.miniforge.workflow.monitoring :as monitoring]
             [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-outcome :as outcome]
@@ -35,21 +34,16 @@
   [context]
   (boolean (some #(= :dashboard-stop (:type %)) (:execution/errors context))))
 
-(defn- ^{:stratum 0} execute-supervised
-  "Run one supervised phase step. Its LLM calls see the run's cancel: once
+(defn- ^{:stratum 0} execute-cancellable
+  "Run one phase step. Its LLM calls see the run's cancel: once
    CONTROL-STATE is stopped, a streaming agent call in flight kills the
    agent's process tree and returns, and a later one ends as it starts. The
    phase then finishes its own flow, boundary persist included, and the
    caller records the stop."
-  [pipeline context callbacks iteration control-state]
-  (let [state (monitoring/build-supervision-state context iteration)
-        result (monitoring/check-workflow-supervision
-                 (:execution/supervision-runtime context) state)]
-    (if (= :halt (:status result))
-      (monitoring/handle-supervision-halt context result ctx/transition-to-failed)
-      (llm/call-with-cancel-signal #(boolean (:stopped @control-state))
-                                   #(phase-step/execute-phase pipeline context callbacks
-                                                              control-state)))))
+  [pipeline context callbacks control-state]
+  (llm/call-with-cancel-signal #(boolean (:stopped @control-state))
+                               #(phase-step/execute-phase pipeline context callbacks
+                                                          control-state)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -81,13 +75,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} execute-single-iteration
-  "Apply control, supervision, phase policy, and checkpoint the resulting context."
-  [pipeline context callbacks iteration control-state]
+  "Apply control and phase policy, and checkpoint the resulting context."
+  [pipeline context callbacks control-state]
   (await-resume! control-state)
   (let [stopped-before (check-stopped control-state)
         phase-context (if stopped-before
                         context
-                        (execute-supervised pipeline context callbacks iteration control-state))
+                        (execute-cancellable pipeline context callbacks control-state))
         ;; A stop during the phase is recorded once, unless the phase completed the run.
         stop-anomaly (or stopped-before
                          (when-not (or (= :completed (:execution/status phase-context))
@@ -101,4 +95,4 @@
     (runner-checkpoint/checkpoint! result)
     result))
 
-(comment ::supervised-iteration)
+(comment ::checkpointed-iteration)

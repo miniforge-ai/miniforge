@@ -45,7 +45,7 @@
           (when-not (fs/readable? dir)
             (with-redefs [sut/events-dir (str events-dir)
                           config/load-merged-config (constantly {:workflow {:checkpoint-root (str root)}})
-                          wr/reconstruct-context (fn [_ _] {:completed? true})
+                          wr/reconstruct-context (fn [_ _] {:completed? true :machine-snapshot {:execution/mode :local}})
                           display/print-info (fn [message] (swap! printed conj message))]
               ;; Where the run checkpoints cannot be found, so neither can
               ;; its owner lock: a live run is not ruled out (C3).
@@ -66,10 +66,10 @@
         (spit (str (fs/path root (str id) "manifest.edn")) "{}")
         (announce! events-dir (str root) id)
         (with-redefs [sut/events-dir (str events-dir)
-                      wr/reconstruct-context (fn [_ _] {:completed? true})
+                      wr/reconstruct-context (fn [_ _] {:completed? true :machine-snapshot {:execution/mode :local}})
                       workflow/pin-checkpoint! (fn [& args] (reset! pinned args) "/pinned")
                       display/print-info (fn [& _] nil)
-                      context/create-llm-client (fn [_ _ _] :llm-client)
+                      context/create-llm-client (constantly :llm-client)
                       es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                       supervisory/attach! (fn [_] nil)
                       correlator/attach! (fn [_] nil)

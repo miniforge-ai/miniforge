@@ -28,11 +28,20 @@
    [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
+   [ai.miniforge.agent-environment.lifecycle.active-lease :as active-lease]
+   [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
+   [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
+   [ai.miniforge.agent-environment.lifecycle.revocation-publisher :as revocation]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
+   [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]
-   [ai.miniforge.ledger-store.interface :as ledger-store]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [clojure.java.io :as io]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
+   [ai.miniforge.ledger-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -71,19 +80,27 @@
    of the same request reconciles the reservation with what the provider
    holds before submitting anything new. `:current-grant` is the trusted
    grant authority: `(current-grant grant-id)` returns that grant as it
-   stands now, revocation included, nil when absent, or an anomaly. The
+   stands now, revocation included, nil when absent, or an anomaly. Hosted
+   controllers supply :model-grant-directory and an independently retained
+   :model-authority-pin for the physical store and its local lock domain.
+   That store supplies every hosted grant read and write. Operators fence
+   the old domain before changing the pin. The trusted
+   :verify-model-owner-gone! port verifies that fence for recovery. The
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy, export and judge also need the acquire's grant to still authorize
-   it when they run. Providers check no authority of their own. `:judge`
+   it when they run. A definitive denial of that grant on a keyed lease
+   withdraws the key through NamespaceKeyProvider. An unconfirmed withdrawal
+   returns key-revocation-uncertain. Providers check no authority of their own. `:judge`
    overrides the readiness judge's bounds in `judge.edn`, and `:sleep!`
    waits between its snapshots: `(sleep! ms)`, false when cut short
    (default: the calling thread sleeps). A bound that is not a positive
    integer, or an unknown one, is invalid input naming its key. `:spans!`,
    optional, receives each `judge!` call's latency spans then its summary
    (see the latency component) as one vector, after the call's receipt;
-   without it the judge times nothing. A throw or an anomaly from it is
-   counted in `telemetry-failures`, never passed on."
+   without it the judge times nothing. A throw or an anomaly from it, or a
+   span that cannot be timed, is counted in `telemetry-failures`, never
+   passed on."
   [opts]
   (or (v/check v/ControllerOptions opts) (v/check judge-settings/Settings (judge-settings/resolved (:judge opts)))
       (controller/create opts)))
@@ -97,10 +114,14 @@
 (defn ^{:stratum 0} acquire!
   "The environment for `request`, or a refusal or failure anomaly. The same
    request again returns the same environment; a different request for the
-   same run and task is refused. `grant` must be a live root
-   `:effect/provision` grant issued to the acting principal whose scope
-   covers the request's tenant, run and task. A provision that stops part
-   way is cleaned up and receipted, and returns `provisioning-failed`."
+   same run and task is refused. `grant` names a grant that the grant
+   authority (`:current-grant`) records as a live root `:effect/provision`
+   grant issued to the acting principal whose scope covers the request's
+   tenant, run and task; the record decides, not the copy presented. A
+   request with `:environment/namespace-key? true` also needs that scope to
+   bind it to true and a NamespaceKeyProvider declaring `:capabilities/namespace-key?`.
+   A grant that binds it admits only such requests. A provision that stops
+   part way is cleaned up and receipted, and returns `provisioning-failed`."
   [c acting grant request]
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
       (lifecycle/acquire! c acting grant request)))
@@ -111,9 +132,127 @@
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/readiness c acting lease)))
 
+(defn ^{:stratum 0} active-lease
+  "The live, ready lease and its expiry. Verify the provider UID and reread
+   the controller ledger for the acquiring principal, generation and active
+   state. Recheck the provision grant and the ledger after that lookup.
+   Returns nil or an anomaly when the lease cannot authorize new work."
+  [c acting lease]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease)
+      (active-lease/active-lease c acting lease)))
+
+(defn ^{:stratum 0} durable-lease-store? [c]
+  (ledger-store/durable? (:controller/ledger c)))
+
+(defn ^{:stratum 0} lease-store-identity! [c create?]
+  (let [ledger (:controller/ledger c)]
+    (when (satisfies? store/PinnedStore ledger) (store/store-identity! ledger create?))))
+
+(defn ^{:stratum 0} probe-lease-store!
+  "Confirm a bounded write beside the lease records; callers bound waiting."
+  [c]
+  (let [ledger (:controller/ledger c)]
+    (when (satisfies? store/PinnedStore ledger) (store/probe-pinned! ledger))))
+
+(defn ^{:stratum 0} pin-lease-controller [c expected]
+  (anomaly/let-ok [ledger (ledger-store/pin-store (:controller/ledger c) expected)]
+    (assoc c :controller/ledger ledger)))
+
+(defn ^{:stratum 0} placement-lease
+  "Recover the exact recorded lease for a trusted placement request, even when expired.
+   Requires the original tenant, principal and placement-tagged request."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
+                   entry (controller/entry c (lease/request-key request))]
+    (when (and (:environment/placement-id request)
+               (= (:acting/tenant-id acting) (:environment/tenant-id request))
+               (= (:acting/principal-id acting) (:environment/principal-id request)))
+      (if (= request (:entry/request entry))
+        (lease/current-lease entry)
+        (some (fn [evidence]
+                (when (and (= (:acting/principal-id acting) (:principal evidence))
+                           (= (lease/request-digest request) (:request-digest evidence)))
+                  (:lease evidence)))
+              (vals (:entry/released-placements entry)))))))
+
+(defn ^{:stratum 0} placement-absent?
+  "Confirm a tagged reservation ended without creating a workload."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)
+                   entry (controller/entry c (lease/request-key request))]
+    (and (:environment/placement-id request)
+         (= (:acting/tenant-id acting) (:environment/tenant-id request))
+         (= (:acting/principal-id acting) (:environment/principal-id request))
+         (or (and (= request (:entry/request entry)) (= :state/released (:entry/state entry))
+                  (true? (:entry/no-workload? entry)))
+             (contains? (:entry/no-workload-placements entry) (lease/request-digest request))))))
+
+(defn ^{:stratum 0} abandon-expired-placement!
+  "Fence an exact expired placement that is unreserved or confirmed absent.
+   The lease-ledger CAS competes with acquisition. A winning reservation
+   with an unresolved provider outcome is left to verified cleanup. An
+   abandoned request cannot reserve through a stale clock."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)]
+    (when (and (:environment/placement-id request)
+               (= (:acting/tenant-id acting) (:environment/tenant-id request))
+               (= (:acting/principal-id acting) (:environment/principal-id request)))
+      (anomaly/let-ok [changed (controller/change-entry! c (lease/request-key request)
+                                                        (partial lease/abandon-expired request ((:controller/clock c))))]
+        (= (lease/request-digest request)
+           (get-in changed [:ledger/after :entry/abandoned-placements (:environment/placement-id request)]))))))
+
+(defn ^{:stratum 0} reconcile-expired-placement!
+  "Settle an expired placement's exact stale reservation against its
+   provider without reserving or provisioning a new generation."
+  [c acting request]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Request request)]
+    (when (and (:environment/placement-id request)
+               (= (:acting/tenant-id acting) (:environment/tenant-id request))
+               (= (:acting/principal-id acting) (:environment/principal-id request)))
+      (anomaly/let-ok [entry (controller/entry c (lease/request-key request))]
+        (let [now ((:controller/clock c))]
+          (when (and (= request (:entry/request entry)) (lease/expired? request now)
+                     (= :reconcile (:decision/kind (lease/acquire-decision entry request now))))
+            (reconcile/settled! c acting request entry)))))))
+
+(defn ^{:stratum 0} placement-deleted?
+  "True when the exact placement's provider deletion is verified in the lease ledger."
+  [c acting lease]
+  (anomaly/let-ok [_ (v/check v/Controller c v/Acting acting schema/Lease lease)
+                   entry (controller/entry c (lease/lease-key lease))]
+    (or (lease/released-placement? entry acting lease)
+        (and (= lease (lease/current-lease entry))
+             (= (:acting/tenant-id acting) (:lease/tenant-id lease))
+             (= (:acting/principal-id acting) (get-in entry [:entry/request :environment/principal-id]))
+             (cleanup/verified-cleanup? entry lease)))))
+
+(defn ^{:stratum 0} model-authority-store
+  "The verified store identity and path used by the hosted controller."
+  [c]
+  (:controller/model-authority c))
+
+(defn ^{:stratum 0} model-clock
+  "Runtime clock used for the lease and all hosted model authority deadlines."
+  [c]
+  (:controller/clock c))
+
+(defn ^{:stratum 0} model-dispatch!
+  "Admit one trusted synchronous model operation on the live lease and
+   retain the admission until the operation returns. A concurrent cancel or
+   provision revocation either refuses admission or observes it in flight.
+   Persist the effect ID under its recovery lock. Pass dispatch! the
+   provision grant ID, a function that returns the earliest live authority
+   deadline, the acquired lock identity, and a check that the lock and
+   store are still current. The callback returns an anomaly or the
+   :call/value and :call/steps for the operation receipt."
+  [c acting lease effect-id dispatch!]
+  (or (v/check v/Controller c v/Acting acting schema/Lease lease :uuid effect-id fn? dispatch!)
+      (lifecycle/model-dispatch! c acting lease effect-id dispatch!)))
+
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
-   Refused, with no provider call, unless `acting` is the principal that
+   Refused without running the command unless `acting` is the principal that
    acquired it and the grant that authorized the acquire still does now.
    The call is recorded on the lease's ledger entry before it reaches the
    provider and cleared after: when the ledger cannot record it, nothing is
@@ -159,8 +298,8 @@
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
 
 (defn ^{:stratum 0} telemetry-failures
-  "How many batches `c`'s `:spans!` refused, by a throw or an anomaly, and the last refusal:
-   `{:telemetry/failures n :telemetry/last anomaly-or-nil}`."
+  "How many of `c`'s latency spans could not be timed and batches `:spans!` refused, by a throw
+   or an anomaly, and the last of these: `{:telemetry/failures n :telemetry/last anomaly-or-nil}`."
   [c]
   @(:controller/telemetry-failures c))
 
@@ -188,6 +327,22 @@
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/cancel! c acting lease)))
 
+(defn ^{:stratum 0} revoke-provision-grant!
+  "Trusted control-plane entry point for the authenticated grant owner.
+   Pass their established context and the grant id after authorizing
+   the intervention; do not substitute another principal's context.
+   Commit operator revocation, then enforce it against this controller's
+   retained leases for that grant, without waiting for workload traffic.
+   Results distinguish a committed revocation from confirmed stops. Retry
+   the same grant id to reconcile uncertainty; the original fact is kept.
+   This does not release environments or implement N8 full stop."
+  [c acting grant-id]
+  (or (v/check v/Acting acting :uuid grant-id) (revocation/publish! c acting grant-id)))
+
+(def ^{:stratum 0} finish-cleanup!
+  "Run trusted lease cleanup on a separate thread while retaining the caller's interrupt."
+  support/uninterruptible)
+
 (defn ^{:stratum 0} release!
   "Deprovision the environment. `{:call/outcome :outcome/applied}` only when
    the provider confirmed every delete; otherwise the ledger keeps it as
@@ -205,12 +360,14 @@
 (defn ^{:stratum 0} file-ledger
   "A durable ledger store keeping one record file per key under `dir`,
    created on first write. A write returns only once its record is on
-   stable storage, and controllers in any process sharing `dir` share its
-   leases. Instants in entries read back as Instants. Each write replaces
-   the key's record; `journal-ledger` keeps every revision. A key is a
-   vector of UUIDs, strings, keywords and integers other than BigInts that
-   reads back as written; any other is refused as invalid input, since its
-   file name could be another key's."
+   stable storage, and a read returns only acknowledged writes: reading a
+   stored key holds its lock, so it needs write access to `dir`.
+   Controllers in any process sharing `dir` share its leases. Instants in
+   entries read back as Instants. Each write replaces the key's record;
+   `journal-ledger` keeps every revision. A key is a vector of UUIDs,
+   strings, keywords and integers other than BigInts that reads back as
+   written; any other is refused as invalid input, since its file name
+   could be another key's."
   [dir]
   (or (v/check v/LocalPath dir) (ledger-store/file-ledger dir)))
 
@@ -346,9 +503,56 @@
   [opts]
   (conformance/run-readiness opts))
 
+(defn ^{:stratum 0} run-egress-conformance
+  "Check that a sandbox reaches only the receivers its run declares: TCP,
+   tried from inside one. Takes `run-conformance`'s `:make-provider`,
+   `:await-ready` and `:isolation`. Set `:hosted-worker?` for distinct synthetic
+   placements that exercise the dedicated worker policy on every lease.
+   `:allowed` and `:refused` map a name of
+   the owner's to a receiver, `{:receiver/host :receiver/port}`. Without
+   one of each the check is unrun: a network that is down would pass, or
+   nothing would show what lies outside. A refused one is tried by the
+   address the suite finds for it, as a sandbox that may look up no name
+   would seem to be kept from it. The sandbox must also not reach
+   three other environments, nor the cloud metadata address. One of the
+   three is another tenant's, one of its own tenant in another run, and one
+   in its own run. `:receivers-in`, optional, names more that it must not reach:
+   given a function that runs an argv in the sandbox and returns its
+   `exec!` result, nil when there is no sandbox, it returns a map like
+   `:refused`.
+   `:answers`, optional, says whether a refused receiver answers; unless
+   given, the suite's own process connects to it. `:connect` and `:listen`,
+   optional, are for an image without busybox's `nc`: an argv that exits 0
+   once connected to the host and port added to it, and one that leaves a
+   listener running on the port added to it.
+   `:egress-check-answer-ms`, optional, bounds the whole check including all
+   four acquisitions, readiness waits and probes (default one hour).
+   The result shape is `run-conformance`'s. Its detail names receivers as
+   the owner did, not by address."
+  [opts]
+  (conformance/run-egress opts))
+
 (defn ^{:stratum 0} port-anomaly
   "The anomaly a provider returns from a readiness port call for `reason`,
    such as `:anomalies.agent-environment/observe-timeout`, with `data`:
    typed and worded as the controller's own anomalies for that reason."
   [reason data]
   (refusal/reason-anomaly reason data))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} create-stored-controller
+  "Create a controller for a trusted canonical grant directory. Both
+   grant reads and operator revocation use this same store, never a
+   caller-selected port. Use the ledger shared by the running workloads."
+  [dir opts]
+  (anomaly/let-ok [_ (v/check v/LocalPath dir)]
+    (let [hosted-dir (:model-grant-directory opts)
+          path (fn [d] (.normalize (.toPath (.getAbsoluteFile (io/file d)))))]
+      (cond
+        (nil? hosted-dir)
+        (anomaly/let-ok [c (create-controller (assoc opts :current-grant (partial grant/current dir)))]
+          (assoc c :controller/revoke-grant! (partial grant/revoke-stored! dir)))
+        (and (string? hosted-dir) (= (path dir) (path hosted-dir)))
+        (create-controller opts)
+        :else (refusal/reason-anomaly :anomalies.agent-environment/invalid-input {})))))

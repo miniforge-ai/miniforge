@@ -1,0 +1,24 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3170
+{:spec/id #uuid "06a1cb07-0497-5d21-a954-10b706d77b0f"
+ :spec/title "Package Sandbox independently and make mf discovery optional"
+ :spec/description "Parent #3162. N16 §§1,7. Coordinate formula review separately in the Homebrew tap. Keep this change in Miniforge. Standalone installation and safe upgrades are required for local release qualification."
+ :spec/intent {:type :feature :scope ["projects/sandbox/**" "bases/cli/**" "docs/**" "bb.edn" "tasks/**" ".github/workflows/**" "deps.edn" "workspace.edn"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["A local formula test installs versioned Sandbox artifacts independently on a clean disposable target."
+  "The service and doctor negotiate supported API versions and capabilities."
+  "Default mf installation remains unchanged and automatic local installation requires operator consent."
+  "A configured remote service works without installing local compute."
+  "Required missing or incompatible providers refuse execution."
+  "Upgrade and rollback preserve or drain active leases and uninstall retains user data."
+  "Documentation covers local administration, Kustomize deployment, retention and recovery without publishing artifacts."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :high
+                 :axes #{:ux :correctness}
+                 :theme :sandbox
+                 :rationale "Standalone installation and safe upgrades are required for local release qualification."
+                 :blocks []
+                 :blocked-by ["sandbox-3167-service.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}

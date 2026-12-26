@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.qualified-root
   "Keep an observed root's native inode pinned until its host releases the handle."
-  (:require [ai.miniforge.file-durability.boundary :as boundary]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.root-access :as access]
             [ai.miniforge.file-durability.boundary.protected-directory :as directory]
@@ -41,6 +42,12 @@
   (let [observation (.-observation value)]
     (if (lease/live? value)
       (checked-root value observation)
+      (boundary/released-root (:storage/root observation)))))
+
+(defn ^{:stratum 2} checked-observation [^QualifiedRoot value]
+  (let [observation (.-observation value)]
+    (if (lease/live? value)
+      (anomaly/let-ok [_root (checked-root value observation)] observation)
       (boundary/released-root (:storage/root observation)))))
 
 (comment (qualified? {}))

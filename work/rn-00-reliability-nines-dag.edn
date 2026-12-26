@@ -1,18 +1,19 @@
 ;; Reliability Nines — DAG Manifest
 ;;
 ;; This file defines the dependency DAG for all reliability nines work specs.
-;; Each node references a .spec.edn file in this directory.
+;; Each node references a .spec.edn file in this directory, or in done/ once
+;; the spec is complete.
 ;;
 ;; Execution order is determined by :depends-on — specs within the same tier
 ;; can run in parallel if their dependencies are met.
 ;;
-;; Tier 1 (Foundations):     RN-01, RN-02, RN-03  — all independent
+;; Tier 1 (Foundations):     RN-01, RN-02, RN-03, RN-03b — RN-03b after RN-03
 ;; Tier 2 (Core Reliability): RN-04, RN-05, RN-06  — depend on Tier 1
 ;; Tier 3 (Governance):      RN-07..RN-11          — depend on Tier 1-2
 ;; Tier 4 (Execution):       RN-12..RN-14          — depend on Tier 1-3
 ;; Tier 5 (Eval/Intel):      RN-15, RN-16          — depend on Tier 1-4
 ;;
-;; Total: 16 specs, ~12 weeks, 5 new components, 12 components modified
+;; Total: 17 specs, ~12 weeks, 4 new components, 14 components extended
 ;;
 ;; Visual DAG:
 ;;
@@ -21,6 +22,7 @@
 ;;   RN-02 ──┤           │           ├── RN-10
 ;;            │           │           │
 ;;   RN-03 ──┘           ├── RN-06 ──┴── RN-13
+;;     └── RN-03b         │
 ;;                        │
 ;;                        ├── RN-15 ── RN-16(index)
 ;;                        │
@@ -67,26 +69,34 @@
 
   {:id :rn-03
    :spec "work/rn-03-reliability-events.spec.edn"
-   :title "Reliability & Repo Intelligence Event Schemas"
+   :title "Reliability & Repo Intelligence Event Shapes"
    :tier 1
    :depends-on []
    :effort :S
    :components {:extend [:event-stream]}}
 
+  {:id :rn-03b
+   :spec "work/rn-03b-reliability-deployment-id.spec.edn"
+   :title "Deployment Identity on Reliability Events"
+   :tier 1
+   :depends-on [:rn-03]
+   :effort :M
+   :components {:extend [:event-stream :reliability :agent]}}
+
   ;; ── Tier 2: Core Reliability ─────────────────────────
   {:id :rn-04
-   :spec "work/rn-04-sli-slo-engine.spec.edn"
-   :title "SLI/SLO/Error Budget Engine"
+   :spec "work/done/rn-04-sli-slo-engine.spec.edn"
+   :title "Feed SLI inputs from each run's event stream"
    :tier 2
    :depends-on [:rn-01 :rn-02 :rn-03]
-   :effort :L
-   :components {:new [:reliability-metrics] :extend [:observer]}}
+   :effort :S
+   :components {:extend [:agent]}}
 
   {:id :rn-05
    :spec "work/rn-05-degradation-modes.spec.edn"
    :title "Degradation Mode State Machine"
    :tier 2
-   :depends-on [:rn-01 :rn-02 :rn-03 :rn-04]
+   :depends-on [:rn-01 :rn-02 :rn-03 :rn-03b :rn-04]
    :effort :M
    :components {:extend [:workflow :reliability-metrics]}}
 
@@ -182,12 +192,12 @@
    :components {:new [:index-quality :canary] :extend [:event-stream]}}]
 
  :dag/summary
- {:total-specs 16
-  :new-components [:reliability-metrics :autonomy :evaluation :index-quality :canary]
-  :effort-breakdown {:S 4 :M 8 :L 4}
+ {:total-specs 17
+  :new-components [:autonomy :evaluation :index-quality :canary]
+  :effort-breakdown {:S 5 :M 10 :L 2}
   :estimated-weeks 12
   :tiers
-  [{:tier 1 :name "Foundations" :specs 3 :effort "~1 week" :parallel? true}
+  [{:tier 1 :name "Foundations" :specs 4 :effort "~1 week" :note "RN-03b starts after RN-03"}
    {:tier 2 :name "Core Reliability" :specs 3 :effort "~2 weeks"}
    {:tier 3 :name "Governance" :specs 5 :effort "~4 weeks" :note "RN-09, RN-11 can start early"}
    {:tier 4 :name "Execution Contracts" :specs 3 :effort "~2 weeks"}

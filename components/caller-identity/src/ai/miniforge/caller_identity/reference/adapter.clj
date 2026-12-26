@@ -59,14 +59,17 @@
 
 (defn- ^{:stratum 0} decision
   "On the actor's own run, its own-run and tenant-run grants apply; on another's run in
-   its tenant, only its tenant-run grants."
+   its tenant, only its tenant-run grants. Either holds only on a run of a workflow its
+   grants name."
   [member acting action resource]
   (let [own? (= (:acting/principal-id acting) (:resource/owner-id resource))
         same-tenant? (= (:acting/tenant-id acting) (:resource/tenant-id resource))
+        workflow? (contains? (:member/workflows member) (get-in resource [:resource/workflow :workflow/id]))
         granted (cond-> (:member/tenant-runs member) own? (set/union (:member/own-runs member)))]
     (cond
       (nil? member) {:decision/allowed? false :decision/reason :denied/not-member}
       (not same-tenant?) {:decision/allowed? false :decision/reason :denied/cross-tenant}
+      (not workflow?) {:decision/allowed? false :decision/reason :denied/workflow-not-granted}
       (not (contains? granted action)) {:decision/allowed? false :decision/reason :denied/not-granted}
       own? {:decision/allowed? true :decision/reason :granted/own-run}
       :else {:decision/allowed? true :decision/reason :granted/tenant-run})))
@@ -76,7 +79,7 @@
 (defn- ^{:stratum 1} authenticate-in [directory material]
   (if (m/validate Material material)
     (delegated directory material)
-    (refusal/invalid Material material)))
+    (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-input {})))
 
 (defn- ^{:stratum 1} authorize-in [directory acting action resource]
   (anomaly/let-ok [revision (revision/policy-revision directory (:acting/tenant-id acting))]
@@ -93,3 +96,7 @@
 
       protocol/Authorizer
       (authorize [_ acting action resource] (authorize-in directory acting action resource)))))
+
+(comment
+  (m/validate Material {:material/caller-id "app-a" :material/principal-id (random-uuid)})
+  (reference-adapter {:directory/tenants {} :directory/members {} :directory/callers {}}))

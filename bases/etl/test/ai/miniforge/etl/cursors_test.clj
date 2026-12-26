@@ -109,7 +109,7 @@
   [status cursors]
   (let [run {:pipeline-run/status status
              :pipeline-run/connector-cursors cursors}]
-    (if (= :completed status)
+    (if (contains? #{:completed :partial} status)
       (schema/success :pipeline-run run)
       (schema/failure :pipeline-run "stage failed" {:pipeline-run run}))))
 
@@ -314,9 +314,34 @@
         (is (schema/failed? out))
         (is (= 7 (persisted-offset pack))))))
 
+  (testing "a partial run advances the watermark only when every record it did not reject was delivered"
+    (doseq [[deliveries expected] [[{} 7] [{"Publish" :delivered} 7]
+                                   [{"Publish" :failed} nil] [{"Publish" :unknown} nil]]]
+      (let [pack   (write-pack! :incremental 1)
+            result (assoc-in (run-result :partial one-cursor)
+                             [:pipeline-run :pipeline-run/record-outcomes]
+                             [{:record/id "a" :record/deliveries deliveries}])]
+        (is (= result (cursors/persist-cursors! nil (:pipeline-path pack)
+                                                {:pipeline/mode :incremental} result)))
+        (is (= expected (when (.exists (cursor-file pack)) (persisted-offset pack)))))))
+
+  (testing "a watermark that cannot be written fails the run, keeping the run and its execution id"
+    (let [pack   (write-pack! :incremental 1)
+          run-id #uuid "4c3b2a19-0f8e-4d7c-9b6a-5e4d3c2b1a09"
+          result (assoc (run-result :completed one-cursor) :execution/id run-id)
+          _      (.mkdirs (io/file (cursor-file pack) "blocks-the-write"))
+          out    (cursors/persist-cursors! nil (:pipeline-path pack)
+                                           {:pipeline/mode :incremental} result)]
+      (is (schema/failed? out))
+      (is (= (:pipeline-run result) (:pipeline-run out)))
+      (is (= run-id (:execution/id out)))))
+
   (testing "a non-incremental run writes nothing at all"
     (let [pack (write-pack! :full-refresh 1)]
       (cursors/persist-cursors! nil (:pipeline-path pack)
                                 {:pipeline/mode :full-refresh}
                                 (run-result :completed one-cursor))
       (is (false? (.exists (cursor-file pack)))))))
+
+(comment
+  (run-result :completed one-cursor))

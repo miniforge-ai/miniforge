@@ -14,9 +14,9 @@
 ;; are the ones bases/mcp-context-server's tool-registry.edn serves.
 ;;
 ;; Each role's set is the hook's half of the policy its --disallowedTools
-;; list (planner.clj, implementer.clj, tester.clj, reviewer.clj) gives the
-;; agent CLI. Keep the two in step: a tool missing here is refused even
-;; when the CLI offers it.
+;; list (planner.clj, implementer.clj, tester.clj, reviewer.clj,
+;; releaser.clj) gives the agent CLI. Keep the two in step: a tool missing
+;; here is refused even when the CLI offers it.
 
 {:common #{"mcp__context__context_read"
            "mcp__context__context_grep"
@@ -50,8 +50,8 @@
   ;; Inspects only: no write path, MCP or native, and no shell.
   :reviewer    #{}
 
-  ;; Writes .miniforge/release.edn. It has no --disallowedTools list, so
-  ;; it keeps the read tools.
+  ;; Writes .miniforge/release.edn. Its --disallowedTools list holds only
+  ;; Bash, so it keeps the read tools.
   :releaser    #{"mcp__context__context_write" "Write" "Read" "Glob" "Grep" "LS"}}
 
  ;; For each tool that names a file system path: the tool_input keys
@@ -163,6 +163,9 @@
   ;; the shell instead.
   "(?i)(^|[\\s'\"=:/<>])\\.git(/|\\s|$|['\"])"
   "(?i)(^|[\\s'\"=:/<>])(\\.claude/settings(\\.local)?\\.json|\\.mcp\\.json|\\.codex/config\\.toml|\\.cursor/(mcp|cli)\\.json|opencode\\.jsonc?|\\.miniforge-session/)"
+  ;; A capsule session's writable directory, the context server's artifact
+  ;; dir: outside the checkout, so only the shell reaches it.
+  "miniforge-artifacts-"
   ;; Destructive commands.
   "rm\\s+-rf\\s+/"
   "rm\\s+-rf\\s+~"
@@ -199,6 +202,20 @@
   "Write" ["edit"] "Edit" ["edit"] "MultiEdit" ["edit"] "NotebookEdit" ["edit"]
   "Bash" ["bash"] "WebFetch" ["webfetch"] "WebSearch" ["websearch"]
   "TodoWrite" ["todowrite"] "TaskCreate" ["todowrite"] "TaskUpdate" ["todowrite"]}
+
+ ;; What each tool lets a Codex session do. Codex takes no list of allowed
+ ;; tools, so the llm client (`cli-args/codex-args`) turns off every ability
+ ;; none of the role's tools gives. A patch is how Codex writes a file, and
+ ;; :image is the one native read tool a role can get. No tool gives
+ ;; :image-generation, whose tool also reads image files and writes the
+ ;; images it makes, nor :apps, whose tools reach services outside the
+ ;; context server. No role has "Agent".
+ :codex/abilities
+ {"Bash" :shell
+  "Write" :write "Edit" :write "MultiEdit" :write "NotebookEdit" :write
+  "Read" :image
+  "WebSearch" :web "WebFetch" :web
+  "Agent" :sub-agents}
 
  ;; OpenCode matches these against the worktree-relative path, case-
  ;; sensitively except on Windows, so on a case-insensitive macOS volume

@@ -18,7 +18,7 @@
 (ns ai.miniforge.web-dashboard.views.fleet-view-gaps-test
   "Additional tests for fleet view functions not covered in fleet-view-test:
    - format-sync-time
-   - fleet-action-onclick for all actions
+   - fleet-data-action for all actions
    - error-category-variant for all categories
    - sync-failure-entry rendering
    - train-detail-view error case
@@ -33,7 +33,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} mock-layout [title body]
+(defn ^{:stratum 0} mock-layout [_pane title body]
   [:html [:head [:title title]] [:body body]])
 
 (defn ^{:stratum 0} flat-strings
@@ -60,21 +60,21 @@
     (is (nil? (sut/format-sync-time "not-a-date")))))
 
 ;; ============================================================================
-;; fleet-action-onclick
+;; fleet-data-action
 ;; ============================================================================
-(deftest ^{:stratum 0} fleet-action-onclick-all-actions-test
-  (testing "All known actions produce non-empty onclick strings"
-    (are [action expected-substr]
-      (str/includes? (sut/fleet-action-onclick action) expected-substr)
-      :add-repo "addRepo"
-      :discover-repos "discoverRepos"
-      :sync-prs "syncPrs"
-      :discover-sync "discoverAndSync")))
+(deftest ^{:stratum 0} fleet-data-action-all-actions-test
+  (testing "All known actions name a data-action"
+    (are [action expected]
+      (= expected (sut/fleet-data-action action))
+      :add-repo "fleet-add-repo"
+      :discover-repos "fleet-discover-repos"
+      :sync-prs "fleet-sync-prs"
+      :discover-sync "fleet-discover-and-sync")))
 
-(deftest ^{:stratum 0} fleet-action-onclick-unknown-action-test
-  (testing "Unknown action returns empty string"
-    (is (= "" (sut/fleet-action-onclick :unknown-action)))
-    (is (= "" (sut/fleet-action-onclick nil)))))
+(deftest ^{:stratum 0} fleet-data-action-unknown-action-test
+  (testing "Unknown action names no data-action"
+    (is (nil? (sut/fleet-data-action :unknown-action)))
+    (is (nil? (sut/fleet-data-action nil)))))
 
 ;; ============================================================================
 ;; error-category-variant
@@ -134,9 +134,9 @@
 (deftest ^{:stratum 0} train-list-fragment-empty-test
   (testing "Empty train list shows empty state with CTA buttons"
     (let [html-str (str (sut/train-list-fragment []))]
-      (is (str/includes? html-str "No PR Trains Yet"))
-      (is (str/includes? html-str "Run Workflow"))
-      (is (str/includes? html-str "Discover + Sync")))))
+      (is (str/includes? html-str "No PR trains yet"))
+      (is (str/includes? html-str "Run workflow"))
+      (is (str/includes? html-str "Discover + sync")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -240,7 +240,7 @@
   (testing "Readiness without score omits score span"
     (let [result (sut/pr-readiness-fragment {:readiness/state :needs-review
                                              :readiness/score nil})]
-      (is (contains-string? result "Needs Review"))
+      (is (contains-string? result "Needs review"))
       ;; No readiness-score span
       (is (not (some #(and (vector? %) (= :span.readiness-score (first %)))
                      (tree-seq coll? seq result)))))))

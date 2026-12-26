@@ -23,6 +23,7 @@
    separation - processes run on the host."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive :as archive]
@@ -146,6 +147,9 @@
           env-map (merge {} (:env opts))]
       (execute-command workdir command env-map (get opts :timeout-ms))))
 
+  (exec-argv [_this _environment-id _command _opts]
+    (result/err :unsupported (messages/t :executor/exec-argv-host)))
+
   (copy-to! [_this environment-id local-path remote-path]
     (let [worktree-path (str base-path "/" environment-id)]
       (files/copy-file-to worktree-path local-path remote-path)))
@@ -215,7 +219,13 @@
     (let [host-repo (or (get opts :host-repo-path)
                         (get opts :workdir)
                         ".")]
-      (archive/restore-from-bundle! host-repo opts))))
+      (archive/restore-from-bundle! host-repo opts)))
+
+  (write-session-files! [_this _environment-id _session-id _files]
+    (result/err :unsupported (messages/t :executor/session-files-host)))
+
+  (remove-session-files! [_this _environment-id _session-id]
+    (result/err :unsupported (messages/t :executor/session-files-host))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

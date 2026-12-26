@@ -22,7 +22,8 @@
 
    Split out of `execution` (rule 210). The gates themselves run in
    `execution-transition`."
-  (:require [ai.miniforge.response.interface :as response]
+  (:require [ai.miniforge.phase.interface :as phase]
+            [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.execution-error-handler :as error-handler]
             [ai.miniforge.workflow.execution-transition :as transition]
@@ -89,6 +90,35 @@
   "Extract phase result from context."
   [ctx]
   (get-in ctx [:phase]))
+
+(defn- ^{:stratum 0} skipped-after-dag?
+  "True when INTERCEPTOR's pipeline entry says the DAG's tasks already did
+   its phase's work and CTX's run executed a DAG whose tasks opened their own
+   pull requests: the run does not do that work again for the tasks combined.
+   `:skip-after-dag? true` says each task did it. `:skip-after-dag? :one-task`
+   says it only for a run whose landed work is all in one task's branch
+   (`:execution/dag-one-task?`), and not for a governed run: its tasks are not
+   given its execution mode (`dag-sub-workflow/task-sub-opts`), so what they
+   checked was not checked in a capsule. When the tasks opened no pull
+   requests, the run does the work itself, as it does for any change its own
+   implement phase makes."
+  [interceptor ctx]
+  (let [skip (get-in interceptor [:config :skip-after-dag?])]
+    (and (or (true? skip)
+             (and (= :one-task skip)
+                  (not= :governed (:execution/mode ctx))
+                  (true? (:execution/dag-one-task? ctx))))
+         (boolean (seq (:execution/dag-pr-infos ctx))))))
+
+(defn- ^{:stratum 0} skip-after-dag
+  "CTX holding PHASE-NAME's result as a skip: its enter, gates and leave do
+   not run, and the phase succeeds with zero duration and no artifacts."
+  [phase-name ctx]
+  (assoc ctx :phase {:name phase-name
+                     :status :completed
+                     :duration-ms 0
+                     :artifacts []
+                     :result (phase/skipped :dag-tasks-did-phase)}))
 
 (defn ^{:stratum 0} record-phase-metrics
   "Record phase metrics in execution context."
@@ -213,17 +243,27 @@
 
 ;; Composition
 (defn ^{:stratum 2} execute-phase-lifecycle
-  "Execute phase enter -> gates -> leave lifecycle.
+  "Execute phase enter -> gates -> leave lifecycle, or record the phase as
+   skipped when its pipeline entry marks work each DAG task already did and
+   the run's DAG tasks opened their own pull requests (see
+   `skipped-after-dag?`).
+
+   A phase that runs can change the checkout, so it takes away the DAG
+   landing's `:execution/dag-one-task?`: a phase after it does its own work.
 
    Returns [ctx phase-result]."
   [interceptor ctx]
   ;; Clear :phase map before each phase to prevent stale transition requests
   ;; from leaking across phase boundaries.
-  (let [ctx-clean (begin-phase-attempt (get-in interceptor [:config :phase] (:name interceptor)) ctx)
-        ctx-entered (execute-enter interceptor ctx-clean)
-        phase-result (extract-phase-result ctx-entered)
-        phase-result-gated (transition/apply-gate-validation interceptor phase-result ctx-entered)
-        ctx-left (if (entered-phase-context? phase-result-gated)
-                   (execute-leave interceptor (assoc ctx-entered :phase phase-result-gated))
-                   (assoc ctx-entered :phase phase-result-gated))]
-    [ctx-left (extract-phase-result ctx-left)]))
+  (let [phase-name (get-in interceptor [:config :phase] (:name interceptor))
+        ctx-clean (begin-phase-attempt phase-name ctx)]
+    (if (skipped-after-dag? interceptor ctx-clean)
+      (let [ctx-skipped (skip-after-dag phase-name ctx-clean)]
+        [ctx-skipped (extract-phase-result ctx-skipped)])
+      (let [ctx-entered (execute-enter interceptor (dissoc ctx-clean :execution/dag-one-task?))
+            phase-result (extract-phase-result ctx-entered)
+            phase-result-gated (transition/apply-gate-validation interceptor phase-result ctx-entered)
+            ctx-left (if (entered-phase-context? phase-result-gated)
+                       (execute-leave interceptor (assoc ctx-entered :phase phase-result-gated))
+                       (assoc ctx-entered :phase phase-result-gated))]
+        [ctx-left (extract-phase-result ctx-left)]))))

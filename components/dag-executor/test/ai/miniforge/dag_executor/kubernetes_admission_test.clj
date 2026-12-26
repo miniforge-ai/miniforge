@@ -41,10 +41,21 @@
 (defn- ^{:stratum 0} cached [runtime]
   @(:pod-cache (:fixture/executor runtime)))
 
-(defn- ^{:stratum 0} changed-owner [change state until arguments]
-  (if (pods/structured-query? arguments)
-    (pods/reply (change @state))
-    (pods/read-pod! state until arguments)))
+(def ^{:stratum 0 :private true} refused-observations
+  {:pod-owner-unconfirmed [[["metadata" "ownerReferences" 0 "uid"] "replacement-job"]
+                           [["metadata" "namespace"] "another-namespace"]
+                           [["metadata" "uid"] ::missing]]
+   :pod-token-unconfirmed [[["spec" "automountServiceAccountToken"] ::missing]
+                           [["spec" "automountServiceAccountToken"] nil]
+                           [["spec" "automountServiceAccountToken"] true]
+                           [["spec" "automountServiceAccountToken"] "false"]
+                           [["spec" "volumes"] [(pods/token-volume)]]
+                           [["spec" "volumes"] [{"projected" {"sources" nil}}]]]})
+
+(defn- ^{:stratum 0} altered [pod [path value]]
+  (if (= ::missing value)
+    (update-in pod (pop path) dissoc (peek path))
+    (assoc-in pod path value)))
 
 (defn- ^{:stratum 0} failed-readiness [state until arguments]
   (let [status? (and (= "pod" (nth arguments 2 nil))
@@ -67,6 +78,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} changed-pod [change state until arguments]
+  (if (pods/structured-query? arguments)
+    (pods/reply (altered @state change))
+    (pods/read-pod! state until arguments)))
+
 (defn- ^{:stratum 1} cancel-after-owned-read! [seen clock until]
   (if @seen (interrupt-clock!) (clock until)))
 
@@ -74,7 +90,7 @@
   (with-redefs [shell/sh (partial legacy-command! runtime)
                 command/run! (partial native/dispatch! (:fixture/state runtime)
                                       (partial submit! runtime) (partial query! runtime read!))]
-    (executor/acquire-environment! (:fixture/executor runtime) (random-uuid) {})))
+    (executor/acquire-environment! (:fixture/executor runtime) (random-uuid) (:fixture/options runtime {}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -82,18 +98,36 @@
   (let [runtime (runtime)
         acquired (acquire! runtime pods/read-pod!)]
     (is (result/ok? acquired))
+    (is (not (contains? (get-in acquired [:data :metadata]) :capsule/id)))
     (is (= "observed-pod-uid" (get-in acquired [:data :metadata :pod-uid])))
     (is (= ["create"] @(:fixture/commands runtime)))
     (is (= 3 (count @(:fixture/queries runtime))))
     (is (= 1 (count (cached runtime))))))
 
+(deftest ^{:stratum 2} test-the-environment-records-the-workdir-the-pod-uses
+  (doseq [[workdir expected] [[nil "/workspace"] ["/repo/" "/repo"] ["//x/../repo/." "/repo"]]]
+    (let [runtime (assoc (runtime) :fixture/options (if workdir {:workdir workdir} {}))]
+      (is (= expected (:workdir (:data (acquire! runtime pods/read-pod!)))) (pr-str workdir)))))
+
+(deftest ^{:stratum 2} test-only-reservation-coordinates-join-the-verified-executor-receipt
+  (let [id (random-uuid)
+        reservation {:capsule/id id :capsule/generation 4 :job-uid "forged" :pod-uid "forged"}
+        options {:capsule/reservation reservation :metadata reservation}
+        runtime (assoc (runtime) :fixture/options options)
+        {:keys [environment-id metadata]} (:data (acquire! runtime pods/read-pod!))]
+    (is (= id (:capsule/id metadata)))
+    (is (= 4 (:capsule/generation metadata)))
+    (is (= "observed-job-uid" (:job-uid metadata)))
+    (is (= "observed-pod-uid" (:pod-uid metadata)))
+    (is (= environment-id (:job-name metadata)))
+    (is (= (:pod-name metadata) (get (cached runtime) environment-id)))))
+
 (deftest ^{:stratum 2} test-failed-pod-proof-never-caches-or-deletes-by-job-name
-  (doseq [change [#(assoc-in % ["metadata" "ownerReferences" 0 "uid"] "replacement-job")
-                  #(assoc-in % ["metadata" "namespace"] "another-namespace")
-                  #(update % "metadata" dissoc "uid")]
+  (doseq [[reason changes] refused-observations
+          change changes
           :let [runtime (runtime)
-                acquired (acquire! runtime (partial changed-owner change))]]
-    (is (= :pod-owner-unconfirmed (get-in acquired [:error :code])))
+                acquired (acquire! runtime (partial changed-pod change))]]
+    (is (= reason (get-in acquired [:error :code])))
     (is (empty? (cached runtime)))
     (is (= ["create"] @(:fixture/commands runtime)))
     (is (= 3 (count @(:fixture/queries runtime))))))

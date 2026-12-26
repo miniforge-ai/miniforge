@@ -81,43 +81,9 @@
                                                 0 (min 60 (count (str (:task/description task-def "task"))))))
      :workflow/pipeline sub-pipeline}))
 
-(defn ^{:stratum 0} task-sub-input
-  "Build input map for a DAG task's sub-workflow.
-
-   The task description becomes the spec description, and the task itself
-   is passed as the plan (single-task plan) so the implement phase can
-   pick it up directly. Includes task title and acceptance criteria for
-   use by the release phase (PR title/body).
-
-   The 2-arity form threads PR-provenance from the orchestrator context: a
-   sub-task's PR frontmatter shares the parent RUN's id and spec path (so all
-   PRs from one workflow map back to it), distinguished by :task/id."
-  ([task-def] (task-sub-input task-def nil))
-  ([task-def context]
-   (cond-> {:title (:task/description task-def "Implement task")
-            :description (:task/description task-def "Implement task")
-            :task/type (:task/type task-def :implement)
-            :task/acceptance-criteria (:task/acceptance-criteria task-def [])
-            :task/id (:task/id task-def)
-            ;; Provide the task as a single-task plan so the implement phase
-            ;; receives it without needing another plan phase
-            :plan/tasks [{:task/id (random-uuid)
-                          :task/description (:task/description task-def "Implement task")
-                          :task/type (:task/type task-def :implement)}]}
-     (:task/exclusive-files task-def)
-     (assoc :files-in-scope (:task/exclusive-files task-def))
-     (:task/component task-def)
-     (assoc :task/component (:task/component task-def))
-     ;; PR provenance: parent run id + source spec, shared across the DAG's
-     ;; PRs; :task/id (above) distinguishes them.
-     (get-in context [:execution/input :spec/path])
-     (assoc :spec/path (get-in context [:execution/input :spec/path]))
-     (get context :execution/id)
-     (assoc :workflow/parent-id (get context :execution/id))
-     ;; The parent's lineage, which outlives its attempt ids: the task's
-     ;; release branch and PR are keyed on it.
-     (get context :execution/origin-id)
-     (assoc :workflow/origin-id (get context :execution/origin-id)))))
+(defn- ^{:stratum 0} task-files-in-scope [task-def context]
+  (or (not-empty (:task/exclusive-files task-def))
+      (not-empty (get-in context [:execution/input :intent :scope]))))
 
 (defn- ^{:stratum 0} resolve-task-base-branch
   "Look up the branch a zero- or single-dep task-def's scratch worktree
@@ -148,7 +114,59 @@
    never a PR base."
   "HEAD")
 
+(defn- ^{:stratum 0} run-opens-prs?
+  [context]
+  (not (false? (get-in context [:execution/opts :create-pr?]))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} task-sub-input
+  "Build input map for a DAG task's sub-workflow.
+
+   The task description becomes the spec description, and the task itself
+   is passed as the plan (single-task plan) so the implement phase can
+   pick it up directly. Includes task title and acceptance criteria for
+   use by the release phase (PR title/body).
+
+   The 2-arity form threads PR-provenance from the orchestrator context: a
+   sub-task's PR frontmatter shares the parent RUN's id and spec path (so all
+   PRs from one workflow map back to it), distinguished by :task/id.
+
+   `:files-in-scope` is the task's own files, or, for a task that lists
+   none, the parent spec's declared scope (`:intent :scope`). The review
+   phase judges a task against this scope and fails without one."
+  ([task-def] (task-sub-input task-def nil))
+  ([task-def context]
+   (cond-> {:title (:task/description task-def "Implement task")
+            :description (:task/description task-def "Implement task")
+            :task/type (:task/type task-def :implement)
+            :task/acceptance-criteria (:task/acceptance-criteria task-def [])
+            :task/id (:task/id task-def)
+            ;; Provide the task as a single-task plan so the implement phase
+            ;; receives it without needing another plan phase
+            :plan/tasks [{:task/id (random-uuid)
+                          :task/description (:task/description task-def "Implement task")
+                          :task/type (:task/type task-def :implement)}]}
+     (task-files-in-scope task-def context)
+     (assoc :files-in-scope (task-files-in-scope task-def context))
+     (:task/component task-def)
+     (assoc :task/component (:task/component task-def))
+     ;; PR provenance: parent run id + source spec, shared across the DAG's
+     ;; PRs; :task/id (above) distinguishes them.
+     (get-in context [:execution/input :spec/path])
+     (assoc :spec/path (get-in context [:execution/input :spec/path]))
+     ;; The spec's test command and test deadline: each task's verify
+     ;; phase reads them from its own input.
+     :always
+     (merge (select-keys (:execution/input context)
+                         [:spec/test-command :test-command
+                          :spec/test-timeout-ms :test-timeout-ms]))
+     (get context :execution/id)
+     (assoc :workflow/parent-id (get context :execution/id))
+     ;; The parent's lineage, which outlives its attempt ids: the task's
+     ;; release branch and PR are keyed on it.
+     (get context :execution/origin-id)
+     (assoc :workflow/origin-id (get context :execution/origin-id)))))
 
 (defn- ^{:stratum 1} resolve-task-pr-base-branch
   "Branch a task's release PR should target (its base) — the dep's PUSHED
@@ -184,6 +202,10 @@
    Carries the run's `:dag/test-run-slots` the same way, so every task's
    verify phase draws from the one limit on concurrent test runs.
 
+   Carries the run's `:policy-packs` when it has the key, empty or not: the
+   run can skip its own verify and review because the tasks' gates ran, so
+   those gates evaluate the packs the run's would.
+
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
    `acquire-environment!` forks off that branch instead of the spec
@@ -200,6 +222,10 @@
      `:dag/merge-anomaly` on opts. `run-mini-workflow` checks for this
      and short-circuits with a structured failure rather than running a
      doomed sub-workflow against a stale base.
+
+   `:create-pr?` is the run's own (`:execution/opts`): a run started
+   without PRs opens none for its tasks either. Unset, every task opens
+   its PR. Either way a dependent forks from its parent's local branch.
 
    The single-arity form `(task-sub-opts context)` is for callers that
    don't yet thread task-def (kept for compatibility with the
@@ -241,11 +267,12 @@
          ;; callers) — leave :release/base-branch unset there so the release
          ;; phase keeps its default-branch behavior (no forced override/fetch).
          pr-base-branch (when task-def (resolve-task-pr-base-branch context task-def))
+         repo-path (get-in context [:execution/opts :repo-path])
          merge-anomaly (when (merge-anomaly/merge-error? base-result) base-result)
          base-opts {:disable-dag-execution true
                     :skip-lifecycle-events true
                     :quiet (boolean (get-in context [:execution/opts :quiet]))
-                    :create-pr? true}]
+                    :create-pr? (run-opens-prs? context)}]
      (cond-> base-opts
        ;; Child runs checkpoint under the parent's root, not whatever the
        ;; merged config resolves in the child process — one run tree, one
@@ -259,6 +286,9 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
+       (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
+       ;; Without it the task's worktree is cut from the process's working directory.
+       repo-path       (assoc :repo-path repo-path)
        resolved-branch (assoc :branch resolved-branch)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))

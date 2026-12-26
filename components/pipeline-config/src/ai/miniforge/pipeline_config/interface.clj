@@ -148,6 +148,14 @@
   [path]
   (env/read-env-config path))
 
+(defn ^{:stratum 0} resolve-env-config
+  "Resolve the `${VAR}` placeholders in `env-config`, as `read-env-config`
+   read it, from the process environment, as `load-env-config` does after
+   its read. A caller that needs both forms reads the file once and
+   resolves that snapshot, so the two cannot differ."
+  [env-config]
+  (env/resolve-env-vars env-config))
+
 (defn ^{:stratum 0} extract-connector-types
   "Extract {symbolic-ref → connector-type} from env config."
   [env-config]

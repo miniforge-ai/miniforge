@@ -63,8 +63,11 @@
    projects/miniforge/e2e is left out on purpose — it needs a real claude
    CLI or Docker (see its README)."
   {"miniforge"          ["test" "integration"]
+   "job-service"        ["test"]
    "miniforge-core"     ["test"]
-   "agent-environments" ["test"]})
+   "data-foundry"       ["test"]
+   "agent-environments" ["test"]
+   "qualification"      ["test"]})
 
 (def ^{:stratum 0} ^:private kind-test-root
   "Opt-in tests that drive a real cluster, local kind or a named native
@@ -82,6 +85,12 @@
    harness). `poly test :all` skips the development project, so
    `development` is their only runner."
   "development/test")
+
+(def ^{:stratum 0} graalvm-test-paths
+  "Paths `graalvm` adds to the resolved classpath: the compatibility
+   suite, and the model gateway's tests, which must pass under babashka
+   since its sidecar runs the gateway with it."
+  ["tests" "components/model-gateway/test"])
 
 (def ^{:stratum 0} ^:private external-tests-env
   "Environment variable that, set to \"true\", makes `development` also
@@ -224,7 +233,7 @@
   (let [clojure-cmd (proc/clojure-command)
         env (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
         cp (resolved-classpath! clojure-cmd env)
-        full-cp (str cp java.io.File/pathSeparator "tests")
+        full-cp (str/join java.io.File/pathSeparator (cons cp graalvm-test-paths))
         expr "(require 'graalvm-compatibility-test) (graalvm-compatibility-test/-main)"
         exit (run-stream! "bb" "-cp" full-cp "-e" expr)]
     (when-not (zero? exit)

@@ -1,5 +1,5 @@
 ;; Opt-in development-agent environments (#2439): the environment and
-;; agent-worker contracts and the bricks they need. No default project depends on these bricks;
+;; agent-worker contracts and their sandbox model endpoint. No default project depends on these bricks;
 ;; development/test/opt_in_profile_test.clj keeps it that way. Polylith
 ;; tests a brick only through a project that contains it, so this project
 ;; is also how CI tests them.
@@ -11,9 +11,18 @@
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/agent-worker {:local/root "../../components/agent-worker"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/artifact {:local/root "../../components/artifact"}
         ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
+        ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
+        ai.miniforge/job-contract {:local/root "../../components/job-contract"}
+        ai.miniforge/job-runner {:local/root "../../components/job-runner"}
+        ai.miniforge/job-runner-environment {:local/root "../../components/job-runner-environment"}
         ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}
+        ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
+        ai.miniforge/worker-model {:local/root "../../components/worker-model"}
+        ai.miniforge/worker-model-http {:local/root "../../bases/worker-model-http"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
@@ -22,13 +31,24 @@
         ;; latency is general, not opt-in; CI tests it here until a default project uses it.
         ai.miniforge/latency {:local/root "../../components/latency"}
         ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
+        ai.miniforge/llm {:local/root "../../components/llm"}
+        ai.miniforge/logging {:local/root "../../components/logging"}
         ai.miniforge/messages {:local/root "../../components/messages"}
+        ai.miniforge/policy-clause {:local/root "../../components/policy-clause"}
+        ai.miniforge/schema {:local/root "../../components/schema"}
+        ai.miniforge/redaction {:local/root "../../components/redaction"}
+        ai.miniforge/registry-admission {:local/root "../../components/registry-admission"}
+        ai.miniforge/registry-gateway {:local/root "../../components/registry-gateway"}
+        ai.miniforge/registry-scope {:local/root "../../components/registry-scope"}
+        ai.miniforge/response {:local/root "../../components/response"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}
 
  ;; Cross-process tests start their own JVMs, so they run under
  ;; `bb test:integration`, not Polylith's :test alias.
- :aliases {:integration {:extra-paths ["test" "test-resources"]}
+ :aliases {:integration {:extra-paths ["test" "test-resources"]
+                         :extra-deps {ai.miniforge/job-service {:local/root "../../components/job-service"}
+                                      ai.miniforge/qualification {:local/root "../../components/qualification"}}}
            ;; Real-cluster tests for the Kubernetes provider; `bb test:kind` runs
            ;; them, CI does not.
            :kind {:extra-paths ["test" "test-resources" "kind"]}}}

@@ -51,6 +51,14 @@
    ["erin" :run/control "alice" "tenant-a" false]
    ["alice" :run/read "alice" "tenant-b" false]])
 
+(def ^{:stratum 0} workflow-decisions
+  "Actor, action, run owner, run tenant and workflow id, and whether every adapter allows
+   it. A grant holds only on runs of the workflows it covers, a tenant-wide grant too.
+   The rows above are on implement runs."
+  [["alice" :run/submit "alice" "tenant-a" "deploy" true]
+   ["bob" :run/submit "bob" "tenant-a" "deploy" false]
+   ["carol" :run/read "alice" "tenant-a" "deploy" false]])
+
 (def ^{:stratum 0} edits
   "Scenario edits, each with the one tenant whose revision it moves."
   {:revision/tenant-grant-edit
@@ -58,6 +66,8 @@
    :revision/own-run-grant-edit
    [[update-in [:directory/members (s/id "bob") :member/own-runs] disj :run/control] "tenant-a"]
    :revision/delegation-edit [[update-in [:directory/callers "app-a"] conj (s/id "frank")] "tenant-a"]
+   :revision/workflow-grant-edit
+   [[update-in [:directory/members (s/id "bob") :member/workflows] conj "deploy"] "tenant-a"]
    :revision/other-tenant-edit
    [[update-in [:directory/members (s/id "erin") :member/tenant-runs] conj :run/read] "tenant-b"]})
 
@@ -118,13 +128,20 @@
           (check :authenticate/tenant-a-principal [(s/id "tenant-a") "app-a"] (signed-in "app-a" "alice"))
           (check :authenticate/tenant-b-principal [(s/id "tenant-b") "app-b"] (signed-in "app-b" "erin")))))
 
-(defn- ^{:stratum 1} check-authorization [{:keys [build] :as harness}]
-  (let [adapter (build s/scenario)]
-    (vec (for [[actor action owner tenant allowed?] decisions
-               :let [id (keyword "authorize" (str actor "-" (name action) "-" owner "-run-in-" tenant))
+(defn- ^{:stratum 1} check-authorization
+  "The decision rows, ids naming actor, action, owner and tenant, and the workflow when it
+   is not implement."
+  [{:keys [build] :as harness}]
+  (let [adapter (build s/scenario)
+        rows (concat (for [[actor action owner tenant allowed?] decisions]
+                       [actor action owner tenant "implement" allowed? ""])
+                     (for [[actor action owner tenant workflow allowed?] workflow-decisions]
+                       [actor action owner tenant workflow allowed? (str "-" workflow)]))]
+    (vec (for [[actor action owner tenant workflow allowed? label] rows
+               :let [id (keyword "authorize" (str actor "-" (name action) "-" owner label "-run-in-" tenant))
                      acting (s/acting adapter harness actor)]]
            (check id allowed? (outcome :decision/allowed?
-                                       (port/authorize adapter acting action (s/run owner tenant))))))))
+                                       (port/authorize adapter acting action (s/run owner tenant workflow))))))))
 
 (defn- ^{:stratum 1} check-stable-across-calls
   "One long-lived adapter answers an approval and the later acceptance, and approvals bind
@@ -160,3 +177,8 @@
 (defn ^{:stratum 2} check-adapter [harness]
   (into [] cat [(check-authentication harness) (check-authorization harness) (check-revision harness)
                 (check-stable-across-calls harness)]))
+
+(comment
+  (count (concat decisions workflow-decisions))
+  (outcome :decision/allowed? {:decision/allowed? false})
+  (check :authorize/example true false))

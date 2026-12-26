@@ -38,11 +38,54 @@ spec:
         app: miniforge
         component: task-executor
         job-name: "{{JOB_NAME}}"
+      annotations:
+        # kubectl exec and cp reach the task container
+        kubectl.kubernetes.io/default-container: task
     spec:
       # Don't restart on failure - let scheduler handle it
       restartPolicy: Never
+      automountServiceAccountToken: false
       # Terminate quickly on deletion
       terminationGracePeriodSeconds: 10
+      # Pod default: uid and gid 1000, never root. The session-writer
+      # overrides it with 1001
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # Writes the image's global git config (identity, default branch) to
+      # HOME: uid 1000 cannot read root's. Nothing without git
+      initContainers:
+        - name: git-config
+          image: "{{IMAGE}}"
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - "command -v git >/dev/null || exit 0; git config --global user.email miniforge@miniforge.ai && git config --global user.name 'Miniforge Task Runner' && git config --global init.defaultBranch main"
+          env:
+            - name: HOME
+              value: /home/agent
+          resources:
+            limits:
+              memory: "32Mi"
+              cpu: "50m"
+            requests:
+              memory: "16Mi"
+              cpu: "10m"
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: home
+              mountPath: /home/agent
       containers:
         - name: task
           image: "{{IMAGE}}"
@@ -53,8 +96,18 @@ spec:
             - sh
             - -c
             - "trap 'exit 0' TERM; sleep infinity & wait"
-          env: []
-          # {{ENV_VARS}} - injected at runtime
+          env:
+            - name: HOME
+              value: /home/agent
+            # The volumes are root's, the user is 1000: git may use the
+            # workdir, and only it (after any GIT_CONFIG_* in ENV_VARS)
+            - name: GIT_CONFIG_COUNT
+              value: "1"
+            - name: GIT_CONFIG_KEY_0
+              value: safe.directory
+            - name: GIT_CONFIG_VALUE_0
+              value: "{{WORKDIR}}"
+          # {{ENV_VARS}} - injected at runtime; HOME is always /home/agent
           resources:
             limits:
               memory: "512Mi"
@@ -63,22 +116,67 @@ spec:
               memory: "256Mi"
               cpu: "100m"
           # {{RESOURCES}} - can override at runtime
-          # Security context for non-root execution
+          # Non-root on a read-only root filesystem
           securityContext:
-            runAsNonRoot: false
-            readOnlyRootFilesystem: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:
               drop:
                 - ALL
-          # Volume mounts for workspace persistence
+          # The checkout, scratch space, HOME, and the session files the
+          # agent reads but cannot change
           volumeMounts:
             - name: workspace
-              mountPath: /workspace
+              mountPath: "{{WORKDIR}}"
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/agent
+            - name: session
+              mountPath: /run/miniforge-session
+              readOnly: true
+        # Writes the session files (write-session-files!); nothing else.
+        # Another user than the task's
+        - name: session-writer
+          image: "{{IMAGE}}"
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - "trap 'exit 0' TERM; sleep infinity & wait"
+          resources:
+            limits:
+              memory: "32Mi"
+              cpu: "50m"
+            requests:
+              memory: "16Mi"
+              cpu: "10m"
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: session
+              mountPath: /run/miniforge-session
       volumes:
         - name: workspace
           emptyDir:
             sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: home
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: session
+          emptyDir:
+            sizeLimit: 16Mi
       # Node selection (optional - can be customized)
       # nodeSelector:
       #   miniforge.ai/task-runner: "true"

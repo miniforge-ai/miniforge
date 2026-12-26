@@ -1,51 +1,29 @@
 /* Miniforge Web Dashboard - Filters Runtime */
 
-(function initFilterRuntime(global) {
+// The filter state, the current pane, and the API each filter module
+// registers into. filters/index.js creates the page's one runtime.
+export function createFilterRuntime() {
   const DEFAULT_PANES = ['task-status', 'fleet', 'evidence', 'workflows'];
 
   function createPaneState() {
     return { op: 'and', clauses: [] };
   }
 
-  const runtime = global.miniforgeFilterRuntime || {};
+  const runtime = {};
 
   runtime.DEFAULT_PANES = DEFAULT_PANES;
-  runtime.filterState = runtime.filterState || {
+  runtime.filterState = {
     global: createPaneState(),
     panes: {},
     savedViews: {}
   };
 
-  if (!runtime.filterState.global) {
-    runtime.filterState.global = createPaneState();
-  }
-  if (!Array.isArray(runtime.filterState.global.clauses)) {
-    runtime.filterState.global.clauses = [];
-  }
-
-  if (!runtime.filterState.panes || typeof runtime.filterState.panes !== 'object') {
-    runtime.filterState.panes = {};
-  }
-
   DEFAULT_PANES.forEach((pane) => {
-    if (!runtime.filterState.panes[pane]) {
-      runtime.filterState.panes[pane] = createPaneState();
-    }
-    if (!Array.isArray(runtime.filterState.panes[pane].clauses)) {
-      runtime.filterState.panes[pane].clauses = [];
-    }
+    runtime.filterState.panes[pane] = createPaneState();
   });
 
-  if (!runtime.filterState.savedViews || typeof runtime.filterState.savedViews !== 'object') {
-    runtime.filterState.savedViews = {};
-  }
-
-  runtime.currentPane = runtime.currentPane || 'task-status';
-  if (!runtime.filterState.panes[runtime.currentPane]) {
-    runtime.currentPane = 'task-status';
-  }
-
-  runtime.api = runtime.api || {};
+  runtime.currentPane = 'task-status';
+  runtime.api = {};
 
   runtime.ensurePaneState = function ensurePaneState(pane) {
     if (!runtime.filterState.panes[pane]) {
@@ -89,5 +67,5 @@
     return fn.apply(null, args);
   };
 
-  global.miniforgeFilterRuntime = runtime;
-})(window);
+  return runtime;
+}

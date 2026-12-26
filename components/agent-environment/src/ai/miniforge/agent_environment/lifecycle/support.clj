@@ -127,6 +127,10 @@
   [refusal-of admission entry]
   (if (refusal-of entry) entry (assoc-in entry [:entry/admissions (:admission/id admission)] admission)))
 
+(defn ^{:stratum 0} model-admissions [entry]
+  (into {} (filter (fn [[_ admission]] (= :environment/model-dispatch (:admission/operation admission))))
+        (:entry/admissions entry)))
+
 (defn ^{:stratum 0} with-admissions
   "`entry` holding `admissions`, without the key once none are left."
   [entry admissions]
@@ -141,24 +145,29 @@
       (true? (:call/may-still-run? result))))
 
 (defn ^{:stratum 0} unseen-ids
-  "Ids of the admissions on `entry` already returned with their end unseen."
+  "In-environment admissions that returned without observing their end."
   [entry]
-  (into #{} (comp (filter :admission/end-unseen?) (map :admission/id)) (vals (:entry/admissions entry))))
+  (into #{} (comp (filter :admission/end-unseen?)
+                  (remove #(= :environment/model-dispatch (:admission/operation %)))
+                  (map :admission/id))
+        (vals (:entry/admissions entry))))
 
 (defn ^{:stratum 0} admission-end-unseen
   [id entry]
   (assoc-in entry [:entry/admissions id :admission/end-unseen?] true))
 
 (defn ^{:stratum 0} uncleared
-  "`result` once the ledger cleared its admission, `cleared` being the
-   change, or when the call failed, bare or as its value. Else the ledger's
-   anomaly in place of the value, with its steps: the entry still shows the
-   call in flight, its outcome unknown."
+  "`result` once the ledger recorded that its call ended, `cleared` being
+   the change. Else the entry may still show the call in flight: a failed
+   call, bare or as its value, is marked `end-unrecorded`; any other has the
+   ledger's anomaly in place of its value, with its steps, its outcome
+   unknown."
   [cleared result]
   (let [value (get result :call/value result)]
-    (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? value)))
-      (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
-      result)))
+    (cond
+      (not (anomaly/anomaly? cleared)) result
+      (anomaly/anomaly? value) (controller/end-unrecorded result)
+      :else (assoc result :call/value cleared :call/reason (anomaly/subtype cleared)))))
 
 (defn ^{:stratum 0} survives-cancel?
   "True for an admission whose operation a cancelled entry still admits."
@@ -183,16 +192,29 @@
     {:call/value value :call/steps steps}))
 
 (defn ^{:stratum 0} live-grant
-  "The grant `entry`'s acquire was authorized by, read now through the
-   controller's `:current-grant`: nil when the entry records none or the
-   authority holds none, or a `grant-unavailable` anomaly when the
-   authority cannot be read."
-  [c entry]
-  (let [grant-id (:entry/grant-id entry)
-        current (when grant-id ((:controller/current-grant c) grant-id))]
-    (if (anomaly/anomaly? current)
-      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
-      current)))
+  "The grant whose id is `grant-id`, read now through the controller's
+   `:current-grant`: nil when there is no id or the authority holds none,
+   or a `grant-unavailable` anomaly when the authority cannot be read,
+   answering an anomaly or throwing an exception. An Error is thrown on,
+   and so is an interrupt, with the thread's interrupt flag set: an
+   InterruptedException or file-channel interruption, or a subclass, or an
+   InterruptedIOException of that exact class, whose subclasses, such as
+   SocketTimeoutException, report timeouts instead."
+  [c grant-id]
+  ;; Plain try: this component has no slingshot dependency (rule 211).
+  (try
+    (let [current (when grant-id ((:controller/current-grant c) grant-id))]
+      (if (anomaly/anomaly? current)
+        (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
+        current))
+    (catch Exception exception
+      ;; Classes by name: Babashka does not expose the file-channel ones.
+      (let [lineage (map #(.getName ^Class %) (take-while some? (iterate #(.getSuperclass ^Class %) (class exception))))
+            interrupts #{"java.lang.InterruptedException" "java.nio.channels.ClosedByInterruptException"
+                         "java.nio.channels.FileLockInterruptionException"}]
+        (if (or (some interrupts lineage) (= "java.io.InterruptedIOException" (first lineage)))
+          (do (.interrupt (Thread/currentThread)) (throw exception))
+          (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id}))))))
 
 (defn ^{:stratum 0} subject-of
   [acting request environment]
@@ -201,6 +223,14 @@
     (receipt/request-subject acting request)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} provision-revoked
+  "Fence grant-governed admissions on this exact lease, keeping any
+   already-recorded release intent."
+  [lease now entry]
+  (if (lease/lease-refusal entry :environment/enforce-revocation lease now)
+    entry
+    (assoc (cancelled lease now entry) :entry/provision-revoked? true)))
 
 ;; Plain try: this component has no slingshot dependency (rule 211). The provider call is the
 ;; boundary where a throw becomes data.
@@ -221,7 +251,12 @@
 
 (defn ^{:stratum 1} admission-cleared
   [id entry]
-  (with-admissions entry (dissoc (:entry/admissions entry) id)))
+  (let [remaining (dissoc (:entry/admissions entry) id)
+        cleanup (:entry/cleanup entry)]
+    (cond-> (with-admissions entry remaining)
+      (and (empty? remaining) (= :state/cleanup-uncertain (:entry/state entry))
+           (:cleanup/applied? cleanup) (:cleanup/verified? cleanup))
+      (assoc :entry/state :state/released))))
 
 (defn ^{:stratum 1} unseen-ended
   "`entry` without the admissions `ids`, whose end was unseen before a
@@ -239,28 +274,35 @@
 (defn ^{:stratum 1} preflight-failures
   [c request]
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
-    (if (seq declared) declared (protocol/probe (provider c) request))))
+    (cond
+      (seq declared) declared
+      (and (admission/key-asked? request) (not (satisfies? protocol/NamespaceKeyProvider (provider c))))
+      [:anomalies.agent-environment/namespace-key-unavailable]
+      :else (protocol/probe (provider c) request))))
 
 (defn ^{:stratum 1} call-refusal
   "Why `acting` may not run `operation` on `entry` under `lease`, or nil:
    the lease and the entry's state first, then the acquiring principal."
   [c operation acting lease entry]
   (or (lease/lease-refusal entry operation lease (now c))
-      (admission/principal-refusal acting (:entry/request entry))))
+      (admission/principal-refusal acting (:entry/request entry))
+      (when (and (:entry/provision-revoked? entry) (contains? admission/operation-effects operation))
+        :anomalies.agent-environment/grant-inactive)))
 
-(defn ^{:stratum 1} authority-refusal
-  "Nil when `operation` runs under no live grant, or when the grant that
-   authorized `entry` still authorizes `acting` for its request now; else
-   the refusal reason, or the anomaly when the authority cannot be read.
-   Checked at each call, so a revoked grant refuses even a call queued
-   before the revocation."
-  [c operation acting entry]
-  (let [effect (get admission/operation-effects operation)
-        grant (when effect (live-grant c entry))]
-    (cond
-      (nil? effect) nil
-      (anomaly/anomaly? grant) grant
-      :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+(defn ^{:stratum 1} grant-record-refusal
+  "Nil when, at the time read after the lookup, `request` has not expired
+   and the grant authority's own record of `grant-id`
+   authorizes `acting` to provision it; else the refusal reason,
+   `grant-absent` when the authority holds no record, or the anomaly when
+   it cannot be read. The lookup can block, so both are judged after it.
+   A broader caller copy of the grant gains nothing."
+  [c grant-id acting request]
+  (let [current (live-grant c grant-id)
+        at (now c)]
+    (if (anomaly/anomaly? current)
+      current
+      (or (admission/expiry-refusal request at)
+          (admission/grant-refusal admission/provision-effect current acting request at)))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist
@@ -275,17 +317,20 @@
 
 (defn ^{:stratum 1} kept-unseen!
   "Mark `admission` on `lease`'s entry as returned with its end unseen and
-   return `result`, the provider's failure: the call may still run, so it
-   stays in flight until a confirmed stop or a verified release ends it."
+   return `result`, the provider's failure, or `uncleared`'s when the
+   ledger did not mark it: the call may still run, so it stays in flight
+   until a confirmed stop or a verified release ends it."
   [c lease admission result]
-  (controller/settle! c lease (partial admission-end-unseen (:admission/id admission)))
-  result)
+  (uncleared (controller/settle! c lease (partial admission-end-unseen (:admission/id admission))) result))
 
 (defn ^{:stratum 1} cancel-stops
   "Ids of the calls admitted on `entry` that a cancel refuses: the work a
-   cancel must see end before it confirms the environment stopped."
-  [entry]
-  (into #{} (comp (remove survives-cancel?) (map :admission/id)) (vals (:entry/admissions entry))))
+   cancel must see end before it confirms the environment stopped.
+   Revocation fences every grant-governed admission, including exports."
+  [entry revoked?]
+  (let [admitted (vals (:entry/admissions entry))
+        stops (if revoked? admitted (remove survives-cancel? admitted))]
+    (into #{} (map :admission/id) stops)))
 
 (defn ^{:stratum 1} persist-one
   [c lease target path]
@@ -293,6 +338,22 @@
     ((:controller/persist! c) lease path text)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} advance-model-claim!
+  "Move this admission from its expected lease permit state. Both writes
+   check the cancellation fence. Only the final write authorizes spend."
+  [c acting lease id expected next-state]
+  (let [refusal-of (partial call-refusal c :environment/model-dispatch acting lease)
+        path [:entry/admissions id]
+        marker (conj path :admission/spend-state)
+        advance (fn [entry]
+                  (if (and (get-in entry path) (= expected (get-in entry marker)) (nil? (refusal-of entry)))
+                    (assoc-in entry marker next-state)
+                    entry))]
+    (anomaly/let-ok [changed (controller/settle! c lease advance)]
+      (let [{:ledger/keys [before after]} changed]
+        (when (and (= expected (get-in before marker)) (= next-state (get-in after marker)))
+          after)))))
 
 (defn ^{:stratum 2} cleared!
   "Clear `admission` from `lease`'s entry once the provider answered, and
@@ -303,13 +364,19 @@
   (cond
     (nil? admission) result
     (may-still-run? result) (kept-unseen! c lease admission result)
-    :else (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)))
+    :else (let [cleared (controller/settle! c lease (partial admission-cleared (:admission/id admission)))]
+            (if (and (= :environment/model-dispatch (:admission/operation admission))
+                     (contains? result :call/value) (anomaly/anomaly? cleared))
+              (-> result
+                  (assoc :call/reason (anomaly/subtype cleared))
+                  (update :call/steps conj (receipt/step :step/call-end-recorded :outcome/uncertain)))
+              (uncleared cleared result)))))
 
 (defn ^{:stratum 2} stop-steps
   "A cancel's steps once the provider's stop answered `reported`. A stop
    that applied ended the calls `unseen`, those already returned with their
-   end unseen when the cancel was recorded, whatever their operation, so
-   they leave the entry first; a call marked only after may have started
+   end unseen when the cancel was recorded, so they leave the entry first.
+   A call marked only after may have started
    after the stop, and stays. Then, when the cancel refuses calls `ids`
    admitted before it, `drained-step` says whether they ended."
   [c lease ids unseen reported]
@@ -335,11 +402,11 @@
    when expiry passes during the write, does not undo it. Returns
    `{:entry :refusal :admission}`; the call reaches no provider unless the
    refusal is nil."
-  [c operation acting lease]
-  (let [admission {:admission/id (random-uuid)
+  [c operation acting lease & [model-info]]
+  (let [admission (assoc model-info :admission/id (random-uuid)
                    :admission/operation operation
                    :admission/controller-id (:controller/id c)
-                   :admission/at (now c)}
+                   :admission/at (now c))
         refusal-of (partial call-refusal c operation acting lease)
         changed (controller/settle! c lease (partial admission-recorded refusal-of admission))
         after (:ledger/after changed)

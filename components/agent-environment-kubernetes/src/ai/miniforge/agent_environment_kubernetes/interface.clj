@@ -25,7 +25,9 @@
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.egress :as egress]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
+   [ai.miniforge.agent-environment-kubernetes.refusal-checks :as refusal-checks]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
@@ -33,7 +35,13 @@
 
 (def ^{:stratum 0} Settings
   "Provider settings: `:kubernetes/runtimes` maps each offered isolation
-   level to its RuntimeClass (nil for the node default) and node selector."
+   level to its RuntimeClass (nil for the node default) and node selector.
+   To offer keys for shared-kernel workloads with default placement and no
+   sidecars, set `:kubernetes/room-api` to a vector of API Service and backend
+   endpoints, each an IPv4 `:ip` and TCP `:port`. Hosted placements require
+   `:kubernetes/worker-egress` with nonempty `:gateway` (TCP) and `:dns`
+   (TCP and UDP) vectors of exact IPv4 and port pairs. Neither setting
+   has a default."
   settings/Settings)
 
 (defn ^{:stratum 0} default-settings
@@ -59,11 +67,29 @@
   "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
    anomaly. One namespace and one pod per environment; every call on an
    existing environment checks the cluster and namespace its UID names,
-   and a release deletes only under that UID. `runner` (default: kubectl)
+   and a release deletes only under that UID. A granted key mounts a
+   namespace-scoped kubeconfig and rotating token in the workload. The
+   provider implements NamespaceKeyProvider to revoke its binding.
+   `runner` (default: kubectl)
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
-   (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))
+   (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
+
+(defn ^{:stratum 0} api-server
+  "The `:receivers-in` of `agent-environment`'s `run-egress-conformance`
+   for a cluster: the API server, at the address Kubernetes gives every
+   container, as a receiver no sandbox may reach. `run` runs an argv in the
+   sandbox."
+  [run]
+  (egress/api-server run))
+
+(defn ^{:stratum 0} observe-workload-termination!
+  "Read current container exit evidence using the trusted provider and
+   the environment retained from acquire. Does not delete or authorize
+   anything. A confirmed exit is not evidence of complete containment."
+  [provider environment]
+  (provider/observe-termination! provider environment))
 
 (defn ^{:stratum 0} install-access!
   "Install the provider account's access on the cluster `settings` name:
@@ -72,8 +98,8 @@
    step of `provider-rbac.yaml` and the placement parameter derived from
    `settings` and the scheduling of each RuntimeClass they name, look up
    every policy, binding and the parameter, check that the API server
-   enforces each policy by asking, as a probe account the policies match,
-   for what each must refuse, bind the provider's pod access in each
+   enforces each policy by dry run as the installer for room rules and
+   as a probe account for provider rules, bind the provider's pod access in each
    namespace already labelled as its own, then apply the grant step,
    stopping at the first that fails. Run it as an account that may
    create cluster roles and admission policies, with the settings the
@@ -92,3 +118,35 @@
          (if (anomaly/anomaly? endpoint)
            endpoint
            (access/install! (partial runner (merge settings endpoint)) settings pause))))))
+
+(defn ^{:stratum 0} run-refusal-checks
+  "Check that the cluster `settings` name confines the provider account to
+   what the hosting-target contract grants it. `runner`, as for
+   `create-provider`, must call as that account. Makes one namespace per
+   configured isolation level with the provider's role binding, and deletes
+   each afterwards. The rest are server dry runs, questions about
+   permissions, and requests for commands
+   that cannot run, so nothing more is stored and no pod runs. A
+   namespace it could not delete stays, named `mf-env-refusals-` and an id,
+   and fails the namespace check.
+   `:other-class` names an installed RuntimeClass that `settings` do not,
+   without scheduling of its own. Where an isolation level has no class
+   but its own to try, `:check/runtime-class-refused` is unrun without it.
+   Without a configured isolation level, every check is unrun.
+   `:other-principals` maps a name to a runner that calls as a principal
+   the target's owner does not trust. `:check/other-principals-refused`
+   asks as each of them, and is unrun without one. It also tries what each
+   one's grants name single objects for, and is unrun when those grants
+   cannot all be listed, unless an answer was already wrong.
+   Returns a result for each check, as the conformance component does,
+   its detail naming each answer that was wrong; or the `invalid-settings`,
+   `server-unresolved`, `cluster-read-failed` or `refusal-namespace-unconfirmed`
+   anomaly. A namespace with no confirmed fresh-create UID is never used or deleted."
+  ([settings runner] (run-refusal-checks settings runner {}))
+  ([settings runner opts]
+   (or (settings/failure settings)
+       (let [endpoint (cluster/endpoint (partial runner settings))]
+         (if (anomaly/anomaly? endpoint)
+           endpoint
+           (let [as #(partial % (merge settings endpoint))]
+             (refusal-checks/run-checks settings (as runner) (update opts :other-principals update-vals as))))))))

@@ -20,7 +20,8 @@
    one process's lifetime, so for tests and fakes, never a restartable controller."
   (:require
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
-   [ai.miniforge.ledger-store.refusal :as refusal]))
+   [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.write-probe :as probe]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,7 +47,9 @@
         {:ledger/revision (get-in after [k :ledger/revision])}
         (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k}))))
   (entries [_]
-    (mapv listed @state)))
+    (mapv listed @state))
+  ledger/WriteProbe
+  (probe-write! [this key] (probe/check! this key)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

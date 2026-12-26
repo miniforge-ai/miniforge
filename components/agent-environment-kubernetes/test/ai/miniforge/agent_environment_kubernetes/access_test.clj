@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.room :as room]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.java.io :as io]
@@ -36,7 +37,8 @@
 (def ^{:stratum 0} merged-tolerations "sandbox.example/pool|Equal|workloads|NoSchedule|\nkatacontainers.io/kata|Equal||NoSchedule|")
 
 (def ^{:stratum 0} node-default-entries
-  {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""})
+  {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""
+   "room.max-lease-seconds" "14400"})
 
 (def ^{:stratum 0} step-names
   [:step/server-version-checked :step/runtime-classes-read :step/placement-checked :step/policy-applied :step/parameter-applied
@@ -63,6 +65,60 @@
   "The fixture settings with the dedicated kernel also tolerating the workload pool."
   []
   (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/tolerations] [fx/workload-pool-toleration]))
+
+(deftest ^{:stratum 0} test-every-policy-in-the-manifest-is-listed-and-bound
+  (let [documents (str/split (slurp (io/resource access/rbac-resource)) #"\n---\n")
+        named (fn [kind] (set (keep #(when (re-find (re-pattern (str "(?m)^kind: " kind "$")) %)
+                                       (second (re-find #"(?m)^  name: (\S+)$" %)))
+                                    documents)))]
+    (testing "each ValidatingAdmissionPolicy in provider-rbac.yaml is in `policies`, with a binding of its name"
+      (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
+      (is (= 7 (count access/policies))))))
+
+(deftest ^{:stratum 0} test-no-match-condition-reads-the-namespace
+  (let [conditions (map second (re-seq #"(?s)\n  matchConditions:\n(.*?)\n  \w" (slurp (io/resource access/rbac-resource))))]
+    (testing "the API server gives a match condition no namespaceObject, so one that reads it refuses all it judges"
+      (is (seq conditions))
+      (is (not-any? #(str/includes? % "namespaceObject") conditions)))))
+
+(deftest ^{:stratum 0} test-the-pod-policy-admits-only-the-key-the-provider-mounts
+  (let [policy (slurp (io/resource access/rbac-resource))
+        lifetime (get-in room/projection [:projected :sources 0 :serviceAccountToken :expirationSeconds])]
+    (testing "the policy requires exactly the projection's token lifetime, the API server's minimum"
+      (is (= 600 lifetime))
+      (is (str/includes? policy (str "serviceAccountToken.expirationSeconds == " lifetime " &&"))))
+    (testing "the policy reads the longest lease from the entry the parameter writes"
+      (is (= 2 (count (re-seq (re-pattern (str "'" access/max-lease-entry "'")) policy)))))
+    (testing "keyed workloads must explicitly request zero termination grace"
+      (is (str/includes? policy "!variables.keyed || (has(object.spec.terminationGracePeriodSeconds) && object.spec.terminationGracePeriodSeconds == 0)")))))
+
+(defn- ^{:stratum 0} class-admitted
+  "`run`, with a server-side dry run of a pod naming `fx/kata` refused as
+   RuntimeClass admission refuses a pod whose class is not installed."
+  [run]
+  (fn [settings args stdin]
+    (if (and (some #{"--dry-run=server"} args)
+             (= fx/kata (get-in (json/parse-string stdin true) [:spec :runtimeClassName])))
+      (fx/failed-with (str "pods \"check-probe\" is forbidden: pod rejected: RuntimeClass \"" fx/kata "\" not found"))
+      (run settings args stdin))))
+
+(defn- ^{:stratum 0} check-pod-classes
+  "The RuntimeClass each check-pod probe in `calls` named, nil for the node default."
+  [calls]
+  (let [sent (keep #(when (some #{"--dry-run=server"} (:args %)) (json/parse-string (:stdin %) true)) calls)]
+    (distinct (map #(get-in % [:spec :runtimeClassName]) (filter #(get-in % [:metadata :labels :miniforge.ai/readiness-check]) sent)))))
+
+(deftest ^{:stratum 0} test-a-namespace-list-with-no-json-is-never-an-empty-list
+  (testing "given the managed namespaces listed with no JSON → output-unparseable, never none"
+    (is (= :anomalies.agent-environment-kubernetes/output-unparseable
+           (anomaly/subtype (access/managed-namespaces (fx/scripted (atom []) [[["get" "namespaces"] (fx/result 0 "namespace/x")]])))))))
+
+(deftest ^{:stratum 0} test-worker-policy-parameter-pins-each-destination
+  (let [config {:gateway [{:ip "192.0.2.4" :port 8443}] :dns [{:ip "192.0.2.53" :port 53}]}
+        settings (assoc (fx/settings) :kubernetes/worker-egress config)
+        data (:data (access/parameter settings {}))]
+    (is (= "192.0.2.4/32|TCP|8443\n192.0.2.53/32|TCP|53\n192.0.2.53/32|UDP|53" (get data "worker.egress")))
+    (is (not= (get data "digest") (get-in (access/parameter (fx/settings) {}) [:data "digest"])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -135,6 +191,17 @@
           (is (= plain [(digest (pool-settings)) (digest (fx/settings))])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-configured-class-not-installed-leaves-the-check-to-the-node-default
+  (testing "given the dedicated kernel's RuntimeClass not installed → the check-pod probe on the node default, and the install completes"
+    (let [calls (atom [])
+          install (installed calls [[["get" "runtimeclass"] (fx/result 0 "")]] {:wrap class-admitted})]
+      (is (= [:step/grant-applied :outcome/applied] (peek (outcomes install))))
+      (is (= [nil] (check-pod-classes @calls)))))
+  (testing "given it installed → the check-pod probe placed on it"
+    (let [calls (atom [])]
+      (installed calls [])
+      (is (= [fx/kata] (check-pod-classes @calls))))))
 
 (deftest ^{:stratum 2} test-the-install-applies-policy-then-parameter-then-grant
   (let [calls (atom [])

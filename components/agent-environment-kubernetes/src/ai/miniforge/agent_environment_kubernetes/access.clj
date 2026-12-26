@@ -28,6 +28,7 @@
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as content-hash]
    [cheshire.core :as json]
@@ -37,6 +38,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} rbac-resource "config/agent-environment-kubernetes/provider-rbac.yaml")
+
+(def ^{:stratum 0} max-lease-entry
+  "The parameter entry naming the longest deadline a keyed workload may carry."
+  "room.max-lease-seconds")
 
 (def ^{:stratum 0} parameter-name
   "The ConfigMap the pod policy's binding names as its parameter."
@@ -48,7 +53,11 @@
   "The admission policies in `provider-rbac.yaml`, each bound by a binding of the same name."
   ["miniforge-agent-environment-provider"
    "miniforge-agent-environment-provider-pods"
-   "miniforge-agent-environment-provider-rolebindings"])
+   "miniforge-agent-environment-worker-egress"
+   "miniforge-agent-environment-provider-rolebindings"
+   "miniforge-agent-environment-check-pods"
+   "miniforge-agent-environment-room-pods"
+   "miniforge-agent-environment-room-objects"])
 
 (def ^{:stratum 0} minimum-server
   "The oldest Kubernetes `[major minor]` the install accepts: the first to
@@ -135,14 +144,17 @@
 (defn ^{:stratum 0} managed-namespaces
   "The names of the namespaces labelled as the provider's that are not
    being deleted, other than the one made for the enforcement check, or
-   the read's anomaly."
+   the read's anomaly, never an empty list for a read that confirms
+   nothing."
   [run]
   (let [selector (str "app.kubernetes.io/managed-by=" manifests/managed-by ",!" enforcement/label)
-        result (run ["get" "namespaces" "-l" selector "-o" "json"] nil)]
-    (if (cluster/ok? result)
-      (into [] (comp (remove #(= "Terminating" (get-in % [:status :phase]))) (map #(get-in % [:metadata :name])))
-            (:items (cluster/parsed result)))
-      (cluster/unreadable result))))
+        result (run ["get" "namespaces" "-l" selector "-o" "json"] nil)
+        listed (cluster/parsed result)]
+    (cond
+      (not (cluster/ok? result)) (cluster/unreadable result)
+      (anomaly/anomaly? listed) listed
+      :else (into [] (comp (remove #(= "Terminating" (get-in % [:status :phase]))) (map #(get-in % [:metadata :name])))
+                  (:items listed)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -187,15 +199,19 @@
 (defn ^{:stratum 1} parameter
   "The placement parameter for `settings`: a ConfigMap holding each offered
    isolation level's entries, `by-class` giving each RuntimeClass's own
-   scheduling by name, and under `digest` the content hash of those
+   scheduling by name, hosted worker destinations, the room's longest lease, empty when none is set,
+   and under `digest` the content hash of those
    entries. The pod policy names that digest when it refuses the
    enforcement check's parameter probe, so the check can tell whether the
    API server reads this parameter or an older one."
   [settings by-class]
-  (let [entries (into (sorted-map)
+  (let [entries (into (sorted-map max-lease-entry (str (get-in settings [:kubernetes/room-limits :room/max-lease-seconds])))
                       (mapcat (fn [[isolation runtime]]
                                 (level-data isolation runtime (get by-class (:runtime/class runtime)))))
-                      (:kubernetes/runtimes settings))]
+                      (:kubernetes/runtimes settings))
+        destinations (policy/destinations (:kubernetes/worker-egress settings))
+        lines (for [[ip port protocol] destinations] (str ip "/32|" protocol "|" port))
+        entries (cond-> entries (seq lines) (assoc "worker.egress" (str/join "\n" lines)))]
     {:apiVersion "v1"
      :kind "ConfigMap"
      :metadata {:name parameter-name
@@ -228,7 +244,7 @@
       [:step/policy-applied #(applied "policy")]
       [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string @placement)))]
       [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]
-      [:step/policy-enforced #(enforcement/failure run settings (get-in @placement [:data "digest"]) pause)]
+      [:step/policy-enforced #(enforcement/failure run settings @found (get-in @placement [:data "digest"]) pause)]
       [:step/pod-access-backfilled #(backfill-failure run)]
       [:step/grant-applied #(applied "grant")]])))
 

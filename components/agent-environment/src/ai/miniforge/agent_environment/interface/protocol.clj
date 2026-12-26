@@ -32,11 +32,15 @@
   (provision! [provider target request]
     "Create the environment named by `target` (`:target/namespace`,
      `:target/generation`), recording the generation on what it creates.
-     Returns `{:provision/uid s :provision/steps [Step]}`; a failed step
+     Returns `{:provision/uid s :provision/steps [Step]}`. Optional
+     `:provision/workload-uid` identifies the workload returned by creation,
+     never one inferred from later observations by name. A failed step
      leaves earlier steps applied and later ones unattempted.")
   (observe [provider target]
     "`{:observed/uid s-or-nil :observed/generation n-or-nil :observed/ready?
-     bool}` for `target`; the generation is the one recorded at provision.")
+     bool}` for `target`; the generation is the one recorded at provision.
+     For hosted calls the ledger supplies :target/placement-id and
+     :target/workload-uid, the workload identity returned by provision.")
   (exec! [provider target command]
     "Run `{:exec/argv [s] :exec/timeout-ms n}`. Returns `{:exec/exit n
      :exec/stdout s :exec/stderr s}`. Refuses a target whose UID differs. A
@@ -55,6 +59,12 @@
     "Delete everything `provision!` created. Returns `{:deprovision/steps
      [Step]}`; a delete accepted but not confirmed gone is
      `:outcome/uncertain`, never applied."))
+
+(defprotocol ^{:stratum 0} ModelObservationProvider
+  "Read-only hosted model readiness with one overall timeout."
+  (observe-model-target [provider target timeout-ms]
+    "Return the same UID, generation and readiness fields as observe.
+     Finish within timeout-ms or return an observe-timeout anomaly."))
 
 (defprotocol ^{:stratum 0} ReadinessProvider
   "What a provider supplies for the readiness judge, beside
@@ -78,3 +88,10 @@
      the check; one whose end was unseen is marked as for `exec!`. An
      interrupt is never thrown: the call returns a `check-interrupted`
      anomaly marked that way, with the thread's interrupt flag set again."))
+
+(defprotocol ^{:stratum 0} NamespaceKeyProvider
+  "Required when offering namespace keys. Issuance happens during provision."
+  (revoke-key! [provider target]
+    "Withdraw the key binding for this target only. A repeated call on the
+     same UID is safe. Return :outcome/applied once access is withdrawn,
+     otherwise :outcome/uncertain or an anomaly. Never return credentials."))

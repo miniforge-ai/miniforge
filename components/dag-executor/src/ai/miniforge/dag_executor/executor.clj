@@ -61,6 +61,8 @@
 
 (def ^{:stratum 0} execute! proto/execute!)
 
+(def ^{:stratum 0} exec-argv proto/exec-argv)
+
 (def ^{:stratum 0} copy-to! proto/copy-to!)
 
 (def ^{:stratum 0} copy-from! proto/copy-from!)
@@ -72,6 +74,10 @@
 (def ^{:stratum 0} persist-workspace! proto/persist-workspace!)
 
 (def ^{:stratum 0} restore-workspace! proto/restore-workspace!)
+
+(def ^{:stratum 0} write-session-files! proto/write-session-files!)
+
+(def ^{:stratum 0} remove-session-files! proto/remove-session-files!)
 
 (def ^{:stratum 0} create-environment-record
   "Create an environment record."

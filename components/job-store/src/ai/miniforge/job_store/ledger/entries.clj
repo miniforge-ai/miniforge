@@ -29,6 +29,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} write-probe-key
+  "Reserved for the service's store write probe and outside every run index."
+  [:job-store/write-probe])
+
 (def ^{:stratum 0} max-tries
   "How many times a write that keeps losing a race is tried before the store
    gives up as unavailable, so a ledger that always conflicts cannot hold a

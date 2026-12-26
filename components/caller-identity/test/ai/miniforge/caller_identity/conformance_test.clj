@@ -43,12 +43,13 @@
     :authorize/alice-submit-alice-run-in-tenant-a :authorize/alice-read-alice-run-in-tenant-a
     :authorize/alice-control-alice-run-in-tenant-a :authorize/carol-read-alice-run-in-tenant-a
     :authorize/erin-approve-erin-run-in-tenant-b :authorize/dave-accept-dave-run-in-tenant-a
+    :authorize/alice-submit-alice-deploy-run-in-tenant-a
     :revision/stable-for-the-same-scenario :revision/stable-across-calls})
 
 (def ^{:stratum 0} edit-checks
   "The checks that each edit moves only the edited tenant's revision."
   #{:revision/tenant-grant-edit :revision/own-run-grant-edit :revision/delegation-edit
-    :revision/other-tenant-edit})
+    :revision/other-tenant-edit :revision/workflow-grant-edit})
 
 (defn ^{:stratum 0} material [_ principal-id] {:material/principal-id principal-id})
 
@@ -139,7 +140,7 @@
   (let [refusing (checks (constantly (adapter (constantly refusal) (constantly refusal))))]
     (testing "every check is data: an id, a verdict, and what was expected and found"
       (is (every? #(= check-keys (set (keys %))) refusing))
-      (is (= 28 (count (set (map :check/id refusing))))))
+      (is (= 32 (count (set (map :check/id refusing))))))
     (testing "every run action is both allowed and denied by some check"
       (is (every? #(= #{true false} (set (keep (fn [[_ action _ _ allowed?]] (when (= % action) allowed?))
                                                 conformance/decisions)))

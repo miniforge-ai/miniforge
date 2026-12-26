@@ -46,7 +46,9 @@
   [f]
   (let [task (future (try+ {::value (f)}
                            (catch Object _ {::thrown (:throwable &throw-context)})))]
-    (loop [interrupted? (Boolean/valueOf (Thread/interrupted))]
+    ;; `identity` boxes the flag: on the JVM `recur` cannot give a primitive
+    ;; local the boxed `true`, and under babashka `Boolean/valueOf` throws.
+    (loop [interrupted? (identity (Thread/interrupted))]
       (let [r (try+ (deref task)
                     (catch InterruptedException _ ::interrupted))]
         (if (= ::interrupted r)

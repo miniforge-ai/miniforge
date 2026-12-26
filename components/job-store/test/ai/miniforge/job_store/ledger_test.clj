@@ -128,7 +128,52 @@
       (ledger/write-entry! l run-k revision (assoc entry :job-store/request-digest (sc/digests :b)))
       (is (= :anomalies.job-store/run-id-taken (anomaly/subtype (job-store/create-run! s submission)))))))
 
+(deftest ^{:stratum 0} test-replay-lookup-reads-only-committed-exact-claims
+  (let [scope ["tenant-a" "principal-a"]
+        request (sc/submission scope "lookup" :a 1)]
+    (doseq [store [(job-store/memory-store) (job-store/ledger-backed-store (ledger-store/memory-ledger))]]
+      (is (nil? (job-store/admitted-run store scope "lookup" (sc/digests :a))))
+      (let [created (job-store/create-run! store request)]
+        (is (:job-store/created? created))
+        (is (= (assoc created :job-store/created? false)
+               (job-store/admitted-run store scope "lookup" (sc/digests :a)))))
+      (is (nil? (job-store/admitted-run store ["tenant-a" "principal-b"] "lookup" (sc/digests :a))))
+      (is (= :anomalies.job-store/idempotency-conflict
+             (anomaly/subtype (job-store/admitted-run store scope "lookup" (sc/digests :b))))))
+    (let [ledger (ledger-store/memory-ledger)
+          store (job-store/ledger-backed-store ledger)
+          claim-key (entries/claim-key scope "lookup")
+          _ (ledger/write-entry! ledger claim-key (:ledger/revision (ledger/read-entry ledger claim-key)) request)]
+      (is (nil? (job-store/admitted-run store scope "lookup" (sc/digests :a))))
+      (is (= :anomalies.job-store/run-not-found (anomaly/subtype (job-store/read-run store (sc/id 1))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-ledger-write-readiness
+  (testing "a successful probe writes a reserved revision without changing a run or its event history"
+    (let [[ledger store run] (with-two-events)
+          id (:run/id run)
+          before (job-store/run-history store id)]
+      (is (true? (job-store/probe-ledger-write! ledger)))
+      (is (true? (job-store/probe-ledger-write! ledger)))
+      (is (= {:ledger/entry {} :ledger/revision 2} (ledger/read-entry ledger entries/write-probe-key)))
+      (is (= [run] (job-store/list-runs store ["tenant-a"])))
+      (is (= before (job-store/run-history store id)))))
+  (testing "a ledger without bounded probe support provides no readiness evidence"
+    (is (false? (job-store/probe-ledger-write! (conflicting-on :job-store/write-probe))))))
+
+(deftest ^{:stratum 1} test-typed-probe-refusals-disable-readiness
+  (let [[_ store run] (with-two-events)
+        id (:run/id run)
+        before (job-store/run-history store id)
+        seen (atom [])
+        conflict (anomaly/sub-anomaly :conflict :anomalies.agent-environment/ledger-conflict "lost" {})]
+    (doseq [refusal [down conflict]]
+      (let [probe (reify ledger/WriteProbe
+                    (probe-write! [_ key] (swap! seen conj key) refusal))]
+        (is (false? (job-store/probe-ledger-write! probe)))))
+    (is (= (repeat 2 entries/write-probe-key) @seen))
+    (is (= before (job-store/run-history store id)))))
 
 (deftest ^{:stratum 1} broken-history-test
   (testing "an event the run's history hash leads to is missing"

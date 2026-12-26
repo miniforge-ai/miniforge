@@ -19,7 +19,8 @@
   "The provider account's confinement, on a kind target only: the fixture
    installs the access for this run's settings, makes two RuntimeClasses
    and provisions as the provider's account by impersonation. Each refused
-   pod shape, RoleBinding and pod read must be refused by its own rule."
+   pod shape, RoleBinding and pod read must be refused by its own rule, and
+   only the provider may label a pod as a readiness check."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as cluster-target]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -28,7 +29,9 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing use-fixtures]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,9 +49,21 @@
   "A fragment of each pod rule's message: the first rule a pod breaks is the one its refusal names."
   {:level "labelled with an isolation level" :class "on the RuntimeClass" :selector "with the node selector"
    :exact "exact NoSchedule ones" :listed "with the tolerations its" :placement "name no node"
-   :account "mount no service account token" :container "probe only by exec"})
+   :account "mount no service account token" :grace "at most 30 seconds to stop" :container "probe only by exec"})
+
+(def ^{:stratum 0} grace-bound
+  "The most seconds the provider pod policy lets a pod take to stop: the Kubernetes default."
+  30)
+
+(def ^{:stratum 0} day-seconds (* 24 60 60))
 
 (def ^{:stratum 0} binding-policy "miniforge-agent-environment-provider-rolebindings")
+
+(def ^{:stratum 0} check-policy "miniforge-agent-environment-check-pods")
+
+(def ^{:stratum 0} controller-account
+  "The account the ReplicaSet controller creates its pods as."
+  "system:serviceaccount:kube-system:replicaset-controller")
 
 (def ^{:stratum 0} sandbox-class "miniforge-confinement-sandbox")
 
@@ -81,9 +96,6 @@
   (loop [n 30]
     (let [r (poll)]
       (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
-
-(defn- ^{:stratum 0} as-provider [run settings args stdin]
-  (run settings (into ["--as=system:serviceaccount:miniforge-agent-environment:provider"] args) stdin))
 
 (defn- ^{:stratum 0} binding-shapes [own unmanaged]
   (let [stranger {:kind "ServiceAccount" :name "default" :namespace "miniforge-agent-environment"}]
@@ -124,8 +136,16 @@
 
 (defn- ^{:stratum 1} probe-pod [isolation]
   (let [{:keys [settings env]} *confined*]
-    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation))
+    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation) (Instant/now))
         (assoc-in [:metadata :name] "confinement-probe"))))
+
+(defn- ^{:stratum 1} check-pod
+  "The provider's own pod for one check, named `pod`, in the dedicated-kernel environment."
+  [pod]
+  (let [{:keys [settings env]} *confined*]
+    (manifests/check-pod-manifest settings (get-in settings [:kubernetes/runtimes :isolation/dedicated-kernel])
+                                  (assoc env :target/isolation "dedicated-kernel") pod
+                                  {:pod/image (:kubernetes/check-image settings) :pod/argv ["true"]} 30)))
 
 (defn- ^{:stratum 1} probe-binding [namespace]
   (-> (manifests/pod-access-manifest {:target/namespace namespace :target/generation 1} (request :isolation/shared-kernel))
@@ -155,6 +175,8 @@
      "another scheduler" [:placement (on shared {:schedulerName "other-scheduler"})]
      "a mounted token" [:account (on shared {:automountServiceAccountToken true})]
      "another service account" [:account (on shared {:serviceAccountName "confinement-other"})]
+     "a grace period just over the bound" [:grace (on shared {:terminationGracePeriodSeconds (inc grace-bound)})]
+     "a grace period of a day" [:grace (on shared {:terminationGracePeriodSeconds day-seconds})]
      "a gRPC readiness probe" [:container (assoc-in shared [:spec :containers 0 :readinessProbe] {:grpc {:port 9090}})]}))
 
 (defn- ^{:stratum 1} provisioned [provider isolation]
@@ -180,6 +202,27 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-the-refusal-checks-pass-for-the-providers-account
+  (when kind-cluster
+    (let [checked #(kubernetes/run-refusal-checks (:settings *confined*) (partial cluster-target/as-provider admin)
+                                                  {:other-class other-class :other-principals {"another" %}})
+          stranger (fn [run-settings args stdin]
+                     (admin run-settings (into ["--as=system:serviceaccount:default:stranger"] args) stdin))]
+      (testing "given the provider's access installed, and an account granted nothing → every refusal check passes"
+        (let [results (checked stranger)]
+          (is (= 11 (count results)))
+          (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))
+      (testing "given the administrator as the other principal → all is admitted, so no request is refused for its form"
+        (let [{:check/keys [outcome detail]} (peek (vec (checked admin)))
+              unlisted (into {} (for [place ["environment" "account" "cluster"] verb ["patch" "update"]]
+                                  [["another" "rebind" place "unlisted" verb] :answer/unknown]))
+              probed (apply dissoc (:wrong-answers detail) (keys unlisted))]
+          (is (= :check/failed outcome))
+          (testing "and a binding no probe names is unknown, as one to a role it may bind may exist"
+            (is (= unlisted (select-keys (:wrong-answers detail) (keys unlisted)))))
+          (is (< 100 (count probed)))
+          (is (= #{:answer/admitted} (set (vals probed)))))))))
+
 (defn- ^{:stratum 2} with-confined-provider
   "Around `f`: make the classes, install the access for `settings`, wait for
    its policies, provision one environment per isolation level as the
@@ -190,8 +233,8 @@
     (f)
     (let [own (:cluster/settings kind-cluster)
           as-admin #(admin own %1 %2)
-          as-account #(as-provider admin own %1 %2)
-          provider (kubernetes/create-provider (settings) (partial as-provider admin))]
+          as-account #(cluster-target/as-provider admin own %1 %2)
+          provider (kubernetes/create-provider (settings) (partial cluster-target/as-provider admin))]
       (try
         (is (every? #(admitted? (as-admin ["apply" "-f" "-"] (json/generate-string %))) runtime-classes))
         (is (installed? (kubernetes/install-access! (settings) admin)))
@@ -213,9 +256,10 @@
   (when kind-cluster
     (let [dedicated (probe-pod :isolation/dedicated-kernel)
           shared (probe-pod :isolation/shared-kernel)]
-      (testing "given the provider's own pod at each isolation level → admitted"
+      (testing "given the provider's own pod at each isolation level, or with a grace period of 30 seconds → admitted"
         (is (admitted? (dry-run dedicated)))
-        (is (admitted? (dry-run shared))))
+        (is (admitted? (dry-run shared)))
+        (is (admitted? (dry-run (assoc-in shared [:spec :terminationGracePeriodSeconds] grace-bound)))))
       (is (admitted? (admin (:cluster/settings kind-cluster) ["create" "serviceaccount" "confinement-other" "-n" (get-in *confined* [:env :target/namespace])] nil)))
       (doseq [[shape [rule pod]] (pod-shapes dedicated shared)]
         (testing (str "given " shape " → refused by its rule")
@@ -244,5 +288,78 @@
       (testing "given it installed again → admitted"
         (is (installed? (kubernetes/install-access! (:settings *confined*) admin)))
         (is (admitted? (polled admitted? #(dry-run own))))))))
+
+(deftest ^{:stratum 2} test-only-the-provider-may-label-a-pod-as-a-readiness-check
+  (when kind-cluster
+    (let [as-admin #(admin (:cluster/settings kind-cluster) %1 %2)
+          namespace (get-in *confined* [:env :target/namespace])
+          labelled (check-pod "confinement-check")
+          unlabelled (update-in (check-pod "confinement-unlabelled") [:metadata :labels] dissoc manifests/check-label)
+          created-by #(as-admin (into %1 ["create" "-f" "-" "--dry-run=server" "-o" "name"]) (json/generate-string %2))]
+      (testing "given the provider's own check pod → admitted by every policy"
+        (is (admitted? (dry-run labelled))))
+      (testing "given that pod from an administrator, or from a controller's template → refused"
+        (is (refused-by? check-policy (created-by [] labelled)))
+        (is (refused-by? check-policy (created-by [(str "--as=" controller-account)] labelled))))
+      (testing "given the label added to a pod the provider did not label → refused"
+        (is (admitted? (as-admin ["create" "-f" "-" "-o" "name"] (json/generate-string unlabelled))))
+        (is (refused-by? check-policy (as-admin ["label" "pod" "confinement-unlabelled" "-n" namespace
+                                                 (str manifests/check-label "=true")] nil))))
+      (testing "given a pod the provider labelled → another account may still update it"
+        (is (admitted? ((:as-provider *confined*) ["create" "-f" "-" "-o" "name"] (json/generate-string labelled))))
+        (is (admitted? (as-admin ["annotate" "pod" "confinement-check" "-n" namespace "miniforge.ai/note=kept"] nil)))))))
+
+(deftest ^{:stratum 2} test-no-other-controller-adopts-the-providers-pods
+  (when kind-cluster
+    (let [as-admin #(admin (:cluster/settings kind-cluster) %1 %2)
+          {:keys [settings env]} *confined*
+          namespace (:target/namespace env)
+          level {"miniforge.ai/isolation" "dedicated-kernel"}
+          image (:kubernetes/image settings)
+          adopter {:apiVersion "apps/v1"
+                   :kind "ReplicaSet"
+                   :metadata {:name "confinement-adopter"
+                              :namespace namespace}
+                   :spec {:replicas 0
+                          :selector {:matchLabels level}
+                          :template {:metadata {:labels level}
+                                     :spec {:containers [{:name "c"
+                                                          :image image}]}}}}
+          control {:apiVersion "v1"
+                   :kind "Pod"
+                   :metadata {:name "confinement-adoptable"
+                              :namespace namespace
+                              :labels level
+                              :ownerReferences [(dissoc (manifests/namespace-owner namespace (:target/uid env)) :controller)]}
+                   :spec {:securityContext manifests/pod-security
+                          :terminationGracePeriodSeconds 1
+                          :containers [{:name "c"
+                                        :image image
+                                        :command ["sleep" "3600"]
+                                        :securityContext manifests/container-security}]}}
+          created #(admitted? (as-admin ["create" "-f" "-" "-o" "name"] (json/generate-string %)))
+          labelled #(:items (json/parse-string (str (:kubectl/out (as-admin ["get" "pods" "-n" namespace "-l" "miniforge.ai/isolation=dedicated-kernel"
+                                                                             "-o" "json"] nil)))
+                                               true))
+          owners #(into {} (map (juxt (comp :name :metadata) (comp :ownerReferences :metadata))) (labelled))
+          adopted? #(let [refs (get % "confinement-adoptable" ::gone)]
+                      (or (= ::gone refs) (some (fn [ref] (= "ReplicaSet" (:kind ref))) refs)))]
+      (is (admitted? ((:as-provider *confined*) ["create" "-f" "-" "-o" "name"] (json/generate-string (check-pod "confinement-adoptee")))))
+      (is (created control))
+      (let [before (owners)]
+        (try
+          (is (created adopter))
+          (testing "given a ReplicaSet of 0 replicas selecting the isolation label → it adopts a pod its Namespace only owns"
+            (is (adopted? (polled adopted? owners))))
+          (testing "given that ReplicaSet → the workload pod and a check pod kept, each with its Namespace as controller"
+            (let [after (owners)
+                  kept (dissoc before "confinement-adoptable")]
+              (is (contains? kept "confinement-adoptee"))
+              (is (<= 2 (count kept)) "the workload pod too")
+              (is (= kept (select-keys after (keys kept))))
+              (is (every? #(= [["Namespace" true]] (mapv (juxt :kind :controller) %)) (vals kept)))))
+          (finally
+            (as-admin ["delete" "replicaset" "confinement-adopter" "-n" namespace "--ignore-not-found=true"] nil)
+            (as-admin ["delete" "pod" "confinement-adoptee" "confinement-adoptable" "-n" namespace "--ignore-not-found=true"] nil)))))))
 
 (use-fixtures :once with-confined-provider)

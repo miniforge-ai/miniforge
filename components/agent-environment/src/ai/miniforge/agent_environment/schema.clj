@@ -42,7 +42,7 @@
 (def ^{:stratum 0} operations
   "The lifecycle operations a receipt can record."
   [:environment/preflight :environment/acquire :environment/readiness
-   :environment/exec :environment/copy :environment/persist-artifacts :environment/artifacts :environment/judge
+   :environment/exec :environment/model-dispatch :environment/copy :environment/persist-artifacts :environment/artifacts :environment/judge
    :environment/cancel :environment/release :environment/reconcile :environment/sweep])
 
 (def ^{:stratum 0} outcomes
@@ -100,11 +100,16 @@
    [:environment/principal-id :uuid]
    [:environment/run-id :uuid]
    [:environment/task-id :uuid]
+   [:environment/placement-id {:optional true} Sha256Hex]
    [:environment/template-hash Sha256Hex]
    [:environment/policy-hash Sha256Hex]
    [:environment/isolation (into [:enum] isolation-levels)]
    [:environment/limits Limits]
-   [:environment/expires-at inst?]])
+   [:environment/expires-at inst?]
+   [:environment/namespace-key?
+    {:optional true
+     :description "True asks for an identity that may deploy only into the environment's own namespace; absent asks for none."}
+    :boolean]])
 
 (def ^{:stratum 1} Lease
   "The fencing token every call after acquire presents. A lease whose UID
@@ -122,7 +127,10 @@
   [:map {:closed true}
    [:capabilities/provider :keyword]
    [:capabilities/isolation [:set (into [:enum] isolation-levels)]]
-   [:capabilities/max-limits Limits]])
+   [:capabilities/max-limits Limits]
+   [:capabilities/namespace-key?
+    {:optional true :description "True when the provider can give an environment its namespace key; absent means it cannot."}
+    :boolean]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -142,6 +150,7 @@
    [:receipt/task-id :uuid]
    [:receipt/environment-uid [:maybe NonBlank]]
    [:receipt/lease-generation [:maybe pos-int?]]
+   [:receipt/effect-id {:optional true} :uuid]
    [:receipt/steps [:vector Step]]
    [:receipt/reason [:maybe :keyword]]
    [:receipt/at inst?]])
@@ -153,5 +162,6 @@
   [:map {:closed true}
    [:environment/request Request]
    [:environment/uid NonBlank]
+   [:environment/workload-uid {:optional true} NonBlank]
    [:environment/namespace NamespaceName]
    [:environment/lease Lease]])

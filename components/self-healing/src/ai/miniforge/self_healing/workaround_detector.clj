@@ -16,14 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.self-healing.workaround-detector
-  "Automatic detection and application of workarounds for known issues.
-
-   Safety tiers:
-   - Tier 1 (auto): Start services, set env vars, create directories
-   - Tier 2 (prompt-once): sudo operations, install packages
-   - Tier 3 (always-prompt): Delete files, modify system configs"
+  "Finds the known workaround for an error. A backend switch is applied. A
+   shell command or an environment variable is only ever suggested: it
+   changes the host, so the operator runs it."
   (:require
-   [ai.miniforge.config.interface :as config]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [ai.miniforge.self-healing.workaround-registry :as registry]))
@@ -37,11 +33,9 @@
   (boolean (:success? result)))
 
 ;; Pattern loading with workaround metadata
-(defn ^{:stratum 0} load-workaround-patterns
-  "Load workaround patterns from resources.
-
-   Returns: Vector of pattern maps with :id, :regex, :workaround"
-  []
+(def ^{:stratum 0} workaround-patterns
+  "Cached workaround patterns from resources: maps with :id, :regex and
+   :workaround"
   (let [pattern-files ["backend-setup.edn" "workflow.edn"]]
     (->> pattern-files
          (map #(io/resource (str "error-patterns/" %)))
@@ -64,47 +58,26 @@
   (when (and error-msg (:regex pattern))
     (boolean (re-find (re-pattern (:regex pattern)) error-msg))))
 
-;; User approval tracking
-(defn ^{:stratum 0} approval-file-path
-  "Get path to workaround approval tracking file.
-
-   Returns: String path to ~/.miniforge/workaround_approvals.edn"
-  []
-  (str (config/miniforge-home) "/workaround_approvals.edn"))
-
-;; Workaround execution
-(defn ^{:stratum 0} execute-shell-command
-  "Execute shell command and return result.
-
-   Arguments:
-     command - String command to execute
-
-   Returns: Map with :success?, :output, :error"
-  [command]
-  (try
-    (let [process (-> (ProcessBuilder. ["/bin/bash" "-c" command])
-                     (.redirectErrorStream true)
-                     (.start))
-          output (slurp (.getInputStream process))
-          exit-code (.waitFor process)]
-      {:success? (zero? exit-code)
-       :output output
-       :exit-code exit-code})
-    (catch Exception e
-      {:success? false
-       :error (ex-message e)})))
+;; Workarounds
+(defn ^{:stratum 0} suggest-shell-workaround
+  "The command of a shell workaround, for the operator to run."
+  [workaround]
+  {:success? false
+   :applied? false
+   :message (:description workaround)
+   :suggestion (:command workaround)})
 
 (defn ^{:stratum 0} apply-env-var-workaround
   "Apply environment variable workaround.
 
    Arguments:
      workaround - Map with :env-var
-     _pattern-id - Keyword pattern ID (unused but kept for consistency)
 
    Returns: Map with :success?, :message"
-  [workaround _pattern-id]
+  [workaround]
   ;; Note: Can't set env vars for parent process, but can suggest
   {:success? false
+   :applied? false
    :message (str "Please set environment variable: " (:env-var workaround))
    :suggestion (str "export " (:env-var workaround) "='your-value-here'")})
 
@@ -113,55 +86,33 @@
 
    Arguments:
      workaround - Map with :to-backend
-     _pattern-id - Keyword pattern ID (unused but kept for consistency)
 
    Returns: Map with :success?, :message"
-  [workaround _pattern-id]
+  [workaround]
   {:success? true
+   :applied? true
    :message (str "Switching to backend: " (:to-backend workaround))
    :to-backend (:to-backend workaround)})
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} workaround-patterns
-  "Cached workaround patterns with auto-fix metadata"
-  (load-workaround-patterns))
-
-(defn ^{:stratum 1} load-approvals
-  "Load workaround approval history.
-
-   Returns: Map of pattern-id -> approval status"
-  []
-  (let [path (approval-file-path)]
-    (if (.exists (io/file path))
-      (try
-        (edn/read-string (slurp path))
-        (catch Exception _
-          {}))
-      {})))
-
-(defn ^{:stratum 1} apply-shell-workaround
-  "Apply shell command workaround.
+(defn ^{:stratum 1} apply-workaround
+  "Apply or suggest a pattern's workaround, by its type.
 
    Arguments:
-     workaround - Map with :command
-     _pattern-id - Keyword pattern ID (unused but kept for consistency)
+     pattern - Pattern map with :workaround
 
-   Returns: Map with :success?, :message"
-  [workaround _pattern-id]
-  (let [command (:command workaround)
-        result (execute-shell-command command)]
-    (if (succeeded? result)
-      {:success? true
-       :message (str "Executed: " command)
-       :output (:output result)}
-      {:success? false
-       :message (str "Failed to execute: " command)
-       :error (or (:error result) (:output result))})))
+   Returns: Map with :success?, :message, :applied?"
+  [{:keys [workaround]}]
+  (case (:type workaround)
+    :shell-command (suggest-shell-workaround workaround)
+    :env-var (apply-env-var-workaround workaround)
+    :backend-switch (apply-backend-switch-workaround workaround)
+    {:success? false
+     :applied? false
+     :message (str "Unknown workaround type: " (:type workaround))}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} match-error-to-workaround
+(defn ^{:stratum 1} match-error-to-workaround
   "Match error to a workaround pattern.
 
    Arguments:
@@ -177,119 +128,15 @@
                         (str error-result)))]
     (first (filter #(matches-workaround-pattern? error-msg %) workaround-patterns))))
 
-(defn ^{:stratum 2} save-approval!
-  "Save workaround approval.
-
-   Arguments:
-     pattern-id - Keyword pattern ID
-     approval - :always | :never | :once"
-  [pattern-id approval]
-  (let [path (approval-file-path)
-        approvals (assoc (load-approvals) pattern-id approval)]
-    (io/make-parents path)
-    (spit path (pr-str approvals))))
-
-(defn ^{:stratum 2} check-approval
-  "Check if workaround is approved.
-
-   Arguments:
-     pattern-id - Keyword pattern ID
-     requires-sudo? - Boolean if sudo required
-
-   Returns: :approved | :denied | :prompt"
-  [pattern-id requires-sudo?]
-  (let [approvals (load-approvals)
-        approval (get approvals pattern-id)]
-    (case approval
-      :always :approved
-      :never :denied
-      ;; No prior approval - prompt if sudo required
-      (if requires-sudo? :prompt :approved))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} apply-workaround
-  "Apply workaround based on type.
-
-   Arguments:
-     pattern - Pattern map with :workaround and :id
-     prompt-fn - Function to prompt user (fn [message options] -> response)
-                 If nil, auto-approve non-sudo operations
-
-   Returns: Map with :success?, :message, :applied?"
-  ([pattern]
-   (apply-workaround pattern nil))
-  ([pattern prompt-fn]
-   (let [workaround (:workaround pattern)
-         pattern-id (:id pattern)
-         requires-sudo? (:requires-sudo workaround)
-         approval (check-approval pattern-id requires-sudo?)]
-
-     (cond
-       ;; Previously denied
-       (= approval :denied)
-       {:success? false
-        :applied? false
-        :message "Workaround previously denied by user"}
-
-       ;; Previously approved or auto-approved
-       (= approval :approved)
-       (let [result (case (:type workaround)
-                      :shell-command (apply-shell-workaround workaround pattern-id)
-                      :env-var (apply-env-var-workaround workaround pattern-id)
-                      :backend-switch (apply-backend-switch-workaround workaround pattern-id)
-                      {:success? false
-                       :message (str "Unknown workaround type: " (:type workaround))})]
-         (assoc result :applied? true))
-
-       ;; Need to prompt
-       (and (= approval :prompt) prompt-fn)
-       (let [message (str "Apply fix for " (:description pattern) "?\n"
-                         "Command: " (:command workaround) "\n"
-                         (when requires-sudo? "⚠️  Requires sudo"))
-             options ["yes" "no" "always" "never"]
-             response (prompt-fn message options)]
-         (case response
-           "always" (do (save-approval! pattern-id :always)
-                       (recur pattern prompt-fn))
-           "never" (do (save-approval! pattern-id :never)
-                      {:success? false
-                       :applied? false
-                       :message "User declined workaround"})
-           "yes" (let [result (apply-shell-workaround workaround pattern-id)]
-                  (assoc result :applied? true))
-           "no" {:success? false
-                 :applied? false
-                 :message "User declined workaround"}
-           {:success? false
-            :applied? false
-            :message "Invalid response"}))
-
-       ;; Need prompt but none provided - can't apply
-       (= approval :prompt)
-       {:success? false
-        :applied? false
-        :message "User approval required but no prompt function provided"
-        :requires-prompt true
-        :prompt-message (str "Apply fix: " (:command workaround))
-        :requires-sudo requires-sudo?}
-
-       :else
-       {:success? false
-        :applied? false
-        :message "Unknown approval state"}))))
-
-;------------------------------------------------------------------------------ Layer 4
+;------------------------------------------------------------------------------ Layer 2
 
 ;; High-level API
-(defn ^{:stratum 4} detect-and-apply-workaround
-  "Detect workaround for error and apply it.
+(defn ^{:stratum 2} detect-and-apply-workaround
+  "Detect workaround for error and apply or suggest it.
 
    Arguments:
      error-result - Error string or exception
-     options - Map with:
-       :prompt-fn - Function to prompt user (optional)
-       :auto-approve - Boolean to auto-approve non-sudo ops (default true)
+     _options - Ignored; the agent executor passes an empty map
 
    Returns: Map with:
      :workaround-found? - Boolean
@@ -299,9 +146,9 @@
      :pattern - Matched pattern (if found)"
   ([error-result]
    (detect-and-apply-workaround error-result {}))
-  ([error-result options]
+  ([error-result _options]
    (if-let [pattern (match-error-to-workaround error-result)]
-     (let [result (apply-workaround pattern (:prompt-fn options))
+     (let [result (apply-workaround pattern)
            pattern-id (:id pattern)]
        ;; Track in registry
        (when pattern-id

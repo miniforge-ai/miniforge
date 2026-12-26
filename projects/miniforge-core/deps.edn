@@ -10,6 +10,7 @@
         ai.miniforge/decision-envelope {:local/root "../../components/decision-envelope"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
@@ -17,6 +18,7 @@
         ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
         ai.miniforge/webhook-intake {:local/root "../../components/webhook-intake"}
         ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/algorithms {:local/root "../../components/algorithms"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/clock {:local/root "../../components/clock"}

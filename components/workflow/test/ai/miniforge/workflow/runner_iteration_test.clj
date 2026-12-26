@@ -20,13 +20,9 @@
   "Tests for iteration helpers extracted from runner.clj.
    Includes slingshot try+/throw+ bb-compatibility tests."
   (:require
-   [ai.miniforge.workflow.isolation-test-support :as isolation]
    [clojure.test :refer [deftest testing is use-fixtures]]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
-   [ai.miniforge.workflow.context :as ctx]
-   [ai.miniforge.workflow.monitoring :as monitoring]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
-   [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [ai.miniforge.workflow.runner-outcome :as outcome]
    [slingshot.slingshot :refer [try+ throw+]]))
@@ -37,27 +33,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private runner-test-done
-  phase-test-support/runner-test-done)
-
 ;; Access private fns
 (def ^{:stratum 0} ^:private rate-limited? #'phase-step/rate-limited?)
 
 (defn- ^{:stratum 0} backoff-ms [n] (#'phase-step/backoff-ms n))
 
 (def ^{:stratum 0} ^:private make-execution-error outcome/make-execution-error)
-
-(defn- ^{:stratum 0} running-control-state
-  []
-  (atom {:paused false :stopped false :adjustments {}}))
-
-(defn- ^{:stratum 0} halted-supervision-result
-  []
-  {:status :halt
-   :halt-reason "workflow stalled"
-   :halting-agent :progress-monitor
-   :checks [{:status :halt
-             :data {:elapsed-ms 120000}}]})
 
 ;; ============================================================================
 ;; slingshot try+/throw+ — bb compatibility tests
@@ -112,7 +93,9 @@
 
 (deftest ^{:stratum 1} rate-limited-detects-rate-limit-test
   (testing "detects 'rate limit' phrase"
-    (is (true? (rate-limited? "You've hit your rate limit")))))
+    (is (true? (rate-limited? "You've hit your rate limit"))))
+  (testing "detects the Claude CLI weekly limit"
+    (is (true? (rate-limited? "You've hit your weekly limit · resets Dec 13, 3pm (UTC)")))))
 
 (deftest ^{:stratum 1} rate-limited-detects-quota-exceeded-test
   (testing "detects quota exceeded"
@@ -177,33 +160,3 @@
     (let [err (make-execution-error :test-error "broke" {:data {:code 42}})]
       (is (= :test-error (:type err)))
       (is (= 42 (get-in err [:data :code]))))))
-
-;; ============================================================================
-;; execute-single-iteration
-;; ============================================================================
-(deftest ^{:stratum 1} execute-single-iteration-halts-on-supervision-test
-  (testing "supervision halt transitions the workflow to failed"
-    (let [workflow {:workflow/id :test
-                    :workflow/version "1.0.0"
-                    :workflow/pipeline [{:phase runner-test-done}]}
-          context (ctx/create-context workflow {:task "Test"} {})
-          result (with-redefs [#_{:clj-kondo/ignore [:unresolved-var]}
-                               monitoring/check-workflow-supervision
-                               (fn [_runtime _workflow-state]
-                                 (halted-supervision-result))]
-                   (runner/execute-single-iteration
-                    []
-                    context
-                    {}
-                    1
-                    (running-control-state)))]
-      (is (= :failed (:execution/status result)))
-      (is (some #(= :supervision-halt (:type %))
-                (:execution/errors result)))
-      (is (= :progress-monitor
-             (:supervisor (last (:execution/errors result))))))))
-
-;; Every pipeline this namespace runs acquires its worktree from a
-;; throwaway host repository and checkpoints into a throwaway root — never
-;; the checkout the test JVM was launched in, never `~/.miniforge`.
-(clojure.test/use-fixtures :once isolation/with-isolated-host)

@@ -14,6 +14,7 @@
 ;; distributed under the License is distributed on an "AS IS" BASIS,
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.agent-environments.fixture-shop-repo-test
   "Integration test, real files and git: fixture-shop written as a git
    repository gives the same files, tree hash and commit SHA from every
@@ -36,11 +37,44 @@
 
 (def ^{:stratum 0} base-tree-hash
   "Tree hash of the base. Changing a base file changes it and the commit."
-  "sha256:a11059e1aa0ca8103b89a83bb96ff0b1ad655b29d82d8e057142f7896229a245")
+  "sha256:0204a841caac9f5bbb3df37f0d9eca167f62adb52de41c1a3287dbd0bd51cde6")
 
 (def ^{:stratum 0} base-commit
   "Commit SHA of the base under the fixture's identity and date."
-  "39d4e61013c84e44c504f39c19c02c3054e145df")
+  "1f080b003cce9ceb9187e851208c42f475d8347b")
+
+(def ^{:stratum 0} smoke-clock
+  "Control the clock and the HTTP client independently of the host tools."
+  "now=0
+available_at=$1
+expired=$3
+PATH=/dev/null
+date() {
+  [ ! -f \"$expired\" ] || now=10
+  printf '%s\\n' \"$now\"
+}
+sleep() {
+  [ ! -f \"$expired\" ] || printf '%s\\n' 'slept after deadline' >&2
+  now=$((now + $1))
+}
+answer() { printf '%s\\n' '\"Avery Example\"'; }
+case \"$2\" in
+  startup)
+    curl() {
+      printf 'budget %s\\n' \"$3\" >&2
+      [ \"$now\" -ge \"$available_at\" ] || return 7
+      answer
+    }
+    ;;
+  slow-curl)
+    curl() { printf 'budget %s\\n' \"$3\" >&2; : > \"$expired\"; return 28; }
+    ;;
+  late-wget)
+    timeout() { printf 'timeout %s\\n' \"$1\" >&2; shift; \"$@\"; }
+    wget() { : > \"$expired\"; answer; }
+    ;;
+esac
+")
 
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "fixture-shop" (make-array FileAttribute 0))))
@@ -98,7 +132,43 @@
     (is (= ["notes.txt"] (vec (.list (io/file dir)))))
     (delete-tree! dir)))
 
+(defn- ^{:stratum 1} run-smoke
+  [available-at request]
+  (let [dir (temp-dir)
+        script (str smoke-clock (get (fixture/files) "hooks/smoke.sh"))]
+    (try
+      (subprocess/run-bounded ["sh" "-c" script "fixture-shop-smoke" (str available-at)
+                               (name request) (str (io/file dir "expired"))]
+                              {:timeout-ms fixture/git-timeout-ms})
+      (finally (delete-tree! dir)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-smoke-retries-within-the-remaining-budget
+  (testing "given a frontend that comes up after two seconds → smoke passes"
+    (let [{:keys [exit out err]} (run-smoke 2 :startup)]
+      (is (= 0 exit))
+      (is (= "fixture-shop smoke: ok" (str/trim out)))
+      (is (= ["budget 10" "budget 9" "budget 8"] (str/split-lines err)))))
+  (testing "given a frontend unavailable until the budget expires → smoke fails"
+    (let [{:keys [exit err]} (run-smoke 10 :startup)]
+      (is (= 1 exit))
+      (is (= (conj (mapv #(str "budget " %) (range 10 0 -1))
+                   "fixture-shop smoke: frontend request did not succeed within 10s")
+             (str/split-lines err))))))
+
+(deftest ^{:stratum 2} test-a-request-can-exhaust-the-smoke-budget
+  (testing "given curl spends the entire budget → smoke fails without sleeping"
+    (let [{:keys [exit err]} (run-smoke 0 :slow-curl)]
+      (is (= 1 exit))
+      (is (= ["budget 10" "fixture-shop smoke: frontend request did not succeed within 10s"]
+             (str/split-lines err)))))
+  (testing "given wget returns at the deadline → its request was bounded and its response is rejected"
+    (let [{:keys [exit out err]} (run-smoke 0 :late-wget)]
+      (is (= 1 exit))
+      (is (str/blank? out))
+      (is (= ["timeout 10" "fixture-shop smoke: frontend request did not succeed within 10s"]
+             (str/split-lines err))))))
 
 (deftest ^{:stratum 2} test-every-write-gives-the-same-tree-and-commit
   (let [[result] (written nil)

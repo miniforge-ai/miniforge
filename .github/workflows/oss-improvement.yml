@@ -3,8 +3,21 @@ name: OSS improvement
 on:
   workflow_dispatch:
     inputs:
+      lint_probe:
+        description: Check isolated linting without claiming work or calling the model
+        required: false
+        type: boolean
+        default: false
+      fresh_after_id:
+        description: Start a new attempt on main after an expired unpublished worker failure
+        required: false
+        type: string
       retry_id:
         description: Replay an unpublished failed attempt after a runtime repair
+        required: false
+        type: string
+      proposal_sha:
+        description: Optional signed branch tip on the retry baseline for the worker to inspect
         required: false
         type: string
   schedule:
@@ -20,6 +33,7 @@ concurrency:
 jobs:
   cycle:
     if: >-
+      inputs.lint_probe != true &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name == 'workflow_dispatch' || vars.OSS_IMPROVEMENT_ENABLED == 'true')
     runs-on: ubuntu-latest
@@ -34,6 +48,13 @@ jobs:
     env:
       OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Require a specific retry for proposal evidence
+        if: inputs.proposal_sha != ''
+        env:
+          PROPOSAL: ${{ inputs.proposal_sha }}
+          RETRY: ${{ inputs.retry_id }}
+          FRESH: ${{ inputs.fresh_after_id }}
+        run: '[[ "$PROPOSAL" =~ ^[0-9a-f]{40}$ && "$RETRY" =~ [^[:space:]] && -z "$FRESH" ]]'
       - uses: actions/checkout@v4
         with:
           path: source
@@ -68,10 +89,13 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          OSS_FRESH_AFTER_ID: ${{ inputs.fresh_after_id }}
           OSS_RETRY_ID: ${{ inputs.retry_id }}
         run: >-
           bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
           --request "$GITHUB_WORKSPACE/request.json" --retry-id "$OSS_RETRY_ID"
+          --fresh-after-id "$OSS_FRESH_AFTER_ID"
       - uses: actions/upload-artifact@v4
         if: steps.turn.outputs.worker_required == 'true'
         with:
@@ -82,39 +106,70 @@ jobs:
 
   implementation:
     needs: cycle
-    if: needs.cycle.outputs.worker_required == 'true'
+    if: >-
+      always() && !cancelled() &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      ((github.event_name == 'workflow_dispatch' && inputs.lint_probe) ||
+       (needs.cycle.result == 'success' && needs.cycle.outputs.worker_required == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      # The two pinned actions fetch only the tool. Revoke before checking out Miniforge.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: reader
         with:
+          client-id: Iv23liQUf79NZq0mGIr1
+          private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
+          owner: miniforge-ai
+          repositories: stratum-lint
+          permission-contents: read
+          skip-token-revoke: true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: miniforge-ai/stratum-lint
+          ref: ccde3a1182a3c68e6579a10bcc18506db3a5e469
+          token: ${{ steps.reader.outputs.token }}
+          path: lint
+          sparse-checkout: clojure/src
+          persist-credentials: false
+      - name: Revoke the lint token before factory setup
+        if: always() && steps.reader.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: gh api --method DELETE installation/token
+      # Fetch every branch after planning, then detach at the event SHA. Do not rewind origin/main.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-        with:
-          factory: 'true'
+      - name: Test the pinned linter from a credential-free worker
+        working-directory: source
+        run: bb catalog:isolated prepare
       - uses: actions/download-artifact@v4
+        if: inputs.lint_probe != true
         with:
           name: catalog-request
           path: request
-      - name: Configure normal factory commits without catalog access
-        working-directory: source
-        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source"
       - name: Prepare a reviewed commit with read-only repository access
+        if: inputs.lint_probe != true
         working-directory: source
         env:
-          MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
-          MINIFORGE_LLM_BACKEND: opencode
+          OSS_RETRY_ID: ${{ inputs.retry_id }}
+          OSS_RETRY_PROPOSAL: ${{ inputs.proposal_sha }}
           MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
           GH_TOKEN: ${{ github.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
-        run: >-
-          bb miniforge catalog execute --source "$GITHUB_WORKSPACE/source"
-          --request "$GITHUB_WORKSPACE/request/request.json" --output "$GITHUB_WORKSPACE/implementation"
+        run: bb catalog:isolated execute
+      - name: Verify the worker signature without model credentials
+        if: inputs.lint_probe != true
+        working-directory: source
+        run: bb catalog:isolated verify
       - uses: actions/upload-artifact@v4
-        if: always() && !cancelled()
+        if: inputs.lint_probe != true
         with:
           name: catalog-implementation
           path: |
@@ -174,6 +229,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog publish --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -283,6 +339,7 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
         run: >-
           bb miniforge catalog complete --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
@@ -291,9 +348,16 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: state/site
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Check the persisted implementation outcome
+        working-directory: source
+        env:
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+          CYCLE_STATUS: ${{ needs.cycle.outputs.status }}
+        run: bb catalog:check-outcome "$GITHUB_WORKSPACE/state" "$ATTEMPT_ID" "$CYCLE_STATUS"

@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment-kubernetes.enforcement :as enforcement]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]))
 
@@ -167,6 +168,12 @@
 
 (defn- ^{:stratum 0} failed-create [uid message]
   {:kind "Event" :reason "FailedCreate" :involvedObject {:uid uid} :message message})
+
+(defn ^{:stratum 0} pod-create?
+  "True for the call creating the workload pod; the namespace create sends
+   the same arguments, so only the manifest body tells them apart."
+  [args stdin]
+  (and (= "create" (first args)) (= "Pod" (:kind (json/parse-string stdin true)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -429,14 +436,18 @@
 (defn ^{:stratum 2} enforcing-runner
   "`provider-runner`, with each server-side dry run that `answers` leave
    open refused by the policy the enforcement check expects to refuse it,
-   as kubectl prints such a refusal on kind. Its pod policy reads the last
+   as kubectl prints such a refusal on kind: a pod labelled as a readiness
+   check by the check-pod policy, any other by kind. Its pod policy reads the last
    parameter applied through it, `applied-digest` before one, or, given
    `frozen`, that digest whatever is applied, as a stale API server does."
   ([calls answers] (enforcing-runner calls answers nil))
   ([calls answers frozen]
    (let [run (scripted calls (conj (vec answers) [["create" "-f" "-" "--dry-run=server"] ::refused]))
          read-digest (atom (or frozen applied-digest))
-         by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) (enforcement/requests "ns" {}))]
+         requests (enforcement/requests "ns" {} {})
+         by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) requests)
+         room-pod (first (filter :probe/installer? requests))
+         check-pod (first (filter #(get-in % [:probe/manifest :metadata :labels manifests/check-label]) requests))]
      (fn [_settings args stdin]
        (let [answer (run args stdin)
              sent #(json/parse-string stdin true)]
@@ -445,6 +456,10 @@
          (cond
            (not= ::refused answer) answer
            (get-in (sent) [:metadata :labels (keyword enforcement/parameter-label)]) (probe-refusal @read-digest)
-           :else (let [{:probe/keys [policy message]} (by-kind (:kind (sent)))]
+           :else (let [labelled? (get-in (sent) [:metadata :labels (keyword manifests/check-label)])
+                       {:probe/keys [policy message]} (cond
+                                                       labelled? check-pod
+                                                       (get-in (sent) [:spec :automountServiceAccountToken]) room-pod
+                                                       :else (by-kind (:kind (sent))))]
                    (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
                                      "' denied request: " message)))))))))

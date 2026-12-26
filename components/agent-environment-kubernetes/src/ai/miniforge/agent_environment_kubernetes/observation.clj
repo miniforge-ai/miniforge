@@ -20,9 +20,11 @@
    state: Deployments, StatefulSets, DaemonSets and pods no controller owns,
    each with its pods; Services with their ready endpoints; Jobs with their
    pods; and the pod creations admission refused. A pod belongs to the
-   controller its controller owner reference names. Pure: the provider
-   makes the read and passes its parsed List."
+   controller its controller owner reference names. A pod the provider made
+   to run a readiness check is no evidence and is left out. Pure: the
+   provider makes the read and passes its parsed List."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [clojure.string :as str]))
@@ -49,6 +51,11 @@
   "How many pods a workload wants: a DaemonSet one on each node it should run on."
   [{:keys [kind spec status]}]
   (if (= "DaemonSet" kind) (get status :desiredNumberScheduled 0) (get spec :replicas 1)))
+
+(defn- ^{:stratum 0} check-pod?
+  "A pod labelled as one the provider made to run a readiness check, which admission lets only the provider label."
+  [pod]
+  (= "true" (objects/label pod (keyword manifests/check-label))))
 
 (defn- ^{:stratum 0} ready-pod?
   "True when a pod's Ready condition is true and it is not being deleted."
@@ -206,12 +213,13 @@
 (defn ^{:stratum 2} observed-state
   "The observed state of `namespace` from `listed`, the parsed List of `listed-kinds` there, with `architectures`
    from `node-architectures`. A Service of type ExternalName or with no ports routes to no endpoint and is left out.
-   A pod a controller owns counts only under its workload."
+   A pod a controller owns counts only under its workload, and a check pod not at all."
   [environment-uid namespace cluster-domain architectures listed]
   (let [items (:items listed)
         routed? #(and (seq (get-in % [:spec :ports])) (not= "ExternalName" (get-in % [:spec :type])))
         controlled (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
-        standalone (mapv #(pod-workload architectures %) (remove objects/controlled? (objects/of-kind "Pod" items)))
+        standalone (mapv #(pod-workload architectures %)
+                         (remove #(or (objects/controlled? %) (check-pod? %)) (objects/of-kind "Pod" items)))
         slices (objects/of-kind "EndpointSlice" items)
         services (mapv #(service-of slices %) (filter routed? (objects/of-kind "Service" items)))]
     {:observed/environment-uid environment-uid

@@ -14,6 +14,7 @@
                        "components/buzzword-bingo/resources"
                        "components/content-hash/src"
                        "components/runtime-signing/src"
+                       "components/workflow-identity/src"
                        "components/runtime-signing/resources"
                        "components/file-durability/src"
                        "components/file-durability/resources"
@@ -65,20 +66,37 @@
                        "components/latency/resources"
                        "components/audit-sink/src"
                        "components/audit-sink/resources"
+                       "components/conformance/src"
+                       "components/registry-admission/src"
+                       "components/registry-admission/resources"
+                       "components/registry-gateway/src"
+                       "components/registry-gateway/resources"
+                       "components/registry-scope/src"
+                       "components/registry-scope/resources"
                        "components/ledger-store/src"
                        "components/ledger-store/resources"
                        "components/agent-worker/src"
                        "components/agent-worker/resources"
+                       "components/worker-model/src"
+                       "components/worker-model/resources"
+                       "bases/worker-model-http/src"
+                       "bases/worker-model-http/resources"
                        "components/job-contract/src"
                        "components/job-contract/resources"
                        "components/job-run/src"
                        "components/job-run/resources"
+                       "components/job-runner-environment/src"
+                       "components/job-runner-environment/resources"
+                       "components/job-runner/src"
+                       "components/job-runner/resources"
                        "components/job-store/src"
                        "components/job-store/resources"
                        "components/job-service/src"
                        "components/job-service/resources"
                        "components/qualification/src"
                        "components/qualification/resources"
+                       "components/hosting-target/src"
+                       "components/hosting-target/resources"
                        "components/caller-identity/src"
                        "components/caller-identity/resources"
                        "components/deliberation-workspace/src"
@@ -134,6 +152,7 @@
                        "components/dag-primitives/src"
                        "components/dag-executor/src"
                        "components/dag-executor/resources"
+                       "components/model-gateway/src"
                        "components/pr-lifecycle/src"
                        "components/pr-lifecycle/resources"
                        "components/pr-label-watcher/src"
@@ -263,8 +282,12 @@
                        "components/pipeline/resources"
                        "components/pipeline-config/src"
                        "components/pipeline-config/resources"
+                       "components/publish-effect/src"
+                       "components/publish-effect/resources"
                        "components/pipeline-plan/src"
                        "components/pipeline-plan/resources"
+                       "components/pipeline-run-store/src"
+                       "components/pipeline-run-store/resources"
                        "components/pipeline-pack/src"
                        "components/pipeline-pack/resources"
                        "components/pipeline-pack-store/src"
@@ -290,13 +313,15 @@
                        "components/bb-qualify/src"
                        "components/bb-qualify/resources"
                        "components/bb-task-classpath/src"]
-         :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
+         :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/lsp-mcp-bridge {:local/root "bases/lsp-mcp-bridge"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}
                       ai.miniforge/content-hash {:local/root "components/content-hash"}
                       ai.miniforge/runtime-signing {:local/root "components/runtime-signing"}
+                      ai.miniforge/workflow-identity {:local/root "components/workflow-identity"}
                       ai.miniforge/file-durability {:local/root "components/file-durability"}
                       ai.miniforge/redaction {:local/root "components/redaction"}
                       ai.miniforge/resource-cleanup {:local/root "components/resource-cleanup"}
@@ -442,6 +467,7 @@
                        "components/buzzword-bingo/test"
                        "components/content-hash/test"
                        "components/runtime-signing/test"
+                       "components/workflow-identity/test"
                        "components/redaction/test"
                        "components/opsv/test"
                        "components/opsv-actuation/test"
@@ -493,6 +519,7 @@
                        "components/tool-registry/test"
                        "components/dag-primitives/test"
                        "components/dag-executor/test"
+                       "components/model-gateway/test"
                        "components/pr-lifecycle/test"
                        "components/pr-label-watcher/test"
                        "components/release-executor/test"
@@ -500,6 +527,7 @@
                        "components/policy-calibration/test"
                        "components/decision-envelope/test"
                        "components/execution-grant/test"
+                       "components/execution-grant/test-resources"
                        "components/file-durability/test"
                        "components/resource-cleanup/test"
                        "components/tenancy/test"
@@ -540,13 +568,23 @@
                        "components/agent-environment-readiness/test"
                        "components/latency/test"
                        "components/audit-sink/test"
+                       "components/conformance/test"
+                       "components/registry-admission/test"
+                       "components/registry-gateway/test"
+                       "components/registry-scope/test"
                        "components/ledger-store/test"
                        "components/agent-worker/test"
+                       "components/worker-model/test"
+                       "bases/worker-model-http/test"
                        "components/job-contract/test"
                        "components/job-run/test"
+                       "components/job-runner-environment/test"
+                       "components/job-runner/test"
                        "components/job-store/test"
                        "components/job-service/test"
+                       "bases/job-service-http/test"
                        "components/qualification/test"
+                       "components/hosting-target/test"
                        "components/caller-identity/test"
                        "components/deliberation-workspace/test"
                        "components/deliberation-harness/test"
@@ -592,7 +630,9 @@
                        "components/metric-registry/test"
                        "components/pipeline/test"
                        "components/pipeline-config/test"
+                       "components/publish-effect/test"
                        "components/pipeline-plan/test"
+                       "components/pipeline-run-store/test"
                        "components/pipeline-config/test-resources"
                        "components/pipeline-pack/test"
                        "components/pipeline-pack/test-resources"
@@ -612,7 +652,8 @@
                        "components/bb-etl-runner/test"
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
-         :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
+         :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}
@@ -730,7 +771,9 @@
                               "components/algorithms/test"
                               "components/content-hash/src"
                               "components/content-hash/test"
+                              "components/conformance/src"
                               "components/runtime-signing/src"
+                              "components/workflow-identity/src"
                               "components/runtime-signing/resources"
                               "components/opsv/src"
                               "components/opsv/test"

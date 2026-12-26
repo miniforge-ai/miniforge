@@ -46,7 +46,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as session])
   (:import
-   [java.nio.file Files]
+   [java.nio.file CopyOption Files]
    [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -200,7 +200,7 @@
           result        (atom nil)]
       (try
         (binding [*err* stderr-output]
-          ;; body-fn writes plan.edn into the worktree but not the MCP artifact
+          ;; body-fn writes plan.edn into the worktree but no MCP artifact
           (reset! result (session/with-session context
                            (fn [_session] (write-plan-edn! workdir) :noop))))
         (let [output (str stderr-output)]
@@ -221,7 +221,8 @@
           stderr-output (java.io.StringWriter.)]
       (try
         (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] (write-plan-edn! workdir) :noop)))
+          (session/with-session context
+            (fn [_session] (write-plan-edn! workdir) :noop)))
         (let [output (str stderr-output)]
           (is (not (re-find #"WARN.*no artifact found" output))
               "Should NOT emit 'no artifact found' WARN when worktree artifact exists"))
@@ -231,15 +232,19 @@
 ;; ---------------------------------------------------------------------------
 ;; Case 5 — with-session: WARN only when both channels empty
 (deftest ^{:stratum 1} with-session-warn-when-both-absent-test
-  (testing "with-session emits WARN when both MCP artifact and all worktree paths are absent"
+  (testing "with-session emits WARN when the MCP artifact is absent and the session wrote no role file"
     ;; Isolated temp dir so we never accidentally pick up real .miniforge/*.edn
     ;; files from the repo root.
+    ;; A role file from before the session is not this session's artifact:
+    ;; it is neither collected nor counted as written.
     (let [workdir       (make-temp-workdir)
+          _             (write-plan-edn! workdir)
           context       {:execution/worktree-path workdir}
           stderr-output (java.io.StringWriter.)]
       (try
-        (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] :noop)))
+        (let [result (binding [*err* stderr-output]
+                       (session/with-session context (fn [_session] :noop)))]
+          (is (= {} (:worktree-artifacts result)) "the plan.edn from before the session is not collected"))
         (let [output (str stderr-output)]
           (is (re-find #"WARN: no artifact found after session" output)
               "Should emit the :warn/no-artifact-found diagnostic when neither artifact source produced a result")
@@ -307,8 +312,9 @@
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (let [result (session/with-session ctx
-                         (fn [_session] (write-plan-edn! workdir) :plan-delivered))]
+          (let [result (session/with-session ctx (fn [_session]
+                                                   (write-plan-edn! workdir)
+                                                   :plan-delivered))]
             (is (= :plan-delivered (:llm-result result))
                 "body-fn return value must be preserved")
             (is (map? (get-in result [:worktree-artifacts :plan]))
@@ -396,13 +402,13 @@
     ;; circumstance emit ERROR-level output for this success case.
     (let [workdir (make-temp-workdir)
           mf-dir  (io/file workdir ".miniforge")
-          _       (.mkdirs mf-dir)
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
           (let [result (session/with-session ctx
                          (fn [_session]
+                           (.mkdirs mf-dir)
                            (spit (io/file mf-dir "implement.edn")
                                  (pr-str {:status   :already-implemented
                                           :summary  "All acceptance criteria already met"}))
@@ -443,5 +449,123 @@
             "no-artifact WARN must not fire when plan.edn contains already-implemented status")
         (is (not (re-find #"ERROR" (str err)))
             "no ERROR output for already-implemented plan response")
+        (finally
+          (cleanup-dir! workdir))))))
+
+;; ---------------------------------------------------------------------------
+;; Case 7: a role file an earlier session left is not this session's output
+(deftest ^{:stratum 1} with-session-leaves-out-an-earlier-sessions-role-file-test
+  (testing "an implement.edn the session did not write is not in :worktree-artifacts"
+    ;; `.miniforge/` is gitignored, so an earlier round's implement.edn is
+    ;; still on disk when the next round's session starts. A call that
+    ;; writes nothing must not return it as this round's output.
+    (let [workdir (make-temp-workdir)
+          f       (io/file workdir ".miniforge" "implement.edn")
+          ctx     {:execution/worktree-path workdir}]
+      (try
+        (.mkdirs (.getParentFile f))
+        (spit f (pr-str {:status :already-implemented :summary "earlier round"}))
+        (let [err    (java.io.StringWriter.)
+              result (binding [*err* err]
+                       (session/with-session ctx (constantly :wrote-nothing)))]
+          (is (= :wrote-nothing (:llm-result result)))
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "the earlier round's implement.edn must not be reported as this session's")
+          (is (re-find #"no artifact found after session" (str err))
+              "a session that wrote nothing is warned about, whatever an earlier session left"))
+        (finally
+          (cleanup-dir! workdir)))))
+
+  (testing "an unchanged role file whose created-at does not parse is not reported"
+    ;; An instant-shaped `created-at` without a zone does not parse, and
+    ;; each parse reads it as the current time, so two parses of the same
+    ;; file differ. The session's writes are found by raw content.
+    (let [workdir (make-temp-workdir)
+          f       (io/file workdir ".miniforge" "implement.edn")
+          ctx     {:execution/worktree-path workdir}]
+      (try
+        (.mkdirs (.getParentFile f))
+        (spit f (pr-str {:status          :already-implemented
+                         :summary         "earlier round"
+                         :code/created-at "2026-12-14T02:25:00"}))
+        (let [result (binding [*err* (java.io.StringWriter.)]
+                       (session/with-session ctx
+                         (fn [_session]
+                           (Thread/sleep 5)
+                           :wrote-nothing)))]
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "an unchanged file must not read as written because its parse differs"))
+        (finally
+          (cleanup-dir! workdir)))))
+
+  (testing "a role-file path that cannot be read does not stop the session"
+    ;; The baseline read runs before the body. A directory where
+    ;; implement.edn belongs cannot be read; the session still runs, the
+    ;; role is left out, and the failed read is logged.
+    (let [workdir (make-temp-workdir)
+          f       (io/file workdir ".miniforge" "implement.edn")
+          ctx     {:execution/worktree-path workdir}
+          ran?    (atom false)
+          err     (java.io.StringWriter.)]
+      (try
+        (.mkdirs f)
+        (let [result (binding [*err* err]
+                       (session/with-session ctx (fn [_session] (reset! ran? true) :wrote-nothing)))]
+          (is (true? @ran?) "the session body ran")
+          (is (= :wrote-nothing (:llm-result result)))
+          (is (not (contains? (:worktree-artifacts result) :implement)))
+          (is (str/includes? (str err) "WARN: could not read role file")
+              "the failed read is logged"))
+        (finally
+          (cleanup-dir! workdir)))))
+
+  (testing "a role file in a .miniforge/ that cannot be searched is not the session's"
+    ;; File.exists is false for a file in a directory without search
+    ;; permission. Read as missing, an earlier session's implement.edn
+    ;; would count as written once the directory could be searched again.
+    ;; A .miniforge that is a plain file cannot be searched by any user,
+    ;; root included, so the session body puts the earlier session's
+    ;; directory in its place.
+    (let [workdir (make-temp-workdir)
+          earlier (make-temp-workdir)
+          dir     (io/file workdir ".miniforge")
+          parked  (io/file earlier ".miniforge")
+          f       (io/file dir "implement.edn")
+          ctx     {:execution/worktree-path workdir}
+          unpark! (fn [_session]
+                    (io/delete-file dir)
+                    (Files/move (.toPath parked) (.toPath dir) (make-array CopyOption 0))
+                    :wrote-nothing)
+          err     (java.io.StringWriter.)]
+      (try
+        (.mkdirs parked)
+        (spit (io/file parked "implement.edn") "{:code/summary \"an earlier session's\" :code/files []}")
+        (spit dir "")
+        (is (not (.exists f)) "File.exists reads the role file as missing")
+        (let [result (binding [*err* err]
+                       (session/with-session ctx unpark!))]
+          (is (.exists f) "the session body put the earlier session's file in place")
+          (is (not (contains? (:worktree-artifacts result) :implement))
+              "without a baseline, the unchanged file is not the session's output")
+          (is (str/includes? (str err) "WARN: could not read role file")
+              "the failed read is logged"))
+        (finally
+          (cleanup-dir! workdir)
+          (cleanup-dir! earlier)))))
+
+  (testing "a role file the session rewrites is reported with its new content"
+    (let [workdir (make-temp-workdir)
+          f       (io/file workdir ".miniforge" "implement.edn")
+          ctx     {:execution/worktree-path workdir}]
+      (try
+        (.mkdirs (.getParentFile f))
+        (spit f (pr-str {:status :already-implemented :summary "earlier round"}))
+        (let [result (binding [*err* (java.io.StringWriter.)]
+                       (session/with-session ctx
+                         (fn [_session]
+                           (spit f (pr-str {:status :already-implemented :summary "this round"}))
+                           :rewrote)))]
+          (is (= "this round" (get-in result [:worktree-artifacts :implement :summary]))
+              "a role file the session changed is this session's output"))
         (finally
           (cleanup-dir! workdir))))))
