@@ -67,8 +67,10 @@
    then require its entry namespaces. The path separator is resolved
    in the child so the program is portable across platforms. When a
    step throws, the child prints the exception and its causes to stderr
-   as one EDN map under failure/failure-key, each as its message and the
-   file its data names, and exits 1."
+   as one EDN map under failure/failure-key, each as its message and, as
+   text, the file its data names, and exits 1. A file the data holds as
+   an object, such as a java.io.File, would print as a tagged literal
+   EDN cannot read."
   [{:keys [paths deps namespaces]}]
   (pr-str
    `(try
@@ -77,13 +79,14 @@
        (str/join (System/getProperty "path.separator") ~paths))
       (require ~@(map (fn [n] (list 'quote n)) namespaces))
       (catch Throwable failure#
-        (binding [*out*                  *err*
-                  *print-namespace-maps* false]
-          (prn {~failure/failure-key
-                (mapv (fn [cause#] {:message (ex-message cause#)
-                                    :file    (:file (ex-data cause#))})
-                      (take-while some? (iterate ex-cause failure#)))}))
-        (System/exit 1)))))
+        (letfn [(file-text# [cause#] (some-> (:file (ex-data cause#)) str))
+                (cause-data# [cause#] {:message (ex-message cause#)
+                                       :file    (file-text# cause#)})
+                (chain-data# [e#] (mapv cause-data# (take-while some? (iterate ex-cause e#))))]
+          (binding [*out*                  *err*
+                    *print-namespace-maps* false]
+            (prn {~failure/failure-key (chain-data# failure#)}))
+          (System/exit 1))))))
 
 (def ^{:stratum 0} first-signal-exit
   "The lowest exit code of a process a signal ended: 128 plus the signal."
@@ -92,7 +95,7 @@
 (defn ^{:stratum 0} failure-lines
   "The lines check-all! prints under REPORT for a task whose entry
    namespaces did not load: a header; the captured output's non-blank
-   lines with REPO-ROOT's path taken out, the failure the child printed
+   lines with REPO-ROOT's path taken out, the child's failure line
    shown as its cause-lines; under :findings, those cause-lines alone when
    the child printed one, or else every output line, each after the task's
    name, so one task's cause never matches another's; and, when
@@ -109,7 +112,8 @@
                         str/split-lines
                         (remove str/blank?))
         causes    (some->> (failure/failure-chain err) (failure/cause-lines repo-root) seq)
-        output    (concat (lines-of out) (or causes (lines-of err)))
+        err-lines (cond->> (lines-of err) causes (remove failure/failure-line?))
+        output    (concat (lines-of out) err-lines causes)
         cause     #(msg/system :log/entry-namespaces-cause {:task task :cause %})
         shown     (cond
                     (not= :findings report) output

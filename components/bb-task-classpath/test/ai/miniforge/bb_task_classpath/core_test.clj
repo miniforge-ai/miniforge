@@ -22,7 +22,9 @@
             [clojure.java.io :as io]
             [clojure.set :as set]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -133,6 +135,20 @@
    under check-src, and its content, which is missing a closing paren."
   {:ns 'a.broken :path "a/broken.clj" :source "(ns a.broken)\n(defn f [] (let [x 1] x)\n"})
 
+(def ^{:stratum 0} object-file
+  "A source file whose load throws an exception whose data holds the file
+   it names as a java.io.File, not a string: its namespace, its path under
+   check-src, the message and file name it throws, and its content."
+  (let [message   "thrown on load"
+        file-name "named-by-data.clj"
+        source    (str "(ns a.thrown)\n(throw (ex-info " (pr-str message)
+                       " {:file (java.io.File. " (pr-str file-name) ")}))\n")]
+    {:ns        'a.thrown
+     :path      "a/thrown.clj"
+     :message   message
+     :file-name file-name
+     :source    source}))
+
 (defn ^{:stratum 0} failure-output
   "What a check's child prints to stderr for a failure whose exception
    chain is CHAIN, each link a message and the file its data names."
@@ -144,9 +160,7 @@
   "A new temporary repository root holding FILES and DIRS, both given
    relative to it."
   [files dirs]
-  (let [root (.toFile (java.nio.file.Files/createTempDirectory
-                       "bb-task-classpath"
-                       (make-array java.nio.file.attribute.FileAttribute 0)))]
+  (let [root (.toFile (Files/createTempDirectory "bb-task-classpath" (make-array FileAttribute 0)))]
     (doseq [file files]
       (io/make-parents (io/file root file))
       (spit (io/file root file) "(ns placeholder)"))
@@ -267,14 +281,20 @@
         findings-for #(sut/failure-lines :findings root bb-edn-file
                                          {:task failed-task :exit 1 :out "" :err %1 :paths %2})
         findings-of  #(findings-for % nil)
-        changes?     #(not= (findings-of %1) (findings-of %2))]
+        changes?     #(not= (findings-of %1) (findings-of %2))
+        after-other  (str unnamed-failure "\n" missing-namespace-error)]
     (testing "names the :extra-paths entry that holds the missing namespace"
       (is (= [failed-header missing-namespace-message remedy-line]
              (sut/failure-lines :full root bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error}))))
     (testing "under :findings, the message the child printed, after the task's name"
       (is (= [failed-header (task-cause missing-namespace-message) remedy-line]
-             (findings-of missing-namespace-error))))
+             (findings-of missing-namespace-error)
+             (findings-of after-other))))
+    (testing "the full report keeps the child's other output, with the failure line shown as its cause lines"
+      (is (= [failed-header unnamed-failure missing-namespace-message remedy-line]
+             (sut/failure-lines :full root bb-edn-file
+                                {:task failed-task :exit 1 :out "" :err after-other}))))
     (testing "under :findings, no line of a task's failure matches one of another task's with the same cause"
       (let [lines-of #(sut/failure-lines :findings root bb-edn-file
                                          {:task % :exit 1 :out "" :err missing-namespace-error})]
@@ -317,10 +337,16 @@
 (deftest ^{:stratum 2} check-all-test
   (let [findings-of #(with-out-str (sut/check-all! {:repo-root % :report :findings}))
         missing     (check-repo! (:ns absent-namespace) {})
-        unreadable  (check-repo! (:ns broken-file) {(:path broken-file) (:source broken-file)})]
+        unreadable  (check-repo! (:ns broken-file) {(:path broken-file) (:source broken-file)})
+        object-data (check-repo! (:ns object-file) {(:path object-file) (:source object-file)})]
     (testing "a fresh bb child prints the message of a namespace it cannot locate"
       (is (str/includes? (findings-of missing) (task-cause (:message-start absent-namespace)))))
     (testing "and of a file it cannot read, naming the file from the checkout's root"
       (is (str/includes? (findings-of unreadable) (task-cause (str check-src "/" (:path broken-file))))))
+    (testing "and of an exception whose data holds its file as an object, printed as text"
+      (let [findings (findings-of object-data)]
+        (is (str/includes? findings (task-cause (:message object-file))))
+        (is (str/includes? findings (task-cause (:file-name object-file))))))
     (delete-tree! missing)
-    (delete-tree! unreadable)))
+    (delete-tree! unreadable)
+    (delete-tree! object-data)))

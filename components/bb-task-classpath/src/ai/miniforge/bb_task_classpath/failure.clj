@@ -25,7 +25,8 @@
 
    Layer 0: the key a failure is printed under, and the characters a
             cause line escapes
-   Layer 1: how a failure line starts, and putting a text on one line
+   Layer 1: telling the line that holds a failure from the child's other
+            output, and putting a text on one line
    Layer 2: the failure a check printed, and the lines that name its
             cause"
   (:require [ai.miniforge.bb-task-classpath.remedy :as remedy]
@@ -41,17 +42,19 @@
   :bb-task-classpath/failure)
 
 (def ^{:stratum 0} line-escapes
-  "How a cause shows the characters that would break it across lines:
-   backslashes doubled first, so a text holding a backslash and `n` never
+  "How a cause shows the characters that would break it across lines,
+   with backslashes doubled, so a text holding a backslash and `n` never
    reads as one that spans two lines."
   {\\ "\\\\" \newline "\\n" \return "\\r"})
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} failure-line-start
-  "How the line holding a failed check's EDN map starts, printed with
-   namespace maps off."
-  (str "{" failure-key " "))
+(defn ^{:stratum 1} failure-line?
+  "Whether LINE is the one that holds a failed check's EDN map: printed
+   with namespace maps off, it starts with an opening brace, `failure-key`
+   and a space."
+  [line]
+  (str/starts-with? line (str "{" failure-key " ")))
 
 (defn ^{:stratum 1} one-line
   "TEXT on one line, escaped by `line-escapes`, so a change to any of its
@@ -63,13 +66,13 @@
 
 (defn ^{:stratum 2} failure-chain
   "The exception chain a failed check's child printed in OUTPUT: the
-   last line that starts with `failure-line-start`, read as EDN, under
+   last line `failure-line?` holds true for, read as EDN, under
    `failure-key`; nil when no line does, as when the child failed before
    its program ran. The child prints that line last, right before it
    exits."
   [output]
   (some->> (str/split-lines (str output))
-           (filter #(str/starts-with? % failure-line-start))
+           (filter failure-line?)
            last
            edn/read-string
            failure-key))
