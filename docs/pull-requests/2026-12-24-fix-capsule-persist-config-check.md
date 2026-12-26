@@ -130,6 +130,11 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    and restored: the stderr empty again, 11 failures and 1 error; both
    stops given the timeout's text, 3 failures; no `:timed-out?`, 3; an
    interrupted listing not treated as a stop, 6.
+6. After merging #3440's head, which carries #3387's trusted `PATH`
+   (2a5a1ef859): the same namespaces, `kubernetes-job-creation-test`
+   and `capsule-path-integration-test`, 339 tests, 1604 assertions, 0
+   failures, 0 errors. The config check's Podman test took 2833 ms and
+   the `PATH` one 3687 ms, and neither left a container.
 
 ## Deployment Plan
 
