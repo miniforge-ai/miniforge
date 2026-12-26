@@ -6,7 +6,7 @@
 # fix(cli): mf pr policy-respond checks out with git hooks off
 
 **Branch:** `fix/policy-respond-hooks-off-checkout`
-**Base:** `mf/wire-prclj-to-use-the-new-pr-checkout-na-ae7c5ba9` (#3465), then `main`
+**Base:** `main`
 
 ## Overview
 
@@ -69,8 +69,8 @@ None.
 
 ## Related Issues/PRs
 
-1. #3059 is the issue. This closes it once #3458 and #3465 are in.
-2. #3465 is the PR this one builds on.
+1. Closes #3059.
+2. #3458 and #3465, which this PR builds on, are merged.
 
 ## Checklist
 
