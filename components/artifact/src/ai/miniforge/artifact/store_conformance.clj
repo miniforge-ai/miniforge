@@ -36,17 +36,17 @@
 
 (defn ^{:stratum 0} save-replaces
   "A second save returns the id too, and replaces the artifact, a field it
-   no longer has included. Its links are the ones both saves gave it, one
+   no longer has included. Its links are the ones either save gave it, one
    that both gave listed once."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [[parent-1 parent-2 child] (repeatedly random-uuid)
+      (let [[parent-1 parent-2 parent-3 child] (repeatedly random-uuid)
             before (t/artifact {:artifact/metadata {:language :clojure}
-                                :artifact/parents [parent-1] :artifact/children [child]})
-            after (-> (assoc before :artifact/content "again" :artifact/parents [parent-1 parent-2])
+                                :artifact/parents [parent-1 parent-2] :artifact/children [child]})
+            after (-> (assoc before :artifact/content "again" :artifact/parents [parent-2 parent-3])
                       (dissoc :artifact/metadata :artifact/children))
-            merged (assoc after :artifact/children [child])
+            merged (assoc after :artifact/parents [parent-1 parent-2 parent-3] :artifact/children [child])
             ids? (= (repeat 2 (:artifact/id before)) (t/saved-ids store [before after]))
             detail {:ids? ids? :replaced? (t/holds? store merged)}]
         [(= {:ids? true :replaced? true} detail) detail]))))
@@ -69,20 +69,20 @@
         [(= (map peek queries) found) {:found found}]))))
 
 (defn ^{:stratum 0} links-both-sides
-  "A link is added to those its parent and its child list, once each.
-   Linking two again changes nothing, and nor does saving the artifacts
-   again as they were before the links."
+  "A link is added to those its parent and its child list, once each, the
+   ones a save gave included. Linking two again changes nothing, and nor
+   does saving the artifacts again as they were before the links."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [artifacts (repeatedly 4 #(t/artifact {}))
+      (let [artifacts (map t/artifact [{:artifact/children [(random-uuid)]} {} {:artifact/parents [(random-uuid)]} {}])
             [parent-1 parent-2 child-1 child-2] (map :artifact/id artifacts)
             _ (t/saved-ids store artifacts)
             pairs [[parent-1 child-1] [parent-1 child-2] [parent-2 child-1] [parent-1 child-1]]
             linked (mapv (fn [[parent child]] (true? (p/link store parent child))) pairs)
             links [{:artifact/children [child-1 child-2]} {:artifact/children [child-1]}
                    {:artifact/parents [parent-1 parent-2]} {:artifact/parents [parent-1]}]
-            all-listed (fn [] (mapv #(t/holds? store (merge %1 %2)) artifacts links))
+            all-listed (fn [] (mapv #(t/holds? store (merge-with into %1 %2)) artifacts links))
             listed (all-listed)
             _ (t/saved-ids store artifacts)
             detail {:linked linked :listed listed :saved-again (all-listed)}]
@@ -104,14 +104,17 @@
         [(= {:refused [true true true] :kept? true :missing? true} detail) detail]))))
 
 (defn ^{:stratum 0} changes-outlive-the-store
-  "Once `close` returns true, a store opened next has every link and the
-   last save of each artifact, and its queries find them."
+  "Once `close` returns true, a store opened next has the last save of
+   each artifact and every link, whether a save or `link` gave it, and its
+   queries find them."
   [{:keys [open]}]
-  (let [[parent child] (repeatedly 2 #(t/artifact {:artifact/type :spec}))
-        replaced (assoc child :artifact/content "before" :artifact/metadata {:language :clojure})
+  (let [[ancestor child-1 child-2] (repeatedly random-uuid)
+        parent (t/artifact {:artifact/type :spec :artifact/parents [ancestor]})
+        child (t/artifact {:artifact/type :spec :artifact/children [child-2]})
+        replaced (assoc child :artifact/content "before" :artifact/metadata {:language :clojure} :artifact/children [child-1])
         [parent-id child-id] (map :artifact/id [parent child])
         parent-linked (assoc parent :artifact/children [child-id])
-        child-linked (assoc child :artifact/parents [parent-id])
+        child-linked (assoc child :artifact/parents [parent-id] :artifact/children [child-1 child-2])
         [linked closed] (t/closing (open)
                           (fn [store]
                             (t/saved-ids store [parent replaced child])

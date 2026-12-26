@@ -28,13 +28,15 @@ Domain, in the `artifact` component.
    nine checks.
    1. An artifact that was never saved is not there.
    2. A saved artifact loads as it was saved, one with a nil field included.
-   3. A second save returns the id too, and replaces everything but the links. A link that
-      both saves give is listed once.
+   3. A second save returns the id too, and replaces everything but the links. Those of
+      both saves are listed, and one that both give is listed once.
    4. A query finds what matches and nothing else, once each and whole, in a vector.
    5. A link is added to the ones both sides list, once each, however often it is made.
-      A list of links is a vector. A later save of either artifact keeps its links.
+      The ones a save gave are still listed. A list of links is a vector. A later save of
+      either artifact keeps its links.
    6. A refused link changes nothing, and the links already there stay.
-   7. A store opened next has every change that `close` confirmed, a replacement included.
+   7. A store opened next has every change that `close` confirmed: replacements, and the
+      links that saves gave as well as those that `link` made.
    8. A store cut off from its storage does not say it kept a save. This needs the
       `:disconnect!` hook.
    9. Another identity can neither replace an artifact nor save one. This needs the
@@ -54,7 +56,7 @@ Domain, in the `artifact` component.
 
 ## Testing Plan
 
-1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 33
+1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 36
    stores, each broken in one way, fail the checks of that fault and no others.
 2. The project test: each bundled store passes every check it has the hooks for.
 3. No result repeats an artifact's content, or what a store answered.

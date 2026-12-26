@@ -99,21 +99,15 @@
         save (fn [_ {:artifact/keys [id] :as artifact}] (swap! held update id join artifact) id)]
     {:open #(answering (map-store held (atom false)) {:save save})}))
 
-(defn ^{:stratum 2} forgetful
-  "A target whose every opening starts empty."
-  []
-  {:open #(map-store (atom {}) (atom false))})
-
-(defn ^{:stratum 2} first-version-keeping
-  "A target that keeps the first version of an artifact: a later one is
-   gone when a store is opened next."
-  []
+(defn ^{:stratum 2} keeping
+  "A target that keeps for the next store it opens only what `save-kept!`
+   saves, given the store it keeps things in and an artifact, and every
+   link that `link` made."
+  [save-kept!]
   (let [[held down?] [(atom {}) (atom false)]
         kept (map-store held down?)]
     {:open #(answering (map-store (atom @held) down?)
-                       {:save (fn [store {:artifact/keys [id] :as artifact}]
-                                (when-not (p/load-artifact kept id) (p/save kept artifact))
-                                (p/save store artifact))
+                       {:save (fn [store artifact] (save-kept! kept artifact) (p/save store artifact))
                         :link (fn [store parent child]
                                 (p/link kept parent child)
                                 (p/link store parent child))})}))
