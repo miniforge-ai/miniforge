@@ -353,16 +353,16 @@
                 change! #(do (when remote (legacy-remote! worktree remote address))
                              (doseq [[k v] config] (git! worktree "config" k v)))
                 {:keys [code message]} (:error (around change! (fn [] (rebase! repo))))]
-            (is (= [:rebase-failed true] [code (some? (re-find #"helper git-remote-(fd)?\." message))]))
+            (is (= [:git-program-refused true] [code (some? (re-find #"helper git-remote-(fd)?\." message))]))
             (is (= before (standing repo)))))))))
 
 (deftest ^{:stratum 2} only-the-operator-allows-a-transport-helper-test
   (doseq [[given global for-this local expected]
           [["the global config allows → git runs it" "Always" nil nil [:remote-tip-unavailable true]]
            ["the global config allows as a user's → git runs it" "user" nil nil [:remote-tip-unavailable true]]
-           ["the global config allows, but not for this checkout → it does not run" "always" "never" nil [:rebase-failed false]]
-           ["the repository's own config allows → it does not run" nil nil "always" [:rebase-failed false]]
-           ["the global config allows as a user's, and the repository's own always → it does not run" "user" nil "always" [:rebase-failed false]]]]
+           ["the global config allows, but not for this checkout → it does not run" "always" "never" nil [:git-program-refused false]]
+           ["the repository's own config allows → it does not run" nil nil "always" [:git-program-refused false]]
+           ["the global config allows as a user's, and the repository's own always → it does not run" "user" nil "always" [:git-program-refused false]]]]
     (testing (str "given an origin that needs a transport helper, which " given)
       (with-stale-repo "b.txt"
         (fn [{:keys [base worktree] :as repo}]
@@ -376,10 +376,10 @@
 
 (deftest ^{:stratum 2} only-the-operator-allows-a-push-to-a-local-origin-test
   (doseq [[given address] [["a path" identity] ["a file:// address" #(str "file://" %)]]
-          [says config expected] [["does not allow it → its hook does not run" {} [:rebase-failed false]]
+          [says config expected] [["does not allow it → its hook does not run" {} [:git-program-refused false]]
                                   ["allows it → its hook runs" {"protocol.file.allow" "user"} [:push-failed true]]
                                   ["allows it, and gives a group its name → its hook does not run"
-                                   {"protocol.file.allow" "user" "remotes.origin" "origin"} [:rebase-failed false]]]]
+                                   {"protocol.file.allow" "user" "remotes.origin" "origin"} [:git-program-refused false]]]]
     (testing (str "given an origin that is " given " on this machine, and a global config that " says)
       (with-stale-repo "b.txt"
         (fn [{:keys [base worktree remote] :as repo}]
@@ -443,7 +443,7 @@
         (doseq [k program-keys, value [program (if (str/starts-with? k "credential.") " " "")]]
           (testing (str "given " k " in the repository's config, as '" value "' → the rebase is refused, the message names it without a password, and the program does not run")
             (git! worktree "config" k value)
-            (is (= [:rebase-failed true false] (refused k)))
+            (is (= [:git-program-refused true false] (refused k)))
             (git! worktree "config" "--unset" k)))
         (testing "given a program in the worktree's own config, in the name of a partial clone's remote, or in a file that the repository's includes → refused too"
           (git! worktree "config" "extensions.worktreeConfig" "true")
@@ -452,7 +452,7 @@
                                            ["extensions.partialclone" "--local" "extensions.partialClone" (str "--upload-pack=" program)]
                                            ["filter.x.clean" "--local" "include.path" (str (fs/path base "included"))]]]
             (git! worktree "config" scope setting value)
-            (is (= [:rebase-failed true false] (refused k)))
+            (is (= [:git-program-refused true false] (refused k)))
             (git! worktree "config" scope "--unset" setting)))
         (is (= before (standing repo)))
         (testing "given an empty credential.helper, which names no program → the branch is rebased"
@@ -537,9 +537,9 @@
            ["while origin is asked for the tips" "reference-transaction" #(after #'fix-head/remote-tip (fn [tip] (%1) tip) %2) :push-failed false]
            ["during the replay" "post-index-change" #(around-replay (constantly nil) (fn [_] (%1)) %2) :rebase-failed false]
            ["after the push" "reference-transaction" #(after #'release/push-commit! (fn [answer] (%1) answer) %2) :worktree-behind true]
-           ["while origin is asked for the branch's tip" nil #(after #'fix-head/remote-tip (fn [tip] (%1) tip) %2) :rebase-failed false]
+           ["while origin is asked for the branch's tip" nil #(after #'fix-head/remote-tip (fn [tip] (%1) tip) %2) :git-program-refused false]
            ["during the replay" nil #(around-replay (constantly nil) (fn [_] (%1)) %2) :rebase-failed false]
-           ["between the replay and the push" nil #(after #'branch-rebase/replayed (fn [sha] (%1) sha) %2) :rebase-failed false]
+           ["between the replay and the push" nil #(after #'branch-rebase/replayed (fn [sha] (%1) sha) %2) :git-program-refused false]
            ["after the push" nil #(after #'release/push-commit! (fn [answer] (%1) answer) %2) :worktree-behind true]]]
     (testing (str "given a " (if event "hook" "filter") " that the checkout's config defines " given " → the rebase stops, and none of its git commands ran it")
       (with-stale-repo "b.txt"

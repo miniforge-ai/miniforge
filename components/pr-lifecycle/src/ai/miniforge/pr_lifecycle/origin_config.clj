@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.pr-lifecycle.branch-rebase.origin-config
+(ns ai.miniforge.pr-lifecycle.origin-config
   "Whether the checkout's config lets a rebase run git there. An address in
    the repository's own config can pick a program, as a setting that names
    one does: an installed one that reaches it, or a hook of the repository
@@ -24,8 +24,8 @@
    ask each that the config calls a promisor."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
-   [ai.miniforge.pr-lifecycle.branch-rebase.remote-address :as remote-address]
+   [ai.miniforge.pr-lifecycle.checkout-config :as checkout-config]
+   [ai.miniforge.pr-lifecycle.remote-address :as remote-address]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.release-executor.interface :as release]
@@ -70,7 +70,7 @@
   [worktree-path found refusal transports]
   (let [allowed? #(some-> (checkout-config/operator-value found (str "protocol." % ".allow")) str/lower-case allowing)]
     (if-let [refused (first (remove allowed? transports))]
-      (dag/err :rebase-failed (messages/system-t refusal {:path worktree-path :transport refused}))
+      (dag/err :git-program-refused (messages/system-t refusal {:path worktree-path :transport refused}))
       (dag/ok found))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -82,7 +82,7 @@
   [worktree-path]
   (dag/when-let-ok [{found :data} (checkout-config/checked worktree-path)
                     {named :data} (fetch-addresses worktree-path found)]
-    (approved worktree-path found :rebase/repository-transport (keep remote-address/helper named))))
+    (approved worktree-path found :checkout-config/transport (keep remote-address/helper named))))
 
 (defn ^{:stratum 2} push-approved
   "dag/ok of the settings `found` while the operator's allow what a push to
@@ -91,12 +91,12 @@
    remotes may have origin's name: newer git pushes to the group instead."
   [worktree-path found]
   (dag/when-let-ok [_no-group (if (some (comp #{"remotes.origin"} :k) found)
-                                (dag/err :rebase-failed (messages/system-t :rebase/origin-group {:path worktree-path}))
+                                (dag/err :git-program-refused (messages/system-t :checkout-config/origin-group {:path worktree-path}))
                                 (dag/ok found))
                     {listed :data} (git worktree-path "remote" "get-url" "--push" "--all" "origin")
-                    _helpers (approved worktree-path found :rebase/repository-transport
+                    _helpers (approved worktree-path found :checkout-config/transport
                                        (keep remote-address/helper (str/split-lines listed)))]
-    (approved worktree-path found :rebase/local-destination
+    (approved worktree-path found :checkout-config/local-destination
               (keep remote-address/local-transport (str/split-lines listed)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

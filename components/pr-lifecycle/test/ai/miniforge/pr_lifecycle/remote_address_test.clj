@@ -15,9 +15,9 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.pr-lifecycle.branch-rebase.remote-address-test
+(ns ai.miniforge.pr-lifecycle.remote-address-test
   (:require
-   [ai.miniforge.pr-lifecycle.branch-rebase.remote-address :as remote-address]
+   [ai.miniforge.pr-lifecycle.remote-address :as remote-address]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]))
 

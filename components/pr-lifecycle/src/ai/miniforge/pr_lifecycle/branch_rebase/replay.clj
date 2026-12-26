@@ -25,9 +25,9 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
-   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
-   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
+   [ai.miniforge.pr-lifecycle.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.origin-config :as origin-config]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]

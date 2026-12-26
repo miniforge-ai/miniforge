@@ -24,16 +24,16 @@
    operator, and the rebase is refused. Git runs as the fix path runs it:
    no hook, objects read by the id they are stored under, and a deadline.
    It runs no program that the repository's own config names
-   (`branch-rebase.checkout-config`) or picks by a remote's address
-   (`branch-rebase.origin-config`), a hook of a local origin included."
+   (`checkout-config`) or picks by a remote's address
+   (`origin-config`), a hook of a local origin included."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
-   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
+   [ai.miniforge.pr-lifecycle.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]

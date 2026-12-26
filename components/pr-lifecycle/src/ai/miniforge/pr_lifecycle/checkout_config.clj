@@ -15,13 +15,13 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.pr-lifecycle.branch-rebase.checkout-config
-  "What a rebase takes from the config of the checkout it runs in. The
-   repository's own config is git's local and worktree scopes, the files
-   they include counted. It may say who commits, whether a commit is
-   signed and with which key. A program comes from the operator's config
-   alone, global or system: a rebase is refused while the repository's own
-   names one that its git commands could run."
+(ns ai.miniforge.pr-lifecycle.checkout-config
+  "What a rebase and a push outside the fix loop take from the config of the
+   checkout they run in. The repository's own config is git's local and
+   worktree scopes, the files they include counted. It may say who commits,
+   whether a commit is signed and with which key. A program comes from the
+   operator's config alone, global or system: both are refused while the
+   repository's own names one that their git commands could run."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -132,9 +132,9 @@
                                                          "config" "--null" "--show-scope" "--list")]
     (let [found (settings listed)]
       (if-let [programs (seq (distinct (map :k (filter repository-program? found))))]
-        (dag/err :rebase-failed (messages/system-t :rebase/repository-programs
-                                                   {:path worktree-path
-                                                    :keys (str/join ", " (map without-userinfo programs))}))
+        (dag/err :git-program-refused
+                 (messages/system-t :checkout-config/programs
+                                    {:path worktree-path :keys (str/join ", " (map without-userinfo programs))}))
         (dag/ok found)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
