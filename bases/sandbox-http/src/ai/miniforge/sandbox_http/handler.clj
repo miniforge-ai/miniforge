@@ -27,6 +27,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} recoverable? [value]
+  ;; Slingshot selectors see thrown values, including maps.
+  (not (instance? Error value)))
+
 (defn- ^{:stratum 0} dispatch! [{:keys [owner path limit perform!]} raw]
   (if (and (response/plain? raw) (instance? InputStream (:body raw)))
     (let [bytes (.readNBytes ^InputStream (:body raw) (int (inc limit)))]
@@ -56,6 +60,6 @@
       (let [answer (response/empty-reply 503)]
         (.interrupt (Thread/currentThread))
         answer))
-    (catch Exception _ (response/empty-reply 503))))
+    (catch recoverable? _ (response/empty-reply 503))))
 
 (comment (handle {} nil))

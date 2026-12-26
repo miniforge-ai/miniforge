@@ -21,7 +21,8 @@
    [ai.miniforge.sandbox-http.local-test :as view]
    [ai.miniforge.sandbox-http.operator-test :as fixture]
    [cheshire.core :as json]
-   [clojure.test :refer [deftest is]])
+   [clojure.test :refer [deftest is]]
+   [slingshot.slingshot :refer [throw+]])
   (:import
    (java.io ByteArrayInputStream IOException)
    (java.nio.file Files)))
@@ -119,3 +120,13 @@
              interrupted? (Thread/interrupted)]
          (is interrupted?)
          (is (= 503 (:status result))))))))
+
+(deftest ^{:stratum 1} keep-service-anomalies-private
+  (enrolled
+   (fn [settings sign]
+     (let [raw (sign (view/create-view))
+           calls (atom 0)
+           fail! (fn [_] (swap! calls inc) (throw+ {:anomaly/type :fault :anomaly/message "private"}))]
+       (is (= [503 {}] (invoke! settings raw fail!)))
+       (is (= 1 @calls))
+       (is (thrown? AssertionError (invoke! settings raw (fn [_] (throw (AssertionError. "fatal"))))))))))
