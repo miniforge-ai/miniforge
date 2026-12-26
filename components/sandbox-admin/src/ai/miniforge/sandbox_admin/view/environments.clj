@@ -91,6 +91,7 @@
 (defn ^{:stratum 2} listing [{:keys [now scope]} {:keys [environments nextCursor]}]
   (parts/page
    {:scope scope :title (t :nav/environments) :current :environments}
+   [:p [:a.button {:href "/catalog" :data-primary true} (t :verb/create)]]
    (cond
      (seq environments)
      [:table.environments

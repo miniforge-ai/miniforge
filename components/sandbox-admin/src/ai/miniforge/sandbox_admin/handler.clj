@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.handler
-  "The portal's Ring handler: one authenticated session per request, and
-   headers that keep pages private."
+  "The portal's Ring handler: one authenticated session per request, changes
+   only from the portal's own forms, and headers that keep pages private."
   (:require
    [ai.miniforge.sandbox-admin.answers :as answers]
    [ai.miniforge.sandbox-admin.client :as client]
@@ -29,6 +29,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} headers
+  "Not `no-referrer`: with it a browser sends `Origin: null` on the portal's
+   own forms, which `own-page?` refuses."
   {"Content-Type" "text/html; charset=utf-8"
    "Cache-Control" "no-store"
    "Referrer-Policy" "same-origin"
@@ -36,25 +38,31 @@
    "Content-Security-Policy" (str "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                   "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")})
 
-(def ^{:private true :stratum 0} refresh-seconds 3)
-
 (def ^{:private true :stratum 0} assets
   {"/assets/portal.css" "text/css; charset=utf-8" "/assets/portal.mjs" "text/javascript; charset=utf-8"})
 
-;------------------------------------------------------------------------------ Layer 1
+(def ^{:private true :stratum 0} defaults {:refresh 3})
 
-(defn- ^{:stratum 1} page [{:keys [clock]} session {:keys [request-method uri query-string]}]
-  (let [scope (client/capabilities session)
-        context {:session session :now (clock) :query (request/fields query-string)
-                 :scope (when-not (client/problem scope) scope) :refresh refresh-seconds}
-        [respond params] (routes/route request-method uri)]
-    (cond
-      (client/problem scope) (answers/problem context (client/problem scope))
-      (nil? respond) (answers/problem context :problem/not-found)
-      :else (respond context params))))
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} asset [uri]
   {:status 200 :headers {"Content-Type" (assets uri)} :body (slurp (io/resource (str "sandbox-admin/public" (subs uri 7))))})
+
+(defn- ^{:stratum 1} page
+  [{:keys [origin clock new-key]} session {:keys [request-method uri query-string] :as req}]
+  (let [scope (client/capabilities session)
+        form (when (= :post request-method) (request/form req))
+        context (merge defaults {:session session :csrf (:csrf-token session) :now (clock) :new-key new-key
+                                 :scope (when-not (client/problem scope) scope)
+                                 :query (request/fields query-string) :form form})
+        [respond params] (routes/route request-method uri)]
+    (cond
+      (and (= :post request-method) (not (request/own-page? origin session req form)))
+      (answers/problem context :problem/forbidden)
+      (client/problem scope) (answers/problem context (client/problem scope)
+                                              (when form {:action uri :fields (dissoc form :csrf)}))
+      (nil? respond) (answers/problem context :problem/not-found)
+      :else (respond context params))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

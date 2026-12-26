@@ -35,18 +35,20 @@
   [:map {:closed true}
    [:origin [:re #"\A(?!http://.*:80\z|https://.*:443\z)https?://[^/?#@\sA-Z]+\z"]]
    [:authenticate fn?]
-   [:clock {:optional true} fn?]])
+   [:clock {:optional true} fn?]
+   [:new-key {:optional true} fn?]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} handler
   "The portal's Ring handler, or an invalid-input anomaly.
-   `:origin` is the address browsers use; any other Host is refused.
-   `(authenticate request)` returns nil, or this caller's session: a map whose
-   `:request!` sends `{:method :path :headers}` to the v1 API with the caller's
-   own credentials. It returns `{:status :body}`, the body as keyword-keyed
-   data, or an anomaly when there was no reply. Credentials stay behind it."
+   `:origin` is the address browsers use; any other Host or Origin is refused.
+   `(authenticate request)` returns nil, or this caller's session:
+   `:csrf-token`, a secret held only by the session, and `:request!`, which
+   sends `{:method :path :headers :body}` to the v1 API with the caller's own
+   credentials and returns `{:status :body}`, the body as keyword-keyed data,
+   or an anomaly when there was no reply. Credentials stay behind that port."
   [options]
   (if (m/validate Options options)
-    (handler/handler (merge {:clock #(Instant/now)} options))
+    (handler/handler (merge {:clock #(Instant/now) :new-key #(str (random-uuid))} options))
     (anomaly/anomaly :invalid-input (t :problem/invalid) {})))
