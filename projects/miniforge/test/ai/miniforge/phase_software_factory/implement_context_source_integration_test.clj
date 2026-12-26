@@ -167,7 +167,7 @@
             (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))))
         (testing "given a placeholder at the capsule's commit with a tracked file the
                   pack does not hold changed on the host → no pack built, since its
-                  map and index would count that file"
+                  map would count that file"
           (spit (io/file capsule-dir "src" "a.clj") "(ns a)")
           (spit (io/file path "src" "b.clj") "(ns b) ;; changed on the host")
           (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]

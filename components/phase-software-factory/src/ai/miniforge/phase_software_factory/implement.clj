@@ -617,7 +617,7 @@
                  (map? (:output result))
                  (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs))
                  ;; Which context the agent saw: a run with no repository
-                 ;; index shows it here. `response/success` sets :artifact to
+                 ;; map shows it here. `response/success` sets :artifact to
                  ;; the output, and the completed phase keeps the artifact.
                  (and (map? (:output result)) (get ctx :execution/context-source))
                  (assoc-in [:output :code/context-source] (get ctx :execution/context-source))

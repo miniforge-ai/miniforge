@@ -228,14 +228,21 @@
    `release-executor/local-git-env`: a git hook exports GIT_DIR and
    GIT_WORK_TREE, and a git that inherits them reads the hook's
    repository instead. fsmonitor is off: the worktree shares the host
-   checkout's config, and `status` would start the program it names."
+   checkout's config, and `status` would start the program it names.
+   GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed index,
+   which would run a post-index-change hook."
   [worktree-path & args]
   (try+
-    (let [{:keys [exit out interrupted?]}
+    (let [{:keys [exit out]}
           (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false"] args)
                                         {:env        (release-executor/local-git-env)
+                                         :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
                                          :timeout-ms (:implement/host-git-timeout-ms probes-config/probes)})]
-      (when interrupted? (cleanup/propagate! (InterruptedException.)))
+      ;; run-bounded sets the thread's flag for an interrupt, and an
+      ;; interrupt during its cleanup after the deadline sets it on the
+      ;; timed-out result too.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
       (when (zero? exit) (str/trim out)))
     (catch Object _
       (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
@@ -368,17 +375,16 @@
    pack. A local run's worktree is its workspace. A governed run
    (`capsule-checkout/capsule-target`) reads its files from the capsule
    either way (`resolve-existing-files`); the pack gives it the repository
-   map, index and search. Its host worktree is a placeholder, cut on the
-   host from a branch the host may not have, so the pack is built there
-   only when both are clean at the same commit; a commit either side
-   cannot read counts as not equal. The map and index count lines in
-   files the pack does not hold, so a host file that differs from the
-   commit counts too."
+   map. Its host worktree is a placeholder, cut on the host from a branch
+   the host may not have, so the pack is built there only when both are
+   clean at the same commit; a commit either side cannot read counts as
+   not equal, and the host is probed only when the capsule gives one. The
+   map counts lines in files the pack does not hold, so a host file that
+   differs from the commit counts too."
   [ctx worktree-path]
   (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
-    (let [capsule-commit (capsule-head capsule)
-          host-commit    (host-head worktree-path)]
-      (if (and capsule-commit (= capsule-commit host-commit)) :worktree :capsule))
+    (let [capsule-commit (capsule-head capsule)]
+      (if (and capsule-commit (= capsule-commit (host-head worktree-path))) :worktree :capsule))
     :worktree))
 
 (defn ^{:stratum 2} task-base-refs

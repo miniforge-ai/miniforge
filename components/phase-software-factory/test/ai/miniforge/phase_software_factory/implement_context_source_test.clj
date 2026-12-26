@@ -185,7 +185,7 @@
       (let [left ((:leave (phase/get-phase-interceptor {:phase :implement})) first-entry)]
         (is (= :completed (get-in left [:phase :status])))
         (is (= :capsule (get-in left [:phase :artifact :code/context-source])))))
-    (testing "given no repository index → one warning, from the catalog, and none on a later attempt"
+    (testing "given no repository map → one warning, from the catalog, and none on a later attempt"
       (is (= 1 (count @logged)))
       (is (not (str/blank? (:message (first @logged)))))
       (enter (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
@@ -218,8 +218,19 @@
         (is (= {"PATH" "/usr/bin"} (:env (second @seen)))))
       (testing "given the worktree's shared config → fsmonitor off, so status starts no program it names"
         (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false" "status"] (take 6 (first @seen)))))
+      (testing "given a status that refreshes the index → GIT_OPTIONAL_LOCKS=0, so it
+                writes no index and runs no index hook"
+        (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env (second @seen)))))
       (testing "given the same → implement-probes.edn's host deadline"
         (is (= (:implement/host-git-timeout-ms probes-config/probes) (:timeout-ms (second @seen))))))))
+
+(deftest ^{:stratum 1} test-the-host-is-probed-only-when-the-capsule-gives-a-commit
+  (testing "given a capsule whose probe gives no commit → the capsule, and no host git runs"
+    (let [host-calls (atom 0)]
+      (with-redefs [impl-context/host-git (fn [& _] (swap! host-calls inc) nil)]
+        (is (= :capsule (impl-context/context-source
+                         (governed-ctx "/host/worktree" (capsule (atom []) nil "")) "/host/worktree")))
+        (is (zero? @host-calls))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -256,8 +267,8 @@
     (is (= :capsule (source host-sha (capsule (atom []) host-sha "? src/new.clj")))))
   (testing "given a capsule exec that throws → the capsule"
     (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {})))))))
-  (testing "given a host worktree with a tracked file changed, which its map and
-            index would count → the capsule"
+  (testing "given a host worktree with a tracked file changed, which its map would
+            count → the capsule"
     (with-redefs [impl-context/host-git (host-git-at host-sha nil
                                                      :entries "1 .M N... 100644 100644 100644 c c src/b.clj")]
       (is (= :capsule (impl-context/context-source
@@ -359,6 +370,14 @@
                                      (fn [& _]
                                        (.interrupt (Thread/currentThread))
                                        {:exit release-executor/interrupted-exit-code :out "" :interrupted? true})]
+                         (impl-context/host-head "/host/worktree"))))))
+    (testing "given a host git `run-bounded` stopped at its deadline, the thread's
+              flag set by an interrupt during its cleanup → the interrupt propagates"
+      (is (= [:interrupted true]
+             (outcome #(with-redefs [release-executor/run-bounded
+                                     (fn [& _]
+                                       (.interrupt (Thread/currentThread))
+                                       {:exit 124 :out "" :timed-out? true})]
                          (impl-context/host-head "/host/worktree"))))))
     (testing "given a capsule exec that returns a result with the thread's interrupt
               flag set, as the command transport does → the interrupt propagates"
