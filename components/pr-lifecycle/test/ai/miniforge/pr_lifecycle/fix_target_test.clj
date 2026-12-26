@@ -112,6 +112,26 @@
     (is (= [["remote.git@github.com:o/r.receivepack" :named-remote]]
            (outcome [(entry "url.git@github.com:.pushinsteadof" "https://github.com/") (entry "remote.git@github.com:o/r.receivepack" "x")] :push)))))
 
+(deftest ^{:stratum 2} test-a-partial-clone-is-refused-naming-the-key
+  (testing "given extensions.partialclone, or remote.<name>.promisor true, 1 or set without a value → refused, naming the key; promisor false or 0 → allowed"
+    (is (= [["extensions.partialclone" :partial-clone]] (outcome [(entry "extensions.partialclone" "origin")] :fetch)))
+    (doseq [value ["true" "1" nil]]
+      (is (= [["remote.origin.promisor" :partial-clone]] (outcome [(entry "remote.origin.promisor" value)] :fetch)) (pr-str value)))
+    (doseq [value ["false" "0"]]
+      (is (= url (outcome [(entry "remote.origin.promisor" value)] :fetch)) value))))
+
+(deftest ^{:stratum 2} test-an-http-setting-off-the-allowlist-is-refused-in-any-subsection
+  (testing "given allowed http settings, plain or under a url → allowed; given a proxy, host resolution, TLS, client certificate, cookie, redirect or extra-header setting, plain or under a url → each refused, every one named with scope and origin and no value"
+    (is (= url (outcome [(entry "http.postbuffer" "1") (entry "http.https://github.com/.lowspeedlimit" "1")] :push)))
+    (let [refused ["http.proxy" "http.https://github.com/.proxy" "http.curloptresolve" "http.sslverify"
+                   "http.https://github.com/.sslverify" "http.sslcert" "http.sslkey" "http.cookiefile"
+                   "http.https://github.com/.followredirects" "http.https://github.com/.extraheader"]
+          listing (mapv #(entry % "SECRET-VALUE") refused)
+          message (get-in (sut/check rules/rules listing url :push) [:error :message])]
+      (is (= (mapv #(vector % :http-variable) refused) (outcome listing :push)))
+      (is (str/includes? message "http.curloptresolve (local config, file:local): the http setting is not on the fix loop's allowlist"))
+      (is (not (str/includes? message "SECRET-VALUE"))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests)

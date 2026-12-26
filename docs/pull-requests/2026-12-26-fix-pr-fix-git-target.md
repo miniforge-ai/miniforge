@@ -1,0 +1,134 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(pr-lifecycle): the address a fix loop git command reaches the PR repository at
+
+## Overview
+
+Adds `fix-target/check`, which takes the PR repository's URL from trusted data and a worktree's parsed git config
+listing, and returns the address a git command that reaches that repository runs against, or refuses it. Part of
+the stack that replaces PR #2263. It is stacked on `fix/pr-fix-helper-allowlist`, whose listing it reads, and opens
+after that branch and the two it follows merge. It adds no caller: a later PR of this stack builds the fix loop's
+git options and runs `check` before each such command.
+
+## Motivation
+
+git rewrites a URL on its command line by the config's url rules (`url.<base>.insteadOf`, `pushInsteadOf`), and
+reads a remote configured under that URL's name in place of the URL. A fix loop git command that reaches the PR
+repository needs an address of that repository, over a transport git runs itself, that the config does not rewrite
+again.
+
+## Changes in Detail
+
+1. `config/pr-lifecycle/fix-target.edn` (new): the transports with their default ports, https 443 and ssh 22, and
+   the http variables those commands may read: postBuffer, lowSpeedLimit, lowSpeedTime, maxRequests, minSessions,
+   version and emptyAuth.
+2. `fix-target-rules` (new): `TargetRules`, a closed malli schema for that file, and `rules`, the file checked
+   against it when the namespace loads. A bad file throws.
+3. `fix-target-url` (new):
+   1. `url-parts`: the transport, lowercase host, port and path of an https:// or ssh:// URL or an scp-like
+      `[user@]host:path`; the path of a file:// URL or a path; only the name of any other scheme or remote helper.
+   2. `repository`: what two addresses share when they are of one repository: the host and the path without
+      leading or trailing slashes or a trailing `.git`, or a file address's path.
+   3. `rewrite-rules` and `rewrite`: git's rule. The longest matching prefix wins; on a tie, the base whose first
+      value of that variable came first, since git groups the values by base.
+   4. `fetch-url`, `pushinsteadof-url` and `push-url`: a push takes its pushInsteadOf rule when one applies, else
+      the insteadOf one.
+4. `fix-target` (new): `check [rules listing url direction]` gives dag/ok of the address, `push-url` of the URL for
+   `:push` and `fetch-url` for `:fetch`, or dag/err `:git-target-refused`:
+   1. when the address uses a transport other than https or ssh. A file address is allowed only when the operator's
+      config, global or system, ends with protocol.file.allow `always` or `user`.
+   2. when the address is of another repository, or names none.
+   3. when the address names a port other than its transport's default; the message names the port.
+   4. when the url rules would rewrite the address again: `fetch-url` of it, and for a push `push-url` of it too,
+      must be the address itself, since git rewrites a URL on its command line and a push's negotiation fetch
+      rewrites the push address.
+   5. when the listing has entries it refuses, each named by key, scope and origin, values left out:
+      1. a key of the remote named by the address, `remote.<address>.<variable>`;
+      2. `extensions.partialClone`, or a `remote.<name>.promisor` git reads as true;
+      3. an `http.<variable>` or `http.<url>.<variable>` setting whose variable the rules do not list. This refuses
+         proxies, `curloptResolve`, the TLS and client certificate settings, `cookieFile`, `followRedirects` and
+         `extraHeader`, including the `http.<url>.extraheader` that actions/checkout writes, until an operator
+         approves one; a later PR of this stack adds that approval.
+5. `config/pr-lifecycle/messages/system.edn`: the refusal and each reason's message.
+
+## Testing Plan
+
+1. `fix-target-url-test`:
+   1. `test-an-address-is-read-as-git-reads-it`: 11 addresses: https with user, port and case; ssh with a port;
+      scp-like with a name and a bracketed host; file URL; absolute and relative paths; a remote helper; http and
+      git+ssh.
+   2. `test-two-addresses-are-of-one-repository-when-host-and-path-match`: https, ssh and scp-like forms of one
+      repository; another path or host; file addresses; a helper's.
+   3. `test-the-longest-prefix-rule-applies-and-the-first-base-wins-a-tie`: the longest prefix, a tie between bases
+      settled by the first base, a dotted base, no match, a key without a value.
+   4. `test-a-push-takes-its-pushinsteadof-rule-before-the-insteadof-one`.
+2. `fix-target-test`:
+   1. `test-the-address-rules-file-is-checked-against-its-schema`: the shipped file loads; 5 malformed variants throw.
+   2. `test-an-address-the-url-rules-keep-on-the-pr-repository-is-allowed`: no rule; a pushInsteadOf rule from https
+      to the repository's ssh address, which a push takes and a fetch does not; ssh on port 22.
+   3. `test-an-address-of-another-transport-repository-or-port-is-refused`: http, a remote helper, another host,
+      another repository, port 2222 (named in the message), ssh.github.com:443, an address with no host.
+   4. `test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow`: none, local, global, system, and a
+      later `never` in global config.
+   5. `test-an-address-the-url-rules-would-rewrite-again-is-refused`: an insteadOf rule on the address for a fetch
+      and a push; a pushInsteadOf rule on the address for a push only.
+   6. `test-a-listing-that-names-the-address-as-a-remote-is-refused`: url and vcs keys; another remote and a longer
+      name pass; the pushed address's name for a push.
+   7. `test-a-partial-clone-is-refused-naming-the-key`: extensions.partialclone; promisor true, 1 and set without a
+      value; false and 0 pass.
+   8. `test-an-http-setting-off-the-allowlist-is-refused-in-any-subsection`: allowed settings plain and under a url;
+      10 refused settings, each named with scope and origin and no value.
+3. `fix-target-integration-test` (miniforge project, real git):
+   1. `test-the-url-rules-give-the-address-git-reports`: for the longest of two prefixes, a tie between bases, a
+      pushInsteadOf beside an insteadOf rule, and a rule in an included file, `fetch-url` equals `git ls-remote
+      --get-url` and `push-url` equals `git remote get-url --push`, from the listing git prints.
+   2. `test-a-refused-address-is-one-git-would-not-use-as-given`: the push refused as rewritten again is one git
+      rewrites again; the URL refused for a remote named by it is one whose `ls-remote --get-url` gives that
+      remote's url.
+4. Under babashka: the two component namespaces, 12 tests, 66 assertions passed; the project namespace, 2 tests, 17
+   assertions passed.
+5. Under babashka, 33 mutants, all killed, with the restored namespaces' 12 tests and 66 assertions passing: a tie
+   given to the last base, the first prefix taken over a longer one, rules not grouped by base, a push without a
+   pushInsteadOf rule not taking insteadOf, a push reading insteadOf rules as its own, a host's case kept, an
+   scp-like address read as a path, a remote helper not recognised, a trailing `.git`, a leading slash or a file
+   path's trailing slash kept, each refusal dropped, a local or the first operator protocol.file.allow counted, a
+   push given the fetch address, a remote of a longer name refused, a false or 0 promisor refused, a promisor set
+   without a value accepted, every http setting refused, an http variable read after the first dot, and each
+   schema constraint loosened.
+6. On the JVM, the two component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 12 tests,
+   66 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 72 tests, 396
+   assertions. The slowest best warm pass was 1 ms (`test-the-address-rules-file-is-checked-against-its-schema`, first
+   pass 8 ms). The project namespace's two tests took 542 ms and 1161 ms at their best warm pass, over the 100 ms a
+   brick test may take; as `bb test:integration` runs it: 2 tests, 17 assertions, 0 failures, 0 errors.
+
+## Size
+
+442 reportable lines, under the 600-line budget: 219 source, 223 test, counted from `fix/pr-fix-helper-allowlist`.
+Three commits, of 166 lines (the rules file, its schema and `fix-target-url`), 190 (`fix-target`, its messages and
+its address tests) and 86 (the listing-entry tests and the project test).
+
+## Deployment Plan
+
+No migration. Nothing calls `check` yet.
+
+## Security Considerations
+
+`check` runs no git: it reads only the listing it is given. Refusals name keys, scopes and origins and never
+values, and the address messages name a transport, host or port, never a URL, so a credential in a value or a URL
+does not reach a log.
+
+## Related Issues/PRs
+
+Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
+Stacked on `fix/pr-fix-helper-allowlist`, which follows `fix/pr-fix-command-config-keys` and
+`fix/pr-fix-helper-paths`; opens after all three merge, with main merged in first.
+
+## Checklist
+
+- [x] New assertions fail without the code under test (mutation check)
+- [x] Stratum lint, clj-kondo, commit and PR budgets pass
+- [ ] Copilot review comments answered
