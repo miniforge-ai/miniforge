@@ -106,6 +106,20 @@
         "the context was restored from the snapshot")
     (is (llm/client-governed? (:llm-backend ctx)))))
 
+(deftest ^{:stratum 1} test-a-resumed-run-takes-the-metadata-of-the-environment-it-acquired
+  (testing "given a snapshot with one environment's metadata and opts with the fresh one's → the
+            context has the fresh metadata; given none fresh → the snapshot's"
+    (let [checkpointed {:repository "github.com/old/r"}
+          fresh        {:gh/outside-workspace? true :repository "github.com/o/r"}
+          resumed      (fn [opts]
+                         (context-for :governed (counting-client (atom 0))
+                                      (merge (assoc-in resume-opts [:resume-machine-snapshot
+                                                                    :execution/environment-metadata]
+                                                       checkpointed)
+                                             opts)))]
+      (is (= fresh (:execution/environment-metadata (resumed {:environment-metadata fresh}))))
+      (is (= checkpointed (:execution/environment-metadata (resumed {})))))))
+
 (deftest ^{:stratum 1} a-local-run-context-keeps-its-client
   (let [client (counting-client (atom 0))]
     (is (identical? client (:llm-backend (context-for :local client))))))

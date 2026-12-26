@@ -1,0 +1,158 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(release-executor): run an OCI capsule's gh commands outside its workspace
+
+## Overview
+
+This PR is stacked on PR D1PR, which records an OCI capsule's
+workspace and repository at acquire. In an OCI capsule the task's code
+writes the workspace. This PR has release run its gh commands in that
+capsule outside the workspace, against the repository the executor
+recorded.
+
+1. The phase's publish context copies `:gh/outside-workspace?` and the
+   recorded `:repository` from the environment metadata into the
+   release state, and `core/gh-opts` passes them with GH_TOKEN to each
+   sandbox gh command.
+2. Two new namespaces run each such command:
+   1. `sandbox/temp_dir.clj`: `mktemp -d /tmp/mf-gh.XXXXXXXX`, with no
+      credential, makes a fresh directory. The command runs there with
+      `GIT_CEILING_DIRECTORIES=/tmp`, so git's repository search stops at
+      `/tmp`. `rm -rf` removes the directory afterwards, with no
+      credential, even when gh fails or throws. A directory that cannot
+      be made fails the call, and the command does not run
+      (`:gh-temp-dir-unusable`).
+   2. `sandbox/gh.clj` runs a gh command there when the opts say gh
+      runs outside the workspace, without the gh keys in its opts. A
+      command about one repository names it with `-R`. With no recorded
+      repository, or one that is not a `host/owner/repo` name, the call
+      fails before any command runs (`:gh-repository-unknown`).
+3. `check-gh-auth!`, `find-pr!`, `create-pr!`, the reuse of an existing
+   PR and `edit-pr-body!` run through `sandbox/gh.clj`.
+4. `step-create-pr` gives sandbox `create-pr!` the release branch as
+   `:head-branch`. Outside the workspace that is the `--head`, and the
+   workspace is not read; a call without one fails before gh runs. In
+   the workspace, `--head` names it with the owner of origin's push
+   URLs, as before, and it replaces the read of the checked-out branch.
+   A PR gh says already exists is found with `gh pr list --head <branch>
+   --base <base>` (`pr-lookup/open-pr-lookup`, moved from `git.clj`).
+
+Executors that do not set `:gh/outside-workspace?` run gh as before.
+
+## Motivation
+
+gh reads the git repository it runs in: its remotes, to pick the
+repository, and its config. In an OCI capsule that repository is the
+workspace, which the task's code writes. Outside it, gh reads neither,
+and the repository comes from the executor.
+
+## Behavior change
+
+An OCI capsule records no repository when it was acquired with no
+`:repo-url`, or when the remote is not `https://<host>/<owner>/<repo>`
+(an http URL, a port, a longer path). Release's gh commands in it now
+fail with `:gh-repository-unknown` instead of resolving the repository
+from the workspace's remotes.
+
+## Changes in Detail
+
+| File | Change |
+|------|--------|
+| `sandbox/temp_dir.clj` | New: `run-in-fresh-dir`, which makes, uses and removes one command's directory. |
+| `sandbox/gh.clj` | New: `run-in-temp-dir`, `run-against-repository`, `repository-name`, `with-repository`. |
+| `sandbox/commands.clj` | `check-gh-auth!`, `reuse-existing-pr!` and `edit-pr-body!` run through `sandbox.gh`; reuse takes `{:head-branch :head :base}`. |
+| `sandbox.clj` | `find-pr!` and `create-pr!` run through `sandbox.gh`; `create-pr!` takes `:head-branch`. |
+| `pr_lookup.clj` | `open-pr-lookup`, moved from `git.clj` and made public. |
+| `git.clj` | Uses `pr-lookup/open-pr-lookup`. |
+| `core.clj` | New `gh-opts`; `release-state` takes the gh keys from the context; the gh auth check and the merged-PR lookup use `gh-opts`. |
+| `pipeline.clj` | `step-create-pr` and `step-update-pr-body` use `gh-opts`; sandbox `create-pr!` gets `:head-branch`. |
+| `messages/en-US.edn` | Three messages. |
+| `phase-software-factory/release_publish.clj` | `build-publish-context` copies the gh keys from the environment metadata. |
+| Tests | New `sandbox_temp_dir_test.clj`, `sandbox_gh_test.clj` and their shared `sandbox_gh_support.clj`; new tests in `release_publish_test.clj` and `runner_preparation_test.clj`; `sandbox_test.clj` reads the reuse lookup's argv. |
+
+The files without a component name are in `release-executor`.
+
+## Testing Plan
+
+Run with a temporary `MINIFORGE_HOME` and a CI-like git config
+(`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`).
+
+1. `sandbox_temp_dir_test.clj` (new): mktemp and rm get only the
+   deadline; the command gets the directory, its env and
+   `GIT_CEILING_DIRECTORIES=/tmp`; the directory is removed after a
+   failing or throwing command; a failed or stopped mktemp, or one
+   printing another path, runs neither the command nor rm.
+2. `sandbox_gh_test.clj` (new):
+   1. A command in the workspace runs once with its opts.
+   2. Outside it, gh runs in a fresh directory without the gh keys.
+   3. `-R` for a string and an argv command; a missing or malformed
+      repository runs no command.
+   4. `create-pr!` outside the workspace: `--head` and `-R`, no
+      workspace reads; refused without a head branch; an existing PR
+      found with `gh pr list` against the repository.
+   5. `create-pr!` in the workspace with a head branch: no read of the
+      checked-out branch, `--head` named with the push URL's owner.
+   6. `find-pr!`, `edit-pr-body!` and `check-gh-auth!` each run in their
+      own directory, removed after.
+   7. `gh-opts`, `release-state`, and `step-create-pr` passing
+      `:head-branch` and the gh keys.
+3. `release_publish_test.clj` (new test): the publish context's gh keys.
+4. `runner_preparation_test.clj` (new test): a resumed run takes the
+   fresh environment metadata over the checkpoint's.
+5. The namespaces this touches and their neighbours.
+6. Mutants, each run and restored in one JVM.
+7. clj-kondo reports nothing on the changed files, and
+   `bb lint:stratum-files` passes on them.
+
+### Results
+
+1. Sixteen namespaces, 268 tests, 0 failures, 0 errors:
+   `core-pipeline-test` 69, `sandbox-test` 47, `release-test` 35,
+   `git-test` 31, `core-sandbox-test` 25, `release-retry-test` 9,
+   `step-update-pr-body-test` 9, `runner-preparation-test` 9,
+   `sandbox-gh-test` 8, `pr-body-test` 6,
+   `release-write-redaction-test` 5, `pr-lookup-test` 4,
+   `release-publish-test` 4, `sandbox-temp-dir-test` 2, `git-env-test` 2,
+   `pr-redaction-test` 2. The new tests took 40 ms or less, cold.
+2. Twenty-one mutants, each caught and restored:
+   1. `temp_dir.clj`: no `GIT_CEILING_DIRECTORIES`; no `rm`; any
+      characters after the template's prefix; any prefix; mktemp given
+      the whole opts.
+   2. `gh.clj`: no `-R`; the repository unchecked; no fresh directory
+      outside the workspace; the gh keys kept in the opts.
+   3. `sandbox.clj`: no refusal without a head branch; the workspace
+      read outside it; `create-pr!` and `find-pr!` not routed through
+      `sandbox.gh`.
+   4. `commands.clj`: the reuse lookup, the auth check and the PR body
+      edit not routed through `sandbox.gh`.
+   5. `pipeline.clj`: no `:head-branch`. `core.clj`: `gh-opts` without
+      the gh keys; `release-state` not taking them.
+   6. `release_publish.clj`: no `:gh/repository`.
+      `runner_preparation.clj`: the checkpoint's metadata over the fresh
+      one.
+3. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
+
+## Deployment Plan
+
+No configuration change. See Behavior change for an OCI capsule with no
+recorded remote.
+
+## Related Issues/PRs
+
+1. PR D1PR: records the workspace and repository this PR reads. This
+   PR is stacked on it.
+2. PR #3440: release's `gh` commands ask for the config check.
+3. PR #3449: `git/create-pr!` takes `:head-branch`; the sandbox now
+   takes it too.
+
+## Checklist
+
+1. [x] Apache header present on the new Clojure files.
+2. [x] New user-facing text is in the message catalog.
+3. [x] stratum-lint passes on the changed files without warn mode.
+4. [x] The new tests take under 100 ms and stay in their components.
+5. [x] Results recorded above.

@@ -18,10 +18,12 @@
 (ns ai.miniforge.release-executor.sandbox-gh-test
   "Release's gh commands in the sandbox (`sandbox.gh`): outside the
    workspace each runs in a fresh directory without the gh keys and names
-   the recorded repository with -R; the sandbox PR operations run
-   through it."
+   the recorded repository with -R; the sandbox PR operations and release
+   steps run through it."
   (:require
+   [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
@@ -163,6 +165,32 @@
         (is (every? #(str/ends-with? (first %) (str "-R " repository)) [found edited]))
         (is (= auth-cmd (first checked)))
         (is (= 3 (count (filter #(str/starts-with? (first %) "rm -rf -- ") @calls))))))))
+
+(deftest ^{:stratum 2} test-gh-opts-carry-the-gh-keys-the-state-took
+  (testing "given a state with a token and the gh keys → gh-opts carries both, gh-exec-opts the
+            token alone"
+    (let [state (merge {:github-token token} outside)]
+      (is (= (merge token-env outside) (core/gh-opts state)))
+      (is (= token-env (core/gh-exec-opts state)))
+      (is (= {} (core/gh-opts {})))))
+  (testing "given a context with the gh keys → the release state takes them; without → neither"
+    (is (= outside (select-keys (core/release-state {} outside {}) (keys outside))))
+    (is (empty? (select-keys (core/release-state {} {} {}) (keys outside))))))
+
+(deftest ^{:stratum 2} test-the-pr-step-names-the-release-branch-to-the-sandbox
+  (testing "given a sandbox release with no PR yet → create-pr! is given the release branch as
+            :head-branch, and the gh keys"
+    (let [seen (atom nil)]
+      (with-redefs [sandbox/find-pr!   (fn [& _] (result/shell-success {:pr nil}))
+                    sandbox/create-pr! (fn [_ex _env opts exec-opts]
+                                         (reset! seen [opts exec-opts])
+                                         (result/shell-success {:pr-number 9 :pr-url pr-url}))]
+        (pipeline/step-create-pr (merge {:create-pr? true :release-meta {:release/pr-title "T"}
+                                         :base-branch base :branch branch :commit-sha "abc"
+                                         :executor ::executor :environment-id env-id}
+                                        outside)))
+      (is (= branch (:head-branch (first @seen))))
+      (is (= outside (select-keys (second @seen) (keys outside)))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.release-executor.sandbox-gh-test))

@@ -72,6 +72,15 @@
     {:env {"GH_TOKEN" token}}
     {}))
 
+(defn ^{:stratum 0} gh-opts
+  "Executor opts for a gh command in the sandbox: GH_TOKEN as in
+   `gh-exec-opts`, and the gh keys STATE took from the environment
+   metadata, so the command runs outside the workspace against the
+   recorded repository when the executor says to (`sandbox.gh`)."
+  [state]
+  (cond-> (select-keys state [:gh/outside-workspace? :gh/repository])
+    (:github-token state) (assoc :env {"GH_TOKEN" (:github-token state)})))
+
 (defn ^{:stratum 0} extract-code-artifacts
   "Extract code artifacts from workflow artifacts (used for PR metadata generation)."
   [workflow-artifacts]
@@ -331,6 +340,9 @@
              :executor       (:executor context)
              :environment-id (:environment-id context)
              :github-token   (:github-token context)}
+      ;; Where gh runs in the sandbox (`gh-opts`).
+      (:gh/outside-workspace? context)
+      (merge (select-keys context [:gh/outside-workspace? :gh/repository]))
       (:release-meta opts) (assoc :release-meta (:release-meta opts)))))
 
 (defn- ^{:stratum 1} yaml-scalar
@@ -443,7 +455,7 @@
     (let [gh-auth (if (:host-mode? state)
                     (git/check-gh-auth! (:github-token state))
                     (sandbox/check-gh-auth! (:executor state) (:environment-id state)
-                                            (gh-exec-opts state)))]
+                                            (gh-opts state)))]
       (if (:authenticated? gh-auth)
         state
         (fail state :gh-auth-failed (:error gh-auth)
@@ -550,7 +562,7 @@
                       :found (if host-mode?
                                (git/find-pr! worktree-path branch (:github-token state))
                                (sandbox/find-pr! executor environment-id branch
-                                                 (gh-exec-opts state)))}))]
+                                                 (gh-opts state)))}))]
       (cond
         (not (result/succeeded? stage-r))
         (fail state :stage-failed (:error stage-r))
