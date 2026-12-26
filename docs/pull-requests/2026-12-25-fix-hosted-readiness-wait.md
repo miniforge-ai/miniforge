@@ -51,9 +51,12 @@ tests still wait 1000 ms. That is a separate change.
    tests pass their own waits, so the one with an unanswered probe no longer
    takes two seconds.
 2. `hosted_test`: 60000 is accepted. 0, 60001 and a string are refused.
-3. `placement_ledger_test` passes under Babashka: 5 tests, 29 assertions.
-   `hosted_test` needs the JVM and has not run yet. CI runs both.
-4. Each of these fails a test: a fixed 1000 ms wait, in the probe or where
+3. `recovery_test`: `resume-placement!` returns the anomaly unchanged. With the
+   old `when-let` it took the anomaly for an authority and threw.
+4. Under Babashka, `placement_ledger_test` passes (5 tests, 29 assertions), and
+   so does the changed test of `recovery_test` (47 assertions). `hosted_test`
+   needs the JVM and was not run locally. CI runs all three.
+5. Each of these fails a test: a fixed 1000 ms wait, in the probe or where
    `hosted-authority` makes it, a default that replaces the caller's wait or is
    not passed, a retry budget of 0, a read or parse failure that throws or
    passes as no settings, settings that are not validated, and an authority
