@@ -16,10 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.triage
-  "Comment triage for PR reviews.
-
-   Classifies comments as actionable or non-actionable to determine
-   which require automated fixes."
+  "Triage for PR fixes: the words that mark a comment as asking for a
+   change (the classifier scores comments with them), CI failure parsing,
+   and requested changes grouped by file."
   (:require
    [clojure.string :as str]))
 
@@ -40,18 +39,6 @@
     ;; Design/architecture
     "violation" "constraint" "requirement" "spec"})
 
-(def ^{:stratum 0} non-actionable-indicators
-  "Keywords/phrases that indicate a non-actionable comment."
-  #{;; Approval/praise
-    "lgtm" "looks good" "great" "nice" "well done" "excellent"
-    "approved" "ship it" "+1" "thumbs up"
-    ;; Questions already addressed
-    "nvm" "never mind" "figured it out" "resolved"
-    ;; Stylistic only (when formatter handles)
-    "nitpick" "nit:" "minor:" "optional:"
-    ;; Information only
-    "fyi" "for your information" "just noting" "reminder"})
-
 (defn ^{:stratum 0} score-indicators
   "Score text against a set of indicators.
    Returns count of matching indicators."
@@ -60,26 +47,6 @@
     (->> indicators
          (filter #(str/includes? lower-text %))
          count)))
-
-;; Comment structure
-(defn ^{:stratum 0} parse-comment
-  "Parse a raw comment into structured form.
-
-   Input can be:
-   - String (plain comment text)
-   - Map with :body :author :path :line keys
-
-   Returns structured comment map."
-  [raw]
-  (if (string? raw)
-    {:comment/body raw
-     :comment/author nil
-     :comment/path nil
-     :comment/line nil}
-    {:comment/body (:body raw)
-     :comment/author (:author raw)
-     :comment/path (:path raw)
-     :comment/line (:line raw)}))
 
 ;; CI failure triage
 (defn ^{:stratum 0} parse-ci-failure
@@ -180,113 +147,8 @@
                :lines (set (keep :line changes))}))
        vec))
 
-;------------------------------------------------------------------------------ Layer 1
-
-;; Triage logic
-(defn ^{:stratum 1} classify-comment
-  "Classify a comment as actionable or non-actionable.
-
-   Arguments:
-   - comment: Comment map or string
-
-   Options:
-   - :threshold - Actionable score threshold (default 1)
-   - :author-whitelist - Set of authors whose comments are always actionable
-
-   Returns {:actionable? bool :reason keyword :score int :indicators [...]}"
-  [comment & {:keys [threshold author-whitelist]
-              :or {threshold 1 author-whitelist #{}}}]
-  (let [parsed (parse-comment comment)
-        body (:comment/body parsed)
-        author (:comment/author parsed)
-
-        ;; Check author whitelist first
-        whitelisted? (contains? author-whitelist author)
-
-        ;; Score against indicators
-        actionable-score (score-indicators body actionable-indicators)
-        non-actionable-score (score-indicators body non-actionable-indicators)
-
-        ;; Collect matching indicators for explanation
-        actionable-matches (->> actionable-indicators
-                                (filter #(str/includes?
-                                          (str/lower-case (or body "")) %))
-                                vec)
-        non-actionable-matches (->> non-actionable-indicators
-                                    (filter #(str/includes?
-                                              (str/lower-case (or body "")) %))
-                                    vec)
-
-        ;; Determine classification
-        actionable? (or whitelisted?
-                        (and (>= actionable-score threshold)
-                             (> actionable-score non-actionable-score)))]
-
-    {:actionable? actionable?
-     :reason (cond
-               whitelisted? :whitelisted-author
-               (and actionable?
-                    (> actionable-score non-actionable-score)) :actionable-indicators
-               (> non-actionable-score 0) :non-actionable-indicators
-               (zero? actionable-score) :no-indicators
-               :else :insufficient-score)
-     :scores {:actionable actionable-score
-              :non-actionable non-actionable-score}
-     :indicators {:actionable actionable-matches
-                  :non-actionable non-actionable-matches}
-     :comment parsed}))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} triage-comments
-  "Triage a collection of comments.
-
-   Arguments:
-   - comments: Sequence of comments (strings or maps)
-
-   Options:
-   - :policy - :actionable-only (default) :all :none
-   - :threshold - Actionable score threshold
-   - :author-whitelist - Authors whose comments are always actionable
-
-   Returns {:actionable [...] :non-actionable [...] :stats {...}}"
-  [comments & {:keys [policy threshold author-whitelist]
-               :or {policy :actionable-only threshold 1 author-whitelist #{}}}]
-  (let [classified (map #(classify-comment % :threshold threshold
-                                           :author-whitelist author-whitelist)
-                        comments)
-        actionable (filter :actionable? classified)
-        non-actionable (remove :actionable? classified)]
-    {:actionable (case policy
-                   :actionable-only (vec actionable)
-                   :all (vec classified)
-                   :none [])
-     :non-actionable (vec non-actionable)
-     :stats {:total (count comments)
-             :actionable-count (count actionable)
-             :non-actionable-count (count non-actionable)
-             :policy policy}}))
-
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  ;; Classify individual comments
-  (classify-comment "LGTM, looks good!")
-  ; => {:actionable? false :reason :non-actionable-indicators ...}
-
-  (classify-comment "Please fix the null pointer exception in foo.clj")
-  ; => {:actionable? true :reason :actionable-indicators ...}
-
-  (classify-comment "This is a security vulnerability - SQL injection possible")
-  ; => {:actionable? true :reason :actionable-indicators ...}
-
-  ;; Triage a batch
-  (triage-comments
-   ["Great work!"
-    "Please add tests for this function"
-    "LGTM"
-    "Bug: this crashes when input is nil"])
-  ; => {:actionable [...] :non-actionable [...] :stats {:actionable-count 2 ...}}
-
   ;; Parse CI failures
   (parse-ci-failure
    "FAIL in (test-foo)

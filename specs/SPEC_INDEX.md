@@ -6,8 +6,8 @@
 
 # miniforge Specification Index
 
-**Version:** 0.33.0-draft
-**Date:** 2026-12-19
+**Version:** 0.34.0-draft
+**Date:** 2026-12-24
 **Status:** Living specification during OSS development
 
 ---
@@ -391,7 +391,7 @@ Defines:
 - TaskExecutor workspace persistence and phase continuity
 - OCI runtime abstraction through the indexed N11 runtime-adapter delta
 - Capsule egress control in the indexed N11 egress-control delta: per-capsule proxy, allowlist, destination
-  guard, credential tokens
+  guard, credential tokens, and a per-capsule model gateway for agent model credentials
 - **§11 renumbered** — its five subsections were numbered §10.1–§10.5, colliding with the
   TaskExecutor protocol's own subsections
 - **§11 marked informative** — it maps requirements to file/line coordinates that rot; the
@@ -716,6 +716,10 @@ Normative specs are enforced by:
 ---
 
 ## Version History
+
+- **0.34.0-draft** (2026-12-24) - N11-delta-2 draft 0.2.0 adds §5.8, the per-capsule model gateway: a
+  run-scoped token in the capsule, the credential in a babashka sidecar on an isolated per-capsule network, and
+  its checks, redaction, lifecycle, image and test obligations.
 
 - **0.33.0-draft** (2026-12-19) - Propose N16 and scoped Sandbox amendments to N3, N5 and N6.
 

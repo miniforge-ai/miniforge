@@ -19,8 +19,8 @@
 ;;   :description Human-readable summary of what the image contains.
 ;;
 ;; The :default entry is used when an executor config omits :image.
-{:default {:image       "docker.io/library/alpine:latest"
-           :description "Bare Alpine Linux — used when no task-runner image is selected."}
+{:default {:image       "docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+           :description "Bare Alpine Linux 3.25 (multi-arch index, pinned by digest) — used when no task-runner image is selected."}
 
  :minimal {:image       "docker.io/miniforge/task-runner:latest"
            :dockerfile  "executor/docker/Dockerfile.task-runner"
@@ -30,9 +30,10 @@
            :dockerfile  "executor/docker/Dockerfile.task-runner-clojure"
            :description "Full Clojure image with clj, bb, clj-kondo, node."}
 
- ;; The model gateway sidecar (N11-delta-2 §5.8, §8.3). The executor runs
- ;; it only from the id its own build of this Dockerfile wrote, never by
- ;; this name.
+ ;; Not a capsule image: the per-capsule model gateway sidecar runs from it
+ ;; (N11-delta-2 §5.8.4), whatever image the capsule uses. The executor
+ ;; builds it itself and runs only the id its build wrote, never this name
+ ;; (§8.3), so `task-runner-images` leaves it out.
  :gateway {:image       "docker.io/miniforge/task-gateway:latest"
            :dockerfile  "executor/docker/Dockerfile.task-gateway"
-           :description "JDK and babashka for the model gateway sidecar."}}
+           :description "Model gateway sidecar: the JDK base and bb, nothing else."}}

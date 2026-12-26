@@ -54,6 +54,13 @@
         {:out (apply str (map #(str (:name %) " " (:id %) "\n") shown))})
       {})))
 
+(def ^{:stratum 0} ps-argv
+  "The listing of network `id-1`'s containers, running or not, that removal
+   makes before `rm`."
+  ["ps" "-a" "--filter" "network=id-1" "--format" "{{.Names}}"])
+
+(def ^{:stratum 0} rm-argv ["network" "rm" "id-1"])
+
 (def ^{:stratum 0} uuid "0123abcd-4567-89ef-0123-456789abcdef")
 
 (def ^{:stratum 0} measured
@@ -87,6 +94,28 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} with-members
+  "A runtime CLI holding `own` whose `ps` lists `members`, a map of
+   container name to state, as Podman's does: with `-a`, every state;
+   without it, only `:running` ones."
+  [members]
+  (fn [argv]
+    (if (= "ps" (first argv))
+      {:out (apply str (for [[n state] members :when (or (some #{"-a"} argv) (= :running state))]
+                         (str n "\n")))}
+      ((runtime-with [own]) argv))))
+
+(defn- ^{:stratum 1} answering
+  "A runtime CLI holding `own` whose nth `network <cmd>` or `<cmd>` call
+   gets the nth answer in `answers`' vector for `cmd`, and the stand-in's
+   answer (`runtime-with`) for a nil one or one past the vector's end."
+  [answers]
+  (let [seen (atom {})]
+    (fn [argv]
+      (let [cmd (if (= "network" (first argv)) (second argv) (first argv))
+            n   (get (swap! seen update cmd (fnil inc 0)) cmd)]
+        (or (get-in answers [cmd (dec n)]) ((runtime-with [own]) argv))))))
+
 (defn- ^{:stratum 1} info-out
   "`info` output for the measured setup with the facts at `overrides`
    (index to value) replaced."
@@ -118,32 +147,6 @@
               "--label" "ai.miniforge.launch-attempt=attempt-1" "n1-net"]
              argv)))))
 
-(deftest ^{:stratum 1} test-removal-checks-the-label-and-never-forces
-  (testing "a network this attempt owns is listed by its label and removed by its id, without -f"
-    (let [[r calls] (run (runtime-with [own]) #(network/remove-network! podman "n1" "attempt-1"))]
-      (is (= {:released? true :removed "id-1"} (result/unwrap r)))
-      (is (= [ls-argv ["network" "rm" "id-1"]] calls))))
-  (testing "a network with the name but another owner stays, and counts as gone"
-    (let [[r calls] (run (runtime-with [foreign]) #(network/remove-network! podman "n1" "attempt-1"))]
-      (is (= {:released? true :removed nil} (result/unwrap r)))
-      (is (= [ls-argv] calls))))
-  (testing "a network still in use fails release, naming its containers"
-    (let [[r calls] (run (fn [argv]
-                           (case (second argv)
-                             "rm"      {:exit 2 :err "network is being used"}
-                             "inspect" {:out "other-capsule "}
-                             ((runtime-with [own]) argv)))
-                         #(network/remove-network! podman "n1" "attempt-1"))]
-      (is (= :egress/network-in-use (get-in r [:error :code])))
-      (is (= ["other-capsule"] (get-in r [:error :data :containers])))
-      (is (= [ls-argv ["network" "rm" "id-1"] ls-argv
-              ["network" "inspect" "--format" network/attached-format "id-1"]]
-             calls))))
-  (testing "a runtime that cannot list fails release rather than guessing"
-    (let [[r calls] (run (constantly {:exit 125}) #(network/remove-network! podman "n1" "attempt-1"))]
-      (is (= :egress/network-remove-failed (get-in r [:error :code])))
-      (is (= [ls-argv] calls)))))
-
 (deftest ^{:stratum 1} test-a-network-replaced-after-the-listing-survives
   ;; Between the listing and `rm`, the listed network goes and another
   ;; acquisition creates one under the same name. Removal names only the
@@ -155,9 +158,64 @@
                            ((runtime-with @networks) argv)))
                        #(network/remove-network! podman "n1" "attempt-1"))]
     (is (= {:released? true :removed nil} (result/unwrap r)))
-    (is (= [ls-argv ["network" "rm" "id-1"] ls-argv] calls))))
+    (is (= [ls-argv ps-argv rm-argv ls-argv] calls))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-removal-checks-the-label-and-never-forces
+  (testing "given a network this attempt owns → listed by its label, its containers listed, removed by id without -f"
+    (let [[r calls] (run (runtime-with [own]) #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= {:released? true :removed "id-1"} (result/unwrap r)))
+      (is (= [ls-argv ps-argv rm-argv] calls))))
+  (testing "given a network with the name but another owner → it stays and counts as gone"
+    (let [[r calls] (run (runtime-with [foreign]) #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= {:released? true :removed nil} (result/unwrap r)))
+      (is (= [ls-argv] calls))))
+  (doseq [[state members] [["running" {"running-capsule" :running "other-capsule" :running}]
+                            ["created, never started" {"created-capsule" :created}]
+                            ["stopped" {"stopped-capsule" :stopped}]]]
+    (testing (str "given a " state " container on the network → release fails naming it; nothing is removed")
+      (let [[r calls] (run (with-members members) #(network/remove-network! podman "n1" "attempt-1"))]
+        (is (= :egress/network-in-use (get-in r [:error :code])))
+        (is (= (vec (keys members)) (get-in r [:error :data :containers])))
+        (is (= [ls-argv ps-argv] calls)))))
+  (testing "given a runtime that cannot list → release fails rather than guessing"
+    (let [[r calls] (run (constantly {:exit 125}) #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-remove-failed (get-in r [:error :code])))
+      (is (= [ls-argv] calls))))
+  (testing "given an rm that fails and a second listing that fails → a list failure"
+    (let [[r calls] (run (answering {"rm" [{:exit 2}] "ls" [nil {:exit 125}]})
+                         #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-remove-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "Could not list"))
+      (is (= [ls-argv ps-argv rm-argv ls-argv] calls))))
+  (testing "given an rm that fails, the network still owned and no container attached → a remove failure"
+    (let [[r calls] (run (answering {"rm" [{:exit 2}]}) #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-remove-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "Could not remove"))
+      (is (= [ls-argv ps-argv rm-argv ls-argv ps-argv] calls))))
+  (testing "given an rm that fails after a container attached since the listing → in use, naming it"
+    (let [[r calls] (run (answering {"rm" [{:exit 2}] "ps" [nil {:out "late-capsule\n"}]})
+                         #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-in-use (get-in r [:error :code])))
+      (is (= ["late-capsule"] (get-in r [:error :data :containers])))
+      (is (= [ls-argv ps-argv rm-argv ls-argv ps-argv] calls))))
+  (testing "given a container listing that fails and the network still owned → a remove failure; nothing is removed"
+    (let [[r calls] (run (answering {"ps" [{:exit 125}]}) #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-remove-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "Could not remove"))
+      (is (= [ls-argv ps-argv ls-argv] calls))))
+  (testing "given a container listing that fails and the network gone when listed again → released, removing nothing"
+    (let [[r calls] (run (answering {"ps" [{:exit 125}] "ls" [nil {:out ""}]})
+                         #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= {:released? true :removed nil} (result/unwrap r)))
+      (is (= [ls-argv ps-argv ls-argv] calls))))
+  (testing "given a container listing that fails and a second network listing that fails → a list failure; nothing is removed"
+    (let [[r calls] (run (answering {"ps" [{:exit 125}] "ls" [nil {:exit 125}]})
+                         #(network/remove-network! podman "n1" "attempt-1"))]
+      (is (= :egress/network-remove-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "Could not list"))
+      (is (= [ls-argv ps-argv ls-argv] calls)))))
 
 (deftest ^{:stratum 2} test-facts-come-from-one-info-call
   (let [[facts calls] (run (constantly (info-out {})) #(network/runtime-facts podman))]
@@ -170,7 +228,7 @@
                                     "{{.Host.Distribution.Variant}}|{{.Host.Distribution.Version}}|"
                                     "{{.Host.Kernel}}|{{.Version.Version}}")]]
            calls)))
-  (testing "an empty field keeps its place"
+  (testing "given an empty info field → the fields after it keep their places"
     (let [[facts] (run (constantly (info-out {4 ""})) #(network/runtime-facts podman))]
       (is (= "" (:distribution-variant facts)))
       (is (= "44" (:distribution-version facts))))))
@@ -191,7 +249,7 @@
                        [{:out "false|netavark|5.8.3"} :info]
                        [{:out (str (str/join "|" measured) "|extra")} :info]
                        [{:exit 125 :out ""} :info]]]
-    (testing (pr-str info)
+    (testing (str "given info " (pr-str info) " → unqualified on " fact)
       (let [r (check info)]
         (is (= :egress/runtime-unqualified (get-in r [:error :code])))
         (is (= fact (get-in r [:error :data :fact])))

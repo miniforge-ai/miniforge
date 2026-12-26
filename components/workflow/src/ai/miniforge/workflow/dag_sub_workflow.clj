@@ -114,6 +114,10 @@
    never a PR base."
   "HEAD")
 
+(defn- ^{:stratum 0} run-opens-prs?
+  [context]
+  (not (false? (get-in context [:execution/opts :create-pr?]))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} task-sub-input
@@ -198,6 +202,10 @@
    Carries the run's `:dag/test-run-slots` the same way, so every task's
    verify phase draws from the one limit on concurrent test runs.
 
+   Carries the run's `:policy-packs` when it has the key, empty or not: the
+   run can skip its own verify and review because the tasks' gates ran, so
+   those gates evaluate the packs the run's would.
+
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
    `acquire-environment!` forks off that branch instead of the spec
@@ -214,6 +222,10 @@
      `:dag/merge-anomaly` on opts. `run-mini-workflow` checks for this
      and short-circuits with a structured failure rather than running a
      doomed sub-workflow against a stale base.
+
+   `:create-pr?` is the run's own (`:execution/opts`): a run started
+   without PRs opens none for its tasks either. Unset, every task opens
+   its PR. Either way a dependent forks from its parent's local branch.
 
    The single-arity form `(task-sub-opts context)` is for callers that
    don't yet thread task-def (kept for compatibility with the
@@ -260,7 +272,7 @@
          base-opts {:disable-dag-execution true
                     :skip-lifecycle-events true
                     :quiet (boolean (get-in context [:execution/opts :quiet]))
-                    :create-pr? true}]
+                    :create-pr? (run-opens-prs? context)}]
      (cond-> base-opts
        ;; Child runs checkpoint under the parent's root, not whatever the
        ;; merged config resolves in the child process — one run tree, one
@@ -274,6 +286,7 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
+       (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
        resolved-branch (assoc :branch resolved-branch)
