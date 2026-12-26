@@ -54,7 +54,7 @@
 
 (deftest ^{:stratum 1} the-gateway-passes-in-front-of-a-registry-test
   (testing "given the registry's login → every check passes but the one whose hook the test took away"
-    (with-registry "gateway:only\n"
+    (with-registry "gateway:only\r\n"
       (fn [adapter]
         (let [{:check/keys [passed failed unrun]} (outcomes adapter)]
           (is (nil? failed))
@@ -62,12 +62,13 @@
           (is (= 10 (count passed))))))))
 
 (deftest ^{:stratum 1} a-registry-that-refuses-the-gateway-fails-test
-  (testing "given a login the registry does not take → no credential reaches it, and only the checks that ask it nothing pass"
-    (with-registry "gateway:other"
-      (fn [adapter]
-        (let [{:check/keys [passed unrun]} (outcomes adapter)]
-          (is (= #{:check/unconfirmed-revocation-is-uncertain :check/invalid-scope-refused :check/issue-refused-to-others} passed))
-          (is (= #{:check/expired-credential-refused} unrun)))))))
+  (doseq [[given login] [["another password" "gateway:other"] ["the password with a space after it" "gateway:only \n"]]]
+    (testing (str "given " given ", which the registry does not take → no credential reaches it, and only the checks that ask it nothing pass")
+      (with-registry login
+        (fn [adapter]
+          (let [{:check/keys [passed unrun]} (outcomes adapter)]
+            (is (= #{:check/unconfirmed-revocation-is-uncertain :check/invalid-scope-refused :check/issue-refused-to-others} passed))
+            (is (= #{:check/expired-credential-refused} unrun))))))))
 
 (deftest ^{:stratum 1} a-check-leaves-no-gateway-of-the-last-test
   (testing "given an adapter that made two targets → the first one's gateways stopped for the second, whose own stop when it closes"

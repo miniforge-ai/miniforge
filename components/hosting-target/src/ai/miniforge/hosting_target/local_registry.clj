@@ -19,10 +19,12 @@
 
 (defn- ^{:stratum 0} login-in
   "The registry's own login, as a client's credential, from `file`, which
-   holds `user:password`. Nil without a file."
+   holds `user:password`. A line's end after it is not part of it, and any
+   other space is. Nil without a file."
   [file]
   (when file
-    (zipmap [:credential/username :credential/secret] (str/split (str/trim (slurp file)) #":" 2))))
+    (zipmap [:credential/username :credential/secret]
+            (str/split (str/replace (slurp file) #"\r?\n\z" "") #":" 2))))
 
 (defn- ^{:stratum 0} await-expiry!
   [{:credential/keys [expires-at]}]
@@ -40,7 +42,7 @@
   "Ask the gateway at `host` for a credential, as any client of it can. Only
    the process that runs it is miniforge."
   [host scope]
-  (http/outcome (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
+  (http/outcome :read (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
 (defn- ^{:stratum 0} stop-all!
   "Stop the gateways that `running` holds."
