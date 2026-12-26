@@ -326,11 +326,12 @@
    ;; The explicit half of the §7.7 answer channel: records the agent's
    ;; answer to a presented peg (answers.edn beside context-reads.edn).
    {:mcp/server :context :mcp/tool :answer_peg}
-   ;; Agent-agnostic edit path: writes to the worktree + refreshes the cache,
-   ;; needs no prior native Read. The reliable way to modify EXISTING files
-   ;; across Claude/Codex/Cursor (native Write/Edit require a prior Read, which
-   ;; the implementer disallows to force the cache).
+   ;; Agent-agnostic write path: writes to the worktree + refreshes the cache,
+   ;; needs no prior native Read (native Write/Edit require one, which the
+   ;; implementer disallows to force the cache). context_write takes a whole
+   ;; file, context_edit replaces one place in a file that exists.
    {:mcp/server :context :mcp/tool :context_write}
+   {:mcp/server :context :mcp/tool :context_edit}
    ;; Native write tools: implementer needs all three patch shapes.
    ;; `Write` for full-file rewrites (planner's plan.edn, implementer
    ;; new files, releaser PR drafts). `Edit` for single-region patches.
@@ -562,13 +563,15 @@
    4. miniforge context-server (fallback binary name)
 
    The server reads context-cache.edn from artifact-dir on startup and serves
-   context_read/context_grep/context_glob and context_write to the inner LLM
-   agent. `workdir` (the agent's worktree) is the context_write target."
+   context_read/context_grep/context_glob, context_write and context_edit to
+   the inner LLM agent. `workdir` (the agent's worktree) is what those two
+   write to."
   ([artifact-dir source-root] (server-command artifact-dir source-root nil))
   ([artifact-dir source-root workdir]
    (let [mcp-args (cond-> ["--artifact-dir" artifact-dir]
                     source-root (into ["--source-root" source-root])
-                    ;; Write target for context_write — the agent's worktree.
+                    ;; Where context_write and context_edit write — the agent's
+                    ;; worktree.
                     ;; Embedded in every backend's MCP config (claude/codex/
                     ;; cursor all launch the server via this same command).
                     workdir     (into ["--workdir" workdir]))
@@ -642,8 +645,9 @@
   "Cursor `deny` rules for the MCP tools of `mcp-tools` that `role-tools`,
    a role's tools in the tool policy (`role-allowed-tools`), does not
    list by their Claude names (`mcp__<server>__<tool>`): `context_write`
-   for the reviewer. Every one of them for a role the policy does not
-   list (nil), as the Claude hook refuses every tool for such a role."
+   and `context_edit` for the reviewer. Every one of them for a role the
+   policy does not list (nil), as the Claude hook refuses every tool for such
+   a role."
   [role-tools]
   (let [allowed (set role-tools)]
     (->> mcp-tools
