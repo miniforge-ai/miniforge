@@ -37,9 +37,10 @@ before #3390 and has warned since.
 Which lines such a place must be on follows the `:policy-judge/finding-scope`
 setting:
 
-1. Under `:edited-lines`, the default, it must be on a line the change touches.
-   Part of a token on any other line of an edited form still warns, as the same
-   quote with whole tokens does.
+1. Under `:edited-lines`, the default, it must be on a line the change touches
+   in a form it edits. Part of a token on any other line of an edited form still
+   warns, as the same quote with whole tokens does. So does one in a form that
+   only gained its stratum label (found by Copilot).
 2. Under `:edited-forms`, any line of an edited form counts.
 
 What stays as it was:
@@ -59,15 +60,17 @@ this change warns after it.
 1. `policy_pack_partial_quote_integration_test` runs the gate on a real
    repository: part of a token on the line the change wrote, at either end and
    across two lines; on an untouched line of the edited form, under both
-   settings; cited in the edited form; and a quote the file does not hold.
+   settings; in a form that only gained a label, under both settings; cited in
+   the edited form; and a quote the file does not hold.
    It is under `projects/miniforge/test` because each test takes over 100 ms.
 2. `placement_test` covers the new option.
-3. Seven test namespaces that cover the policy pack pass under Babashka: 76
-   tests, 356 assertions. CI runs the rest.
-4. Each of these eight breakages fails a test: no partial match; the wrong lines
-   under either setting; `pre-existing?` placing a partial quote; a partial
-   match when a whole one exists; the option ignored for the quote's ends or for
-   each line's ends; and two-argument `quote-spans` matching inside tokens.
+3. Eight test namespaces that cover the policy pack pass under Babashka: 79
+   tests, 367 assertions. CI runs the rest.
+4. Each of these nine breakages fails a test: no partial match; the wrong lines
+   under either setting; touched lines outside the edited forms; `pre-existing?`
+   placing a partial quote; a partial match when a whole one exists; the option
+   ignored for the quote's ends or for each line's ends; and two-argument
+   `quote-spans` matching inside tokens.
 
 ## Deployment Plan
 

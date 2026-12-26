@@ -44,6 +44,7 @@
    [ai.miniforge.gate.policy-pack.demotion :as demotion]
    [ai.miniforge.gate.policy-pack.placement :as placement]
    [babashka.fs :as fs]
+   [clojure.set :as set]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -65,9 +66,10 @@
    (`placement/quote-spans`) is on one of them: a finding that quotes the
    change is about it, wherever it is cited. A quote the file holds only
    with an end inside a longer token counts as quoting the change where it
-   is on one of the file's PARTIAL-LINES, a key of its scope. A finding in
-   a file SCOPE does not cover, or on no line of the file (none, 0, or past
-   the last), cannot be placed and is not outside."
+   is on an edited line that is also one of the file's PARTIAL-LINES, a key
+   of its scope. A finding in a file SCOPE does not cover, or on no line of
+   the file (none, 0, or past the last), cannot be placed and is not
+   outside."
   [scope partial-lines finding]
   (let [{:keys [edited line-count line-texts] :as file-lines} (get scope (:file finding))
         line  (:line finding)
@@ -75,7 +77,7 @@
         [spans changed] (if (seq whole)
                           [whole edited]
                           [(some-> line-texts (placement/quote-spans finding {:inside-tokens? true}))
-                           (get file-lines partial-lines)])]
+                           (set/intersection edited (get file-lines partial-lines))])]
     (boolean (and edited (pos-int? line) (<= line line-count)
                   (not (contains? edited line))
                   (not-any? (partial placement/span-covers? changed) spans)))))
@@ -175,8 +177,8 @@
    FINDING-SCOPE demotes them, findings the change left as the base had
    them (`pre-existing?`), are demoted to :warn copies whose messages say
    so (`demotion/demote`). A quote that ends inside a longer token is about
-   the change on the lines its diff touches, or, when FINDING-SCOPE keeps
-   the base's findings, on any line of a form it edits."
+   the change on the lines its diff touches in the forms it edits, or, when
+   FINDING-SCOPE keeps the base's findings, on any line of such a form."
   [scope finding-scope {:keys [violation] :as entry}]
   (let [placed-entry  (assoc-in entry [:violation :violations]
                                 (mapv (partial placed scope) (:violations violation)))

@@ -64,6 +64,14 @@
    (check-change path (source "(delete-account! id)") (source "(purge-files! id)")
                  {:line line :current quote} finding-scope)))
 
+(deftest ^{:stratum 1} part-of-a-token-in-a-form-that-only-gained-a-label-warns-test
+  (let [unlabelled "(ns demo.core)\n\n(defn lookup [id] (get-account id))\n\n(defn remove-account [id] (purge-files! id))\n"
+        labelled   (str/replace unlabelled "defn remove" "defn ^{:stratum 0} remove")]
+    (doseq [line          [3 5]
+            finding-scope [:edited-lines :edited-forms]]
+      (testing (str "given a one-line function that gained its label, quoted from line " line " under " finding-scope " → it warns")
+        (is (:passed? (check-change path unlabelled labelled {:line line :current "(purge"} finding-scope)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} part-of-a-token-the-change-wrote-blocks-test
