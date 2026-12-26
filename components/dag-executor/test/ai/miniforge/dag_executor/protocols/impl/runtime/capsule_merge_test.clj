@@ -249,6 +249,17 @@
         (is (= conflicts (get-in error [:data :merge/conflicts])))
         (is (= parents (get-in error [:data :merge/parents])))))))
 
+(deftest ^{:stratum 2} test-a-failed-merge-masks-credentials-in-its-output
+  (testing "given a merge that fails as an exec into a stopped container
+            does, its diagnostic naming a credential → :merge-failed, its
+            output kept with the credential masked"
+    (let [stopped (ok 125 "" "Error: can only create exec sessions on running containers (x-access-token:s3cret@h)\n")
+          {:keys [result]} (run-merge {:workspace/merge-parents [p1 p2]} (fake-git :merge-result stopped))
+          output (get-in result [:error :data :git/output])]
+      (is (= :merge-failed (get-in result [:error :code])))
+      (is (str/includes? output "x-access-token:***"))
+      (is (not (str/includes? output "s3cret"))))))
+
 (deftest ^{:stratum 2} test-bootstrap-merges-the-other-parents-after-the-git-identity
   (testing "given a repo-url and two parents → the clone fetches every
             branch, so each parent has a remote-tracking ref; the merge runs

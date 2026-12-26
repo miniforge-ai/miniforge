@@ -225,13 +225,15 @@
 
 (defn ^{:stratum 1} merge-failure
   "The error for a merge of `parents` that exited non-zero with result
-   `merge-r`, given the unmerged paths it left (`unmerged`)."
+   `merge-r`, given the unmerged paths it left (`unmerged`). The output it
+   carries has its credentials masked (`sanitize-token`), as a check's
+   stderr does; the error is read from the output as git gave it."
   [parents merge-r unmerged]
   (let [{:keys [exit-code stdout stderr]} (:data merge-r)
         others (rest parents)
         output (str stdout "\n" stderr)
         data {:merge/parents parents :merge/strategy (merge-strategy others)
-              :git/exit exit-code :git/output output}
+              :git/exit exit-code :git/output (sanitize-token output)}
         conflicts (if (seq unmerged) unmerged (octopus-conflict-paths output))]
     (cond
       (or (seq unmerged) (octopus-conflict? others output))

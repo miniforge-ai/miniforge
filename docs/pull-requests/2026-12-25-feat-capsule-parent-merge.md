@@ -77,6 +77,10 @@ git's built-in drivers. The merge also turns hooks off.
          "ERROR: content conflict in" lines.
       3. "refusing to merge unrelated histories": `:merge-unrelated-histories`.
       4. Anything else: `:merge-failed`, with git's exit code and output.
+
+      Each error carries the merge's output with credentials masked (`sanitize-token`), as a check's stderr is. A
+      merge exec into a stopped container returns the runtime's diagnostic, which can name the credential. The
+      error is still read from the output as git gave it.
 2. `capsule_git.clj`, `bootstrap-workspace!`: runs `merge-parents!` after the clone and the `--local` `user.email`
    and `user.name` config, so the merge commit's author and committer are the workspace's own identity. It passes
    the branch the clone checked out, `main` when `:branch` is not given, as the merge's first parent. It then
@@ -111,7 +115,9 @@ git's built-in drivers. The merge also turns hooks off.
       stopped container does, and a rev-parse that exits 1 with stderr are each `:merge-parent-check-failed` with
       the command, exit and masked stderr, and nothing is merged.
    8. Seven git outcomes, each with its error and conflict paths. They include octopus with no unmerged entries,
-      and octopus's failure text under a single-parent merge, which stays `:merge-failed`.
+      and octopus's failure text under a single-parent merge, which stays `:merge-failed`. A merge that fails as an
+      exec into a stopped container does, its diagnostic naming a credential: `:merge-failed`, its output kept with
+      the credential masked.
    9. Bootstrap: the clone has no `--depth`, `--single-branch`, `--shallow-*` or `--filter`. The merge runs after
       the clone and both identity commands. `:base-sha` is the merge commit. A conflict comes back as the
       bootstrap's error. Parents with no `repo-url`, or a value that is not a list, are an error carrying the
@@ -169,13 +175,21 @@ git's built-in drivers. The merge also turns hooks off.
       2. No `sequential?` check on the list: 1 error.
    3. stratum-lint check, then `--fix` on a copy: no finding. clj-kondo: no error or warning.
 
+6. After Copilot's review of a13410aadc (a failed merge's output was not masked):
+   1. `capsule_merge_test` and `oci_cli_test`: 89 tests, 431 assertions, no failure. The new masking test takes
+      0.4 ms, warm; every `capsule_merge_test` test is under 20 ms.
+   2. Mutant, run against `capsule_merge_test` (14 tests): the merge failure's output not masked, 2 failures.
+   3. stratum-lint check, then `--fix` on a copy: no finding. clj-kondo: no error or warning.
+
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 609/600 reportable lines. The PR was at 585 when Copilot's overview of b95aefd25e
+MINIFORGE_PR_BUDGET_OVERRIDE: 621/600 reportable lines. The PR was at 585 when Copilot's overview of b95aefd25e
 said that merge parents in another shape could throw or reach container commands instead of being refused. The
 trace confirmed it in this PR's own validation: a value that is not a list, or an entry that is a seq of odd length,
 threw; an entry that is a seq of keys and values passed, and its nil branch reached a `git rev-parse` in the
-capsule. The fix and its test cases are the 24 lines over 585. They change code this PR adds, so they land with it.
+capsule. The fix and its test cases are the 24 lines over 585. Copilot's review of a13410aadc then found that a
+failed merge's output reached the error unmasked; masking it, with its test, is the 12 lines over 609. Both change
+code this PR adds, so they land with it.
 
 ## Deployment Plan
 
@@ -197,4 +211,5 @@ commands as before, and the Kubernetes executor's checks are unchanged.
 - [x] An octopus conflict with no unmerged entries is a conflict, not a generic failure
 - [x] The merge commit takes the identity bootstrap sets
 - [x] Kubernetes refuses a task it cannot merge for
+- [x] A failed merge's output is kept with credentials masked
 - [ ] Every Copilot finding fixed or answered
