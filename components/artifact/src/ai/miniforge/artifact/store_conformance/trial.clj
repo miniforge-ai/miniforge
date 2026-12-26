@@ -53,10 +53,14 @@
 
 (defn- ^{:stratum 1} comparable
   "`artifact` with each link field as how often it lists each id, and
-   without the fields that list none: links have no promised order."
+   without the fields that list none: links have no promised order. A
+   field that is not a vector stays as it is, and so equals none that is."
   [artifact]
   (reduce (fn [a field]
-            (if (seq (get a field)) (update a field frequencies) (dissoc a field)))
+            (let [links (get a field)]
+              (cond (not (vector? links)) a
+                    (seq links) (assoc a field (frequencies links))
+                    :else (dissoc a field))))
           artifact link-fields))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -19,6 +19,14 @@
   "The checks that need a hook."
   #{:check/lost-change-is-not-confirmed :check/save-refused-to-others})
 
+(def ^{:private true :stratum 0} find-checks
+  "The checks that a wrong answer to every query fails."
+  #{:check/queries-find-what-matches :check/changes-outlive-the-store})
+
+(def ^{:private true :stratum 0} list-checks
+  "The checks that a wrong list of links fails."
+  #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store})
+
 (def ^{:private true :stratum 0} secret
   "What no result may repeat."
   "canary-secret")
@@ -73,6 +81,13 @@
   [change]
   (target {:query (comp change p/query)}))
 
+(defn- ^{:stratum 0} listing
+  "A target whose stores answer `change` of the links `field` of what they
+   load, when it lists any."
+  [field change]
+  (let [relist (fn [found] (cond-> found (seq (get found field)) (update field change)))]
+    (target {:load (comp relist p/load-artifact)})))
+
 (defn- ^{:stratum 0} finding-twice
   "A `query` that finds the artifact saved under `id` twice."
   [id store criteria]
@@ -124,52 +139,40 @@
    checks it must fail."
   [["loads an empty artifact where there is none" #(loading (fn [a] (or a {})))
     #{:check/unsaved-artifact-absent :check/refused-link-changes-nothing :check/save-refused-to-others}]
-   ["finds one artifact twice" #(querying (fn [found] (into found (take 1 found))))
-    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
    ["finds one that no query names" #(querying (fn [found] (conj found {:artifact/id (random-uuid) :artifact/type :other})))
-    #{:check/unsaved-artifact-absent :check/queries-find-what-matches :check/changes-outlive-the-store}]
+    (conj find-checks :check/unsaved-artifact-absent)]
    ["finds one it does not hold" #(querying (fn [found] (into found (map (fn [a] (assoc a :artifact/id (random-uuid)))) (take 1 found))))
-    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
+    find-checks]
    ["finds one twice that it held before" #(holding older {:query (partial finding-twice (:artifact/id older))})
     #{:check/queries-find-what-matches}]
-   ["finds ids alone" #(querying (partial mapv (fn [a] (select-keys a [:artifact/id]))))
-    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
-   ["finds artifacts without their content" #(querying (partial mapv (fn [a] (dissoc a :artifact/content))))
-    #{:check/queries-find-what-matches :check/changes-outlive-the-store}]
-   ["finds a sequence, not a vector" #(querying seq)
-    #{:check/unsaved-artifact-absent :check/queries-find-what-matches :check/changes-outlive-the-store}]
+   ["finds artifacts without their content" #(querying (partial mapv (fn [a] (dissoc a :artifact/content)))) find-checks]
+   ["finds artifacts without their children" #(querying (partial mapv (fn [a] (dissoc a :artifact/children))))
+    #{:check/changes-outlive-the-store}]
+   ["finds a sequence, not a vector" #(querying seq) (conj find-checks :check/unsaved-artifact-absent)]
    ["queries by type alone" #(target {:query (fn [store criteria] (p/query store (select-keys criteria [:artifact/type])))})
     #{:check/queries-find-what-matches}]
    ["returns the artifact from a save" #(target {:save (fn [store artifact] (p/save store artifact) artifact)})
     #{:check/artifacts-read-back :check/save-replaces-all-but-links}]
-   ["returns nothing from a save that replaces" #(target {:save silent-on-replacing})
-    #{:check/save-replaces-all-but-links}]
-   ["drops a field that is nil" #(saving (fn [a] (into {} (remove (comp nil? val)) a)))
-    #{:check/artifacts-read-back}]
+   ["returns nothing from a save that replaces" #(target {:save silent-on-replacing}) #{:check/save-replaces-all-but-links}]
+   ["drops a field that is nil" #(saving (fn [a] (into {} (remove (comp nil? val)) a))) #{:check/artifacts-read-back}]
    ["keeps fields a save no longer has" #(target {:save merging})
     #{:check/save-replaces-all-but-links :check/changes-outlive-the-store}]
-   ["drops an artifact's own links" #(saving (fn [a] (dissoc a :artifact/parents)))
-    #{:check/save-replaces-all-but-links}]
-   ["lists a link twice" #(loading (fn [a] (cond-> a (:artifact/children a) (update :artifact/children (fn [ids] (into ids ids))))))
-    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
-   ["shows a link on the parent's side alone" #(loading (fn [a] (when a (dissoc a :artifact/parents))))
-    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides :check/changes-outlive-the-store}]
+   ["drops an artifact's own links" #(saving (fn [a] (dissoc a :artifact/parents))) #{:check/save-replaces-all-but-links}]
+   ["lists a link twice" #(listing :artifact/children (fn [ids] (into ids ids))) list-checks]
+   ["lists links in a set" #(listing :artifact/children set) list-checks]
+   ["shows a link on the parent's side alone" #(listing :artifact/parents empty) list-checks]
+   ["lists one child of several" #(listing :artifact/children (partial into [] (take 1))) #{:check/links-listed-on-both-sides}]
+   ["lists one parent of several" #(listing :artifact/parents (partial into [] (take 1)))
+    #{:check/save-replaces-all-but-links :check/links-listed-on-both-sides}]
    ["links a missing child to its parent" #(linking (fn [store parent child] (relate! store parent :artifact/children child)))
     #{:check/refused-link-changes-nothing}]
    ["links a missing parent to its child" #(linking (fn [store parent child] (relate! store child :artifact/parents parent)))
     #{:check/refused-link-changes-nothing}]
-   ["says it linked what it refused" #(target {:link (comp (constantly true) p/link)})
-    #{:check/refused-link-changes-nothing}]
-   ["does not say whether it kept its changes" #(target {:close (constantly nil)})
-    #{:check/changes-outlive-the-store}]
-   ["says it kept a save it lost" #(target {:save claims-kept})
-    #{:check/lost-change-is-not-confirmed}]
-   ["loses a replacement when closed" tg/first-version-keeping
-    #{:check/changes-outlive-the-store}]
-   ["loses its artifacts when closed" tg/forgetful
-    #{:check/changes-outlive-the-store}]
-   ["takes another identity's saves" open-to-others
-    #{:check/save-refused-to-others}]])
+   ["says it linked what it refused" #(target {:link (comp (constantly true) p/link)}) #{:check/refused-link-changes-nothing}]
+   ["does not say whether it kept its changes" #(target {:close (constantly nil)}) #{:check/changes-outlive-the-store}]
+   ["says it kept a save it lost" #(target {:save claims-kept}) #{:check/lost-change-is-not-confirmed}]
+   ["loses a replacement when closed" tg/first-version-keeping #{:check/changes-outlive-the-store}]
+   ["takes another identity's saves" open-to-others #{:check/save-refused-to-others}]])
 
 (deftest ^{:stratum 1} a-store-that-keeps-its-promises-passes-test
   (testing "given every hook → each check passes"

@@ -102,8 +102,3 @@
                         :link (fn [store parent child]
                                 (p/link kept parent child)
                                 (p/link store parent child))})}))
-
-(defn ^{:stratum 2} forgetful
-  "A target whose every opening starts empty."
-  []
-  {:open #(map-store (atom {}) (atom false))})

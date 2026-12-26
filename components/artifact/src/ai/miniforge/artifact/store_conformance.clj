@@ -68,19 +68,20 @@
         [(= (map peek queries) found) {:found found}]))))
 
 (defn ^{:stratum 0} links-both-sides
-  "A link is listed once by the parent and once by the child, and linking
-   the two again changes nothing."
+  "A link is added to those its parent and its child list, once each, and
+   linking two again changes nothing."
   [{:keys [open]}]
   (t/using open
     (fn [store]
-      (let [[parent child] [(t/artifact {}) (t/artifact {})]
-            [parent-id child-id] (map :artifact/id [parent child])
-            _ (t/saved-ids store [parent child])
-            linked (vec (repeatedly 2 #(true? (p/link store parent-id child-id))))
-            detail {:linked linked
-                    :parent? (t/holds? store (assoc parent :artifact/children [child-id]))
-                    :child? (t/holds? store (assoc child :artifact/parents [parent-id]))}]
-        [(= {:linked [true true] :parent? true :child? true} detail) detail]))))
+      (let [artifacts (repeatedly 4 #(t/artifact {}))
+            [parent-1 parent-2 child-1 child-2] (map :artifact/id artifacts)
+            _ (t/saved-ids store artifacts)
+            pairs [[parent-1 child-1] [parent-1 child-2] [parent-2 child-1] [parent-1 child-1]]
+            linked (mapv (fn [[parent child]] (true? (p/link store parent child))) pairs)
+            links [{:artifact/children [child-1 child-2]} {:artifact/children [child-1]}
+                   {:artifact/parents [parent-1 parent-2]} {:artifact/parents [parent-1]}]
+            detail {:linked linked :listed (mapv #(t/holds? store (merge %1 %2)) artifacts links)}]
+        [(= {:linked [true true true true] :listed [true true true true]} detail) detail]))))
 
 (defn ^{:stratum 0} refused-link
   "A link to an artifact that is not saved, from one, or from an artifact
@@ -100,7 +101,7 @@
   "Once `close` returns true, a store opened next has every link and the
    last save of each artifact, and its queries find them."
   [{:keys [open]}]
-  (let [[parent child] [(t/artifact {}) (t/artifact {:artifact/type :spec})]
+  (let [[parent child] (repeatedly 2 #(t/artifact {:artifact/type :spec}))
         replaced (assoc child :artifact/content "before" :artifact/metadata {:language :clojure})
         [parent-id child-id] (map :artifact/id [parent child])
         parent-linked (assoc parent :artifact/children [child-id])
@@ -114,7 +115,7 @@
         (let [detail {:linked? (true? linked) :closed? (true? closed)
                       :parent? (t/holds? reopened parent-linked) :child? (t/holds? reopened child-linked)
                       :found (t/found reopened {:artifact/type :spec} [parent-linked child-linked])}]
-          [(= {:linked? true :closed? true :parent? true :child? true :found [0 1]} detail) detail])))))
+          [(= {:linked? true :closed? true :parent? true :child? true :found [1 1]} detail) detail])))))
 
 (defn- ^{:stratum 0} cut-off
   "The store that `open` opens, once `disconnect!` has cut it off. It is
