@@ -27,7 +27,8 @@
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -57,7 +58,7 @@
   [f]
   (let [host    (str (fs/create-temp-dir {:prefix "host-worktree-"}))
         capsule (str (fs/create-temp-dir {:prefix "capsule-checkout-"}))]
-    (try
+    (try+
       (write! host {"src/a.clj" "base"})
       (write! capsule {"src/a.clj" "edited" "src/new.clj" "created"})
       (fs/create-sym-link (fs/path capsule "src/in.clj") (fs/path capsule "src/a.clj"))

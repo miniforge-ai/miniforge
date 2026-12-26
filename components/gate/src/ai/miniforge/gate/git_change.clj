@@ -34,6 +34,7 @@
    the context's :execution/task-base-refs (both the implement phase's
    resume-aware candidates), then the environment's base SHA."
   (:require [ai.miniforge.gate.shell-quote :as shell-quote]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
@@ -65,10 +66,11 @@
        "case \"$f\" in *\"\n\"*) exit 4 ;; \"$root\"/*) test -f \"$f\" && exec " read " \"$f\" ;; *) exit 3 ;; esac"))
 
 (def ^{:stratum 0} capsule-read-timeout-ms
-  "How long `capsule-file-head` lets one read run in the capsule. Without a
-   deadline a FIFO swapped in by a process the agent left running would
-   hold the phase or gate until the executor's own bound."
-  60000)
+  "How long `capsule-file-head` lets one read run in the capsule, from
+   config/gate/timeouts.edn (`timeouts-config`). Without a deadline a FIFO
+   swapped in by a process the agent left running would hold the phase or
+   gate until the executor's own bound."
+  (:gate/capsule-read-timeout-ms timeouts-config/timeouts))
 
 (defn- ^{:stratum 0} capsule-exec
   "The result of COMMAND run through a governed CTX's :execution/execute-fn
@@ -76,19 +78,24 @@
    within TIMEOUT-MS; nil when it throws. An Error or an interrupt
    propagates, even one the exception carries as its cause, as the exec
    fns wrap it (`cleanup/fatal-cause`); an interrupt with the thread's flag
-   set again."
+   set again. So does an interrupt the exec fn returns as a result with
+   the flag set, as the runtime's command transport does, rather than a
+   read that found nothing."
   [ctx command timeout-ms]
-  (let [wd (get ctx :execution/capsule-workdir)]
-    (try+
-      ((get ctx :execution/execute-fn) (get ctx :execution/executor) (get ctx :execution/environment-id)
-       command
-       (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))
-      ;; Object, not Exception: try+ hands a thrown ex-info's data map to
-      ;; the selectors, which an Exception selector does not match.
-      (catch Object _
-        (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
-          (cleanup/propagate! fatal))
-        nil))))
+  (let [wd (get ctx :execution/capsule-workdir)
+        r  (try+
+             ((get ctx :execution/execute-fn) (get ctx :execution/executor) (get ctx :execution/environment-id)
+              command
+              (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))
+             ;; Object, not Exception: try+ hands a thrown ex-info's data map to
+             ;; the selectors, which an Exception selector does not match.
+             (catch Object _
+               (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+                 (cleanup/propagate! fatal))
+               nil))]
+    (when (.isInterrupted (Thread/currentThread))
+      (cleanup/propagate! (InterruptedException.)))
+    r))
 
 (defn- ^{:stratum 0} completed-stdout
   "An executor result's stdout when the command ran and exited 0, else nil."

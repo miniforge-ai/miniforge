@@ -14,7 +14,8 @@ when it resolves to a regular file inside the checkout. At most 25 files are rea
 more reach the host. Each is kept to 16000 bytes and 500 lines, and
 marked `:truncated?` when cut. The context pack's files, which come from the host worktree, are not used in a
 governed run. An interrupt or an Error during a capsule read now propagates, also when the exec's exception carries
-it as its cause.
+it as its cause, and so does an interrupt the exec returns as a result. Each capsule read's deadline comes from the
+new `config/gate/timeouts.edn`.
 
 Most of the code comes from the governed stack, #3275 and #3276, where it was already reviewed, without the parts
 nothing on main would call. The byte cap and the interrupt fix are new.
@@ -40,7 +41,8 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
 ## Changes in Detail
 
 1. From #3275 (`feat/governed-phases-capsule-checkout`), in `gate/git_change.clj`:
-   1. `capsule-read-timeout-ms`, `completed-stdout` and `checkout-relative-path?`, unchanged.
+   1. `completed-stdout` and `checkout-relative-path?`, unchanged. `capsule-read-timeout-ms`, which now reads its
+      value from config (item 3.7).
    2. `checkout-file-cat`'s script, as `checkout-file-script`, which takes the read command as a parameter. With
       `cat` it gives `checkout-file-cat` character for character, which a test checks. It resolves the checkout and
       the file to their real paths and runs the read only on a regular file under the checkout.
@@ -86,6 +88,18 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
       `repo-index.repo-map` keeps a second copy of the ratio, which this PR leaves alone.
    6. `phase/interface.clj`: `file-context-limits` exports `file-context-config/limits`, the limits #3380 reads
       from config. `load-files-with` merges the same map.
+   7. New `gate/timeouts_config.clj` and `config/gate/timeouts.edn`: the capsule read deadline, 60000 ms, is set
+      only in the file. `Timeouts` requires the key, a positive whole number of milliseconds; a missing key or a bad
+      value throws when the namespace loads (`m/coerce`). `git_change/capsule-read-timeout-ms` reads it.
+      release-executor's `timeouts_config` is the pattern, except that this one has no in-code value for a missing
+      key. `gate/deps.edn` declares `metosin/malli` 0.16.4, as release-executor does; the gate had it through
+      `schema`.
+   8. `capsule-exec`: an exec fn that returns, rather than throws, with the thread's interrupt flag set, as the
+      runtime's command transport does for an interrupted command (`deadline-command/run-child!`), now propagates
+      the interrupt through `cleanup/propagate!`. It was read as a failed read, so a cancelled run's implement went
+      on with its files missing.
+   9. This PR's own tests catch with `try+`, per the exception-handling rule: the gate and the project test already
+      use slingshot.
 4. Before #3351, a DAG task's sub-workflow context has no `:execution/mode`. `capsule-target` is nil for it, and its
    implement reads the host placeholder worktree, through the pack or the disk, as on main today. #3351 gives DAG
    tasks the run's mode.
@@ -99,21 +113,25 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
       directory: a file past the cap gives the cap and one byte, and a link to a FIFO is not opened.
    3. `capsule-file-head` with an exec that throws: an ex-info caused by an interrupt, and a bare interrupt, rethrow
       it with the thread's flag set; an ex-info caused by an Error rethrows the Error; an ex-info with no fatal
-      cause gives nil.
-2. JVM, `components/phase`, `file_context_test`: the byte cap keeps text within it, cuts text past it, cuts before
+      cause gives nil. An exec that sets the flag and returns a failed result: the interrupt is thrown, with the
+      flag set.
+   4. The deadline each capsule read gets is the one in the shipped `config/gate/timeouts.edn`.
+2. JVM, `components/gate`, new `timeouts_config_test`: the shipped file's values are the ones loaded; a missing
+   key, and a deadline of 0, -1, 1.5, `"60000"` or nil, are refused.
+3. JVM, `components/phase`, `file_context_test`: the byte cap keeps text within it, cuts text past it, cuts before
    a two-byte and a three-byte character it would split, applies with the line cap, and does nothing when absent.
-3. JVM, `components/phase-software-factory`, new `capsule_checkout_test`, with `gate/capsule-file-head` stubbed by
+4. JVM, `components/phase-software-factory`, new `capsule_checkout_test`, with `gate/capsule-file-head` stubbed by
    one that reads a map as `head -c` would:
    1. The default cap times the file count fits the implement budget. A file of three times the cap is read with
       the cap, kept to it, and truncated. A file of exactly the cap is kept whole. A cap in opts replaces the
       default.
    2. `resolve-existing-files`: a governed run gets the capsule's files, a large one cut to the cap, and not the
       pack's. A host run gets the pack's file and reads nothing from the capsule.
-4. JVM, `projects/miniforge`, new `capsule_checkout_shell_integration_test`: #3276's test, a local shell in a temp
+5. JVM, `projects/miniforge`, new `capsule_checkout_shell_integration_test`: #3276's test, a local shell in a temp
    directory standing in for the capsule. Only files inside the checkout are read: a link out, a missing file,
    `..` and an absolute path are left out, under `:max-files` and `:max-lines-per-file`. Its reads now go through
    `capsule-file-head`, so the path checks are tested through the capped read.
-5. Mutants:
+6. Mutants:
    1. #3275's catch in `capsule-exec`.
    2. `capsule-file-head` reads with `cat`.
    3. `checkout-file-script` drops its read command.
@@ -121,8 +139,13 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
    5. A cut by bytes not marked `:truncated?`.
    6. No default cap in `load-files-in-scope`.
    7. A governed run takes the pack's files.
-6. The gate, phase, phase-software-factory and context-pack suites.
-7. stratum-lint check, then `--fix` on a copy. clj-kondo.
+7. The gate, phase, phase-software-factory and context-pack suites.
+8. stratum-lint check, then `--fix` on a copy. clj-kondo.
+9. After Copilot's review of ab15006511, mutants against `git_change_test` and `timeouts_config_test`:
+   1. `capsule-exec` ignores an interrupt the exec returns.
+   2. The schema takes a deadline that is not positive.
+   3. The schema takes a file without the deadline.
+   4. `capsule-file-head` uses a deadline written in the code.
 
 ### Results
 
@@ -152,13 +175,31 @@ reader caught a bare interrupt but not one carried as a cause, so this PR fixes 
       `phase-software-factory` (41): 387 tests, 1490 assertions. `context-pack`: 11 tests, 29 assertions. No
       failure.
    3. `poly check`: OK. stratum-lint: no finding. clj-kondo: no error or warning.
+7. After Copilot's review of ab15006511:
+   1. `git_change_test`, `timeouts_config_test`, `capsule_checkout_test`, `capsule_checkout_shell_integration_test`
+      and `file_context_test`: 22 tests, 74 assertions, no failure. The new tests take 0.8 to 1.3 ms, warm; the
+      capped read 57 ms.
+   2. Mutants 9.1 to 9.4, run against `git_change_test` and `timeouts_config_test` (17 tests): 1, 2, 1 and 1
+      failures.
+   3. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
+      warning.
 
 ## Deployment Plan
 
-No configuration change. With the shipped `config/phase/file-context.edn`, a governed implement's prompt holds at
+A new resource, `config/gate/timeouts.edn`, ships with the gate and sets the capsule read deadline, 60000 ms, as
+the code did before; a missing or malformed file stops the gate namespaces loading. With the shipped
+`config/phase/file-context.edn`, a governed implement's prompt holds at
 most 25 files from the capsule's checkout, each at most 16000 bytes and 500 lines, none outside the checkout, and
 none from the host worktree. The local task images have `realpath` and `head -c` (checked in both with
 `podman run --pull=never --network=none`).
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 655/600 reportable lines. The PR was at 580 when Copilot's review of
+ab15006511 found the capsule read deadline hard-coded, which rule 007 (config-as-data, hard-halt) forbids for a
+timeout, and an interrupt the exec returns, instead of throwing, read as a missing file. Moving the deadline to
+`config/gate/timeouts.edn`, with its schema and namespace, the interrupt check, their tests, and the tests'
+switch to `try+` are the 75 lines over 580. They change code this PR adds, so they land with it.
 
 ## Related Issues/PRs
 
@@ -196,5 +237,6 @@ none from the host worktree. The local task images have `realpath` and `head -c`
 - [x] At most the cap and one byte of a file leave the capsule, and a cut file is marked `:truncated?`
 - [x] The byte cap is derived from the implement budget and the file count
 - [x] A governed implement does not use the pack's files
-- [x] An Error or an interrupt from the capsule propagates, also as a cause
+- [x] An Error or an interrupt from the capsule propagates, also as a cause or a returned result
+- [x] The capsule read deadline is set only in `config/gate/timeouts.edn`, checked by a schema when it loads
 - [ ] Every Copilot finding fixed or answered
