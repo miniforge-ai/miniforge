@@ -49,10 +49,12 @@
 
 (def ^{:stratum 2} Input
   [:tuple
+   :uuid
    [:map {:closed true}
     [:profile [:= :isolated-qualification]] [:identity :map] [:person :uuid]
     [:mapping-revision pos-int?] [:sources [:map-of {:min 1} Source Trust]]]
    [:map {:closed true}
     [:now nat-int?] [:revision pos-int?]
-    [:sources [:map-of Source [:map {:closed true} [:watermark pos-int?] [:confirmed-at nat-int?]]]]]
+    [:sources [:map-of Source [:map {:closed true} [:watermark pos-int?] [:confirmed-at nat-int?]
+                                   [:confirmed-for {:optional true} :uuid]]]]]
    [:vector {:min 1} Assertion]])

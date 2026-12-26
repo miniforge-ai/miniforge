@@ -31,7 +31,9 @@ meaning only within their enrolled source and the customer's reviewed policy.
   including sources that could supply a denial. Keep the assignment basis private.
 - Rebuild the snapshot at every check. The harness supplies the trusted clock,
   operation-specific freshness limits, live observations and revocation watermarks.
-  Elevation always requires a current source observation.
+  The harness creates a fresh evaluation UUID before checking sources. Only a live
+  response can name that evaluation. Never relabel cached evidence. Timestamp
+  equality cannot prove freshness. Elevation requires a live confirmation.
 - Pin every accepted verification key by its custody ID. Reject unnamed
   signatures and any ID shared by different issuers, including retained keys.
   Retirement removes the ID from trusted enrollment.

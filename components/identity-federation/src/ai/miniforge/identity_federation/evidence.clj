@@ -37,19 +37,19 @@
             (count (set (map (juxt first second) bindings)))))))
 
 (defn- ^{:stratum 0} verify-source
-  [tenant now {:keys [verification-keys audience allowed max-age require-current? require-elevation?]}
-   {:keys [confirmed-at watermark]} {:keys [claims signature]}]
+  [tenant {:keys [now evaluation]} {:keys [verification-keys audience allowed max-age require-current? require-elevation?]}
+   {:keys [confirmed-at watermark confirmed-for]} {:keys [claims signature]}]
   (let [{:keys [issued expires elevated-until revision groups]} claims
         custody (get verification-keys (:signature/key-id signature))
         end (min expires (or elevated-until expires) (+' issued max-age))]
     (when (and (= tenant (:tenant claims)) (= audience (:audience claims))
                (= watermark revision) (<= issued confirmed-at now) (< now end)
-               (or (= now confirmed-at) (and (not require-current?) (nil? elevated-until)))
+               (or (= evaluation confirmed-for) (and (not require-current?) (nil? elevated-until)))
                (or (not require-elevation?) (some? elevated-until))
                (set/subset? groups allowed)
                custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature))
       {:revision revision :watermark watermark :issued issued :expires end
-       :confirmed-at confirmed-at :complete? true :groups groups})))
+       :confirmed-at confirmed-at :confirmed-for confirmed-for :complete? true :groups groups})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,7 +60,7 @@
     (when (and (separate-issuers? expected) (= (count assertions) (count actual))
                (= (set (keys expected)) (set (keys actual)) (set (keys (:sources observation)))))
       (let [basis (into {} (map (fn [[id trust]]
-                                  [id (verify-source tenant (:now observation) trust
+                                  [id (verify-source tenant observation trust
                                                      (get-in observation [:sources id]) (actual id))]))
                         expected)]
         (when (every? some? (vals basis)) basis)))))

@@ -38,13 +38,15 @@
 
 (defn ^{:stratum 1} qualify
   "Derive one private snapshot for a trusted isolated test target. The harness
-   owns config, epoch-second clock and source watermarks. Rebuild from all
+   generates a fresh evaluation UUID before querying sources. Only a live
+   source response for that evaluation may carry its :confirmed-for UUID.
+   The harness owns config, clock and watermarks. Rebuild from all
    sources at each check. Never publish the returned evidence or accept an
    enrollment or observation from the requester."
-  [config observation assertions]
-  (if (valid? [config observation assertions])
-    (core/qualify config observation assertions)
+  [evaluation config observation assertions]
+  (if (valid? [evaluation config observation assertions])
+    (core/qualify config (assoc observation :evaluation evaluation) assertions)
     (core/refused)))
 
 (comment
-  (qualify {} {} []))
+  (qualify (random-uuid) {} {} []))
