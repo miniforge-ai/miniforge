@@ -5,7 +5,8 @@
   "Bound pipeline iteration independently of the phase-step implementation."
   (:require [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-iteration :as iteration]
-            [ai.miniforge.workflow.runner-outcome :as outcome]))
+            [ai.miniforge.workflow.runner-outcome :as outcome]
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,6 +35,12 @@
               consecutive (if (= phase prev-phase) (inc consecutive) 1)]
           (cond
             (outcome/terminal-state? context)      context
+            ;; A deadline passed after the last iteration checked it, in
+            ;; its checkpoint write, ends the run as one passed between
+            ;; phases does, not with a guard's failure: the iteration
+            ;; starts no phase, and records the timeout or a stop made by then.
+            (time-limit/deadline-passed? context)
+            (iteration/execute-single-iteration pipeline context callbacks control-state)
             (>= iteration max-phases)      (outcome/handle-max-phases-exceeded context max-phases)
             (and phase (> consecutive max-phase-retries))
             (outcome/handle-phase-retry-exhausted context phase max-phase-retries)

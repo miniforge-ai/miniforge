@@ -75,29 +75,37 @@
                  (= :unreadable status) (assoc :check/from-failed-read true))]}))
 
 (defn- ^{:stratum 0} linter-entries
-  "LINTER run over the changed PATHS it names: nil when it names none of
-   them or passed, else its gate errors (`lint-base/outcome`), or a
+  "LINTER run over the changed PATHS it names, and for a linter of the
+   whole repository the DELETED paths it names too: nil when it names none
+   of them or passed, else its gate errors (`lint-base/outcome`), or a
    warning when the base tree (EXPORT, a delay) already reports all its
-   findings."
-  [ctx base export paths linter]
-  (let [files (declaration/linter-paths linter paths)
-        run   (when (seq files) (command/run-linter ctx linter files))]
+   findings, or for a linter of the whole repository, its one entry
+   (`lint-base/repository-outcome`)."
+  [ctx base export paths deleted linter]
+  (let [repository? (= :repository (get linter :scope))
+        files       (declaration/linter-paths linter (cond-> paths repository? (into deleted)))
+        run         (when (seq files) (command/run-linter ctx linter files))]
     (when (and run (not (finding/passed? run)))
-      (lint-base/outcome ctx base export linter files run))))
+      (if repository?
+        [(lint-base/repository-outcome ctx base export linter files run)]
+        (lint-base/outcome ctx base export linter files run)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} declared-result
-  "Every linter DECL declares, run over the files changed against BASE
-   (only NAMED among them, when given). All of them run, so one denial
+  "Every linter DECL declares, run over the files changed against BASE,
+   and a linter of the whole repository over the files deleted too (only
+   NAMED among them, when given). All of them run, so one denial
    carries every failing linter's findings, and, when DECL is required,
    the files no linter covers. Findings the base already reports are
    warnings. When git cannot list the changed files, the declared check
    cannot run: denied."
   [ctx base {:keys [linters] :as decl} named]
-  (let [changed     (declaration/changed-paths ctx base)
-        paths       (if (and changed named) (filterv #{named} changed) changed)
-        entries     (lint-base/with-base-tree ctx base #(into [] (mapcat (partial linter-entries ctx base % paths)) linters))
+  (let [only-named  #(if (and % named) (filterv #{named} %) %)
+        deleted     (declaration/deleted-paths ctx base)
+        paths       (when deleted (only-named (declaration/changed-paths ctx base)))
+        gone        (when paths (only-named deleted))
+        entries     (lint-base/with-base-tree ctx base #(into [] (mapcat (partial linter-entries ctx base % paths gone)) linters))
         lint-errors (into [] (remove lint-base/base-finding?) entries)
         warnings    (filterv lint-base/base-finding? entries)
         uncovered   (uncovered-error decl paths)

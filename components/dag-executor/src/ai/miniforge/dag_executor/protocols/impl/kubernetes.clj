@@ -41,6 +41,7 @@
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
@@ -216,7 +217,8 @@
 
   (available? [_this]
     (try+
-      (result/ok (client/cluster-info kubectl-path))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (client/cluster-info kubectl-path (run-deadline/ms-left config (run-deadline/now-ms))))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 
@@ -248,6 +250,11 @@
         (and left (not (pos? left))) (run-deadline/passed-result env-config)
         (result/err? effective) effective
         (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
+        ;; Its Job does not merge a DAG task's parents into the workspace,
+        ;; so a task that needs them is refused, not run on one parent.
+        (capsule-merge/parents-given? env-config)
+        (result/err :merge-parents-unsupported (messages/t :kubernetes/merge-parents-unsupported)
+                    {:merge/parents (:workspace/merge-parents env-config)})
         :else
         (acquisition/acquire! #(creation/create! kubectl-path job-spec
                                                  (:kubernetes/creation-request-timeout-ms

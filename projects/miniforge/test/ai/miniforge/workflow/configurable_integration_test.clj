@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.configurable-integration-test
   "Integration tests for configurable workflow execution."
   (:require
@@ -25,17 +24,18 @@
    [ai.miniforge.workflow.loader :as loader]
    [ai.miniforge.agent.interface :as agent]))
 
-(defn with-mocked-test-runner
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} with-mocked-test-runner
   "Run body-fn with run-tests! mocked to prevent recursive bb test."
   [body-fn]
   (let [run-var (resolve 'ai.miniforge.phase-software-factory.verify/run-tests!)]
     (with-redefs-fn
-      {run-var (fn [& _args] {:passed? true :test-count 1 :fail-count 0 :error-count 0})}
+      {run-var (fn [& _args] {:passed? true :test-count 1 :pass-count 1 :fail-count 0 :error-count 0})}
       body-fn)))
 
 ;------------------------------------------------------------------------------ Test fixtures
-
-(def simple-workflow
+(def ^{:stratum 0} simple-workflow
   "A minimal test workflow with 2 phases."
   {:workflow/id :test-workflow
    :workflow/version "1.0.0"
@@ -51,7 +51,7 @@
      :phase/inner-loop {:max-iterations 3}
      :phase/next [{:target :done}]}]})
 
-(def multi-phase-workflow
+(def ^{:stratum 0} multi-phase-workflow
   "A workflow with multiple phases."
   {:workflow/id :multi-test-workflow
    :workflow/version "1.0.0"
@@ -79,7 +79,7 @@
      :phase/inner-loop {:max-iterations 3}
      :phase/next [{:target :done}]}]})
 
-(def workflow-with-none-agent
+(def ^{:stratum 0} workflow-with-none-agent
   "A workflow with a :none agent phase."
   {:workflow/id :none-agent-workflow
    :workflow/version "1.0.0"
@@ -92,9 +92,72 @@
      :phase/gates []
      :phase/next []}]})
 
-;------------------------------------------------------------------------------ Integration tests
+(deftest ^{:stratum 0} test-execute-configurable-phase-directly
+  (testing "Execute a single phase directly"
+    (let [mock-llm (agent/create-mock-llm {:content "(defn test [] true)"})
+          phase {:phase/id :implement
+                 :phase/name "Implementation"
+                 :phase/agent :implementer
+                 :phase/gates []
+                 :phase/inner-loop {:max-iterations 3}}
+          exec-state {:execution/input {:task "Test"}
+                      :execution/artifacts []}
+          context {:llm-backend mock-llm}
+          result (configurable/execute-configurable-phase phase exec-state context)]
 
-(deftest test-simple-workflow-execution
+      (is (true? (:success? result))
+          "Phase should succeed")
+
+      (is (seq (:artifacts result))
+          "Should produce artifacts")
+
+      (is (empty? (:errors result))
+          "Should have no errors")
+
+      (is (map? (:metrics result))
+          "Should have metrics"))))
+
+;------------------------------------------------------------------------------ Error handling tests
+(deftest ^{:stratum 0} test-phase-execution-error-handling
+  (testing "Handle phase execution errors gracefully"
+    (let [failing-llm (agent/create-mock-llm [])  ; Empty responses will cause failure
+          phase {:phase/id :plan
+                 :phase/name "Planning"
+                 :phase/agent :planner
+                 :phase/gates []
+                 :phase/inner-loop {:max-iterations 1}}
+          exec-state {:execution/input {:task "Test"}
+                      :execution/artifacts []}
+          context {:llm-backend failing-llm}
+          result (configurable/execute-configurable-phase phase exec-state context)]
+
+      ;; Even with failures, should return a proper result structure
+      (is (contains? result :success?)
+          "Should have :success? key")
+      (is (contains? result :artifacts)
+          "Should have :artifacts key")
+      (is (contains? result :errors)
+          "Should have :errors key")
+      (is (contains? result :metrics)
+          "Should have :metrics key"))))
+
+(deftest ^{:stratum 0} run-configurable-workflow-integration-test
+  (testing "Run loaded workflow config"
+    (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
+          workflow-result (loader/load-workflow :simple-test-v1 "1.0.0" {})
+          workflow (:workflow workflow-result)
+          input {:task "Integration test task"}
+          exec-state (configurable/run-configurable-workflow workflow input {:llm-backend mock-llm})]
+      (is (phase/succeeded? exec-state))
+      (is (contains? (:execution/phase-results exec-state) :plan))
+      (is (contains? (:execution/phase-results exec-state) :implement))
+      (is (pos? (count (:execution/artifacts exec-state))))
+      (is (empty? (:execution/errors exec-state))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+;------------------------------------------------------------------------------ Integration tests
+(deftest ^{:stratum 1} test-simple-workflow-execution
   (testing "Execute simple workflow with mock LLM"
     (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"
                                             :usage {:input-tokens 50 :output-tokens 25}})
@@ -114,7 +177,7 @@
       (is (empty? (:execution/errors result))
           "Should have no errors"))))
 
-(deftest test-multi-phase-workflow-execution
+(deftest ^{:stratum 1} test-multi-phase-workflow-execution
   (testing "Execute multi-phase workflow with mock LLM"
     (with-mocked-test-runner
       (fn []
@@ -149,7 +212,7 @@
           (is (>= (get-in result [:execution/metrics :tokens] 0) 0)
               "Should have accumulated token metrics (135 for mock LLM)"))))))
 
-(deftest test-workflow-with-none-agent
+(deftest ^{:stratum 1} test-workflow-with-none-agent
   (testing "Execute workflow with :none agent"
     (let [context {}
           result (configurable/run-configurable-workflow workflow-with-none-agent {} context)]
@@ -166,7 +229,7 @@
       (is (zero? (get-in result [:execution/metrics :tokens] 0))
           ":none agent should not use tokens"))))
 
-(deftest test-workflow-with-callbacks
+(deftest ^{:stratum 1} test-workflow-with-callbacks
   (testing "Execute workflow with phase callbacks"
     (let [mock-llm (agent/create-mock-llm {:content "test"})
           phase-starts (atom [])
@@ -196,7 +259,7 @@
       (is (true? (:success (first @phase-completes)))
           "Phase should have succeeded"))))
 
-(deftest test-workflow-max-phases-exceeded
+(deftest ^{:stratum 1} test-workflow-max-phases-exceeded
   (testing "Fail workflow when max phases exceeded"
     (let [mock-llm (agent/create-mock-llm {:content "test"})
           input {:task "Test max phases"}
@@ -213,7 +276,7 @@
         (is (= :max-phases-exceeded (:type (first errors)))
             "Error should be max-phases-exceeded")))))
 
-(deftest test-workflow-phase-not-found
+(deftest ^{:stratum 1} test-workflow-phase-not-found
   (testing "Fail workflow when phase not found"
     (let [mock-llm (agent/create-mock-llm {:content "test"})
           bad-workflow (assoc simple-workflow :workflow/phases [])  ; Empty phases causes phase-not-found
@@ -229,66 +292,3 @@
             "Should have errors")
         (is (= :phase-not-found (:type (first errors)))
             "Error should be phase-not-found")))))
-
-(deftest test-execute-configurable-phase-directly
-  (testing "Execute a single phase directly"
-    (let [mock-llm (agent/create-mock-llm {:content "(defn test [] true)"})
-          phase {:phase/id :implement
-                 :phase/name "Implementation"
-                 :phase/agent :implementer
-                 :phase/gates []
-                 :phase/inner-loop {:max-iterations 3}}
-          exec-state {:execution/input {:task "Test"}
-                      :execution/artifacts []}
-          context {:llm-backend mock-llm}
-          result (configurable/execute-configurable-phase phase exec-state context)]
-
-      (is (true? (:success? result))
-          "Phase should succeed")
-
-      (is (seq (:artifacts result))
-          "Should produce artifacts")
-
-      (is (empty? (:errors result))
-          "Should have no errors")
-
-      (is (map? (:metrics result))
-          "Should have metrics"))))
-
-;------------------------------------------------------------------------------ Error handling tests
-
-(deftest test-phase-execution-error-handling
-  (testing "Handle phase execution errors gracefully"
-    (let [failing-llm (agent/create-mock-llm [])  ; Empty responses will cause failure
-          phase {:phase/id :plan
-                 :phase/name "Planning"
-                 :phase/agent :planner
-                 :phase/gates []
-                 :phase/inner-loop {:max-iterations 1}}
-          exec-state {:execution/input {:task "Test"}
-                      :execution/artifacts []}
-          context {:llm-backend failing-llm}
-          result (configurable/execute-configurable-phase phase exec-state context)]
-
-      ;; Even with failures, should return a proper result structure
-      (is (contains? result :success?)
-          "Should have :success? key")
-      (is (contains? result :artifacts)
-          "Should have :artifacts key")
-      (is (contains? result :errors)
-          "Should have :errors key")
-      (is (contains? result :metrics)
-          "Should have :metrics key"))))
-
-(deftest run-configurable-workflow-integration-test
-  (testing "Run loaded workflow config"
-    (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"})
-          workflow-result (loader/load-workflow :simple-test-v1 "1.0.0" {})
-          workflow (:workflow workflow-result)
-          input {:task "Integration test task"}
-          exec-state (configurable/run-configurable-workflow workflow input {:llm-backend mock-llm})]
-      (is (phase/succeeded? exec-state))
-      (is (contains? (:execution/phase-results exec-state) :plan))
-      (is (contains? (:execution/phase-results exec-state) :implement))
-      (is (pos? (count (:execution/artifacts exec-state))))
-      (is (empty? (:execution/errors exec-state))))))

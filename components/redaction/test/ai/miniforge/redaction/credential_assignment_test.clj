@@ -55,6 +55,8 @@
    ["DB_PASSWORD=\"sk-abcdefghijklmnopqrst opaqueVALUE123\"" "DB_PASSWORD=\"[REDACTED]\"" "shape rule ran first, quoted"]
    ["GH_TOKEN=[REDACTED]opaqueVALUE123" "GH_TOKEN=[REDACTED]" "marker prefix, unquoted"]
    ["x-access-token:[REDACTED]opaqueVALUE123" "x-access-token:[REDACTED]" "marker prefix, x-access-token"]
+   ["DB_PASSWORD: \"[REDACTED]\\\" opaque VALUE123\"" "DB_PASSWORD: \"[REDACTED]\"" "marker, then an escaped quote, quoted"]
+   ["password = \"[REDACTED]\\\" opaque VALUE123\"" "password = \"[REDACTED]\"" "marker, then an escaped quote, code assignment"]
    ["GH_TOKEN=[REDACTED]" "GH_TOKEN=[REDACTED]" "exactly the marker, unquoted"]
    ["DB_PASSWORD: \"[REDACTED]\"" "DB_PASSWORD: \"[REDACTED]\"" "exactly the marker, quoted"]
    ["x-access-token:[REDACTED]@github.com" "x-access-token:[REDACTED]@github.com" "exactly the marker, x-access-token"]
@@ -65,6 +67,39 @@
    ["password == \"hunter2hunter2\"" "password == \"hunter2hunter2\"" "a comparison, not an assignment"]
    ["token = \"short\"" "token = \"short\"" "fewer than 8 characters"]
    ["password = \"$DB_PASSWORD_VAR\"" "password = \"$DB_PASSWORD_VAR\"" "quoted variable reference"]
+   ;; a quote escaped inside a string literal or JSON string is a quote
+   ["GH_TOKEN=\\\"opaqueVALUE123\\\" run" "GH_TOKEN=\\\"[REDACTED]\\\" run" "escaped quotes"]
+   ["GH_TOKEN=\\'opaque VALUE123\\'" "GH_TOKEN=\\'[REDACTED]\\'" "escaped single quotes, space in value"]
+   ["{\\\"refresh_token\\\": \\\"opaque VALUE123\\\"}" "{\\\"refresh_token\\\": \\\"[REDACTED]\\\"}" "JSON inside a string"]
+   ["{\\\"refresh_token\\\": \\\"opaqueVALUE123" "{\\\"refresh_token\\\": \\\"[REDACTED]" "JSON inside a string, cut short"]
+   ["password = \\\"hunter2hunter2\\\"" "password = \\\"[REDACTED]\\\"" "code assignment inside a string"]
+   ["DB_PASSWORD: \\\"pre\\\\\\\"fix opaqueVALUE123\\\"" "DB_PASSWORD: \\\"[REDACTED]\\\"" "a quote escaped again inside the value"]
+   ["DB_PASSWORD: \\\"opaque VALUE123\\\\\\\\\\\" next" "DB_PASSWORD: \\\"[REDACTED]\\\" next" "escaped backslash before the escaped close"]
+   ["password = \"pre\\\"fix opaqueVALUE123\"" "password = \"[REDACTED]\"" "code assignment, escaped quote inside"]
+   ["password = \\\"pre\\\\\\\"fix opaqueVALUE123\\\"" "password = \\\"[REDACTED]\\\"" "the same inside a string"]
+   ["password = \\\"opaque VALUE123\\\\\\\\\\\" next" "password = \\\"[REDACTED]\\\" next" "code assignment, escaped backslash before the escaped close"]
+   ["\"GH_TOKEN=\\\"opaqueVALUE123\" \"\\\"\"" "\"GH_TOKEN=\\\"[REDACTED]\" \"\\\"\"" "closing quote lost: stops at the end of the string"]
+   ["(str \"DB_PASSWORD: \\\"correct horse opaqueVALUE123\" \"\\\"\")" "(str \"DB_PASSWORD: \\\"[REDACTED]\" \"\\\"\")" "escaped quote, then a bare one"]
+   ["(str \"password = \\\"hunter2hunter2\" \"\\\"\")" "(str \"password = \\\"[REDACTED]\" \"\\\"\")" "code assignment, escaped quote, then a bare one"]
+   ["password = \"abcdef\\\\\\\\\"" "password = \"[REDACTED]\"" "8 characters, two of them escaped backslashes"]
+   ["password = 'abcdef\\\\\\''" "password = '[REDACTED]'" "8 characters, an escaped backslash and an escaped quote"]
+   ["password = \"abcde\\\\\\\\\"" "password = \"abcde\\\\\\\\\"" "7 characters, two of them escaped backslashes"]
+   ["password = \\\"abcdef\\\\\\\\\\\\\\\"\\\"" "password = \\\"[REDACTED]\\\"" "the same 8 characters inside a string"]
+   ["password = \\\"abcdef\\\\\\\\\\\"" "password = \\\"abcdef\\\\\\\\\\\"" "7 characters inside a string"]
+   ["\"DB_PASSWORD=\\\"' + opaq\\\"\"" "\"DB_PASSWORD=\\\"[REDACTED]\\\"\"" "the value starts with the other quote and a sign"]
+   ["\"password = \\\"' + opaqueVALUE123\\\"\"" "\"password = \\\"[REDACTED]\\\"\"" "code assignment, the other quote and a sign"]
+   ["s = 'password = \"' + value + '\"'" "s = 'password = \"[REDACTED]\"'" "code between two strings is not told from a value"]
+   ["s = 'password = \\\"' + value + '\\\"'" "s = 'password = \\\"[REDACTED]\\\"'" "the same with escaped quotes"]
+   ["(str \"password = \\\"abcdefg\\\\\" \"\\\"\")" "(str \"password = \\\"[REDACTED]\" \"\\\"\")" "8 characters, the last a backslash, then a bare quote"]
+   ["password = \\\"abcdef\\\\n\\\"" "password = \\\"abcdef\\\\n\\\"" "7 characters inside a string, one of them a newline escape"]
+   ["password = \\\"abcdef\\\\'\\\"" "password = \\\"abcdef\\\\'\\\"" "7 characters inside a string, one of them the other quote, escaped"]
+   ["password = \\\"abcdefg\\\\n\\\"" "password = \\\"[REDACTED]\\\"" "8 characters inside a string, one of them a newline escape"]
+   ["\"echo GH_TOKEN=opaqueVALUE123\\\"\"" "\"echo GH_TOKEN=[REDACTED]\\\"\"" "unquoted, before an escaped quote"]
+   ["\\\"x-access-token:opaqueVALUE123\\\"" "\\\"x-access-token:[REDACTED]\\\"" "x-access-token before an escaped quote"]
+   ["GH_TOKEN=\\\"$GH_TOKEN\\\" run" "GH_TOKEN=\\\"$GH_TOKEN\\\" run" "variable reference in escaped quotes"]
+   ["password = \\\"$DB_PASSWORD\\\"" "password = \\\"$DB_PASSWORD\\\"" "code assignment of a variable reference, escaped"]
+   ["(str \"GH_TOKEN=\\\"\" value \"\\\"\")" "(str \"GH_TOKEN=\\\"\" value \"\\\"\")" "the value is outside the string"]
+   ["GH_TOKEN=\\\"\\\"" "GH_TOKEN=\\\"\\\"" "empty value in escaped quotes"]
    ;; x-access-token
    ["auth x-access-token:opaqueVALUE123" "auth x-access-token:[REDACTED]" "outside a URL"]
    ["push x-access-token:opaqueVALUE123@github.com/o/r" "push x-access-token:[REDACTED]@github.com/o/r" "host survives"]
@@ -87,6 +122,11 @@
 (deftest ^{:stratum 0} token-counts-in-data-stay-numbers-test
   (is (= {:tokens 12 :max_tokens 4096} (sut/redact {:tokens 12 :max_tokens 4096}))))
 
+(def ^{:stratum 0} long-value
+  "A value long enough that a pattern which recurses once per character
+   overflows the stack."
+  (apply str (repeat 50000 "a")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} redaction-and-detection-agree-on-every-row-test
@@ -106,3 +146,12 @@
   (testing "it still answers for every pattern row"
     (doseq [[input expected] rows]
       (is (= (not= input expected) (sut/pattern-secret-string? input)) (pr-str input)))))
+
+(deftest ^{:stratum 1} a-long-value-is-redacted-test
+  (doseq [[why before after] [["quoted" "GH_TOKEN=\"" "\""]
+                              ["closing quote lost" "GH_TOKEN=\"" ""]
+                              ["escaped quotes" "GH_TOKEN=\\\"" "\\\""]
+                              ["code assignment" "password = \"" "\""]]]
+    (testing (str "given a long value, " why " → only the value is replaced")
+      (is (= (str before "[REDACTED]" after)
+             (sut/redact (str before long-value after)))))))

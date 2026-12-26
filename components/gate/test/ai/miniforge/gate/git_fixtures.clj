@@ -120,7 +120,7 @@
    :execution/execute-fn      (fn [_executor _env-id cmd opts]
                                 (if (= "/workspace" (:workdir opts))
                                   (let [r (shell/sh "sh" "-c" cmd :dir dir)]
-                                    {:ok? true :data {:exit-code (:exit r) :stdout (:out r)}})
+                                    {:ok? true :data {:exit-code (:exit r) :stdout (:out r) :stderr (:err r)}})
                                   {:ok? true :data {:exit-code 128 :stdout ""}}))})
 
 ;------------------------------------------------------------------------------ Layer 1

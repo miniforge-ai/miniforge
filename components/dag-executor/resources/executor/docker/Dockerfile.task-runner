@@ -95,9 +95,11 @@ WORKDIR /workspace
 # Uses trap to handle SIGTERM gracefully
 CMD ["sh", "-c", "trap 'exit 0' TERM; sleep infinity & wait"]
 
-# Health check
+# Health check: the keep-alive is PID 1. miniforge starts it as `sleep`,
+# `sleep infinity` or, under a time limit, `sleep <seconds>`; this image's
+# own CMD starts it as `sh`, which exits when its sleep does.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD pgrep -f "sleep infinity" > /dev/null || exit 1
+    CMD grep -qx -e sleep -e sh /proc/1/comm || exit 1
 
 # Labels
 LABEL maintainer="miniforge@miniforge.ai"

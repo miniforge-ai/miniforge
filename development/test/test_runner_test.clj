@@ -41,7 +41,8 @@
    "../../components/dag-executor/test"
    "../../components/gate/test"
    "../../components/subprocess/test"
-   "../../components/llm/test"])
+   "../../components/llm/test"
+   "../../components/model-gateway/test"])
 
 (def ^{:stratum 0} previously-unrun
   "Project tests the hand-written list never named."
@@ -82,7 +83,8 @@
          (sut/discovered-project-tests "miniforge-core"))))
 
 (deftest ^{:stratum 0} discovers-qualification-project-test-test
-  (is (= ["ai.miniforge.hosting-target.local-target-integration-test"]
+  (is (= ["ai.miniforge.hosting-target.cluster-contract-integration-test"
+          "ai.miniforge.hosting-target.local-target-integration-test"]
          (sut/discovered-project-tests "qualification"))))
 
 (deftest ^{:stratum 0} external-tests-are-skipped-by-default-test

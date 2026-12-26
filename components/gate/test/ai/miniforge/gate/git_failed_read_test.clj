@@ -59,6 +59,7 @@
   (let [lint (fn [decl changed]
                (with-redefs [git-change/resolve-base (constantly "base")
                              declaration/declaration (constantly decl)
+                             declaration/deleted-paths (constantly [])
                              declaration/changed-paths (constantly changed)]
                  (map :check/from-failed-read (:errors (check/check-lint {} host-ctx)))))]
     (testing "given the changed files cannot be listed → the unlisted-changes error is marked"
