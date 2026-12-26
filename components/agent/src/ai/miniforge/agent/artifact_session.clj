@@ -465,7 +465,7 @@
   cli-config/server-command)
 
 (defn- ^{:stratum 0} context-read-root
-  "Where a host session's Claude and Codex context servers read: the
+  "Where a host session's context server reads, for every backend: the
    explicit worktree, else the source root. A Codex role without a shell,
    and the implementer, whose native reads are disallowed, read only
    through that server, so a server reading the source root would show
@@ -600,8 +600,7 @@
 
    Returns: session (for threading)"
   [session]
-  (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
-        read-cmd      (server-command (:dir session) (context-read-root session) (:workdir session))
+  (let [read-cmd      (server-command (:dir session) (context-read-root session) (:workdir session))
         config-root   (:config-root session)
         ;; A config file with a link on its path is not written, so that
         ;; neither the write nor the restore follows the link.
@@ -617,8 +616,8 @@
         _             (spit (:mcp-config-path session)
                             (json/generate-string mcp-config {:pretty true}))
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
-        codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
-        cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
+        codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root read-cmd))
+        cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root read-cmd))
         cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
