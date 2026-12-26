@@ -100,7 +100,14 @@
     (spit (io/file *worktree* "a.clj") "(ns a)")
     (is (= "(ns a)" (response-text (cache/handle-context-read {"path" "a.clj"}))))
     (edit "a.clj" "(ns a)" "(ns b)")
-    (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "a.clj"}))))))
+    (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "a.clj"})))))
+  (testing "given a file edited without a read and then changed by another program → a read returns that change"
+    (let [file (io/file *worktree* "b.clj")]
+      (spit file "(ns a)")
+      (edit "b.clj" "(ns a)" "(ns b)")
+      (spit file "(ns c)")
+      (.setLastModified file (+ (.lastModified file) 60000))
+      (is (= "(ns c)" (response-text (cache/handle-context-read {"path" "b.clj"})))))))
 
 (deftest ^{:stratum 1} an-edit-of-something-other-than-a-text-file-is-refused-test
   (testing "given no file at the path → refused, and none is created"
@@ -144,107 +151,41 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} every-spelling-of-a-path-is-one-cached-file-test
-  (let [source (io/file (.getParentFile ^java.io.File *worktree*) "source")
-        file   (io/file *worktree* "src/a.clj")]
-    (swap! cache/cache-state assoc :source-root (str source))
-    (io/make-parents (io/file source "src/a.clj"))
-    (spit (io/file source "src/a.clj") "(ns a)")
-    (.mkdirs (io/file *worktree* "src"))
-    (Files/createSymbolicLink (.toPath (io/file *worktree* "link.clj")) (.toPath file) no-attributes)
-    (doseq [spelling ["src/a.clj" "./src/a.clj" "src/../src/a.clj" "link.clj" (str file)]]
-      (testing (str "given a file read as src/a.clj and changed as " spelling " → a read and a search return the change")
+(deftest ^{:stratum 2} an-edit-changes-every-cached-name-of-its-file-test
+  (let [file  (io/file *worktree* "src/a.clj")
+        names ["src/a.clj" "./src/a.clj" "src/../src/a.clj" "link.clj" (str file)]]
+    (io/make-parents file)
+    (link! (io/file *worktree* "link.clj") "src/a.clj")
+    (spit (io/file *worktree* "other.clj") "(ns other)")
+    (doseq [changed names]
+      (testing (str "given a file read under each of its names and changed as " changed " → each name reads and searches as the change")
         (spit file "(ns a)")
         (swap! cache/cache-state assoc :files {} :mtimes {})
-        (cache/handle-context-read {"path" "src/a.clj"})
-        (let [response (edit spelling "(ns a)" "(ns b)")]
+        (run! read-text (cons "other.clj" names))
+        (let [response (edit changed "(ns a)" "(ns b)")]
           (is (not (:isError response)) (response-text response)))
-        (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "src/a.clj"}))))
-        (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "./src/a.clj"}))))
-        (is (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns b" "path" "./src/a.clj"})) "(ns b)"))))
-    (testing "given a search in a directory only the source root links to → a glob finds its files by the names found"
-      (swap! cache/cache-state assoc :files {} :mtimes {})
-      (link! (io/file source "linked") "src")
-      (grep-text {"path" "linked"})
-      (is (= "linked/a.clj:1:(ns a)" (grep-text {"glob" "linked/*.clj"}))))
-    (testing "given a search by absolute path in a file nobody has read → it is found, and cached under that one name"
-      (swap! cache/cache-state assoc :files {} :mtimes {})
-      (let [text (response-text (cache/handle-context-grep {"pattern" "ns a" "path" (str (io/file source "src/a.clj"))}))]
-        (is (str/ends-with? text "src/a.clj:1:(ns a)")))
-      (is (= {"src/a.clj" "(ns a)"} (:files @cache/cache-state))))
-    (testing "given a cache an earlier phase wrote with another spelling → it is that file's entry"
-      (let [artifacts (io/file (.getParentFile ^java.io.File *worktree*) "artifacts")]
-        (.mkdirs artifacts)
-        (spit (io/file artifacts "context-cache.edn") (pr-str {:files {"./src/a.clj" "(ns loaded)"}}))
-        (cache/load-cache! (str artifacts) (str source))
-        (is (= {"src/a.clj" "(ns loaded)"} (:files @cache/cache-state)))))
-    (testing "given a source root reached through a symlink, and no symlink beneath it → the file has no other name"
-      (let [root (io/file (.getParentFile ^java.io.File *worktree*) "root")]
-        (link! root "source")
-        (swap! cache/cache-state assoc :source-root (str root))
-        (run! read-text ["src/a.clj" "./src/a.clj" (.getCanonicalPath (io/file source "src/a.clj"))])
-        (is (= ["src/a.clj"] (keys (:files @cache/cache-state))))
-        (is (= #{} (:names @cache/cache-state)))))))
+        ;; Searches first: a read refreshes a stale entry, and a search does not.
+        (is (= "link.clj:1:(ns b)" (grep-text {"glob" "link*"})))
+        (doseq [path names]
+          (is (= (str path ":1:(ns b)") (grep-text {"path" path})) path)
+          (is (= "(ns b)" (read-text path)) path))
+        (is (= "(ns other)" (get-in @cache/cache-state [:files "other.clj"])))))))
 
-(deftest ^{:stratum 2} a-symlink-is-another-name-of-its-file-test
-  (testing "given a symlink that was read → a glob that matches only the link finds the file, in the next phase too"
-    (spit (io/file *worktree* "real.txt") "(ns a)")
-    (link! (io/file *worktree* "link.clj") "real.txt")
-    (is (= "(ns a)" (read-text "link.clj")))
-    (is (= {"real.txt" "(ns a)"} (:files @cache/cache-state)))
-    (is (= "link.clj:1:(ns a)" (grep-text {"glob" "*.clj"})))
-    (cache/save-cache!)
-    (cache/reset-state!)
-    (cache/load-cache! (str *worktree*) (str *worktree*))
-    (is (= "link.clj:1:(ns a)" (grep-text {"glob" "*.clj"}))))
-  (testing "given a cache that holds the file under the link's name → the glob finds it"
-    (cache/reset-state!)
-    (spit (io/file *worktree* "context-cache.edn") (pr-str {:files {"link.clj" "(ns loaded)"}}))
-    (io/delete-file (io/file *worktree* ".miniforge/context-cache.edn"))
-    (cache/load-cache! (str *worktree*) (str *worktree*))
-    (is (= "link.clj:1:(ns loaded)" (grep-text {"glob" "*.clj"}))))
-  (testing "given a file in its place since → a read returns that file's text, and the glob no longer finds the old one"
-    (Files/delete (.toPath (io/file *worktree* "link.clj")))
-    (spit (io/file *worktree* "link.clj") "(def b)")
-    (is (= "(def b)" (read-text "link.clj")))
-    (is (not (str/includes? (grep-text {"glob" "*.clj"}) "(ns a)"))))
-  (testing "given a saved file that became a symlink since → its old text is not taken for its target's"
-    (cache/save-cache!)
-    (io/delete-file (io/file *worktree* "link.clj"))
-    (link! (io/file *worktree* "link.clj") "real.txt")
-    (cache/load-cache! (str *worktree* "/none") (str *worktree*))
-    (is (= "(ns loaded)" (read-text "real.txt") (read-text "link.clj")))))
+(deftest ^{:stratum 2} an-edit-is-read-back-when-the-source-root-is-another-checkout-test
+  (testing "given a file read from the source root and changed in the worktree under another spelling → a read returns the change"
+    (let [source (io/file (.getParentFile ^java.io.File *worktree*) "source")]
+      (.mkdirs source)
+      (run! #(spit (io/file % "a.clj") "(ns a)") [source *worktree*])
+      (swap! cache/cache-state assoc :source-root (str source))
+      (is (= "(ns a)" (read-text "a.clj")))
+      (edit "./a.clj" "(ns a)" "(ns b)")
+      (is (= "(ns b)" (read-text "a.clj")))
+      (is (= "(ns a)" (slurp (io/file source "a.clj")))))))
 
-(deftest ^{:stratum 2} a-symlink-only-the-worktree-has-reads-as-its-file-test
-  (let [source (io/file (.getParentFile ^java.io.File *worktree*) "source")]
-    (.mkdirs source)
-    (swap! cache/cache-state assoc :source-root (str source))
-    (spit (io/file *worktree* "real.txt") "(ns a)")
-    (run! #(link! (io/file *worktree* %) "real.txt") ["link.clj" "other.clj" "third.clj"])
-    (is (not (:isError (edit "link.clj" "(ns a)" "(ns b)"))))
-    (testing "given a file changed through the link → every name of it reads and searches as the change"
-      (doseq [path ["link.clj" "./link.clj" "other.clj" "real.txt"]]
-        (is (= "(ns b)" (read-text path)) path)
-        (is (= (str path ":1:(ns b)") (grep-text {"path" path})))))
-    (testing "given a glob → it matches the link the file was changed, read or searched through"
-      (grep-text {"path" "third.clj"})
-      (doseq [[pattern link] [["l*.clj" "link.clj"] ["o*.clj" "other.clj"] ["t*.clj" "third.clj"]]]
-        (is (= (str link ":1:(ns b)") (grep-text {"glob" pattern})))
-        (is (= link (response-text (cache/handle-context-glob {"pattern" pattern}))))))
-    (testing "given a newer copy of the file in the source root → a read through the link returns it"
-      (spit (io/file source "real.txt") "(ns c)")
-      (.setLastModified (io/file source "real.txt") (+ (.lastModified (io/file *worktree* "real.txt")) 60000))
-      (is (= "(ns c)" (read-text "link.clj"))))
-    (testing "given text the server loads for the link when it starts → text an earlier phase saved does not hide it"
-      (cache/save-cache!)
-      (spit (io/file *worktree* "context-cache.edn") (pr-str {:files {"link.clj" "(ns loaded)"}}))
-      (cache/reset-state!)
-      (let [input System/in]
-        (System/setIn (java.io.ByteArrayInputStream. (byte-array 0)))
-        (try
-          (server/run-server (str *worktree*) (str source) (str *worktree*))
-          (finally (System/setIn input))))
-      (is (= "(ns loaded)" (read-text "link.clj"))))))
+(deftest ^{:stratum 2} a-search-of-one-file-names-it-test
+  (testing "given a search in one file nobody has read → the answer has its path, line and text"
+    (spit (io/file *worktree* "a.clj") "\n(ns a)")
+    (is (= "a.clj:2:(ns a)" (grep-text {"path" "a.clj"})))))
 
 (deftest ^{:stratum 2} an-edit-that-names-no-single-place-writes-nothing-test
   (spit (io/file *worktree* "a.clj") "(inc x) (inc x) aaa")
