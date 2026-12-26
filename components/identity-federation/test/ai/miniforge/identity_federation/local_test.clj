@@ -99,13 +99,16 @@
       (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwxr-x---"))
       (is (anomaly/anomaly? (authenticate proof)))
       (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwx------"))
-      (is (= owner (authenticate proof)))
+      (let [probe signing/process-owner
+            checked (fn [f] (fn [& args] (is (Thread/holdsLock federation/local-credential-lock)) (apply f args)))]
+        (with-redefs [signing/process-owner (checked probe) caller/authenticate (checked caller/authenticate)]
+          (is (= owner (authenticate proof)))))
       (is (= owner (authenticate (into (sorted-map) proof))))
       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
       (is (anomaly/anomaly? (authenticate proof)))
       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))
       (doseq [replacement [(str key-text "0") (subs key-text 1) (apply str (repeat 8 "a11ce225"))]]
-        (spit (.toFile path) replacement)
+        (locking federation/local-credential-lock (spit (.toFile path) replacement))
         (is (anomaly/anomaly? (authenticate proof))))
       (is (= owner (authenticate (signed (apply str (repeat 8 "a11ce225"))))))
       (finally (Files/deleteIfExists path) (Files/deleteIfExists dir)))))

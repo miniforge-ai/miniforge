@@ -26,15 +26,19 @@
 
 (def ^{:private true :stratum 0} valid? (m/validator schema/Input))
 
-(defn ^{:stratum 0} authenticate-local
+(defonce ^{:stratum 0 :doc "The single service process must hold this monitor throughout local key rotation."}
+  local-credential-lock (Object.))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} authenticate-local
   "Authenticate a local signed request using a dedicated key under a
-   trusted service-owned directory. Protect the path and its ancestors
+   trusted service-owned directory. Use one process and serialize all
+   credential changes with locking on local-credential-lock. Protect the path and its ancestors
    against replacement and inherited ACLs. The server supplies owner,
    path and observed request fields. No relationship grant is implied."
   [owner path material]
-  (core/authenticate-local owner path material))
-
-;------------------------------------------------------------------------------ Layer 1
+  (locking local-credential-lock (core/authenticate-local owner path material)))
 
 (defn ^{:stratum 1} qualify
   "Derive one private snapshot for a trusted isolated test target. The harness

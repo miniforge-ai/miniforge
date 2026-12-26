@@ -55,8 +55,10 @@
   (checker/activate
    {:revision 1 :limits {:depth 1 :fan-out 3 :work 12}
     :sets {[:example/read 1] {:kind :sandbox/environment :allow #{:sandbox/read}
-                              :includes #{} :own #{} :deny #{}}}
+                              :includes #{} :own #{} :deny #{}}
+           [:example/block 1] {:kind :sandbox/environment :allow #{} :includes #{} :own #{} :deny #{:sandbox/read}}}
     :bindings {[tenant issuer "developers"] [{:project project :set [:example/read 1]}]
+               [tenant secondary "blocked"] [{:project project :set [:example/block 1]}]
                [tenant secondary "developers"] [{:project (random-uuid) :set [:example/read 1]}]}}))
 
 (def ^{:stratum 1} environment
@@ -253,16 +255,23 @@
         source [secondary subject]
         trust (assoc (get-in enrollment [:sources [issuer subject]]) :require-current? false)
         config (assoc enrollment :sources {[issuer subject] trust
-                                            source (assoc trust :verification-keys {(protocol/key-id other) other})})
-        second-proof (assertion other (assoc facts :issuer secondary))
+                                            source (assoc trust :verification-keys {(protocol/key-id other) other}
+                                                          :allowed #{"blocked"})})
+        deny (assoc facts :issuer secondary :groups #{"blocked"})
         live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
         cached (assoc-in live [:sources source :confirmed-for] (random-uuid))
         elevated (assoc facts :elevated-until 119)
-        check (fn [seen claims]
-                (let [proof (assertion custody claims)]
-                  (federation/qualify evaluation config (-> seen (confirmed proof) (confirmed second-proof))
-                                      [second-proof proof])))]
-    (is (:snapshot (check cached facts)))
-    (is (anomaly/anomaly? (check cached elevated)))
-    (is (anomaly/anomaly? (check (update-in cached [:sources source] dissoc :confirmed-for) elevated)))
-    (is (:snapshot (check live elevated)))))
+        check (fn [id seen claims groups]
+                (let [a (assertion custody claims) b (assertion other groups)]
+                  (federation/qualify id config (-> seen (confirmed a) (confirmed b)) [b a])))
+        decision #(check-access (:snapshot %) (get-in config [:identity :identity/principal]) :sandbox/read environment)
+        next-id (random-uuid)
+        fresh (-> live (update :revision inc)
+                  (assoc-in [:sources source :watermark] 8)
+                  (assoc-in [:sources source :confirmed-for] next-id)
+                  (assoc-in [:sources [issuer subject] :confirmed-for] next-id))]
+    (is (:snapshot (check evaluation cached facts deny)))
+    (is (anomaly/anomaly? (check evaluation cached elevated deny)))
+    (is (anomaly/anomaly? (check evaluation (update-in cached [:sources source] dissoc :confirmed-for) elevated deny)))
+    (is (= :deny (decision (check evaluation live elevated deny))))
+    (is (= :allow (decision (check next-id fresh elevated (assoc deny :revision 8 :groups #{})))))))

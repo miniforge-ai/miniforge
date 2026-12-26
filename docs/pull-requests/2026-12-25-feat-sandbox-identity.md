@@ -23,7 +23,10 @@ meaning only within their enrolled source and the customer's reviewed policy.
   Compare OS principals using the runtime signing component's owner probe.
   The service must configure a protected or sticky JVM temporary directory.
   The service must protect parent directories and ACLs and bind the observed request.
-  Another process running as the same OS user can use the credential.
+  Use a single service JVM. Hold the same monitor for authentication and
+  rotation. Wrap every key change in `(locking federation/local-credential-lock ...)`.
+  Stop the service before external edits. The lock cannot exclude other
+  processes. Another process running as the same OS user can use the credential.
 - Authenticate through caller-identity. No Jobs run permissions accompany the key.
   The service still has to authorize the actual object and prevent request replay.
 - For isolated qualification, pin issuer and subject, tenant, audience, key custody
