@@ -163,6 +163,11 @@ apply, that a policy exempts the code, or that reviewers should not flag
 it, unless a rule or a file in the repository grants that exemption;
 then cite the file. Review rejects an exemption no file grants.
 
+An entry may ask for a note about your work: a \"simple vs easy\"
+comparison, the layers you used, where state is kept. Give that note in
+your reply, never in a comment or a docstring. A docstring tells the
+caller what the namespace or function does.
+
 ## Already-Implemented Response
 
 If the task is already fully implemented in the existing files provided to you,

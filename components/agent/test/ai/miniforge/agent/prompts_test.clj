@@ -77,6 +77,10 @@
    policy does not apply unless a repository file grants it."
   #"unless a rule or a file in the repository grants that exemption;\s+then cite the file")
 
+(def ^{:stratum 0} notes-go-in-the-reply
+  "Implementer text keeping a note a rule asks for out of the source."
+  #"Give that note in\s+your reply, never in a comment or a docstring")
+
 (def ^{:stratum 0} uncited-exemption-blocks
   "Reviewer text making an uncited exemption claim a blocking issue."
   #"is a\s+blocking issue unless it cites a rule or a repository file that grants\s+the exemption")
@@ -187,6 +191,11 @@
     (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
       (is (str/includes? system policy-rules-heading))
       (is (re-find policy-rules-precedence system)))))
+
+(deftest ^{:stratum 1} test-implementer-keeps-notes-a-rule-asks-for-out-of-the-source
+  (testing "given the implementer prompt → a note a rule asks for goes in the reply, not in a comment or docstring"
+    (is (re-find notes-go-in-the-reply
+                 (:prompt/system (prompts/load-prompt-data :implementer))))))
 
 (deftest ^{:stratum 1} test-prompts-require-a-source-for-any-exemption
   (testing "given the implementer prompt → it forbids claiming an exemption no repository file grants"
