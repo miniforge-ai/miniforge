@@ -335,6 +335,22 @@ returns the whole file, even when an earlier phase cached it cut. A
 deployment with a bad window value in its own implementer.edn now fails
 at startup.
 
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 634 of 600 lines; the last 149 fix two review findings in this PR's own change.
+
+1. `bb pr-budget` counts 634 reportable lines. Before the two later
+   review threads the PR had 485.
+2. The 149 lines are the eviction of truncated bodies an earlier phase
+   cached (Changes in Detail, item 5), with its tests in the context
+   server, the artifact session and projects/miniforge, and the
+   implementer prompt's re-read rule (item 9), with its test. Both fix
+   defects in this PR's own change: without them the implementer could
+   still read a cut body as the whole file, and its prompt told it not to
+   read the files a shed left out. A separate PR would merge this one
+   with both open.
+3. Each commit stays under the 200-line commit budget.
+
 ## Related Issues/PRs
 
 1. Part 2 of the implementer context-budget series, stacked on part 1
