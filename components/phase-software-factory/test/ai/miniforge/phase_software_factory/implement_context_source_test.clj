@@ -34,6 +34,7 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase-software-factory.implement :as implement]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
+   [ai.miniforge.phase-software-factory.implement-probes-config :as probes-config]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.release-executor.interface :as release-executor]
@@ -60,12 +61,14 @@
 
 (defn- ^{:stratum 0} host-git-at
   "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
-   files hash to BLOBS. A nil for either is a git that fails."
-  [head blobs]
+   files hash to BLOBS and whose porcelain status is STATUS, clean by
+   default. A nil for any is a git that fails."
+  [head blobs & {:keys [status] :or {status ""}}]
   (fn [_worktree-path & args]
     (case (first args)
       "rev-parse"   head
       "hash-object" blobs
+      "status"      status
       nil)))
 
 (defn- ^{:stratum 0} capsule
@@ -190,7 +193,9 @@
             `release-executor/local-git-env`, which drops it"
     (let [seen (atom nil)]
       (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
-                    shell/sh (fn [& args] (reset! seen args) {:exit 0 :out (str host-sha "\n")})]
+                    shell/sh (fn [& args]
+                               (reset! seen args)
+                               {:exit 0 :out (if (some #{"status"} args) "" (str host-sha "\n"))})]
         (is (= host-sha (impl-context/host-head "/host/worktree")))
         (is (= {"PATH" "/usr/bin"} (second (drop-while #(not= :env %) @seen))))))))
 
@@ -227,7 +232,23 @@
   (testing "given a capsule with uncommitted changes, which holds more than its commit → the capsule"
     (is (= :capsule (source host-sha (capsule (atom []) host-sha " M src/a.clj\n")))))
   (testing "given a capsule exec that throws → the capsule"
-    (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {}))))))))
+    (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {})))))))
+  (testing "given a host worktree with a tracked file changed, which its map and
+            index would count → the capsule"
+    (with-redefs [impl-context/host-git (host-git-at host-sha nil :status " M src/b.clj")]
+      (is (= :capsule (impl-context/context-source
+                       (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))))))
+
+(deftest ^{:stratum 2} test-a-capsule-git-probe-runs-within-its-configured-deadline
+  (let [opts (atom [])
+        exec (fn [_executor _env-id _command o]
+               (swap! opts conj o)
+               {:ok? true :data {:exit-code 124 :stdout ""} :timed-out? true})]
+    (testing "given probes stopped at their deadline → the capsule, so implement goes on without a pack"
+      (is (= :capsule (source host-sha exec))))
+    (testing "given the same → each probe asked for implement-probes.edn's deadline"
+      (is (seq @opts))
+      (is (every? #(= (:implement/capsule-git-timeout-ms probes-config/probes) (:timeout-ms %)) @opts)))))
 
 (deftest ^{:stratum 2} test-a-pack-whose-files-differ-from-the-capsule-s-is-not-used
   (let [calls (atom [])
@@ -278,6 +299,12 @@
       (is (= [:interrupted true]
              (outcome #(with-redefs [shell/sh (fn [& _] (interrupt))]
                          (impl-context/host-head "/host/worktree"))))))
+    (testing "given a capsule exec that returns a result with the thread's interrupt
+              flag set, as the command transport does → the interrupt propagates"
+      (is (= [:interrupted true]
+             (outcome #(source host-sha (fn [& _]
+                                          (.interrupt (Thread/currentThread))
+                                          {:ok? false :error {:message "interrupted"}}))))))
     (testing "given a capsule exec or a host git that throws an Error → it propagates"
       (is (thrown? StackOverflowError (source host-sha (fn [& _] (throw (StackOverflowError.))))))
       (is (thrown? StackOverflowError (with-redefs [shell/sh (fn [& _] (throw (StackOverflowError.)))]

@@ -30,6 +30,7 @@
    [ai.miniforge.phase.interface.gate :as phase-gate]
    [ai.miniforge.phase.interface.task-base :as task-base]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
+   [ai.miniforge.phase-software-factory.implement-probes-config :as probes-config]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.implement-verify-output :as verify-output]
    [ai.miniforge.agent.interface :as agent]
@@ -203,11 +204,18 @@
 
 (defn ^{:stratum 0} capsule-git
   "The trimmed output of COMMAND, a git command line, run in CAPSULE's
-   checkout (`capsule-checkout/capsule-target`), or nil when it exits
-   non-zero or throws."
+   checkout (`capsule-checkout/capsule-target`) within
+   :implement/capsule-git-timeout-ms, or nil when it exits non-zero, runs
+   past that deadline or throws."
   [{:keys [execute-fn executor env-id workdir]} command]
   (try+
-    (let [result (execute-fn executor env-id command {:workdir workdir})]
+    (let [result (execute-fn executor env-id command
+                             {:workdir    workdir
+                              :timeout-ms (:implement/capsule-git-timeout-ms probes-config/probes)})]
+      ;; The command transport returns a cancelled run's interrupt as a
+      ;; result, with the thread's flag set, instead of throwing it.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
       (when (zero? (get-in result [:data :exit-code] 1))
         (str/trim (get-in result [:data :stdout] ""))))
     ;; An Error, or a cancelled run's interrupt, even as the cause of the
@@ -266,9 +274,12 @@
 
 (defn ^{:stratum 1} host-head
   "The commit the host worktree at `worktree-path` is checked out at, or
-   nil when git cannot say."
+   nil when a tracked file there differs from it or git cannot say. The
+   pack reads only the commit's tracked files (`repo-index/build-index`
+   lists HEAD's tree), so an untracked file does not count."
   [worktree-path]
-  (not-empty (host-git worktree-path "rev-parse" "HEAD")))
+  (when (= "" (host-git worktree-path "status" "--porcelain" "--untracked-files=no"))
+    (not-empty (host-git worktree-path "rev-parse" "HEAD"))))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
@@ -352,8 +363,10 @@
    either way (`resolve-existing-files`); the pack gives it the repository
    map, index and search. Its host worktree is a placeholder, cut on the
    host from a branch the host may not have, so the pack is built there
-   only when it is at the commit the capsule's clean checkout is at; a
-   commit either side cannot read counts as not equal."
+   only when both are clean at the same commit; a commit either side
+   cannot read counts as not equal. The map and index count lines in
+   files the pack does not hold, so a host file that differs from the
+   commit counts too."
   [ctx worktree-path]
   (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
     (let [capsule-commit (capsule-head capsule)
