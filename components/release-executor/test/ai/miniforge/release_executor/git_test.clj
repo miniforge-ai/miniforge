@@ -573,6 +573,22 @@
       (is (not (:success? result)))
       (is (empty? gh-argvs)))))
 
+(deftest ^{:stratum 1} find-pr-takes-only-the-push-repositorys-pr-test
+  (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tfalse\n"
+        found  (fn [url-reply]
+                 (with-redefs [shell/run-bounded (fn [argv _opts]
+                                                   (is (= (pr-lookup/lookup-argv "mf/x") argv))
+                                                   (git-out listed))
+                               process/shell     (fn [_opts & args]
+                                                   (is (= pr-lookup/push-url-argv (vec args)))
+                                                   url-reply)]
+                   (get-in (git/find-pr! "/tmp/wt" "mf/x" nil) [:pr :pr-number])))]
+    (testing "given a newer PR from another fork's branch of that name → the push repository's"
+      (is (= 7 (found (git-out "git@github.com:o/r.git\n"))))
+      (is (= 9 (found (git-out "git@github.com:forker/r.git\n")))))
+    (testing "given no origin → the base repository's"
+      (is (= 7 (found no-origin))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;;-------------------------------------------------- real-git round-trip

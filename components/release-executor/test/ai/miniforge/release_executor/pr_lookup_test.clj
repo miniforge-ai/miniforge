@@ -24,22 +24,55 @@
 
 (deftest ^{:stratum 0} parse-lookup-test
   (testing "no PRs"
-    (is (nil? (pr-lookup/parse-lookup "")))
-    (is (nil? (pr-lookup/parse-lookup nil))))
+    (is (nil? (pr-lookup/parse-lookup "o:mf/x" "")))
+    (is (nil? (pr-lookup/parse-lookup "o:mf/x" nil))))
   (testing "one PR"
     (is (= {:pr-number 7 :pr-url "https://github.com/o/r/pull/7" :pr-state "OPEN"
             :pr-head-sha "abc"}
-           (pr-lookup/parse-lookup "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\n"))))
+           (pr-lookup/parse-lookup "o:mf/x" "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\to\tfalse\n"))))
   (testing "open before merged before closed, newest first within a state"
     (is (= 9 (:pr-number (pr-lookup/parse-lookup
-                          (str "10\thttps://x/pull/10\tCLOSED\n"
-                               "9\thttps://x/pull/9\tMERGED\n"
-                               "8\thttps://x/pull/8\tMERGED\n")))))
+                          "o:mf/x"
+                          (str "10\thttps://x/pull/10\tCLOSED\ta\to\tfalse\n"
+                               "9\thttps://x/pull/9\tMERGED\tb\to\tfalse\n"
+                               "8\thttps://x/pull/8\tMERGED\tc\to\tfalse\n")))))
     (is (= 3 (:pr-number (pr-lookup/parse-lookup
-                          (str "5\thttps://x/pull/5\tCLOSED\n"
-                               "3\thttps://x/pull/3\tOPEN\n"))))))
+                          "o:mf/x"
+                          (str "5\thttps://x/pull/5\tCLOSED\ta\to\tfalse\n"
+                               "3\thttps://x/pull/3\tOPEN\tb\to\tfalse\n"))))))
   (testing "lines that are not a PR are ignored"
-    (is (nil? (pr-lookup/parse-lookup "warning: something\nabc\tdef\tOPEN\n")))))
+    (is (nil? (pr-lookup/parse-lookup "o:mf/x" "warning: something\nabc\tdef\tOPEN\n")))))
+
+(deftest ^{:stratum 0} parse-lookup-takes-only-the-heads-own-pr-test
+  (let [line   (fn [n state login fork?]
+                 (str n "\thttps://github.com/o/r/pull/" n "\t" state "\tsha-" n "\t" login "\t" fork? "\n"))
+        ours   (line 5 "CLOSED" "o" false)
+        forked (line 9 "OPEN" "forker" true)
+        lost   (line 8 "OPEN" "" true)
+        found  (fn [head output] (:pr-number (pr-lookup/parse-lookup head output)))]
+    (testing "given other forks' open PRs beside the head's closed one → the head's"
+      (is (= 5 (found "o:mf/x" (str forked lost ours))))
+      (is (= 5 (found "O:mf/x" (str forked lost ours))) "GitHub ignores the case of a login")
+      (is (= 5 (found "mf/x" (str forked lost ours))) "a head that names no owner is the base repository's"))
+    (testing "given a release pushed to a fork → that fork's PR, not the base repository's"
+      (is (= 9 (found "forker:mf/x" (str forked lost ours)))))
+    (testing "given only other forks' PRs → nil"
+      (doseq [head ["o:mf/x" "mf/x"]]
+        (is (nil? (found head (str forked lost))) head)))
+    (testing "given a line without its head's owner → nil"
+      (doseq [head ["o:mf/x" "mf/x"]]
+        (is (nil? (found head "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\n")) head)))))
+
+(deftest ^{:stratum 0} lookup-argv-reads-every-prs-owner-test
+  (let [argv (pr-lookup/lookup-argv "mf/x")
+        flag (fn [f] (second (drop-while #(not= f %) argv)))]
+    (is (= "mf/x" (flag "--head")))
+    (is (= "all" (flag "--state")))
+    (testing "other forks' PRs cannot push the branch's own past the limit"
+      (is (= (str Integer/MAX_VALUE) (flag "--limit"))))
+    (testing "each line ends with the head's owner and whether it is a fork"
+      (is (re-find #"headRepositoryOwner,isCrossRepository$" (flag "--json")))
+      (is (re-find #"\.headRepositoryOwner\.login, \.isCrossRepository\] \| @tsv$" (flag "--jq"))))))
 
 (deftest ^{:stratum 0} open-url-test
   (let [ours   "https://github.com/o/r/pull/7\to\tfalse"

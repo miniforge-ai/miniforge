@@ -531,6 +531,25 @@
         (is (clojure.string/includes? cmd "--title"))
         (is (clojure.string/includes? cmd "--base main"))))))
 
+(deftest ^{:stratum 2} find-pr-takes-only-the-push-repositorys-pr-test
+  (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tfalse\n"
+        gh?    #(clojure.string/includes? (cmd-str %) "gh pr list")
+        find!  (fn [url-reply]
+                 (let [[exec cmds] (create-mock-executor
+                                    :responses {(cmd-str pr-lookup/push-url-argv) url-reply
+                                                "gh pr list" (exit-0 listed)})]
+                   [(sandbox/find-pr! exec "env-1" "mf/x" {}) @cmds]))]
+    (testing "given a newer PR from another fork's branch of that name → the push repository's"
+      (is (= 7 (get-in (first (find! (exit-0 "git@github.com:o/r.git\n"))) [:pr :pr-number])))
+      (is (= 9 (get-in (first (find! (exit-0 "git@github.com:forker/r.git\n"))) [:pr :pr-number]))))
+    (testing "given no push URL to read → the base repository's"
+      (is (= 7 (get-in (first (find! {:exit-code 2 :stdout "" :stderr "error: No such remote"})) [:pr :pr-number]))))
+    (testing "given a push URL lookup stopped at its deadline → that failure, gh not run"
+      (let [[r cmds] (find! {:exit-code 124 :stdout "" :stderr "timed out"})]
+        (is (not (:success? r)))
+        (is (:timed-out? r))
+        (is (not-any? gh? cmds))))))
+
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
   (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))
         open    (fn [branch-reply]
