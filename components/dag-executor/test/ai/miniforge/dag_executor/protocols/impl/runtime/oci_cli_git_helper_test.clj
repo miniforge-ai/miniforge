@@ -116,6 +116,8 @@
     (let [s    helper-settings/default-settings
           argv (vec (git-helper/run-argv kind s helper digest 90000))]
       (testing (str "given " (name kind) " → its own network, user and private ipc, nothing mounted")
+        (is (every? string? argv) "each argument is one string, as the runtime CLI takes it")
+        (is (= "--pull=never" (nth argv 2)))
         (is (= "c1-git-net" (flag-value argv "--network")))
         (is (= "10001:10001" (flag-value argv "--user")))
         (is (= "ai.miniforge.launch-attempt=a1" (flag-value argv "--label")))
@@ -138,14 +140,14 @@
            (take-last 3 (git-helper/run-argv :podman helper-settings/default-settings helper digest nil))))))
 
 (deftest ^{:stratum 1} test-the-helpers-git-must-be-one-that-checks-a-bundles-objects
-  (testing "given git 2.53 or newer → no refusal"
-    (doseq [out ["git version 2.53.0\n" "git version 2.54.0 (Apple Git-157)\n" "git version 3.0.1\n"]]
+  (testing "given git 2.56 or newer → no refusal"
+    (doseq [out ["git version 2.56.1\n" "git version 2.57.0 (Apple Git-157)\n" "git version 3.0.1\n"]]
       (is (nil? (git-helper/version-refusal (version-result out 0))) out)))
   (testing "given an older git, a failed exec, or output naming no version → refused, naming the floor"
-    (doseq [r [(version-result "git version 2.43.7\n" 0) (version-result "git version 2.53.0\n" 1)
+    (doseq [r [(version-result "git version 2.55.2\n" 0) (version-result "git version 2.56.1\n" 1)
                (version-result "sh: git: not found\n" 0) (result/err :exec-failed "no")]]
       (is (= :git-helper/git-too-old (get-in (git-helper/version-refusal r) [:error :code])) (pr-str r))
-      (is (str/includes? (get-in (git-helper/version-refusal r) [:error :message]) "2.53")))))
+      (is (str/includes? (get-in (git-helper/version-refusal r) [:error :message]) "2.56")))))
 
 (deftest ^{:stratum 1} test-the-gate-refuses-a-helper-image-not-pinned-by-digest
   (testing "given a digest → passes; given a tag → refused by the security gate"
@@ -179,7 +181,7 @@
 
 (deftest ^{:stratum 2} test-a-launch-starts-the-helper-and-checks-its-git
   (testing "given a git that checks bundles → network, run, version check; ok with the helper"
-    (let [[r calls] (launch-with nil 0 "git version 2.53.0\n")]
+    (let [[r calls] (launch-with nil 0 "git version 2.56.1\n")]
       (is (= (result/ok helper) r))
       (is (= [:ensure :digest :network :run :exec] (steps calls)))
       (is (= :git-helper (second (first calls))))
@@ -187,7 +189,7 @@
 
 (deftest ^{:stratum 2} test-a-failed-launch-removes-what-it-made
   (testing "given the capsule's uid → refused before any runtime call"
-    (let [[r calls] (launch-with {:uid (registry/default :podman :uid)} 0 "git version 2.53.0\n")]
+    (let [[r calls] (launch-with {:uid (registry/default :podman :uid)} 0 "git version 2.56.1\n")]
       (is (= :git-helper/shared-uid (get-in r [:error :code])))
       (is (empty? calls))))
   (testing "given a git older than the floor → the helper and its network are removed"
@@ -196,7 +198,7 @@
       (is (= [:ensure :digest :network :run :exec :remove :remove-network] (steps calls)))
       (is (= [[:remove "a1"] [:remove-network "c1-git-net"]] (take-last 2 calls)))))
   (testing "given a run that fails → removed, and its error names the container"
-    (let [[r calls] (launch-with nil 125 "git version 2.53.0\n")]
+    (let [[r calls] (launch-with nil 125 "git version 2.56.1\n")]
       (is (= :git-helper/start-failed (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "c1-git"))
       (is (= [:ensure :digest :network :run :remove :remove-network] (steps calls))))))

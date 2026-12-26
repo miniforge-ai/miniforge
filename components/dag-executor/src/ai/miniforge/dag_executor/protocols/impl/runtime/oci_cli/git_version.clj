@@ -32,10 +32,11 @@
    fetch from a bundle that checks the bundle's objects
    (transfer.fsckObjects): 2.43.7 fetched a bundle holding a tree entry
    named .git, or a commit whose author has no email, and 2.53.0 refused
-   both."
+   both. The floor is the git the helper's image pins, 2.56.1
+   (Dockerfile.git-helper)."
   {:credentials [2 31]
    :merge       [2 33]
-   :bundle-fsck [2 53]})
+   :bundle-fsck [2 56]})
 
 (defn ^{:stratum 0} version
   "The [major minor] of the git `version-result`, the exec result of

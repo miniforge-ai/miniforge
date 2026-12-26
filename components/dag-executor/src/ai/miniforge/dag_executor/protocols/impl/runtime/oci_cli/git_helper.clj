@@ -128,9 +128,9 @@
   [kind settings helper digest time-limit-ms]
   (let [{:keys [uid gid home memory cpus pids-limit]} settings
         [entrypoint & args] (launch/keep-alive-command time-limit-ms)]
-    (concat ["run" "-d"]
-            (registry/flag kind :no-pull)
-            ["--name" (:container helper)
+    (concat ["run" "-d"
+             (registry/flag kind :no-pull)
+             "--name" (:container helper)
              "--label" (str container/attempt-label "=" (:attempt helper))
              "--network" (:network helper)
              "--ipc=private"
