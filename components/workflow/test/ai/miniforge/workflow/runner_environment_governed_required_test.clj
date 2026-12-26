@@ -24,7 +24,7 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config]
-   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
    [ai.miniforge.workflow.runner-environment :as env]
    [ai.miniforge.workflow.runner-preparation :as sut]))
 
@@ -37,7 +37,6 @@
    pre-acquired environment, or the stub's ::stop."
   [opts]
   (with-redefs [config/user-config-requires-governed? (constantly true)
-                dag/executor-type                     :type
                 env/dag-executor-fns                  (fn [] (throw (ex-info "stop" {:anomaly/category ::stop})))]
     (try
       (let [[acquired _] (sut/acquire-environment {:workflow/id "wf-1"} {} (merge {:repo-path "."} opts))]
@@ -47,14 +46,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} local-runs-are-refused-when-governed-is-required-test
-  (testing "a run with no mode, or :local, is refused before acquisition"
+(deftest ^{:stratum 1} test-local-runs-are-refused-when-governed-is-required
+  (testing "given no mode, or :local → refused before acquisition"
     (doseq [mode [nil :local]]
       (is (= :anomalies/forbidden (acquire {:execution-mode mode})) (pr-str mode))))
-  (testing "a run handed a pre-acquired executor is refused unless it is governed and in a capsule"
-    (is (= :anomalies/forbidden (acquire {:execution-mode :local :executor {:type :docker} :environment-id "e"})))
-    (is (= :anomalies/forbidden (acquire {:execution-mode :governed :executor {:type :worktree} :environment-id "e"}))
+  (testing "given a pre-acquired executor → refused unless the run is governed and the executor a capsule"
+    (is (= :anomalies/forbidden (acquire {:execution-mode :local :executor (env-fixtures/task-executor :docker)
+                                          :environment-id "e"})))
+    (is (= :anomalies/forbidden (acquire {:execution-mode :governed :executor (env-fixtures/task-executor :worktree)
+                                          :environment-id "e"}))
         "a host worktree executor paired with :governed still runs on the host")
-    (is (= ::reused (acquire {:execution-mode :governed :executor {:type :docker} :environment-id "e"}))))
-  (testing "a governed run passes the check and goes on to acquire its capsule"
+    (is (= ::reused (acquire {:execution-mode :governed :executor (env-fixtures/task-executor :docker)
+                              :environment-id "e"}))))
+  (testing "given :governed → the check passes and the run goes on to acquire its capsule"
     (is (= ::stop (acquire {:execution-mode :governed})))))
