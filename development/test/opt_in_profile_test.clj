@@ -41,6 +41,7 @@
     "components/sandbox-lifecycle"
     "components/sandbox-data"
     "components/sandbox-admin" "components/sandbox-definition" "components/relation-checker" "components/agent-worker" "components/caller-identity"
+    "components/identity-federation"
     "components/job-contract" "components/job-run" "components/job-runner" "components/job-runner-environment" "components/job-service"
     "components/sandbox-admission"
     "components/job-store" "components/worker-model" "bases/worker-model-http" "bases/job-service-http"})

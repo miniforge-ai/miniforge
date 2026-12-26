@@ -34,6 +34,7 @@
                                               "agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness"
                                               "sandbox-admin" "sandbox-definition" "relation-checker" "agent-worker"
+                                              "identity-federation"
                                               "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "sandbox-admission"
