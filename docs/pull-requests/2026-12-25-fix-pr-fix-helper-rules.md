@@ -94,7 +94,9 @@ added this check; this PR is its rule layer, split out to keep each PR under 600
       lookups resolve to different files resolves to none. `test-git-reads-the-owner-execute-bit`: a file counts for
       git's lookup only with its owner execute bit.
 2. `fix-helpers-test` on the JVM, with `*warn-on-reflection*` on and no warning in `fix-helpers`: 6 tests, 189
-   assertions, no failures or errors; the slowest test took 100 ms. Under babashka: 6 tests, 189 assertions passed.
+   assertions, no failures or errors. The first test run in a fresh JVM took 100 ms, which includes the namespace's
+   first read of its rules and cold file-system calls. Three passes in one JVM, the second in reverse order: that test
+   took 100, 17 and 14 ms, and every other test 34 ms or less. Under babashka: 6 tests, 189 assertions passed.
 3. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 40 mutants,
    all killed, run on this PR's first three commits, before its pre-push review fixes, which only add refusals, test
    vectors and the tests' names; the merge of main changes neither `fix_helpers.clj` nor its test: shell syntax not
