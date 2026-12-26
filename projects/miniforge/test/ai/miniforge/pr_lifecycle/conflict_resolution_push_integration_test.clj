@@ -165,6 +165,21 @@
           (is (= :push-failed (refusal (resolve! repo resolution!) (git! worktree "rev-parse" "HEAD"))))
           (is (= later (on-origin repo))))))))
 
+(deftest ^{:stratum 2} a-hook-in-the-config-is-refused-before-the-gates-test
+  (testing "given a hook that the checkout's config has defined since the resolution's commit → the push is refused, and the gates' own git commands did not run it"
+    (with-conflict base-file
+      (fn [{:keys [base worktree pr] :as repo}]
+        (let [marker   (str (fs/path base "hook-ran"))
+              resolver (fn [worktree]
+                         (let [sha (resolution! worktree)]
+                           (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
+                           (git! worktree "config" "hook.marker.event" "post-index-change")
+                           sha))
+              result   (resolve! repo resolver)]
+          (is (= :push-failed (refusal result (git! worktree "rev-parse" "HEAD"))))
+          (is (not (fs/exists? marker)))
+          (is (= (:pr/head-sha pr) (on-origin repo))))))))
+
 (deftest ^{:stratum 2} no-hook-runs-for-the-push-test
   (testing "given a pre-push and a reference-transaction hook in the checkout → neither runs"
     (with-conflict base-file

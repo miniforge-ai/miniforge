@@ -85,12 +85,14 @@
    measure from `base`, one of the parents, so they read what the commit
    adds to it. The push (`store-push/push!`) takes effect only while
    origin's branch is at commit `expected`. A commit that is refused, or
-   whose push fails, stays in `worktree-path`.
+   whose push fails, stays in `worktree-path`. No gate runs, and nothing
+   is pushed, while the checkout's config defines a hook.
    Returns dag/ok {:commit-sha :branch}, or dag/err :unexpected-parents,
    :fix-rejected or :push-failed."
   [{:keys [worktree-path sha parents base branch expected logger]}]
   (let [env    (release/local-git-env)
-        pushed (dag/when-let-ok [_               (check-parents worktree-path env sha parents)
+        pushed (dag/when-let-ok [_               (fix-stage/check-hooks worktree-path)
+                                 _               (check-parents worktree-path env sha parents)
                                  {changes :data} (check-files worktree-path env base sha logger)]
                  (let [other-parents (map #(vector git-object/commit-type-name %) (remove #{base} parents))
                        objects       (into (:objects changes) other-parents)]

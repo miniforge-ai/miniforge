@@ -26,6 +26,8 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
       parent the caller names as the base.
    3. Origin takes the push only while the branch is at the commit the caller expects.
    4. A refused or failed commit stays in the worktree. The error names it.
+   5. It refuses at the start while the checkout's git config defines a hook (git 2.54
+      and later). The gates run git too, and the push's own check comes after them.
 2. `conflict_resolution/push.clj` is new and holds `push-resolution!`, moved out of
    `conflict_resolution/git.clj`. It pushes the commit the resolver returned, not HEAD.
    1. That commit must be the merge of the PR's base commit into the PR's head commit.
@@ -40,24 +42,27 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
 5. The checked push sets `push.negotiate`. The base branch may move on while the agent
    works. Git then has to ask origin whether it has the commit that was merged.
 6. `conflict-resolution.git/rev-parse` is removed. Only the old push used it.
+7. `release-executor` exports `config-hooks-failure`, the check its push already makes.
+   `fix-stage/check-hooks` calls it for code that runs git before the push.
 
 ## Testing Plan
 
 1. `conflict_resolution_push_integration_test.clj`, new, in `projects/miniforge/test`:
-   6 tests on real repositories.
+   7 tests on real repositories.
    1. A resolution is pushed, both when the base is where it was and when it moved on.
    2. A resolution is pushed when the base already holds a credential-shaped line.
    3. A resolution that adds a credential is refused, and the error does not repeat it.
    4. An extra commit, a merge of another commit, and no commit are each refused.
    5. A PR branch that moved on origin is not overwritten.
-   6. No hook of the checkout runs.
+   6. No hook of the checkout runs. One that its git config defines is refused before the
+      gates run.
 2. `conflict_resolution_test.clj`: the resolver's commit is the one handed to the push.
 3. The fix loop's own push tests pass unchanged, apart from the one call to
    `write-store!`.
-4. Nine changes to the code each made a new test fail: no negotiation, no parent check,
+4. Ten changes to the code each made a new test fail: no negotiation, no parent check,
    no gates, hooks left on, the head commit left out of the store, one parent marked
-   shallow, a lease on whatever origin has, the checkout measured from the base, and the
-   base's texts not given to the gates.
+   shallow, a lease on whatever origin has, the checkout measured from the base, the
+   base's texts not given to the gates, and no check of the config before them.
 
 ## Deployment Plan
 
@@ -69,8 +74,8 @@ Merge to main. No configuration changes.
    does, this path ends with `:no-conflicts-detected` and pushes nothing.
 2. A PR whose own changes fail a gate gets no resolution pushed, even when the
    resolution is clean.
-3. The commit itself is made by `workflow/merge-resolution`, which runs git with the
-   checkout's hooks on, apart from those `--no-verify` skips.
+3. The commit itself is made by `workflow/merge-resolution`. It turns the hooks directory
+   off since #3418, but not a hook that git config defines.
 
 ## Related Issues/PRs
 
