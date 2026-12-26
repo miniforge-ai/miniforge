@@ -22,7 +22,6 @@
    Fields the portal does not read are ignored."
   (:require
    [ai.miniforge.sandbox-admin.schema :as schema]
-   [malli.core :as m]
    [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -48,13 +47,14 @@
                    [:lifetimeSeconds pos-int?] [:data schema/Data] [:description {:optional true} :string]]]]])
 
 (def ^{:private true :stratum 0} ResolvedData
-  "A plan's data with the versions and digest N16 pins for its kind."
+  "A plan's data with the versions and digest N16 pins for its kind. A kind not
+   listed here is refused, because the portal could not show what it is."
   (let [pinned (fn [& fields] (into [:map [:kind :string]] fields))
         version [:string {:min 1}]]
     [:multi {:dispatch :kind}
      ["static" (pinned [:fixture version] [:schemaVersion version] [:sha256 schema/Digest])]
      ["synthetic" (pinned [:profile version] [:seed int?] [:schemaVersion version] [:generatorVersion version] [:clock schema/Time])]
-     [::m/default (pinned)]]))
+     ["empty" (pinned)]]))
 
 (def ^{:stratum 0} EnvironmentSummary
   [:map

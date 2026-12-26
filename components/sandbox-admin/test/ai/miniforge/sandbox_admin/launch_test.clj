@@ -56,6 +56,8 @@
     (is (every? (partial browser/shows? (review)) ["Fixed dataset" "Fixture billing/baseline" "Schema version 7" baseline]))
     (swap! store update-in [:plan :data] dissoc :sha256)
     (is (= 502 (:status (review))) "a baseline nobody can identify is not offered")
+    (swap! store assoc-in [:plan :data] {:kind "import" :source "elsewhere"})
+    (is (= 502 (:status (review))) "nor is a kind of data the portal cannot describe")
     (swap! store assoc-in [:plan :data] {:kind "empty"})
     (is (browser/shows? (review) "Empty dataset"))))
 
