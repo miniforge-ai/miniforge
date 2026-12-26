@@ -16,15 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.format-test
-  "Tests for the format gate.
-
-   Regression coverage: `check-format` must return the canonical
-   `response/success` shape AND `gate/passed?` must accept it.
-   Earlier the gate machinery only checked `(:passed? result)` and
-   `response/success` produces `{:status :success}` with no `:passed?`
-   key, so every implement phase tripped a spurious :format failure
-   even when nothing was wrong. Both halves of that contract are
-   exercised here."
+  "Tests for the format gate: it formats nothing, and its canonical
+   `response/success` result reads as passed in the gate verdict and the
+   phase envelope (#2376)."
   (:require
    [ai.miniforge.gate.format :as format-gate]
    [ai.miniforge.gate.interface :as gate]
@@ -36,14 +30,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} check-format-returns-canonical-success
-  (testing "check-format returns response/success and gate/passed? accepts it"
-    (let [artifact {:code/files [{:path "src/foo.clj"}]}
-          result (format-gate/check-format artifact {})]
-      (is (response/success? result)
-          "check-format must return the canonical response/success shape")
-      (is (gate/passed? (assoc result :gate :format))
-          "gate/passed? must accept the canonical shape returned by check-format"))))
+(def ^{:stratum 0} changed-file-artifact
+  "An implement artifact naming one changed Clojure file."
+  {:code/files [{:path "src/foo.clj"}]})
 
 (deftest ^{:stratum 0} passing-format-gate-allows-the-phase-envelope
   (testing "the phase envelope reads check-format's result as passed (#2376):
@@ -53,3 +42,18 @@
       (is (:passed? checks))
       (is (= :allow (:envelope/decision envelope)))
       (is (empty? (:envelope/reasons envelope))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} check-format-returns-canonical-success
+  (testing "check-format returns response/success and gate/passed? accepts it"
+    (let [result (format-gate/check-format changed-file-artifact {})]
+      (is (response/success? result)
+          "check-format must return the canonical response/success shape")
+      (is (gate/passed? (assoc result :gate :format))
+          "gate/passed? must accept the canonical shape returned by check-format"))))
+
+(deftest ^{:stratum 1} test-format-gate-formats-nothing
+  (testing "given a changed file → the check reports no output and the gate has no repair to run"
+    (is (= {} (:output (format-gate/check-format changed-file-artifact {}))))
+    (is (nil? (:repair (gate/get-gate :format))))))

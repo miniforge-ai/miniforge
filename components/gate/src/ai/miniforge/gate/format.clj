@@ -25,5 +25,10 @@
    :check       check-format
    :repair      nil})
 
-;; Gate registration
 (registry/register-gate! :format)
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (check-format {:code/files [{:path "src/foo.clj"}]} {})
+  ;; => {:status :success, :output {}, ...}
+  :leave-this-here)
