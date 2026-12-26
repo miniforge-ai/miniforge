@@ -109,6 +109,12 @@ found itself. A caller's own `:execution/timed-out-before-start`, with
 no `:run-time-limit` in its opts, still got the warning, though the run
 starts no phase. It now checks both.
 
+Its review of e904e035d5 asked for the API surface class of the
+functions this PR exports (thread 5062562751, API-001). They are class 1,
+an internal domain boundary: Clojure values and EDN, called in-process.
+The docstrings of `workflow.interface` and `workflow.interface.pipeline`
+now say so.
+
 ## Changes in Detail
 
 | File | Change |
@@ -130,6 +136,7 @@ starts no phase. It now checks both.
 | `docs/configuration.md` | "Timeouts and budgets" lists a governed run's time limit and the two ways to set it. |
 | `cli/workflow_runner/sandbox_test.clj` | The deadline reaches the capsule's env-config; with a deadline no image is built first; a deadline passed before setup, or an acquisition failing after it, gives the timeout; a failure before it is a sandbox error; a governed spec run gives its capsule and `run-pipeline` the same deadline. |
 | `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing, and gives no egress warning with or without a `:run-time-limit`. |
+| `workflow/interface.clj`, `workflow/interface/pipeline.clj` | Each namespace docstring declares API surface class 1 (API-001). |
 
 ### Known limits
 

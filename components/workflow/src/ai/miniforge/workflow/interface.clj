@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.interface
-  "Canonical public boundary for the workflow component.
+  "API surface class 1 (internal domain boundary): Clojure values and EDN,
+   called in-process. Canonical public boundary for the workflow component.
    Public API groups live under ai.miniforge.workflow.interface.* namespaces,
    while this namespace remains the Polylith entrypoint."
   (:require

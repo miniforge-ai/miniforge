@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.interface.pipeline
-  "Interceptor-pipeline workflow APIs."
+  "API surface class 1 (internal domain boundary): Clojure values and EDN,
+   called in-process. Interceptor-pipeline workflow APIs."
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.redaction.interface :as redaction]
