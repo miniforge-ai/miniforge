@@ -10,6 +10,22 @@
   :artifact-session/session-files-in-checkout
   "the executor put them in the checkout ({dir}), which the agent can change"
 
+  ;; Context budget (context-budget.clj, N12 §5): the :agent/prompt-size
+  ;; event's text.
+  :context-budget/prompt-size
+  "{role} prompt ~{estimated} est tokens / window {window}"
+
+  :context-budget/prompt-size-shed
+  "{role} prompt ~{estimated} est tokens / window {window} (shed to manifest)"
+
+  ;; Planner pre-flight bail (planner.clj): the prompt does not fit the
+  ;; model's context window, so no request is sent.
+  :planner/context-overflow-after-shed
+  "Planner prompt exceeds the model's context window even after shedding inlined file bodies to a manifest"
+
+  :planner/context-overflow-nothing-to-shed
+  "Planner prompt (spec + system) exceeds the model's context window; no inlined files to shed"
+
   ;; Reviewer scope-bound verdict — missing scope at dispatch time.
   ;; Raised when no scope signal can be resolved from the review task; spec
   ;; authors must declare `:spec/intent {:scope [...]}` or callers must

@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.phase-software-factory.capsule-checkout-test
+  "A governed run reads implement's files from the capsule's checkout, each
+   cut to a byte cap. The capsule's capped read (`gate/capsule-file-head`)
+   is stubbed with one that reads a map, as `head -c` would; its shell is
+   covered by the gate's tests and `capsule_checkout_shell_integration_test`."
+  (:require
+   [ai.miniforge.context-pack.interface :as context-pack]
+   [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as sut]
+   [ai.miniforge.phase-software-factory.implement-context :as impl-context]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} stubbed-ctx
+  "A governed run's context. Its execute-fn is never called: the capped
+   read is stubbed."
+  {:execution/mode            :governed
+   :execution/execute-fn      (fn [& _] (throw (ex-info "the capsule's exec is stubbed" {})))
+   :execution/executor        :executor
+   :execution/environment-id  "env-1"
+   :execution/worktree-path   "/host/worktree"
+   :execution/capsule-workdir "/workspace"})
+
+(defn- ^{:stratum 0} with-capsule-files
+  "Call `f` with `gate/capsule-file-head` reading `files` ({path content})
+   as `head -c` of the cap and one byte would, and an atom of the caps it
+   was called with."
+  [files f]
+  (let [caps (atom [])]
+    (with-redefs [gate/capsule-file-head (fn [_ctx path max-bytes]
+                                           (swap! caps conj max-bytes)
+                                           (when-let [text (get files path)]
+                                             (subs text 0 (min (count text) (inc max-bytes)))))]
+      (f caps))))
+
+(defn- ^{:stratum 0} repeated
+  "`n` copies of the character `c`, as a string."
+  [n c]
+  (apply str (repeat n c)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-file-past-the-byte-cap-is-read-and-kept-only-to-the-cap
+  (let [cap    (sut/max-bytes-per-file)
+        target (sut/capsule-target stubbed-ctx "/host/worktree")]
+    (with-capsule-files {"big.clj" (repeated (* 3 cap) "x") "fits.clj" (repeated cap "y")}
+      (fn [caps]
+        (testing "given the default cap → the most files read at the cap fit the implement budget"
+          (is (pos? cap))
+          (is (<= (* cap (:max-files phase/file-context-limits))
+                  (* (context-pack/phase-budget :implement) context-pack/chars-per-token))))
+        (testing "given a file past the cap → read with the cap, the cap kept, truncated"
+          (is (= [{:path "big.clj" :content (repeated cap "x") :truncated? true :lines 1}]
+                 (sut/load-files-in-scope target ["big.clj"] {})))
+          (is (= [cap] @caps)))
+        (testing "given a file of exactly the cap → kept whole, not truncated"
+          (is (= [false cap]
+                 ((juxt :truncated? (comp count :content))
+                  (first (sut/load-files-in-scope target ["fits.clj"] {}))))))
+        (testing "given a cap in opts → it replaces the default"
+          (reset! caps [])
+          (is (= "xxx" (:content (first (sut/load-files-in-scope target ["big.clj"] {:max-bytes-per-file 3})))))
+          (is (= [3] @caps)))))))
+
+(deftest ^{:stratum 1} test-a-governed-implement-reads-its-files-from-the-capsule-within-the-cap
+  (let [cap      (sut/max-bytes-per-file)
+        pack     {:existing-files [{:path "src/a.clj" :content "pack"}]}
+        existing #(mapv (juxt :path :content :truncated?)
+                        (impl-context/resolve-existing-files % pack "/host/worktree" ["src/a.clj" "src/big.clj"]))]
+    (with-capsule-files {"src/a.clj" "edited" "src/big.clj" (repeated (inc cap) "x")}
+      (fn [caps]
+        (testing "given a governed run → the capsule's files, each cut to the cap; the pack unread"
+          (is (= [["src/a.clj" "edited" false] ["src/big.clj" (repeated cap "x") true]]
+                 (existing stubbed-ctx)))
+          (is (= [cap cap] @caps)))
+        (testing "given a host run → the pack, and the capsule unread"
+          (reset! caps [])
+          (is (= [["src/a.clj" "pack" nil]] (existing (dissoc stubbed-ctx :execution/mode))))
+          (is (empty? @caps)))))))

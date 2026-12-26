@@ -50,7 +50,7 @@
         stream (es/create-event-stream {:sinks []})
         out (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                           workflow/read-checkpoint-manifest (fn [_] manifest)
-                          context/create-llm-client (fn [_ _ _] :llm-client)
+                          context/create-llm-client (constantly :llm-client)
                           es/create-event-stream (constantly stream)
                           supervisory/attach! (fn [_] nil)
                           correlator/attach! (fn [_] nil)
