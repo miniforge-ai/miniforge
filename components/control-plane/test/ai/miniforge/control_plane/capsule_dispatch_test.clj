@@ -39,6 +39,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} finished [authority owner]
+  (let [{:keys [record current! observe!] :as entry} (target authority owner)
+        host (assoc (current!) :retained-pod-uids #{(:pod-uid record)})
+        pod (capsule/exited-pod (:pod (observe!)) "containerd://first")
+        live (-> (observe!)
+                 (assoc :pod pod)
+                 (assoc-in [:job "status"] {"conditions" [{"type" "Failed" "status" "True"}] "failed" 1}))
+        listing {"kind" "PodList" "apiVersion" "v1" "metadata" {"resourceVersion" "27"} "items" [pod]}]
+    (assoc entry :current! (constantly host) :observe! (constantly live) :list-pods! (constantly listing))))
+
 (defn- ^{:stratum 1} check-owner-change! [change]
   (let [{:keys [host owner action] :as context} (fixture/setup)
         {:keys [record current! observe!] :as entry} (target host owner)
@@ -98,7 +108,9 @@
     (doseq [[inventory expected] [[nil :inventory-unavailable] [{} {}]]]
       (let [calls (atom [])
             execute! (controller context inventory calls)]
-        (is (= expected (:containment/dispatch (execute! action))))
+        (let [result (execute! action)]
+          (is (= expected (:containment/dispatch result)))
+          (is (= expected (:containment/exits result))))
         (is (= [:local :audit] @calls))))))
 
 (deftest ^{:stratum 1} test-each-control-gets-its-own-current-preconditions
@@ -151,5 +163,35 @@
 (deftest ^{:stratum 2} test-host-ownership-is-read-again-even-when-provider-state-is-unchanged
   (check-owner-change! #(assoc-in % [:host :attempt :workflow/attempt-id] (random-uuid)))
   (check-owner-change! #(update-in % [:host :reservation :capsule/generation] inc)))
+
+(deftest ^{:stratum 2} test-no-exit-reads-until-all-stops-have-been-tried
+  (let [{:keys [host owner action] :as context} (fixture/setup)
+        calls (atom [])
+        {:keys [list-pods!] :as entry} (finished host owner)
+        id (get-in entry [:record :capsule/id])
+        other (finished host owner)
+        second-id (get-in other [:record :capsule/id])
+        stop! (fn [_] (swap! calls conj :terminate) :submitted)
+        listing #(do (swap! calls conj :list) (list-pods!))
+        unavailable #(do (swap! calls conj :unavailable) (throw+ {:problem :unavailable}))
+        entries (array-map second-id (assoc other :terminate! stop! :list-pods! unavailable)
+                           id (assoc entry :terminate! stop! :list-pods! listing))
+        result ((controller context entries calls) action)]
+    (is (= [:local :audit :terminate :terminate :unavailable :list] @calls))
+    (is (= :submitted (get-in result [:containment/dispatch second-id :terminate!])))
+    (is (= :unconfirmed (get-in result [:containment/exits second-id :termination/status])))
+    (is (= :job-and-pods-exited (get-in result [:containment/exits id :termination/status])))
+    (is (= :fence/audit-unavailable (:fence/durable result)))))
+
+(deftest ^{:stratum 2} test-exit-evidence-cannot-cross-owner-or-capsule-boundaries
+  (let [{:keys [host owner] :as context} (fixture/setup)
+        calls (atom [])
+        entry (assoc (finished host owner) :list-pods! #(swap! calls conj :list))
+        id (get-in entry [:record :capsule/id])]
+    (doseq [[request key] [[context (random-uuid)] [(fixture/setup) id]]]
+      (reset! calls [])
+      (let [result ((controller request {key entry} calls) (:action request))]
+        (is (= [:local :audit] @calls))
+        (is (= :unconfirmed (get-in result [:containment/exits key :termination/status])))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-dispatch-test))

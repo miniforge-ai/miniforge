@@ -15,7 +15,8 @@
             [ai.miniforge.context-pack.factory :as factory]
             [ai.miniforge.context-pack.builder :as builder]
             [ai.miniforge.context-pack.budget :as budget]
-            [ai.miniforge.context-pack.config :as config]))
+            [ai.miniforge.context-pack.config :as config]
+            [ai.miniforge.context-pack.tokens :as tokens]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -85,6 +86,10 @@
   factory/->pack-context)
 
 ;; Budget queries
+(def ^{:stratum 0} chars-per-token
+  "The characters a budget counts as one token."
+  tokens/chars-per-token)
+
 (defn ^{:stratum 0} phase-budget
   "Get the configured token budget for a phase."
   [phase]
