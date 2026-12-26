@@ -111,12 +111,17 @@
 (deftest ^{:stratum 1 :integration true} test-factory-setup-stops-before-model-refresh
   (let [tool (get-in (runner @fixture) [:policy :catalog/ripgrep])
         calls (atom [])]
-    (letfn [(stop! [settings _] (swap! calls conj settings) (fail-worker!))]
+    (letfn [(stop! [settings _] (swap! calls conj settings) (fail-worker!))
+            (git! [_ & argv] (swap! calls conj argv) (fail-worker!))]
+      (with-redefs [operations/command! git!]
+        (is (thrown-with-msg? Exception #"worker" (operations/setup-factory!)))
+        (is (= [["git" "--no-lazy-fetch" "rev-parse" "--verify" "HEAD"]] @calls)))
+      (reset! calls [])
       (with-redefs [operations/command! (fn [_ program & _] (swap! calls conj program))
                     search/prepare! stop!
                     p/shell (fn [& args] (swap! calls conj args))]
         (is (thrown? Exception (operations/setup-factory!)))
-        (is (= ["npm" tool] @calls))))))
+        (is (= ["git" "npm" tool] @calls))))))
 
 (deftest ^{:stratum 1 :integration true} test-inspector-can-write-only-the-socket-directory
   (with-redefs [fs/which stub-binary fs/canonicalize identity]
@@ -161,18 +166,29 @@
     (is (= (conj (mapv #(vector % nil) (:catalog/prepare policy))
                  [(:catalog/worker policy) true] (:verification @fixture)) @observed))))
 
-(deftest ^{:stratum 1 :integration true} test-factory-uses-the-issued-signing-socket
-  (let [issued "fixture.sock"
-        settings (runner @fixture)
+(deftest ^{:stratum 1 :integration true} test-retry-inputs-end-at-the-factory-invocation
+  (let [{:keys [retry-id proposal execution setup runner]} @fixture
+        issued "fixture.sock"
+        env {"RUNNER_TEMP" (:job runner) "PATH" "/bin" "GH_TOKEN" "fixture"}
+        child (assoc env "SSH_AUTH_SOCK" issued)
+        retry (assoc env "OSS_RETRY_ID" retry-id)
+        proposed (assoc retry "OSS_RETRY_PROPOSAL" proposal)
         calls (atom [])]
     (letfn [(configure! [args] (swap! calls conj args) issued)
-            (launch! [opts & args] (swap! calls conj [(:extra-env opts) args]))]
+            (launch! [opts & args] (swap! calls conj [(:env opts) args]))]
       (with-redefs [operations/configure! configure! p/shell launch!]
-        (isolation/execute-worker! (:job settings))))
-    (let [[setup [env args]] @calls]
-      (is (= (:setup @fixture) setup))
-      (is (= {"SSH_AUTH_SOCK" issued} env))
-      (is (= (:execution @fixture) args)))))
+        (doseq [input [env retry (assoc retry "OSS_RETRY_PROPOSAL" "") proposed]]
+          (reset! calls [])
+          (isolation/execute-worker! input)
+          (let [expected (cond-> execution
+                           (= input proposed) (conj "--retry-id" retry-id "--proposal-sha" proposal))]
+            (is (= [setup [child expected]] @calls))))
+        (reset! calls [])
+        (doseq [bad [(dissoc proposed "OSS_RETRY_ID")
+                     (assoc proposed "OSS_RETRY_ID" "--output")
+                     (assoc proposed "OSS_RETRY_PROPOSAL" "--source")]]
+          (is (thrown? Exception (isolation/execute-worker! bad))))
+        (is (empty? @calls))))))
 
 (deftest ^{:stratum 1 :integration true} test-inspector-removed-on-startup-and-worker-failure
   (fs/with-temp-dir [root {}]

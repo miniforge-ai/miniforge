@@ -443,6 +443,13 @@
     (let [opts (#'dag-orch/task-sub-opts {})]
       (is (not (contains? opts :checkpoint/root))))))
 
+(deftest ^{:stratum 0} test-task-sub-opts-inherits-parent-policy-packs
+  (testing "given a run with its own policy packs → the task's gates evaluate the same ones"
+    (doseq [packs [[{:pack/id "embedder-pack"}] []]]
+      (is (= packs (:policy-packs (dag-orch/task-sub-opts {:policy-packs packs}))))))
+  (testing "given a run with none → key absent, the gates use the shipped standards pack"
+    (is (not (contains? (dag-orch/task-sub-opts {}) :policy-packs)))))
+
 (deftest ^{:stratum 0} test-task-sub-opts-inherits-parent-repo-path
   (testing "given a parent run with a repo path → the task's worktree is cut from that repository"
     (let [opts (dag-orch/task-sub-opts {:execution/opts {:repo-path "/tmp/spec-repo"}})]

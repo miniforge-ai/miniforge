@@ -191,6 +191,7 @@
   :env/acquisition-failed   "Environment acquisition failed: {error}"
   :env/governed-required    "Refused: the config requires governed execution ([:execution :require-governed?]), and workflow {workflow-id} would run locally. DAG child tasks, resumed runs and other runs that do not carry the governed mode are refused too."
   :env/network-access-local-only "Refused: workflow {workflow-id} runs governed, and its LLM client gives the Codex agent network access ([:llm :codex :network-access?] is true). That setting applies to local runs only."
+  :env/not-an-executor     "Refused: workflow {workflow-id} was handed an :executor that is not a TaskExecutor ({executor}). Its phases could not run or persist their work through it."
   :env/skip-conflict        "Refused: workflow {workflow-id} was asked to run without an execution environment (:skip-environment?), but {option} needs one."
   :env/release-failed       "Environment release failed: {error}"
   :env/open-egress          "Governed capsule {capsule} has open egress: its network is not restricted, so it can reach any host."

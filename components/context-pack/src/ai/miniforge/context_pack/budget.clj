@@ -6,16 +6,18 @@
 
    Layer 1 — depends on config (Layer 0) and factory (Layer 0)."
   (:require [ai.miniforge.context-pack.config :as config]
-            [ai.miniforge.context-pack.factory :as factory]))
+            [ai.miniforge.context-pack.factory :as factory]
+            [ai.miniforge.context-pack.tokens :as tokens]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Token estimation
 (defn ^{:stratum 0} estimate-tokens
-  "Estimate token count for a string (~4 chars per token)."
+  "Estimate token count for a string (`tokens/chars-per-token` chars per
+   token)."
   [s]
   (if (string? s)
-    (int (Math/ceil (/ (count s) 4)))
+    (int (Math/ceil (/ (count s) tokens/chars-per-token)))
     0))
 
 (defn ^{:stratum 0} would-exceed?
