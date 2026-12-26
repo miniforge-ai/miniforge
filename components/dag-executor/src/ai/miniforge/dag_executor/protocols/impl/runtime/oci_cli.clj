@@ -44,7 +44,8 @@
     :refer [default-acquisition-timeout-ms removing-unless-ok without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! config-checked-exec recorded-remote refused-credential
-            remote-credential-env with-git-credentials workspace-exec-fn workspace-opts]]
+            remote-credential-env remote-repository with-git-credentials workspace-exec-fn
+            workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
             exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
@@ -197,16 +198,22 @@
                              ;; warning, host-mount review) on the environment record.
                              gate-warnings (get-in gate-result [:data :security/warnings])
                              gate-review   (get-in gate-result [:data :security/review])
+                             remote     (recorded-remote env-config clone-url workdir)
+                             repository (remote-repository (:https-url remote))
                              ;; :egress/open? says whether the capsule can reach any
                              ;; host, for the governed open-egress warning
-                             ;; (N11-delta-2 EG.41).
+                             ;; (N11-delta-2 EG.41). Untrusted code writes the
+                             ;; workspace, so release runs its gh commands outside
+                             ;; it (:gh/outside-workspace?), against the recorded
+                             ;; remote's :repository.
                              metadata (cond-> (merge (get create-result :data {})
                                                       bootstrap-metadata
-                                                      {:egress/open? (open-egress? descriptor launch-plan)})
+                                                      {:egress/open? (open-egress? descriptor launch-plan)
+                                                       :gh/outside-workspace? true})
+                                        repository   (assoc :repository repository)
                                         image-digest (assoc :image-digest image-digest)
                                         (seq gate-warnings) (assoc :security/warnings gate-warnings)
-                                        (seq gate-review)   (assoc :security/review gate-review))
-                             remote   (recorded-remote env-config clone-url)]
+                                        (seq gate-review)   (assoc :security/review gate-review))]
                          (when remote
                            (some-> git-remotes (swap! assoc container-name remote)))
                          ;; The record is returned to callers, so it carries the
@@ -237,10 +244,11 @@
             (let [opts (with-git-credentials opts cred-env git-count)]
               (if (proto/credentialed? opts)
                 ;; Untrusted code writes the workspace's config, and git reads
-                ;; it with the credential in its environment: check it first.
-                (config-checked-exec exec! command opts
-                                     (some-> git-remotes deref (get-in [environment-id :clone-url]))
-                                     git-count)
+                ;; it with the credential in its environment: check it first,
+                ;; in the recorded workspace and where the command runs.
+                (let [remote (some-> git-remotes deref (get environment-id))]
+                  (config-checked-exec exec! command opts (or (:workdir remote) (:workdir opts))
+                                       (:clone-url remote) git-count))
                 (exec! command opts)))))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))

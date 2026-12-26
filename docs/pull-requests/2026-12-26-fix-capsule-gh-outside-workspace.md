@@ -1,0 +1,129 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(dag-executor): record where an OCI capsule's workspace is, and its repository
+
+## Overview
+
+This PR is stacked on PR #3444, which is stacked on PR #3440 and
+PR #3387. It records what release needs to run its gh commands in an
+OCI capsule outside the workspace. The release-executor PR stacked on
+this one uses it.
+
+1. Acquire records the capsule's workdir with its git remote
+   (`recorded-remote`).
+2. The environment metadata gains `:gh/outside-workspace? true` and
+   `:repository`, the recorded remote's `host/owner/repo`
+   (`remote-repository`). A remote that is not
+   `https://<host>/<owner>/<repo>`, with an optional `.git`, gives no
+   `:repository`. The repository part holds letters, digits, `.`, `_`
+   and `-`, and may start with any of them, as `.github` and `-r` do;
+   `.` and `..` name no repository and give none.
+3. The config check before a credentialed command (`config-checked-exec`)
+   reads the config of the workspace and of the directory the command
+   runs in. It lists the recorded workspace's config, then, when the
+   command runs elsewhere, that directory's, and refuses the command if
+   either listing refuses. A directory in no repository, whose listing
+   has nothing in a scope the capsule can write, passes
+   (`outside-repository?`); a repository there, such as one nested in
+   the workspace, is checked as the workspace is. With no workspace recorded, it lists where the command
+   runs, as before.
+
+## Motivation
+
+In an OCI capsule the task's code writes the workspace. Release's gh
+commands will run outside it, in a directory with no repository, so the
+repository has to come from the executor. The config check must still
+list the workspace's config for a credentialed command run elsewhere,
+and the config of the directory the command runs in.
+
+## Changes in Detail
+
+| File | Change |
+|------|--------|
+| `oci_cli.clj` | Acquire's metadata gains `:gh/outside-workspace?` and `:repository`; `execute!` passes the recorded workdir to the config check. |
+| `oci_cli/capsule_git.clj` | New `remote-repository`; `recorded-remote` and `config-checked-exec` take the workdir; `config-checked-exec` also lists the command's own directory when that differs; `workspace-exec-fn` passes its own. |
+| `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir; new `writable`, and `outside-repository?`, true for a listing with nothing in a scope the capsule can write. |
+| `oci_cli_capsule_config_test.clj` | New `test-the-config-is-checked-in-the-workspace-and-where-the-command-runs`; the listing-opts test uses the new arity. |
+| `oci_cli_security_gate_test.clj` | New `test-an-acquire-says-gh-runs-outside-the-workspace-against-its-repository` and `test-a-recorded-remote-names-its-repository-in-gh-s-form`; the recorded-remote test expects the workdir. |
+| `capsule_config_integration_test.clj` | The recorded remote carries the workdir, as acquire records it; a command in a directory in no repository runs, and one in a nested repository that sets a key outside the allowlist is refused. |
+
+## Testing Plan
+
+Run with a temporary `MINIFORGE_HOME` and a CI-like git config
+(`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`).
+
+1. New tests: a command in a nested repository that sets a key outside
+   the allowlist, or sets no origin, is refused after the workspace's
+   listing and the nested one's; a command in the workspace gets one
+   listing and runs; a command in a directory in no repository gets
+   both listings and runs; with no workspace recorded, one listing runs
+   where the command runs; acquire's metadata with and without a repo URL;
+   `remote-repository` for accepted and refused URLs, including a
+   repository that starts with `.` or `-`, and `.` and `..`.
+2. The dag-executor namespaces this touches and their neighbours, and
+   the Podman project test of the config check, which now also runs a
+   command in a directory in no repository and one in a nested
+   repository.
+3. Mutants, each run and restored in one JVM.
+4. clj-kondo reports nothing on the changed files, and
+   `bb lint:stratum-files` passes on them.
+
+### Results
+
+1. Nine namespaces, 226 tests, 0 failures, 0 errors:
+   `oci-cli-test` 82, `oci-cli-security-gate-test` 39,
+   `interface-test` 33, `executor-test` 26,
+   `oci-cli-capsule-config-test` 20, `kubernetes-job-creation-test` 13,
+   `oci-cli-fake-runtime-test` 9, `oci-cli-safe-workdir-test` 3,
+   `capsule-config-integration-test` 1. The Podman test took 3868 ms
+   and left no `mf-capsule-config-` container. Each new test took 5 ms
+   or less.
+2. Six mutants, each caught and restored: the listing taking the
+   command's workdir; `execute!` passing only the command's workdir;
+   `execute!` passing only the recorded one; no
+   `:gh/outside-workspace?`; `remote-repository` returning nil; the
+   recorded remote without its workdir.
+3. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
+
+After the second review's fixes (the second listing, and repository
+names), with #3444's head 439bda61c0 merged:
+
+1. Thirteen namespaces, 340 tests, 1619 assertions, 0 failures, 0
+   errors: `oci-cli-test` 83, `release-executor.sandbox-test` 47,
+   `oci-cli-security-gate-test` 39, `interface-test` 33,
+   `workspace-test` 27, `executor-test` 26,
+   `release-executor.core-sandbox-test` 25,
+   `oci-cli-capsule-config-test` 20, `capsule-merge-test` 14,
+   `kubernetes-job-creation-test` 13, `oci-cli-fake-runtime-test` 9,
+   `oci-cli-safe-workdir-test` 3 and `capsule-config-integration-test`
+   1. The Podman test took 5047 ms and left no `mf-capsule-config-`
+   container. Each new or changed test took under 1 ms.
+2. Twelve mutants, each caught and restored: the six above, and no
+   second listing; a second listing in the workspace too; a directory
+   in no repository never passing; one passing whatever it lists in a
+   scope the capsule can write; the former repository pattern; `.` and
+   `..` accepted as repositories.
+
+## Deployment Plan
+
+No configuration change. Until the release-executor PR stacked on this
+one lands, nothing reads the new metadata.
+
+## Related Issues/PRs
+
+1. PR #3387: the config check and the locks before a credentialed
+   command.
+2. PR #3444: persist and restore run through the same check. This PR is
+   stacked on it.
+
+## Checklist
+
+1. [x] Apache header present on the changed Clojure files.
+2. [x] No new user-facing text.
+3. [x] stratum-lint passes on the changed files without warn mode.
+4. [x] The new tests take under 100 ms and stay in the component.
+5. [x] Results recorded above.
