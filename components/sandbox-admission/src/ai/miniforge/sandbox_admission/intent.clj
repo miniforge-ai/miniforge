@@ -49,8 +49,7 @@
 
 (def ^{:stratum 1} Context
   [:map {:closed true}
-   [:principal tenancy/Principal] [:caller Reference]
-   [:session :uuid] [:checker fn?]
+   [:principal tenancy/Principal] [:caller Reference] [:session :uuid] [:checker fn?]
    [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:map-of :uuid :uuid]]]]
    [:targets {:optional true} [:map {:closed true} [:plan [:map [:project :uuid] [:definition :uuid] [:dataset :uuid]]]
                                [:project :map] [:definition :map] [:dataset :map]]]])

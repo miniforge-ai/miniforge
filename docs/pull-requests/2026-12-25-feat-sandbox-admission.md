@@ -23,7 +23,8 @@ Retries must preserve the operation ID and the remaining parent budget across re
 - Allow retries with the original key, version, reference and digest. Check the
   same human's current read access on the stored project before confirming or
   exposing conflicts. Reconnecting cannot transfer the session or repeat work.
-- Treat damaged and unreadable records as invisible even after contention.
+- Hide damaged, misplaced or unreadable records even after contention.
+  Keep write and confirmation diagnostics private.
   Only explicit absence allows insertion. Store pin failures remain distinct.
 - Checksum intents and accounts. Conditionally charge count, spend and slots
   per root, tenant and project. Cap claims at 64 including settlements.

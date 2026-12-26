@@ -38,29 +38,25 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} existing! [db k context request {:ledger/keys [entry] :as row}]
-  (if (and (not (anomaly/anomaly? row)) (access/readable? context entry))
-    (anomaly/let-ok [_ (store/confirm-entry! db k row)]
-      (if (= request (:request entry)) (select-keys entry [:operation-id]) (refusal :conflict :conflict)))
+  (if (and (not (anomaly/anomaly? row)) (access/readable? context entry) (= k (intent/key-for context (:request entry))))
+    (cond
+      (not= row (store/confirm-entry! db k row)) (refusal :unavailable :unavailable)
+      (= request (:request entry)) (select-keys entry [:operation-id])
+      :else (refusal :conflict :conflict))
     ;; Only a store-wide pin failure can distinguish this from an invisible record.
     (anomaly/let-ok [_ (store/store-identity! db false)] (refusal :not-found :refused))))
-
-(defn- ^{:stratum 1} insert! [db k context request]
-  (let [record (intent/queued context request)]
-    (if (access/creatable? context record)
-      (anomaly/let-ok [_ (store/write-entry! db k nil record)]
-        (select-keys record [:operation-id]))
-      (refusal :not-found :refused))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} record-create! [db context request]
-  ;; The interface already checked the store generation. Only an explicit
-  ;; absence allows insertion. A failed key lookup cannot establish access.
-  (let [k (intent/key-for context request)
-        stored (store/read-entry db k)]
-    (if (= store/absent stored)
-      (let [result (insert! db k context request)]
-        (if (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
-          (existing! db k context request (store/read-entry db k))
-          result))
-      (existing! db k context request stored))))
+  (let [k (intent/key-for context request) stored (store/read-entry db k)
+        record (when (= store/absent stored) (intent/queued context request))]
+    (cond
+      (nil? record) (existing! db k context request stored)
+      (not (access/creatable? context record)) (refusal :not-found :refused)
+      :else (let [result (store/write-entry! db k nil record)]
+              (cond
+                (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+                (existing! db k context request (store/read-entry db k))
+                (= {:ledger/revision 1} result) (select-keys record [:operation-id])
+                :else (refusal :unavailable :unavailable))))))

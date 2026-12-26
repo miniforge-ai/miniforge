@@ -36,8 +36,7 @@
             {:ledger/keys [entry revision]} (first (store/entries (:ledger (open))))
             reader (assoc context :snapshot (snapshot ["status"]))
             retry #(admission/record-create! (open) %1 %2)]
-        (is (uuid? (:operation-id result)))
-        (is (= #{:operation-id} (set (keys result))))
+        (is (and (uuid? (:operation-id result)) (= #{:operation-id} (set (keys result)))))
         (is (= [:sandbox/standalone :queued fx/objects] ((juxt :domain :phase :objects) entry)))
         (is (not-any? #(contains? entry %) [:workflow :grant :signed-identity]))
         (is (= 4 (count (set (map entry [:operation-id :task-id :environment-run :environment-task])))))
@@ -46,12 +45,10 @@
               revoked (assoc reader :snapshot (snapshot []))]
           (is (= :conflict (:anomaly/type (retry reader changed))))
           (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open)) revoked request))))
-          (is (= :not-found (:anomaly/type (retry revoked changed))))
-          (is (= :not-found (:anomaly/type (retry revoked request))))
+          (doseq [req [changed request]] (is (= :not-found (:anomaly/type (retry revoked req)))))
           (is (= (dissoc (retry revoked request) :anomaly/at)
                  (dissoc (retry revoked (assoc request :key "unused")) :anomaly/at))))
-        (let [reconnected (assoc reader :session (random-uuid))
-              impostor (random-uuid)
+        (let [reconnected (assoc reader :session (random-uuid)) impostor (random-uuid)
               changed (-> reconnected
                           (assoc-in [:principal :principal/id] impostor)
                           (assoc-in [:snapshot :controllers] {impostor fx/person}))]
@@ -138,8 +135,8 @@
           (is (anomaly/anomaly? (create (assoc-in owner [:targets k :id] (random-uuid)))))
           (is (anomaly/anomaly? (create (assoc-in owner [:targets k :creator] [:tenant (random-uuid)])))))
         (is (uuid? (:operation-id (create owner))))
-        (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open))
-                                                                  (assoc owner :snapshot (snapshot [])) request))))))))
+        (let [revoked (assoc owner :snapshot (snapshot []))]
+          (is (= :not-found (:anomaly/type (admission/record-create! (unconfirmed (open)) revoked request)))))))))
 
 (deftest ^{:stratum 0} replay-checks-generated-identifiers
   (with-store
@@ -147,12 +144,17 @@
       (let [db (open)
             created (admission/record-create! db context request)
             response #(dissoc (admission/record-create! (open) %1 %2) :anomaly/at)
-            revoked (assoc context :snapshot (snapshot []))
-            {:ledger/keys [key revision entry]} (first (store/entries (:ledger db)))]
+            revoked (assoc context :snapshot (snapshot [])) other (assoc request :key "unused")
+            {:ledger/keys [key revision entry] :as row} (first (store/entries (:ledger db)))
+            private! (fn [& _] (anomaly/anomaly :fault "Private" {:path "secret"}))
+            check #(admission/record-create! (instrument (assoc db :read! %1) private! private!) context %2)]
         (is (uuid? (:operation-id created)))
+        (is (= (response revoked request) (dissoc (check (constantly row) other) :anomaly/at)))
+        (doseq [req [request other]]
+          (is (= [:unavailable {}] ((juxt :anomaly/type :anomaly/data) (check store/read-entry req)))))
         (is (= 2 (:ledger/revision (store/write-entry! (:ledger db) key revision (assoc entry :operation-id (random-uuid))))))
         (is (= :not-found (:anomaly/type (response context request))))
-        (is (= (response revoked request) (response revoked (assoc request :key "unused"))))))))
+        (is (= (response revoked request) (response revoked other)))))))
 
 (deftest ^{:stratum 0} never-adopt-a-replacement-store
   (fx/with-replacement
