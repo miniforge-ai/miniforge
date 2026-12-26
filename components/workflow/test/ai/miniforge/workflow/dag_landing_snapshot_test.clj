@@ -167,4 +167,54 @@
           (is (thrown? java.io.IOException (landing-state/write-state! link state)))
           (is (nil? (content root "target.txt"))))))))
 
+(deftest ^{:stratum 1} test-a-restore-reads-nothing-beyond-a-link-above-a-path
+  (testing "given a directory replaced with a link to one holding an unreadable file where the
+            path's next directory was → nothing there is read, and the directory comes back"
+    (with-root
+      (fn [root]
+        (with-root
+          (fn [outside]
+            (write! root "dir/sub/file.txt" "inside\n")
+            (write! outside "sub" "outside\n")
+            (let [before (sut/snapshot root ["dir/sub/file.txt"])
+                  sub    (fs/path outside "sub")]
+              (fs/delete-tree (fs/path root "dir"))
+              (fs/create-sym-link (fs/path root "dir") outside)
+              (fs/set-posix-file-permissions sub "---------")
+              (try
+                ;; A process that reads every file (root) cannot see the case.
+                (when-not (fs/readable? sub)
+                  (is (= [] (sut/restore! root before)))
+                  (is (= "inside\n" (content root "dir/sub/file.txt"))))
+                (finally (fs/set-posix-file-permissions sub "rw-r--r--"))))))))))
+
+(deftest ^{:stratum 1} test-a-failed-read-leaves-its-path-and-the-rest-come-back
+  (testing "given a recorded file that can no longer be read and another the landing rewrote →
+            the other comes back, and the unreadable one is left as it is and returned"
+    (with-root
+      (fn [root]
+        (write! root "locked.txt" "locked\n")
+        (write! root "open.txt" "before\n")
+        (let [before (sut/snapshot root ["locked.txt" "open.txt"])
+              locked (fs/path root "locked.txt")]
+          (write! root "open.txt" "landed\n")
+          (fs/set-posix-file-permissions locked "---------")
+          (try
+            (when-not (fs/readable? locked)
+              (is (= ["locked.txt"] (sut/restore! root before)))
+              (is (= "before\n" (content root "open.txt")))
+              (is (= "---------" (fs/posix->str (fs/posix-file-permissions locked)))))
+            (finally (fs/set-posix-file-permissions locked "rw-r--r--")))))))
+  (testing "given a path that could not be read when it was recorded → it is returned, since
+            nothing can show it came back"
+    (with-root
+      (fn [root]
+        (write! root "locked.txt" "locked\n")
+        (let [locked (fs/path root "locked.txt")]
+          (fs/set-posix-file-permissions locked "---------")
+          (try
+            (when-not (fs/readable? locked)
+              (is (= ["locked.txt"] (sut/restore! root (sut/snapshot root ["locked.txt"])))))
+            (finally (fs/set-posix-file-permissions locked "rw-r--r--"))))))))
+
 (comment ::dag-landing-snapshot-test)

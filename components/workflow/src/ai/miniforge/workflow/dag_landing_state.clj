@@ -20,16 +20,32 @@
    a link, for `dag-landing-snapshot`."
   (:require
    [babashka.fs :as fs]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio ByteBuffer)
    (java.nio.file StandardOpenOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} no-follow
-  "Options that make a babashka.fs check read a link, not its target."
-  {:nofollow-links true})
+(defn ^{:stratum 0} kind-of
+  "FILE's kind, read without following a link: :link, :file, :dir,
+   :other or :absent. It reads no file's bytes."
+  [file]
+  (let [no-follow {:nofollow-links true}]
+    (cond
+      (fs/sym-link? file)               :link
+      (fs/regular-file? file no-follow) :file
+      (fs/directory? file no-follow)    :dir
+      (fs/exists? file no-follow)       :other
+      :else                             :absent)))
+
+(defn ^{:stratum 0} permissions-of
+  "FILE's POSIX permissions, read without following a link; nil on
+   Windows, which has none."
+  [file]
+  (when-not (fs/windows?)
+    (fs/posix-file-permissions file {:nofollow-links true})))
 
 (defn ^{:stratum 0} ancestors-of
   "The directories above PATH, a path relative to the checkout in git's
@@ -45,9 +61,10 @@
 
 (defn ^{:stratum 0} write-state!
   "Put STATE, an `own-state`, at FILE, where nothing is now: a file with
-   its bytes and permissions, a link, or a directory. Nothing for an
-   absent or other state. Each throws an IOException when something is
-   at FILE by then, a link included, so nothing is written through one."
+   its bytes and permissions, a link, or a directory. Nothing for any
+   other state. Each throws an IOException when
+   something is at FILE by then, a link included, so nothing is written
+   through one."
   [file {:keys [kind bytes permissions target]}]
   (case kind
     :file (do (fs/write-bytes file (.array ^ByteBuffer bytes)
@@ -61,33 +78,40 @@
 
 (defn ^{:stratum 1} own-state
   "What FILE holds now, without following a link: `{:kind :file :bytes
-   :permissions}`, `{:kind :link :target}`, `{:kind :dir}`, `{:kind
-   :absent}`, or `{:kind :other}` for anything else. The bytes are a
-   ByteBuffer, so two states with the same content are equal. Permissions
-   are nil on Windows, which has none."
+   :permissions}`, `{:kind :link :target}`, `{:kind :dir}`,
+   `{:kind :absent}`, or `{:kind :other}` for anything else. The bytes
+   are a ByteBuffer, so two states with the same content are equal.
+   Throws an IOException when a read fails."
   [file]
-  (cond
-    (fs/sym-link? file)               {:kind :link :target (str (fs/read-link file))}
-    (fs/regular-file? file no-follow) {:kind        :file
-                                       :bytes       (ByteBuffer/wrap (fs/read-all-bytes file))
-                                       :permissions (when-not (fs/windows?)
-                                                      (fs/posix-file-permissions file no-follow))}
-    (fs/directory? file no-follow)    {:kind :dir}
-    (fs/exists? file no-follow)       {:kind :other}
-    :else                             {:kind :absent}))
+  (let [kind (kind-of file)]
+    (case kind
+      :link {:kind :link :target (str (fs/read-link file))}
+      :file {:kind        :file
+             :bytes       (ByteBuffer/wrap (fs/read-all-bytes file))
+             :permissions (permissions-of file)}
+      {:kind kind})))
+
+(defn ^{:stratum 1} blocking-ancestor
+  "The kind of the shallowest directory above PATH, under ROOT, that is
+   not a real directory, :link or another kind; nil when each one is.
+   Each is checked in turn, from the shallowest, and none past the
+   first that is not."
+  [root path]
+  (some #(let [kind (kind-of (fs/path root %))] (when (not= :dir kind) kind))
+        (ancestors-of path)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} path-state
   "What PATH, relative to ROOT, holds now (`own-state`), read only through
    real directories: `{:kind :beyond-link}` when a directory above it in
-   the checkout is a link, and `{:kind :absent}` when one is missing or is
-   not a directory."
+   the checkout is a link, `{:kind :absent}` when one is missing or is
+   not a directory, and `{:kind :unreadable}` when a read fails."
   [root path]
-  (let [above (map #(own-state (fs/path root %)) (ancestors-of path))]
-    (cond
-      (some #(= :link (:kind %)) above)     {:kind :beyond-link}
-      (not-every? #(= :dir (:kind %)) above) {:kind :absent}
-      :else                                  (own-state (fs/path root path)))))
+  (case (blocking-ancestor root path)
+    :link {:kind :beyond-link}
+    nil   (try+ (own-state (fs/path root path))
+                (catch java.io.IOException _ {:kind :unreadable}))
+    {:kind :absent}))
 
 (comment ::dag-landing-state)

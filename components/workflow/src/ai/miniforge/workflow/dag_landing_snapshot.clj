@@ -31,14 +31,21 @@
 
 (defn ^{:stratum 0} clear!
   "Remove what PATH, under ROOT, holds now when it is not STATE: a file, a
-   link (not its target), or an empty directory. Nothing beyond a link or
-   for a missing path. An IOException, as for a directory with files in
-   it, leaves the path as it is."
+   link (not its target), or an empty directory. Nothing beyond a link,
+   or for a missing or unreadable path. An IOException, as for a
+   directory with files in it, leaves the path as it is."
   [root [path state]]
   (let [now (landing-state/path-state root path)]
-    (when-not (or (= state now) (#{:absent :beyond-link} (:kind now)))
+    (when-not (or (= state now)
+                  (#{:absent :beyond-link :unreadable} (:kind now)))
       (try+ (fs/delete (fs/path root path))
             (catch java.io.IOException _ nil)))))
+
+(defn ^{:stratum 0} restored?
+  "True when PATH, under ROOT, holds STATE now and it could be read."
+  [root [path state]]
+  (let [now (landing-state/path-state root path)]
+    (and (= state now) (not= :unreadable (:kind now)))))
 
 (defn ^{:stratum 0} snapshot
   "The `dag-landing-state/path-state` of each of PATHS, relative to ROOT,
@@ -54,18 +61,17 @@
    holds that it did not is removed, deepest first, so a directory the
    landing made is empty when it goes (`clear!`). Then each missing path
    is written, shallowest first, so its directories are back before it
-   (`dag-landing-state/write-state!`). Nothing is read or written through
-   a link. Returns the paths that do not hold their recorded state, which
-   may hold part of the landing; empty when every one came back."
+   (`dag-landing-state/write-state!`). Nothing is read or written
+   through a link, and an unreadable path is left as it is. Returns the
+   paths that do not hold their recorded state or could not be read,
+   which may hold part of the landing; empty when every one came back."
   [root snapshot]
-  (run! #(clear! root %) (sort-by (comp - landing-state/depth key) snapshot))
-  (doseq [[path state] (sort-by (comp landing-state/depth key) snapshot)]
-    (when (= :absent (:kind (landing-state/path-state root path)))
-      (try+ (landing-state/write-state! (fs/path root path) state)
-            (catch java.io.IOException _ nil))))
-  (into []
-        (comp (remove (fn [[path state]] (= state (landing-state/path-state root path))))
-              (map key))
-        (sort-by key snapshot)))
+  (let [deepest-first (sort-by (comp - landing-state/depth key) snapshot)]
+    (run! #(clear! root %) deepest-first)
+    (doseq [[path state] (sort-by (comp landing-state/depth key) snapshot)]
+      (when (= :absent (:kind (landing-state/path-state root path)))
+        (try+ (landing-state/write-state! (fs/path root path) state)
+              (catch java.io.IOException _ nil))))
+    (into [] (comp (remove #(restored? root %)) (map key)) (sort-by key snapshot))))
 
 (comment ::dag-landing-snapshot)
