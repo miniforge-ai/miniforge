@@ -20,9 +20,11 @@
    OCI capsule: the listing's parse, the allowlist, origin's URL, and the
    locks the command runs with."
   (:require
+   [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
-    :refer [recorded-clone-url]]
+    :refer [fake-token recorded-clone-url recorded-remote-executor]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as cc]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as git-cred]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
@@ -34,6 +36,8 @@
 (def ^{:stratum 0} ^:private planted
   "A value planted in refused entries. No refusal may hold it."
   "planted-value-4242")
+
+(def ^{:stratum 0} ^:private command ["git" "push"])
 
 (def ^{:stratum 0} ^:private failed-exit 128)
 
@@ -75,6 +79,46 @@
   "`listing-argv`'s execute! result for ENTRIES ([scope key value?])."
   [entries]
   (result/ok {:exit-code 0 :stdout (str/join (map #(apply entry %) entries))}))
+
+(def ^{:stratum 1} ^:private vectors
+  "Entries the capsule can write that a command with a credential must not
+   run with, each [label entry finding]."
+  [["an include" ["local" "include.path" planted] {:scope "local" :key "include.path"}]
+   ["a conditional include" ["local" "includeif.gitdir:/workspace/.path" planted]
+    {:scope "local" :key "includeif.gitdir:/workspace/.path"}]
+   ["a hooks path" ["local" "core.hookspath" planted] {:scope "local" :key "core.hookspath"}]
+   ["a config-defined hook" ["local" "hook.pre-push.command" planted]
+    {:scope "local" :key "hook.pre-push.command"}]
+   ["an fsmonitor" ["local" "core.fsmonitor" planted] {:scope "local" :key "core.fsmonitor"}]
+   ["an ssh command" ["local" "core.sshcommand" planted] {:scope "local" :key "core.sshcommand"}]
+   ["a credential helper" ["local" "credential.helper" planted] {:scope "local" :key "credential.helper"}]
+   ["a URL rewrite" ["local" "url.https://elsewhere.example/.insteadof" planted]
+    {:scope "local" :key "url.https://elsewhere.example/.insteadof"}]
+   ["a push URL" ["local" "remote.origin.pushurl" planted] {:scope "local" :key "remote.origin.pushurl"}]
+   ["an upload pack" ["local" "remote.origin.uploadpack" planted] {:scope "local" :key "remote.origin.uploadpack"}]
+   ["another remote" ["local" "remote.other.url" planted] {:scope "local" :key "remote.other.url"}]
+   ["a protocol allowed" ["local" "protocol.ext.allow" planted] {:scope "local" :key "protocol.ext.allow"}]
+   ["an extra header" ["local" "http.extraheader" planted] {:scope "local" :key "http.extraheader"}]
+   ["a submodule command" ["local" "submodule.s.update" planted] {:scope "local" :key "submodule.s.update"}]
+   ["a branch's push remote" ["local" "branch.main.pushremote" planted]
+    {:scope "local" :key "branch.main.pushremote"}]
+   ["a branch remote other than origin" ["local" "branch.main.remote" planted]
+    {:scope "local" :key "branch.main.remote"}]
+   ["a worktree-scope key" ["worktree" "core.hookspath" planted] {:scope "worktree" :key "core.hookspath"}]
+   ["a global-scope key" ["global" "core.pager" planted] {:scope "global" :key "core.pager"}]])
+
+(defn- ^{:stratum 1} execute
+  "execute! `command` with OPTS in the recorded remote's capsule, whose
+   workspace config listing answers LISTING. Returns the result and each
+   [command opts] the container was given."
+  [listing opts]
+  (let [execs (atom [])]
+    (with-redefs [git-cred/resolve-git-token  (fn [_url _opts] fake-token)
+                  oci-ctr/container-git-count (fn [_ _ _] 0)
+                  oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
+                                                (swap! execs conj [cmd o])
+                                                (if (= cc/listing-argv cmd) listing (result/ok {:exit-code 0})))]
+      [(proto/execute! (recorded-remote-executor) "c1" command opts) @execs])))
 
 (deftest ^{:stratum 1} test-the-listing-runs-without-the-commands-env
   (testing "given a command's opts with a credential in :env → the listing keeps its workdir and
@@ -155,5 +199,56 @@
   (testing "given a listing that did not run → its own error"
     (let [failed (result/err :exec-failed planted)]
       (is (= failed (cc/workspace-config-failure failed recorded-clone-url))))))
+
+(deftest ^{:stratum 2} test-a-credentialed-command-runs-only-after-a-clean-workspace-config
+  (let [hooked (listed (conj cloned ["local" "core.hookspath" planted]))]
+    (testing "given a key outside the allowlist, with either flag → refused, and only the listing ran"
+      (doseq [opts [{:git-credentials? true} {:credential-env? true :env {"GH_TOKEN" planted}}]]
+        (let [[r execs] (execute hooked opts)]
+          (is (= :workspace-config-refused (get-in r [:error :code])) (pr-str opts))
+          (is (= [cc/listing-argv] (map first execs))))))
+    (testing "given a clean config → the listing without the command's env, then the command with the locks"
+      (let [[r [[_ listing-opts] [cmd cmd-opts]]] (execute (listed cloned) {:credential-env? true
+                                                                             :env {"GH_TOKEN" planted}})]
+        (is (result/ok? r))
+        (is (not (contains? (:env listing-opts) "GH_TOKEN")))
+        (is (= command cmd))
+        (is (= planted (get-in cmd-opts [:env "GH_TOKEN"])))
+        (is (= "never" ((lock-of (:env cmd-opts)) "protocol.allow")))))
+    (testing "given neither flag → the command alone, with no listing"
+      (let [[r execs] (execute hooked {:env {"A" "1"}})]
+        (is (result/ok? r))
+        (is (= [command] (map first execs)))))))
+
+(deftest ^{:stratum 2} test-each-config-a-credential-must-not-run-with-refuses-the-command
+  (testing "given each entry outside the allowlist in a scope the capsule can write → refused, naming its scope and key"
+    (doseq [[label planted-entry finding] vectors]
+      (let [r (cc/workspace-config-failure (listed (conj cloned planted-entry)) recorded-clone-url)]
+        (is (= :workspace-config-refused (get-in r [:error :code])) label)
+        (is (= :entries (get-in r [:error :data :reason])) label)
+        (is (= [finding] (get-in r [:error :data :findings])) label)
+        (is (str/includes? (get-in r [:error :message]) (str (:scope finding) " " (:key finding))) label)))))
+
+(deftest ^{:stratum 2} test-a-refusal-never-holds-a-config-value
+  (testing "given every refused entry planted with one value → neither the text nor the data holds it"
+    (let [r (cc/workspace-config-failure (listed (into cloned (map second vectors))) recorded-clone-url)]
+      (is (result/err? r))
+      (is (not (str/includes? (pr-str r) planted))))))
+
+(deftest ^{:stratum 2} test-origin-must-be-the-clone-url-set-once
+  (let [without-origin (remove #(= "remote.origin.url" (second %)) cloned)
+        origin         {:scope "local" :key "remote.origin.url"}]
+    (testing "given no origin URL → refused, naming remote.origin.url"
+      (is (= [{:key "remote.origin.url"}]
+             (get-in (cc/workspace-config-failure (listed without-origin) recorded-clone-url) [:error :data :findings]))))
+    (testing "given another URL → refused, without the URL"
+      (let [r (cc/workspace-config-failure (listed (conj (vec without-origin) ["local" "remote.origin.url" planted]))
+                                           recorded-clone-url)]
+        (is (= [origin] (get-in r [:error :data :findings])))
+        (is (not (str/includes? (pr-str r) planted)))))
+    (testing "given the clone URL and a second URL → refused"
+      (is (= [origin] (get-in (cc/workspace-config-failure (listed (conj cloned ["local" "remote.origin.url" planted]))
+                                                           recorded-clone-url)
+                              [:error :data :findings]))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-capsule-config-test))

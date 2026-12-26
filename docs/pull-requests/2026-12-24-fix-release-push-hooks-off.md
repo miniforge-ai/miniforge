@@ -4,175 +4,184 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(release-executor): every credentialed capsule git command runs with hooks off
+# fix(dag-executor): a credentialed OCI command checks the workspace git config first
 
 ## Overview
 
-The release's capsule commands that ask the executor for git
-credentials (`:git-credentials? true`) are its pushes, its force pushes
-after writing the PR doc, its fetches and its `ls-remote`. When the
-executor resolved a credential for the recorded remote, the command ran
-with `core.hooksPath=/dev/null` (dag-executor's
-`git-credential-config`). When none resolved, it ran without that
-setting.
+In an OCI capsule, the OCI executor now checks the workspace's git
+config before a command that runs with a credential, and runs that
+command with fixed settings. Credentialed commands refuse a workspace
+config with keys outside the allowlist, and run with submodule
+recursion, other protocols and outside config turned off.
 
-Now `sandbox.commands/exec!` adds `core.hooksPath=/dev/null` to every
-command that asks for git credentials, whether or not one resolves. The
-entry is one more `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, numbered
-after any the command's env already holds (`git-env/hook-free-env`), so
-the push retry's token entries keep their place. With an env of nil,
-as a fetch with no token has, the entry is index 0 and the count 1.
+A command is credentialed when its opts carry `:git-credentials?` (the
+executor adds the recorded remote's credential) or `:credential-env?`
+(the caller put one in `:env`). `executor/credentialed?` reads both.
+The follow-up PR has the release set `:credential-env?` on each command
+it gives an `:env`.
 
-The OCI executor (`with-git-credentials`) keeps the command's entries
-beside its own. With a resolved credential, the credential's entries
-come first and the command's follow, renumbered after them
-(`combine-git-env`). With none, the command's entries are numbered after
-the container's. Either way the command's index 0 is moved, not
-overwritten. Two of main's dag-executor tests check this with a command
-entry at index 0, the place `hook-free-env` puts its entry in an env
-with none:
+Before such a command, `execute!` runs
+`git config --list --show-scope -z` in the workspace, within the call's
+deadline, with only the env of `capsule-git-config.edn` and not the
+command's own. `capsule-config/workspace-config-failure` reads the
+listing and returns, in place of the command:
 
-1. `execute-git-credentials-keeps-callers-git-config-test`
-   (`oci_cli_test.clj`): with a credential, the command's entry is kept
-   and is last, and the credential's `core.hooksPath` entry is there
-   too.
-2. `test-a-commands-own-git-config-follows-the-containers`
-   (`oci_cli_safe_workdir_test.clj`): with no credential, the command's
-   entries move to indexes 1 and 2, after the container's one entry.
+1. a `:workspace-config-refused` error when a scope the capsule can
+   write (local, worktree, global) sets a key outside the allowlist;
+   when origin's URL is not the one URL the workspace was cloned from;
+   when a branch's remote is not origin; when the listing exits non-zero
+   or is not in git's `-z` form; or when the executor recorded no clone
+   URL for the capsule.
+   The error's `:reason` is `:entries`, `:unreadable`, `:malformed` or
+   `:no-remote`. Its text and data name each entry's scope and key,
+   never a value, and never hold the listing's output.
+2. the listing's exit code with no output, when the call's deadline
+   stopped the listing, so the caller sees the timeout as for any
+   command.
+3. the listing's own error, when it did not run.
+
+A command that passes runs with `capsule-config/locked-env`: the lock
+entries of `capsule-git-config.edn`, numbered after the command's own
+so they apply last. They turn off submodule recursion and every
+protocol but https and the clone URL's own. Its env turns off outside
+config (`GIT_CONFIG_GLOBAL=/dev/null`, and `GH_CONFIG_DIR` at a path
+that does not exist) and git tracing.
+
+The allowlist, the locks and the env are data in one place,
+`capsule-git-config.edn`. The allowlist holds what `git clone` and the
+bootstrap's `git config user.*` write: `core.repositoryformatversion`,
+`core.filemode`, `core.bare`, `core.logallrefupdates`,
+`remote.origin.url`, `remote.origin.fetch`, `user.email`, `user.name`,
+and `branch.<name>.remote` and `branch.<name>.merge`. The system and
+command scopes are not checked: the capsule runs as uid 1000 on a
+read-only root, and the command scope is the executor's own env.
+
+This PR also takes out what the branch first added for the same path:
+`sandbox.git-env/hook-free-env`, its tests and the task-image git
+version guard. The release's `exec!` is back to main's.
 
 ## Motivation
 
-Copilot's review of PR #3368 (thread 5055286457) pointed at this path.
-It is main's code: PR #3368 adds a source for the release's token, not
-this path.
+Copilot's review of PR #3368 (thread 5055286457) pointed at the
+release's credentialed capsule git commands. The first version of this
+PR set `core.hooksPath=/dev/null` on them. This version checks the
+workspace config in the executor, so every credentialed OCI command
+gets the check, whichever caller runs it.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `release_executor/sandbox/git_env.clj` (new) | `hook-free-env`. Its own namespace, so `exec!`'s namespace keeps its layers. |
-| `release_executor/sandbox/commands.clj` | `exec!` applies `hook-free-env` when opts ask for `:git-credentials?`. |
-| `sandbox_test.clj` | New `credentialed-commands-run-with-hooks-off-test`. |
-| `core_pipeline_test.clj` | New `pr-doc-force-pushes-run-with-hooks-off-test`. |
-| `hook_free_env_integration_test.clj` (new, project test) | A real `git push` with the env runs no hook. |
-| `image_git_version_test.clj` (new) | A guard on the git of each task image a release push runs in, read from its Dockerfile's base. |
+| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols and the env. |
+| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `workspace-config-failure`, `locked-env`. |
+| `runtime/oci_cli.clj` | `execute!` runs the listing and the check before a credentialed command. |
+| `protocols/executor.clj` | `credentialed?`; `execute!`'s docstring names `:credential-env?`. |
+| `runtime/oci_cli/git_credentials.clj` | `git-config-env` is public, for `lock-entries`. |
+| `runtime/messages/en-US.edn` | Catalog text for each refusal. |
+| `oci_cli_capsule_config_test.clj` (new) | The parse, the allowlist, the URL check, the locks and the wiring. |
+| `oci_cli_test_support.clj` | `after-clean-listing` answers the listing for tests of a credentialed command. |
+| `oci_cli_test.clj`, `oci_cli_safe_workdir_test.clj`, `oci_cli_fake_runtime_test.clj` | See below. |
+| `environment_deadline_integration_test.clj` (project test) | `execute-with-credentials` answers the listing. |
+| `release_executor/sandbox/git_env.clj`, `image_git_version_test.clj`, `hook_free_env_integration_test.clj` | Removed. |
+| `release_executor/sandbox/commands.clj`, `sandbox_test.clj`, `core_pipeline_test.clj` | Back to main's. |
 
-The change is in `exec!` rather than at each push because the force
-pushes are in `release_executor/core.clj`, which is over the stratum
-layer budget on main (SL003, 6 layers): any edit there fails
-stratum-lint until it is split. Every capsule push the release makes
-asks for git credentials, so `exec!` covers each of them.
+Tests of a credentialed command now answer the listing. These keep
+their names because their only change is that wrap, or a recorded
+remote in place of none: `execute-git-credentials-test`,
+`execute-turns-git-tracing-off-for-a-callers-header-test`,
+`credential-env-forces-git-trace-redaction-test`,
+`credentialed-exec-overrides-keyword-keyed-trace-settings-test`,
+`credentialed-exec-keeps-a-multi-line-container-git-config-test` and
+`execute-with-credentials`.
 
-### What relied on hooks
+These change what they assert, since the locks now come last, and take
+the testing standard's names:
 
-1. The capsule's workspace is a clone that `bootstrap-workspace!`
-   makes. A clone sets no `core.hooksPath`, and git's template hooks are
-   `.sample` files, which do not run. The task images' global config
-   sets only `user.email`, `user.name` and `init.defaultBranch`. So a
-   fresh workspace has no hooks for a push to run.
-2. The catalog publisher calls `publish-committed-release` with no
-   executor, so its push runs on the host, which this PR does not
-   change. `publication-test` asserts that a sandbox publication runs
-   no `--no-verify` and no `git commit`; the command text is unchanged.
-3. The repository's own `.githooks` holds only `pre-commit`.
-
-Nothing found relies on a capsule push running repository hooks.
+1. `test-a-callers-git-config-follows-the-credential-and-precedes-the-locks`
+   (was `execute-git-credentials-keeps-callers-git-config-test`).
+2. `test-a-numeric-git-config-count-is-read-as-its-text` (was
+   `execute-reads-a-numeric-git-config-count-test`).
+3. `test-the-credential-env-follows-the-containers-git-config` (was
+   `credential-env-follows-the-containers-git-config-test`).
+4. `test-a-callers-keyword-keyed-git-config-reaches-a-credentialed-command`
+   (was `execute-git-credentials-keeps-keyword-keyed-git-config-test`).
+5. `test-a-commands-own-git-config-follows-the-containers` keeps its
+   name and gains a case for a credentialed command.
 
 ### Bounds
 
-1. Host-mode pushes are unchanged: the worktree is on the user's
-   machine and its hooks are the user's own.
-2. Git 2.54 runs hooks defined in config (`hook.<name>.command` and
-   `hook.<name>.event`), which `core.hooksPath` does not turn off. No
-   image that runs a release push has that git. Measured with
-   `git --version` in the task images built from this repository's
-   Dockerfiles: `task-runner` (Alpine 3.19) has git 2.43.7, and
-   `task-runner-clojure` (Ubuntu 26.04.1, the pinned `eclipse-temurin`
-   base) has git 2.53.0. The default image is bare Alpine, with no git,
-   so no release push runs there. In git 2.53.0, `pre-push` and
-   `reference-transaction` hooks defined that way did not run on a
-   push; in git 2.54.0 on the host they ran, with
-   `core.hooksPath=/dev/null` set too. Git 2.54 has no setting that
-   turns off every hook defined in config: its `git-config` and
-   `git-hook` documentation list only `hook.<name>.command`,
-   `hook.<name>.event` and `hook.<name>.enabled`, which is per name.
-   `push --no-verify` skips `pre-push` only, and the release does not
-   use it. The host push refuses a repository config that defines such
-   a hook (`config-hooks-failure`).
-
-   `image-git-version-test` guards this. For each task-runner image it
-   reads the Dockerfile's last `FROM` and looks the base up in a table
-   of the git each base gave, measured with `git --version` in an image
-   built from it. A base's distribution release fixes the git version
-   its package manager installs, so a rebuild on the same base keeps
-   it. The test fails when a base is not in the table, so a changed
-   base must be measured, and when a recorded version is 2.54 or later.
-   That failure names the two ways to close the gap:
-   `hook.<name>.enabled=false` for each name the workspace's config
-   defines, or a refusal like `config-hooks-failure`. It reads the pins
-   rather than running the images because CI builds no task image.
-3. A command that asks for no git credential gets no entry. Every
-   capsule push in the release asks for one.
+1. The worktree executor runs in unisolated host mode, on the user's
+   own checkout, and is unchanged.
+2. The Kubernetes executor is unchanged here. The follow-up PR has it
+   refuse a credentialed command.
+3. The DAG's persist and restore run git through `workspace-exec-fn`,
+   not `execute!`. A later PR applies the same check there.
 
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to a file).
 
-1. `credentialed-commands-run-with-hooks-off-test` (new):
-   `push-branch!` asking for credentials has hooks off on its first
-   push, with the token kept, and on its retry, numbered after the
-   token's three entries. A credentialed fetch and `ls-remote` with no
-   token get the entry. A push that asks for no credential gets none.
-   `hook-free-env` numbers its entry after the env's own.
-2. `pr-doc-force-pushes-run-with-hooks-off-test` (new): the force pushes
-   of `step-write-pr-doc` and `step-generate-pr-doc` ask for credentials
-   and carry the token and the entry.
-3. `a-push-with-the-hook-free-env-runs-no-hook-test` (new, project
-   test): in a real repository with marker `pre-push` and
-   `reference-transaction` hooks, in `.git/hooks` and in a directory the
-   repository's `core.hooksPath` names, a push without the env runs the
-   pre-push hook and is stopped by it. With the env, alone or after an
-   entry of the env's own, no hook runs and the push lands.
-4. `each-push-image-runs-git-before-config-hooks-test` (new): both task
-   images' bases are in the table, and their git is before 2.54. The
-   version check reads "2.53.0" as before 2.54 and "2.54.0" and "3.0.0"
-   as not.
-5. All 17 release-executor test namespaces.
-6. Mutants, each must be caught: `hook-free-env` numbering from 0,
-   `hook-free-env` returning the env unchanged, and a source mutant in
-   which `exec!` never adds the entry. For the guard: the clojure
-   image's base recorded at git 2.54.0, no base recorded, and the
-   version check never reporting config hooks.
-7. The two dag-executor tests named in the overview are main's and this
-   PR does not change their code; CI runs them.
-8. clj-kondo reports nothing on the changed files, and
+1. `oci-cli-capsule-config-test` (new): a cloned workspace's config
+   passes. Each entry outside the allowlist, in each scope the capsule
+   can write, is refused, naming its scope and key. No refusal holds a
+   planted value. Origin missing, different or set twice is refused. A
+   non-zero listing, a malformed one, no clone URL, a timed-out listing
+   and a listing that did not run each give their result. The listing
+   runs without the command's env. The locks come last, allow https
+   alone, and allow an SSH or local clone's own transport. Through
+   `execute!`: a refused config runs only the listing, with either
+   flag; a clean one runs the command with the locks; a command with
+   neither flag runs alone.
+2. The changed tests above, and the rest of `oci-cli-test`,
+   `oci-cli-safe-workdir-test`, `oci-cli-fake-runtime-test` and
+   `environment-deadline-integration-test`.
+3. Mutants, each must be caught: the allowlist open, the origin check
+   off, every protocol allowed, the listing given the command's env, a
+   timed-out listing refused, `execute!` never checking, and
+   `credentialed?` reading only `:git-credentials?`.
+4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
-Results: the 17 namespaces and the project test ran 332 tests and 1081
-assertions, with 0 failures and 0 errors. Both var mutants were caught:
-numbering from 0, 2 failed assertions; the env returned unchanged, 19.
-The source mutant failed 6. The two new component tests take under
-1 ms. The project test takes 3149 ms: it makes a repository and pushes
-three times. The image guard ran 1 test with 8 assertions and no
-failures, in 2 ms; its three mutants failed 1, 2 and 2 assertions.
+Results on this PR's tree:
+
+1. Items 1 and 2: 296 tests, 1089 assertions, 0 failures, 0 errors.
+   Each `oci-cli-capsule-config-test` test takes 4 ms or less.
+2. A first run, with two CPUs shown to the JVM, had one error, in main's
+   unchanged `the-deadline-holds-without-a-writable-tmpdir-test`: its
+   child had not written its pid file by the short deadline. With every
+   CPU shown to the JVM, the run above passed.
+3. Mutants, all caught. `credentialed?` reading only `:git-credentials?`:
+   6 failures, on this tree. The other six ran on the tree that also holds
+   the follow-up PR's changes, where the check's code and its test are
+   the same: the allowlist open, 55 failures and 17 errors; the origin
+   check off, 2; every protocol allowed, 3; the listing given the
+   command's env, 2; a timed-out listing refused, 1; `execute!` never
+   checking, 8.
+4. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
 
 ## Deployment Plan
 
-No configuration change. A capsule command that asks for git
-credentials now runs no workspace hook, whether or not the executor
-resolves a credential for it.
+No configuration change. A credentialed command in an OCI capsule now
+runs only after its workspace config passes the check.
 
 ## Related Issues/PRs
 
 1. PR #3368: Copilot's thread 5055286457 on it.
-2. `fix/git-token-string-only`: the capsule's git credential is used
-   only when it is a string.
+2. The follow-up PR, branch `fix/release-credential-env`, stacked on
+   this one: the release sets `:credential-env?`, and the Kubernetes
+   executor refuses a credentialed command.
+3. PR #3405: the Kubernetes executor refuses a task with a repository
+   to clone. It and the follow-up both change `kubernetes.clj` and the
+   runtime catalog; whichever lands second merges main and keeps both
+   refusals and both catalog entries.
+4. A later PR applies the check to the DAG's persist and restore.
 
 ## Checklist
 
 1. [x] Apache header on the new Clojure files.
-2. [x] No user-facing text added.
+2. [x] Catalog text for each refusal.
 3. [x] stratum-lint passes on the changed files without warn mode.
-4. [x] The tests of 100 ms or more are under `projects/miniforge/test`.
+4. [x] The new tests take under 100 ms.
 5. [ ] Results recorded above.
