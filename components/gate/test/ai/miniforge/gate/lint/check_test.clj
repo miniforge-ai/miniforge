@@ -352,6 +352,8 @@
     (testing "given a change that moves a finding the base has → passes with a warning"
       (is (= [true nil :lint-base-findings] (outcome result)))
       (is (str/includes? (-> result :warnings first :message) (str "src/debt.clj:3:1: " debt-finding))))
+    (testing "the warning holds what else the linter printed, which can say how to clear the finding"
+      (is (re-find #"linted in \d+ms" (-> result :warnings first :message))))
     (testing "the base export is removed once the check ends"
       (is (empty? (.list (File. ^String tmp)))))))
 
