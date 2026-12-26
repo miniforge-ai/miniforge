@@ -64,8 +64,8 @@ Application: the `pr-lifecycle` component.
    `core.sshCommand` or a Git LFS filter that someone set for one repository. The
    message names the settings. It says to use `includeIf` in the global config, which
    can still limit one to a repository.
-3. **A blank value is accepted.** It names no program. An empty `credential.helper` is
-   the usual way to clear the list.
+3. **Only an empty `credential.helper` is accepted.** It is the usual way to clear git's
+   list of helpers. Git can still run a program when another of these keys is empty.
 4. **Every remote's address is checked, not only origin's.** Git can ask any remote that
    the config calls a promisor for an object it lacks.
 5. **The config is read again before each command.** The rebase makes no copy of it.
@@ -81,8 +81,8 @@ Application: the `pr-lifecycle` component.
 `branch_rebase_integration_test.clj`, on real repositories:
 
 1. Each of 22 settings in the repository's own config stops the rebase before anything
-   moves, and its program does not run. So does one in the worktree's config or an
-   included file.
+   moves, and its program does not run. Each is tried with a program and with a blank.
+   A setting in the worktree's config or an included file stops it too.
 2. A filter named while origin is asked, during the replay, before the push or after it
    does not run. Nor does a hook, also when it is defined just before the base is fetched.
 3. A signing program that the global config names for that checkout alone signs with the
@@ -93,7 +93,8 @@ Application: the `pr-lifecycle` component.
 5. A submodule's own filter does not run.
 6. A rewrite of the replay's path changes nothing. A commit that the checkout lost is not
    asked of a promisor.
-7. Weakened versions of the checks each failed a test.
+7. A replay larger than the operator's limit for one pack still reaches the checkout.
+8. Weakened versions of the checks each failed a test.
 
 ## Deployment Plan
 

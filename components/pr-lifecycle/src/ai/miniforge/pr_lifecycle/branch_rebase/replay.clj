@@ -85,8 +85,10 @@
    would take `dir` through the url rewrites of the checkout's config.
    Storing them runs no program, so that config is not checked here."
   [worktree-path dir base]
+  ;; pack.packSizeLimit could split the pack into several files.
   (let [packs (str (fs/path dir ".git" "replay"))]
-    (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "pack-objects" "-q" "--revs" "--local" packs)]
+    (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "-c" "pack.packSizeLimit=0"
+                                      "pack-objects" "-q" "--revs" "--local" packs)]
       (piped worktree-path (fs/file (str packs "-" id ".pack")) "unpack-objects" "-q"))))
 
 (defn- ^{:stratum 1} repository!

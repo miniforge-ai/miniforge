@@ -94,10 +94,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} repository-program?
-  "Whether a setting is the repository's own and names a program. A blank
-   one names none: it takes back what other config names."
+  "Whether a setting is the repository's own and names a program. Only an
+   empty credential.helper names none: it clears git's list of them."
   [{:keys [scope k v]}]
-  (boolean (and (repository-scopes scope) (re-matches program-key k) (not (str/blank? v)))))
+  ;; Another key left empty can still run one: remote.<name>.vcs runs git-remote-.
+  (and (repository-scopes scope) (re-matches program-key k) (not (and (= "" v) (str/starts-with? k "credential.")))))
 
 (defn ^{:stratum 1} operator-value
   "What the operator's config sets key `k` to, by its last setting, or

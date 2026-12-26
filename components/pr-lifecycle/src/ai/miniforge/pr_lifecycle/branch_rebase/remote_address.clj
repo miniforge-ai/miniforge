@@ -16,7 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.branch-rebase.remote-address
-  "What git runs to reach a remote's address.")
+  "What git runs to reach a remote's address."
+  (:require
+   [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,9 +29,9 @@
 (defn ^{:stratum 0} local-transport
   "\"file\", as git calls the transport, when `address` is of a repository on
    this machine, else nil: a file:// one, or a path, which has no colon
-   before its first slash, or only that of a drive."
+   before its first slash, or on Windows only that of a drive."
   [address]
-  (when (re-find #"^(file://|[^/:]*(/|$)|[A-Za-z]:[/\\])" address)
+  (when (re-find (if (fs/windows?) #"^(file://|[^/:]*(/|$)|[A-Za-z]:)" #"^(file://|[^/:]*(/|$))") address)
     "file"))
 
 ;------------------------------------------------------------------------------ Layer 1
