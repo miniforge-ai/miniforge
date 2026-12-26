@@ -210,6 +210,10 @@
    Carries the run's `:dag/test-run-slots` the same way, so every task's
    verify phase draws from the one limit on concurrent test runs.
 
+   Carries the run's `:policy-packs` when it has the key, empty or not: the
+   run can skip its own verify and review because the tasks' gates ran, so
+   those gates evaluate the packs the run's would.
+
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
    `acquire-environment!` forks off that branch instead of the spec
@@ -298,6 +302,7 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
+       (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
        input-repo-url  (assoc :repo-url input-repo-url)
