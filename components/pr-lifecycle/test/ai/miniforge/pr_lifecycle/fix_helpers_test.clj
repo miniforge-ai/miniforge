@@ -24,6 +24,7 @@
    in for PATH, git's exec path and the home directory."
   (:require
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
+   [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -66,6 +67,15 @@
   [base path]
   (sut/context (str base "/repo") [(str base "/repo/.git") (str base "/gitdir")]
                {"HOME" base "PATH" path} (str base "/exec")))
+
+(deftest ^{:stratum 0} test-the-rules-file-is-checked-against-its-schema
+  (testing "given the shipped rules → they load; given a key left out, an unknown key, a name list that is not a vector of strings or a blank name → each throws"
+    (is (seq (:fix-helpers/interpreters @rules/helper-rules)))
+    (doseq [bad [(dissoc @rules/helper-rules :fix-helpers/git-options)
+                 (assoc @rules/helper-rules :fix-helpers/extra [])
+                 (assoc @rules/helper-rules :fix-helpers/interpreters "sh")
+                 (assoc-in @rules/helper-rules [:fix-helpers/code-options :long] [""])]]
+      (is (thrown? Exception (rules/checked-rules (pr-str bad))) (pr-str (keys bad))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

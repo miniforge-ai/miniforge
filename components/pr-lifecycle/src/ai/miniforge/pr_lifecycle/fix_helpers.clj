@@ -37,17 +37,13 @@
    runs."
   (:require
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
-   [clojure.edn :as edn]
+   [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
    (java.nio.file Files LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} helper-rules
-  "The rules of config/pr-lifecycle/fix-helpers.edn, read once."
-  (delay (edn/read-string (slurp (io/resource "config/pr-lifecycle/fix-helpers.edn")))))
 
 (defn ^{:stratum 0} program-key?
   "True when config key `k`, as `git config --list` gives it (section
@@ -145,15 +141,13 @@
   [options arg]
   (boolean (some #(or (= % arg) (str/starts-with? arg (str % "="))) options)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} context
+(defn ^{:stratum 0} context
   "What the checks read for the worktree at `worktree-path`: its real
    path (its absolute path when it does not exist), the real paths of it
    and its git dirs `git-dirs` (`roots`), the home directory and the PATH
    entries of `git-env`, git's exec path `exec-path` (nil when unknown),
    the interpreters, code options, stdin roots, project runners and git
-   options of `helper-rules`, and :unsafe-path? and :unsafe-exec-path?,
+   options of `rules/helper-rules`, and :unsafe-path? and :unsafe-exec-path?,
    true when a PATH entry or the exec path is empty or relative, which git
    and its helpers resolve in the worktree they run in, or is inside the
    worktree or a git dir (`helper-paths/inside?`), whether or not it
@@ -165,12 +159,12 @@
         worktree (or (helper-paths/real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
         unsafe? #(or (not (str/starts-with? % "/"))
                      (helper-paths/inside? {:worktree worktree :home home :roots roots} %))]
-    {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
-     :code-options (:fix-helpers/code-options @helper-rules)
-     :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
-     :project-runners (mapv re-pattern (:fix-helpers/project-runners @helper-rules))
-     :git-programs (mapv re-pattern (:fix-helpers/git-programs @helper-rules))
-     :git-options  (:fix-helpers/git-options @helper-rules)
+    {:interpreters (mapv re-pattern (:fix-helpers/interpreters @rules/helper-rules))
+     :code-options (:fix-helpers/code-options @rules/helper-rules)
+     :stdin-roots  (:fix-helpers/stdin-roots @rules/helper-rules)
+     :project-runners (mapv re-pattern (:fix-helpers/project-runners @rules/helper-rules))
+     :git-programs (mapv re-pattern (:fix-helpers/git-programs @rules/helper-rules))
+     :git-options  (:fix-helpers/git-options @rules/helper-rules)
      :worktree     worktree
      :roots        roots
      :home         home
@@ -178,6 +172,8 @@
      :exec-path    exec-path
      :unsafe-path? (boolean (some unsafe? path))
      :unsafe-exec-path? (boolean (and exec-path (unsafe? exec-path)))}))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} program-entries
   "The entries of config `entries` whose key is a `program-key?`, by key."
