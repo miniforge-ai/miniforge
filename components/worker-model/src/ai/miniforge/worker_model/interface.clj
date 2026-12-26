@@ -208,8 +208,8 @@
    confirms an interrupted matching outcome publication.
    :placement-ready? waits at most :readiness-wait-ms for the ledgers to take a
    write, 1 to 60000. The default is in config/worker-model/readiness.edn.
-   Returns nil when the options do not fit together, and an anomaly naming the
-   invalid keys when the settings in that file are not valid."
+   Returns nil when the options do not fit together, and an anomaly saying why
+   when that file cannot be read or its settings are not valid."
   [options]
   (anomaly/let-ok [{:readiness/keys [wait-ms]} @readiness/defaults]
     (composed-authority (merge {:readiness-wait-ms wait-ms} options))))

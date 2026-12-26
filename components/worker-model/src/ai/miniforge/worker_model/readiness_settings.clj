@@ -31,19 +31,36 @@
 
 (def ^{:stratum 0} resource "config/worker-model/readiness.edn")
 
+(defn- ^{:stratum 0} invalid
+  "The anomaly for settings from SOURCE that have ERRORS."
+  [source errors]
+  (anomaly/sub-anomaly :unavailable :anomalies.worker-model/readiness-settings-invalid
+                       (binding/t :anomalies.worker-model/readiness-settings-invalid)
+                       {:config/resource source :errors errors}))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} parsed
+  "The settings in the EDN at `url`, or an anomaly when it cannot be read or
+   is not EDN. A plain `try`: this component has no slingshot dependency
+   (dewey 211, exemption 1)."
+  [url]
+  (try
+    (:worker-model/readiness (edn/read-string (slurp url)))
+    (catch Exception e
+      (invalid resource {:config/edn [(ex-message e)]}))))
 
 (defn ^{:stratum 1} validated
   "`settings`, or an anomaly whose `:errors` name each invalid key."
   [settings]
   (if-let [explanation (m/explain schema/readiness-settings settings)]
-    (anomaly/sub-anomaly :unavailable :anomalies.worker-model/readiness-settings-invalid
-                         (binding/t :anomalies.worker-model/readiness-settings-invalid)
-                         {:config/resource resource :errors (me/humanize explanation)})
+    (invalid resource (me/humanize explanation))
     settings))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} defaults
-  "The shipped settings, read and validated once, or `validated`'s anomaly."
-  (delay (validated (some-> (io/resource resource) slurp edn/read-string :worker-model/readiness))))
+  "The shipped settings, read and validated once, or the anomaly `parsed` or
+   `validated` gives."
+  (delay (anomaly/let-ok [settings (parsed (io/resource resource))]
+           (validated settings))))

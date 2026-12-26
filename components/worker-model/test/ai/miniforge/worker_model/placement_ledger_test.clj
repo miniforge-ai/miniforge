@@ -21,7 +21,9 @@
    [ai.miniforge.worker-model.interface :as model]
    [ai.miniforge.worker-model.placement-ledger :as placement]
    [ai.miniforge.worker-model.readiness-settings :as readiness]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.io StringReader]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,8 +52,13 @@
         (is (= [setting] (keys (get-in invalid [:anomaly/data :errors]))))
         (with-redefs [readiness/defaults (delay invalid)]
           (is (= invalid (model/hosted-authority {})))))))
-  (testing "given no settings → an anomaly"
-    (is (anomaly/anomaly? (readiness/validated nil)))))
+  (testing "given EDN without the settings → an anomaly"
+    (is (anomaly/anomaly? (readiness/validated (readiness/parsed (StringReader. "{}"))))))
+  (testing "given malformed EDN or no file → an anomaly says why, instead of a throw"
+    (doseq [source [(StringReader. "{:worker-model/readiness {") nil]]
+      (let [unread (readiness/parsed source)]
+        (is (= :anomalies.worker-model/readiness-settings-invalid (anomaly/subtype unread)))
+        (is (string? (first (get-in unread [:anomaly/data :errors :config/edn]))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
