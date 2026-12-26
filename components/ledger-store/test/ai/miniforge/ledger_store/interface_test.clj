@@ -88,6 +88,49 @@
         (is (= [store/absent []] [(store/read-entry (open dir) k) (sut/ledger-history dir k)]))
         (is (= before (set (.list dir))))))))
 
+(deftest ^{:stratum 1} test-replace-compares-the-entire-read
+  (let [file (sut/file-ledger (temp-dir))
+        pinned (sut/pin-store file (store/store-identity! file true))
+        journal (sut/journal-ledger (temp-dir))]
+    (is (not (satisfies? store/ReplaceEntry (sut/pin-store journal (store/store-identity! journal true)))))
+    (doseq [db [(sut/memory-ledger) (sut/file-ledger (temp-dir)) pinned]]
+      (let [replace! #(store/replace-entry! db k % {:n 2})
+            conflict? #(= :anomalies.agent-environment/ledger-conflict (reason %))]
+        (is (conflict? (replace! store/absent)))
+        (is (= {:ledger/revision 1} (store/write-entry! db k nil {:n 1})))
+        (let [row (store/read-entry db k)]
+          (doseq [bad [nil (sorted-map "rev" 1) store/absent (dissoc row :ledger/entry) (assoc row :ledger/entry {:n 0})
+                       (assoc row :ledger/revision 2) (assoc row :ledger/revision Long/MAX_VALUE)
+                       (assoc row :ledger/key [:other])]]
+            (is (conflict? (replace! bad)))
+            (is (= row (store/read-entry db k))))
+          (is (= {:ledger/revision 2} (replace! row)))
+          (is (conflict? (replace! row)))
+          (is (= {:ledger/revision 2 :ledger/entry {:n 2}} (store/read-entry db k))))))))
+
+(deftest ^{:stratum 1} test-replace-refuses-incomparable-nested-keys
+  (doseq [db [(sut/memory-ledger) (sut/file-ledger (temp-dir))]
+          [key value expected] [[[:strings] (sorted-map "n" 1) {:n 0}]
+                                [[:keywords] {:n 0} (sorted-map "n" 1)]]]
+    (is (= {:ledger/revision 1} (store/write-entry! db key nil value)))
+    (let [before (store/read-entry db key)]
+      (is (= :anomalies.agent-environment/ledger-conflict
+             (reason (store/replace-entry! db key (assoc before :ledger/entry expected) {:n 2}))))
+      (is (= before (store/read-entry db key)))
+      (is (= {:ledger/revision 2} (store/replace-entry! db key before {:n 2}))))))
+
+(deftest ^{:stratum 1} test-compare-sorted-keys-by-value
+  (let [db (sut/memory-ledger)
+        value {:items [(sorted-map 1 :value) (sorted-set 1)]}
+        replace! #(store/replace-entry! db k % {:done true})]
+    (is (= {:ledger/revision 1} (store/write-entry! db k nil value)))
+    (let [row (store/read-entry db k)]
+      (doseq [bad [(assoc-in row [:ledger/entry :items 0] (sorted-map 1.0 :value))
+                   (assoc-in row [:ledger/entry :items 1] (sorted-set 1.0))]]
+        (is (= :anomalies.agent-environment/ledger-conflict (reason (replace! bad))))
+        (is (= row (store/read-entry db k))))
+      (is (= {:ledger/revision 2} (replace! row))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-pin-preserves-confirmation-support

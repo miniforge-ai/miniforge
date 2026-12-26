@@ -1,0 +1,9 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:sandbox-data/messages {:scope "Supply a tenant, environment and approved dataset fingerprint."
+                         :arguments "Check the order ID for payment and use a positive revision for payment or reset."
+                         :storage "Use an orders ledger with conditional replacement and confirmation for durable storage."
+                         :recipe "The orders dataset does not match the pinned recipe."
+                         :unavailable "The orders dataset is unavailable or has changed."}}

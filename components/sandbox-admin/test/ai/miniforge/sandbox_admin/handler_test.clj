@@ -21,9 +21,13 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.interface :as portal]
+   [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
+   [ai.miniforge.sandbox-admin.service :as service]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -82,7 +86,7 @@
         page (browser/visit app "/")]
     (is (= "no-store" (get-in page [:headers "Cache-Control"])))
     (is (str/includes? (get-in page [:headers "Content-Security-Policy"]) "default-src 'none'"))
-    (is (not (re-find #"(?i)<script|\son[a-z]+=|\sstyle=" (:body page))))
+    (is (not (re-find #"(?i)<script(?![^>]*src=)|\son[a-z]+=|\sstyle=" (:body page))))
     (is (= "text/css; charset=utf-8" (get-in (browser/visit app "/assets/portal.css") [:headers "Content-Type"])))
     (is (= 404 (:status (browser/visit app "/assets/../secret"))))))
 
@@ -93,6 +97,16 @@
     (is (anomaly/anomaly? (portal/handler {:origin origin :authenticate (constantly nil)})) (str origin)))
   (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443" "http://127.0.0.1:8080" "http://[::1]:8080" "https://10.0.0.5"]]
     (is (fn? (portal/handler {:origin origin :authenticate (constantly nil)})) origin)))
+
+(deftest ^{:stratum 0} a-deployment-tunes-its-own-timing
+  (let [options {:origin browser/origin :clock #(Instant/parse samples/now)
+                 :authenticate (constantly {:request! (service/port (rules/store samples/environment))})}
+        listed #(browser/visit (portal/handler (merge options %)) "/")]
+    (is (every? (partial browser/shows? (listed {})) ["data-refresh=\"60\"" "data-timeout=\"10000\"" "Observed 30 s ago"]))
+    (is (every? (partial browser/shows? (listed {:settings {:refresh/settled-seconds 300 :refresh/timeout-ms 30000 :observation/stale-after-seconds 20}}))
+                ["data-refresh=\"300\"" "data-timeout=\"30000\"" "Stale: last observed 30 s ago"]))
+    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} 7]]
+      (is (anomaly/anomaly? (portal/handler (assoc options :settings wrong))) wrong))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -113,6 +127,13 @@
     (let [[_ app] (browser/opened env)]
       (is (browser/shows? (browser/visit app "/") text) text))))
 
+(deftest ^{:stratum 1} a-value-without-a-label-is-unknown
+  (doseq [[env text] [[(env-with :state "strange") ">Unknown<"] [(env-with :cleanup "debt") ">Unknown<"]
+                      [(env-with :data {:kind "partial"}) "Unknown"]
+                      [(assoc-in samples/environment [:isolation :observed] "unobserved") "Observed: Unknown"]]]
+    (let [[_ app] (browser/opened env)]
+      (is (browser/shows? (browser/visit app "/environments/env-1") text) (str text)))))
+
 (deftest ^{:stratum 1} each-problem-is-its-own-page
   (let [[store app] (browser/opened)]
     (is (browser/shows? (browser/visit app "/") "No environments"))
@@ -124,6 +145,7 @@
         (swap! store merge change)
         (let [page (browser/visit app "/")]
           (is (= status (:status page)) text)
-          (is (browser/shows? page text)))
+          (is (browser/shows? page text))
+          (is (= (= 502 status) (browser/shows? page "data-problem=\"incompatible\"")) "only this one is not worth waiting out"))
         (reset! store before)))
     (is (= 200 (:status (browser/visit app "/"))) "the page recovers when the service does")))

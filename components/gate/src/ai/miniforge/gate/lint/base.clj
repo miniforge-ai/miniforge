@@ -62,11 +62,10 @@
   (remove str/blank? (str/split-lines (str (get run :out) "\n" (get run :err)))))
 
 (defn- ^{:stratum 0} finished?
-  "True when RUN ended on its own: it exited with a code below 128. A
-   process a signal ended, such as an out-of-memory kill, exits 128 plus
-   the signal, after printing only part of what it would have."
+  "True when RUN ended on its own: it exited, and no signal ended it
+   (`finding/ended-by-signal?`)."
   [run]
-  (and (= :exited (get run :outcome)) (< (get run :exit) 128)))
+  (and (= :exited (get run :outcome)) (not (finding/ended-by-signal? run))))
 
 (defn- ^{:stratum 0} base-has?
   "True when BASE holds PATH as a regular file. A symlink there is not the

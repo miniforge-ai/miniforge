@@ -469,9 +469,10 @@
         base   (git-fixture/head-of dir)
         _      (write! dir {"src/debt.clj" "(ns debt)\n;; killed\nbad\n"})
         result (check dir base)]
-    (testing "given a linter killed after printing only a finding the base has → denied"
+    (testing "given a linter killed after printing only a finding the base has → denied as unfinished"
       (is (= [false :lint-failed nil] (outcome result)))
-      (is (= killed-exit (-> result :errors first :exit))))))
+      (is (= killed-exit (-> result :errors first :exit)))
+      (is (some? (-> result :errors first :check/unfinished))))))
 
 (deftest ^{:stratum 2} test-a-finding-the-base-reads-through-a-symlink-excuses-nothing
   (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" "(ns debt)\n;; scan\nbad\n"))
@@ -568,10 +569,11 @@
           result (check dir base)]
       (is (= [false :lint-failed nil] (outcome result)))
       (is (str/includes? (-> result :errors first :message) required-missing-line))))
-  (testing "given a check a signal ends in both trees, after the same lines → denied"
+  (testing "given a check a signal ends in both trees, after the same lines → denied as unfinished"
     (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace killed-marker ""))
           base   (git-fixture/head-of dir)
           _      (write! dir unrelated-edit)
           result (check dir base)]
       (is (= [false :lint-failed nil] (outcome result)))
-      (is (= killed-exit (-> result :errors first :exit))))))
+      (is (= killed-exit (-> result :errors first :exit)))
+      (is (some? (-> result :errors first :check/unfinished))))))

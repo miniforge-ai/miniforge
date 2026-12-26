@@ -174,8 +174,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         # Full history + tags so Polylith can resolve the stable baseline for
-        # PR-scoped tests. When no stable tag is present, `bb test` falls back
-        # to a full Polylith test sweep rather than failing or under-testing.
+        # PR-scoped tests. When no stable tag is present,
+        # `bb test:since-stable` falls back to a full Polylith test sweep
+        # rather than failing or under-testing.
         with:
           fetch-depth: 0
 
@@ -208,7 +209,9 @@ jobs:
       - name: Install ripgrep
         run: bb install:ripgrep:apt
 
-      # Pull requests use stable-derived changed-and-affected scope. Main
+      # Pull requests use stable-derived changed-and-affected scope, without
+      # the development tests that `bb test` can add: they have their own
+      # step below. Main
       # pushes keep the full suite as the stable-tag authority (`bb test:all`
       # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
       # here into three steps); the `stable-tag` job tags each main commit
@@ -221,7 +224,7 @@ jobs:
           set -o pipefail
           echo "::group::Running Tests"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            bb test 2>&1 | tee test-output.log
+            bb test:since-stable 2>&1 | tee test-output.log
           else
             bb test:poly 2>&1 | tee test-output.log
           fi
@@ -526,8 +529,8 @@ jobs:
 
   # Records a push to main that passed every job as Polylith's stable
   # point. Pull requests test only the projects changed or affected since
-  # the newest stable tag reachable from them (`bb test`, through
-  # `since:stable`), so a tag on each green main commit keeps a pull
+  # the newest stable tag reachable from them (`bb test:since-stable`), so
+  # a tag on each green main commit keeps a pull
   # request's scope to its own change. Without one, the anchor stays
   # wherever the last tag was made by hand and every PR tests more.
   #

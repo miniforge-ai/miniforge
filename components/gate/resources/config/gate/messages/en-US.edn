@@ -63,6 +63,10 @@
   :lint/timed-out
   "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped.\n{output}"
 
+  ;; Lint gate — a signal ended the run, such as an out-of-memory kill
+  :lint/killed
+  "The repository's {linter} check (`{command}`) was ended by a signal (exit {exit}) before it finished.\n{output}"
+
   ;; Lint gate — the run was interrupted (the phase is stopping)
   :lint/interrupted
   "The repository's {linter} check (`{command}`) was interrupted before it finished.\n{output}"
@@ -249,7 +253,7 @@
 
   ;; Tests-pass gate — the task was reported already done and no test ran
   :tests-pass/claim-untested
-  "The task was reported already done, but the test runner ran no test for it. Add tests that show each acceptance criterion holds; another already-done report is not accepted"
+  "The task was reported already done, but verify counted no passing test for it. Add tests that show each acceptance criterion holds; another already-done report is not accepted. In a Go repository the test command also needs -v, because go test does not count tests without it"
 
   ;; Format capability — artifact content differs from its formatted form
   :format/not-formatted
