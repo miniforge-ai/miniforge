@@ -1,0 +1,102 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admission.delegation-test
+  (:require
+   [ai.miniforge.sandbox-admission.delegation :as delegation]
+   [ai.miniforge.sandbox-admission.fixtures :as fx]
+   [clojure.test :refer [deftest is]])
+  (:import (java.time Instant)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} example []
+  (let [now (Instant/parse "2026-01-01T00:00:00Z")
+        parent (random-uuid)
+        owner {:principal fx/actor :session (random-uuid) :kind :human}
+        agent {:principal (random-uuid) :session (random-uuid) :kind :agent-instance}
+        scope {:tenant fx/tenant :project fx/project :environment (random-uuid)
+               :action :sandbox/exec :lease (:plan-digest fx/request)
+               :policy (apply str (repeat 64 "b")) :revision 2 :mapping-revision 1}
+        order {:operation (random-uuid) :task (random-uuid) :attempt 1 :request (apply str (repeat 64 "c"))}
+        terms {:scope scope :active? true :issued now :expires (.plusSeconds now 15)}]
+    [{:owner owner :recipient agent :scope scope :order order}
+     (assoc terms :id parent :holder owner :depth 1 :units {:microusd 5 :slots 2 :count 3})
+     (assoc terms :id (random-uuid) :parent parent :holder agent :depth 0 :order order
+            :units {:microusd 2 :slots 1 :count 1})
+     now]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} require-an-unbroken-current-chain
+  (let [[context root child now :as inputs] (example)
+        allocation #(apply delegation/allocation %)]
+    (doseq [i [1 2] field (keys (inputs i))]
+      (is (nil? (allocation (update inputs i dissoc field))) (str i " " field)))
+    (doseq [i [1 2]]
+      (is (nil? (allocation (assoc-in inputs [i :active?] false))))
+      (is (nil? (allocation (assoc-in inputs [i :issued] (.plusNanos now 1))))))
+    (doseq [bad [(assoc inputs 3 (:expires child))
+                 (assoc inputs 3 (.minusNanos now 1))
+                 (assoc inputs 2 (sorted-map "x" true))
+                 (assoc-in inputs [1 :depth] 0)
+                 (assoc-in inputs [2 :depth] 1)
+                 (assoc-in inputs [2 :id] (:id root))
+                 (assoc-in inputs [2 :parent] (random-uuid))
+                 (assoc-in inputs [2 :expires] (.plusSeconds now 20))
+                 (assoc-in inputs [2 :units :microusd] 6)
+                 (assoc-in inputs [2 :units :slots] 2)
+                 (assoc-in inputs [2 :units :count] 2)
+                 (assoc-in inputs [0 :recipient :session] (random-uuid))
+                 (assoc-in inputs [0 :recipient :principal] (random-uuid))
+                 (assoc-in inputs [0 :owner :session] (random-uuid))
+                 (assoc-in inputs [0 :order :attempt] 2)
+                 (assoc-in inputs [0 :order :task] (random-uuid))
+                 (assoc-in inputs [0 :order :request] (:plan-digest fx/request))
+                 (mapv #(if (map? %) (assoc-in % [:scope :action] :sandbox/create) %) inputs)]]
+      (is (nil? (allocation bad))))
+    (doseq [i [0 1 2] [k v] (:scope context)]
+      (is (nil? (allocation (assoc-in inputs [i :scope k]
+                                      (cond (uuid? v) (random-uuid) (int? v) (inc v)
+                                            (string? v) (apply str (repeat 64 "d")) :else :sandbox/reset))))))
+    (let [{:keys [pool claim]} (allocation inputs)]
+      (is (= (:id root) (:root pool) (:root claim)))
+      (is (= (:id child) (:grant claim)))
+      (is (= (:units child) (:units claim)))
+      (is (= (:units root) (:units pool)))
+      (is (= (:recipient context) (assoc (select-keys claim [:principal :session]) :kind :agent-instance)))
+      (is (= (allocation inputs) (allocation (assoc inputs 3 (.plusSeconds now 1))))))))
+
+(deftest ^{:stratum 1} even-consistent-substitutions-cannot-transfer-a-claim
+  (let [[context root child now :as inputs] (example)
+        allocate #(apply delegation/allocation %)
+        change (fn [field v]
+                 (-> inputs (assoc-in [0 :recipient field] v) (assoc-in [2 :holder field] v)))
+        original (allocate inputs)]
+    (doseq [field [:session :principal]]
+      (is (nil? (allocate (change field (get-in context [:owner field])))))
+      (let [other (allocate (change field (random-uuid)))]
+        (is (= (:pool original) (:pool other)))
+        (is (not= (get-in original [:claim :intent]) (get-in other [:claim :intent])))))
+    (doseq [field [:request :attempt :task]]
+      (let [order (update (:order child) field #(cond (uuid? %) (random-uuid) (int? %) (inc %) :else (apply str (repeat 64 "d"))))
+            other (delegation/allocation (assoc context :order order) root (assoc child :order order) now)]
+        (is (some? other))
+        (is (not= (get-in original [:claim :intent]) (get-in other [:claim :intent])))))
+    (is (nil? (allocate (assoc-in inputs [1 :issued] (.plusNanos now 1)))))
+    (is (nil? (allocate (assoc-in inputs [2 :issued] (.minusNanos now 1)))))
+    (is (nil? (allocate (assoc-in inputs [2 :depth] 1.0))))))
