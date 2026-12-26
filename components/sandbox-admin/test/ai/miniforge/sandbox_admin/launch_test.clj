@@ -119,9 +119,9 @@
     (swap! store assoc :lost-reply true)
     (let [lost (browser/send! app "/environments" fields)]
       (is (= 503 (:status lost)))
-      (is (browser/shows? lost "may already have been accepted")))
+      (is (browser/shows? lost "may have been accepted")))
     (swap! store assoc :outage true)
-    (is (= (assoc fields :repeated "1") (browser/hidden-fields (browser/send! app "/environments" fields))) "the request survives a second outage")
+    (is (= fields (browser/hidden-fields (browser/send! app "/environments" fields))) "the request survives a second outage")
     (swap! store dissoc :outage :lost-reply)
     (is (= 303 (:status (browser/send! app "/environments" fields))))
     (is (= 409 (:status (browser/send! app "/environments" (assoc fields :planRef "plan-2")))))
@@ -141,7 +141,7 @@
         (swap! store #(assoc (apply dissoc % (keys ended)) :csrf-token "token-2"))
         (let [changed (again! signed-out)]
           (is (= 403 (:status changed)))
-          (is (= (assoc fields :csrf "token-2" :repeated "1") (browser/hidden-fields changed)))
+          (is (= (assoc fields :csrf "token-2") (browser/hidden-fields changed)))
           (is (= 303 (:status (again! changed))))
           (is (= 1 (count (:operations @store)))))))))
 
@@ -150,16 +150,14 @@
     (let [[store app] (browser/opened)
           fields (reviewed-plan app)
           again! #(browser/send! app "/environments" (browser/hidden-fields %))]
-      (swap! store assoc :refuse (rules/answer status {}))
-      (is (not (browser/shows? (browser/send! app "/environments" fields) "Send again")) "a first send that is denied was not accepted")
-      (swap! store #(assoc (dissoc % :refuse) :lost-reply true))
-      (let [lost (browser/send! app "/environments" fields)]
-        (swap! store #(assoc (dissoc % :lost-reply) :refuse (rules/answer status {})))
-        (let [denied (again! (again! lost))]
-          (is (= status (:status denied)))
-          (swap! store dissoc :refuse)
-          (is (= 303 (:status (again! denied))))
-          (is (= 1 (count (:operations @store)))))))))
+      (swap! store assoc :lost-reply true)
+      (browser/send! app "/environments" fields)
+      (swap! store #(assoc (dissoc % :lost-reply) :refuse (rules/answer status {})))
+      (let [denied (again! (browser/send! app "/environments" fields))]
+        (is (= status (:status denied)) "also when the page was reloaded, which sends the first form again")
+        (swap! store dissoc :refuse)
+        (is (= 303 (:status (again! denied))))
+        (is (= 1 (count (:operations @store))))))))
 
 (deftest ^{:stratum 1} a-changed-or-malformed-plan-creates-nothing
   (let [[store app] (browser/opened)

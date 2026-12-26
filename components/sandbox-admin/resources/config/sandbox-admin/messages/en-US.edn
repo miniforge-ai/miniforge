@@ -67,7 +67,7 @@
   :operation-help/uncertain "The work may have taken effect. The service is checking the provider before anything is retried."
 
   :refresh/lost "Connection lost. This page may be out of date."
-  :retry/help "The request may already have been accepted. Sending it again uses the same request key, so it cannot take effect twice."
+  :retry/help "An earlier send of this request may have been accepted. Sending it again uses the same request key, so it cannot take effect twice."
   :retry/send "Send again" :problem/operation "Open the operation this request recorded"
 
   :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in from another tab, then continue here."
