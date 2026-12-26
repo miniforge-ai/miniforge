@@ -164,8 +164,8 @@
   [_]
   {:name :stale-references
    :description (messages/t :stale-references/description)
-   :check (git-change/failing-closed check-stale-references :stale-references-git-unfinished
-                                     :stale-references/git-unfinished)
+   :check (git-change/failing-closed (partial git-change/marked-per-run check-stale-references)
+                                     :stale-references-git-unfinished :stale-references/git-unfinished)
    :repair nil})
 
 ;; Registry

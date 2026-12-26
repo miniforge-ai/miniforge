@@ -183,6 +183,15 @@
     {:passed? false
      :errors  [{:type type :message text :check/unfinished text}]}))
 
+(defn ^{:stratum 0} marked-per-run
+  "CHECK's result for ARTIFACT on CTX with every error marked
+   :check/from-failed-read when one of the run's watched calls ended
+   without exiting (`watch/unfinished?`): for a check that marks its
+   errors per run, not per read."
+  [check artifact ctx]
+  (cond-> (check artifact ctx)
+    (watch/unfinished? ctx) (update :errors (partial mapv #(assoc % :check/from-failed-read true)))))
+
 (defn ^{:stratum 0} git-argv
   "The argv for `git SUB ARGS` with the safe defaults every call gets."
   [sub & args]
@@ -340,12 +349,16 @@
     nil))
 
 (defn ^{:stratum 1} checked
-  "CHECK's result for ARTIFACT on CTX, or `unfinished-denial` of TYPE and
-   MESSAGE-KEY when a call `run` made for it ended without exiting."
+  "CHECK's result for ARTIFACT on CTX, or, when a call `run` made for it
+   ended without exiting, `unfinished-denial` of TYPE and MESSAGE-KEY with
+   the result's errors that a completed read found: those without
+   :check/from-failed-read, which a check sets on an error a failed or
+   unfinished read made."
   [check type message-key artifact ctx]
   (let [[result outcomes] (watch/watched ctx (partial check artifact))]
     (if (seq outcomes)
-      (unfinished-denial type message-key outcomes)
+      (update (unfinished-denial type message-key outcomes) :errors into
+              (remove :check/from-failed-read) (get result :errors))
       result)))
 
 ;------------------------------------------------------------------------------ Layer 2

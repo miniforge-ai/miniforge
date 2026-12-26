@@ -43,6 +43,12 @@
   (let [seen (atom #{})]
     [(check (assoc ctx ::unfinished seen)) @seen]))
 
+(defn ^{:stratum 0} unfinished?
+  "True when a call watched under CTX (`watched`) has so far ended without
+   exiting."
+  [ctx]
+  (boolean (some-> (get ctx ::unfinished) deref seq)))
+
 (defn ^{:stratum 0} watch-of
   "CTX's ::unfinished set alone: the context for a call that runs in this
    process's directory, not where CTX's checkout is, and is still watched."

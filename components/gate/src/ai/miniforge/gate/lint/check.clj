@@ -69,9 +69,10 @@
   [{:keys [status errors]}]
   (let [message-key (if (= :unreadable status) :lint/unreadable :lint/invalid)]
     {:passed? false
-     :errors  [{:type    :lint-declaration
-                :message (messages/t message-key {:path   declaration/config-path
-                                                  :errors (pr-str errors)})}]}))
+     :errors  [(cond-> {:type    :lint-declaration
+                        :message (messages/t message-key {:path   declaration/config-path
+                                                          :errors (pr-str errors)})}
+                 (= :unreadable status) (assoc :check/from-failed-read true))]}))
 
 (defn- ^{:stratum 0} linter-entry
   "LINTER run over the changed PATHS it names: nil when it names none of
@@ -102,7 +103,8 @@
         errors      (if paths
                       (cond-> lint-errors uncovered (conj uncovered))
                       [{:type    :lint-unlisted-changes
-                        :message (messages/t :lint/no-changes)}])]
+                        :message (messages/t :lint/no-changes)
+                        :check/from-failed-read true}])]
     (cond-> (if (seq errors) {:passed? false :errors errors} {:passed? true})
       (seq warnings) (assoc :warnings warnings))))
 

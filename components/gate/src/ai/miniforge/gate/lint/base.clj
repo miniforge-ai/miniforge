@@ -66,11 +66,12 @@
   (and (= :exited (get run :outcome)) (< (get run :exit) 128)))
 
 (defn- ^{:stratum 0} base-has?
-  "True when BASE holds PATH as a regular file. A symlink there is not the
-   file the change wrote, and a linter would read its target instead."
+  "True when BASE holds PATH as a regular file, nil when git cannot list
+   it. A symlink there is not the file the change wrote, and a linter
+   would read its target instead."
   [ctx base path]
-  (boolean (some-> (git-change/run ctx (git-change/git-argv "ls-tree" base "--" path))
-                   (str/starts-with? "100"))))
+  (some-> (git-change/run ctx (git-change/git-argv "ls-tree" base "--" path))
+          (str/starts-with? "100")))
 
 (defn- ^{:stratum 0} tree-ctx
   "CTX with the base TREE as the checkout a linter runs in."
@@ -180,21 +181,26 @@
    reports each of RUN's findings at least as often and printed each of
    its other lines; else an error showing what the base lacks, then the
    base's own findings. A run that did not end on its own keeps every
-   line."
+   line. The error is marked :check/from-failed-read when the export or a
+   `base-has?` read it needed returned nil, so the base was not compared."
   [ctx base export linter files run]
   (let [head-key   (partial line-key (printed-paths files))
         lines      (output-lines run)
         findings?  (and (finished? run) (some (comp vector? head-key) lines))
-        base-files (when findings? (filterv (partial base-has? ctx base) files))
+        has        (when findings? (mapv (partial base-has? ctx base) files))
+        base-files (filterv some? (map #(when %2 %1) files has))
         base-key   (partial line-key (printed-paths base-files))
         base-lines (base-output ctx export linter base-files)
         base-found (filterv (comp vector? base-key) base-lines)
         printed?   (set (remove vector? (map base-key base-lines)))
-        {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
-    (cond
-      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning linter files excused)
-      (seq base-found) (base-noted (finding/run-error linter files (kept-run run kept)) base-found)
-      :else (finding/run-error linter files run))))
+        {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)
+        failed?    (or (some nil? has) (and (seq base-files) (nil? (get @export :tree))))]
+    (if (and (seq excused) (every? (comp printed? head-key) kept))
+      (base-warning linter files excused)
+      (cond-> (if (seq base-found)
+                (base-noted (finding/run-error linter files (kept-run run kept)) base-found)
+                (finding/run-error linter files run))
+        failed? (assoc :check/from-failed-read true)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
