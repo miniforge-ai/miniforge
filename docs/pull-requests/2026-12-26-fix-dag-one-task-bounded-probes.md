@@ -94,8 +94,11 @@ On main f1b015294e with this change:
    dropped 3, interrupt flag not checked 2, calling environment inherited 3, optional locks on 3, hooks on 1,
    non-zero exit read 4, fatal cause swallowed 4, 0 ms deadline accepted 1, and the probes back on
    `dag-merge-git/run-git` 3 (the integration test's failing-git cases).
-5. `poly check`: exit 0, with workflow requiring `release-executor.interface`.
-6. stratum-lint: no finding, and its autofix changed nothing. clj-kondo: no error or warning.
+5. `poly check`: exit 0, with workflow requiring `release-executor.interface` and release-executor's deps.edn
+   without workflow. Its one warning, 207 for `model-gateway` in the miniforge project, is on main too.
+6. release-executor's 19 test namespaces on its own classpath (`clojure -M:test` in
+   `components/release-executor`), after the deps.edn change: 334 tests, 1096 assertions, 0 failures.
+7. stratum-lint: no finding, and its autofix changed nothing. clj-kondo: no error or warning.
 
 ## Deployment Plan
 
