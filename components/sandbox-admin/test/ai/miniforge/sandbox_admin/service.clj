@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.service
   "An in-memory v1 Sandbox service for the portal's tests: synthetic data, no
-   provider. A repeated idempotency key gets its first answer again."
+   provider. A caller's repeated idempotency key gets its first
+   answer again."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.rules :as rules]
@@ -60,7 +61,7 @@
   [store]
   (fn [{:keys [method path headers body] :as request}]
     (let [parts (rest (rest (str/split (first (str/split path #"\?")) #"/")))
-          key (get headers "Idempotency-Key")
+          key [(get-in @store [:capabilities :operator :id]) (get headers "Idempotency-Key")]
           lost (anomaly/anomaly :unavailable "no reply" {})]
       (swap! store update :calls conj request)
       (cond

@@ -34,11 +34,10 @@
 (defn ^{:stratum 0} encoded [form]
   (str/join "&" (for [[k v] form] (str (name k) "=" (URLEncoder/encode (str v) "UTF-8")))))
 
-(defn ^{:stratum 0} hidden-fields
-  "The first form's hidden fields, as a browser would send them."
-  [{:keys [body]}]
-  (into {} (for [tag (re-seq #"<input[^>]*type=\"hidden\"[^>]*>" (first (str/split (str body) #"</form>")))]
-             [(keyword (second (re-find #" name=\"([^\"]*)\"" tag))) (second (re-find #" value=\"([^\"]*)\"" tag))])))
+(defn- ^{:stratum 0} unescaped
+  "Attribute text as a browser reads it. `&amp;` goes last, so that nothing is decoded twice."
+  [text]
+  (reduce (fn [t [escape c]] (str/replace t escape c)) text [["&lt;" "<"] ["&gt;" ">"] ["&quot;" "\""] ["&apos;" "'"] ["&#39;" "'"] ["&amp;" "&"]]))
 
 (defn ^{:stratum 0} shows? [{:keys [body]} text] (str/includes? (str body) text))
 
@@ -49,6 +48,12 @@
     (app {:request-method :get :uri path :query-string query :headers {"host" "portal.test:8080"}})))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} hidden-fields
+  "The first form's hidden fields, as a browser would send them."
+  [{:keys [body]}]
+  (into {} (for [tag (re-seq #"<input[^>]*type=\"hidden\"[^>]*>" (first (str/split (str body) #"</form>")))]
+             [(keyword (second (re-find #" name=\"([^\"]*)\"" tag))) (unescaped (second (re-find #" value=\"([^\"]*)\"" tag)))])))
 
 (defn ^{:stratum 1} portal-over [store]
   (let [keys (atom 0)]

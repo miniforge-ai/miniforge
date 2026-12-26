@@ -50,8 +50,10 @@
  ;; Cross-process tests start their own JVMs, so they run under
  ;; `bb test:integration`, not Polylith's :test alias.
  :aliases {:integration {:extra-paths ["test" "test-resources"]
-                         :extra-deps {ai.miniforge/job-service {:local/root "../../components/job-service"}
+                         :extra-deps {ai.miniforge/hosting-target {:local/root "../../components/hosting-target"}
+                                      ai.miniforge/job-service {:local/root "../../components/job-service"}
                                       ai.miniforge/qualification {:local/root "../../components/qualification"}}}
            ;; Real-cluster tests for the Kubernetes provider; `bb test:kind` runs
            ;; them, CI does not.
-           :kind {:extra-paths ["test" "test-resources" "kind"]}}}
+           :kind {:extra-paths ["test" "test-resources" "kind"]
+                  :extra-deps {ai.miniforge/hosting-target {:local/root "../../components/hosting-target"}}}}}

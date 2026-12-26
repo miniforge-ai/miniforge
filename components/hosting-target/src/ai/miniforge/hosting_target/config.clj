@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.hosting-target.config
-  "EDN configuration accepted by the cluster qualification command."
+  "EDN configuration that names a cluster to qualify."
   (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,10 +28,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(def ^{:stratum 2} Config
+(def ^{:stratum 2} Cluster
   [:map {:closed true}
-   [:target/name [:re #"[A-Za-z0-9][A-Za-z0-9._-]*"]]
-   [:target/origin [:enum :target/local :target/owner]]
    [:cluster/server NonBlank]
    [:cluster/settings :map]
    [:cluster/other-class {:optional true} NonBlank]
@@ -41,4 +39,4 @@
    [:cluster/egress-check-answer-ms {:optional true} pos-int?]])
 
 (comment
-  Config)
+  Cluster)

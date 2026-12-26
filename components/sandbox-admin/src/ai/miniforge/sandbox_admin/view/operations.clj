@@ -32,7 +32,7 @@
 
 (defn ^{:stratum 0} operation
   "One operation until it settles. An uncertain outcome is said to be one."
-  [{:keys [scope csrf new-key refresh now]} {:keys [operationId action state cancellable reasonCode environmentId] :as op}]
+  [{:keys [scope csrf caller new-key refresh now]} {:keys [operationId action state cancellable reasonCode environmentId] :as op}]
   (parts/page
    {:scope scope :title (text/label :verb action) :refresh (when-not (parts/settled? state) refresh)}
    [:p (parts/announced (str "operation/" operationId) (text/label :operation state) (text/label :operation-help state))
@@ -47,7 +47,7 @@
    [:div.cluster
     (when environmentId [:a.button {:href (str "/environments/" environmentId)} (t :operation-page/environment)])
     (when cancellable
-      (parts/form {:action (str "/operations/" operationId "/cancel") :csrf csrf
+      (parts/form {:action (str "/operations/" operationId "/cancel") :csrf csrf :caller caller
                    :hidden {:key (new-key) :operationRevision (:operationRevision op)}}
                   [:button (t :verb/cancel)]))]))
 
@@ -71,7 +71,7 @@
   "What `verb` will affect, before the control that does it. The form returns
    the revision and lease shown here, so a changed environment is refused. A
    clone with nowhere to go has no such control."
-  [{:keys [scope csrf error] :as context} verb env hidden]
+  [{:keys [scope csrf caller error] :as context} verb env hidden]
   (parts/page
    {:scope scope :title (t :confirm/title {:verb (text/label :verb verb) :name (:name env)}) :current :environments}
    (when error (parts/notice :bad error))
@@ -85,7 +85,7 @@
                                                 (count (filter #(= "active" (:status %)) (:previews env))))))
    (if (and (= "clone" verb) (empty? (:cloneDestinations env)))
      [:div.stack (parts/notice :warn (t :clone/no-destination)) [:div.cluster (keep-as-is env)]]
-     (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :hidden hidden}
+     (parts/form {:action (str "/environments/" (:environmentId env) "/" verb) :csrf csrf :caller caller :hidden hidden}
                  (input-for verb env (:preview-minutes context))
                  [:div.cluster
                   [:button (if (parts/destructive-verbs verb) {:data-tone "bad"} {:data-primary true}) (text/label :verb verb)]

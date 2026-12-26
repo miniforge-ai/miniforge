@@ -25,7 +25,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} problem->status
-  {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/session-changed 403 :problem/not-found 404 :problem/conflict 409
+  {:problem/invalid 400 :problem/signed-out 401 :problem/forbidden 403 :problem/session-changed 403 :problem/other-caller 403 :problem/not-found 404 :problem/conflict 409
    :problem/unsatisfied 422 :problem/incompatible 502})
 
 (defn- ^{:stratum 0} follow [{:keys [operationId]}] {:status 303 :headers {"Location" (str "/operations/" operationId)}})

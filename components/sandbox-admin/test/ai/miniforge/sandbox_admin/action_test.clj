@@ -178,6 +178,22 @@
       (is (= 1 (count (:operations @store)))))
     (is (= 400 (:status (browser/send! after uri (assoc (browser/hidden-fields (browser/visit after uri)) :lifetimeMinutes 60)))) "a new request keeps the new limit")))
 
+(deftest ^{:stratum 0} a-change-is-only-sent-for-the-account-it-was-made-from
+  (let [[store app] (browser/opened samples/environment)
+        form (fn [uri extra] (merge (browser/hidden-fields (browser/visit app uri)) extra))
+        started (get-in (browser/send! app "/environments/env-1/reset" (form "/environments/env-1/reset" {})) [:headers "Location"])
+        forms (into [[(str started "/cancel") (form started {})]]
+                    (for [[verb extra] {"reset" {} "clone" {:destinationProject "p-apollo"} "preview" {:lifetimeMinutes 30} "destroy" {:confirmName "checkout-fix"}}
+                          :let [uri (str "/environments/env-1/" verb)]]
+                      [uri (form uri extra)]))
+        sent (count (browser/changes store))]
+    (swap! store assoc-in [:capabilities :operator :id] "u-bob")
+    (doseq [[uri fields] forms]
+      (let [page (browser/send! app uri fields)]
+        (is (= 403 (:status page)) uri)
+        (is (browser/shows? page "belongs to another account") uri)))
+    (is (= sent (count (browser/changes store))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} evidence-is-shown-and-never-assumed

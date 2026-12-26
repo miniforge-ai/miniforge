@@ -26,6 +26,7 @@ A lost reply must never create two environments.
 - Keep one request key per form. Offer to send the same request again when its reply is lost.
 - Choose the create key before the plan is reviewed, so reviewing it again cannot create a second environment.
 - Keep an unconfirmed request when the sign-in ends or access is refused. Offer it again with its original key.
+- Send it again only for the account it was made from, because request keys are scoped to tenant and caller.
 - Link the operation the service recorded for a failed request.
 - Accept a change only from the portal's own Origin with the session's form token.
 - Limit a form's size with `:form/max-bytes` in `portal.edn`.
@@ -43,6 +44,7 @@ N5 does not define them, but it requires the plan screen to show the source revi
 The plan that `sandbox-definition` resolves today has no source revision, so the service must add one.
 The plan accepts isolation `shared-kernel` or `dedicated-kernel`, network `none` or `restricted`, and access `private`.
 `sandbox-definition` writes isolation as `isolation/shared-kernel`, so the service must send the plain name.
+`operator` in `GET /v1/capabilities` now needs an `id`, because names may repeat.
 The service in [#3167](https://github.com/miniforge-ai/miniforge/issues/3167) may choose others.
 
 ## Testing Plan

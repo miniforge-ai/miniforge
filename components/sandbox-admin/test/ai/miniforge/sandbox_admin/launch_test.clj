@@ -66,6 +66,17 @@
     (swap! store assoc-in (into [:plan] path) "something-new")
     (is (= 502 (:status (browser/send! app "/plans" form))) path)))
 
+(deftest ^{:stratum 0} a-form-returns-exactly-what-it-was-given
+  (let [[store app] (browser/opened)
+        id "a&b <\"c'> &amp;"]
+    (swap! store assoc :definitions [(assoc samples/definition :id id)])
+    (let [catalog (browser/visit app "/catalog")]
+      (swap! store assoc :outage true)
+      (is (= id (:definition (browser/hidden-fields (browser/send! app "/plans" (browser/hidden-fields catalog))))))
+      (swap! store dissoc :outage)
+      (browser/send! app "/plans" (browser/hidden-fields catalog))
+      (is (= id (get-in (last (browser/changes store)) [:body :arguments :definition]))))))
+
 (deftest ^{:stratum 0} unavailable-isolation-withholds-create
   (let [[store app] (browser/opened)]
     (swap! store assoc-in [:plan :isolation :available] false)
@@ -144,6 +155,26 @@
           (is (= (assoc fields :csrf "token-2") (browser/hidden-fields changed)))
           (is (= 303 (:status (again! changed))))
           (is (= 1 (count (:operations @store)))))))))
+
+(deftest ^{:stratum 1} a-lost-reply-is-only-retried-by-its-own-caller
+  (let [[store app] (browser/opened)
+        fields (reviewed-plan app)
+        sign-in! (fn [id token] (swap! store #(-> % (assoc :csrf-token token) (assoc-in [:capabilities :operator :id] id))))
+        again! #(browser/send! app "/environments" (browser/hidden-fields %))]
+    (swap! store assoc :lost-reply true)
+    (let [lost (browser/send! app "/environments" fields)]
+      (swap! store dissoc :lost-reply)
+      (doseq [token ["token-1" "token-2"]]
+        (sign-in! "u-bob" token)
+        (let [other (again! lost)]
+          (is (= 403 (:status other)))
+          (is (browser/shows? other "belongs to another account"))
+          (is (not (browser/shows? other "Send again")))))
+      (swap! store assoc :status 503)
+      (is (= 403 (:status (let [down (again! lost)] (swap! store dissoc :status) (again! down)))) "an outage does not hand it over")
+      (sign-in! "u-ada" "token-3")
+      (is (= 303 (:status (again! (again! lost)))))
+      (is (= 1 (count (:operations @store)))))))
 
 (deftest ^{:stratum 1} a-lost-reply-survives-revoked-access
   (doseq [status [403 404]]

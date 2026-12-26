@@ -34,11 +34,11 @@
    [:environmentId {:optional true} schema/Reference] [:reasonCode {:optional true} schema/Reference]])
 
 (def ^{:stratum 0} Capabilities
-  "GET /v1/capabilities"
+  "GET /v1/capabilities. The operator's `id` tells callers apart, because names may repeat."
   [:map
    [:target [:map [:name :string] [:mode :string]]]
    [:tenant schema/Named]
-   [:operator [:map [:name :string]]]])
+   [:operator [:map [:id [:string {:min 1}]] [:name :string]]]])
 
 (def ^{:stratum 0} Definitions
   "GET /v1/definitions"

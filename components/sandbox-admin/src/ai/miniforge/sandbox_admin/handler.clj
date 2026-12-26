@@ -51,6 +51,12 @@
    :refresh {:every pending-seconds :timeout-ms timeout-ms}
    :idle-refresh {:every settled-seconds :timeout-ms timeout-ms}})
 
+(defn- ^{:stratum 0} caller-of
+  "Whom a request key belongs to: N16 scopes it by tenant and caller. Nil when
+   the service did not say."
+  [{:keys [tenant operator]}]
+  (when operator (str (:id tenant) "/" (:id operator))))
+
 (defn- ^{:stratum 0} pending
   "The change one of the portal's own forms asked for, to offer again."
   [origin {:keys [request-method uri] :as req} form]
@@ -67,15 +73,16 @@
   (let [scope (client/capabilities session)
         form (when (= :post request-method) (request/form req (:form/max-bytes settings)))
         context (merge (timing clock settings)
-                       {:session session :csrf (:csrf-token session) :new-key new-key :scope (when-not (client/problem scope) scope)
+                       {:session session :csrf (:csrf-token session) :caller (caller-of scope) :new-key new-key :scope (when-not (client/problem scope) scope)
                         :preview-minutes {:default (:preview/default-minutes settings) :max (:preview/max-minutes settings)}
                         :query (request/fields query-string) :form form})
         [respond params] (routes/route request-method uri)
         again (pending origin req form)]
     (cond
-      (and (= :post request-method) (not (request/own-page? origin session req form)))
-      (answers/problem context (if (and again (seq (:csrf-token session))) :problem/session-changed :problem/forbidden) again)
+      (and (= :post request-method) (not (and again (seq (:csrf-token session))))) (answers/problem context :problem/forbidden)
       (client/problem scope) (answers/problem context (client/problem scope) again)
+      (and again (not= (:caller context) (:caller form))) (answers/problem context :problem/other-caller)
+      (and again (not (request/own-page? origin session req form))) (answers/problem context :problem/session-changed again)
       (nil? respond) (answers/problem context :problem/not-found)
       :else (respond context params))))
 

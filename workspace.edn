@@ -43,6 +43,7 @@
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
+            "sandbox" {:alias "sb" :necessary ["sandbox-lifecycle" "anomaly" "messages"]}
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"
@@ -52,10 +53,12 @@
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
-                             :necessary ["anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
-                                         "file-durability" "hosting-target" "ledger-store" "logging" "messages"
-                                         "policy-clause" "qualification" "redaction" "registry-scope"
-                                         "resource-cleanup" "runtime-signing" "schema"]}
+                             :necessary ["agent-environment" "agent-environment-kubernetes" "agent-environment-readiness"
+                                         "anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
+                                         "execution-grant" "file-durability" "hosting-target" "kubernetes-target"
+                                         "latency" "ledger-store" "logging" "messages" "policy-clause"
+                                         "qualification" "redaction" "registry-scope" "resource-cleanup"
+                                         "runtime-signing" "schema" "subprocess" "tenancy"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
                               :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "publish-effect" "qualification"]}
