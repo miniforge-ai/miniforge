@@ -20,6 +20,8 @@ meaning only within their enrolled source and the customer's reviewed policy.
 
 - Require an absolute, private POSIX key file in an owner-only directory. Reject
   symlinks, multiple hard links and unsafe permissions. Reopen on each request.
+  Compare OS principals using the runtime signing component's owner probe.
+  The service must configure a protected or sticky JVM temporary directory.
   The service must protect parent directories and ACLs and bind the observed request.
   Another process running as the same OS user can use the credential.
 - Authenticate through caller-identity. No Jobs run permissions accompany the key.
@@ -29,7 +31,10 @@ meaning only within their enrolled source and the customer's reviewed policy.
   including sources that could supply a denial. Keep the assignment basis private.
 - Rebuild the snapshot at every check. The harness supplies the trusted clock,
   operation-specific freshness limits, live observations and revocation watermarks.
-  A cached snapshot alone cannot prove immediate revocation.
+  Elevation always requires a current source observation.
+- Pin every accepted verification key by its custody ID. Reject unnamed
+  signatures and any ID shared by different issuers, including retained keys.
+  Retirement removes the ID from trusted enrollment.
 
 ## Testing Plan
 

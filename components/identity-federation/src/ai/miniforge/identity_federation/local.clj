@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
+   [ai.miniforge.runtime-signing.interface :as signing]
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.io IOException)
@@ -33,8 +34,8 @@
   (try+
     (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
           directory (.getParent path)
-          current (System/getProperty "user.name")
-          owner? #(= current (.getName (Files/getOwner % links)))
+          current (signing/process-owner)
+          owner? #(= current (Files/getOwner % links))
           mode #(PosixFilePermissions/toString (Files/getPosixFilePermissions % links))
           key-size 64] ; caller-identity uses exactly 32 bytes in lower-case hex
       (when (and directory (.isAbsolute path) (Files/isDirectory directory links) (Files/isRegularFile path links)

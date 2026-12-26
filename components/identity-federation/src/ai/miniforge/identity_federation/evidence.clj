@@ -19,6 +19,7 @@
   "Check all enrolled sources, including those which may supply denials."
   (:require
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [clojure.set :as set]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -26,17 +27,27 @@
 (defn- ^{:stratum 0} source-id [{{:keys [issuer subject]} :claims}]
   [issuer subject])
 
+(defn- ^{:stratum 0} separate-issuers? [sources]
+  ;; Check the entire enrollment, including keys retained across rotation.
+  (let [bindings (for [[[issuer _] trust] sources
+                       [id custody] (:verification-keys trust)]
+                   [id issuer custody])]
+    (and (every? (fn [[id _ custody]] (= id (protocol/key-id custody))) bindings)
+         (= (count (set (map first bindings)))
+            (count (set (map (juxt first second) bindings)))))))
+
 (defn- ^{:stratum 0} verify-source
-  [tenant now {:keys [custody audience allowed max-age require-current? require-elevation?]}
+  [tenant now {:keys [verification-keys audience allowed max-age require-current? require-elevation?]}
    {:keys [confirmed-at watermark]} {:keys [claims signature]}]
   (let [{:keys [issued expires elevated-until revision groups]} claims
+        custody (get verification-keys (:signature/key-id signature))
         end (min expires (or elevated-until expires) (+' issued max-age))]
     (when (and (= tenant (:tenant claims)) (= audience (:audience claims))
                (= watermark revision) (<= issued confirmed-at now) (< now end)
-               (or (not require-current?) (= now confirmed-at))
+               (or (= now confirmed-at) (not (or require-current? require-elevation?)))
                (or (not require-elevation?) (some? elevated-until))
                (set/subset? groups allowed)
-               (signing/signed? custody [:sandbox/assignment-v1 claims] signature))
+               custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature))
       {:revision revision :watermark watermark :issued issued :expires end
        :confirmed-at confirmed-at :complete? true :groups groups})))
 
@@ -46,7 +57,7 @@
   (let [expected (:sources config)
         actual (into {} (map (juxt source-id identity)) assertions)
         tenant (get-in config [:identity :identity/tenant :tenant/id])]
-    (when (and (= (count assertions) (count actual))
+    (when (and (separate-issuers? expected) (= (count assertions) (count actual))
                (= (set (keys expected)) (set (keys actual)) (set (keys (:sources observation)))))
       (let [basis (into {} (map (fn [[id trust]]
                                   [id (verify-source tenant (:now observation) trust

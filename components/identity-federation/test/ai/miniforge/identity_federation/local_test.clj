@@ -20,6 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.identity-federation.interface :as federation]
+   [ai.miniforge.runtime-signing.interface :as signing]
    [clojure.test :refer [deftest is]])
   (:import
    (java.nio.file Files)
@@ -90,6 +91,8 @@
       (spit (.toFile path) key-text)
       (reject-other-callers path proof authenticate)
       (reject-aliases dir path proof authenticate)
+      (with-redefs [signing/process-owner (constantly nil)]
+        (is (anomaly/anomaly? (authenticate proof))))
       (let [expired (assoc proof :material/timestamp "1700000000")]
         (is (anomaly/anomaly? (authenticate (assoc expired :material/signature (caller/request-signature key-text expired))))))
       (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwxr-x---"))

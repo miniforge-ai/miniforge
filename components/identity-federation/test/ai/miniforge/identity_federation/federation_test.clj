@@ -54,7 +54,8 @@
                                 :tenant/created-at #inst "2026" :tenant/display-name "Example"}
               :identity/principal {:principal/id principal :principal/kind :human
                                    :principal/tenant-id tenant :principal/display-name "Operator"}}
-   :sources {[issuer subject] {:custody custody :audience "orders" :allowed #{"developers"}
+   :sources {[issuer subject] {:verification-keys {(protocol/key-id custody) custody}
+                               :audience "orders" :allowed #{"developers"}
                                :max-age 20 :require-current? true :require-elevation? false}}})
 
 (def ^{:stratum 1} facts
@@ -107,7 +108,7 @@
   (let [source [secondary subject]
         other-custody (signing/memory-custody)
         trust (get-in enrollment [:sources [issuer subject]])
-        both (assoc-in enrollment [:sources source] (assoc trust :custody other-custody))
+        both (assoc-in enrollment [:sources source] (assoc trust :verification-keys {(protocol/key-id other-custody) other-custody}))
         live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110})
         assertion-b (assertion other-custody (assoc facts :issuer secondary))
         qualify (fn [update-a updated] (federation/qualify both updated [(assertion custody update-a) assertion-b]))
@@ -141,7 +142,7 @@
         invalid-identity (assoc-in enrollment [:identity :identity/principal :principal/tenant-id] (random-uuid))]
     (doseq [config [invalid-identity
                     (assoc-in enrollment [:identity :identity/principal :principal/kind] :agent-instance)
-                    (assoc-in enrollment [:sources [issuer subject] :custody] (byte-array 32))]]
+                    (assoc-in enrollment [:sources [issuer subject] :verification-keys] {"invalid" (byte-array 32)})]]
       (is (anomaly/anomaly? (federation/qualify config observation [asserted]))))
     (doseq [claims [(assoc facts :entitlement :admin) (assoc facts :groups #{"developers" "admin"})]]
       (is (anomaly/anomaly? (federation/qualify enrollment observation [(assertion custody claims)]))))))
@@ -152,7 +153,7 @@
                       (key-id [_] (anomaly/anomaly :unavailable "offline" {}))
                       (sign [_ _] (anomaly/anomaly :unavailable "offline" {}))
                       (verify [_ _ _] (anomaly/anomaly :unavailable "offline" {})))
-        offline (assoc-in enrollment [:sources [issuer subject] :custody] unavailable)]
+        offline (assoc-in enrollment [:sources [issuer subject] :verification-keys (protocol/key-id custody)] unavailable)]
     (doseq [invalid [(assertion (signing/memory-custody) facts)
                      (assoc-in asserted [:signature :signature/key-id] "wrong")
                      (assoc asserted :signature nil)
@@ -160,3 +161,42 @@
       (is (anomaly/anomaly? (federation/qualify enrollment observation [invalid]))))
     (is (anomaly/anomaly? (federation/qualify offline observation [asserted])))
     (is (anomaly/anomaly? (federation/qualify enrollment (assoc observation :sources {}) [asserted])))))
+
+(deftest ^{:stratum 2} elevation-requires-a-current-observation
+  (let [source [issuer subject]
+        config (update-in enrollment [:sources source] assoc :require-current? false :require-elevation? true)
+        proof (assertion custody (assoc facts :elevated-until 118))]
+    (is (anomaly/anomaly? (federation/qualify config (assoc observation :now 111) [proof])))
+    (is (= 118 (get-in (federation/qualify config observation [proof]) [:basis source :expires])))))
+
+(deftest ^{:stratum 2} an-issuer-cannot-share-a-key-with-another-issuer
+  (let [source [secondary subject]
+        trust (get-in enrollment [:sources [issuer subject]])
+        both (assoc-in enrollment [:sources source] trust)
+        live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110})
+        proofs [(assertion custody facts) (assertion custody (assoc facts :issuer secondary))]]
+    (is (anomaly/anomaly? (federation/qualify both live proofs)))))
+
+(deftest ^{:stratum 2} rotation-cannot-share-even-an-unused-key
+  (let [former (signing/memory-custody)
+        alternate (signing/memory-custody)
+        retired-id (protocol/key-id former)
+        primary (assoc-in enrollment [:sources [issuer subject] :verification-keys retired-id] former)
+        other (get-in enrollment [:sources [issuer subject]])
+        signed (assertion custody facts)
+        check (fn [source keys]
+                (let [[name who] source
+                      config (assoc-in primary [:sources source] (assoc other :verification-keys keys))
+                      seen (assoc-in observation [:sources source] {:confirmed-at 110 :watermark 7})
+                      proof (assertion alternate (assoc facts :issuer name :subject who))]
+                  (federation/qualify config seen [signed proof])))
+        fresh {(protocol/key-id alternate) alternate}
+        rotated (assoc fresh retired-id former)]
+    (is (:snapshot (federation/qualify primary observation [(assertion former facts)])))
+    (is (anomaly/anomaly? (federation/qualify enrollment observation [(assertion former facts)])))
+    (is (:snapshot (check [secondary subject] fresh)))
+    (is (:snapshot (check [issuer "another"] rotated)))
+    (is (anomaly/anomaly? (check [secondary subject] rotated)))
+    (is (anomaly/anomaly? (check [secondary subject] (assoc fresh "alias" former))))
+    (is (anomaly/anomaly? (federation/qualify enrollment observation
+                                               [(update signed :signature :signature/value)])))))

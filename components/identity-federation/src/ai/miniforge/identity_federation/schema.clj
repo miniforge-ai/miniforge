@@ -32,12 +32,13 @@
 
 (def ^{:stratum 1} Trust
   [:map {:closed true}
-   [:custody [:fn #(satisfies? protocol/KeyCustody %)]] [:audience Label] [:allowed [:set Label]]
+   [:verification-keys [:map-of {:min 1} Label [:fn #(satisfies? protocol/KeyCustody %)]]]
+   [:audience Label] [:allowed [:set Label]]
    [:max-age pos-int?] [:require-current? :boolean] [:require-elevation? :boolean]])
 
 (def ^{:stratum 1} Assertion
   [:map {:closed true}
-   [:signature signing/Signature]
+   [:signature [:and :map signing/Signature]]
    [:claims [:map {:closed true}
              [:issuer Label] [:subject Label] [:tenant :uuid] [:audience Label]
              [:revision pos-int?] [:issued nat-int?] [:expires pos-int?]
