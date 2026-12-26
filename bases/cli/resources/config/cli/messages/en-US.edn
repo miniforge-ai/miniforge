@@ -988,6 +988,7 @@
   ;; ---------- `pr-checkout` ns ----------
   :pr/command-failed          "{program} failed: {error}"
   :pr/checkout-config-hooks   "Git was not run, since it could run a hook. {error}"
+  :pr/checkout-config-file    "Git was not run, since it takes config from {file}, which a PR can change."
   :pr/checkout-other-remote   "The URLs of the remote {remote} do not all name github.com's {repository}, the PR's repository."
   :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
   :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. It was left as it is."

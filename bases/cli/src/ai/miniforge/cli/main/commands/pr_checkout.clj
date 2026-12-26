@@ -27,8 +27,6 @@
    [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
-   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
-   [ai.miniforge.release-executor.interface :as release]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -53,14 +51,6 @@
   "The full name of `branch`, on origin and in a checkout."
   [branch]
   (str "refs/heads/" branch))
-
-(defn- ^{:stratum 0} no-configured-hook?
-  "Whether the repository's own config at `dir` defines no hook: git runs
-   one even with `core.hooksPath` off. Prints what it found."
-  [dir]
-  (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
-    (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
-    true))
 
 (defn- ^{:stratum 0} commit-at
   "The commit that `ref`, a full name, has in `dir`, or nil after printing
@@ -148,12 +138,12 @@
          ;; Git refuses this for a branch that another worktree has.
          (check-out! dir branch "--")
          ;; Config can apply to one branch only.
-         (no-configured-hook? dir)
+         (command/safe-config? dir)
          ;; Not `git merge`: config can make it squash or commit, and it moves
          ;; whichever branch is checked out.
          (check-out! dir "--detach" (commit-named commit))
          ;; Config can include a file of the PR.
-         (no-configured-hook? dir)
+         (command/safe-config? dir)
          ;; Fails when the branch gained a commit since.
          (command/run-or-report dir (command/git "update-ref" "--no-deref" ref commit old))
          (check-out! dir branch "--"))))
@@ -168,7 +158,7 @@
    origin's branch is no longer at it."
   [dir pr {:keys [branch commit]}]
   (let [ref  (branch-ref branch)
-        url  (when (no-configured-hook? dir) (push-url dir pr))
+        url  (when (command/safe-config? dir) (push-url dir pr))
         tip  (when url (commit-at dir ref))
         sent (and tip
                   ;; The lease turns off git's own check of this.
@@ -194,7 +184,7 @@
   [dir {:keys [number] :as pr} {:keys [branch commit fork?] :as head}]
   (let [local (branch-ref branch)
         run   #(command/run-or-report dir (apply command/git %&))]
-    (when (and (no-configured-hook? dir)
+    (when (and (command/safe-config? dir)
                (push-url dir pr)
                ;; Moves no ref: a tracking ref can point to a branch, and the
                ;; empty refmap keeps out the mappings in the remote's config.

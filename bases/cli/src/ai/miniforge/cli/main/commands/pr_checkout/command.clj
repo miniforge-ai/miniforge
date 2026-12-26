@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-checkout.command
-  "Runs git, with hooks off, and gh for `pr-checkout`, and prints their
-   error when they fail. Both start without the variables that bind git to
+  "Runs git, with hooks off, and gh for `pr-checkout`, prints their error
+   when they fail, and tells whether git's config is safe. Both start without the variables that bind git to
    one repository, which a git hook exports, so they act on the directory
    they are given. Git reads the commit an id names, whatever the
    repository's replace refs and grafts put in its place."
@@ -26,6 +26,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -49,6 +50,18 @@
    (catch java.io.IOException e
      {:exit nil :out "" :err (ex-message e)})))
 
+(defn- ^{:stratum 0} config-files
+  "The files in `listed`, which `git config --list --show-origin -z` printed
+   in the work tree `top`. Includes count, even when git does not read them."
+  [top listed]
+  (mapcat (fn [[origin entry]]
+            (let [file     (fs/path top (subs origin (count "file:")))
+                  included (second (re-matches #"(?s)include(?:if\..*)?\.path\n(.*)" entry))]
+              (cond-> [file]
+                included (conj (fs/path (fs/parent file) (fs/expand-home included))))))
+          (filter #(str/starts-with? (first %) "file:")
+                  (partition 2 (str/split listed #"\u0000")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} exits-zero?
@@ -67,3 +80,21 @@
       (display/print-error
        (messages/t :pr/command-failed {:program (first command)
                                        :error   (str/trim (str err out))})))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} safe-config?
+  "Whether the config at `dir` has no hook, which git runs even with
+   `core.hooksPath` off, and no file in the work tree. Prints what it found."
+  [dir]
+  (if-let [{:keys [error]} (release/config-hooks-failure (str dir) pr-lifecycle/hooks-disabled-git-args)]
+    (display/print-error (messages/t :pr/checkout-config-hooks {:error error}))
+    (let [run    #(run-or-report dir (apply git %&))
+          roots  (run "rev-parse" "--show-toplevel" "--absolute-git-dir")
+          listed (when roots (run "config" "--list" "--show-origin" "-z"))
+          [top git-dir] (map fs/canonicalize (some-> roots str/split-lines))
+          in-work-tree? #(and (fs/starts-with? % top) (not (fs/starts-with? % git-dir)))]
+      (when listed
+        (if-let [file (first (filter in-work-tree? (map fs/canonicalize (config-files top listed))))]
+          (display/print-error (messages/t :pr/checkout-config-file {:file file}))
+          true)))))

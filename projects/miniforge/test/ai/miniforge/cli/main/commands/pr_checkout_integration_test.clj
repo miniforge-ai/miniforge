@@ -106,13 +106,19 @@
                ["a PR of the repository that only the push URL names" ["remote.origin.pushurl" "git@github.com:else/r.git"]
                 (assoc pr-7 :owner "else") (head-at head) "else/r"]
                ["a push URL on another host" ["remote.origin.pushurl" "git@gitlab.com:o/r.git"] pr-7 (head-at head) "o/r"]
-               ["a hook in the repository's config" ["hook.mine.command" "true"] pr-7 (head-at head) "hook.mine.command"]]]
+               ["a hook in the repository's config" ["hook.mine.command" "true"] pr-7 (head-at head) "hook.mine.command"]
+               ["config that includes a file of the work tree, which is not there yet" ["include.path" "../shared.gitconfig"] pr-7 (head-at head) "shared.gitconfig"]
+               ["config that includes one for another branch" ["includeIf.onbranch:x.path" (str clone "/notes.txt")] pr-7 (head-at head) "notes.txt"]]]
         (testing (str "given " given " → nil, and the reason")
           (when config (apply git clone "config" config))
           (refused nil says #(sut/checkout-pr! clone pr pr-head))
           (is (= "main" (git clone "branch" "--format=%(refname:short)")))
           (is (not (fs/exists? marker)))
-          (when config (git clone "config" "--unset" (first config))))))))
+          (when config (git clone "config" "--unset" (first config)))))
+      (testing "given config that is itself a link to a file of the work tree → nil, and its name"
+        (fs/move (fs/path clone ".git/config") (fs/path clone "mine.gitconfig"))
+        (fs/create-sym-link (fs/path clone ".git/config") "../mine.gitconfig")
+        (refused nil "mine.gitconfig" #(sut/checkout-pr! clone pr-7 (head-at head)))))))
 
 (deftest ^{:stratum 2} test-a-pr-is-checked-out-without-running-a-hook
   (with-pr
@@ -228,8 +234,7 @@
           (is (= own (git clone "rev-parse" (str "refs/heads/" head-branch)))))))))
 
 (deftest ^{:stratum 2} test-a-hook-that-comes-with-the-pr-s-branch-stops-the-move
-  (doseq [[given k v says] [["adds a hook on the PR's branch alone" (str "includeIf.onbranch:" head-branch ".path") "on-branch" "hook.mine.command"]
-                            ["includes a file, and a PR that adds a hook to it" "include.path" "../shared.gitconfig" "hook.theirs.command"]]]
+  (doseq [[given k v says] [["adds a hook on the PR's branch alone" (str "includeIf.onbranch:" head-branch ".path") "on-branch" "hook.mine.command"]]]
     (with-pr
       (fn [{:keys [clone base head]}]
         (testing (str "given config that " given " → nil, its name, and the branch does not move")
