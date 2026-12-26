@@ -49,11 +49,14 @@
           (t :isolation/observed {:level (text/label :isolation observed)})
           (t :isolation/unobserved))))
 
-(defn- ^{:stratum 0} services [now {:keys [services verification observedAt]}]
+(defn- ^{:stratum 0} services [now {:keys [environmentId services verification observedAt]}]
   (parts/panel (t :services/title)
                [:p.muted (text/age now observedAt)]
-               [:ul.rows (for [{:keys [name status]} services] [:li [:span name] (parts/tag :service status (text/stale? now observedAt))])]
-               [:p (t :services/verification) " " (parts/tag :verification verification (text/stale? now observedAt))]))
+               [:ul.rows (for [{:keys [name status]} services]
+                           [:li (parts/announced (str environmentId "/service/" name) name (text/label :service status))
+                            [:span name] (parts/tag :service status (text/stale? now observedAt))])]
+               [:p (parts/announced (str environmentId "/check") (str (t :services/verification) " " (text/label :verification verification)))
+                (t :services/verification) " " (parts/tag :verification verification (text/stale? now observedAt))]))
 
 (defn- ^{:stratum 0} activity [{:keys [operations]}]
   (parts/panel (t :activity/title)
@@ -92,10 +95,11 @@
                  (if (seq previews)
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
-                      [:li [:span (if (and (= "active" status) (web-url url))
-                                    [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
-                                    previewId)
-                            [:small (text/until now expiresAt)]]
+                      [:li (parts/announced previewId previewId (text/label :access status))
+                       [:span (if (and (= "active" status) (web-url url))
+                                [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
+                                previewId)
+                        [:small (text/until now expiresAt)]]
                        (parts/tag :access status (text/stale? now observedAt))])]
                    [:p.muted (t :preview/none)]))))
 

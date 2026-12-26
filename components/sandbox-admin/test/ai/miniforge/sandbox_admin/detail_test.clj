@@ -51,7 +51,9 @@
     (doseq [text ["Ready" "Access active" "2 h left" "Requested: Dedicated kernel" "Observed: Dedicated kernel" "Healthy" "Passed"
                   "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/" "Open preview pv-1"]]
       (is (browser/shows? page text) text))
-    (is (browser/shows? page "data-status=\"env-1\" data-words=\"Ready, Access active\"") "the refresh module announces a change of this")
+    (doseq [[id words] [["env-1" "Ready, Access active"] ["env-1/service/web" "web, Healthy"] ["env-1/check" "Application check: Passed"]
+                        ["pv-1" "pv-1, Access active"]]]
+      (is (browser/shows? page (str "data-status=\"" id "\" data-words=\"" words "\"")) "the refresh module announces a change of this"))
     (is (browser/shows? page "data-refresh=\"60\"") "a settled page is reread slowly, so its ages stay true")
     (is (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh=\"60\""))
     (let [listed (browser/visit (second (browser/opened samples/environment)) "/")]
