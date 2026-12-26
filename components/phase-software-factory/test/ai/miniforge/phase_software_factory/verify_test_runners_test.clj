@@ -173,7 +173,7 @@
    ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
    ["Cargo whose test prints Cargo's error" (str "running 7 tests\n" cargo-crash "now running 1 test\n" cargo-run) 7]
    ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
-   ["pytest whose test prints many prefixes" (str (str/join (repeat 5000 "a:test: ")) "\n=== 2 passed in 0.01s ===\n") 2]
+   ["pytest whose test prints many prefixes" (str (str/join (repeat 50000 "a:test: ")) "\n=== 2 passed in 0.01s ===\n") 2]
    ["Cargo with no tests, then pytest" (str empty-cargo-run "=== 10 passed in 0.10s ===\n") 10]
    ["pytest, then Cargo with no tests" (str "=== 10 passed in 0.10s ===\n" empty-cargo-run) 10]
    ["Cargo whose test prints a clojure.test failure" (str clojure-failure cargo-run) 7]
@@ -200,7 +200,7 @@
    ["Maven, a first module that did not compile" "[INFO] BUILD FAILURE\n"]
    ["Cargo crashed in one workspace while another ran its tests"
     (str "a:test: running 7 tests\nb:test: " cargo-crash "a:test: " cargo-run)]
-   ["pytest stopped in a workspace" "=== 2 passed in 0.01s ===\napi:test: !! Interrupted: 1 error !!\n"]
+   ["pytest stopped, behind two prefixes" "=== 2 passed in 0.01s ===\napi:test: a/b test: !! Interrupted: 1 error !!\n"]
    ["Cargo, doc tests that did not build" (str cargo-run "error: doctest failed, to rerun pass `--doc`\n")]
    ["Cargo crashed, then clojure.test passed" (str cargo-run clojure-run cargo-crash)]
    ["Cargo crashed, then clojure.test passed, with joined streams"

@@ -13,9 +13,10 @@
 
 (def ^{:stratum 0} ^:private workspace-line-pattern
   "A line behind the prefix a workspace tool adds: `web:test: `,
-   `packages/web test: ` or `[@acme/ui]: `. A log label such as `Expected: ` or
-   `[info]: ` is not one."
-  #"(?m)^(\[(?!(?:trace|debug|info|warn|warning|error)\])[a-z\d@./_-]+\]:|(?:[\w@./-]+:|(?=[^ \n]*[./])[\w@./-]+ )test(?:[:-][\w:-]+)?:) (.*)$")
+   `packages/web test: ` or `[@acme/ui]: `. A tool that runs another adds a
+   second one. A log label such as `Expected: ` or `[info]: ` is not one. The
+   `++` takes all prefixes without backtracking, however many there are."
+  #"(?m)^((?:(?:\[(?!(?:trace|debug|info|warn|warning|error)\])[a-z\d@./_-]+\]:|(?:[\w@./-]+:|(?=[^ \n]*[./])[\w@./-]+ )test(?:[:-][\w:-]+)?:) )++)(.*)$")
 
 ;; A format is a map of patterns. `:summary` matches the runner's own summary
 ;; lines, and the count patterns are read in those lines only. Summary and
@@ -135,12 +136,10 @@
 
 (defn ^{:stratum 2} by-workspace
   "What each workspace printed in `output`: prefix to text without the prefix.
-   Workspaces can run at once, so their lines can be mixed. A line with a second
-   prefix is left out, so what this returns holds no workspaces."
+   Workspaces can run at once, so their lines can be mixed. The texts hold no
+   prefixes, so they have no workspaces of their own."
   [output]
-  (update-vals (->> (re-seq workspace-line-pattern (plain-text output))
-                    (remove #(re-find workspace-line-pattern (peek %)))
-                    (group-by second))
+  (update-vals (group-by second (re-seq workspace-line-pattern (plain-text output)))
                #(str/join "\n" (map peek %))))
 
 (defn ^{:stratum 2} cargo-tally

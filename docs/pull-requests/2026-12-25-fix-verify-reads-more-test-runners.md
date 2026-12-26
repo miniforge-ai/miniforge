@@ -87,7 +87,8 @@ the `:tests-pass` gate fails a run that counted no tests.
 8. A line that a pytest, Jest, Vitest, Go or Maven test prints counts if all of
    it looks like a summary. Text that only quotes one does not count.
 9. Verify reads stderr after stdout. A passing Clojure or Rust test that prints
-   another runner's failure to stderr therefore fails the run.
+   another runner's failure to stderr therefore fails the run. So does one in a
+   workspace that prints a failure line with a workspace's name in front.
 
 ## Testing Plan
 
@@ -99,10 +100,11 @@ the `:tests-pass` gate fails a run that counted no tests.
 3. The Jest, Vitest, Go and Maven formats come from each project's reporter
    source. Those tools were not run.
 4. Three sets of 40,000 random command lines over all these runners, with known
-   outcomes, were compared with `main`. In one set, workspaces printed at the
-   same time. No passing run fails. No failed run
-   passes that `main` fails. The failed runs that pass on both are those of
-   limit 3, and a clojure.test run that stopped early after a clean namespace.
+   outcomes, were compared with `main`. No failed run passes that `main` fails.
+   The failed runs that pass on both are those of limit 3, and a clojure.test
+   run that stopped early after a clean namespace. In one set, workspaces
+   printed at the same time. There, 43 passing runs fail, all of them the
+   workspace case of limit 9. In the other two, no passing run fails.
 5. Reading time grows in line with the size of the output. Under Babashka on a
    heavily loaded machine, 10 MB of log lines took 5.4 s, and 1.4 s on `main`.
    The slowest input tried, 5 MB of log lines from one workspace, took 2.6 s
