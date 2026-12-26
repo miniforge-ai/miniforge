@@ -58,6 +58,10 @@ before any container exists, so every refusal happens with nothing to clean up.
 4. `runtime/registry.edn`: Podman's `:no-host-proxy-env`, `:no-runtime-tmpfs` and `:private-tmpfs-options`,
    measured on Podman 5.8.3.
 5. `runtime/messages/en-US.edn`: the refusal messages.
+6. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `gateway.clj`'s
+   functions and says nothing but their tests calls them; the agent credentials bullet records the launch plan's
+   `:model-gateway/*` handling and its refusals, which nothing sets yet; the registry bullet records the
+   sidecar's Podman flags.
 
 ## Testing Plan
 
@@ -89,6 +93,7 @@ No runtime change: nothing passes `:model-gateway/*` keys to a launch yet.
 2. #3316, merged — isolated networks, which the sidecar lifecycle uses.
 3. #3311 — `backends.edn` `:gateway` declarations, which `resolve-gateway` reads in the next PR.
 4. #3265 — runs the agent CLI in the capsule; the gateway supplies its credential.
+5. #3359, merged — put Annex A on main; each gateway PR updates it for what it adds.
 
 ## Checklist
 
