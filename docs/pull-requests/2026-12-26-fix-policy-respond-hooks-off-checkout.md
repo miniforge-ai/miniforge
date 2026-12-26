@@ -43,7 +43,9 @@ thrown on.
 
 gh reads and answers the comments in the repository of the PR's URL, through the
 `in-repository-of` of #3465. With `GH_REPO` or `GH_HOST` naming another repository,
-the command would otherwise check out one PR and answer the comments of another.
+the command would otherwise check out one PR and answer the comments of another. The
+checkout runs through it too, so an inherited `GIT_DIR` or `GIT_WORK_TREE` does not
+point it, or its check for configured hooks, at another directory.
 
 ## Known limits
 
@@ -57,7 +59,7 @@ it does with hooks defined in git config, and with `push.default`, belongs to #2
 
 1. `pr_policy_respond_test` (5 tests, 22 assertions) and `typed_defaults_test` pass
    under Babashka. CI runs them on the JVM.
-2. Fourteen deliberate breakages of the command each fail a test.
+2. Fifteen deliberate breakages of the command each fail a test.
 3. #3458 tests the checkout itself against real repositories, with a PR that brings
    a hook.
 

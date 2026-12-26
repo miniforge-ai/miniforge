@@ -137,7 +137,7 @@
     ctx
     (do
       (display/print-info (messages/t :pr/policy-respond-checkout {:n number}))
-      (if-let [branch (pr-checkout/checkout-pr! cwd pr head)]
+      (if-let [branch (pr-checkout/in-repository-of pr #(pr-checkout/checkout-pr! cwd pr head))]
         (assoc ctx :branch branch)
         (assoc ctx :error {:kind :checkout-failed :n number})))))
 

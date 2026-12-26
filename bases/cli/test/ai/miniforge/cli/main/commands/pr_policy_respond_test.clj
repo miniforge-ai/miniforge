@@ -45,14 +45,14 @@
   "Run `pr policy-respond` on PR 7 when gh gives its `head`, and the
    checkout works or not (`checked-out?`), with GH_HOST and GH_REPO naming
    another repository. Returns the arguments of each checkout and each
-   response, the repository gh is told to ask about when it reads the
-   comments and when it answers them, and the errors printed."
+   response, the repository gh is told to ask about in the checkout, when it
+   reads the comments and when it answers them, and the errors printed."
   [head checked-out?]
   (let [seen  (atom {:checkouts [] :responses [] :asked [] :errors []})
         note! (fn [k v] (swap! seen update k conj v))
         ask!  #(note! :asked (:out (process/sh "sh" "-c" "printf %s \"$GH_HOST/$GH_REPO\"")))]
     (with-redefs [pr-checkout/gh-pr-head             (fn [_dir _pr] head)
-                  pr-checkout/checkout-pr!           (fn [& call] (note! :checkouts call) (when checked-out? "feature"))
+                  pr-checkout/checkout-pr!           (fn [& call] (ask!) (note! :checkouts call) (when checked-out? "feature"))
                   pr-lifecycle/fetch-pr-comments     (fn [_dir _number] (ask!) (dag/ok {:comments []}))
                   pr-lifecycle/respond-to-policy-comments! (fn [& call] (ask!) (note! :responses call) (dag/ok {}))
                   display/print-info                 (fn [_text])
@@ -115,10 +115,10 @@
   (let [here   (System/getProperty "user.dir")
         target [here pr-7 (head false)]]
     (testing "given a PR of this repository → its branch is checked out, then its comments are read and answered in this repository"
-      (is (= {:checkouts [target] :responses [[here 7 []]] :asked ["github.com/o/r" "github.com/o/r"] :errors []}
+      (is (= {:checkouts [target] :responses [[here 7 []]] :asked (repeat 3 "github.com/o/r") :errors []}
              (policy-respond (head false) true))))
     (testing "given a checkout that fails → the error, and no comment is answered"
-      (is (= {:checkouts [target] :responses [] :asked [] :errors ["pr policy-respond: failed to check out PR #7"]}
+      (is (= {:checkouts [target] :responses [] :asked ["github.com/o/r"] :errors ["pr policy-respond: failed to check out PR #7"]}
              (policy-respond (head false) false))))))
 
 (deftest ^{:stratum 1} test-the-summary-names-the-commit
