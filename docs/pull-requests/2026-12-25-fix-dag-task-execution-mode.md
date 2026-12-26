@@ -66,8 +66,9 @@ executor and runtime config, rather than the run's. With a config that requires 
    4. `:repo-url`: 1 fails, the repository URL the acquisition is given.
    5. The input's URL not passed: 1 fails, the input-only case.
 3. With `dag_orchestrator_test`, `dag_resilience_execution_test`, `runner_preparation_test`,
-   `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`: 68 tests, 213
-   assertions, no failure. The new tests take under 2 ms each, warm.
+   `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`, on the tree merged
+   with main 353dfdf042: 69 tests, 216 assertions, no failure. The new tests take under 2 ms each warm, and 3.9 to
+   23.7 ms each on the first run.
 4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
 
@@ -77,6 +78,11 @@ No configuration change. A DAG task of a governed run now acquires a governed en
 run's executor and runtime config, so a governed DAG run holds one capsule for each running task as well as its
 own, and needs the container runtime for each. A task of a local run is unchanged. With `[:execution :require-governed?]`
 set, the tasks of a governed run now run instead of being refused.
+
+On main, a governed task still stops at implement. No workflow sets `:execution/write-session-files-fn`, so a
+governed agent session is refused before its CLI starts (`session-files-refused`, #3211). The governed client wiring
+(#3265) sets it. Until fix/governed-review-reads-capsule merges, a governed review and release would read
+implement's recorded files from the host worktree, which holds the base; that PR merges before #3265 does.
 
 Known limit: a task with more than one parent in a governed run stops with `branch-unresolvable`. Its parents'
 branches are merged on the host (`dag-merge/merge-parent-branches!`), and a governed task's branch is pushed from
@@ -88,8 +94,13 @@ branch into its capsule.
 
 1. #3338 also changes what `task-sub-opts` passes, the run's deadline. The two change different lines and merge
    cleanly in either order.
-2. #3340 adds the open-egress warning at acquisition. Once both merge, a test that each task's environment warns
-   follows.
+2. #3340 (merged) warns about a governed capsule's open egress in `acquire-execution-environment!`, which each task
+   of a governed run now goes through. A test that each task's environment warns follows this PR.
+3. #3365 builds a governed implement's context pack only from a host worktree at the capsule's commit, a mismatch
+   this PR makes reachable in a governed DAG chain. It merges before this PR.
+4. fix/governed-review-reads-capsule: a governed review and release read implement's files from the capsule's
+   checkout. It merges before #3265.
+5. #3265: the governed client wiring that lets a governed task's agent sessions run.
 
 ## Checklist
 
@@ -97,5 +108,5 @@ branch into its capsule.
 - [x] A local run's DAG task is unchanged
 - [x] With governed execution required, a governed run's DAG tasks are not refused
 - [x] Each of the four keys has a mutant that the tests catch
-- [ ] A test that each task's environment warns about open egress, after #3340 merges
+- [ ] A test that each task's environment warns about open egress, after this PR merges
 - [ ] Every Copilot finding fixed or answered
