@@ -45,16 +45,19 @@ tests still wait 1000 ms. That is a separate change.
 ## Testing Plan
 
 1. `placement_ledger_test`: a call with a short wait answers false sooner than
-   the default wait. The shipped settings load, and an invalid one gives an
-   anomaly that names its key and no authority. The two existing tests pass
-   their own waits, so the one with an unanswered probe no longer takes two
-   seconds.
+   the default wait. `hosted-authority` gives the probe the caller's wait, or
+   the default when there is none. The shipped settings load, and an invalid
+   one gives an anomaly that names its key and no authority. The two existing
+   tests pass their own waits, so the one with an unanswered probe no longer
+   takes two seconds.
 2. `hosted_test`: 60000 is accepted. 0, 60001 and a string are refused.
-3. `placement_ledger_test` passes under Babashka: 4 tests, 27 assertions.
+3. `placement_ledger_test` passes under Babashka: 5 tests, 29 assertions.
    `hosted_test` needs the JVM and has not run yet. CI runs both.
-4. Each of these fails a test: a fixed 1000 ms wait, a retry budget of 0,
-   a read or parse failure that throws or passes as no settings, settings that
-   are not validated, and an authority made with invalid ones.
+4. Each of these fails a test: a fixed 1000 ms wait, in the probe or where
+   `hosted-authority` makes it, a default that replaces the caller's wait or is
+   not passed, a retry budget of 0, a read or parse failure that throws or
+   passes as no settings, settings that are not validated, and an authority
+   made with invalid ones.
 
 ## Deployment Plan
 

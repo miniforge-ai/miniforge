@@ -18,6 +18,7 @@
 (ns ai.miniforge.worker-model.placement-ledger-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.worker-model.hosted :as hosted]
    [ai.miniforge.worker-model.interface :as model]
    [ai.miniforge.worker-model.placement-ledger :as placement]
    [ai.miniforge.worker-model.readiness-settings :as readiness]
@@ -41,6 +42,17 @@
   (let [start (System/nanoTime)]
     (f)
     (quot (- (System/nanoTime) start) 1000000)))
+
+(deftest ^{:stratum 0} hosted-authority-passes-its-wait-to-the-probe-test
+  (let [options {:environment {:controller/model-authority {:store/backend :fixture}}}]
+    ;; The options are only as complete as this wiring needs, so any map is valid.
+    (with-redefs [hosted/Options          :map
+                  placement/bounded-probe (fn [_ wait-ms] wait-ms)]
+      (testing "given a caller's wait → the probe gets it"
+        (is (= 5 (:placement-ready? (model/hosted-authority (assoc options :readiness-wait-ms 5))))))
+      (testing "given none → the probe gets the shipped one"
+        (is (= (:readiness/wait-ms @readiness/defaults)
+               (:placement-ready? (model/hosted-authority options))))))))
 
 (deftest ^{:stratum 0} readiness-settings-are-validated-when-loaded-test
   (testing "given the shipped settings → they load"
