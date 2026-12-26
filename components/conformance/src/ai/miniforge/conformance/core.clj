@@ -3,6 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.conformance.core
   "Running a fixture's checks, one result each, and racing callers."
+  (:require
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup])
   (:import
    [java.util.concurrent CountDownLatch TimeUnit]))
 
@@ -65,14 +67,19 @@
 
 (defn- ^{:stratum 1} checked
   "Check `id`, run by `check`: its result. A broken `assert` or
-   pre-condition throws an AssertionError, which is not an Exception."
+   pre-condition throws an AssertionError, which is not an Exception. An
+   interrupt is thrown on, also out of an exception it caused: it is for
+   the run, and says nothing of the check."
   [id check]
   (let [thrown #(result id :check/failed {:thrown (.getName (class %))})]
     (try
       (if-let [[passed? detail] (check)]
         (result id (if passed? :check/passed :check/failed) detail)
         (result id :check/unrun {}))
-      (catch Exception e (thrown e))
+      (catch Exception e
+        (if-let [interrupt (resource-cleanup/find-cause (partial instance? InterruptedException) e)]
+          (resource-cleanup/propagate! interrupt)
+          (thrown e)))
       (catch AssertionError e (thrown e)))))
 
 ;------------------------------------------------------------------------------ Layer 2

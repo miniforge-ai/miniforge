@@ -33,7 +33,8 @@ product changes.
    adapter stops its last two gateways there. When the checks and `:close!` both throw,
    the report names what the checks threw. A fatal error in either ends the run, and so
    does an interrupt, also when another exception holds it. Both gateways are stopped
-   even when stopping one fails.
+   even when stopping one fails. An interrupt inside a check ends the run too:
+   `conformance/run` throws it on, where it recorded a failed check before.
 5. `registry-gateway` has a new interface function, `host`: what clients call a gateway.
    The adapter asked each gateway's `probe` before, which needs the registry.
 6. The file with the registry's login can end in a line's end. Any other space in it is
@@ -75,7 +76,8 @@ product changes.
    settings an adapter gets when the file gives none.
 4. `suite_test.clj`: an adapter is closed after checks that pass, throw or fail an
    assertion. When closing it fails too, the report names the first failure. A fatal error
-   is never reported as a failed check.
+   is never reported as a failed check. `conformance`'s own test does the same for an
+   interrupt inside a check, and no later check runs.
 5. `registry-scope`'s `conformance_test.clj`: two runs of the checks share no name that the
    registry's owner puts an image at. A registry that gives every run one prefix gets no
    image, nor one that gives it only to the second credential of a check. No check asks for
