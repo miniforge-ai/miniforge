@@ -14,7 +14,8 @@ seams that products customize via their own `app.edn`; the settings below are Mi
 1. Built-in defaults shipped on the classpath.
 2. The user config file, `~/.miniforge/config.edn` (`$MINIFORGE_HOME/config.edn`
    when `MINIFORGE_HOME` is set).
-3. A repository's `.miniforge/config.edn`, for `:policy-packs` overrides.
+3. A repository's `.miniforge/config.edn`, for `:policy-packs` overrides and the repository's linters and formatters
+   (see [Repository linters and formatters](#repository-linters-and-formatters)).
 4. The environment variables below, which override all of the above.
 
 A spec's `:spec/llm-backend` overrides the backend for that run.
@@ -192,6 +193,33 @@ mf config set workflow.max-concurrent-test-runs 2
 
 A value that is not an integer from 1 to 2147483647 is logged and treated
 as 1.
+
+## Repository linters and formatters
+
+A repository's `.miniforge/config.edn` can declare the commands that a workflow run's implement phase runs on the files
+a change touches. Miniforge names no linter or formatter of its own. Both declarations are read at the task's base
+commit, so an edit in the task's worktree does not change them.
+
+```clojure
+;; .miniforge/config.edn
+{:lint/linters      [{:id         :clj-kondo
+                      :extensions ["clj" "cljc"]
+                      :command    ["bb" "lint:kondo-files"]}]
+ :format/formatters [{:id         :cljfmt
+                      :extensions ["clj" "cljc"]
+                      :command    ["cljfmt" "fix"]}]}
+```
+
+- Each `:command` runs from the repository root, with the changed files whose extension the entry lists appended.
+  `:timeout-ms` (default 5 minutes) and `:max-runs` (default 3) are optional.
+- A command that cannot start where the checkout is, or never finishes, ends the run instead of returning the change to
+  the implementer, since it found nothing wrong with the change. Declare only tools the run's environment has.
+- The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its
+  files in place, and the phase's commit keeps what it wrote. A formatter that exits nonzero denies the phase with its
+  output.
+- The `:lint` gate denies the phase when a linter exits nonzero, with its output. `:lint/required? true` also denies a
+  change when no linter is declared, or when a changed file's extension has no linter.
+- A repository that declares neither key runs no linter or formatter.
 
 ## Container runtime
 
