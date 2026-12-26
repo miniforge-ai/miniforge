@@ -119,6 +119,14 @@ git 2.54:
    name is rare. Naming the branch in the run's `:branch` avoids the
    lookup, and so the refusal; the refusal's text says so.
 
+### Size
+
+`bb pr-budget` counts 613 reportable lines against main, over its 600
+line limit. It counted 551 before the seventh review; that review's two
+fixes add 62. 417 of the 613 lines are tests.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the seventh review's two fixes take the PR past 600; 417 of its 613 lines are tests.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`, and with git configured as CI's
