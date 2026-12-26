@@ -59,10 +59,9 @@
 ;; Batched review posting (N13 §2.2 Standards Reviewer)
 (def ^{:stratum 0} review-marker
   "Invisible HTML comment appended to every review body posted via
-   `post-review!`. Lets `review-scheduler/existing-review-shas`
-   recognize prior posts authored by the N13 Standards Reviewer
-   (GitHub doesn't surface a stable bot identity for reviews posted
-   under a personal access token, so we tag the body instead).
+   `post-review!`. `review-scheduler/existing-review-shas` counts a
+   review as an earlier post of the N13 Standards Reviewer when its body
+   carries this marker and the login the monitor posts as wrote it.
    Renders as nothing in PR Markdown."
   "<!-- miniforge:policy-eval -->")
 

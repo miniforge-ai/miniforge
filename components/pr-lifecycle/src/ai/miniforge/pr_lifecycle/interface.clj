@@ -386,15 +386,16 @@
 
 (def ^{:stratum 0} review-marker
   "Invisible HTML comment appended to every review body posted via
-   `post-review!`. Lets `existing-review-shas` recognize prior posts
-   authored by the N13 Standards Reviewer."
+   `post-review!`. `existing-review-shas` counts a review carrying it,
+   written by the login the monitor posts as, as an earlier post of the
+   N13 Standards Reviewer."
   github/review-marker)
 
 ;; Review scheduling (N13 §2.2 auto-trigger)
 (def ^{:stratum 0} existing-review-shas
-  "Return `(dag/ok #{sha …})` of head SHAs for which we've already
-   posted a marker-bearing standards review on `pr-number`.
-   Pages through `gh api .../reviews --paginate`."
+  "Return `(dag/ok #{sha …})` of head SHAs for which the login
+   `reviewer` has already posted a marker-bearing standards review on
+   `pr-number`. Pages through `gh api .../reviews --paginate`."
   review-scheduler/existing-review-shas)
 
 (def ^{:stratum 0} pr-needs-review?

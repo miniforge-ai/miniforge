@@ -65,7 +65,7 @@
           raw   (str (json/generate-string page1) (json/generate-string page2))
           stub  (capture-shell (atom []) {:exit 0 :out raw :err ""})]
       (with-redefs [process/shell stub]
-        (let [r (sched/existing-review-shas "/some/repo" 42)]
+        (let [r (sched/existing-review-shas "/some/repo" 42 "x")]
           (is (dag/ok? r))
           (is (= #{sha-a sha-c} (:data r))))))))
 
@@ -74,7 +74,7 @@
     (let [calls (atom [])
           stub  (capture-shell calls {:exit 0 :out "[]" :err ""})]
       (with-redefs [process/shell stub]
-        (sched/existing-review-shas "/some/repo" 42))
+        (sched/existing-review-shas "/some/repo" 42 "miniforge-bot"))
       (let [call (first @calls)]
         (is (= ["gh" "api"
                 "repos/{owner}/{repo}/pulls/42/reviews"
@@ -87,7 +87,7 @@
     (let [stub (capture-shell (atom [])
                               {:exit 1 :out "" :err "HTTP 401"})]
       (with-redefs [process/shell stub]
-        (let [r (sched/existing-review-shas "/some/repo" 42)]
+        (let [r (sched/existing-review-shas "/some/repo" 42 "miniforge-bot")]
           (is (not (dag/ok? r)))
           (is (= :gh-command-failed (get-in r [:error :code]))))))))
 
@@ -221,19 +221,30 @@
     (let [stub (capture-shell (atom [])
                               {:exit 0 :out mixed-reviews-json :err ""})]
       (with-redefs [process/shell stub]
-        (let [r (sched/existing-review-shas "/some/repo" 42)]
+        (let [r (sched/existing-review-shas "/some/repo" 42 "miniforge-bot")]
           (is (dag/ok? r))
           (is (= #{sha-a sha-c} (:data r))
               "SHAs are union of all marker-bearing reviews; non-marker reviews ignored")))))
+  (testing "given marker reviews from the reviewer and from another login → only the reviewer's count, its login matched ignoring case"
+    (let [reviews (json/generate-string
+                   [(review sha-a "miniforge-bot" (str "policy-review\n\n" github/review-marker))
+                    (review sha-b "someone-else" (str "policy-review\n\n" github/review-marker))])
+          shas-for (fn [reviewer]
+                     (with-redefs [process/shell (capture-shell (atom []) {:exit 0 :out reviews :err ""})]
+                       (:data (sched/existing-review-shas "/some/repo" 42 reviewer))))]
+      (is (= #{sha-a} (shas-for "miniforge-bot")))
+      (is (= #{sha-a} (shas-for "MiniForge-Bot")))
+      (is (= #{sha-b} (shas-for "someone-else")))
+      (is (= #{} (shas-for nil)))))
   (testing "no reviews → empty set, still ok"
     (let [stub (capture-shell (atom []) {:exit 0 :out "[]" :err ""})]
       (with-redefs [process/shell stub]
-        (let [r (sched/existing-review-shas "/some/repo" 42)]
+        (let [r (sched/existing-review-shas "/some/repo" 42 "miniforge-bot")]
           (is (dag/ok? r))
           (is (= #{} (:data r)))))))
   (testing "blank stdout → empty set, still ok (gh paginate edge)"
     (let [stub (capture-shell (atom []) {:exit 0 :out "" :err ""})]
       (with-redefs [process/shell stub]
-        (let [r (sched/existing-review-shas "/some/repo" 42)]
+        (let [r (sched/existing-review-shas "/some/repo" 42 "miniforge-bot")]
           (is (dag/ok? r))
           (is (= #{} (:data r))))))))

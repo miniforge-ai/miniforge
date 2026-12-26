@@ -54,6 +54,15 @@
     (catch Exception e
       (dag/err :gh-exception (.getMessage e)))))
 
+(defn- ^{:stratum 0} posted-by?
+  "True when `review`, one of gh's review objects, was posted by the login
+   `reviewer`. Logins are compared ignoring case, as GitHub treats them;
+   a nil `reviewer` matches no review."
+  [reviewer review]
+  (let [login (get-in review [:user :login])]
+    (and (string? reviewer) (string? login)
+         (= (str/lower-case reviewer) (str/lower-case login)))))
+
 (defn- ^{:stratum 0} review-list?
   "True when `items`, gh's reviews as parsed, is a list of review objects."
   [items]
@@ -102,8 +111,9 @@
 
 (defn ^{:stratum 1} existing-review-shas
   "Return a `(dag/ok #{sha …})` of head SHAs for which we've already
-   posted a standards review on `pr-number`. A review counts if its
-   body contains `review-marker`.
+   posted a standards review on `pr-number`. A review counts when its
+   body contains `review-marker` and it was posted by the login
+   `reviewer` (`posted-by?`), the one this monitor posts as.
 
    Uses `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`
    so the calling worktree's git remote provides the {owner}/{repo}
@@ -111,7 +121,7 @@
    parser's position, and JSON that is not a list of review objects gives
    :gh-output-unparseable. Both describe the pages joined into one list:
    its size, and the position in it. Neither quotes the output."
-  [worktree-path pr-number]
+  [worktree-path pr-number reviewer]
   (let [endpoint (str "repos/{owner}/{repo}/pulls/" pr-number "/reviews")
         result   (run-gh ["gh" "api" endpoint "--paginate"] worktree-path)]
     (if (dag/ok? result)
@@ -125,8 +135,9 @@
               (dag/ok (into #{}
                             (comp
                              (filter (fn [r]
-                                       (some-> (:body r)
-                                               (str/includes? github/review-marker))))
+                                       (and (posted-by? reviewer r)
+                                            (some-> (:body r)
+                                                    (str/includes? github/review-marker)))))
                              (keep :commit_id))
                             items))
               (unreadable-reviews joined nil)))

@@ -118,7 +118,8 @@
                    (with-redefs [shared/exit!              #(swap! exits conj %)
                                  sut/run-pr-review!        (fn [& _] (swap! calls conj :review))
                                  pr-lifecycle/parse-pr-url (fn [_] (swap! calls conj :checkout) {})
-                                 pr-lifecycle/poll-open-prs (fn [& _] (swap! calls conj :list) {})]
+                                 pr-lifecycle/poll-open-prs (fn [& _] (swap! calls conj :list) {})
+                                 pr-lifecycle/current-github-login (fn [_] "me")]
                      (cmd opts))))]
     {:calls @calls :exits @exits :output output}))
 

@@ -673,6 +673,9 @@
     :restrict true
     :spec {:repo      {}
            :author    {:alias :a}
+           ;; no :default: the gh login, resolved at run time; a bare
+           ;; --reviewer is a parse error, not the value true
+           :reviewer  {:coerce :string}
            ;; no :default, as for `scan` and `pr review`
            :standards {:default-desc "standards/miniforge"}
            :pack      {:alias :p}
