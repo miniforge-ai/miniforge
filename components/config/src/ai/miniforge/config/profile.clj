@@ -35,7 +35,7 @@
    [aero.core :as aero]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.config.messages :as messages]
-   [ai.miniforge.config.resource :as resource]
+   [ai.miniforge.config.profile-settings :as profile-settings]
    [ai.miniforge.config.user :as user]
    [clojure.java.io :as io]
    [clojure.string :as str]))
@@ -49,8 +49,9 @@
 (defn ^{:stratum 0} validate-profile
   "Validate a profile map. Returns {:valid? bool :errors [...]}.
    Checks that :tokens is a map whose every value is a non-blank string,
-   and that :identity's :name and :email are strings when present. An
-   error names the key, never its value: a token is a secret."
+   and that :identity is a map and its :name and :email strings when
+   present. Present means any value but nil, so `false` fails. An error
+   names the key, never its value: a token is a secret."
   [profile]
   (let [tokens (:tokens profile)
         errors (cond-> []
@@ -62,24 +63,19 @@
                              :when (not (and (string? v) (not (str/blank? v))))]
                          (messages/t :profile/token-invalid {:key k})))
 
-                 (and (:identity profile)
+                 (and (some? (:identity profile))
                       (not (map? (:identity profile))))
                  (conj (messages/t :profile/identity-not-a-map))
 
-                 (and (get-in profile [:identity :email])
+                 (and (some? (get-in profile [:identity :email]))
                       (not (string? (get-in profile [:identity :email]))))
                  (conj (messages/t :profile/identity-field-not-a-string {:key :email}))
 
-                 (and (get-in profile [:identity :name])
+                 (and (some? (get-in profile [:identity :name]))
                       (not (string? (get-in profile [:identity :name]))))
                  (conj (messages/t :profile/identity-field-not-a-string {:key :name})))]
     {:valid? (empty? errors)
      :errors errors}))
-
-(def ^{:stratum 0} ^:private settings
-  "load-profile's settings (config/config/profile.edn): :read-timeout-ms
-   bounds the profile read."
-  (delay (resource/load-config-resource "config/config/profile.edn" [:read-timeout-ms])))
 
 (defn- ^{:stratum 0} read-profile-file
   "Read the profile at PATH: ::absent when nothing is there, ::not-a-file
@@ -189,14 +185,15 @@
    read it; the :invalid-input anomaly (`invalid-profile`) when it fails
    `validate-profile`; an :invalid-input anomaly when the path is not a
    regular file; a :timeout anomaly when the read takes longer than
-   :read-timeout-ms (`settings`); or an :unavailable anomaly when the
-   calling thread is interrupted, with its interrupt flag set again.
+   :read-timeout-ms (`profile-settings/settings`); or an :unavailable
+   anomaly when the calling thread is interrupted, with its interrupt
+   flag set again.
 
    The read runs on another thread, so a read stalled in the filesystem
    holds that thread, not the caller, until the filesystem returns."
   ([] (load-profile profile-path))
   ([path]
-   (let [timeout-ms (:read-timeout-ms @settings)
+   (let [timeout-ms (:read-timeout-ms @profile-settings/settings)
          read       (future (read-profile-file path))
          profile    (try
                       (deref read timeout-ms ::timeout)

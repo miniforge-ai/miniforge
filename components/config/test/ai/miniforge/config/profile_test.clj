@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.config.messages :as messages]
+   [ai.miniforge.config.profile-settings :as profile-settings]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -97,6 +98,19 @@
     (let [result (profile/validate-profile {:identity {:email 123}})]
       (is (not (:valid? result))))))
 
+(deftest ^{:stratum 0} test-a-false-identity-or-identity-field-fails-the-profile
+  (testing "given :identity false → the not-a-map error"
+    (is (= {:valid? false :errors [(messages/t :profile/identity-not-a-map)]}
+           (profile/validate-profile {:identity false}))))
+  (testing "given :identity's :email or :name false → that field's not-a-string error"
+    (doseq [k [:email :name]]
+      (is (= {:valid? false :errors [(messages/t :profile/identity-field-not-a-string {:key k})]}
+             (profile/validate-profile {:identity {k false}}))
+          (str k))))
+  (testing "given :identity nil, or its fields nil → valid, as when they are absent"
+    (is (:valid? (profile/validate-profile {:identity nil})))
+    (is (:valid? (profile/validate-profile {:identity {:email nil :name nil}})))))
+
 ;; load-profile tests
 (deftest ^{:stratum 0} load-profile-missing-file-test
   (testing "Missing file returns nil"
@@ -137,7 +151,7 @@
 
 (deftest ^{:stratum 0} test-the-shipped-profile-read-bound-is-positive
   (testing "given config/config/profile.edn → a positive :read-timeout-ms"
-    (is (pos-int? (:read-timeout-ms @@#'profile/settings)))))
+    (is (pos-int? (:read-timeout-ms @profile-settings/settings)))))
 
 ;; resolve-token tests
 (deftest ^{:stratum 0} resolve-token-from-profile-test
@@ -277,7 +291,7 @@
       (let [directory (str (fs/create-dir (fs/path dir profile-name)))
             fifo      (str (fs/path dir "profile-fifo.edn"))]
         (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" fifo])))
-        (with-redefs [profile/settings (bound-to fifo-read-ms)]
+        (with-redefs [profile-settings/settings (bound-to fifo-read-ms)]
           (doseq [path [directory fifo]]
             (let [r (profile/load-profile path)]
               (is (= :invalid-input (:anomaly/type r)) path)
@@ -288,7 +302,7 @@
   (testing "given a read that does not return → a :timeout anomaly naming the
             path and the bound, returned near the bound"
     (with-redefs [profile/read-profile-file blocked-read
-                  profile/settings          (bound-to short-read-ms)]
+                  profile-settings/settings (bound-to short-read-ms)]
       (let [path    (str "/stalled/" profile-name)
             started (System/nanoTime)
             r       (profile/load-profile path)
