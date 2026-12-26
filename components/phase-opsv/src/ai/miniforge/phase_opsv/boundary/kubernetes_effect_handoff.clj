@@ -40,11 +40,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} launch! [stage settings record permit!]
+(defn- ^{:stratum 1} launch! [stage settings record permit! defer!]
   ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.
   (try+
     (when-let [prepared (http/prepare settings record)]
       (with-permit! stage prepared permit!))
+    (catch Error error
+      ;; A nil start is conclusive. Settle and audit that refusal before propagating the release failure.
+      (if (= ::not-submitted @stage) (do (defer! error) nil) (throw+)))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (when (#{::starting ::submitted} @stage) (throw+ e)))
@@ -56,7 +59,7 @@
 (defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit! defer!]
   (let [stage (atom ::admitting)
         admission (partial admit! stage defer! dispatch)
-        start! (partial launch! stage settings record permit!)
+        start! (partial launch! stage settings record permit! defer!)
         result (effect/call-with-provider-handoff! admission start! observe! diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))
 

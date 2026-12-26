@@ -91,19 +91,6 @@
             (is (= :failed (:effect/state record)))
             (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))))))))
 
-(deftest ^{:stratum 0} test-fatal-release-after-known-non-submission-escapes
-  (creation/with-creatable
-    (fn [fixture]
-      (let [permit! dispatch/launch-if-current!
-            failure (AssertionError.)
-            starts (atom 0)
-            fail! (fn [& args] (apply permit! args) (throw failure))]
-        (with-redefs [dispatch/launch-if-current! fail!
-                      http/start! (fn [_] (swap! starts inc) nil)]
-          (is (identical? failure (try (creation/execute fixture)
-                                       (catch AssertionError error error))))
-          (is (= 1 @starts)))))))
-
 (deftest ^{:stratum 0} test-rejected-provider-never-enters-dispatch
   (let [prepare! provider/prepare-handoff
         rejected (constantly (admission/admit nil nil nil))
@@ -124,6 +111,24 @@
               (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture)))))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-fatal-release-after-known-non-submission-escapes
+  (creation/with-creatable
+    (fn [{:keys [host/runtime] :as fixture}]
+      (let [fatal (AssertionError.)
+            starts (atom 0)
+            [[error interrupted?] calls] (with-redefs [http/start! (fn [_] (swap! starts inc) nil)]
+                                           (release-fault! fixture nil fatal nil))
+            id (get-in fixture [:input :load :limits :effect/id])
+            record (effect/read-record (:effects-directory runtime) id)]
+        (is (identical? fatal error))
+        (is (false? interrupted?))
+        (is (= 1 @starts))
+        (is (empty? (creation/posts calls)))
+        (is (= :failed (:effect/state record)))
+        (is (= (msg/ts :load/submission-refused) (:effect/failure record)))
+        (is (= [:proposed :committing :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))
+        (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))))
 
 (defn- ^{:stratum 1} verify-release! [interruption]
   (creation/with-creatable
