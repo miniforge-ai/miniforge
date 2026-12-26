@@ -115,3 +115,31 @@
     (is (anomaly/anomaly? (check-current (:digest result) (assoc target :verified-isolation #{}))))
     (is (anomaly/anomaly? (check-current (:digest result) (update target :policy-revision inc))))
     (is (= result (check-current (:digest result) target)))))
+
+(deftest ^{:stratum 2} preview-support-is-required-on-every-resolution
+  (let [endpoint {:service :api :port 8080}
+        text (pr-str (assoc (edn/read-string fixture/sample) :preview endpoint))
+        supported (assoc target :preview? true)
+        approved (resolve-sample text catalog supported)]
+    (is (anomaly/anomaly? (resolve-sample text catalog target)))
+    (is (= endpoint (get-in approved [:plan :preview])))
+    (is (string? (:digest approved)))
+    (is (= approved (definition/resolve-plan fixture/limits text catalog supported (:digest approved))))
+    (is (anomaly/anomaly? (definition/resolve-plan fixture/limits text catalog target (:digest approved))))))
+
+(deftest ^{:stratum 2} stricter-egress-wins
+  (let [sample (edn/read-string fixture/sample)]
+    (doseq [[requested available effective] [[:none :none :none]
+                                            [:none :restricted :none]
+                                            [:restricted :none :none]
+                                            [:restricted :restricted :restricted]]]
+      (let [text (pr-str (assoc sample :egress requested))
+            profile (assoc target :egress available)
+            approved (resolve-sample text catalog profile)
+            changed (update profile :egress {:none :restricted :restricted :none})
+            replay (definition/resolve-plan fixture/limits text catalog changed (:digest approved))]
+        (is (string? (:digest approved)))
+        (is (= effective (get-in approved [:plan :egress])))
+        (if (= :restricted requested)
+          (is (anomaly/anomaly? replay))
+          (is (= approved replay)))))))
