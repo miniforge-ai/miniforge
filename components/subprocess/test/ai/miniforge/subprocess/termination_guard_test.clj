@@ -20,7 +20,8 @@
    pure functions or through stop-group! with its listings, lookups and
    handles stubbed: these tests send no signal. Every pid is a real one,
    read from this process, its oldest ancestor or a child the test
-   starts; none is written by hand."
+   starts, except `init-pid`, which only a stub handle that records its
+   signals is given."
   (:require
    [ai.miniforge.subprocess.config :as config]
    [ai.miniforge.subprocess.pid-guard :as pid-guard]
@@ -36,6 +37,12 @@
    (java.util.concurrent CompletableFuture)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} init-pid
+  "Init's pid, the one `pid-guard/signalable?` refuses whatever the host.
+   Only `stub-handle`, whose signals are recorded and go nowhere, is
+   given it."
+  1)
 
 (defn- ^{:stratum 0} oldest-ancestor-pid
   "The pid at the top of this process's parent chain: init or launchd."
@@ -168,6 +175,16 @@
   (testing "given pid 1, read as this process's oldest ancestor, or this JVM's own pid → not signalable"
     (is (false? (pid-guard/signalable? (oldest-ancestor-pid))))
     (is (false? (pid-guard/signalable? (.pid (ProcessHandle/current)))))))
+
+(deftest ^{:stratum 1} test-a-signal-never-reaches-init-or-this-process
+  (testing "given live stub handles for pid 1, this JVM and an exited child → only the child's handle is signalled:
+            TERM, or KILL when forced"
+    (let [[child] (exited-pids 1)
+          pids    [init-pid (.pid (ProcessHandle/current)) child]]
+      (doseq [[force? signal] [[false :term] [true :kill]]]
+        (let [signals (atom [])]
+          (#'sut/signal-handles! force? (mapv #(stub-handle % nil signals true) pids))
+          (is (= [[signal child]] @signals)))))))
 
 (deftest ^{:stratum 1} group-refusal-test
   (with-child

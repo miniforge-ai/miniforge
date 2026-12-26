@@ -222,9 +222,14 @@ linter's `:timeout-ms`.
    inherits the hook's variables reads the other repository.
 7. `subprocess.run-test` (brick): with no `:env`, the child's `env -0` output equals this process's environment; with
    `:env`, it is that map alone, with a keyword key by name and a number value by `str`.
-8. `termination-guard-test/test-init-and-this-process-are-never-signalable` (brick): `signalable?` is false for pid 1,
-   read as this process's oldest ancestor, and for this JVM's pid. The test passes those two pids to the predicate
-   only and sends no signal.
+8. `termination-guard-test` (brick), sending no signal:
+   1. `test-init-and-this-process-are-never-signalable`: `signalable?` is false for pid 1, read as this process's
+      oldest ancestor, and for this JVM's pid. The test passes those two pids to the predicate only.
+   2. `test-a-signal-never-reaches-init-or-this-process`: `signal-handles!`, given live stub handles for pid 1, this
+      JVM and an exited child, signals only the child's: TERM, or KILL when forced. The stubs are the namespace's
+      `stub-handle`, a `reify ProcessHandle` whose `destroy`, `destroyForcibly` and `isAlive` only record and reach no
+      process. pid 1 is a named constant, `init-pid`, given only to a stub; the other pids are read from this process
+      and a child the test starts.
 9. `github-test` (brick), with `release/run-bounded` stubbed:
    1. `test-gh-runs-bounded-in-the-worktree`: the arguments arrive as given, with `:dir` the worktree,
       `:no-trace? true` and no `:timeout-ms` (the default deadline); the output is trimmed.
@@ -259,15 +264,16 @@ linter's `:timeout-ms`.
     `config-test`, `interface-test`, `run-test`, `termination-guard-test` and `termination-group-test`;
     resource-cleanup's `interrupt-cleanup-test`; phase-software-factory's `task-base-test`; and the project's
     `git-change-interrupt-integration-test` and `git-change-integration-test`. 4 of them are test support namespaces.
-    1744 tests, 7651 passing. There are 3 failures and 7 errors, all in tests this PR does not change:
-    `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test`; four `gate.format-test` tests
+    1745 tests, 7651 passing. There are 3 failures and 8 errors. Seven of the errors and the failures are in tests this
+    PR does not change: `fix-loop-head-test/a-fix-whose-gate-throws-is-taken-back-test`; four `gate.format-test` tests
     (`repair-format-applies-lsp-text-edits`, twice, `repair-format-writes-through-a-symlink`,
     `repair-format-keeps-the-file-mode` and `repair-format-writes-under-the-original-mode`); and four
     `termination-guard-test` tests (`ownership-test`, `group-leader-start-before-listing-test`, `session-test` and
-    `group-leader-session-test`). The same list, by test name, comes up on main's base (c3705bc23) under babashka, over
-    the 142 of these namespaces main has (1718 tests, 7540 passing). On the JVM (item 13) these tests pass. For
-    babashka, `fix-loop-head-test` is loaded from a copy that throws an `IOException` where it throws an
-    `AccessDeniedException`.
+    `group-leader-session-test`). The eighth error is the new `test-a-signal-never-reaches-init-or-this-process`: like
+    those four, it builds `stub-handle`, and babashka cannot reify `ProcessHandle`. The other ten, by test name, come up
+    on main's base (c3705bc23) under babashka, over the 142 of these namespaces main has (1718 tests, 7540 passing). On
+    the JVM (item 13) these tests pass. For babashka, `fix-loop-head-test` is loaded from a copy that throws an
+    `IOException` where it throws an `AccessDeniedException`.
 13. On the JVM, with HOME and MINIFORGE_HOME isolated:
     1. At be4450411, with `*warn-on-reflection*` on: the 224 test namespaces of dag-executor, gate, subprocess,
        pr-lifecycle, release-executor, phase, phase-software-factory and workflow, all loaded. 2493 tests, 11426
@@ -276,11 +282,14 @@ linter's `:timeout-ms`.
        `git-change-interrupt-integration-test` loads with none.
     2. At be4450411, the miniforge project's 6 gate and 12 dag-executor namespaces, as `bb test:integration` runs
        them: 115 tests, no failures.
-    3. At 85219ff5a, `bb test:integration`'s projects, each run even when an earlier one fails:
+    3. With main (215d7b05e) merged in and the signal-site test added: `termination-guard-test`'s 12 tests, with
+       `*warn-on-reflection*` on, pass with no failures or errors: 56 assertions. Its three reflection warnings are the
+       ones in item 1, moved to lines 59, 73 and 208.
+    4. At 85219ff5a, `bb test:integration`'s projects, each run even when an earlier one fails:
        agent-environments 84 tests, data-foundry 3, job-service 35, miniforge 1149 and qualification 5, with no
        failures. miniforge-core fails `kernel-project-overrides-cli-identity` under the run's shared MINIFORGE_HOME. Its
        3 tests pass with a MINIFORGE_HOME named `.miniforge-core`, as its kernel test expects.
-    4. A timing window that main's code also misses:
+    5. A timing window that main's code also misses:
        `kubectl-boundary-test/test-an-overflow-is-reported-even-when-its-stop-outlasts-the-deadline`
        (agent-environments) failed in 3 of 10 whole-namespace runs on this branch, getting `kubectl-timeout` instead of
        `output-limit-exceeded`. It failed in none of 5 on main's base (c3705bc23). Those 5 alternated with 5 of this
@@ -325,18 +334,18 @@ linter's `:timeout-ms`.
        `process/shell` (H4).
     7. `signalable?` taking every pid (S1), pid 1 (S2) or this JVM's pid (S3). These mutate only the predicate, and
        the one test they run calls only the predicate, so they send no signal.
-15. Not run on this host: `signal-handles!` without the guard. It sends signals, and mutants of signal-sending code do
-    not run on this machine. No test covers it: none hands the tree kill a handle for pid 1 or this JVM. For this
-    JVM's handle the JDK would refuse the destroy before any signal, but the tests still give signal-sending code no
-    such handle.
+15. In a Podman container with no network, on the JVM: `signal-handles!` without the guard (S4), killed by
+    `test-a-signal-never-reaches-init-or-this-process`: the stubs for pid 1 and this JVM recorded TERM and KILL. The
+    test passes on the code as written. Mutants of signal-sending code do not run on this host; with the test's stubs,
+    this one would record its calls there too and signal nothing.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1141/600 reportable lines, 476 source and 665 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1158/600 reportable lines, 476 source and 682 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
-1. The deadline, 575 lines: the gates' git and pr-lifecycle's gh under run-bounded, the config, `:env`, and the tree
-   kill's pid guard.
+1. The deadline, 592 lines: the gates' git and pr-lifecycle's gh under run-bounded, the config, `:env`, and the tree
+   kill's pid guard, with the test of its signal site that Copilot asked for (17).
 2. Failing closed, 273 (Changes 4). A read stopped at the deadline reads as nil, and lint and :stale-references
    skipped on that, so a repository that makes git slow would get a change past them.
 3. An executor's interrupt and output limit, 31 (Changes 3.3). The same skip in a governed run, where the executor
@@ -502,6 +511,6 @@ merged, so its base is main. PR 5 comes next.
 
 ## Checklist
 
-- [x] The new tests pass; the mutant listed above as not run is named with the reason.
+- [x] The new tests pass; the signal-sending mutant ran in a container, not on this host.
 - [x] Stratum lint, clj-kondo and the commit budget pass; the PR budget is over 600, with the override in Size
 - [ ] Copilot review comments answered
