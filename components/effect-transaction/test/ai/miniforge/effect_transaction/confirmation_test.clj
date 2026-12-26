@@ -85,3 +85,16 @@
         (doseq [path [nil "" "relative" (str dir (char 0))]]
           (is (anomaly/anomaly? (effect/confirm-unowned! path published))))
         (is (= proposed (effect/confirm-unowned! dir published)))))))
+
+(deftest ^{:stratum 1} reject-an-exact-persisted-record-with-an-unknown-state
+  (with-fixture
+    (fn [dir record]
+      (let [invalid (assoc record :effect/state :unrecognized)
+            published (store/create! dir invalid)
+            expected (effect/read-record dir (:effect/id record))
+            calls (atom 0)]
+        (is (= invalid published expected))
+        (is (not (effect/valid? expected)))
+        (with-redefs [durability/confirm! (fn [_] (swap! calls inc))]
+          (is (anomaly/anomaly? (effect/confirm-unowned! dir expected)))
+          (is (zero? @calls)))))))
