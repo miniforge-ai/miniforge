@@ -23,23 +23,39 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.handler :as handler]
    [ai.miniforge.sandbox-admin.text :refer [t]]
+   [clojure.string :as str]
    [malli.core :as m])
   (:import
+   [java.net URI URISyntaxException]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Options
-  "`:origin` as a browser writes it: lower case, and no port when it is the
-   scheme's default. Any other spelling would never match a request."
-  [:map {:closed true}
-   [:origin [:re #"\A(?!http://.*:80\z|https://.*:443\z)https?://[^/?#@\sA-Z]+\z"]]
-   [:authenticate fn?]
-   [:clock {:optional true} fn?]])
+(defn- ^{:stratum 0} browser-origin?
+  "True when `text` is spelled as a browser spells an origin, so that it can
+   be compared with a Host or Origin header as it stands."
+  [text]
+  (let [uri (try (URI. text) (catch URISyntaxException _ nil))
+        [scheme host port] (when uri [(.getScheme ^URI uri) (.getHost ^URI uri) (.getPort ^URI uri)])]
+    (and (some? host)
+         (contains? #{"http" "https"} scheme)
+         (< port 65536)
+         (not= port (get {"http" 80 "https" 443} scheme))
+         (= text (str scheme "://" (str/lower-case host) (when (pos? port) (str ":" port)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} handler
+(def ^{:stratum 1} Options
+  "`:origin` as a browser writes it: lower case, and no port when it is the
+   scheme's default. Any other spelling would never match a request."
+  [:map {:closed true}
+   [:origin [:and :string [:fn browser-origin?]]]
+   [:authenticate fn?]
+   [:clock {:optional true} fn?]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} handler
   "The portal's Ring handler, or an invalid-input anomaly.
    `:origin` is the address browsers use; any other Host is refused.
    `(authenticate request)` returns nil, or this caller's session: a map whose
