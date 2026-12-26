@@ -58,7 +58,8 @@
                            [(get-in r [:error :code]) (set (get-in r [:error :data :containers]))
                             (zero? (:exit (runtime "network" "exists" net)))]))]
       (try
-        (is (result/ok? (network/create-network! podman net (network/bridge-name-for attempt "t") attempt)))
+        (is (result/ok? (network/create-network! podman net (network/bridge-name-for attempt "t") attempt
+                                                [:isolated-network-create])))
         (is (zero? (:exit (runtime "run" "-d" "--name" running "--network" net "--pull=never" image "sleep" "300"))))
         (is (zero? (:exit (runtime "create" "--name" created "--network" net "--pull=never" image "sleep" "300"))))
         (testing "given a running and a created container on the network → in use naming both; the network stays"

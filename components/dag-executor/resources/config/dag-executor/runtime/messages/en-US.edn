@@ -149,4 +149,18 @@
   :gateway/image-interrupted
   "The model gateway image step was interrupted."
   :gateway/image-no-dockerfile
-  "the Dockerfile {path} is not on the classpath"}}
+  "the Dockerfile {path} is not on the classpath"
+  :gateway/program-missing
+  "The model gateway program file {file} is not on miniforge's classpath, so the governed launch stopped before anything was created."
+  :gateway/run-failed
+  "Could not start the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/delivery-failed
+  "Could not deliver the credential to the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/not-ready
+  "The model gateway sidecar {sidecar} did not report ready within {ms} ms, so the governed launch stopped."
+  :gateway/exited
+  "The model gateway sidecar {sidecar} exited before it reported ready, so the governed launch stopped. Its output is not copied here: no message may hold any part of the credential the sidecar was given."
+  :gateway/sidecar-remove-failed
+  "Could not remove the model gateway sidecar {sidecar}."
+  :gateway/program-dir-remove-failed
+  "Could not remove the model gateway's program directory {dir}: {err}"}}
