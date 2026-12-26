@@ -46,9 +46,8 @@
 (defn- ^{:stratum 0} total
   "Several runners' tallies as one."
   [tallies]
-  (let [counts  (apply merge-with + (map #(dissoc % :broken?) tallies))
-        broken? (boolean (some :broken? tallies))]
-    (assoc counts :broken? broken?)))
+  (assoc (apply merge-with + (map #(dissoc % :broken?) tallies))
+         :broken? (boolean (some :broken? tallies))))
 
 (defn ^{:stratum 0} outside-cargo-tests
   "`text` without what Cargo's finished test binaries printed, from each one's
@@ -59,8 +58,7 @@
     (str/join "\n" (cons before (map #(peek (str/split % config/cargo-summary-pattern -1)) binaries)))))
 
 (def ^{:stratum 0} ^:private cargo-format
-  "`cargo test --workspace` prints one summary per test binary, and the first
-   is often a library with no unit tests."
+  "One summary per test binary. The first is often a library with no unit tests."
   {:summary  config/cargo-summary-pattern
    :passed   #"(\d+) passed"
    :failures #"(\d+) failed"})
@@ -164,9 +162,6 @@
    Cargo included, said its run failed. Workspaces' lines are left out."
   [output]
   (let [text (str/replace (plain-text output) workspace-line-pattern "")]
-    (some->> runner-formats
-             (keep (partial format-tally text))
-             seq
-             total)))
+    (some-> (seq (keep (partial format-tally text) runner-formats)) total)))
 
 (comment (tally "=== 2 passed, 1 skipped in 0.01s ==="))

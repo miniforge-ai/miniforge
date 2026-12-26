@@ -55,6 +55,7 @@
    ["pytest skipped tests whose reasons, and a test's print, quote other runners"
     (str "1 passed in 0.01s on the previous attempt\nok  \tsetup complete\n--- PASS: the thing\n"
          "test result: ok. 7 passed; 0 failed on the previous attempt\n[\"nothing to test\"]\n"
+         "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors. before\nRan 5 tests containing 10 assertions. before\n0 failures, 0 errors.\n"
          "Expected: 2 passed in 0.01s\n[info]: 2 passed in 0.01s\n[INFO]: 2 passed in 0.01s\n"
          "unit test: 2 passed in 0.01s\nFAIL\tx --- PASS: y\n"
          "SKIPPED [1] a.py:3: Tests: 2 passed, 2 total\nSKIPPED [1] a.py:4:       Tests  2 passed (2)\n"
@@ -116,6 +117,7 @@
    ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 1 3 0]
    ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 6 1 0]
    ["clojure.test, two namespaces, one with a split summary" (str failed-clojure-run (str/replace clojure-run "\n0" "\nlog\n1")) 1 4 3 0]
+   ["clojure.test, with a log line after its count" (str clojure-run "Ran 1 tests containing 1 assertions.\n1 failures, 0 errors.INFO up\n") 0 5 1 0]
    ["Jest in a workspace, inside clojure.test's summary" (str/replace clojure-run "\n0" "\na:test: Tests:       1 failed, 1 total\n0") 1 5 1 0]
    ["clojure.test, then a count in Cargo's form" (str failed-clojure-run "test result: ok. 7 passed; 0 failed\n") 1 7 2 0]
    ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1 1]])
@@ -158,8 +160,8 @@
    ["Maven with a flaky test" "[WARNING] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Flakes: 1\r\n" 4]
    ["Cargo in color" (str "running 7 tests\n" printed-failure failed-clojure-run "test result: \u001b[32mok\u001b[0m. 7 passed; 0 failed; 0 ignored\n") 7]
    ["Cargo, then clojure.test" (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run) 12]
-   ["clojure.test, then pytest" (str clojure-run "=== 2 passed in 0.01s ===\n") 7]
-   ["clojure.test with a split summary, whose test prints a failure" (str "=== 1 failed in 0.02s ===\n" (str/replace clojure-run "\n0" "\n\na:test: up\n0")) 5]
+   ["clojure.test, then pytest" (str clojure-run (str/replace clojure-run "." ". before") "=== 2 passed in 0.01s ===\n") 7]
+   ["clojure.test with a split summary, whose test prints a failure" (str "=== 1 failed in 0.02s ===\n" (str/replace clojure-run "\n0" (str (str/join (repeat 100 "\n\tat a.b")) "\n0"))) 5]
    ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
    ["Cargo whose tests print other failures" (str "running 7 tests\n" cargo-crash failed-clojure-run "now running 1 test\n" cargo-run) 7]
    ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
@@ -262,7 +264,7 @@
                               [cargo-run killed-exit] [cargo-run 0] [clojure-run killed-exit]
                               [(str "running 7 tests\n" clojure-run cargo-run) 0]]]
     (testing (str "given a clojure.test run stopped after a failure, and exit " exit-code " → that failure")
-      (let [output (str before clojure-failure)
+      (let [output (str before clojure-failure (str/replace clojure-run "." ". before"))
             parsed (verify/parse-test-output output exit-code)]
         (is (false? (:passed? parsed)))
         (is (= output (:output parsed)))

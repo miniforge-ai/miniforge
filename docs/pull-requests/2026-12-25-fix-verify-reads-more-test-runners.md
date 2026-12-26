@@ -35,7 +35,7 @@ the `:tests-pass` gate fails a run that counted no tests.
    clojure.test or Cargo summary. So does a clojure.test failure that no
    clojure.test summary follows. A clojure.test summary does not count between a
    Cargo binary's `running N tests` and its summary. Another thread's lines can
-   split a clojure.test summary in two. Verify joins it, if there are at most 20
+   split a clojure.test summary in two. Verify joins it, if there are at most 500
    such lines, and reads those lines after it. A run that failed outside any
    test lists the compile errors found anywhere in its output.
 3. `go test` without `-v` prints no test counts, so verify counts packages. Its
@@ -73,7 +73,10 @@ the `:tests-pass` gate fails a run that counted no tests.
 8. A Cargo or clojure.test summary counts only at the start of a line, or
    behind a workspace's name. Before, Cargo's line and clojure.test's
    `Ran N tests` counted anywhere in a line. Cargo's line must also be
-   complete, so prose that starts like one does not count.
+   complete, and so must both of clojure.test's, one right after the other. So
+   prose that starts like a summary does not count. In a run with a whole
+   clojure.test summary, a line that starts with a count of failures still
+   fails the run, whatever follows it.
 9. The `:pass-count` metric of a failing run leaves out the failures. Before,
    it held every test that ran. It is worked out for each runner on its own.
    For clojure.test and pytest it is the fewest tests that passed.
@@ -115,6 +118,9 @@ the `:tests-pass` gate fails a run that counted no tests.
     passed and one error. Verify counts it once, as failed. Under `--tb=no`
     pytest does not say where an error was, so there it counts as two tests, one
     of them passed. The run fails either way.
+11. A clojure.test summary does not count if another thread's text ends one of
+    its lines, or more than 500 lines split it. A passing run with no other
+    summary then fails.
 
 ## Testing Plan
 

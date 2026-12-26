@@ -19,14 +19,18 @@
    namespace; the run's totals are the SUM over every match, never the
    first match alone (series 8, 2026-09-04: the first namespace's
    `Ran 3 tests` stood in for a 911-namespace run)."
-  #"(?m)^Ran (\d+) tests? containing (\d+) assertions?")
+  ;; It counts only right before a whole failures line, so that prose about
+  ;; another run does not count.
+  #"(?m)^Ran (\d+) tests? containing (\d+) assertions?\.\s+(?=\d+ failures?, \d+ errors?\.[ \t]*$)")
 
 (def ^{:stratum 0} namespace-summary-pattern
   "clojure.test's per-namespace `F failures, E errors.` line, anchored to
    the start of a line so the runner's per-project roll-up
    (`Test results: N passes, F failures, E errors.`), which repeats the
    same numbers, is not counted a second time."
-  #"(?m)^(\d+) failures?,\s*(\d+) errors?")
+  ;; A clean line with text after it is prose. A failing one still counts, as
+  ;; another thread can print on its line.
+  #"(?m)^(?!0 failures?, 0 errors?\.[ \t]*\S)(\d+) failures?,\s*(\d+) errors?")
 
 (def ^{:stratum 0} cargo-summary-pattern
   "Cargo's summary of one test binary, matched whole, so that a line quoting
@@ -103,14 +107,14 @@
   5)
 
 (def ^{:stratum 0} split-clojure-summary-pattern
-  "A clojure.test summary with other threads' lines, at most 20, between its two."
-  #"(?m)^(Ran \d+ tests? containing \d+ assertions?\.)[ \t]*\R((?>(?!Ran \d+ tests? |\d+ failures?,).*\R){1,20}?)(\d+ failures?, \d+ errors?\.)[ \t]*$")
+  "A clojure.test summary with other threads' lines, at most 500, between its two."
+  #"(?m)^(Ran \d+ tests? containing \d+ assertions?\.)[ \t]*\R((?>(?!Ran \d+ tests? |\d+ failures?,).*\R){1,500}?)(\d+ failures?, \d+ errors?\.)[ \t]*$")
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} clojure-summary-pattern
   "A namespace's whole clojure.test summary: tests, assertions, failures, errors."
-  (re-pattern (str ran-tests-pattern "\\.\\s+" namespace-summary-pattern "\\.[ \\t]*$")))
+  (re-pattern (str ran-tests-pattern namespace-summary-pattern)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
