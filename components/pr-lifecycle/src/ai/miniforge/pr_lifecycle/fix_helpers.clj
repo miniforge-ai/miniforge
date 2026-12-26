@@ -22,14 +22,16 @@
    (`shell-syntax?`), when its program does not resolve to a file
    outside the worktree and its git dirs (`program-path`), when the
    program is an interpreter that could load worktree code
-   (`interpreter-refused?`), or when another word names an existing file
-   inside them (`inside-word?`). A remote or insteadOf base on the ext::
-   transport is refused too (`ext-transport?`), and so is an alias git
-   would run for a credential helper, and every configuration while PATH
-   has an entry a session can write (`context`'s :unsafe-path?). Paths are compared as real paths, so neither a
-   link nor a change of case hides one. Reads the file system and runs
-   no program: a helper binary outside the worktree that reads the
-   worktree itself is not seen."
+   (`interpreter-refused?`), when a word is a project runner, which reads
+   its project from the directory it runs in, or when another word names
+   an existing file inside them (`inside-word?`). A remote or insteadOf
+   base on the ext:: transport is refused too (`ext-transport?`), and so
+   is an alias git would run for a credential helper, and every
+   configuration while PATH has an entry a session can write
+   (`context`'s :unsafe-path?). Paths are compared as real paths, so
+   neither a link nor a change of case hides one. Reads the file system
+   and runs no program: it judges where a program is and what its words
+   name, not what the program does once it runs."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
