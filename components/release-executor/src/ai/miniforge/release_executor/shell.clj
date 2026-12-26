@@ -269,7 +269,9 @@
 
    opts: :dir, :env (the environment the child starts from; default
    `parent-env` without `repository-env-vars`), :extra-env (merged over
-   `non-interactive-env`), :in (stdin text or bytes; default empty), :out
+   `non-interactive-env`; the child's whole environment is passed as :env
+   with an empty :extra-env, so an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing), :in (stdin text or bytes; default empty), :out
    (:string, the default, or :bytes for stdout as bytes; at the deadline
    :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
    :no-trace? (drop `trace-env-var?` variables from the child's
@@ -302,7 +304,8 @@
                             (cond-> {:in  stdin
                                      :out stdout
                                      :err :string
-                                     :env (merge base-env non-interactive-env extra-env)}
+                                     :env (merge base-env non-interactive-env extra-env)
+                                     :extra-env {}}
                               dir (assoc :dir (str dir)))
                             args)
             ;; bb's process record has no timed deref, so wait on a future.

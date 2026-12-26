@@ -244,13 +244,14 @@
 
 (deftest ^{:stratum 2} test-an-origin-with-no-host-gets-no-token
   (testing "given no origin, a local path, a Windows drive path, file://, https
-            on another port, a host a DNS name cannot be, or an https URL whose
-            ?, # or \\ comes before an @github.com → no token, no :pr-host, and
-            gh's login checked unscoped with no token"
+            on another port, a host a DNS name cannot be, an https URL whose
+            ?, # or \\ comes before an @github.com, or a remote-helper address
+            → no token, no :pr-host, and gh's login checked unscoped with no token"
     (doseq [url [nil "/srv/repo.git" "C:/srv/repo.git" "file:///srv/repo.git"
                  "https://github.com:8443/o/r.git" "git@github.com;x:o/r.git"
                  "https://tenant.ghe.com?x=@github.com/o/r.git" "https://tenant.ghe.com#@github.com/o/r.git"
-                 "https://tenant.ghe.com\\@github.com/o/r.git"]]
+                 "https://tenant.ghe.com\\@github.com/o/r.git"
+                 "github.com::tenant.ghe.com/o/r.git" "github.com::https://tenant.ghe.com/o/r.git"]]
       (let [[state calls] (sandbox-release url)
             [command opts] (auth-call calls)]
         (is (nil? (:github-token state)) (pr-str url))
@@ -352,9 +353,10 @@
 
 (deftest ^{:stratum 2} test-a-remote-on-another-host-drops-the-token
   (testing "given a github.com origin and another remote on a *.ghe.com tenant,
-            on a GitHub Enterprise Server host, or at a local path → no token,
-            and gh's github.com login checked without it"
-    (doseq [other [tenant-url ghes-origin "/srv/mirror.git"]]
+            on a GitHub Enterprise Server host, at a local path, or a
+            remote-helper address → no token, and gh's github.com login checked
+            without it"
+    (doseq [other [tenant-url ghes-origin "/srv/mirror.git" "github.com::tenant.ghe.com/o/r.git"]]
       (let [remotes (listing ["origin" github-origin github-origin] ["upstream" other other])
             [state calls] (sandbox-release github-origin :remotes remotes)
             [command opts] (auth-call calls)
@@ -366,6 +368,24 @@
         (is (nil? (:github-token state-h)) other)
         (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv) other)
         (is (= cleared-repo (:extra-env opts-h)) other)))))
+
+(deftest ^{:stratum 2} test-a-listing-row-with-whitespace-drops-the-token
+  (testing "given a listing whose URL or remote name holds a space or a tab, which gh
+            splits on and could read another URL from → no token"
+    (doseq [remotes [(str "origin\t" github-origin " (fetch)\norigin\t" github-origin " " tenant-url " (push)\n")
+                     (str "origin\t" github-origin " (fetch)\norigin\t" github-origin "\t" tenant-url " (push)\n")
+                     (listing ["origin" github-origin github-origin] ["up stream" github-origin github-origin])]]
+      (is (nil? (:github-token (first (sandbox-release github-origin :remotes remotes)))) (pr-str remotes))
+      (is (nil? (:github-token (first (host-release github-origin :remotes remotes)))) (pr-str remotes)))))
+
+(deftest ^{:stratum 2} test-a-stopped-read-that-wrote-no-error-names-the-command
+  (testing "given a sandbox read of origin's URL or of the listing stopped at its deadline or
+            interrupted before it wrote to stderr → the failure names the command and how it stopped"
+    (doseq [[read command] [[:url-exit "git remote get-url origin"] [:listing-exit "git remote -v"]]
+            [exit k] [[124 :scope/origin-read-timed-out] [130 :scope/origin-read-interrupted]]]
+      (let [[state] (sandbox-release github-origin read exit)]
+        (is (= {:type :origin-read-stopped :message (msg/t k {:command command})} (:failure state))
+            (pr-str read exit))))))
 
 (deftest ^{:stratum 2} test-a-pushurl-on-another-host-drops-the-token
   (testing "given an origin fetching from github.com and pushing to a *.ghe.com

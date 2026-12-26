@@ -107,9 +107,11 @@
 (defn ^{:stratum 0} remote-urls
   "The URLs in OUTPUT, `git remote -v` output: a line per URL, the
    remote's name, a tab, the URL after insteadOf and pushInsteadOf, and
-   (fetch) or (push). nil when a line has another form."
+   (fetch) or (push). nil when a line has another form, a name or URL
+   with whitespace included: gh splits each line on whitespace, so it
+   could read another URL from that line."
   [output]
-  (let [urls (map #(second (re-matches #"[^\t]+\t(.+) \((?:fetch|push)\)" %))
+  (let [urls (map #(second (re-matches #"\S+\t(\S+) \((?:fetch|push)\)" %))
                   (remove str/blank? (str/split-lines (str output))))]
     (when (every? some? urls) urls)))
 
@@ -140,7 +142,8 @@
    with characters a DNS name does not have, since gh is given it as an
    argument, and for a URL with a scheme whose host `https-url` and
    `authority-host` read differently, as when a ?, # or \\ comes before an
-   @."
+   @, and for a remote-helper address, `<transport>::<address>`, which git
+   hands to `git-remote-<transport>` and which names no host here."
   [url]
   (let [[https-host] (https-url url)
         authority    (authority-host url)
@@ -149,7 +152,10 @@
                https-host https-host
                :else (when-let [[_ scp-host] (re-matches #"([^@/:\\]{2,}):(?!//).+" (str url))]
                        (.toLowerCase ^String scp-host java.util.Locale/ROOT)))]
-    (when (and host (re-matches #"[a-z0-9][a-z0-9.-]*" host)) host)))
+    (when (and host
+               (re-matches #"[a-z0-9][a-z0-9.-]*" host)
+               (not (re-find #"^[A-Za-z0-9][A-Za-z0-9+.-]*::" (str url))))
+      host)))
 
 (defn ^{:stratum 1} retry-plan
   "Decide the token retry for origin. `configured` are origin's push targets

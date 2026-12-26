@@ -90,6 +90,15 @@
   [result]
   (boolean (or (:timed-out? result) (:interrupted? result))))
 
+(defn- ^{:stratum 0} stop-message
+  "The error of RESULT, a read of ARGV stopped at its deadline or
+   interrupted, or, when the command wrote none, the catalog's text naming
+   ARGV and how it stopped."
+  [result argv]
+  (or (not-empty (str/trim (str (:error result))))
+      (msg/t (if (:timed-out? result) :scope/origin-read-timed-out :scope/origin-read-interrupted)
+             {:command (str/join " " argv)})))
+
 (defn- ^{:stratum 0} trusted-remotes?
   "True when REMOTES-R, the result of `git remote -v`, succeeded and lists
    at least one URL, each on `push-auth/trusted-host`: whichever remote gh
@@ -478,7 +487,8 @@
    type, when it would be kept, and
    is dropped otherwise. Each read is bounded by
    `git/config-list-timeout-ms`, on the host and in the sandbox, and one
-   stopped at that deadline or interrupted fails the release.
+   stopped at that deadline or interrupted fails the release, with the
+   read's error, or `stop-message`'s text when it wrote none.
 
    STATE with no :github-token and no PR to open (:create-pr? false) is
    returned as it is, and no URL is read. A PR needs the read, token or
@@ -492,15 +502,17 @@
   (if (or (failed? state)
           (and (nil? (:github-token state)) (not (:create-pr? state))))
     state
-    (let [url-r     (read-origin state ["git" "remote" "get-url" "origin"])
+    (let [url-argv  ["git" "remote" "get-url" "origin"]
+          list-argv ["git" "remote" "-v"]
+          url-r     (read-origin state url-argv)
           url       (when (result/succeeded? url-r) (str/trim (str (:output url-r))))
           host      (some-> url push-auth/url-host)
           token     (:github-token state)
           remotes-r (when (and token (= push-auth/trusted-host host))
-                      (read-origin state ["git" "remote" "-v"]))]
+                      (read-origin state list-argv))]
       (cond
         (stopped? url-r)
-        (fail state :origin-read-stopped (:error url-r))
+        (fail state :origin-read-stopped (stop-message url-r url-argv))
 
         (not= push-auth/trusted-host host)
         (dissoc (assoc state :pr-host (push-auth/login-host url host)) :github-token)
@@ -509,7 +521,7 @@
         (assoc state :pr-host host)
 
         (stopped? remotes-r)
-        (fail state :origin-read-stopped (:error remotes-r))
+        (fail state :origin-read-stopped (stop-message remotes-r list-argv))
 
         (not (trusted-remotes? remotes-r))
         (dissoc (assoc state :pr-host host) :github-token)
