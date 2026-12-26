@@ -1,0 +1,109 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-landing-snapshot-test
+  "A landing's snapshot puts back the files, links and absent paths it
+   recorded, whatever a landing stopped part-way left there."
+  (:require
+   [ai.miniforge.workflow.dag-landing-snapshot :as sut]
+   [babashka.fs :as fs]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} script-permissions
+  "An executable file's permissions, so a test can tell they came back."
+  "rwxr-xr-x")
+
+(def ^{:stratum 0} untouched-time
+  "A modification time, in epoch milliseconds, no write in a test leaves."
+  1000000)
+
+(defn ^{:stratum 0} with-root
+  "(F root) for ROOT, a new temp directory, deleted after."
+  [f]
+  (let [root (fs/create-temp-dir {:prefix "dag-landing-snapshot-"})]
+    (try (f root) (finally (fs/delete-tree root)))))
+
+(defn ^{:stratum 0} write!
+  "Write TEXT to PATH under ROOT, making its directories."
+  [root path text]
+  (let [file (fs/path root path)]
+    (fs/create-dirs (fs/parent file))
+    (spit (fs/file file) text)))
+
+(defn ^{:stratum 0} content
+  "PATH's text under ROOT, or nil when it does not exist."
+  [root path]
+  (let [file (fs/path root path)]
+    (when (fs/exists? file {:nofollow-links true}) (slurp (fs/file file)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-snapshot-puts-back-what-a-stopped-landing-changed
+  (testing "given a landing stopped after it rewrote, deleted, added and re-pointed paths →
+            each comes back as the snapshot recorded it"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        (write! root "bin/run.sh" "#!/bin/sh\n")
+        (fs/set-posix-file-permissions (fs/path root "bin/run.sh") script-permissions)
+        (write! root "gone/only.txt" "only\n")
+        (fs/create-sym-link (fs/path root "link") "kept.txt")
+        (let [before (sut/snapshot root ["kept.txt" "bin/run.sh" "gone/only.txt" "link" "new/added.txt"])]
+          (write! root "kept.txt" "half-written")
+          (fs/set-posix-file-permissions (fs/path root "bin/run.sh") "rw-r--r--")
+          (fs/delete-tree (fs/path root "gone"))
+          (fs/delete (fs/path root "link"))
+          (fs/create-sym-link (fs/path root "link") "bin/run.sh")
+          (write! root "new/added.txt" "added\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "before\n" (content root "kept.txt")))
+          (is (= script-permissions (fs/posix->str (fs/posix-file-permissions (fs/path root "bin/run.sh")))))
+          (is (= "only\n" (content root "gone/only.txt")))
+          (is (= "kept.txt" (str (fs/read-link (fs/path root "link")))))
+          (is (nil? (content root "new/added.txt")))))))
+  (testing "given a directory a landing made where a file was → the file comes back"
+    (with-root
+      (fn [root]
+        (write! root "entry" "file\n")
+        (let [before (sut/snapshot root ["entry" "entry/inside.txt"])]
+          (fs/delete (fs/path root "entry"))
+          (write! root "entry/inside.txt" "inside\n")
+          (is (= [] (sut/restore! root before)))
+          (is (= "file\n" (content root "entry")))))))
+  (testing "given a path the landing left as it was → it is not written again"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        (fs/set-last-modified-time (fs/path root "kept.txt") untouched-time)
+        (let [before (sut/snapshot root ["kept.txt"])]
+          (is (= [] (sut/restore! root before)))
+          (is (= untouched-time (fs/file-time->millis (fs/last-modified-time (fs/path root "kept.txt")))))))))
+  (testing "given a path that cannot be put back → it is returned, and the others still come back"
+    (with-root
+      (fn [root]
+        (write! root "blocked" "file\n")
+        (write! root "kept.txt" "before\n")
+        (let [before (sut/snapshot root ["blocked" "kept.txt"])]
+          (fs/delete (fs/path root "blocked"))
+          (write! root "blocked/not-in-the-snapshot.txt" "left\n")
+          (write! root "kept.txt" "half-written")
+          (is (= ["blocked"] (sut/restore! root before)))
+          (is (= "before\n" (content root "kept.txt"))))))))
+
+(comment ::dag-landing-snapshot-test)
