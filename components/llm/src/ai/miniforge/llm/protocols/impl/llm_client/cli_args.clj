@@ -351,7 +351,7 @@
       (and (not isolate?) (some? tools)) (into ["--tools" (str/join "," tools)])
       ;; A session call's allow rules come from its settings file alone
       ;; (the role's tools); the shared list here would grant every role
-      ;; context_write if the hook ever let a call fall through.
+      ;; context_write and context_edit if the hook ever let a call fall through.
       (and isolate? (seq mcp-allowed-tools))
       (into ["--allowedTools" (claude-mcp-allowlist-string mcp-allowed-tools)])
       (seq disallowed-tools)       (into ["--disallowedTools" (str/join "," disallowed-tools)])
