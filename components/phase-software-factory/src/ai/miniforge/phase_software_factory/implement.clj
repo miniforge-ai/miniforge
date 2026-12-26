@@ -34,7 +34,6 @@
    [ai.miniforge.phase-software-factory.run-control :as run-control]
    [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.response.interface :as response]
@@ -65,17 +64,13 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        pack-ctx (or (get-in ctx [:execution/pack-context])
-                     (impl-context/build-context-pack worktree-path files-in-scope))
-        existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
+        ;; Read on every round: a retry and a redirect from verify or review
+        ;; get the files as the previous round left them.
+        pack-ctx (impl-context/build-context-pack worktree-path files-in-scope)
+        existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
-        ;; worries render before the content they apply to. Retry iterations
-        ;; reuse :execution/cached-files which already contains the previous
-        ;; pin — drop it so the fresh consultation replaces it instead of
-        ;; rendering twice.
+        ;; worries render before the content they apply to.
         codex-outcome (codex-pin/pin-outcome :implement (get-in ctx [:execution/logger]))
-        existing-files (vec (remove #(= codex-pin/pin-path (:path %))
-                                    (or existing-files [])))
         existing-files (if-let [pin (:entry codex-outcome)]
                          (into [pin] existing-files)
                          existing-files)
@@ -379,20 +374,12 @@
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
         {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
-        ;; Cache loaded files and context pack for subsequent retries
+        ;; Resolved once and carried: the artifact collector, the
+        ;; :no-secrets gate and every later persistence boundary
+        ;; measure the change from the same resume-aware base.
         ctx (cond-> ctx
-              ;; Resolved once and carried: the artifact collector, the
-              ;; :no-secrets gate and every later persistence boundary
-              ;; measure the change from the same resume-aware base.
               (not (get ctx :execution/task-base-refs))
-              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
-              (not (get-in ctx [:execution/cached-files]))
-              (assoc-in [:execution/cached-files] (:task/existing-files task))
-              (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
-              (assoc-in [:execution/pack-context]
-                        (context-pack/->pack-context
-                          (:task/repo-index task)
-                          (:task/context-pack task))))
+              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx)))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task
