@@ -117,6 +117,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} withheld-token-env
+  "GH_TOKEN and GITHUB_TOKEN set empty, which gh reads as unset, with
+   GH_REPO cleared (`cleared-repo-env`): the environment of a command
+   whose token the check before it withheld, so neither the pipeline's
+   token nor one the environment holds goes with it."
+  (assoc cleared-repo-env "GH_TOKEN" "" "GITHUB_TOKEN" ""))
+
 (defn ^{:stratum 1} token-env
   "Environment for a command carrying TOKEN, or nil with none: GH_TOKEN,
    with GH_REPO cleared (`cleared-repo-env`)."

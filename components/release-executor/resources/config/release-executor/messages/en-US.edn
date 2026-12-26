@@ -23,7 +23,7 @@
   :scope/origin-read-interrupted "{command} was interrupted, so origin's host could not be checked"
 
   ;; repository: host-mode gh runs only against origin's
-  :scope/origin-repository-unknown "origin's URL names no <host>/<owner>/<repo> gh can run against (an SSH address must be on github.com), so no PR is opened"
+  :scope/origin-repository-unknown "origin's URL names no <host>/<owner>/<repo> gh can run against (an SSH address must be on github.com), so no PR is opened; an https origin such as https://github.com/<owner>/<repo>.git works"
   :scope/target-repository-differs "the release is for {target}, but origin is {origin}, the only repository gh runs against, so no PR is opened"
 
   ;; pr creation

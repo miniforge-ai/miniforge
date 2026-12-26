@@ -119,12 +119,15 @@
         (is (= "tok-123" (get-in auth [:opts :extra-env "GH_TOKEN"])))))))
 
 (deftest ^{:stratum 0} force-push-injects-token-test
-  (testing "force-push! passes GH_TOKEN via :extra-env"
+  (testing "given an origin on github.com → force-push! passes GH_TOKEN via :extra-env"
     (let [seen (atom nil)]
-      (with-redefs [shell/run-bounded (fn [args opts] (apply process/shell opts args))
-                    process/shell (fn [opts & _]
+      (with-redefs [shell/parent-env (constantly {})
+                    shell/run-bounded (fn [args opts] (apply process/shell opts args))
+                    process/shell (fn [opts & args]
                                     (reset! seen opts)
-                                    {:exit 0 :out "" :err ""})]
+                                    (if (= "remote.origin.pushurl" (last args))
+                                      {:exit 1 :out "" :err ""}
+                                      {:exit 0 :out "git@github.com:o/r.git\n" :err ""}))]
         (git/force-push! "/tmp/wt" "b" "push-tok"))
       (is (= "push-tok" (get-in @seen [:extra-env "GH_TOKEN"]))))))
 
@@ -215,19 +218,21 @@
                   with the token, and GH_REPO cleared, only in the retry's environment")
       (let [pushes (atom [])
             shells (atom [])
+            read   (fn [args]
+                     (swap! shells conj (vec args))
+                     (if (= "remote.origin.pushurl" (last args))
+                       {:exit 1 :out "" :err ""}
+                       {:exit 0 :out "git@github.com:o/r.git\n" :err ""}))
             r      (with-redefs [shell/parent-env (constantly {})
                                  shell/run-bounded
                                  (fn [args opts]
-                                   (swap! pushes conj {:args args :opts opts})
-                                   (if (= 1 (count @pushes))
-                                     {:exit 1 :out "" :err "ssh: permission denied (publickey)"}
-                                     {:exit 0 :out "pushed" :err ""}))
-                                 process/shell
-                                 (fn [_opts & args]
-                                   (swap! shells conj (vec args))
-                                   (if (= "remote.origin.pushurl" (last args))
-                                     {:exit 1 :out "" :err ""}
-                                     {:exit 0 :out "git@github.com:o/r.git\n" :err ""}))]
+                                   (if (some #{"push"} args)
+                                     (do (swap! pushes conj {:args args :opts opts})
+                                         (if (= 1 (count @pushes))
+                                           {:exit 1 :out "" :err "ssh: permission denied (publickey)"}
+                                           {:exit 0 :out "pushed" :err ""}))
+                                     (read args)))
+                                 process/shell (fn [_opts & args] (read args))]
                      (push!))
             [first-push retry] @pushes
             env    (get-in retry [:opts :extra-env])
@@ -235,6 +240,8 @@
         (is (:success? r))
         (is (= 2 (count @pushes)))
         (is (nil? (get-in first-push [:opts :extra-env "GIT_CONFIG_COUNT"])))
+        (is (= "tok" (get-in first-push [:opts :extra-env "GH_TOKEN"]))
+            "origin passed the check, so the first push carries the token")
         (is (= "tok" (get env "GH_TOKEN")))
         (is (= "" (get env "GH_REPO")))
         (is (= {"GIT_CONFIG_COUNT"   "3"
@@ -268,13 +275,14 @@
   (let [retry-env (fn [origin token]
                     (let [pushes (atom [])]
                       (with-redefs [shell/parent-env (constantly {})
-                                    shell/run-bounded (fn [_args opts]
-                                                        (swap! pushes conj opts)
-                                                        {:exit 1 :out "" :err "denied"})
-                                    process/shell (fn [_opts & args]
-                                                    (if (= "remote.origin.pushurl" (last args))
-                                                      {:exit 1 :out "" :err ""}
-                                                      {:exit 0 :out origin :err ""}))]
+                                    shell/run-bounded (fn [args opts]
+                                                        (cond
+                                                          (some #{"push"} args)
+                                                          (do (swap! pushes conj opts)
+                                                              {:exit 1 :out "" :err "denied"})
+                                                          (= "remote.origin.pushurl" (last args))
+                                                          {:exit 1 :out "" :err ""}
+                                                          :else {:exit 0 :out origin :err ""}))]
                         (git/push-branch! "/tmp/wt" "b" token))
                       {:pushes (count @pushes)
                        :env    (get-in (second @pushes) [:extra-env])}))]
@@ -289,10 +297,11 @@
   (testing "git config already in the environment: no retry, reason given"
     (let [pushes (atom 0)
           r      (with-redefs [shell/parent-env (constantly {"GIT_CONFIG_COUNT" "1"})
-                               shell/run-bounded (fn [_args _opts]
-                                                   (swap! pushes inc)
-                                                   {:exit 1 :out "" :err "denied"})
-                               process/shell (fn [& _] {:exit 0 :out "git@github.com:o/r.git" :err ""})]
+                               shell/run-bounded (fn [args _opts]
+                                                   (if (some #{"push"} args)
+                                                     (do (swap! pushes inc)
+                                                         {:exit 1 :out "" :err "denied"})
+                                                     {:exit 0 :out "git@github.com:o/r.git" :err ""}))]
                    (git/push-branch! "/tmp/wt" "b" "tok"))]
       (is (= 1 @pushes))
       (is (= :push/token-retry-env-config (:token-retry-skipped r))))))
@@ -368,10 +377,10 @@
 (deftest ^{:stratum 0} interrupted-host-calls-are-unknown-outcomes-test
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"
-    (let [calls (atom 0)]
-      (with-redefs [shell/run-bounded (fn [& _]
+    (let [calls (atom [])]
+      (with-redefs [shell/run-bounded (fn [args _]
                                         ;; run-bounded's interrupt data, the flag set
-                                        (swap! calls inc)
+                                        (swap! calls conj args)
                                         (.interrupt (Thread/currentThread))
                                         {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})]
         (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
@@ -382,7 +391,9 @@
               create-flag (Thread/interrupted)]
           (is (:interrupted? pushed))
           (is (:interrupted? forced))
-          (is (= 3 @calls) "one push, one force push, one create: no retry over HTTPS")
+          (is (= [2 1] [(count (filter #(some #{"push"} %) @calls))
+                        (count (filter #(some #{"create"} %) @calls))])
+              "one push, one force push, one create: no retry over HTTPS")
           (is push-flag)
           (is force-flag)
           (is (:interrupted? created))
@@ -712,9 +723,12 @@
             (doseq [args setup] (apply sh! dir "git" args))
             (sh! dir "git" "config" (str "http." h ".extraHeader") "Authorization: Basic OLD")
             (let [envs     (atom [])
-                  r        (with-redefs [shell/run-bounded (fn [_args opts]
-                                                             (swap! envs conj (:extra-env opts))
-                                                             {:exit 1 :out "" :err "denied"})]
+                  run      shell/run-bounded
+                  r        (with-redefs [shell/run-bounded (fn [args opts]
+                                                             (if (some #{"push"} args)
+                                                               (do (swap! envs conj (:extra-env opts))
+                                                                   {:exit 1 :out "" :err "denied"})
+                                                               (run args opts)))]
                              (git/push-branch! dir "main" "tok"))
                   real-git (fn [& args]
                              (str/trim (:out (apply process/shell

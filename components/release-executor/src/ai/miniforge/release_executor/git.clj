@@ -427,6 +427,35 @@
     (catch Exception e
       (result/shell-failure (.getMessage e) {:output ""}))))
 
+(defn- ^{:stratum 0} origin-token-plan
+  "`push-auth/retry-plan` for origin's push target as its config reads
+   now, each read made with RUN, a fn of an argv returning an
+   `exec!`-shaped result (`bounded-exec!` under `config-list-timeout-ms`
+   at every call site). Each command that would carry GITHUB-TOKEN makes
+   this check right before it runs, so an origin a hook repointed after
+   `step-scope-github-token` gets no token. {:env <retry env>} when the
+   token may go, else {:skip <message key>}: a read that fails or is
+   stopped reads as no value, so the token does not go. After a read
+   stopped at its deadline or interrupted, the rest are not run: they
+   read the same config and would only wait out their deadlines too."
+  [run github-token]
+  (let [stopped? (volatile! false)
+        lines    (fn [args]
+                   (when-not @stopped?
+                     (let [r (run args)]
+                       (when (or (:timed-out? r) (:interrupted? r)) (vreset! stopped? true))
+                       (when (result/succeeded? r)
+                         (remove str/blank? (str/split-lines (:output r)))))))
+        pushurls (lines ["git" "config" "--get-all" "remote.origin.pushurl"])]
+    (push-auth/retry-plan
+     {:configured  (or (seq pushurls)
+                       (lines ["git" "config" "--get-all" "remote.origin.url"]))
+      :effective   (lines ["git" "remote" "get-url" "--push" "--all" "origin"])
+      :pushurl?    (boolean (seq pushurls))
+      :config      (lines ["git" "config" "--list"])
+      :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
+     github-token)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validate-commit-sha
@@ -611,39 +640,34 @@
       (result/shell-failure (or (.getMessage e) (str e))))))
 
 (defn- ^{:stratum 1} with-https-token-fallback!
-  "Run `push!` (a 1-arg fn: extra env map or nil -> shell-result) with no
-   extra env. On failure with a token present, retry once over HTTPS with
-   the token in that push's environment only (`push-auth/retry-plan`), so
-   an SSH `origin` that GH_TOKEN alone can't authenticate still pushes.
-   The retry runs only when origin has one push URL, no rewrite rule
+  "Run `push!`, a fn of an extra env map (or nil) returning a
+   shell-result, which carries `github-token`. Right before the push,
+   origin's config is read and checked (`origin-token-plan`): the push
+   keeps the token only when origin has one push URL, no rewrite rule
    matches it, it is on github.com, and the environment carries no git
-   config of its own. Both pushes name origin, so the destination checked
-   is the one used. Otherwise (mirrors, insteadOf rewrites, other hosts)
-   the original failure comes back with the reason no credential was sent
-   appended to :error and the message key in :token-retry-skipped. origin
-   and .git/config are never modified.
+   config of its own, and otherwise runs with
+   `push-auth/withheld-token-env` as its env. On failure with a token
+   present, the check runs again and, when it passes, the push is
+   retried once over HTTPS with the token in that push's environment
+   only, so an SSH `origin` that GH_TOKEN alone can't authenticate still
+   pushes. Both pushes name origin, so the destination checked is the
+   one used. Otherwise (mirrors, insteadOf rewrites, other hosts) the
+   original failure comes back with the reason no credential was sent
+   appended to :error and the message key in :token-retry-skipped.
+   origin and .git/config are never modified. With no token, no check
+   runs and the push runs once with the ambient environment.
    Shared by push-branch!, push-commit! and force-push!."
   [worktree-path github-token push!]
-  (let [result (push! nil)]
+  (let [plan!  #(origin-token-plan (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
+                                   github-token)
+        result (push! (when (and github-token (not (:env (plan!))))
+                        push-auth/withheld-token-env))]
     ;; A push stopped at its deadline or interrupted may have reached
     ;; origin: retrying it would hide that unknown outcome behind the retry's.
     (if (or (result/succeeded? result) (not github-token)
             (:timed-out? result) (:interrupted? result))
       result
-      (let [lines    (fn [args]
-                       (let [r (exec! worktree-path args)]
-                         (when (result/succeeded? r)
-                           (remove str/blank? (str/split-lines (:output r))))))
-            pushurls (lines ["git" "config" "--get-all" "remote.origin.pushurl"])
-            {:keys [env skip]}
-            (push-auth/retry-plan
-             {:configured  (or (seq pushurls)
-                               (lines ["git" "config" "--get-all" "remote.origin.url"]))
-              :effective   (lines ["git" "remote" "get-url" "--push" "--all" "origin"])
-              :pushurl?    (boolean (seq pushurls))
-              :config      (lines ["git" "config" "--list"])
-              :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
-             github-token)]
+      (let [{:keys [env skip]} (plan!)]
         (if env
           (push! env)
           (assoc result
@@ -785,11 +809,20 @@
 
 (defn- ^{:stratum 1} ls-remote-branch-sha!
   "The commit origin's `branch` points at, from `git <git-args> ls-remote`
-   on the host (`dag/ls-remote-sha`), or a failure."
+   on the host (`dag/ls-remote-sha`), or a failure. It carries
+   `github-token` only when origin passes the check made right before it
+   (`origin-token-plan`), and otherwise runs with
+   `push-auth/withheld-token-env`."
   [worktree-path branch github-token git-args]
   (try
-    (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
-          r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
+    (let [carry? (and github-token
+                      (:env (origin-token-plan
+                             (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
+                             github-token)))
+          argv   (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+          r      (shell/run-bounded argv (gh-shell-opts worktree-path github-token
+                                                        (when (and github-token (not carry?))
+                                                          push-auth/withheld-token-env)))]
       (if (zero? (:exit r))
         (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
         (result/shell-failure (get r :err "") (shell/stop-data r))))
