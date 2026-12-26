@@ -119,6 +119,18 @@
       (is (= before (store/read-entry db key)))
       (is (= {:ledger/revision 2} (store/replace-entry! db key before {:n 2}))))))
 
+(deftest ^{:stratum 1} test-compare-sorted-keys-by-value
+  (let [db (sut/memory-ledger)
+        value {:items [(sorted-map 1 :value) (sorted-set 1)]}
+        replace! #(store/replace-entry! db k % {:done true})]
+    (is (= {:ledger/revision 1} (store/write-entry! db k nil value)))
+    (let [row (store/read-entry db k)]
+      (doseq [bad [(assoc-in row [:ledger/entry :items 0] (sorted-map 1.0 :value))
+                   (assoc-in row [:ledger/entry :items 1] (sorted-set 1.0))]]
+        (is (= :anomalies.agent-environment/ledger-conflict (reason (replace! bad))))
+        (is (= row (store/read-entry db k))))
+      (is (= {:ledger/revision 2} (replace! row))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-pin-preserves-confirmation-support
