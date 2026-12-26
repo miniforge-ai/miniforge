@@ -128,3 +128,37 @@
           (let [snapshot (read! :snapshot)]
             (is (and (map? snapshot) (= value (select-keys snapshot (keys value))))))
           (is (= instant (get-in (read! {:cursor nil}) [:events 0 "occurredAt"]))))))))
+
+(deftest ^{:stratum 1} create-retry-preserves-first-observation
+  (with-store
+    (fn [ports]
+      (let [now (java.time.Instant/parse event/instant)
+            later (.plusSeconds now 75)
+            facts {:tenant (parse-uuid (:tenant expected)) :operation (parse-uuid (:operation expected))
+                   :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
+                   :producer (:producer expected) :policy "policy-1"}
+            begin! #(op/start-create! ports %1 %2)
+            read! #(op/read! ports context % fixture/allow)
+            denied (assoc (event/sample "sandbox.decided") "position" 2 "eventId" (str (random-uuid)))
+            changed (assoc initial :state "failed" :changedAt (str later))
+            conflict (assoc facts :policy "policy-2")]
+        (doseq [bad [nil (sorted-map "x" 1) (assoc facts :grant true) (assoc facts :producer "")
+                     (assoc facts :digest "invalid") (dissoc facts :request)]]
+          (is (anomaly/anomaly? (begin! bad now))))
+        (is (anomaly/anomaly? (op/start-create! (assoc ports :gate (Semaphore. 0)) facts now)))
+        (is (= :missing (read! :snapshot)))
+        (is (= {:ledger/revision 1} (begin! facts now)))
+        (is (= {:ledger/revision 1} (begin! facts later)))
+        (is (= [(-> (event/sample "sandbox.requested")
+                    (assoc "eventId" (str (:event facts)))
+                    (assoc-in ["payload" "requestRef"] (str (:request facts))))]
+               (:events (read! {:cursor nil}))))
+        (is (anomaly/anomaly? (begin! conflict later)))
+        (is (= {:ledger/revision 2} (op/append! ports expected 4096 (encode denied) changed)))
+        (is (= {:ledger/revision 2} (begin! facts later)))
+        (let [snapshot (read! :snapshot)] (is (and (map? snapshot) (= changed (select-keys snapshot (keys changed))))))
+        (is (= {:ledger/revision 3} (op/expire! ports (:stream context) fixture/expiry fixture/release)))
+        (is (= {:ledger/revision 3} (begin! facts later)))
+        (is (anomaly/anomaly? (begin! (assoc facts :event (random-uuid)) later)))
+        (is (anomaly/anomaly? (begin! conflict later)))
+        (is (= {:expired 3} (read! {:cursor nil})))))))
