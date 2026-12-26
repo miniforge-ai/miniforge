@@ -1,0 +1,37 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:sandbox-admin/messages
+ {:app/name "Miniforge" :app/product "Environments" :app/title "{page} · Miniforge"
+  :app/scope "{tenant} · signed in as {operator}"
+  :nav/label "Main" :nav/skip "Skip to content" :nav/environments "Environments"
+  :label/unknown "Unknown"
+
+  :time/seconds "{n} s" :time/minutes "{n} min" :time/hours "{n} h" :time/days "{n} d"
+  :time/left "{span} left" :time/expired "Expired"
+  :time/observed "Observed {span} ago" :time/stale "Stale: last observed {span} ago" :time/never-observed "Not observed yet"
+
+  :mode/local "Local" :mode/deployed "Deployed"
+  :state/admitted "Admitted" :state/provisioning "Provisioning" :state/seeding "Loading data" :state/verifying "Verifying"
+  :state/ready "Ready" :state/seed-failed "Data load failed" :state/failed "Failed" :state/expired "Expired"
+  :state/releasing "Releasing" :state/released "Released"
+  :access/active "Access active" :access/pending "Access pending" :access/expired "Access expired"
+  :access/withdrawn "Access withdrawn" :access/none "No access"
+  :cleanup/none "No cleanup due" :cleanup/pending "Cleanup pending" :cleanup/confirmed "Removal confirmed"
+  :cleanup/unknown "Cleanup unconfirmed" :cleanup/failed "Cleanup failed"
+
+  :column/environment "Environment" :column/owner "Owner" :column/lifetime "Lifetime" :column/status "Status"
+
+  :list/more "Next page"
+  :empty/environments "No environments" :empty/environments-help "Environments you can see appear here."
+
+  :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in, then open this page again."
+  :problem/forbidden "Not allowed" :problem-help/forbidden "Your current access does not include this. Nothing was changed."
+  :problem/not-found "Not found" :problem-help/not-found "It does not exist, or your access does not include it."
+  :problem/conflict "Changed since you reviewed it" :problem-help/conflict "Nothing was changed. Open it again and review its current state."
+  :problem/unsatisfied "Cannot be satisfied" :problem-help/unsatisfied "The target cannot meet this definition. Nothing was created."
+  :problem/invalid "Request refused" :problem-help/invalid "The service could not read the request. Nothing was changed."
+  :problem/unavailable "Service unavailable" :problem-help/unavailable "The service could not check access or complete the request."
+  :problem/offline "Service unreachable" :problem-help/offline "No reply from the Sandbox service."
+  :problem/incompatible "Incompatible service" :problem-help/incompatible "The service answered in a form this portal does not support, so its answer is not shown."}}
