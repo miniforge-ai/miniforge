@@ -37,7 +37,7 @@
       (let [{:keys [commands receipts environment options]} (fixture/runtime root)
             started (atom nil)
             input "fixture context"
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             id (random-uuid)
             instance (hosted/environment-runner
                       (assoc options :load-workflow identity
@@ -55,7 +55,7 @@
                                                                                  (:acting placement) (:session placement))))
                                             :completed)))]
         (try
-          (is (= :completed (deref (fixture/submit instance id {:cpu-millicores 250 :memory-mib 300} (constantly true)) 10000 :timeout)))
+          (is (= :completed (deref (fixture/submit instance id {:cpu-millicores 250 :memory-mib 300} (constantly true)) fixture/deref-wait-ms :timeout)))
           (let [{:keys [acting lease session]} @started
                 binding (:session/binding session)
                 launches (filter :exec/stdin @commands)
@@ -85,7 +85,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options commands environment]} (fixture/runtime root)
-            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
+            authority-options (fixture/authority-options options)
             authority (model/hosted-authority authority-options)
             input "fixture context"
             invoked? (atom false)
@@ -112,7 +112,7 @@
                                                   (is (false? @invoked?)))))
                                             :completed)))]
         (try
-          (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) fixture/deref-wait-ms :timeout)))
           (finally (runner/shutdown! instance)))))))
 
 (deftest ^{:stratum 0} test-definite-no-workload-proof-settles-recovery-but-missing-row-does-not
@@ -120,7 +120,7 @@
     (fn [root]
       (let [{:keys [options environment]} (fixture/runtime root)
             environment (assoc environment :controller/provider (env/fake-provider {:fake/fail-step :step/namespace}))
-            authority (model/hosted-authority (assoc (select-keys options [:generate! :credential-ttl-seconds]) :environment environment))
+            authority (model/hosted-authority (assoc (fixture/authority-options options) :environment environment))
             {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})]
         (is (true? ((:placement-ready? authority))))
         (let [pinned (env/pin-lease-controller environment ((:lease-store-pin! authority)))
@@ -146,7 +146,7 @@
                                :placement! (fn [_ id _ resources] (mutate (fixture/plan root id resources)))
                                :run-placed! (fn [& _] (throw (AssertionError. "worker must not start")))))]
           (try
-            (is (= :failed (deref (fixture/submit instance (random-uuid) {:cpu-millicores 250} (constantly true)) 10000 :timeout)))
+            (is (= :failed (deref (fixture/submit instance (random-uuid) {:cpu-millicores 250} (constantly true)) fixture/deref-wait-ms :timeout)))
             (is (empty? @commands))
             (is (empty? @receipts))
             (finally (runner/shutdown! instance))))))))
@@ -167,7 +167,7 @@
                         (assoc options :load-workflow identity
                                :run-placed! (fn [& _] (swap! called inc) :completed)))]
           (try
-            (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+            (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) fixture/deref-wait-ms :timeout)))
             (is (= (if (= :launch failure) 0 1) @called))
             (is (= 1 (count (filter :exec/stdin @commands))))
             (is (some #(= :environment/release (:receipt/operation %)) @receipts))
@@ -179,7 +179,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options provider pin]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             started (promise)
             gate (promise)
             settings (java.io.StringReader. "{:concurrency 1 :capacity 2 :shutdown-wait-ms 25}")
@@ -192,7 +192,7 @@
             id (random-uuid)]
         (try
           (let [done (fixture/submit instance id {} (constantly true))
-                session (deref started 10000 nil)]
+                session (deref started fixture/deref-wait-ms nil)]
             (is session)
             (is (= #{id} (:job-runner/unfinished (runner/shutdown! instance))))
             (let [[handoff] ((:pending-placements authority))]
@@ -202,7 +202,7 @@
                                                   :emit! (constantly nil) :persist! (constantly nil)
                                                   :ledger (env/file-ledger (str root "/leases"))
                                                   :model-grant-directory root :model-authority-pin pin})
-                    peer (model/hosted-authority (assoc (select-keys options [:generate! :credential-ttl-seconds]) :environment fresh))]
+                    peer (model/hosted-authority (assoc (fixture/authority-options options) :environment fresh))]
                 (let [leases (io/file root "leases")
                       original (io/file root "original-leases")]
                   (is (.renameTo leases original))
@@ -219,9 +219,20 @@
                   (is (= (:placement/lease handoff) (env/placement-lease pinned (:placement/acting handoff) (:placement/request handoff)))))
                 (is (hosted/recover-placement! fresh peer handoff))))
             (deliver gate true)
-            (is (= :failed (deref done 10000 :timeout)))
+            (is (= :failed (deref done fixture/deref-wait-ms :timeout)))
             (is (empty? ((:pending-placements authority)))))
           (finally (deliver gate true) (runner/shutdown! instance)))))))
+
+(deftest ^{:stratum 0} test-a-readiness-wait-out-of-range-is-an-invalid-option
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options]} (fixture/runtime root)]
+        (doseq [wait [0 60001 "30000" nil]]
+          (is (= :anomalies.job-runner-environment/invalid-options
+                 (anomaly/subtype (hosted/environment-runner (assoc options :load-workflow identity
+                                                                    :run-placed! (constantly :completed)
+                                                                    :readiness-wait-ms wait))))
+              (pr-str wait)))))))
 
 (deftest ^{:stratum 0} test-hosted-runner-requires-durable-lease-history
   (fixture/with-root
@@ -242,7 +253,7 @@
             instance (hosted/environment-runner options)]
         (try
           (is (true? (runner/write-ready? instance)))
-          (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (is (= :completed (deref (fixture/submit instance (random-uuid) {} (constantly true)) fixture/deref-wait-ms :timeout)))
           (finally (runner/shutdown! instance)))))))
 
 (deftest ^{:stratum 0} test-storage-replacement-after-claim-cannot-provision-a-workload
@@ -258,7 +269,7 @@
                                          (fixture/plan root run-id resources)))
             instance (hosted/environment-runner options)]
         (try
-          (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) fixture/deref-wait-ms :timeout)))
           (is @moved?)
           (is (empty? @commands))
           (is (empty? @(:state provider)))
@@ -324,7 +335,7 @@
       (let [{:keys [options]} (fixture/runtime root)
             options (assoc options :load-workflow identity :run-placed! (constantly :completed))
             instance (hosted/environment-runner options)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             controls (io/file root "grants" "model-controls")
             file (some #(when (and (.isFile %) (str/ends-with? (.getName %) ".edn")
                                     (str/includes? (slurp %) ":ledger/key [:worker-model/placement-partition]")) %)
@@ -398,11 +409,11 @@
       (let [{:keys [options receipts]} (fixture/runtime root)
             provider (env/fake-provider {:fake/probe-failures [:fixture/unsupported]})
             options (assoc-in options [:environment :controller/provider] provider)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             instance (hosted/environment-runner
                       (assoc options :load-workflow identity :run-placed! (constantly :completed)))]
         (try
-          (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) 10000 :timeout)))
+          (is (= :failed (deref (fixture/submit instance (random-uuid) {} (constantly true)) fixture/deref-wait-ms :timeout)))
           (is (= [[:environment/acquire :anomalies.agent-environment/preflight-failed]]
                  (mapv (juxt :receipt/operation :receipt/reason) @receipts)))
           (is (empty? ((:pending-placements authority))))
@@ -412,7 +423,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             observed (atom nil)
             id (random-uuid)
             instance (hosted/environment-runner
@@ -421,7 +432,7 @@
           (with-redefs [env/acquire! (fn [_ _ _ request]
                                       (reset! observed [request ((:pending-placements authority))])
                                       (anomaly/anomaly :fault "fixture lost acquisition reply" {}))]
-            (is (= :failed (deref (fixture/submit instance id {} (constantly true)) 10000 :timeout))))
+            (is (= :failed (deref (fixture/submit instance id {} (constantly true)) fixture/deref-wait-ms :timeout))))
           (let [[request [intent]] @observed]
             (is (= id (:environment/run-id request)))
             (is (= request (:placement/request intent)))

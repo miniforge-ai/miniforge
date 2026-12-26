@@ -329,6 +329,7 @@
                        "components/bb-qualify/resources"
                        "components/bb-task-classpath/src"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/lsp-mcp-bridge {:local/root "bases/lsp-mcp-bridge"}
@@ -604,6 +605,7 @@
                        "components/job-store/test"
                        "components/job-service/test"
                        "bases/job-service-http/test"
+                       "bases/sandbox-http/test"
                        "components/qualification/test"
                        "components/hosting-target/test"
                        "components/identity-federation/test"
@@ -675,6 +677,7 @@
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
