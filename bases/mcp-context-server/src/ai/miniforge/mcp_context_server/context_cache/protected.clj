@@ -163,20 +163,23 @@
                     (if (.isDirectory f)
                       (some->> (.listFiles f) (mapv #(.getName ^File %)))
                       [])))
-        config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) (entries ""))))
+        tops    (entries "")
+        config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) tops)))
         top?    (set config)
         match?  (fn [p] (some #(re-find % p) patterns))]
-    (loop [todo config, seen #{}]
-      (when-let [[p & more] (seq todo)]
-        (let [end    (landing (io/file (str root) p))
-              tail   (below end reached)
-              whole? (and (match? p) (not (seen end)) (.isDirectory (.toFile end)))
-              names  (if (or whole? (top? p)) (entries p) [])]
-          (or (and tail (match? (if (= "" tail) p (str p "/" tail))))
-              (nil? names)
-              (< max-protected-dirs (count seen))
-              (recur (into more (map #(str p "/" %) names))
-                     (cond-> seen whole? (conj end)))))))))
+    (or
+     (nil? tops)
+     (loop [todo config, seen #{}]
+       (when-let [[p & more] (seq todo)]
+         (let [end    (landing (io/file (str root) p))
+               tail   (below end reached)
+               whole? (and (match? p) (not (seen end)) (.isDirectory (.toFile end)))
+               names  (if (or whole? (top? p)) (entries p) [])]
+           (or (and tail (match? (if (= "" tail) p (str p "/" tail))))
+               (nil? names)
+               (< max-protected-dirs (count seen))
+               (recur (into more (map #(str p "/" %) names))
+                      (cond-> seen whole? (conj end))))))))))
 
 (defn- ^{:stratum 1} protected-name?
   "True when `rel`, a path relative to the worktree, has a `.git` component

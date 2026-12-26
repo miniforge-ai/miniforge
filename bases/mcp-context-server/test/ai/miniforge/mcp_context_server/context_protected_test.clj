@@ -161,12 +161,14 @@
     (Files/createSymbolicLink (.toPath (file "away" "s.json")) (.toPath (file "repo" "cfg/back.json")) (no-attributes))
     (link! ".miniforge-session/away" (str (file "away")))
     (is (refused? (context-write "cfg/back.json"))))
-  (testing "given a session directory that cannot be listed → every write is refused"
-    (let [unlisted (file "repo" ".miniforge-session/unlisted")]
-      (link! ".miniforge-session/unlisted/s.json" "../../cfg/hidden.json")
-      (.setReadable unlisted false false)
-      (is (refused? (context-write "cfg/hidden.json")))
-      (.setReadable unlisted true)))
+  (testing "given a worktree, or a directory in the session's, that cannot be listed → a link in it still counts"
+    (doseq [[dir link] [["." ".Cursor/mcp.json"] [".miniforge-session/unlisted" ".miniforge-session/unlisted/s.json"]]]
+      (let [unlisted (file "repo" dir)]
+        (link! link (str (file "repo" "cfg/hidden.json")))
+        (.setReadable unlisted false false)
+        (is (refused? (context-write "cfg/hidden.json")) dir)
+        (.setReadable unlisted true)
+        (Files/delete (.toPath (file "repo" link))))))
   (testing "given a tree too large to read there → every write is refused"
     (run! #(.mkdirs (file "large" (str %))) (range 1001))
     (link! ".miniforge-session/large" (str (file "large")))
