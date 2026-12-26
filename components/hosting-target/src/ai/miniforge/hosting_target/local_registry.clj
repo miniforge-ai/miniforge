@@ -13,6 +13,7 @@
    [ai.miniforge.hosting-target.registry-image :as image]
    [ai.miniforge.hosting-target.registry-limits :as registry-limits]
    [ai.miniforge.registry-gateway.interface :as gateway]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
@@ -51,9 +52,11 @@
   (http/outcome :read (http/send! nil "GET" (str "http://" host "/v2/token?scope=" (:scope/run-id scope)))))
 
 (defn- ^{:stratum 0} stop-all!
-  "Stop the gateways that `running` holds."
+  "Stop every gateway that `running` holds, also when one of them fails to."
   [running]
-  (run! gateway/stop! (first (reset-vals! running []))))
+  (when-let [gateway (peek @running)]
+    (swap! running pop)
+    (resource-cleanup/finish! (partial gateway/stop! gateway) (partial stop-all! running))))
 
 (defn- ^{:stratum 0} started!
   "A new gateway with `options`, added to those that `running` holds.

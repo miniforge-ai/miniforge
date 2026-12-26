@@ -32,7 +32,8 @@ product changes.
 4. An adapter can return `:close!`, and the suite calls it after the need's checks. This
    adapter stops its last two gateways there. When the checks and `:close!` both throw,
    the report names what the checks threw. A fatal error in either ends the run, and so
-   does an interrupt.
+   does an interrupt, also as the cause of another exception. Both gateways are stopped
+   even when stopping one fails.
 5. `registry-gateway` has a new interface function, `host`: what clients call a gateway.
    The adapter asked each gateway's `probe` before, which needs the registry.
 6. The file with the registry's login can end in a line's end. Any other space in it is
@@ -57,7 +58,8 @@ product changes.
 
 1. `local_registry_test.clj` runs the checks over HTTP in front of the gateway tests'
    stand-in registry. Ten pass, and the eleventh is unrun without its hook. Another test
-   connects to each gateway: none listens after the next check starts, or after `:close!`.
+   connects to each gateway: none listens after the next check starts, or after `:close!`,
+   also when stopping them throws.
 2. With a login the registry does not take, the checks that use a credential fail. One such
    login is the right one with a space after it. A login without a colon, and a URL in
    place of a file, open no adapter.

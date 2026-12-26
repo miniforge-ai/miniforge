@@ -52,7 +52,9 @@
         (is (= [[:status/fail reported]]
                (map (juxt :criterion/status (comp :thrown :check/detail :criterion/observed)) (results-of checks close!))))))
     (doseq [[given checks close!] [["a fixture, and a close that throws" fatal broken]
-                                   ["a close, after a fixture that fails an assertion" assertion fatal]]]
+                                   ["a close, after a fixture that fails an assertion" assertion fatal]
+                                   ["a close, which throws it as the cause of an exception"
+                                    passing (throwing (ex-info "wrapped" {} (Error. "fatal")))]]]
       (testing (str "given a fatal error in " given " → that error ends the run")
         (is (thrown-with-msg? Error #"^fatal$" (results-of checks close!)))))
     (testing "given a fixture that is interrupted → the run ends"

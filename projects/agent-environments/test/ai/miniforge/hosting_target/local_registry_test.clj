@@ -90,6 +90,16 @@
             (is (= #{:check/unconfirmed-revocation-is-uncertain :check/invalid-scope-refused :check/issue-refused-to-others} passed))
             (is (= #{:check/expired-credential-refused} unrun))))))))
 
+(deftest ^{:stratum 1} a-gateway-that-fails-to-stop-keeps-no-other-running-test
+  (testing "given gateways that each throw once stopped → closing the adapter throws, and neither listens after"
+    (with-registry "gateway:only"
+      (fn [{:keys [make-target close!]}]
+        (let [{:keys [registry other-host]} (make-target)
+              stop! gateway/stop!]
+          (with-redefs [gateway/stop! (fn [gateway] (stop! gateway) (throw (ex-info "broken" {})))]
+            (is (thrown-with-msg? ExceptionInfo #"^broken$" (close!))))
+          (is (= [false false] (mapv listens? [(gateway/host registry) other-host]))))))))
+
 (deftest ^{:stratum 1} a-check-leaves-no-gateway-of-the-last-test
   (testing "given an adapter that made two targets → the first one's gateways stopped before the second's start, and those stop when it closes"
     (with-registry "gateway:only"

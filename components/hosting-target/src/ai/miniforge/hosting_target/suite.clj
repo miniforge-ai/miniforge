@@ -43,16 +43,19 @@
 (defn- ^{:stratum 0} attempt
   "`[value nil]` when `f` returns, or `[nil thrown]` when it throws what a
    report can hold: an Exception, or a failed assertion, which is not one.
-   Any other Error, and an interrupt, pass."
+   An interrupt or any other Error is thrown on, also out of an Exception
+   that it caused."
   [f]
   ;; Plain try (dewey 211, exemption 1): this component has no slingshot
   ;; dependency, and the report wants the Throwable, which try+ unwraps
   ;; for an ex-info.
   (try
     [(f) nil]
-    (catch InterruptedException e (throw e))
-    (catch Exception e [nil e])
-    (catch AssertionError e [nil e])))
+    (catch Throwable thrown
+      (let [fatal? #(or (instance? InterruptedException %) (and (instance? Error %) (not (instance? AssertionError %))))]
+        (if-let [fatal (resource-cleanup/find-cause fatal? thrown)]
+          (resource-cleanup/propagate! fatal)
+          [nil thrown])))))
 
 (defn- ^{:stratum 0} observed
   "What the report records beside a check: the adapter, whose it is, and
