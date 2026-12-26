@@ -21,10 +21,14 @@
   (:require
    [ai.miniforge.gate.git-fixtures :as git-fixture]
    [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.gate.lint.command :as command]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [ai.miniforge.schema.interface :as schema]))
+   [ai.miniforge.schema.interface :as schema])
+  (:import
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)))
 
 (use-fixtures :once (schema/instrument-fixture 'ai.miniforge.gate.interface))
 
@@ -46,11 +50,23 @@
   [dir path]
   (slurp (io/file dir path)))
 
-(defn ^{:stratum 0} check
-  "Run the :format gate in DIR, measured from the commit BASE; CTX
-   replaces the host worktree context."
-  ([dir base] (check dir base {:execution/worktree-path dir}))
-  ([_dir base ctx] (gate/check-gate :format {:code/base-refs [base]} ctx)))
+(defn ^{:stratum 0} host-ctx
+  "A local-run context over the worktree DIR."
+  [dir]
+  {:execution/worktree-path dir})
+
+(defn ^{:stratum 0} link!
+  "LINK, a path under DIR, made a symbolic link to TARGET."
+  [dir link target]
+  (Files/createSymbolicLink (.toPath (io/file dir link)) (.toPath (io/file target))
+                            (make-array FileAttribute 0)))
+
+(defn ^{:stratum 0} outside-file!
+  "A file outside every checkout holding TEXT. Returns its path."
+  [text]
+  (let [path (str (Files/createTempFile "mf-format-outside" ".clj" (make-array FileAttribute 0)))]
+    (spit path text)
+    path))
 
 (deftest ^{:stratum 0} passing-format-gate-allows-the-phase-envelope
   (testing "a :format gate that could not run passes with a warning, and the
@@ -79,18 +95,40 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} check
+  "Run the :format gate in DIR, measured from the commit BASE; CTX
+   replaces the host worktree context."
+  ([dir base] (check dir base (host-ctx dir)))
+  ([_dir base ctx] (gate/check-gate :format {:code/base-refs [base]} ctx)))
+
+(defn ^{:stratum 1} linked-attempt
+  "`attempt` with CONFIG, and these changes beside it, untracked: a
+   symbolic and a hard link to a file outside the checkout, a link to the
+   unchanged src/old.clj, and a regular file named src/old.clj<CR>:
+   [dir base outside]."
+  [config]
+  (let [[dir base] (attempt config)
+        outside    (outside-file! "outside\n")]
+    (link! dir "src/outside.clj" outside)
+    (link! dir "src/alias.clj" "old.clj")
+    (Files/createLink (.toPath (io/file dir "src/hard.clj")) (.toPath (io/file outside)))
+    (spit (io/file dir "src/old.clj\r") "(ns cr)\n")
+    [dir base outside]))
+
 (def ^{:stratum 1} rewrite
   "A formatter that replaces each file it is given with `formatted`."
   (formatter :rewrite "for f; do printf 'formatted\\n' > \"$f\"; done"))
 
-(deftest ^{:stratum 1} test-no-formatter-declared-passes-untouched
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-no-formatter-declared-passes-untouched
   (let [[dir base] (attempt nil)
         result     (check dir base)]
     (is (true? (:passed? result)))
     (is (empty? (:warnings result)))
     (is (= "(ns a)  \n" (contents dir "src/a.clj")))))
 
-(deftest ^{:stratum 1} test-an-unusable-declaration-denies
+(deftest ^{:stratum 2} test-an-unusable-declaration-denies
   (doseq [[config said] {"{:format/formatters [{:id :x}]}" "declares :format/formatters in an unusable shape"
                          "[:not :a :map]"                  "does not read as one EDN map"}]
     (let [[dir base] (attempt config)
@@ -98,8 +136,6 @@
       (testing (str "given " config " at the base → denied")
         (is (= :format-declaration (:type error)))
         (is (str/includes? (:message error) said))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-formatter-rewrites-only-the-changed-files-it-covers
   (let [[dir base] (attempt (config-edn rewrite))
@@ -141,3 +177,24 @@
         result     (check dir base (git-fixture/capsule-ctx dir))]
     (is (true? (:passed? result)))
     (is (= "formatted\n" (contents dir "src/a.clj")))))
+
+(deftest ^{:stratum 2} test-a-formatter-is-given-no-linked-path
+  (doseq [[where ctx-of] [["on the host" host-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
+    (let [[dir base outside] (linked-attempt (config-edn rewrite))]
+      (testing (str "given changed symbolic and hard links to a file outside the checkout, a link to an "
+                    "unchanged one, and a src/old.clj<CR> beside an unchanged src/old.clj, " where
+                    " → only the changed, singly linked regular files are rewritten")
+        (is (true? (:passed? (check dir base (ctx-of dir)))))
+        (is (= "formatted\n" (contents dir "src/a.clj")))
+        (is (= "(ns cr)\n" (contents dir "src/old.clj\r")))
+        (is (= "outside\n" (slurp outside)))
+        (is (= "(ns old)\n" (contents dir "src/old.clj")))))))
+
+(deftest ^{:stratum 2} test-a-formatter-stopped-for-its-output-never-finished
+  (let [flood      (str "head -c " (inc command/max-output-bytes) " /dev/zero | tr '\\000' x")
+        [dir base] (attempt (config-edn (formatter :flood flood)))
+        [error]    (:errors (check dir base))]
+    (testing "given a formatter writing more output than the gate keeps → an unfinished denial"
+      (is (= :format-failed (:type error)))
+      (is (contains? error :check/unfinished))
+      (is (str/includes? (:message error) "more output than the gate keeps")))))

@@ -11,16 +11,21 @@
    The declaration is `:format/formatters` in `.miniforge/config.edn`, read
    at the task's base commit as `:lint/linters` is (see lint.declaration),
    and its commands run as declared linters do (see lint.command). A
-   repository that declares no formatter passes, untouched. A formatter
-   that exits nonzero or does not finish denies with its output, as does
-   a declaration that does not read or does not match its schema. With
+   formatter is given only changed paths that name a regular file at that
+   very path in the checkout, never a link to another, so it rewrites only
+   what the change touched. A repository that declares no formatter passes,
+   untouched. A formatter that exits nonzero or does not finish denies
+   with its output, as does a declaration that does not read or does not
+   match its schema; one stopped for writing more output than the gate
+   keeps did not finish either. With
    no worktree or executor to run in, or no base commit to read the
    declaration from, the check is skipped with a warning."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
             [ai.miniforge.gate.lint.finding :as finding]
-            [ai.miniforge.gate.messages :as messages]))
+            [ai.miniforge.gate.messages :as messages]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,13 +36,33 @@
   [:map [:format/formatters {:optional true} [:vector declaration/Linter]]])
 
 (def ^{:stratum 0} formatter-kind
-  "How a formatter's failed run reads (see `finding/lint-kind`)."
-  {:type     :format-failed
-   :messages {:exited      :format/failed
-              :overflowed  :format/failed
-              :timed-out   :format/timed-out
-              :interrupted :format/interrupted
-              :not-started :format/not-started}})
+  "How a formatter's failed run reads (see `finding/lint-kind`). A
+   formatter's output is not what it found, so one stopped for writing
+   more than the gate keeps never finished either, and may have left a
+   file partly rewritten."
+  {:type       :format-failed
+   :messages   {:exited      :format/failed
+                :overflowed  :format/overflowed
+                :timed-out   :format/timed-out
+                :interrupted :format/interrupted
+                :not-started :format/not-started}
+   :unfinished #{:timed-out :interrupted :not-started :overflowed}})
+
+(def ^{:stratum 0} in-place-files-script
+  "A POSIX sh script printing each of its arguments, paths relative to the
+   working directory, that names a regular file with one link at that very
+   path under the directory: `realpath` (links followed) resolves it to
+   itself, and `find` (links not followed) sees a file with a link count of
+   1. A symbolic link, a path through a linked directory, a hard-linked
+   file, a directory or a submodule is left out, so a formatter that
+   rewrites in place writes only the changed file it was given. Each
+   printed path ends in a NUL. `./` keeps a name that starts with `-` from
+   being read as an option; the `x` sentinel keeps a resolved name's
+   trailing line breaks."
+  (str "root=$(realpath .) || exit 1; "
+       "for p; do f=$(realpath \"./$p\" && printf x) || continue; f=${f%?x}; "
+       "[ \"$f\" = \"$root/$p\" ] && [ -n \"$(find \"./$p\" -prune -type f -links 1)\" ] && "
+       "printf '%s\\000' \"$p\"; done; exit 0"))
 
 (defn- ^{:stratum 0} skipped
   "A pass carrying one warning: the check could not run."
@@ -55,6 +80,13 @@
               :message (messages/t message-key params)}]})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} in-place-paths
+  "The PATHS a formatter may rewrite in place (`in-place-files-script`),
+   checked where the checkout is, or nil when the check cannot run."
+  [ctx paths]
+  (when-let [out (git-change/run ctx (into ["sh" "-c" in-place-files-script "sh"] paths))]
+    (into [] (remove empty?) (str/split out #"\u0000"))))
 
 (defn- ^{:stratum 1} formatter-error
   "FORMATTER run over the changed PATHS it covers: nil when it covers none
@@ -78,7 +110,8 @@
                        (declaration/config-at-base ctx base [:format/formatters] Declaration))
         status       (get declared :status)
         formatters   (get-in declared [:config :format/formatters])
-        paths        (when (seq formatters) (declaration/changed-paths ctx base))
+        paths        (when (seq formatters)
+                       (some->> (declaration/changed-paths ctx base) (in-place-paths ctx)))
         errors       (when paths (into [] (keep (partial formatter-error ctx paths)) formatters))
         path         {:path declaration/config-path}]
     (cond

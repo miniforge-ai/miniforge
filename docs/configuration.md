@@ -215,8 +215,9 @@ commit, so an edit in the task's worktree does not change them.
 - A command that cannot start where the checkout is, or never finishes, ends the run instead of returning the change to
   the implementer, since it found nothing wrong with the change. Declare only tools the run's environment has.
 - The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its
-  files in place, and the phase's commit keeps what it wrote. A formatter that exits nonzero denies the phase with its
-  output.
+  files in place, and the phase's commit keeps what it wrote. A formatter is not given a changed path that is a
+  symbolic link, passes through one, or is a file with more than one hard link. A formatter that exits nonzero denies
+  the phase with its output. One stopped for writing more output than the run keeps ends the run.
 - The `:lint` gate denies the phase when a linter exits nonzero, with its output. `:lint/required? true` also denies a
   change when no linter is declared, or when a changed file's extension has no linter.
 - A repository that declares neither key runs no linter or formatter.

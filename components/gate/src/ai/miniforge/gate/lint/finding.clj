@@ -41,20 +41,19 @@
   (* 64 1024))
 
 (def ^{:stratum 0} lint-kind
-  "How a declared linter's failed run reads: its gate error's type, and
-   the denial message for each way the run can end other than exit 0."
-  {:type     :lint-failed
-   :messages {:exited      :lint/failed
-              :overflowed  :lint/failed
-              :timed-out   :lint/timed-out
-              :interrupted :lint/interrupted
-              :not-started :lint/not-started}})
-
-(def ^{:stratum 0} ^:private unfinished-outcomes
-  "The endings that say nothing about the code: the linter was stopped at
-   its deadline or by an interrupt, never started, or lost the capsule it
-   ran in. An overflowed one printed findings until it was stopped."
-  #{:timed-out :interrupted :not-started})
+  "How a declared linter's failed run reads: its gate error's type, the
+   denial message for each way the run can end other than exit 0, and
+   the endings that say nothing about the code (`:unfinished`): the
+   linter was stopped at its deadline or by an interrupt, never started,
+   or lost the capsule it ran in. An overflowed one printed findings until
+   it was stopped."
+  {:type       :lint-failed
+   :messages   {:exited      :lint/failed
+                :overflowed  :lint/failed
+                :timed-out   :lint/timed-out
+                :interrupted :lint/interrupted
+                :not-started :lint/not-started}
+   :unfinished #{:timed-out :interrupted :not-started}})
 
 (defn ^{:stratum 0} passed?
   "True when RUN exited 0."
@@ -97,7 +96,7 @@
                :files   paths
                :exit    (get run :exit)
                :message message}
-        (contains? unfinished-outcomes outcome) (assoc :check/unfinished reason)))))
+        (contains? (get kind :unfinished) outcome) (assoc :check/unfinished reason)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

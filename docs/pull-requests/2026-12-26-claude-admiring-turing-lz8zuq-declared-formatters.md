@@ -35,7 +35,7 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 | `components/gate/src/ai/miniforge/gate/format/check.clj` | New: the `:format` check. |
 | `components/gate/src/ai/miniforge/gate/format.clj` | The gate's registration, as `gate.lint`'s, checking with `format.check/check-format`. |
 | `components/gate/resources/config/gate/messages/en-US.edn` | `:format/description`, and the gate's messages for each outcome below. |
-| `components/gate/test/ai/miniforge/gate/format_test.clj` | Nine tests against temp git repos, with stand-in sh formatters. |
+| `components/gate/test/ai/miniforge/gate/format_test.clj` | 11 tests against temp git repos, with stand-in sh formatters, including changed links and a formatter that floods its output. |
 | `components/gate/test/ai/miniforge/gate/interface_test.clj` | #2376's test that `check-gates` counts a `response/success` result as passed now runs a stand-in gate: `:format` no longer returns that shape. |
 | `components/gate/test/ai/miniforge/gate/git_fixtures.clj`, `lint/finding_test.clj` | The fake capsule returns stderr, which the capsule runner reads its exit marker from, as a real capsule does. `finding_test` passes `lint-kind`. |
 | `docs/configuration.md` | New section, Repository linters and formatters, covering `:lint/linters` and `:format/formatters`. The list of configuration sources names them. |
@@ -49,9 +49,10 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 | The base commit cannot be resolved, or git cannot list it | Passes, with a `:format-skipped` warning |
 | No config file, no `:format/formatters`, or an empty vector | Passes, with no warning, and nothing runs |
 | The config is not one EDN map, or `:format/formatters` fails its schema | Denies (`:format-declaration`) |
-| Git cannot list the changed files | Denies (`:format-unlisted-changes`) |
+| Git cannot list the changed files, or the check for links cannot run | Denies (`:format-unlisted-changes`) |
+| A changed path is a symbolic link, passes through one, is hard-linked, or is not a regular file | No formatter is given it |
 | A formatter exits nonzero | Denies (`:format-failed`) with its output; the formatters after it still run |
-| A formatter times out, is interrupted, or cannot start | Denies (`:format-failed`), marked `:check/unfinished`: implement ends the run rather than retry, as for `:lint` |
+| A formatter times out, is interrupted, cannot start, or is stopped for writing more output than the gate keeps | Denies (`:format-failed`), marked `:check/unfinished`: implement ends the run rather than retry, as for `:lint`'s first three |
 | Every formatter that covers a changed file exits 0 | Passes |
 
 - Formatters run in declared order, each over the changed files whose extension it lists, so each sees what the one
@@ -82,14 +83,25 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 - `:format` returns `{:passed? ...}` with errors and warnings, not `response/success`. Where it cannot run (no worktree
   or base) it now warns, where it passed silently before.
 - A config that does not read as one EDN map now denies both `:lint` and `:format`, since each fails closed on its own.
-- A formatter stopped at its deadline can leave a file partly rewritten; its denial says so.
+- A formatter stopped at its deadline or for its output can leave a file partly rewritten; its denial says so.
+- `git diff --diff-filter=ACMRT` lists an added link and a file that became one. A formatter that rewrites in place
+  follows the link, so the gate gives formatters only paths that `realpath` resolves to themselves and that `find`
+  sees as regular files with one link, checked where the checkout is (host or capsule). It writes through a hard
+  link the same way. Alpine's busybox, the capsule images' base, enables `find`'s `-type`, `-prune` and `-links`.
+  The check's output is NUL-separated, so a name ending in a carriage return is not read as another file's.
+  `:lint` does not write, and is unchanged.
+- A linter stopped for its output printed findings until then, so `:lint` keeps that a failure to repair. A
+  formatter's output is not what it found, so `:format` marks the same ending unfinished. Each error kind now holds
+  its own set of unfinished endings (`:unfinished`).
 
 ## Testing Plan
 
-- `format_test`: 9 tests.
-  - Every behavior test fails or errors against #3453's gate: 13 failures and 3 errors.
+- `format_test`: 11 tests.
+  - Every behavior test fails or errors against #3453's gate: 19 failures and 4 errors.
+  - The link and output-flood tests also fail on this PR's first head: a formatter overwrote a file outside the
+    checkout and an unchanged tracked file, on the host and in the capsule, and a flooded run was not unfinished.
   - The two passing-path tests also fail there, because #3453's gate returns `response/success`.
-- Under `LC_ALL=C.UTF-8`, 817 tests and 3373 assertions pass, with no failures. They cover:
+- Under `LC_ALL=C.UTF-8`, 819 tests and 3386 assertions pass, with no failures. They cover:
   - the gate brick's, phase-software-factory's, and the phase-registry test namespaces (85);
   - the `projects/miniforge` lint-redirect and lint integration tests, which drive implement's default gates.
 - `bb pre-commit` passed for each commit, run by hand: this clone has no git hooks installed.

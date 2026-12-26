@@ -283,6 +283,10 @@
   :format/failed
   "The repository's {linter} formatter (`{command}`) failed on files this change touches. Fix what its output reports:\n{output}"
 
+  ;; Format gate — a declared formatter wrote more output than the gate keeps, and was stopped
+  :format/overflowed
+  "The repository's {linter} formatter (`{command}`) wrote more output than the gate keeps and was stopped. The files it was given may be partly rewritten.\n{output}"
+
   ;; Format gate — a declared formatter outlived its deadline
   :format/timed-out
   "The repository's {linter} formatter (`{command}`) did not finish within {timeout-ms} ms and was stopped. The files it was given may be partly rewritten.\n{output}"
@@ -305,7 +309,7 @@
 
   ;; Format gate — git could not list the files the change touches
   :format/no-changes
-  "Git could not list the files this change touches, so the repository's declared formatters cannot run on them."
+  "The files this change touches could not be listed, or not checked for links, so the repository's declared formatters cannot run on them."
 
   ;; Format gate — git could not list the base commit's tree
   :format/no-listing
