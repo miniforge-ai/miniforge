@@ -33,8 +33,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} stubbed-ctx
-  "A governed run's context. Its execute-fn is never called: the capped
-   read is stubbed."
+  "A governed run's context. Its execute-fn is never called where the
+   capped read is stubbed."
   {:execution/mode            :governed
    :execution/execute-fn      (fn [& _] (throw (ex-info "the capsule's exec is stubbed" {})))
    :execution/executor        :executor
@@ -133,3 +133,20 @@
                      [(:anomaly/type refusal) (:anomaly/data refusal)]))
               (is (= (messages/t :capsule/unreadable-files {:paths "\"missing.clj\""})
                      (:anomaly/message refusal))))))))))
+
+(deftest ^{:stratum 1} test-a-read-that-fails-is-refused-not-taken-for-a-missing-file
+  (let [rehydrate #(sut/rehydrate-files (sut/capsule-target (assoc stubbed-ctx :execution/execute-fn %)
+                                                            "/host/worktree")
+                                        ["src/a.clj"] [:modify])]
+    (testing "given the real capped read and a capsule exec that fails or times out, exits
+              nonzero for the file, or throws → refused, naming the file"
+      (doseq [[outcome exec] [[:failed  (fn [& _] {:ok? false :error {:message "timed out"}})]
+                              [:nonzero (fn [& _] {:ok? true :data {:exit-code 1 :stdout "" :stderr "read error"}})]
+                              [:throws  (fn [& _] (throw (ex-info "exec failed" {})))]]]
+        (let [refusal (rehydrate exec)]
+          (is (= [:unavailable {:paths ["src/a.clj"]}]
+                 [(:anomaly/type refusal) (:anomaly/data refusal)])
+              (name outcome)))))
+    (testing "given the same read answered → the file, so the refusals above are the exec's"
+      (is (= [{:path "src/a.clj" :content "abc" :action :modify}]
+             (rehydrate (fn [& _] {:ok? true :data {:exit-code 0 :stdout "abc"}})))))))
