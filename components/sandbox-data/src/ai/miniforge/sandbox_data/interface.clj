@@ -18,10 +18,19 @@
 (ns ai.miniforge.sandbox-data.interface
   "Reproducible logical rows for the fictional orders example."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-data.dataset :as dataset]
-   [ai.miniforge.sandbox-data.orders :as orders]))
+   [ai.miniforge.sandbox-data.orders :as orders]
+   [ai.miniforge.sandbox-data.storage :as storage]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} valid? [db scope]
+  (and (satisfies? store/LedgerStore db)
+       (or (not (ledger/durable? db)) (satisfies? store/ConfirmEntry db))
+       (dataset/valid-scope? scope)))
 
 (defn ^{:stratum 0} orders-catalog
   "Return fresh canonical data entries to combine with the trusted service catalog."
@@ -35,4 +44,40 @@
   [resolved-plan]
   (if (dataset/valid-plan? resolved-plan)
     (dataset/baseline resolved-plan)
+    (dataset/invalid)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} outstanding-orders
+  "Join unpaid orders to their customers from the current committed revision.
+   The service supplies the authenticated tenant, environment and approved
+   baseline fingerprint in scope. Access checks precede every store operation."
+  [db scope]
+  (if (valid? db scope)
+    (storage/outstanding db scope)
+    (dataset/invalid)))
+
+(defn ^{:stratum 1} pay-order!
+  "Record a payment at the expected application revision."
+  [db scope id revision]
+  (if (and (valid? db scope) (int? id) (pos-int? revision))
+    (storage/pay! db scope id revision)
+    (dataset/invalid)))
+
+(defn ^{:stratum 1} seed-orders!
+  "Initialize an unused store from a revalidated plan for create or clone.
+   Each environment needs separate storage, credentials and a live lease."
+  [db scope plan]
+  (if (valid? db scope)
+    (anomaly/let-ok [baseline (orders-baseline plan)]
+      (storage/seed! db scope baseline))
+    (dataset/invalid)))
+
+(defn ^{:stratum 1} reset-orders!
+  "Restore the approved baseline at one revision. Before calling, the
+   controller must authorize and confirm reset, fence access and quiesce writers."
+  [db scope plan revision]
+  (if (and (valid? db scope) (pos-int? revision))
+    (anomaly/let-ok [baseline (orders-baseline plan)]
+      (storage/replace! db scope baseline revision))
     (dataset/invalid)))
