@@ -19,8 +19,11 @@
   "Planner agent implementation.
    Analyzes specifications and creates detailed implementation plans."
   (:require
+   [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
+   [ai.miniforge.agent.context-budget :as context-budget]
+   [ai.miniforge.agent.messages :as msg]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.planner.budget :as planner-budget]
    [ai.miniforge.agent.planner.plan :as planner-plan]
@@ -32,7 +35,6 @@
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.agent.usage :as usage]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.response.interface :as response]))
@@ -45,40 +47,17 @@
    Loaded from EDN resource for configurability."
   (delay (prompts/load-prompt :planner)))
 
-(defn- ^{:stratum 0} emit-prompt-size!
-  "Emit an :agent/prompt-size workflow event recording the planner's
-   pre-flight budget (N12 §3) so estimate-vs-window is visible/queryable —
-   the logger isn't surfaced in headless runs. Safe no-op without a stream."
-  [context budget]
-  (when-let [stream (or (:event-stream context) (:execution/event-stream context))]
-    (when-let [wf-id (or (:execution/id context) (:workflow/id context))]
-      (try
-        (es/publish!
-         stream
-         (-> (es/create-envelope stream :agent/prompt-size wf-id
-                                 (str "planner prompt ~" (:est-full budget)
-                                      " est tokens / window " (:window budget)
-                                      (when (:shed? budget) " (shed to manifest)")))
-             (assoc :agent/id :planner
-                    :prompt/estimated-input-tokens (:est-full budget)
-                    :prompt/context-window (:window budget)
-                    :prompt/reserve (:reserve budget)
-                    :prompt/reserve-clamped? (:reserve-clamped? budget)
-                    :prompt/effective-window (:effective-window budget)
-                    :prompt/inline-cap (:inline-cap budget)
-                    :prompt/shed? (:shed? budget)
-                    :prompt/estimated-after-shed (:est-final budget)
-                    :prompt/file-count (:file-count budget))))
-        (catch Exception _ nil)))))
-
 (defn ^{:stratum 0} spec->text
-  "Convert a spec to text for the LLM."
+  "SPEC as text for the LLM. Printed whole, it has its acceptance criteria as
+   strings, as a plan's must be: the planner copies them into its tasks."
   [spec]
   (if (map? spec)
     (or (:description spec)
         (:spec/content spec)
         (:content spec)
-        (pr-str spec))
+        (pr-str (cond-> spec
+                  (contains? spec :task/acceptance-criteria)
+                  (update :task/acceptance-criteria (comp vec criteria/items)))))
     (str spec)))
 
 (defn- ^{:stratum 0} planner-log-data
@@ -173,9 +152,9 @@
                   budget (planner-budget/assemble-within-budget
                           spec-text existing-files effective-system
                           (llm/client-model llm-client)
-                          (get @planner-prompt/planner-prompt-data :prompt/context-window-reserve-tokens 50000))
+                          (:reserve planner-prompt/planner-window))
                   user-prompt (:user-prompt budget)]
-              (emit-prompt-size! context budget)
+              (context-budget/emit-prompt-size! context :planner budget)
               (when (:shed? budget)
                 (log/info logger :planner :planner/context-shed
                           {:data {:file-count (:file-count budget)
@@ -189,9 +168,9 @@
                  :anomalies.agent/invoke-failed
                  (anomaly/anomaly
                   :fault
-                  (if (:shed? budget)
-                    "Planner prompt exceeds the model's context window even after shedding inlined file bodies to a manifest"
-                    "Planner prompt (spec + system) exceeds the model's context window; no inlined files to shed")
+                  (msg/t (if (:shed? budget)
+                           :planner/context-overflow-after-shed
+                           :planner/context-overflow-nothing-to-shed))
                   {:context-overflow true
                    :estimated-tokens (:est-final budget)
                    :context-window (:window budget)
@@ -261,9 +240,8 @@
                     (let [plan-final (planner-plan/finalize-plan plan-or-anom)]
                       ;; Check for already-satisfied response
                       (if (= :already-satisfied (:plan/status plan-final))
-                        (let [criteria (get input :spec/acceptance-criteria
-                                           (get input :acceptance-criteria []))
-                              validation (planner-plan/validate-already-satisfied plan-final criteria)]
+                        (let [validation (planner-plan/validate-already-satisfied
+                                          plan-final (:task/acceptance-criteria input))]
                           (if (:valid? validation)
                             (let [output {:plan/id (random-uuid)
                                           :plan/name "already-satisfied"
