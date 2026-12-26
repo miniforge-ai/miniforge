@@ -139,29 +139,28 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} by-workspace
-  "What each workspace printed in `output`: prefix to text without the prefix.
+  "What each workspace printed in the plain `text`: prefix to its own plain text.
    Workspaces can run at once, so their lines can be mixed. The texts hold no
    prefixes, so they have no workspaces of their own."
-  [output]
-  (update-vals (group-by second (re-seq workspace-line-pattern (plain-text output)))
-               #(str/join "\n" (map peek %))))
+  [text]
+  (update-vals (group-by second (re-seq workspace-line-pattern text))
+               #(plain-text (str/join "\n" (map peek %)))))
 
 (defn ^{:stratum 2} cargo-tally
-  "The tests Cargo's summaries count in `output`, or nil when it has none.
+  "The tests Cargo's summaries count in the plain `text`, or nil without one.
    `:broken?` is true when Cargo said a binary failed, not when a test printed
    that line."
-  [output]
-  (let [text (plain-text output)]
-    (when-let [counted (format-tally text cargo-format)]
-      (assoc counted :broken? (some? (re-find failed-cargo-binary-pattern (outside-cargo-tests text)))))))
+  [text]
+  (when-let [counted (format-tally text cargo-format)]
+    (assoc counted :broken? (some? (re-find failed-cargo-binary-pattern (outside-cargo-tests text))))))
 
 (defn ^{:stratum 2} tally
-  "The tests that the summaries of every runner but Cargo count in `output`,
-   added up, or nil when no runner reported in it. `:packages` counts the
+  "The tests that the summaries of every runner but Cargo count in the plain
+   `text`, added up, or nil when no runner reported. `:packages` counts the
    packages whose tests it could not count. `:broken?` is true when any runner,
    Cargo included, said its run failed. Workspaces' lines are left out."
-  [output]
-  (let [text (str/replace (plain-text output) workspace-line-pattern "")]
-    (some-> (seq (keep (partial format-tally text) runner-formats)) total)))
+  [text]
+  (let [unprefixed (str/replace text workspace-line-pattern "")]
+    (some-> (seq (keep (partial format-tally unprefixed) runner-formats)) total)))
 
 (comment (tally "=== 2 passed, 1 skipped in 0.01s ==="))

@@ -74,7 +74,7 @@
 
 (def ^{:stratum 0} ^:private unreadable-runs
   "[case output] that no runner's summary matches."
-  [["prose about tests" "All 12 tests passed, 3 packages in 0.5s\n"]
+  [["prose about tests, in color" "\u001b[1mAll 12 tests passed\u001b[0m, 3 packages in 0.5s\n"]
    ["a line shaped like pytest's" "3 packages in 0.50s\n"]
    ["no changed brick, but one workspace that says nothing" "No changed bricks\na:test: No changed bricks\nb:test: 3 links\n"]
    ["pytest -qq and its skip reason" "SKIPPED [1] test_a.py:3: nothing to test\n"]
@@ -138,7 +138,7 @@
    ["clojure.test, then six workspaces"
     (str clojure-run "docs:test: 3 links\nweb:test: Tests:       3 passed, 3 total\npackages/api test: Tests:       4 passed, 4 total\n"
          "[@acme/ui]: Tests:       1 passed, 1 total\n\u001b[36mapi:test:unit: \u001b[0m=== 2 passed in 0.01s ===\n"
-         "clj:test: Ran 5 tests containing 10 assertions.\nclj:test: 0 failures, 0 errors.\n"
+         "clj:test: Ran 5 tests containing 10 assertions.\nclj:test: log\nclj:test: 0 failures, 0 errors.\n"
          "pay:test: [INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0\n")
     25]
    ["pytest whose tests quote other runners' failures"
@@ -209,7 +209,7 @@
   (doseq [[given output] unreadable-runs]
     (testing (str "given " given " and exit 0 → verify fails and says it could not count tests")
       (let [ctx (entered output 0)]
-        (is (true? (:parse-error? (verify/parse-test-output output 0))))
+        (is (= [true output] ((juxt :parse-error? :output) (verify/parse-test-output output 0))))
         (is (str/starts-with? (get-in ctx [:phase :result :summary])
                               (messages/t :verify/output-unparseable)))
         (is (not (tests-pass? ctx)))))))

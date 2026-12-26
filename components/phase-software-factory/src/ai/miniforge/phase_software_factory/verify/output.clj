@@ -120,11 +120,11 @@
                 (max 0 (- tests failures errors)))))
 
 (defn- ^{:stratum 0} after-last-summary
-  "The part of `output` after its last Cargo or clojure.test summary that counts
-   a test, or all of it. A test prints before its runner's summary, so what looks
-   like another runner's output counts only where a later command printed it."
-  [output]
-  (peek (str/split (runner-tally/plain-text output) config/own-summary-pattern -1)))
+  "The part of the plain `text` after its last Cargo or clojure.test summary that
+   counts a test, or all of it. A test prints before its runner's summary, so what
+   looks like another runner's counts only where a later command printed it."
+  [text]
+  (peek (str/split text config/own-summary-pattern -1)))
 
 (defn ^{:stratum 0} verify-passed-message
   "What passed. A package whose tests were not counted is called a package."
@@ -220,25 +220,26 @@
    tests that ran. A clojure.test run stopped before its first summary shows
    only its failure headers, which count as one. Each workspace's lines are
    read on their own, and one with no summary is left out. Cargo and
-   clojure.test summaries count anywhere, other runners' only in `rest-output`."
-  ([output exit-code] (parse-test-output output output exit-code))
-  ([output rest-output exit-code]
-   (let [plain    (runner-tally/plain-text output)
-         cargo    (runner-tally/cargo-tally output)
+   clojure.test summaries count anywhere, other runners' only in `rest-text`.
+   Both texts are plain: colors are taken out once, as a log can be long."
+  ([output exit-code]
+   (let [plain (runner-tally/plain-text output)] (parse-test-output output plain plain exit-code)))
+  ([output plain rest-text exit-code]
+   (let [cargo    (runner-tally/cargo-tally plain)
          ;; A Rust test can print a clojure.test summary.
          outside  (runner-tally/outside-cargo-tests plain)
          clojure? (clojure-summary? outside)
          own      (cond-> []
                     cargo    (conj (parse-tally cargo output exit-code))
                     clojure? (conj (parse-clojure outside exit-code)))
-         later    (after-last-summary rest-output)
+         later    (after-last-summary rest-text)
          others   (runner-tally/tally later)
          stopped? (and (not clojure?) (some pos? (header-counts later)))
          no-work? (re-find config/no-work-pattern plain)
          others?  (and others (or (not no-work?) (:broken? others) (some pos? (vals (dissoc others :broken?)))))
          rests    (runner-tally/by-workspace later)
-         prefixed (for [[prefix text] (runner-tally/by-workspace output)]
-                    (parse-test-output text (get rests prefix "") exit-code))
+         prefixed (for [[prefix text] (runner-tally/by-workspace plain)]
+                    (parse-test-output text text (get rests prefix "") exit-code))
          idle?    (if (seq prefixed) (every? :no-tests? prefixed) no-work?)
          results  (cond-> (into own (remove (some-fn :parse-error? :no-tests?)) prefixed)
                     stopped? (conj (parse-unsummarized later exit-code))
@@ -246,7 +247,7 @@
      (cond
        (seq results) (combined-result results output exit-code)
        idle?         (parse-no-tests output exit-code)
-       :else         (parse-unsummarized rest-output exit-code)))))
+       :else         (assoc (parse-unsummarized rest-text exit-code) :output output)))))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond

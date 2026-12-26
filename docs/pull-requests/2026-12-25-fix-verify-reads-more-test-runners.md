@@ -146,10 +146,10 @@ the `:tests-pass` gate fails a run that counted no tests.
    run that stopped early after a clean namespace. In one set, workspaces
    printed at the same time. There, 43 passing runs fail, all of them the
    workspace case of limit 9. In the other two, no passing run fails.
-5. Reading time grows in line with the size of the output. Under Babashka on a
-   heavily loaded machine, 10 MB of log lines took 5.4 s, and 1.4 s on `main`.
-   The slowest input tried, 5 MB of log lines from one workspace, took 2.6 s
-   alone and 7.2 s beside other checks.
+5. Reading time grows in line with the size of the output. Under Babashka, 10 MB
+   of log lines before a pytest summary took 2.5 s, and 0.4 s on `main`. 5 MB
+   from one workspace took 0.7 s, and 0.1 s on `main`. A loaded machine took up
+   to five times as long.
 6. Every runner, passing and failing, was run through the parser with a test
    that prints each other runner's output: 1,092 runs. No failed run passes. A
    passing run fails only when the test prints a failure as in limit 8.
