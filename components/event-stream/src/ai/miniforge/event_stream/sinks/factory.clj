@@ -38,25 +38,34 @@
    [ai.miniforge.event-stream.sinks.file :as file]
    [ai.miniforge.event-stream.sinks.fleet :as fleet]
    [ai.miniforge.response.interface :as response]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import [java.util.concurrent TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} multi-sink
-  "Create a multi-sink that writes to multiple sinks simultaneously.
+  "Fan out to each sink independently and share one drain deadline across them.
 
    Arguments:
      sinks - Vector of sink functions
 
    Returns: Combined sink function (fn [event] -> nil)"
   [sinks]
-  (fn [event]
-    (doseq [sink sinks]
-      (try
-        (sink event)
-        (catch Exception _e
-          ;; Continue with other sinks even if one fails
-          nil)))))
+  (letfn [(nonfatal? [value] (not (instance? Error value)))
+          (invoke [f arg]
+            (try+ (f arg)
+                  (catch InterruptedException _ (.interrupt (Thread/currentThread)) {:ok? false :reason :interrupted})
+                  (catch nonfatal? _ {:ok? false :reason :sink-error})))
+          (drain-one! [deadline f]
+            (let [remaining (.toMillis TimeUnit/NANOSECONDS (- deadline (System/nanoTime)))]
+              (if (pos? remaining) (invoke f {:timeout-ms remaining}) {:ok? false :reason :timeout})))
+          (drain-all! [{:keys [timeout-ms]}]
+            (let [deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS timeout-ms))
+                  results (mapv (partial drain-one! deadline) (keep (comp :drain meta) sinks))
+                  failed (filterv (complement :ok?) results)]
+              (if (seq failed) {:ok? false :reason :sink-error :failed-sinks failed} {:ok? true})))]
+    (with-meta (fn [event] (doseq [sink sinks] (invoke sink event))) {:drain drain-all!})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

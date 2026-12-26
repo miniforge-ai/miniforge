@@ -24,7 +24,8 @@
    [cheshire.core :as json]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.net.http HttpClient HttpResponse$BodyHandlers]))
+   [java.net.http HttpClient HttpResponse$BodyHandlers]
+   [java.util.concurrent CompletableFuture TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,6 +45,29 @@
    batched upload over a slow link, short enough that a hung endpoint doesn't
    stall the flush loop indefinitely."
   10000)
+
+(defn- ^{:stratum 0} nonfatal? [value] (not (instance? Error value)))
+
+(defn- ^{:stratum 0} rejected? [endpoint status]
+  (when (>= status java.net.HttpURLConnection/HTTP_BAD_REQUEST)
+    (binding [*out* *err*] (println (messages/t :fleet-sink.system/http-error {:url endpoint :status status})))
+    true))
+
+(defn- ^{:stratum 0} drain-batch! [state {:keys [timeout-ms]}]
+  ;; Never wait for the publisher lock here. A blocked POST may outlast the budget.
+  ;; Concurrent drains use their own snapshot. Neither can acknowledge a later send.
+  (let [{:keys [batch active failures seen]} @state
+        {:keys [^CompletableFuture alarm done]} (or batch active)]
+    (when alarm (.complete alarm true))
+    (try+
+      (let [total (if done (deref done timeout-ms :timeout) failures)]
+        (when (number? total) (swap! state update :seen max total))
+        (cond (= :timeout total) {:ok? false :reason :timeout}
+              (> total seen) {:ok? false :reason :sink-error}
+              :else {:ok? true}))
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        {:ok? false :reason :interrupted}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -78,48 +102,77 @@
         flush-interval-ms (:flush-interval-ms opts default-fleet-sink-flush-interval-ms)
         timeout-ms       (:timeout-ms opts default-fleet-sink-timeout-ms)
         http-client      (or (:http-client opts) (HttpClient/newHttpClient))
-        batch-atom       (atom [])
-        last-flush-atom  (atom (System/currentTimeMillis))]
+        ;; Fleet command accepts the batch at this fixed route relative to the configured origin.
+        endpoint         (str url "/events")
+        state            (atom {:failures 0 :seen 0})]
 
-    (letfn [(flush-batch! []
-              ;; Atomically drain the batch so concurrent senders don't race
-              ;; on @batch-atom + reset!. swap-vals! returns [prev new] —
-              ;; first prev = the snapshot we own. Events appended while
-              ;; the HTTP call is in flight go into the FRESH atom value
-              ;; and are picked up by the next flush.
-              (let [events (first (swap-vals! batch-atom (constantly [])))]
-                (when (seq events)
+    ;; Hold the monitor only to transfer ownership. One full batch can wait
+    ;; behind an active POST. A stale timer cannot take a later batch.
+    (letfn [(claim! [^CompletableFuture alarm]
+              (locking state
+                (let [{:keys [active batch]} @state]
+                  (when (identical? alarm (:alarm batch))
+                    (.complete alarm ::inline)
+                    (when-not active
+                      (swap! state assoc :batch nil :active (assoc batch :owner (Thread/currentThread)))
+                      batch)))))
+            (finish! [done failed?]
+              (let [finish #(cond-> (dissoc % :active) failed? (update :failures inc))
+                    {:keys [failures batch]} (locking state (swap! state finish))
+                    ^CompletableFuture pending (:alarm batch)]
+                (.complete ^CompletableFuture done failures)
+                (when (and pending (.isDone pending))
+                  (Thread/startVirtualThread #(flush-batch! pending)))))
+            (flush-batch! [alarm]
+              (when-let [{:keys [events done]} (claim! alarm)]
+                (let [failed? (volatile! true)]
                   ;; try+ per standards rule 211 — boundary catch around
                   ;; Java HttpClient.send. The component's other plain
                   ;; `try` sites (file write, mkdirs, etc.) predate this
                   ;; rule and are migrated opportunistically (211 §migration).
                   (try+
                     (let [body     (json/generate-string {:events events})
-                          request  (logging/build-json-post (str url "/events") body api-key timeout-ms)
+                          request  (logging/build-json-post endpoint body api-key timeout-ms)
                           response (.send http-client request (HttpResponse$BodyHandlers/discarding))]
-                      (when (>= (.statusCode response) 400)
-                        (binding [*out* *err*]
-                          (println (messages/t :fleet-sink.system/http-error
-                                               {:url    (str url "/events")
-                                                :status (.statusCode response)})))))
+                      (vreset! failed? (rejected? endpoint (.statusCode response))))
                     (catch InterruptedException e
                       ;; Preserve interrupt semantics for callers.
                       (.interrupt (Thread/currentThread))
                       (binding [*out* *err*]
                         (println (messages/t :fleet-sink.system/interrupted
                                              {:error (ex-message e)}))))
-                    (catch Exception e
+                    (catch nonfatal? _
                       (binding [*out* *err*]
                         (println (messages/t :fleet-sink.system/flush-error
-                                             {:error (ex-message e)}))))
-                    (finally
-                      (reset! last-flush-atom (System/currentTimeMillis)))))))]
-
-      (fn [event]
-        (swap! batch-atom conj event)
-        (let [now (System/currentTimeMillis)
-              time-since-flush (- now @last-flush-atom)
-              batch-full? (>= (count @batch-atom) batch-size)
-              time-exceeded? (>= time-since-flush flush-interval-ms)]
-          (when (or batch-full? time-exceeded?)
-            (flush-batch!)))))))
+                                             {:error (ex-message (:throwable &throw-context))}))))
+                    (finally (finish! done @failed?))))))
+            (schedule! [^CompletableFuture alarm]
+              ;; The timer only wakes a virtual thread. It never performs HTTP.
+              (try+
+                (.completeOnTimeout alarm true flush-interval-ms TimeUnit/MILLISECONDS)
+                (Thread/startVirtualThread #(when (true? (.join alarm)) (flush-batch! alarm)))
+                (catch nonfatal? _ (flush-batch! alarm))))
+            (enqueue! [event]
+              (locking state
+                (let [{:keys [active] current :batch} @state
+                      feedback? (identical? (Thread/currentThread) (:owner active))
+                      full? (and current (>= (count (:events current)) batch-size))]
+                  (cond
+                    ;; The transport cannot wait on itself. Report a feedback
+                    ;; loop or overflow to drain instead of blocking forever.
+                    (and feedback? (or full? (:recursive? active))) (do (swap! state update :failures inc) nil)
+                    full? [:wait (:done current)]
+                    :else
+                    (let [batch (or current {:alarm (CompletableFuture.) :done (CompletableFuture.) :events []})
+                          queued (cond-> (update batch :events conj event) feedback? (assoc :recursive? true))]
+                      (swap! state assoc :batch queued)
+                      (cond (>= (count (:events queued)) batch-size) [:send (:alarm queued)]
+                            (nil? current) [:arm (:alarm queued)]))))))
+            (accept! [event]
+              (let [[action value] (enqueue! event)]
+                (case action
+                  :wait (do (.join ^CompletableFuture value) (recur event))
+                  :send (flush-batch! value)
+                  :arm (schedule! value)
+                  nil)))]
+      (with-meta (fn [event] (accept! event) nil) {:drain (partial drain-batch! state)}))))
