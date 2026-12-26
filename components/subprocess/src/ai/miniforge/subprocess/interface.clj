@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.subprocess.capture :as capture]
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.recorded :as recorded]
    [ai.miniforge.subprocess.run :as run]
    [ai.miniforge.subprocess.termination :as termination]))
 
@@ -35,8 +36,10 @@
 
 (def ^{:stratum 0} ownership-margin-ms
   "How long before an exited leader's :exited a member of its group must
-   have started for `stop-group!` to treat the group as the leader's:
-   :subprocess/ownership-margin-ms in config/subprocess/termination.edn."
+   have started for `stop-group!` to treat the group as the leader's, and
+   how far apart two start times of one pid may be for `stop-recorded!`:
+   :subprocess/ownership-margin-ms in config/subprocess/termination.edn,
+   1000 to 5000 ms."
   config/ownership-margin-ms)
 
 (def ^{:stratum 0} output-limit-exit-code
@@ -139,6 +142,21 @@
   [leader grace-ms]
   (termination/stop-group! leader grace-ms))
 
+(defn ^{:stratum 0} stop-recorded!
+  "Stop the process that `recorded`, {:pid :start}, names, as `:record!` of
+   `run-bounded` was given it, perhaps in another JVM that has died since.
+   :start is an Instant, or a Date as EDN reads it back.
+   Each process it started that is still its descendant is stopped with it,
+   as `stop-tree!` does with `grace-ms`. Returns {:stopped? true} when none
+   of them is alive, also when that process had ended before or its pid is
+   another process's now. Otherwise {:stopped? false}, with :refused and
+   nothing signalled when the pid is below 2 (:not-a-child) or this
+   process's (:own-process), or when its start time is not known
+   (:start-unknown). A process that outlived the recorded one is out of
+   reach."
+  [recorded grace-ms]
+  (recorded/stop-recorded! recorded grace-ms))
+
 (defn ^{:stratum 0} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end
    within `:timeout-ms` (required), keeping at most `:max-bytes` of each
@@ -146,7 +164,22 @@
    Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
    :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
    stopped the process and its live descendants with `:grace-ms` per
-   signal; or `{:outcome :not-started}` when the command cannot start."
+   signal; or `{:outcome :not-started}` when the command cannot start.
+   `:left-running? true` beside an outcome says that the stop did not end
+   all of them.
+
+   `:record!` is a function for a caller that must not lose sight of the
+   process. It is given {:pid :start} of the process, for `stop-recorded!`,
+   before the command runs. The command runs once it returned true, and
+   never when it returned anything else (`{:outcome :not-recorded}`), when it
+   threw, or when this JVM died meanwhile. Until then a shell, /bin/sh,
+   holds the command and then becomes it, so one that is not there exits
+   127. `:record!` runs on the calling thread, and `:timeout-ms` does not
+   cut it short. When it returned true only after the deadline, or once
+   the calling thread was interrupted, the command does not run either:
+   the outcome is `:timed-out` or `:interrupted`, with empty :out and :err.
+   When the command did not run, `:left-running? true` says that the stop
+   of the held shell did not end it."
   [argv opts]
   (run/run-bounded argv opts))
 

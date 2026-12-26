@@ -25,6 +25,7 @@
    exemption a)."
   (:require
    [ai.miniforge.subprocess.capture :as capture]
+   [ai.miniforge.subprocess.recorded :as recorded]
    [ai.miniforge.subprocess.termination :as termination])
   (:import
    (java.io File IOException)
@@ -50,18 +51,31 @@
   [handle ms]
   (not= ::pending (deref (:future handle) ms ::pending)))
 
+(def ^{:stratum 0} ^:private held-prefix
+  "Before a command's argv: a shell that waits for one line on its stdin and
+   then becomes the command, which keeps the shell's pid and start time. The
+   end of its stdin, which the death of this JVM is too, ends the shell
+   without running the command."
+  ["/bin/sh" "-c" "read -r _ && exec \"$0\" \"$@\" < /dev/null"])
+
 (defn- ^{:stratum 0} started
   "Start `argv` in `dir` (nil: this process's directory), or nil when it
-   cannot start (no such program, no such directory). Its stdin is closed
-   at once: a command that reads input sees end-of-file instead of waiting
-   out the deadline."
+   cannot start (no such program, no such directory)."
   ^Process [argv dir]
   (try
-    (let [process (-> (ProcessBuilder. ^List (mapv str argv))
-                      (cond-> dir (.directory (File. (str dir))))
-                      (.start))]
-      (.close (.getOutputStream process))
-      process)
+    (-> (ProcessBuilder. ^List (mapv str argv))
+        (cond-> dir (.directory (File. (str dir))))
+        (.start))
+    (catch IOException _ nil)))
+
+(defn- ^{:stratum 0} close-stdin!
+  "Write `text` to the stdin of `process` and close it: a command that reads
+   input sees end-of-file instead of waiting out the deadline. A process
+   that is gone already cannot be written to, and its exit says the rest."
+  [^Process process ^String text]
+  (try
+    (with-open [stdin (.getOutputStream process)]
+      (.write stdin (.getBytes text)))
     (catch IOException _ nil)))
 
 (defn- ^{:stratum 0} texts
@@ -69,6 +83,16 @@
   [[out err]]
   {:out (capture/drained-text out)
    :err (capture/drained-text err)})
+
+(defn- ^{:stratum 0} unreleased
+  "Why a held command may not run once its `record!` answered `answer`, or
+   nil when it may: :not-recorded unless the answer is true, :interrupted
+   when the calling thread is, :timed-out once `deadline` has passed."
+  [answer deadline]
+  (cond
+    (not (true? answer))                        :not-recorded
+    (.isInterrupted (Thread/currentThread))     :interrupted
+    (not (pos? (- deadline (System/nanoTime)))) :timed-out))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -101,14 +125,41 @@
    a descendant that ignores SIGTERM. An interrupt is set again on the
    calling thread, since catching it cleared the flag."
   [^Process process drains stop grace-ms ended]
-  (when-not (= :exited ended)
-    (force stop)
-    (capture/await-drains! drains grace-ms)
-    (run! capture/cancel-poll! drains))
-  (when (= :interrupted ended)
-    (.interrupt (Thread/currentThread)))
-  (cond-> (assoc (texts drains) :outcome ended)
-    (= :exited ended) (assoc :exit (.exitValue process))))
+  (let [stopped? (or (= :exited ended) (force stop))]
+    (when-not (= :exited ended)
+      (capture/await-drains! drains grace-ms)
+      (run! capture/cancel-poll! drains))
+    (when (= :interrupted ended)
+      (.interrupt (Thread/currentThread)))
+    (cond-> (assoc (texts drains) :outcome ended)
+      (= :exited ended) (assoc :exit (.exitValue process))
+      (not stopped?)    (assoc :left-running? true))))
+
+(defn- ^{:stratum 1} release!
+  "Let the held `process` run its command once `(record! recorded)` returned
+   true, where `recorded` is what `stop-recorded!` takes, and return nil.
+   `record!` runs on the calling thread, and `deadline` does not cut it
+   short. When it answered anything else or threw, or answered after
+   `deadline` or once the calling thread was interrupted, stop the process
+   before its command runs. Then return the outcome (`unreleased`), with
+   nothing read, and `:left-running? true` when the stop did not end the
+   process. Without `record!` the process is not held."
+  [process record! grace-ms deadline]
+  (if (nil? record!)
+    (do (close-stdin! process "")
+        nil)
+    (let [ended (volatile! :not-recorded)
+          left? (volatile! false)]
+      (try
+        (vreset! ended (unreleased (record! (recorded/recorded process)) deadline))
+        (finally
+          (if @ended
+            (vreset! left? (not (termination/stop-tree! process grace-ms)))
+            (close-stdin! process "\n"))))
+      (when-let [ended @ended]
+        (cond-> {:outcome ended}
+          (not= :not-recorded ended) (assoc :out "" :err "")
+          @left?                     (assoc :left-running? true))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -126,22 +177,30 @@
    exited is no longer reachable. It does not hold the call either: what it
    writes once the JDK has closed the pipes at the exit is not read, and a
    stream the JDK still holds at the deadline ends the call as
-   `:timed-out`. A command that cannot start returns
-   `{:outcome :not-started}`."
-  [argv {:keys [dir timeout-ms max-bytes grace-ms]}]
+   `:timed-out`. `:left-running? true` beside an outcome says that the
+   stop did not end the whole tree. A command that cannot start returns
+   `{:outcome :not-started}`.
+
+   With `:record!`, see the interface, a shell holds the command until that
+   returned true, and `{:outcome :not-recorded}` is the answer when it did
+   not (`release!`)."
+  [argv {:keys [dir timeout-ms max-bytes grace-ms record!]}]
   ;; The deadline comes first: a call without :timeout-ms throws before
   ;; there is a process to leave running.
   (let [deadline (+ (System/nanoTime) (* nanos-per-ms timeout-ms))
-        grace-ms (or grace-ms default-grace-ms)]
-    (if-let [process (started argv dir)]
-      (let [stop    (delay (termination/stop-tree! process grace-ms))
-            limits  (cond-> {:on-overflow #(force stop)}
-                      max-bytes (assoc :max-bytes max-bytes))
-            exited? #(not (.isAlive process))
-            drains  [(capture/drain-until-exit (.getInputStream process) exited? limits)
-                     (capture/drain-until-exit (.getErrorStream process) exited? limits)]]
-        (outcome process drains stop grace-ms (ending process drains deadline)))
-      {:outcome :not-started})))
+        grace-ms (or grace-ms default-grace-ms)
+        process  (started (cond->> argv record! (into held-prefix)) dir)]
+    (if (nil? process)
+      {:outcome :not-started}
+      (or
+       (release! process record! grace-ms deadline)
+       (let [stop    (delay (termination/stop-tree! process grace-ms))
+             limits  (cond-> {:on-overflow #(force stop)}
+                       max-bytes (assoc :max-bytes max-bytes))
+             exited? #(not (.isAlive process))
+             drains  [(capture/drain-until-exit (.getInputStream process) exited? limits)
+                      (capture/drain-until-exit (.getErrorStream process) exited? limits)]]
+         (outcome process drains stop grace-ms (ending process drains deadline)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
