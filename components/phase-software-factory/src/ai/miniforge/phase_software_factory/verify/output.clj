@@ -168,7 +168,8 @@
   (let [summed-failures (sum-groups config/namespace-summary-pattern 1 output)
         summed-errors (sum-groups config/namespace-summary-pattern 2 output)
         clean? (and (zero? summed-failures) (zero? summed-errors))
-        passed? (and clean? (zero? exit-code))
+        ;; A namespace that stopped before its summary can hide behind exit 0.
+        passed? (and clean? (every? zero? (cons exit-code (header-counts (unfinished-namespace output)))))
         clean-failure? (and clean? (not passed?))
         failing-output (if clean-failure? (unfinished-namespace output) output)
         blocks (if passed? [] (failure-blocks failing-output))

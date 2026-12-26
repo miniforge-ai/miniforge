@@ -40,7 +40,10 @@ package passed fails, unless its runner reported nothing to test.
    there are at most 500 such lines, and reads those lines after it. A run that
    failed outside any test lists the compile errors found anywhere in its
    output.
-3. `go test` without `-v` prints no test counts, so verify counts packages. Its
+3. `go test -v` names each test, and verify counts those. Go also names a test
+   as passed when `-run` matched none of its subtests. If nothing in the package
+   ran, that test does not count.
+   `go test` without `-v` prints no test counts, so verify counts packages. Its
    metrics name them apart from tests, and the `:tests-pass` gate
    (`gate/test.clj`) accepts either. Its message says only that `go test`
    reported ok for them, because some may have run no test. For a task reported
@@ -66,9 +69,10 @@ package passed fails, unless its runner reported nothing to test.
    tests.
 4. A clojure.test failure fails the run, and is reported, when the output also
    has a Cargo summary. Before, only Cargo's counts were read.
-5. A clojure.test failure with no summary after it now fails two more kinds of
-   run. One also prints "nothing to test". The other printed a Cargo summary
-   before the failure.
+5. A clojure.test failure with no summary after it now fails three more kinds of
+   run. One also prints "nothing to test". The second printed a Cargo summary
+   before the failure. The third printed a clean clojure.test summary before it
+   and exited 0.
 6. When both Cargo and clojure.test ran, their tests are added up. Before, only
    Cargo's were counted.
 7. A skipped pytest test whose reason says "nothing to test" no longer passes a
@@ -124,7 +128,7 @@ package passed fails, unless its runner reported nothing to test.
    prints a failure this way fails the run, even one that exits 0. Text that
    only quotes a summary does not count.
 9. Verify reads stderr after stdout. A passing Clojure or Rust test that prints
-   another runner's failure to stderr therefore fails the run. So does one in a
+   a clojure.test or another runner's failure to stderr therefore fails the run. So does one in a
    workspace that prints a failure line with a workspace's name in front.
 10. pytest counts a test that passes and then fails in its teardown as one
     passed and one error. Verify counts it once, as failed. Under `--tb=no`

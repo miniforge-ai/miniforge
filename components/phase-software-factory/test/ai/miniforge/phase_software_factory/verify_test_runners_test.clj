@@ -67,8 +67,8 @@
          "a:test: ok  \tacme/a\t0.01s\nb:test: ok  \tacme/b\t0.01s\n")]
    ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
    ["go test in one directory matched no test" "setup testing: warning: no tests to run\nPASS\nok  \tacme/pay\t0.012s\n"]
-   ["go test -fuzz matched no target, in one directory and in a list"
-    "testing: warning: no fuzz tests to fuzz\nPASS\nok  \ta/b\t0.01s\nok  \ta/c\t0.01s [no fuzz tests to fuzz]\n"]
+   ["go test -fuzz matched no target, in one directory and in a list" "testing: warning: no fuzz tests to fuzz\nPASS\nok  \ta/b\t0.01s\nok  \ta/c\t0.01s [no fuzz tests to fuzz]\n"]
+   ["go test -v ran no subtest, in one directory" "--- PASS: TestA (0.00s)\n--- SKIP: TestB (0.00s)\n--- PASS: TestC (0.00s)\ntesting: warning: no tests to run\nPASS\nok  \ta/b\t0.01s\n"]
    ["go test found no test files" "?   \tacme/pay\t[no test files]\n"]
    ["Cargo and clojure.test found no test, then no changed brick" "test result: ok. 0 passed; 0 failed\nRan 0 tests containing 0 assertions.\n0 failures, 0 errors.\nNo changed bricks\n"]
    ["Maven skipped every test" "[WARNING] Tests run: 2, Failures: 0, Errors: 0, Skipped: 2\n"]])
@@ -79,8 +79,7 @@
    ["a line shaped like pytest's" "3 packages in 0.50s\n"]
    ["no changed brick, but one workspace that says nothing" "No changed bricks\na:test: No changed bricks\nb:test: 3 links\n"]
    ["pytest -qq and its skip reason" "SKIPPED [1] test_a.py:3: nothing to test\n"]
-   ["a Maven class line without the totals"
-    "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in acme.ATest\n"]])
+   ["a Maven class line without the totals" "[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in acme.ATest\n"]])
 
 (defn- ^{:stratum 0} entered
   "The ctx verify's :enter returns when its test command printed `output` and
@@ -114,7 +113,7 @@
    ["pytest, broken import" "!!!! Interrupted: 1 error during collection !!!!\n=== 1 error in 0.05s ===\n" 2 0 0 1]
    ["Jest" "Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n" 1 2 1 0]
    ["Vitest" " Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n" 1 1 2 0]
-   ["go test" "--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\ta/pay\t0.012s\nok  \ta/web\t0.010s\nFAIL\n" 1 0 1 0]
+   ["go test -v, after a package that ran no subtest" "--- PASS: TestB (0.00s)\n--- SKIP: TestC (0.00s)\ntesting: warning: no tests to run\nPASS\nok  \ta/b\t0.01s [no tests to run]\n--- FAIL: TestA (0.00s)\n    a_test.go:7: boom\nFAIL\nFAIL\ta/pay\t0.012s\nok  \ta/web\t0.010s\nFAIL\n" 1 0 1 0]
    ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 1 3 0]
    ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 6 1 0]
    ["clojure.test, two namespaces, one with a split summary" (str failed-clojure-run (str/replace clojure-run "\n0" "\nlog\n1")) 1 4 3 0]
@@ -164,7 +163,7 @@
    ["Cargo, clojure.test, a count in Cargo's form, pytest, then Cargo with no tests"
     (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run "test result: ok. 1 passed; 0 failed\n1 passed in 0.01s\n" empty-cargo-run) 14]
    ["clojure.test, then pytest" (str clojure-run (str/replace clojure-run "." ". before") "=== 2 passed in 0.01s ===\n" (str/replace clojure-run #"5|10" "0")) 7]
-   ["clojure.test with a split summary, whose test prints a failure" (str "=== 1 failed in 0.02s ===\n" (str/replace clojure-run "\n0" (str (str/join (repeat 100 "\n\tat a.b")) "\n0"))) 5]
+   ["clojure.test with a split summary, whose test prints failures" (str "=== 1 failed in 0.02s ===\n" clojure-failure (str/replace clojure-run "\n0" (str (str/join (repeat 100 "\n\tat a.b")) "\n0"))) 5]
    ["clojure.test whose test prints Cargo's error, then three summaries at once" (str cargo-crash printed-failure "Ran 2 tests containing 2 assertions.\nRan 0 tests containing 0 assertions.\n" (str/replace clojure-run #"5|10" "0") "0 failures, 0 errors.\n0 failures, 0 errors.\n") 2]
    ["Cargo whose tests print other failures" (str "running 7 tests\n" cargo-crash failed-clojure-run "now running 1 test\n" cargo-run) 7]
    ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
@@ -263,7 +262,7 @@
 
 (deftest ^{:stratum 1} test-printed-text-does-not-hide-a-stopped-clojure-run
   (doseq [[before exit-code] [["1 passed in 0.02s\n" killed-exit] ["1 passed in 0.02s\n" 0]
-                              [cargo-run killed-exit] [cargo-run 0] [clojure-run killed-exit]
+                              [cargo-run killed-exit] [cargo-run 0] [clojure-run killed-exit] [clojure-run 0]
                               [(str "running 7 tests\n" clojure-run cargo-run) 0]]]
     (testing (str "given a clojure.test run stopped after a failure, and exit " exit-code " → that failure")
       (let [output (str before clojure-failure (str/replace clojure-run "." ". before"))

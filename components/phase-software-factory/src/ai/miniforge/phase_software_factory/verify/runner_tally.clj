@@ -30,7 +30,8 @@
 ;; and needs no summary, because a runner can stop before it prints one.
 ;; `:packages` matches a line that stands for a package whose tests are not
 ;; counted. `:repeated` matches a line for an error in a test that the summary
-;; also counts as passed or failed.
+;; also counts as passed or failed. `:idle` matches the summary lines of tests
+;; that ran nothing, whose passes do not count.
 ;; Repeats are bounded, so a long line costs linear work.
 (def ^{:stratum 0} ^:private failed-cargo-binary-pattern
   "Cargo's line for a test binary that failed, crashed or did not build."
@@ -100,6 +101,8 @@
     :passed   #"(?m)^--- PASS: "
     :packages #"(?m)(?<!(?:s\)|to run|to fuzz)\n)^ok  \t\S+\t(?:\d+\.\d+s|\(cached\))(?:\tcoverage: .*| ?\[.*\])?(?<!\[no (?:tests to run|fuzz tests to fuzz)\])$"
     :failures #"(?m)^--- FAIL: "
+    ;; Go calls a test passed even when `-run` matched none of its subtests.
+    :idle     #"(?m)(?<!s\)\n)^(?:--- .*\n)++testing: warning: no tests to run$"
     :broken   #"(?m)^FAIL\t\S+(?:\t\d+\.\d+s| \[.*\])$"}
    ;; Maven Surefire and Failsafe print one totals line per module. A class's
    ;; own line goes on to its elapsed time, so it is not counted again.
@@ -120,8 +123,9 @@
   "What one format finds in `text`, or nil when `text` has neither a summary
    line nor a line that says the run failed. Each summary is read with the text
    before it, so that one run's errors leave another run's passes alone."
-  [text {:keys [summary passed ran skipped failures errors repeated broken packages]}]
+  [text {:keys [summary passed ran skipped failures errors repeated broken packages idle]}]
   (let [lines   (when summary (re-seq summary text))
+        unrun   (- (count-in passed (str/join "\n" (when idle (re-seq idle (str/join "\n" lines))))))
         broken? (pos? (count-in broken text))
         runs    (for [[line before] (map vector lines (when lines (str/split text summary -1)))
                       :let [failed  (count-in failures line)
@@ -132,7 +136,7 @@
                                          (min errored (count-in repeated before))))]]
                   {:tests tests :passes (max 0 (- tests failed errored)) :failures failed :errors errored})]
     (when (or lines broken?)
-      (assoc (apply merge-with + {:tests 0 :passes 0 :failures 0 :errors 0} runs)
+      (assoc (apply merge-with + {:tests unrun :passes unrun :failures 0 :errors 0} runs)
              :packages (count-in packages (str/join "\n" lines))
              :broken? broken?))))
 
