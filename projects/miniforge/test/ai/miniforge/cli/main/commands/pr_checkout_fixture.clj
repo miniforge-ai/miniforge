@@ -40,7 +40,7 @@
    fails."
   [dir & args]
   (str/trim (:out (apply process/shell {:dir dir :out :string :err :string}
-                         "git" "-c" "core.hooksPath=/dev/null" args))))
+                         "git" "-c" "core.hooksPath=/dev/null" "-c" "user.name=t" "-c" "user.email=t@example.com" args))))
 
 (defn- ^{:stratum 0} write-script!
   "Write an executable shell script at `path` that runs `line`."
@@ -61,8 +61,7 @@
   [dir text]
   (spit (str (fs/path dir "notes.txt")) text)
   (git dir "add" "-A")
-  (git dir "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "commit.gpgsign=false"
-       "commit" "-q" "-m" text)
+  (git dir "-c" "commit.gpgsign=false" "commit" "-q" "-m" text)
   (git dir "rev-parse" "HEAD"))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -88,6 +87,7 @@
             _    (git root "clone" "-q" "-c" (str "core.sshCommand='" ssh "'") "-c" "ssh.variant=simple"
                       "git@github.com:o/r.git" clone)
             _    (run! #(write-hook! author % marker) ["post-checkout" "post-merge" "pre-push"])
+            _    (spit (str (fs/path author "shared.gitconfig")) "[hook \"theirs\"]\n\tcommand = true\n")
             head (commit! author "head")]
         (git author "push" "-q" "origin" (str "HEAD:refs/heads/" head-branch))
         (git clone "config" "core.hooksPath" ".githooks")

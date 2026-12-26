@@ -69,16 +69,21 @@
   (some-> (command/run-or-report dir (command/git "show-ref" "--verify" "--hash" ref)) str/trim))
 
 (defn- ^{:stratum 0} on-branch?
-  "Whether `branch` is the one checked out in `dir`. Prints an error when
-   not, as when another git command switched it."
+  "Whether `dir` has `branch` checked out. Prints an error when not."
   [dir branch]
   (or (= branch (some-> (command/run-or-report dir (command/git "branch" "--show-current")) str/trim))
       (display/print-error (messages/t :pr/checkout-switched {:branch branch}))))
 
-(defn- ^{:stratum 0} print-diverged
-  "Print that the local branch has commits the PR lacks."
-  [{:keys [number]} {:keys [branch]}]
-  (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number})))
+(defn- ^{:stratum 0} commit-named
+  "What git takes for the commit `id` alone: a bare id can name a branch."
+  [id]
+  (str id "^{commit}"))
+
+(defn- ^{:stratum 0} check-out!
+  "Run git's checkout with `args` in `dir`. It leaves submodules and ignored
+   files alone. Returns nil, after printing git's error, when it fails."
+  [dir & args]
+  (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args)))
 
 (defn- ^{:stratum 0} push-to-url!
   "Push `refspec` from `dir` to `url` and nowhere else, if origin's `ref` is
@@ -132,20 +137,26 @@
 
 (defn- ^{:stratum 1} move-branch!
   "Check out the local branch of `head` in `dir` and move it forward to the
-   PR's commit. Returns whether git did, after printing why when it did not.
-   When git cannot move it, for an edit in the way, the branch can be
-   checked out where it was."
-  [dir pr {:keys [branch commit] :as head}]
-  (let [run #(command/run-or-report dir (apply command/git %&))]
-    (and (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" (branch-ref branch) commit))
-             (print-diverged pr head))
-         (run "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" branch "--")
+   PR's commit. Returns nil, after printing why, when git did not. With an
+   edit in the way, the branch can then be checked out where it was."
+  [dir {:keys [number]} {:keys [branch commit]}]
+  (let [ref (branch-ref branch)
+        old (commit-at dir ref)]
+    (and old
+         (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" old commit))
+             (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number})))
+         ;; Git refuses this for a branch that another worktree has.
+         (check-out! dir branch "--")
          ;; Config can apply to one branch only.
          (no-configured-hook? dir)
-         (on-branch? dir branch)
-         ;; Unlike `checkout -B`, this never drops a commit the branch gained
-         ;; since the check above. It exits 0 when that is on top of the PR's.
-         (run "merge" "--ff-only" "--no-autostash" "--no-overwrite-ignore" commit))))
+         ;; Not `git merge`: config can make it squash or commit, and it moves
+         ;; whichever branch is checked out.
+         (check-out! dir "--detach" (commit-named commit))
+         ;; Config can include a file of the PR.
+         (no-configured-hook? dir)
+         ;; Fails when the branch gained a commit since.
+         (command/run-or-report dir (command/git "update-ref" "--no-deref" ref commit old))
+         (check-out! dir branch "--"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -153,10 +164,8 @@
   "Push `dir`'s local branch, which `checkout-pr!` checked out at `head`, to
    the branch of that name in the repository of `pr`, and nothing else,
    whatever git's config says. Returns whether git pushed, after printing
-   why when it did not.
-
-   It refuses when the local branch lost the commit of `head`, and when
-   origin's branch is no longer at that commit, moved or deleted."
+   why when not, as when the local branch lost the commit of `head`, or
+   origin's branch is no longer at it."
   [dir pr {:keys [branch commit]}]
   (let [ref  (branch-ref branch)
         url  (when (no-configured-hook? dir) (push-url dir pr))
@@ -165,8 +174,7 @@
                   ;; The lease turns off git's own check of this.
                   (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" commit tip))
                       (display/print-error (messages/t :pr/push-without-head {:branch branch})))
-                  ;; A bare id could also name a branch.
-                  (push-to-url! dir url (str tip "^{commit}:" ref) {:ref ref :commit commit}))]
+                  (push-to-url! dir url (str (commit-named tip) ":" ref) {:ref ref :commit commit}))]
     (when sent
       ;; Leaves a tracking ref that a fetch moved since.
       (command/exits-zero? dir (command/git "update-ref" "--no-deref" (tracking-ref branch) tip commit)))
@@ -184,24 +192,22 @@
    One with a commit the PR lacks is left as it is, and so is a file in the
    way, ignored or not."
   [dir {:keys [number] :as pr} {:keys [branch commit fork?] :as head}]
-  (let [local    (branch-ref branch)
-        tracking (tracking-ref branch)
-        run      #(command/run-or-report dir (apply command/git %&))]
+  (let [local (branch-ref branch)
+        run   #(command/run-or-report dir (apply command/git %&))]
     (when (and (no-configured-hook? dir)
                (push-url dir pr)
-               ;; The empty refmap keeps the mappings in the remote's config
-               ;; from moving other branches.
-               (run "fetch" "--refmap=" "--no-tags" "--no-recurse-submodules" remote (str "+" local ":" tracking))
+               ;; Moves no ref: a tracking ref can point to a branch, and the
+               ;; empty refmap keeps out the mappings in the remote's config.
+               (run "fetch" "--refmap=" "--no-tags" "--no-recurse-submodules" remote local)
                (or (and (false? fork?)
-                        (= commit (commit-at dir tracking)))
+                        (some #{(str commit "\t" local)} (str/split-lines (str (run "ls-remote" remote local)))))
                    (display/print-error
                     (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number})))
+               (run "update-ref" "--no-deref" (tracking-ref branch) commit)
                (if (command/exits-zero? dir (command/git "show-ref" "--verify" "--quiet" local))
                  (move-branch! dir pr head)
-                 (run "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" "--no-track" "-b" branch commit))
+                 (check-out! dir "--no-track" "-b" branch (commit-named commit)))
                (on-branch? dir branch)
-               (or (= commit (commit-at dir local))
-                   (print-diverged pr head))
                ;; Not `branch --set-upstream-to`: it refuses a clone that
                ;; tracks only its main branch.
                (run "config" (str "branch." branch ".remote") remote)

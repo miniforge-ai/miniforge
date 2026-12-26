@@ -37,12 +37,17 @@ hook.
 | `pr_checkout_fixture.clj`, `pr_checkout_integration_test.clj` | Tests against a real bare origin and a clone of it. |
 
 `gh-pr-head` asks gh once for the PR's branch, its commit, and whether it is a
-fork's. `checkout-pr!` fetches origin's branch and checks that it is at that commit.
-It then makes the local branch there, or moves the one that exists with
-`git merge --ff-only`, and sets its upstream. `push!` pushes that branch to origin's
-branch of the same name, by full name. It pushes to a remote that exists for that one
-command and has origin's URL: after a push to `origin` by name, git also moves any
-ref that the config maps the branch to, a local branch included.
+fork's. `checkout-pr!` fetches origin's branch, which moves no ref, checks with
+`git ls-remote` that it is at that commit, and records that. It then makes the local
+branch there, or moves the one that exists, and sets its upstream. To move a branch,
+it checks out the commit with no branch, moves the branch with `git update-ref`,
+which fails if the branch changed in the meantime, and checks the branch out. It does
+not use `git merge`, since the user's config can make that squash or commit.
+
+`push!` pushes that branch to origin's branch of the same name, by full name. It
+pushes to a remote that exists for that one command and has origin's URL: after a
+push to `origin` by name, git also moves any ref that the config maps the branch to,
+a local branch included.
 
 Both refuse, and say why, in these cases:
 
@@ -96,22 +101,21 @@ The review changed these things in what Miniforge wrote:
    `gh pr checkout` could use gh's. When origin's URL holds a password, it is in the
    push command's arguments. Git passes such a URL to its own `https` helper the same
    way on every fetch and push.
-5. No test covers another fetch that runs during the checkout.
-6. When a file is in the way of the move, git leaves it alone and the command
+5. When a file is in the way of the move, git leaves it alone and the command
    fails, but the PR's branch can by then be the one checked out.
-7. Git has no fast-forward that names its branch. If another command switches
-   branches just as the merge starts, the merge can move that other branch forward.
-   The command then fails and says so.
-8. Since the push goes to origin's URL, settings kept under `remote.origin`, such as
+6. When the local branch gains a commit while the command moves it, the command
+   fails and says so. The branch keeps its commit, and the checkout is left at the
+   PR's commit with no branch checked out.
+7. Since the push goes to origin's URL, settings kept under `remote.origin`, such as
    a proxy for that remote alone, do not apply to it.
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test`: 17 tests, 149 assertions, pass under Babashka.
+1. `pr_checkout_integration_test`: 17 tests, 148 assertions, pass under Babashka.
    CI runs them on the JVM.
-2. Fifty-eight breakages each fail a test. They include each refusal left out,
+2. Sixty-two breakages each fail a test. They include each refusal left out,
    another host accepted, submodules entered, an ignored file overwritten, a branch
-   reset or merged, a push without the lease or to the remote's name, replace refs
+   merged, or moved over a new commit, a push without the lease or to the remote's name, replace refs
    and grafts obeyed, the inherited environment, and an error not printed.
 
 ## Deployment Plan
