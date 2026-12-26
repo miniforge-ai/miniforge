@@ -1,0 +1,81 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-target-url-test
+  "The address git uses for a URL under the config's url rules, and the
+   parts of an address the fix loop compares."
+  (:require
+   [ai.miniforge.pr-lifecycle.fix-target-url :as sut]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} entry
+  "A local-scope listing entry of `key` = `value`."
+  [key value]
+  {:scope "local" :origin "file:.git/config" :key key :value value})
+
+(deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
+  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses → their transport, and for https, ssh and scp-like a lowercase host, the port and the path"
+    (doseq [[address parts] [["https://github.com/o/r" {:scheme "https" :host "github.com" :port nil :path "/o/r"}]
+                             ["HTTPS://u:t@GitHub.com:443/o/r.git" {:scheme "https" :host "github.com" :port 443 :path "/o/r.git"}]
+                             ["ssh://git@github.com:2222/o/r" {:scheme "ssh" :host "github.com" :port 2222 :path "/o/r"}]
+                             ["git@GitHub.com:o/r.git" {:scheme "ssh" :host "github.com" :port nil :path "o/r.git"}]
+                             ["[::1]:o/r" {:scheme "ssh" :host "[::1]" :port nil :path "o/r"}]
+                             ["file:///srv/r.git" {:scheme "file" :path "/srv/r.git"}]
+                             ["/srv/r" {:scheme "file" :path "/srv/r"}]
+                             ["./a:b" {:scheme "file" :path "./a:b"}]
+                             ["ext::sh -c true" {:scheme "ext"}]
+                             ["http://github.com/o/r" {:scheme "http"}]
+                             ["git+ssh://github.com/o/r" {:scheme "git+ssh"}]]]
+      (is (= parts (sut/url-parts address)) address))))
+
+(deftest ^{:stratum 0} test-two-addresses-are-of-one-repository-when-host-and-path-match
+  (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path → another; file addresses compare paths; a helper's → nil"
+    (let [repo (comp sut/repository sut/url-parts)]
+      (is (= (repo "https://github.com/o/r") (repo "git@github.com:o/r.git") (repo "ssh://git@GITHUB.com/o/r/")))
+      (is (not= (repo "https://github.com/o/r") (repo "https://github.com/o/r2")))
+      (is (not= (repo "https://github.com/o/r") (repo "https://gitlab.com/o/r")))
+      (is (= (repo "file:///srv/r") (repo "/srv/r/")))
+      (is (not= (repo "/srv/r.git") (repo "/srv/r")))
+      (is (nil? (repo "ext::sh -c true"))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-longest-prefix-rule-applies-and-the-first-base-wins-a-tie
+  (testing "given insteadOf rules → the longest prefix's base; on a tie, the base whose first value came first; a dotted base; no prefix → the URL unchanged; a key without a value → ignored"
+    (let [listing [(entry "url.A.insteadof" "x") (entry "url.AB.insteadof" "xy") (entry "url.N.insteadof" nil)]]
+      (is (= ["ABz" "Aq" "q"] (mapv #(sut/fetch-url listing %) ["xyz" "xq" "q"]))))
+    (let [listing [(entry "url.B.insteadof" "y") (entry "url.A.insteadof" "x") (entry "url.B.insteadof" "x")]]
+      (is (= [["B" ["y" "x"]] ["A" ["x"]]] (sut/rewrite-rules listing "insteadof")))
+      (is (= "Bfoo" (sut/fetch-url listing "xfoo"))))
+    (is (= "git@github.com:o/r" (sut/fetch-url [(entry "url.git@github.com:.insteadof" "gh:")] "gh:o/r")))
+    (is (nil? (sut/rewrite [] "x")))))
+
+(deftest ^{:stratum 1} test-a-push-takes-its-pushinsteadof-rule-before-the-insteadof-one
+  (testing "given a pushInsteadOf rule → a push uses it and a fetch the insteadOf one; given none → a push uses the insteadOf one; a pushInsteadOf result → not rewritten again"
+    (let [listing [(entry "url.git@github.com:.pushinsteadof" "https://github.com/")
+                   (entry "url.X/.insteadof" "https://github.com/")]]
+      (is (= "git@github.com:o/r" (sut/push-url listing "https://github.com/o/r")))
+      (is (= "X/o/r" (sut/fetch-url listing "https://github.com/o/r")))
+      (is (= "X/o/r" (sut/push-url (rest listing) "https://github.com/o/r"))))
+    (is (= "Pfoo" (sut/push-url [(entry "url.P.pushinsteadof" "x") (entry "url.Q.insteadof" "P")] "xfoo")))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests)
+  :leave-this-here)

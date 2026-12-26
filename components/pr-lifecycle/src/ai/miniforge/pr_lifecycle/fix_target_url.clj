@@ -1,0 +1,115 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-target-url
+  "The address git uses for a URL on its command line, by the config's url
+   rules (url.<base>.insteadOf, url.<base>.pushInsteadOf), and the parts of
+   an address the fix loop compares. git applies one rule: the one whose
+   value is the longest prefix of the URL, and on a tie that of the base
+   whose first value of that variable came first in the config. A push
+   takes its pushInsteadOf rule when one applies, else the insteadOf one."
+  (:require
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} url-parts
+  "{:scheme :host :port :path} of `address`, as git reads it. An https://
+   or ssh:// URL, or the scp-like [user@]host:path that git reaches by ssh,
+   has a lowercase :host and a numeric :port, or nil when it names none. A
+   file:// URL or a path has scheme \"file\" and a :path. Any other address
+   has only the :scheme it names: a remote helper's name before ::, or the
+   scheme before ://."
+  [address]
+  (if-let [[_ helper] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)::.*" address)]
+    {:scheme (str/lower-case helper)}
+    (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)://(.*)" address)]
+      (let [scheme (str/lower-case scheme)
+            [_ host port path] (re-matches #"(?s)(?:[^@/]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)(?::(\d*))?(/.*)?" rest)]
+        (case scheme
+          ("https" "ssh") (cond-> {:scheme scheme}
+                            host (assoc :host (str/lower-case host) :port (some-> (not-empty port) parse-long)
+                                        :path (or path "")))
+          "file" {:scheme "file" :path rest}
+          {:scheme scheme}))
+      (if-let [[_ host path] (re-matches #"(?s)(?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+):(.*)" address)]
+        {:scheme "ssh" :host (str/lower-case host) :port nil :path path}
+        {:scheme "file" :path address}))))
+
+(defn ^{:stratum 0} repository
+  "What two addresses' `url-parts` share when they are of one repository:
+   a file address's path without trailing slashes; else the host and the
+   path without leading or trailing slashes or a trailing .git. Nil when
+   the parts have neither."
+  [{:keys [scheme host path]}]
+  (cond
+    (= "file" scheme) [:file (str/replace path #"(?<=.)/+\z" "")]
+    host [host (-> path (str/replace #"\A/+|/+\z" "") (str/replace #"\.git\z" ""))]))
+
+(defn ^{:stratum 0} rewrite-rules
+  "The url rules of `listing` (`fix-helpers/parse-listing`) for `variable`,
+   \"insteadof\" or \"pushinsteadof\", as git groups them: [base prefixes]
+   pairs, one per base, in the order of each base's first value. A key set
+   without a value is left out; git refuses to run with one."
+  [listing variable]
+  (let [pattern (re-pattern (str "(?s)url\\.(.*)\\." variable))
+        pairs (for [{:keys [key value]} listing
+                    :let [[_ base] (re-matches pattern key)]
+                    :when (and base value)]
+                [base value])
+        by-base (group-by first pairs)]
+    (mapv (fn [base] [base (mapv second (by-base base))]) (distinct (map first pairs)))))
+
+(defn ^{:stratum 0} rewrite
+  "`url` with the longest of the `rules` prefixes it starts with replaced
+   by that prefix's base, the first such prefix on a tie (`rewrite-rules`),
+   or nil when it starts with none."
+  [rules url]
+  (when-let [[base prefix] (reduce (fn [best [_ prefix :as rule]]
+                                     (if (and (str/starts-with? url prefix)
+                                              (or (nil? best) (< (count (second best)) (count prefix))))
+                                       rule
+                                       best))
+                                   nil
+                                   (for [[base prefixes] rules, prefix prefixes] [base prefix]))]
+    (str base (subs url (count prefix)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} fetch-url
+  "The address git fetches from for `url` under `listing`'s insteadOf rules."
+  [listing url]
+  (or (rewrite (rewrite-rules listing "insteadof") url) url))
+
+(defn ^{:stratum 1} pushinsteadof-url
+  "The address a pushInsteadOf rule of `listing` makes of `url`, or nil
+   when none applies."
+  [listing url]
+  (rewrite (rewrite-rules listing "pushinsteadof") url))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} push-url
+  "The address git pushes to for `url` under `listing`'s url rules: the
+   pushInsteadOf rule's when one applies, else `fetch-url`'s."
+  [listing url]
+  (or (pushinsteadof-url listing url) (fetch-url listing url)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (push-url [{:key "url.git@github.com:.pushinsteadof" :value "https://github.com/"}] "https://github.com/o/r")
+  :leave-this-here)
