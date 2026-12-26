@@ -3,4 +3,5 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
 {:sandbox-lifecycle/messages {:unsupported "Select Sandbox event version 1.0."
+                              :invalid-mutation "The Sandbox mutation request is invalid."
                               :invalid "The Sandbox observation is invalid."}}

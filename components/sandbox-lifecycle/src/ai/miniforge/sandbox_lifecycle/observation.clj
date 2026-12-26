@@ -19,21 +19,12 @@
   "Closed Sandbox event envelope. The lifecycle writer checks the operation
    bindings and permissions separately, before allocating a stream position."
   (:require
+   [ai.miniforge.sandbox-lifecycle.document :as document]
    [ai.miniforge.sandbox-lifecycle.registry :as registry]
    [ai.miniforge.sandbox-lifecycle.timestamp :as timestamp]
-   [cheshire.core :as json]
-   [cheshire.factory :as factory]
-   [clojure.data.json :as exact]
-   [slingshot.slingshot :refer [try+]])
-  (:import
-   (java.io StringReader)
-   (java.nio ByteBuffer)
-   (java.nio.charset StandardCharsets)))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:private true :stratum 0} strict
-  (factory/make-json-factory {:strict-duplicate-detection true :allow-unquoted-control-chars false}))
 
 (defn ^{:stratum 0} valid? [event]
   (let [payload (get event "payload")
@@ -55,21 +46,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} parse [bytes]
-  (binding [factory/*json-factory* strict]
-    (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))]
-      ;; V1 has only the envelope and payload objects. No valid string
-      ;; contains an opening bracket or brace. Bound nesting before parsing.
-      (when (= 2 (count (take 3 (re-seq #"[\[{]" text))))
-        (with-open [input (StringReader. text)]
-          (when (= 1 (count (take 2 (json/parsed-seq input false))))
-            (exact/read-str text :bigdec true)))))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} decode [bytes]
+(defn ^{:stratum 1} decode [bytes]
   (when (bytes? bytes)
     (try+
-      (let [event (parse bytes)]
+      (let [event (document/read-object bytes)]
         (when (valid? event) event))
       (catch Exception _ nil))))
