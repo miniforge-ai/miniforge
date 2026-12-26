@@ -338,17 +338,19 @@
            (is (= reason (:reason out)) label)))
       (is @closed label))))
 
-(deftest ^{:stratum 2} test-a-204-and-a-304-are-sent-with-no-body-and-no-length
+(deftest ^{:stratum 2} test-a-bodyless-status-is-sent-in-one-closing-send-with-no-body
   (doseq [[status headers] [[204 {"content-length" ["0"]}]
                             [304 {"etag" ["\"v1\""] "cache-control" ["max-age=60"] "content-length" ["12"]}]
                             [304 {"etag" ["\"v2\""] "content-encoding" ["gzip"]}]
                             [304 {"etag" ["\"v3\""] "content-encoding" ["br"]}]
-                            [304 {"etag" ["\"v4\""] "content-type" ["text/event-stream"]}]]]
+                            [304 {"etag" ["\"v4\""] "content-type" ["text/event-stream"]}]
+                            [205 {"content-type" ["text/event-stream"]}]
+                            [205 {"content-length" ["0"]}]]]
     (testing (pr-str status headers)
       (let [[out [[r close?] :as sends]] (relay (ctx {:status status :headers headers :body (chunks-stream [] true)}))]
         (is (= {:status status :reason nil} out) "neither decoded, refused for its coding, streamed nor read")
         (is (= [status nil true 1] [(:status r) (:body r) close? (count sends)])
-            "one send with a nil body, so http-kit writes no length")
+            "one closing send with a nil body, so http-kit writes no length, or 0 for a 205")
         (is (= (dissoc headers "content-length" "content-encoding") (:headers r))
             "the validators stay and the framing and coding go")))))
 

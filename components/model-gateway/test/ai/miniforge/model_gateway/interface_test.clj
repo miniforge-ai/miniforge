@@ -58,5 +58,6 @@
             sym  (required (ns-form path))]
       (is (or (str/starts-with? (name sym) "clojure.")
               (str/starts-with? (name sym) "org.httpkit.")
+              (str/starts-with? (name sym) "cheshire.")
               (contains? listed (file-of sym)))
           (str path " requires " sym)))))

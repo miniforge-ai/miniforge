@@ -737,11 +737,15 @@ events and reads every other response to its end before sending any of it.
    out, such a failure gets `502` with `gateway-error`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
-7. **Bodyless responses.** A relayed `204` or `304`, and a `:local` `204`, get no body and no `Content-Length`
-   (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers. No response to `HEAD` is
-   relayed (§5.8.1). Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for a
-   `204` or `304` whose body is nil, and adds `Content-Length` to any other response to `HEAD`, which §5.8.11
-   item 9 covers. The one in babashka 1.12.217 also adds it to every `304` and to a `204` whose body is empty.
+7. **Bodyless responses.** A relayed `204` or `304`, and a `:local` `204`, get no body and no `Content-Length` (RFC 9110
+   §8.6), in place of item 3's. A relayed `205` gets no body and `Content-Length: 0` (RFC 9110 §15.3.6) in one closing
+   send, never as a stream, whatever its media type. A `304` keeps its validators and cache headers. No response to
+   `HEAD` is relayed (§5.8.1). Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for
+   a `204` or `304` whose body is nil, and adds `Content-Length` to any other response to `HEAD`, which §5.8.11 item 9
+   covers. It sends `Content-Length: 0` for a `205` and closes the response after its head, so a `205` sent as a stream
+   would end as if the capsule had closed it. The one in babashka 1.12.217 also adds it to every `304` and to a `204`
+   whose body is empty, sends `Content-Length: 0` for a `205` whose body is nil, and streams the body of one that has
+   one.
 
 The upstream client reports a body cut short, under a `Content-Length` or chunked framing or an HTTP/2 reset, as
 an I/O error, not as its end. A body whose end is the closing of an HTTP/1.1 connection has no such signal: there
@@ -1390,7 +1394,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
 | N11D2.EG.35 | MUST | At the gateway, answer a declared `:local` route itself without a credential and send it nowhere; on every other route accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
-| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a relayed `204` or `304`, and a `:local` `204`, with no body and no `Content-Length`, and a refusal to `HEAD` with no body (§5.8.11 item 9); end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
+| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a relayed `204` or `304`, and a `:local` `204`, with no body and no `Content-Length`, a relayed `205` in one send with no body and `Content-Length: 0`, and a refusal to `HEAD` with no body (§5.8.11 item 9); end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
 | N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the networks §5.8.2 gives the launch's profile, each network the executor creates labeled with the ownership id and given a bridge name it chose; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 | N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
 | N11D2.EG.39 | MUST | Run a governed gateway launch with no profile under `:standard`; refuse one under `:none` with `:egress/gateway-needs-network` and one under `:full` with `:egress/profile-forbidden`, before any network or container exists (§5.8.2). |
@@ -1695,18 +1699,22 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
-  (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
+  (`response.clj`), redaction (`redact.clj`), the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
   forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
-  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
-  `relay!`. The miniforge project lists the component, and no brick requires it.
+  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7), the HTTP server
+  (`http/server.clj`), which checks each request, answers a `:local` route itself, hands an accepted one to `relay!`
+  and writes at most one evidence line per request, with no header, body, query, token or value, and the entry point
+  (`main.clj`), which reads and deletes the secret file before it listens and then prints its ready line. The server's
+  own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). No sidecar
+  runs the program yet. The miniforge project lists the component, and no brick requires it.
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
   reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
-  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
-  implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
-  drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
-  its count.
+  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. On the stop
+  signal the gateway program stops accepting, waits up to its config's `:drain-ms` for requests in flight, and prints
+  its drained line with the request count (`drain!`, `http/server.clj`, §5.8.10). No release stops a sidecar before it
+  reads the sidecar's output or checks the drained line and its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git

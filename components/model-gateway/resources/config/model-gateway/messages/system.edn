@@ -1,0 +1,18 @@
+{:model-gateway/system
+ {:no-secret
+  "The model gateway received no credential before its wait ended, so it did not start."
+
+  :value-too-short
+  "The model gateway's credential value is shorter than {min} bytes, so it did not start."
+
+  :value-blank
+  "The model gateway's credential value is only whitespace, so it did not start."
+
+  :drain-ms-invalid
+  "The model gateway's configuration has no positive whole-number :drain-ms, so it did not start."
+
+  :listener-error
+  "The model gateway's listener failed on a request with {class}; the request is not logged."
+
+  :listener-warning
+  "The model gateway's listener reported {class}; the connection is not logged."}}

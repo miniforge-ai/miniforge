@@ -48,7 +48,9 @@
    [ai.miniforge.model-gateway.redact-test]
    [ai.miniforge.model-gateway.request-test]
    [ai.miniforge.model-gateway.response-test]
-   [ai.miniforge.model-gateway.http.relay-test]))
+   [ai.miniforge.model-gateway.http.relay-test]
+   [ai.miniforge.model-gateway.http.server-test]
+   [ai.miniforge.model-gateway.main-test]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -196,7 +198,9 @@
                          'ai.miniforge.model-gateway.redact-test
                          'ai.miniforge.model-gateway.request-test
                          'ai.miniforge.model-gateway.response-test
-                         'ai.miniforge.model-gateway.http.relay-test)]
+                         'ai.miniforge.model-gateway.http.relay-test
+                         'ai.miniforge.model-gateway.http.server-test
+                         'ai.miniforge.model-gateway.main-test)]
     (System/exit (if (zero? (+ (:fail result) (:error result))) 0 1))))
 
 (defn ^{:stratum 0} jvm-only-component?

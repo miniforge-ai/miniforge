@@ -1,5 +1,7 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/messages {:local/root "../messages"}}
+ :deps {ai.miniforge/messages {:local/root "../messages"}
+        cheshire/cheshire {:mvn/version "5.13.0"}
+        http-kit/http-kit {:mvn/version "2.9.0"}}
  :aliases
  {:test {:extra-paths ["test"]
          :extra-deps {}}}}

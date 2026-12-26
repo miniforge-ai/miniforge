@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.model-gateway.messages
-  "The model gateway's message catalog: `t` for text the capsule's agent
-   reads."
+  "The model gateway's message catalogs: `t` for text the capsule's agent
+   reads, `system` for text only the operator sees."
   (:require
    [ai.miniforge.messages.interface :as messages]))
 
@@ -27,3 +27,8 @@
   "Look up a user-locale gateway message by key, with optional params."
   (messages/create-translator "config/model-gateway/messages/en-US.edn"
                               :model-gateway/messages))
+
+(def ^{:stratum 0} system
+  "Look up a system-locale gateway message by key, with optional params."
+  (messages/create-translator "config/model-gateway/messages/system.edn"
+                              :model-gateway/system))
