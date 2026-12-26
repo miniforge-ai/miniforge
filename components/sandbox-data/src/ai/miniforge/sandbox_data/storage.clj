@@ -36,13 +36,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} current [db scope]
-  (anomaly/let-ok [row (store/read-entry db dataset-key)
-                   {:ledger/keys [entry revision]}
-                   (if (and (:ledger/revision row) (satisfies? store/ConfirmEntry db))
-                     (store/confirm-entry! db dataset-key row)
-                     row)]
+  (anomaly/let-ok [{:ledger/keys [entry revision] :as row} (store/read-entry db dataset-key)]
     (if (and (= scope (:scope entry)) (pos-int? revision) (dataset/matches? scope (:rows entry)))
-      {:revision revision :rows (:rows entry)}
+      (anomaly/let-ok [confirmed (if (satisfies? store/ConfirmEntry db)
+                                   (store/confirm-entry! db dataset-key row)
+                                   row)]
+        (if (= confirmed row)
+          {:revision revision :rows (:rows entry)}
+          (dataset/unavailable)))
       (dataset/unavailable))))
 
 (defn- ^{:stratum 1} publish! [db scope revision rows]

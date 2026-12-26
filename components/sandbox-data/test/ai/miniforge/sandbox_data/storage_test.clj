@@ -141,6 +141,7 @@
 (deftest ^{:stratum 2} require-confirmation-before-recovery
   (let [db (ledger/memory-ledger)
         calls (atom 0)
+        confirmations (atom 0)
         uncertain (reify
                     store/LedgerStore
                     (read-entry [_ k] (store/read-entry db k))
@@ -149,11 +150,19 @@
                     store/DurableLedger
                     (durable? [_] true)
                     store/ConfirmEntry
-                    (confirm-entry! [_ _ _] (anomaly/anomaly :unavailable "Storage unavailable" {})))]
+                    (confirm-entry! [_ _ _]
+                      (swap! confirmations inc)
+                      (anomaly/anomaly :unavailable "Storage unavailable" {})))]
     (is (= 1 (:ledger/revision (data/seed-orders! db binding-a plan))))
-    (is (anomaly/anomaly? (data/outstanding-orders uncertain binding-a)))
+    (doseq [other [(assoc binding-a :tenant (random-uuid))
+                   (assoc binding-a :environment (random-uuid))
+                   (assoc binding-a :fingerprint (apply str (repeat 64 "a")))]]
+      (is (= :conflict (:anomaly/type (data/outstanding-orders uncertain other)))))
+    (is (zero? @confirmations))
+    (is (= :unavailable (:anomaly/type (data/outstanding-orders uncertain binding-a))))
     (is (anomaly/anomaly? (data/reset-orders! uncertain binding-a plan 1)))
     (is (anomaly/anomaly? (data/pay-order! uncertain binding-a 4281 1)))
+    (is (= 3 @confirmations))
     (is (zero? @calls))))
 
 (deftest ^{:stratum 2} payment-wins-between-reset-read-and-write

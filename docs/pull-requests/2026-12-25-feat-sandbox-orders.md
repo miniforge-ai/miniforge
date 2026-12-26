@@ -19,12 +19,15 @@ dataset. A payment in a clone must leave the source unchanged.
 ## Changes in Detail
 
 - Generate canonical catalog entries for a built-in fixture, profile, schema
-  and generator. Recheck each required pin against the built-in bytes.
+  and generator. Pin the exact shipped orders namespace including the generation
+  code and parameters. A build missing that source cannot offer synthetic orders.
+  Recheck each required pin against the built-in bytes.
 - Support empty, static and seeded data. The seeded order falls due one day
   before the pinned clock. Fingerprint the logical rows separately from the plan.
 - Store both tables in one conditional write. Bind the row to the environment,
   tenant and approved baseline. Check that only payment state changed before
-  joining orders to customers. Require an exact confirmed read on durable stores.
+  joining orders to customers. Validate the scope and rows before requesting
+  exact confirmation on durable stores.
 - Seed only an unused store. Require the current application revision to pay
   an order or restore the baseline. A clone needs its own unused store.
 

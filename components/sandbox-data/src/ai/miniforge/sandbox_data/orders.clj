@@ -19,8 +19,10 @@
   "The reference fixture has no input path for live data."
   (:require
    [ai.miniforge.runtime-signing.interface :as signing]
+   [clojure.java.io :as io]
    [slingshot.slingshot :refer [try+]])
   (:import
+   (java.io IOException)
    (java.security MessageDigest)
    (java.time DateTimeException Instant)))
 
@@ -28,6 +30,13 @@
 
 (def ^{:private true :stratum 0} generator
   {:version "1.0.0" :customer 1 :customer-name "Example" :due-offset-seconds 86400 :id-source :seed})
+
+;; Capture the shipped code and its parameters together at namespace load.
+(def ^{:private true :stratum 0} implementation
+  (try+
+    (when-let [source (io/resource "ai/miniforge/sandbox_data/orders.clj")]
+      (with-open [stream (io/input-stream source)] (.readAllBytes stream)))
+    (catch IOException _ nil)))
 
 (def ^{:private true :stratum 0} schema
   {:customers {:id :integer :name :string}
@@ -43,7 +52,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} entry [kind version value]
-  (let [content (signing/canonical-bytes value)]
+  (let [content (if (bytes? value) (aclone ^bytes value) (signing/canonical-bytes value))]
     {:content content :kind kind :version version :sha256 (digest content)}))
 
 (defn- ^{:stratum 1} generate [{:keys [clock seed] :as data}]
@@ -62,13 +71,16 @@
 
 (defn ^{:stratum 2} catalog []
   (let [profile {:generator :example/orders-generator :schema :example/orders-schema}]
-    {:example/orders-schema (entry :schema "1" schema)
-     :example/orders-generator (entry :generator (:version generator) generator)
-     :example/overdue-order (merge (entry :profile "1" profile) profile)
-     :example/orders-v1 (assoc (entry :fixture "1" fixture) :schema :example/orders-schema)}))
+    (cond-> {:example/orders-schema (entry :schema "1" schema)
+             :example/orders-v1 (assoc (entry :fixture "1" fixture) :schema :example/orders-schema)}
+      implementation
+      (assoc :example/orders-generator (entry :generator (:version generator) implementation)
+             :example/overdue-order (merge (entry :profile "1" profile) profile)))))
 
 (defn ^{:stratum 2} rows [registry {:keys [data pins]}]
-  (let [pinned? (fn [ref] (= (get pins ref) (select-keys (registry ref) [:kind :version :sha256])))]
+  (let [pinned? (fn [ref]
+                  (when-let [artifact (get registry ref)]
+                    (= (get pins ref) (select-keys artifact [:kind :version :sha256]))))]
     (cond
       (= data {:kind :empty}) {:customers [] :orders []}
       (not (pinned? :example/orders-schema)) nil

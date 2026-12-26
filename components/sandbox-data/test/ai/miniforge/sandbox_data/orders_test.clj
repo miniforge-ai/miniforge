@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-data.interface :as data]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -65,3 +66,13 @@
                  (update plan :pins dissoc :example/orders-schema)]]
       (is (anomaly/anomaly? (data/orders-baseline bad))))
     (is (= 100 (get-in (data/orders-baseline plan) [:rows :orders 0 :id])))))
+
+(deftest ^{:stratum 1} generator-pin-includes-the-shipped-implementation
+  (let [ref :example/orders-generator
+        content #(get-in (data/orders-catalog) [ref :content])
+        old (pins)]
+    (with-open [source (io/input-stream (io/resource "ai/miniforge/sandbox_data/orders.clj"))]
+      (is (java.util.Arrays/equals ^bytes (.readAllBytes source) ^bytes (content))))
+    (aset-byte (content) 0 (byte 0))
+    (is (= old (pins)))
+    (is (not (zero? (aget ^bytes (content) 0))))))
