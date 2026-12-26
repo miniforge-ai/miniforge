@@ -705,13 +705,16 @@ events and reads every other response to its end before sending any of it.
    IANA name: the library writes `429 Client Error (429)`, for example. Interim `1xx` responses are not
    forwarded.
 2. **Headers.** The gateway removes the hop-by-hop headers, `Content-Length`, `Content-Encoding`, `Set-Cookie`,
-   and §5.4's digest fields. It redacts every other header name and value (§5.8.8).
+   and §5.4's digest fields. It redacts every other header name and value (§5.8.8). A header whose name, once
+   redacted, is not a field-name (RFC 9110 §5.1) is removed: the server library answers a response that carries one
+   with its own `500`.
 3. **Buffered responses.** A response that is not `text/event-stream`, or that carries a content coding, is read
    to its end, up to 32 MiB, whatever its framing. A `gzip` or `deflate` body is then decoded, up to the same
    limit. The body is redacted and sent with the gateway's own `Content-Length`. A body that ends early or
    cannot be read gets `502` with `upstream-interrupted`, a larger one `502` with `response-too-large`, and one
    that fails to decode or uses another coding `502` with `response-undecodable`. No part of such a body is
-   sent. Error bodies are forwarded unchanged apart from redaction.
+   sent. Error bodies are forwarded unchanged apart from redaction. A response whose Content-Type holds a comma is
+   buffered too, since a repeated field or a list in one names more than one media type.
 4. **Streamed responses.** A `text/event-stream` response with no content coding is framed with chunked transfer
    coding, and forwarded in whole events only. The gateway holds the bytes of the current event until the blank
    line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event that grows past
@@ -754,6 +757,12 @@ ASCII case: the gateway's client speaks HTTP/2 to the upstream, and HTTP/2 lower
 §8.2.1), so a mixed-case value echoed in a name arrives lowercased. Forms that differ only in case, such as hex
 lower and upper, share one name match. Bodies and header values keep exact matching: HTTP/2 does not change
 their case.
+
+Each base64 form of the value is replaced by the same form of the longest prefix of the token whose length in bytes
+is congruent to the value's modulo 3, so a replacement ends in a partial group of the size of the form it replaces
+and an echo inside a longer base64 string still decodes. An echo embedded in a longer base64 string keeps up to 2
+bytes of the value at each end, a property of base64 alignment: the 4-character groups at its ends also encode the
+bytes beside it.
 
 A `Basic` envelope is never built, because the gateway sends the value in its own header.
 
@@ -1623,7 +1632,9 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
 - **Open-egress warning.** No code emits a warning for a governed capsule with unrestricted egress.
 - **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
   declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads it yet.
-  `images.edn` has no gateway image.
+  `images.edn` declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin
+  21 JDK base and babashka 1.13.231, both pinned. Like the task images, it is never pulled. No code runs it as a
+  sidecar yet.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git

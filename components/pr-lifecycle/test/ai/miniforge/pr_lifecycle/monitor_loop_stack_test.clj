@@ -75,7 +75,7 @@
                   (fn [& _]
                     (swap! comment-polls inc)
                     {:ok? true :data {:new-comments [] :watermarks {}}})
-                  poller/save-watermarks! (constantly nil)]
+                  poller/save-watermarks! identity]
       (sut/run-monitor-loop monitor "bot"))
     [@calls @comment-polls]))
 
