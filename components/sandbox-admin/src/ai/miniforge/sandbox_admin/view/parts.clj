@@ -80,8 +80,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} page
-  "One HTML page. `:refresh` seconds asks the browser module to reread a page
-   whose work is still pending; without the module the page stays usable."
+  "One HTML page. `:refresh` asks the browser module to reread it `:every` so
+   many seconds, giving up after `:timeout-ms`; without the module the page
+   stays usable."
   [{:keys [scope title current refresh]} & body]
   (str
    (hiccup/html
@@ -100,6 +101,6 @@
       (when scope (nav current))
       [:p#connection.notice {:data-tone "warn" :role "status" :hidden true} (t :refresh/lost)]
       [:p#announcement.offscreen {:role "status"}]
-      [:main#main (cond-> {:tabindex "-1"} refresh (assoc :data-refresh refresh))
+      [:main#main (cond-> {:tabindex "-1"} refresh (assoc :data-refresh (:every refresh) :data-timeout (:timeout-ms refresh)))
        [:h1 title]
        body]]])))

@@ -21,9 +21,13 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.interface :as portal]
+   [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
+   [ai.miniforge.sandbox-admin.service :as service]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -93,6 +97,16 @@
     (is (anomaly/anomaly? (portal/handler {:origin origin :authenticate (constantly nil)})) (str origin)))
   (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443" "http://127.0.0.1:8080" "http://[::1]:8080" "https://10.0.0.5"]]
     (is (fn? (portal/handler {:origin origin :authenticate (constantly nil)})) origin)))
+
+(deftest ^{:stratum 0} a-deployment-tunes-its-own-timing
+  (let [options {:origin browser/origin :clock #(Instant/parse samples/now)
+                 :authenticate (constantly {:request! (service/port (rules/store samples/environment))})}
+        listed #(browser/visit (portal/handler (merge options %)) "/")]
+    (is (every? (partial browser/shows? (listed {})) ["data-refresh=\"60\"" "data-timeout=\"10000\"" "Observed 30 s ago"]))
+    (is (every? (partial browser/shows? (listed {:settings {:refresh/settled-seconds 300 :refresh/timeout-ms 30000 :observation/stale-after-seconds 20}}))
+                ["data-refresh=\"300\"" "data-timeout=\"30000\"" "Stale: last observed 30 s ago"]))
+    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} 7]]
+      (is (anomaly/anomaly? (portal/handler (assoc options :settings wrong))) wrong))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

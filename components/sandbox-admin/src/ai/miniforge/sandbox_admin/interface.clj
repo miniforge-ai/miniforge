@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.handler :as handler]
+   [ai.miniforge.sandbox-admin.settings :as settings]
    [ai.miniforge.sandbox-admin.text :refer [t]]
    [malli.core :as m])
   (:import
@@ -46,7 +47,8 @@
   [:map {:closed true}
    [:origin [:re browser-origin]]
    [:authenticate fn?]
-   [:clock {:optional true} fn?]])
+   [:clock {:optional true} fn?]
+   [:settings {:optional true} map?]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -56,8 +58,9 @@
    `(authenticate request)` returns nil, or this caller's session: a map whose
    `:request!` sends `{:method :path :headers}` to the v1 API with the caller's
    own credentials. It returns `{:status :body}`, the body as keyword-keyed
-   data, or an anomaly when there was no reply. Credentials stay behind it."
+   data, or an anomaly when there was no reply. Credentials stay behind it.
+   `:settings` overrides values of `config/sandbox-admin/portal.edn`."
   [options]
-  (if (m/validate Options options)
-    (handler/handler (merge {:clock #(Instant/now)} options))
+  (if (and (m/validate Options options) (m/validate settings/Settings (settings/resolved (:settings options))))
+    (handler/handler (merge {:clock #(Instant/now)} (update options :settings settings/resolved)))
     (anomaly/anomaly :invalid-input (t :problem/invalid) {})))

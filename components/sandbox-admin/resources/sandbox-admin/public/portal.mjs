@@ -3,14 +3,13 @@
 const main = () => document.querySelector('#main')
 const connection = document.querySelector('#connection')
 const announcement = document.querySelector('#announcement')
-const patience = 10000
 const header = (page) => page.querySelector('header')
 const statuses = () => new Map([...document.querySelectorAll('[data-status]')].map((el) => [el.dataset.status, el.dataset.words]))
 const identity = (el) => [el.id, el.getAttribute('href'), el.textContent].join('|')
 
 async function reread() {
   const response = await fetch(location.href, {
-    headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(patience)
+    headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(Number(main().dataset.timeout))
   })
   if (response.status >= 500) throw new Error('unavailable')
   // Signed out or no longer allowed: show that whole page, header included.
