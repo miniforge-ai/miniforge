@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.interface
-  "Single service owner. Share one Semaphore(Integer/MAX_VALUE) per protected directory.
+  "API surface class 1. Single service owner. Share one Semaphore(Integer/MAX_VALUE) per protected directory.
    Stop admissions and acquire all permits permanently before any maintenance or move."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]

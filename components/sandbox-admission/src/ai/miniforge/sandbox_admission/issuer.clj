@@ -66,12 +66,14 @@
                            (:ledger/entry stored))
                      id (:grant-id pin)
                      _ (when-not (and (uuid? id) (= (:proposal pin) (provision/proposal r live))) (denied))
-                     tx (effect/read-record (str directory "/effects") operation-id)
-                     current (grant/current directory id)]
+                     tx (effect/read-record (str directory "/effects") operation-id)]
       (if (and (= id (:effect/grant-id tx)) (= :proposed (:effect/state tx))
                (= operation-id (:effect/id tx)) (= :effect/provision (:effect/class tx))
                (provision/bound-decision? tx)
-               (= (:proposal pin) (:effect/proposal tx))
-               (provision/fresh? r expires-at id current (clock)))
-        {:operation-id operation-id :grant-id id}
+               (= (:proposal pin) (:effect/proposal tx)))
+        (anomaly/let-ok [_ (effect/confirm-unowned! (str directory "/effects") tx)
+                         current (grant/current directory id)]
+          (if (provision/fresh? r expires-at id current (clock))
+            {:operation-id operation-id :grant-id id}
+            (denied)))
         (denied)))))

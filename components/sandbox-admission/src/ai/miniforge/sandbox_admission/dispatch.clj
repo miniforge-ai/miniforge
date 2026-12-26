@@ -44,7 +44,14 @@
                (= grant-id (:effect/grant-id tx))
                (= (:ledger/entry row) {:grant-id grant-id :proposal proposal})
                (provision/bound-decision? tx))
-        (effect/reconcile! effects tx (partial acquisition/observe probe! tx) now)
+        (anomaly/let-ok [settled (if (effect/terminal-states (:effect/state tx))
+                                   tx
+                                   (effect/reconcile! effects tx (partial acquisition/observe probe! tx) now))]
+          (if (or (= :failed (:effect/state settled))
+                  (and (or (= :succeeded (:effect/state settled)) (true? (:effect/matched? settled)))
+                       (acquisition/acquisition tx (:effect/observed settled))))
+            (effect/confirm-unowned! effects settled)
+            (registry/refusal :unavailable :unavailable)))
         (registry/refusal :unauthorized :refused)))))
 
 ;------------------------------------------------------------------------------ Layer 1

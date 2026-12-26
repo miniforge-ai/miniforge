@@ -150,6 +150,12 @@
           (is (= prepared (prepare sample)))
           (is (= prepared (prepare (update-in sample [:context :snapshot :controllers] #(into (sorted-map) %)))))
           (is (= :proposed (:effect/state proposal)))
+          (let [at (atom epoch)
+                confirm effect/confirm-unowned!
+                late (fn [dir tx] (reset! at (:expires-at sample)) (confirm dir tx))]
+            (with-redefs [effect/confirm-unowned! late]
+              (is (anomaly/anomaly? (admission/prepare-provision! (assoc ports :clock #(deref at)) sample))))
+            (is (= @at (:expires-at sample))))
           (doseq [wrong [(assoc proposal :effect/class :effect/other)
                          (let [id (random-uuid)
                                envelope (effect/sign-envelope
@@ -279,9 +285,47 @@
           (is (anomaly/anomaly? (recover! bad))))
         (is (anomaly/anomaly? (run!)))
         (is (= :unknown-outcome (:effect/state (effect/read-record (str dir "/effects") op))))
-        (let [settled (recover! evidence)]
+        (with-redefs [effect/confirm-unowned! (fn [_ _] (anomaly/anomaly :fault "Lost confirmation" {}))]
+          (is (anomaly/anomaly? (recover! evidence))))
+        (let [settled (admission/reconcile-provision! (ports) prepared (fn [_] (is false "must not probe again")))]
           (is (= :reconciled (:effect/state settled)))
           (is (= evidence (:effect/observed settled)))
           (is (true? (:effect/matched? settled))))
         (is (anomaly/anomaly? (run!)))
         (is (= 1 @launches))))))
+
+(deftest ^{:stratum 2} preparation-survives-lost-acknowledgments
+  (doseq [stage [:pin :before-save :after-save :before-register :after-register]]
+    (isolated
+      (fn [open dir]
+        (let [db (open)
+              op (:operation-id (admission/record-create! db fx/context fx/request))
+              sample (live (:ledger/entry (first (store/entries (:ledger db)))))
+              ports #(assoc % :directory dir :clock (constantly epoch))
+              failed (anomaly/anomaly :unavailable "Unconfirmed" {})
+              wrap (fn [f before after]
+                     (fn [& args]
+                       (if (= stage before) failed
+                         (let [result (apply f args)] (if (= stage after) failed result)))))
+              write (wrap store/write-entry! nil :pin)
+              read-pin #(store/read-entry (:ledger (open)) [:sandbox/root op])]
+          (with-redefs [effect/save-signed-proposal! (wrap effect/save-signed-proposal! :before-save :after-save)
+                        grant/register! (wrap grant/register! :before-register :after-register)]
+            (is (anomaly/anomaly? (admission/prepare-provision!
+                                   (ports (fx/instrument db write store/confirm-entry!)) sample))))
+          (let [pin (read-pin)
+                id (get-in pin [:ledger/entry :grant-id])
+                prepared {:operation-id op :grant-id id}
+                retry (with-redefs [grant/issue (fn [& _] (is false "must not issue twice"))]
+                        (admission/prepare-provision! (ports (open)) sample))]
+            (is (uuid? id))
+            (is (= 1 (:ledger/revision pin)))
+            (is (= pin (read-pin)))
+            (if (= stage :after-register)
+              (is (= prepared retry))
+              (do
+                (is (nil? (grant/current dir id)))
+                (is (anomaly/anomaly? retry))
+                (is (anomaly/anomaly?
+                     (admission/commit-provision! (ports (open)) prepared #(% sample)
+                                                  (fn [_] (is false "incomplete preparation")) identity)))))))))))
