@@ -40,6 +40,8 @@
   "Derive one private snapshot for a trusted isolated test target. The harness
    generates a fresh evaluation UUID before querying sources. Only a live
    source response for that evaluation may carry its :confirmed-for UUID.
+   Every source observation pins :assertion-sha256 to the lowercase SHA-256
+   of the canonical bytes of the complete assertion, including its signature.
    The harness owns config, clock and watermarks. Rebuild from all
    sources at each check. Never publish the returned evidence or accept an
    enrollment or observation from the requester."

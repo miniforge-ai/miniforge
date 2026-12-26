@@ -20,7 +20,11 @@
   (:require
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
-   [clojure.set :as set]))
+   [clojure.set :as set]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.charset CharacterCodingException)
+   (java.security MessageDigest)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,9 +40,17 @@
          (= (count (set (map first bindings)))
             (count (set (map (juxt first second) bindings)))))))
 
-(defn- ^{:stratum 0} verify-source
+(defn- ^{:stratum 0} digest [assertion]
+  (try+
+    (let [bytes (signing/canonical-bytes assertion)]
+      (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes))))
+    (catch CharacterCodingException _ nil)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} verify-source
   [tenant {:keys [now evaluation]} {:keys [verification-keys audience allowed max-age require-current? require-elevation?]}
-   {:keys [confirmed-at watermark confirmed-for]} {:keys [claims signature]}]
+   {:keys [confirmed-at watermark confirmed-for assertion-sha256]} {:keys [claims signature] :as proof}]
   (let [{:keys [issued expires elevated-until revision groups]} claims
         custody (get verification-keys (:signature/key-id signature))
         end (min expires (or elevated-until expires) (+' issued max-age))]
@@ -47,13 +59,15 @@
                (or (= evaluation confirmed-for) (and (not require-current?) (nil? elevated-until)))
                (or (not require-elevation?) (some? elevated-until))
                (set/subset? groups allowed)
-               custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature))
+               custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature)
+               (= assertion-sha256 (digest proof)))
       {:revision revision :watermark watermark :issued issued :expires end
-       :confirmed-at confirmed-at :confirmed-for confirmed-for :complete? true :groups groups})))
+       :confirmed-at confirmed-at :confirmed-for confirmed-for :assertion-sha256 assertion-sha256
+       :complete? true :groups groups})))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} verify-all [config observation assertions]
+(defn ^{:stratum 2} verify-all [config observation assertions]
   (let [expected (:sources config)
         actual (into {} (map (juxt source-id identity)) assertions)
         tenant (get-in config [:identity :identity/tenant :tenant/id])]

@@ -56,5 +56,6 @@
    [:map {:closed true}
     [:now nat-int?] [:revision pos-int?]
     [:sources [:map-of Source [:map {:closed true} [:watermark pos-int?] [:confirmed-at nat-int?]
+                                   [:assertion-sha256 [:re #"\A[0-9a-f]{64}\z"]]
                                    [:confirmed-for {:optional true} :uuid]]]]]
    [:vector {:min 1} Assertion]])

@@ -19,6 +19,8 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.identity-federation.interface :as federation]
+   [ai.miniforge.identity-federation.source :refer [assertion confirmed custody evaluation facts issuer
+                                                   observation secondary subject tenant]]
    [ai.miniforge.relation-checker.interface :as checker]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
@@ -26,26 +28,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} tenant (random-uuid))
-
-(def ^{:stratum 0} evaluation (random-uuid))
-
 (def ^{:stratum 0} person (random-uuid))
 
 (def ^{:stratum 0} principal (random-uuid))
 
 (def ^{:stratum 0} project (random-uuid))
-
-(def ^{:stratum 0} issuer "https://identity.example.invalid")
-
-(def ^{:stratum 0} secondary "https://other.example.invalid")
-
-(def ^{:stratum 0} subject "enrolled")
-
-(def ^{:stratum 0} custody (signing/memory-custody))
-
-(defn ^{:stratum 0} assertion [source claims]
-  {:claims claims :signature (signing/sign source [:sandbox/assignment-v1 claims])})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,13 +46,6 @@
    :sources {[issuer subject] {:verification-keys {(protocol/key-id custody) custody}
                                :audience "orders" :allowed #{"developers"}
                                :max-age 20 :require-current? true :require-elevation? false}}})
-
-(def ^{:stratum 1} facts
-  {:issuer issuer :subject subject :audience "orders" :tenant tenant
-   :revision 7 :issued 100 :expires 150 :groups #{"developers"} :complete? true})
-
-(def ^{:stratum 1} observation
-  {:now 110 :revision 3 :sources {[issuer subject] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation}}})
 
 (def ^{:stratum 1} check-access
   (checker/activate
@@ -113,7 +93,10 @@
         both (assoc-in enrollment [:sources source] (assoc trust :verification-keys {(protocol/key-id other-custody) other-custody}))
         live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
         assertion-b (assertion other-custody (assoc facts :issuer secondary))
-        qualify (fn [update-a updated] (federation/qualify evaluation both updated [(assertion custody update-a) assertion-b]))
+        qualify (fn [update-a updated]
+                  (let [proof (assertion custody update-a)]
+                    (federation/qualify evaluation both (-> updated (confirmed proof) (confirmed assertion-b))
+                                        [proof assertion-b])))
         before (qualify facts live)
         removed (qualify (assoc facts :revision 8 :groups #{})
                          (-> live (update :revision inc) (assoc-in [:sources [issuer subject] :watermark] 8)))
@@ -122,14 +105,16 @@
     (is (= :deny (check-access (:snapshot removed) actor :sandbox/read environment)))
     (is (= #{[secondary "developers"]} (get-in removed [:snapshot :assignments [:tenant person]])))
     (is (anomaly/anomaly? (qualify facts (assoc-in live [:sources [issuer subject] :watermark] 8))))
-    (is (anomaly/anomaly? (federation/qualify evaluation both live [assertion-b])))))
+    (is (anomaly/anomaly? (federation/qualify evaluation both (confirmed live assertion-b) [assertion-b])))))
 
 (deftest ^{:stratum 2} outage-and-temporary-elevation
   (let [source [issuer subject]
         isolated (assoc-in enrollment [:sources source :require-current?] false)
         privileged (assoc-in enrollment [:sources source :require-elevation?] true)
         checked (fn [config now claims]
-                  (federation/qualify (if (= now 110) evaluation (random-uuid)) config (assoc observation :now now) [(assertion custody claims)]))
+                  (let [proof (assertion custody claims)]
+                    (federation/qualify (if (= now 110) evaluation (random-uuid)) config
+                                        (confirmed (assoc observation :now now) proof) [proof])))
         temporary (assoc facts :elevated-until 111)]
     (is (anomaly/anomaly? (checked enrollment 111 facts)))
     (is (anomaly/anomaly? (checked privileged 110 facts)))
@@ -162,16 +147,17 @@
                      (assoc-in asserted [:signature :signature/key-id] "wrong")
                      (assoc asserted :signature nil)
                      (assoc asserted :signature (signing/sign custody facts))]]
-      (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [invalid]))))
+      (is (anomaly/anomaly? (federation/qualify evaluation enrollment (confirmed observation invalid) [invalid]))))
     (is (anomaly/anomaly? (federation/qualify evaluation offline observation [asserted])))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment (assoc observation :sources {}) [asserted])))))
 
 (deftest ^{:stratum 2} elevation-requires-a-current-observation
   (let [source [issuer subject]
         config (update-in enrollment [:sources source] assoc :require-current? false :require-elevation? true)
-        proof (assertion custody (assoc facts :elevated-until 118))]
-    (is (anomaly/anomaly? (federation/qualify (random-uuid) config (assoc observation :now 111) [proof])))
-    (is (= 118 (get-in (federation/qualify evaluation config observation [proof]) [:basis source :expires])))))
+        proof (assertion custody (assoc facts :elevated-until 118))
+        live (confirmed observation proof)]
+    (is (anomaly/anomaly? (federation/qualify (random-uuid) config (assoc live :now 111) [proof])))
+    (is (= 118 (get-in (federation/qualify evaluation config live [proof]) [:basis source :expires])))))
 
 (deftest ^{:stratum 2} an-issuer-cannot-share-a-key-with-another-issuer
   (let [source [secondary subject]
@@ -179,7 +165,7 @@
         both (assoc-in enrollment [:sources source] trust)
         live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
         proofs [(assertion custody facts) (assertion custody (assoc facts :issuer secondary))]]
-    (is (anomaly/anomaly? (federation/qualify evaluation both live proofs)))))
+    (is (anomaly/anomaly? (federation/qualify evaluation both (confirmed live (second proofs)) proofs)))))
 
 (deftest ^{:stratum 2} rotation-cannot-share-even-an-unused-key
   (let [former (signing/memory-custody)
@@ -188,16 +174,20 @@
         primary (assoc-in enrollment [:sources [issuer subject] :verification-keys retired-id] former)
         other (get-in enrollment [:sources [issuer subject]])
         signed (assertion custody facts)
+        previous (assertion former facts)
+        previous-observation (confirmed observation previous)
         check (fn [source keys]
                 (let [[name who] source
                       config (assoc-in primary [:sources source] (assoc other :verification-keys keys))
                       seen (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
                       proof (assertion alternate (assoc facts :issuer name :subject who))]
-                  (federation/qualify evaluation config seen [signed proof])))
+                  (federation/qualify evaluation config (confirmed seen proof) [signed proof])))
         fresh {(protocol/key-id alternate) alternate}
         rotated (assoc fresh retired-id former)]
-    (is (:snapshot (federation/qualify evaluation primary observation [(assertion former facts)])))
-    (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [(assertion former facts)])))
+    (is (:snapshot (federation/qualify evaluation primary previous-observation [previous])))
+    (is (anomaly/anomaly? (federation/qualify evaluation enrollment previous-observation [previous])))
+    (is (anomaly/anomaly? (federation/qualify evaluation primary observation [previous])))
+    (is (anomaly/anomaly? (federation/qualify evaluation primary previous-observation [signed])))
     (is (:snapshot (check [secondary subject] fresh)))
     (is (:snapshot (check [issuer "another"] rotated)))
     (is (anomaly/anomaly? (check [secondary subject] rotated)))
@@ -208,9 +198,23 @@
 (deftest ^{:stratum 2} current-confirmation-is-bound-to-an-evaluation
   (let [proof [(assertion custody (assoc facts :elevated-until 119))]
         cached (update-in observation [:sources [issuer subject]] dissoc :confirmed-for)
+        live (confirmed observation (first proof))
         ordinary (assoc-in enrollment [:sources [issuer subject] :require-current?] false)]
-    (is (anomaly/anomaly? (federation/qualify (random-uuid) ordinary observation proof)))
-    (is (anomaly/anomaly? (federation/qualify evaluation ordinary cached proof)))
+    (is (anomaly/anomaly? (federation/qualify (random-uuid) ordinary live proof)))
+    (is (anomaly/anomaly? (federation/qualify evaluation ordinary (confirmed cached (first proof)) proof)))
     (is (:snapshot (federation/qualify evaluation ordinary cached [(assertion custody facts)])))
-    (is (:snapshot (federation/qualify evaluation enrollment (assoc observation :now 111) proof)))
-    (is (anomaly/anomaly? (federation/qualify evaluation enrollment (assoc observation :now 119) proof)))))
+    (is (:snapshot (federation/qualify evaluation enrollment (assoc live :now 111) proof)))
+    (is (anomaly/anomaly? (federation/qualify evaluation enrollment (assoc live :now 119) proof)))))
+
+(deftest ^{:stratum 2} a-current-revision-cannot-confirm-another-assertion
+  (let [source [issuer subject]
+        optional (assoc-in enrollment [:sources source :require-current?] false)
+        cached (update-in observation [:sources source] dissoc :confirmed-for)
+        elevated (assertion custody (assoc facts :elevated-until 119))
+        withdrawn (assertion custody (assoc facts :groups #{}))]
+    (is (anomaly/anomaly? (federation/qualify evaluation optional observation [elevated])))
+    (is (anomaly/anomaly? (federation/qualify evaluation optional
+                                               (update-in cached [:sources source] dissoc :assertion-sha256)
+                                               [(assertion custody facts)])))
+    (is (anomaly/anomaly? (federation/qualify evaluation optional cached [withdrawn])))
+    (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [withdrawn])))))
