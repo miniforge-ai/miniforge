@@ -1,6 +1,8 @@
 {:paths ["src" "resources"]
  :deps {metosin/malli {:mvn/version "0.16.4"}
+        slingshot/slingshot {:mvn/version "0.12.2"}
         ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/config {:local/root "../config"}
         ai.miniforge/workspace {:local/root "../workspace"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/phase {:local/root "../phase"}
@@ -12,6 +14,7 @@
         ai.miniforge/knowledge {:local/root "../knowledge"}
         ai.miniforge/logging {:local/root "../logging"}
         ai.miniforge/repo-index {:local/root "../repo-index"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/context-pack {:local/root "../context-pack"}
         ai.miniforge/response {:local/root "../response"}
         ai.miniforge/subprocess {:local/root "../subprocess"}

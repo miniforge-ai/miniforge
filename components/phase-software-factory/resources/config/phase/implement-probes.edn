@@ -1,0 +1,11 @@
+;; The deadlines for implement's git probes in a governed run, in the
+;; capsule (`implement-context/capsule-git`) and in the host worktree
+;; (`implement-context/host-git`), in milliseconds. Every key is required.
+{;; One probe: rev-parse, status, or hash-object of the context pack's
+ ;; files. Each takes milliseconds; at the deadline the probe counts as
+ ;; failed, and implement goes on without the host's pack instead of
+ ;; waiting for the executor's own bound.
+ :implement/capsule-git-timeout-ms 60000
+ ;; One host probe: status or hash-object. A checkout filter that stalls
+ ;; ends here, and the probe counts as no match.
+ :implement/host-git-timeout-ms 60000}

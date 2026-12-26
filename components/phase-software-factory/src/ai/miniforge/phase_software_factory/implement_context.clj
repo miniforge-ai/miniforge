@@ -30,12 +30,18 @@
    [ai.miniforge.phase.interface.gate :as phase-gate]
    [ai.miniforge.phase.interface.task-base :as task-base]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
+   [ai.miniforge.phase-software-factory.implement-probes-config :as probes-config]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.implement-verify-output :as verify-output]
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
    [ai.miniforge.context-pack.interface :as context-pack]
+   [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.repo-index.interface :as repo-index]
-   [clojure.string :as str]))
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.workflow.interface.checkout :as checkout]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -192,6 +198,65 @@
                      (seq failures) (assoc :failing-tests (mapv :test failures)))
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
+(defn ^{:stratum 0} capsule-git
+  "The trimmed output of COMMAND, a git command line, run in CAPSULE's
+   checkout (`capsule-checkout/capsule-target`) within
+   :implement/capsule-git-timeout-ms, or nil when it exits non-zero, runs
+   past that deadline or throws."
+  [{:keys [execute-fn executor env-id workdir]} command]
+  (try+
+    (let [result (execute-fn executor env-id command
+                             {:workdir    workdir
+                              :timeout-ms (:implement/capsule-git-timeout-ms probes-config/probes)})]
+      ;; The command transport returns a cancelled run's interrupt as a
+      ;; result, with the thread's flag set, instead of throwing it.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (zero? (get-in result [:data :exit-code] 1))
+        (str/trim (get-in result [:data :stdout] ""))))
+    ;; An Error, or a cancelled run's interrupt, even as the cause of the
+    ;; exec's own exception, is not a git that failed.
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
+
+(defn ^{:stratum 0} host-git
+  "The trimmed output of git with ARGS in the host worktree at
+   WORKTREE-PATH, run with `release-executor/run-bounded` within
+   :implement/host-git-timeout-ms, or nil when it exits non-zero, runs past
+   that deadline or throws. An interrupt is rethrown. git runs with
+   `release-executor/local-git-env`: a git hook exports GIT_DIR and
+   GIT_WORK_TREE, and a git that inherits them reads the hook's
+   repository instead. fsmonitor is off: the worktree shares the host
+   checkout's config, and `status` would start the program it names.
+   GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed index,
+   which would run a post-index-change hook."
+  [worktree-path & args]
+  (try+
+    (let [{:keys [exit out]}
+          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false"] args)
+                                        {:env        (release-executor/local-git-env)
+                                         :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                         :timeout-ms (:implement/host-git-timeout-ms probes-config/probes)})]
+      ;; run-bounded sets the thread's flag for an interrupt, and an
+      ;; interrupt during its cleanup after the deadline sets it on the
+      ;; timed-out result too.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (zero? exit) (str/trim out)))
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
+
+(defn ^{:stratum 0} pack-paths
+  "The files whose contents PACK-CTX's context pack holds: its files and
+   its search results' files."
+  [pack-ctx]
+  (let [pack (:context-pack pack-ctx)]
+    (into [] (comp (keep :path) (distinct)) (concat (:files pack) (:search-results pack)))))
+
 (defn ^{:stratum 0} resolve-existing-files
   "Load the files in scope from the capsule for a governed run, else from
    the context pack or disk. A governed run reads them from the capsule's
@@ -204,7 +269,60 @@
     (or (:existing-files pack-ctx)
         (phase/load-files-in-scope worktree-path files-in-scope))))
 
+(defn ^{:stratum 0} git-command
+  "The command line that runs git with ARGS, each quoted, in a capsule."
+  [args]
+  (str/join " " (cons "git" (map agent/shell-quote args))))
+
+(defn ^{:stratum 0} clean-commit
+  "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
+   names, or nil when it lists a change, names no commit (`(initial)`, or
+   no branch.oid line), or is nil."
+  [status]
+  (when status
+    (let [lines (str/split-lines status)]
+      (when (every? #(str/starts-with? % "# ") lines)
+        (some #(second (re-matches #"# branch\.oid ([0-9a-f]+)" %)) lines)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} capsule-head
+  "The commit `capsule`'s checkout is at, or nil when it holds uncommitted
+   changes or git fails there. One status gives both, so a commit between
+   two probes cannot pair one commit with another's status. Its options
+   (`checkout/status-args`) keep the capsule's config from hiding a change,
+   and an index entry marked skip-worktree or assume-unchanged, whose edits
+   status does not report, counts as one."
+  [capsule]
+  (when (false? (some-> (capsule-git capsule (git-command checkout/index-args)) checkout/hides-file?))
+    (clean-commit (capsule-git capsule (git-command checkout/status-args)))))
+
+(defn ^{:stratum 1} host-head
+  "The commit the host worktree at `worktree-path` is checked out at, or
+   nil when a tracked file there differs from it or git cannot say. The
+   pack reads only the commit's tracked files (`repo-index/build-index`
+   lists HEAD's tree), so an untracked file does not count. An index entry
+   marked skip-worktree or assume-unchanged counts as a change, as in
+   `capsule-head`."
+  [worktree-path]
+  (when (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
+    (clean-commit (host-git worktree-path "status" "--porcelain=v2" "--branch" "--untracked-files=no"))))
+
+(defn ^{:stratum 1} pack-matches-capsule?
+  "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
+   same bytes in the host worktree at `worktree-path` as in the capsule
+   the governed CTX runs in. Both sides run `git hash-object
+   --no-filters`, so the ids are of the bytes on disk, whatever either
+   side's checkout filters did. A pack with no files matches; a git that
+   fails on either side, for a missing file too, does not."
+  [ctx worktree-path pack-ctx]
+  (let [paths (pack-paths pack-ctx)]
+    (or (empty? paths)
+        (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path)
+                                   (str/join " " (into ["git" "hash-object" "--no-filters" "--"]
+                                                       (map agent/shell-quote paths))))
+              host    (apply host-git worktree-path "hash-object" "--no-filters" "--" paths)]
+          (boolean (and capsule (= capsule host)))))))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest
@@ -263,6 +381,24 @@
                     (branch-refs base-branch))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} context-source
+  "Where implement takes its context pack from: `:worktree`, a context
+   pack built from the host worktree at `worktree-path`, or `:capsule`, no
+   pack. A local run's worktree is its workspace. A governed run
+   (`capsule-checkout/capsule-target`) reads its files from the capsule
+   either way (`resolve-existing-files`); the pack gives it the repository
+   map. Its host worktree is a placeholder, cut on the host from a branch
+   the host may not have, so the pack is built there only when both are
+   clean at the same commit; a commit either side cannot read counts as
+   not equal, and the host is probed only when the capsule gives one. The
+   map counts lines in files the pack does not hold, so a host file that
+   differs from the commit counts too."
+  [ctx worktree-path]
+  (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
+    (let [capsule-commit (capsule-head capsule)]
+      (if (and capsule-commit (= capsule-commit (host-head worktree-path))) :worktree :capsule))
+    :worktree))
 
 (defn ^{:stratum 2} task-base-refs
   "The task base refs to carry: the ones a previous implement attempt

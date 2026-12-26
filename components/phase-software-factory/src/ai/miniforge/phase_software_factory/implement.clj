@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
@@ -64,9 +65,20 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        ;; Read on every round: a retry and a redirect from verify or review
-        ;; get the files as the previous round left them.
-        pack-ctx (impl-context/build-context-pack worktree-path files-in-scope)
+        governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
+        ;; Decided and built on every round: a retry, and a redirect from
+        ;; verify or review, get the checkout as the previous round left it.
+        eligible (impl-context/context-source ctx worktree-path)
+        built (when (= :worktree eligible)
+                (impl-context/build-context-pack worktree-path files-in-scope))
+        ;; A governed run's host pack is used only when its files' bytes
+        ;; are the capsule's.
+        pack-ctx (when (and built (or (not governed?)
+                                      (impl-context/pack-matches-capsule? ctx worktree-path built)))
+                   built)
+        ;; A governed run reads its files from the capsule either way; with
+        ;; no pack it has no repository map.
+        context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
         existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to.
@@ -134,7 +146,8 @@
                        :instruction    (messages/t :implement/retry-instruction)}))]
     {:task task
      :rules-manifest manifest
-     :codex-outcome codex-outcome}))
+     :codex-outcome codex-outcome
+     :context-source context-source}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -373,13 +386,18 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
+        {:keys [task rules-manifest codex-outcome context-source]} (build-implement-task ctx)
+        _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
+            (log/warn logger :implement :implement/context-from-capsule
+                      {:message (messages/t :implement/context-from-capsule)}))
         ;; Resolved once and carried: the artifact collector, the
         ;; :no-secrets gate and every later persistence boundary
         ;; measure the change from the same resume-aware base.
         ctx (cond-> ctx
               (not (get ctx :execution/task-base-refs))
-              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx)))
+              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
+              (and context-source (not= context-source (get ctx :execution/context-source)))
+              (assoc :execution/context-source context-source))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task
@@ -597,7 +615,14 @@
         ;; same task base rather than from HEAD.
         result (cond-> result
                  (map? (:output result))
-                 (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs)))]
+                 (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs))
+                 ;; Which context the agent saw: a run with no repository
+                 ;; map shows it here. `response/success` sets :artifact to
+                 ;; the output, and the completed phase keeps the artifact.
+                 (and (map? (:output result)) (get ctx :execution/context-source))
+                 (assoc-in [:output :code/context-source] (get ctx :execution/context-source))
+                 (and (map? (:artifact result)) (get ctx :execution/context-source))
+                 (assoc-in [:artifact :code/context-source] (get ctx :execution/context-source)))]
     (-> (phase/enter-context ctx :implement :implementer gates budget start-time result)
         (assoc-in [:phase :rules-manifest] rules-manifest)
         (assoc-in [:phase :watchdog-state]

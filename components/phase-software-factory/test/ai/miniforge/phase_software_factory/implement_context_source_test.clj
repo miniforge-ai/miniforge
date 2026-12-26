@@ -1,0 +1,427 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.phase-software-factory.implement-context-source-test
+  "Where implement takes its context pack from. A governed run reads its
+   files from the capsule either way; the pack gives it the repository
+   map. Its host worktree is a placeholder cut on the host, so implement
+   builds the pack there only when both are clean at the same commit,
+   uses it only when its files' bytes are the capsule's, and decides
+   again on every entry. The capsule is a fake `:execution/execute-fn`
+   that answers git and the capsule reader's `head -c` script, and the
+   host worktree's git a stub of `host-git`; the integration test in
+   projects/miniforge reads a real host repository and runs the reader's
+   script."
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [ai.miniforge.agent.interface :as agent]
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.phase-software-factory.implement :as implement]
+   [ai.miniforge.phase-software-factory.implement-context :as impl-context]
+   [ai.miniforge.phase-software-factory.implement-probes-config :as probes-config]
+   [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase.loader :as loader]
+   [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.response.interface :as response]
+   [slingshot.slingshot :refer [try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private host-sha
+  "The commit the host placeholder is checked out at."
+  (apply str (repeat 40 "b")))
+
+(def ^{:stratum 0} ^:private task-a-sha
+  "The commit of the parent task's branch the capsule was cloned at."
+  (apply str (repeat 40 "a")))
+
+(def ^{:stratum 0} ^:private blob-a
+  "The id `git hash-object --no-filters` gives for src/a.clj's bytes."
+  (apply str (repeat 40 "c")))
+
+(def ^{:stratum 0} ^:private blob-changed
+  "The id for other bytes at src/a.clj, as a host checkout filter leaves."
+  (apply str (repeat 40 "d")))
+
+(defn- ^{:stratum 0} status-at
+  "`git status --porcelain=v2 --branch` output for a checkout at `head`
+   whose changed entries are `entries`, a string, empty when clean."
+  [head entries]
+  (str "# branch.oid " head "\n# branch.head main" (when (seq entries) (str "\n" entries))))
+
+(defn- ^{:stratum 0} host-git-at
+  "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
+   files hash to BLOBS, whose status lists ENTRIES (`status-at`), clean
+   by default, and whose `ls-files -v` prints INDEX. A nil HEAD or BLOBS
+   is a git that fails."
+  [head blobs & {:keys [entries index] :or {entries "" index "H src/a.clj"}}]
+  (fn [_worktree-path & args]
+    (cond
+      (some #{"ls-files"} args)      index
+      (= "hash-object" (first args)) blobs
+      (= "status" (first args))      (when head
+                                       (str "# branch.oid " head "\n# branch.head main"
+                                            (when (seq entries) (str "\n" entries))))
+      :else                          nil)))
+
+(defn- ^{:stratum 0} capsule
+  "A fake capsule exec at commit `head`, whose status lists `entries`
+   (`status-at`), whose `ls-files -v` prints `index`, and `blobs` the ids
+   its files hash to, src/a.clj's by default. A nil `head` makes status
+   fail, and a nil `blobs` hash-object. Records each command in `calls`.
+   It answers as `dag-executor/execute!` does: an ok result with the exit
+   code and output."
+  [calls head entries & {:keys [blobs index] :or {blobs blob-a index "H src/a.clj"}}]
+  (fn [_executor _env-id command _opts]
+    (swap! calls conj command)
+    (cond
+      (str/includes? command "'ls-files'")
+      {:ok? true :data {:exit-code 0 :stdout (str index "\n")}}
+
+      (str/includes? command "'status'")
+      (if head
+        {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n" entries)}}
+        {:ok? true :data {:exit-code 128 :stdout ""}})
+
+      (str/starts-with? command "git hash-object --no-filters -- ")
+      (if blobs
+        {:ok? true :data {:exit-code 0 :stdout (str blobs "\n")}}
+        {:ok? true :data {:exit-code 128 :stdout ""}})
+
+      ;; The capsule reader: `gate/capsule-file-head`'s quoted `sh -c`
+      ;; script, which reads the file with `head -c`.
+      (str/includes? command "head -c")
+      {:ok? true :data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
+
+      :else {:ok? true :data {:exit-code 1 :stdout ""}})))
+
+(defn- ^{:stratum 0} governed-ctx
+  [worktree-path execute-fn]
+  {:execution/id (random-uuid)
+   :execution/mode :governed
+   :execution/environment-id "capsule-env"
+   :execution/executor ::capsule
+   :execution/execute-fn execute-fn
+   :execution/capsule-workdir "/workspace"
+   :execution/worktree-path worktree-path
+   :execution/input {:description "Change a" :title "Change a" :intent "testing"
+                     :context {:files-in-scope ["src/a.clj"]}}
+   :execution/metrics {:tokens 0 :duration-ms 0}})
+
+(def ^{:stratum 0} ^:private host-pack
+  "A context pack of src/a.clj, in the shape `context-pack/->pack-context`
+   gives it."
+  (let [file {:path "src/a.clj" :content "(ns a) ;; host"}]
+    {:repo-index    {:files [{:path "src/a.clj"}]}
+     :repo-map-text "src/a.clj"
+     :context-pack  {:files [file] :search-results [] :repo-map "src/a.clj"}
+     :existing-files [file]}))
+
+(deftest ^{:stratum 0} test-a-local-run-uses-its-worktree
+  (testing "given no capsule → the worktree, which is the workspace, and no git runs"
+    (with-redefs [impl-context/host-head (fn [_] (throw (ex-info "no host git expected" {})))]
+      (is (= :worktree (impl-context/context-source {:execution/worktree-path "/w"} "/w"))))))
+
+(deftest ^{:stratum 0} test-the-pack-s-files-include-its-search-results
+  (testing "given a pack with files and search results → each file once, files first"
+    (is (= ["src/a.clj" "src/b.clj"]
+           (impl-context/pack-paths {:context-pack {:files [{:path "src/a.clj"}]
+                                                    :search-results [{:path "src/b.clj"} {:path "src/a.clj"}]}})))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} build-task
+  "build-implement-task over `ctx` with the host worktree at `host`, its
+   pack files hashing to `host-blobs` (src/a.clj's by default), and its
+   context pack faked as `pack`. Returns its result and whether the host
+   pack was built."
+  [ctx host & {:keys [host-blobs pack] :or {host-blobs blob-a pack host-pack}}]
+  (let [built? (atom false)]
+    ;; The guidance addendum parses the standards pack on every entry,
+    ;; about 20 ms; these tests do not read it.
+    (with-redefs [impl-context/host-git (host-git-at host host-blobs)
+                  phase/load-guidance-addendum (constantly nil)
+                  impl-context/build-context-pack
+                  (fn [_ _]
+                    (reset! built? true)
+                    pack)]
+      (assoc (implement/build-implement-task ctx) :host-pack-built? @built?))))
+
+(defn- ^{:stratum 1} source
+  "context-source for a host worktree at `host` and the capsule `execute-fn`."
+  [host execute-fn]
+  (with-redefs [impl-context/host-git (host-git-at host nil)]
+    (impl-context/context-source (governed-ctx "/host/worktree" execute-fn) "/host/worktree")))
+
+(deftest ^{:stratum 1} test-implement-records-and-reports-its-context-source
+  (let [logged (atom [])
+        enter (fn [ctx]
+                (with-redefs [impl-context/host-git (host-git-at host-sha nil)
+                              phase/load-guidance-addendum (constantly nil)
+                              agent/create-implementer (fn [_] {:type :mock-implementer})
+                              agent/invoke (fn [_ _ _]
+                                             (response/success {:code/files []} {:tokens 1 :duration-ms 1}))
+                              agent/curate-implement-output (fn [{:keys [implementer-result]}]
+                                                              (response/success (:output implementer-result)
+                                                                                {:metrics (:metrics implementer-result)}))
+                              log/warn (fn [_ _ event data]
+                                         (when (= :implement/context-from-capsule event)
+                                           (swap! logged conj data)))]
+                  ((:enter (phase/get-phase-interceptor {:phase :implement}))
+                   (assoc ctx :phase-config {:phase :implement}))))
+        first-entry (enter (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha "")))]
+    (testing "given a capsule source → it is carried for later attempts and travels with the result"
+      (is (= :capsule (:execution/context-source first-entry)))
+      (is (= :capsule (get-in first-entry [:phase :result :output :code/context-source]))))
+    (testing "given the phase completing → its artifact, which replaces the result's output, carries the source"
+      (let [left ((:leave (phase/get-phase-interceptor {:phase :implement})) first-entry)]
+        (is (= :completed (get-in left [:phase :status])))
+        (is (= :capsule (get-in left [:phase :artifact :code/context-source])))))
+    (testing "given no repository map → one warning, from the catalog, and none on a later attempt"
+      (is (= 1 (count @logged)))
+      (is (not (str/blank? (:message (first @logged)))))
+      (enter (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
+                    :execution/context-source :capsule))
+      (is (= 1 (count @logged)) "a later attempt reuses the decision without a second warning"))
+    (testing "given a later pass recorded as the worktree, after the capsule moved
+              past the host's commit → a second warning and the capsule recorded"
+      (let [entry (enter (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
+                                :execution/context-source :worktree))]
+        (is (= 2 (count @logged)))
+        (is (= :capsule (:execution/context-source entry)))))))
+
+(deftest ^{:stratum 1} test-a-status-gives-its-commit-only-when-clean
+  (testing "given a clean status → its commit"
+    (is (= host-sha (impl-context/clean-commit (status-at host-sha "")))))
+  (testing "given a changed entry, a repository with no commit, no branch.oid line, or no status → none"
+    (doseq [status [(status-at host-sha "1 .M N... 100644 100644 100644 c c src/a.clj")
+                    "# branch.oid (initial)\n# branch.head main" "# branch.head main" "" nil]]
+      (is (nil? (impl-context/clean-commit status)) (pr-str status)))))
+
+(deftest ^{:stratum 1} test-the-host-git-runs-without-the-hook-s-repository
+  (let [seen (atom nil)]
+    (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
+                  release-executor/run-bounded (fn [args opts]
+                                                 (reset! seen [args opts])
+                                                 {:exit 0 :out (str (status-at host-sha "") "\n")})]
+      (is (= host-sha (impl-context/host-head "/host/worktree")))
+      (testing "given a git hook's GIT_DIR in the environment → host git runs with
+                `release-executor/local-git-env`, which drops it"
+        (is (= {"PATH" "/usr/bin"} (:env (second @seen)))))
+      (testing "given the worktree's shared config → fsmonitor off, so status starts no program it names"
+        (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false" "status"] (take 6 (first @seen)))))
+      (testing "given a status that refreshes the index → GIT_OPTIONAL_LOCKS=0, so it
+                writes no index and runs no index hook"
+        (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env (second @seen)))))
+      (testing "given the same → implement-probes.edn's host deadline"
+        (is (= (:implement/host-git-timeout-ms probes-config/probes) (:timeout-ms (second @seen))))))))
+
+(deftest ^{:stratum 1} test-the-host-is-probed-only-when-the-capsule-gives-a-commit
+  (testing "given a capsule whose probe gives no commit → the capsule, and no host git runs"
+    (let [host-calls (atom 0)]
+      (with-redefs [impl-context/host-git (fn [& _] (swap! host-calls inc) nil)]
+        (is (= :capsule (impl-context/context-source
+                         (governed-ctx "/host/worktree" (capsule (atom []) nil "")) "/host/worktree")))
+        (is (zero? @host-calls))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-chained-task-reads-its-files-from-the-capsule
+  (testing "given task B's placeholder at the host's commit and its capsule
+            at task A's → no host pack, and B's files come from the capsule"
+    (let [calls (atom [])
+          ctx (governed-ctx "/host/worktree" (capsule calls task-a-sha ""))
+          {:keys [task context-source host-pack-built?]} (build-task ctx host-sha)]
+      (is (= :capsule context-source))
+      (is (not host-pack-built?))
+      (is (nil? (:task/repo-map task)))
+      (is (some #(str/includes? % "head -c") @calls))
+      (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task)))))))
+
+(deftest ^{:stratum 2} test-a-placeholder-at-the-capsule-s-commit-gives-the-host-pack
+  (let [ctx (governed-ctx "/host/worktree" (capsule (atom []) host-sha ""))]
+    (testing "given a placeholder at the clean capsule's commit → the worktree,
+              since it holds what the capsule holds"
+      (is (= :worktree (source host-sha (capsule (atom []) host-sha "")))))
+    (testing "given the same → implement builds its context pack there"
+      (let [{:keys [task context-source host-pack-built?]} (build-task ctx host-sha)]
+        (is (= :worktree context-source))
+        (is host-pack-built?)
+        (is (some? (:task/repo-map task)))))))
+
+(deftest ^{:stratum 2} test-a-commit-either-side-cannot-read-is-not-equal
+  (testing "given a host worktree git cannot read, as a placeholder with no base commit → the capsule"
+    (is (= :capsule (source nil (capsule (atom []) host-sha "")))))
+  (testing "given a capsule whose status fails → the capsule"
+    (is (= :capsule (source host-sha (capsule (atom []) nil "")))))
+  (testing "given a capsule with uncommitted changes, which holds more than its commit → the capsule"
+    (is (= :capsule (source host-sha (capsule (atom []) host-sha "1 .M N... 100644 100644 100644 c c src/a.clj"))))
+    (is (= :capsule (source host-sha (capsule (atom []) host-sha "? src/new.clj")))))
+  (testing "given the capsule's status → its options list untracked files whatever its config sets"
+    (let [calls (atom [])]
+      (source host-sha (capsule calls host-sha ""))
+      (is (some #(str/includes? % "'--untracked-files=normal'") @calls))))
+  (testing "given a capsule exec that throws → the capsule"
+    (is (= :capsule (source host-sha (fn [& _] (throw (ex-info "exec failed" {})))))))
+  (testing "given a host worktree with a tracked file changed, which its map would
+            count → the capsule"
+    (with-redefs [impl-context/host-git (host-git-at host-sha nil
+                                                     :entries "1 .M N... 100644 100644 100644 c c src/b.clj")]
+      (is (= :capsule (impl-context/context-source
+                       (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))))))
+
+(deftest ^{:stratum 2} test-a-file-the-index-hides-counts-as-a-change
+  (testing "given a capsule file marked skip-worktree or assume-unchanged, whose
+            edits its status does not list → the capsule"
+    (doseq [index ["S src/a.clj" "h src/a.clj"]]
+      (is (= :capsule (source host-sha (capsule (atom []) host-sha "" :index index))) index)))
+  (testing "given the same on the host, or a host index listing that fails → the capsule"
+    (doseq [index ["S src/b.clj" nil]]
+      (with-redefs [impl-context/host-git (host-git-at host-sha nil :index index)]
+        (is (= :capsule (impl-context/context-source
+                         (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
+            (pr-str index))))))
+
+(deftest ^{:stratum 2} test-a-capsule-git-probe-runs-within-its-configured-deadline
+  (let [opts (atom [])
+        exec (fn [_executor _env-id _command o]
+               (swap! opts conj o)
+               {:ok? true :data {:exit-code 124 :stdout ""} :timed-out? true})]
+    (testing "given probes stopped at their deadline → the capsule, so implement goes on without a pack"
+      (is (= :capsule (source host-sha exec))))
+    (testing "given the same → each probe asked for implement-probes.edn's deadline"
+      (is (seq @opts))
+      (is (every? #(= (:implement/capsule-git-timeout-ms probes-config/probes) (:timeout-ms %)) @opts)))
+    (testing "given a host git stopped at its deadline, as a stalled checkout filter is → no match"
+      (with-redefs [release-executor/run-bounded (constantly {:exit 124 :out "" :timed-out? true})]
+        (is (nil? (impl-context/host-head "/host/worktree")))))
+    (testing "given a host git that exits non-zero, whatever it printed → no commit"
+      (with-redefs [release-executor/run-bounded (constantly {:exit 128 :out (status-at host-sha "")})]
+        (is (nil? (impl-context/host-head "/host/worktree")))))))
+
+(deftest ^{:stratum 2} test-a-recorded-source-is-decided-again-on-every-entry
+  (let [recorded #(assoc (governed-ctx "/host/worktree" %1) :execution/context-source %2)]
+    (testing "given a recorded worktree source after an earlier pass committed in
+              the capsule → the capsule, no pack"
+      (let [{:keys [task context-source host-pack-built?]}
+            (build-task (recorded (capsule (atom []) task-a-sha "") :worktree) host-sha)]
+        (is (= :capsule context-source))
+        (is (not host-pack-built?))
+        (is (nil? (:task/repo-map task)))))
+    (testing "given a recorded capsule source, from a probe that failed on an
+              earlier pass, and both sides now clean at one commit → the host pack"
+      (let [{:keys [task context-source host-pack-built?]}
+            (build-task (recorded (capsule (atom []) host-sha "") :capsule) host-sha)]
+        (is (= :worktree context-source))
+        (is host-pack-built?)
+        (is (some? (:task/repo-map task)))))
+    (testing "given a recorded worktree source and the capsule clean at the host's
+              commit with its file's bytes changed → the capsule, no pack"
+      (let [{:keys [task context-source]}
+            (build-task (recorded (capsule (atom []) host-sha "" :blobs blob-changed) :worktree) host-sha)]
+        (is (= :capsule context-source))
+        (is (nil? (:task/repo-map task)))))))
+
+(deftest ^{:stratum 2} test-a-pack-whose-files-differ-from-the-capsule-s-is-not-used
+  (let [calls (atom [])
+        ctx   (governed-ctx "/host/worktree" (capsule calls host-sha ""))]
+    (testing "given a placeholder at the capsule's commit whose file's bytes
+              differ, as a checkout filter or hook leaves them → the pack is
+              built but not used, and the file comes from the capsule"
+      (let [{:keys [task context-source host-pack-built?]} (build-task ctx host-sha :host-blobs blob-changed)]
+        (is host-pack-built?)
+        (is (= :capsule context-source))
+        (is (nil? (:task/repo-map task)))
+        (is (some #{"git hash-object --no-filters -- 'src/a.clj'"} @calls))))
+    (testing "given a hash-object that fails on the host, in the capsule, or on
+              both → no match, so the pack is not used"
+      (doseq [[capsule-blobs host-blobs] [[blob-a nil] [nil blob-a] [nil nil]]]
+        (with-redefs [impl-context/host-git (host-git-at host-sha host-blobs)]
+          (is (false? (impl-context/pack-matches-capsule?
+                       (governed-ctx "/host/worktree" (capsule (atom []) host-sha "" :blobs capsule-blobs))
+                       "/host/worktree" host-pack))
+              (pr-str [capsule-blobs host-blobs])))))
+    (testing "given a pack that could not be built → the capsule, recorded as such"
+      (let [{:keys [task context-source]} (build-task ctx host-sha :pack nil)]
+        (is (= :capsule context-source))
+        (is (nil? (:task/repo-map task)))))))
+
+(deftest ^{:stratum 2} test-a-run-the-capsule-reader-reads-as-local-uses-its-worktree
+  (testing "given an execute-fn but no governed mode, a run whose files
+            `capsule-checkout/capsule-target` reads from the host → the
+            worktree, its pack used, and no git in the capsule"
+    (let [calls (atom [])
+          ctx   (dissoc (governed-ctx "/host/worktree" (capsule calls host-sha "")) :execution/mode)
+          {:keys [task context-source host-pack-built?]} (build-task ctx host-sha :host-blobs blob-changed)]
+      (is (= :worktree context-source))
+      (is host-pack-built?)
+      (is (some? (:task/repo-map task)))
+      (is (empty? @calls)))))
+
+(deftest ^{:stratum 2} test-an-interrupt-or-an-error-from-git-propagates
+  (let [interrupt  #(throw (ex-info "exec stopped" {} (InterruptedException. "run cancelled")))
+        outcome    (fn [f] (let [o (try+ (f) :returned
+                                         (catch InterruptedException _ :interrupted))]
+                             ;; Read before any `is`, which clears the flag.
+                             [o (Thread/interrupted)]))]
+    (testing "given a capsule exec that throws an ex-info caused by an interrupt →
+              the interrupt propagates, with the thread's flag set"
+      (is (= [:interrupted true] (outcome #(source host-sha (fn [& _] (interrupt)))))))
+    (testing "given a host git that throws an ex-info caused by an interrupt → the same"
+      (is (= [:interrupted true]
+             (outcome #(with-redefs [release-executor/run-bounded (fn [& _] (interrupt))]
+                         (impl-context/host-head "/host/worktree"))))))
+    (testing "given a host git that `run-bounded` ended at an interrupt, the
+              thread's flag set → the interrupt propagates, not a failed probe"
+      (is (= [:interrupted true]
+             (outcome #(with-redefs [release-executor/run-bounded
+                                     (fn [& _]
+                                       (.interrupt (Thread/currentThread))
+                                       {:exit release-executor/interrupted-exit-code :out "" :interrupted? true})]
+                         (impl-context/host-head "/host/worktree"))))))
+    (testing "given a host git `run-bounded` stopped at its deadline, the thread's
+              flag set by an interrupt during its cleanup → the interrupt propagates"
+      (is (= [:interrupted true]
+             (outcome #(with-redefs [release-executor/run-bounded
+                                     (fn [& _]
+                                       (.interrupt (Thread/currentThread))
+                                       {:exit 124 :out "" :timed-out? true})]
+                         (impl-context/host-head "/host/worktree"))))))
+    (testing "given a capsule exec that returns a result with the thread's interrupt
+              flag set, as the command transport does → the interrupt propagates"
+      (is (= [:interrupted true]
+             (outcome #(source host-sha (fn [& _]
+                                          (.interrupt (Thread/currentThread))
+                                          {:ok? false :error {:message "interrupted"}}))))))
+    (testing "given a capsule exec or a host git that throws an Error → it propagates"
+      (is (thrown? StackOverflowError (source host-sha (fn [& _] (throw (StackOverflowError.))))))
+      (is (thrown? StackOverflowError (with-redefs [release-executor/run-bounded
+                                                    (fn [& _] (throw (StackOverflowError.)))]
+                                        (impl-context/host-head "/host/worktree")))))
+    (testing "given a host git that throws an ordinary exception → none"
+      (is (nil? (with-redefs [release-executor/run-bounded (fn [& _] (throw (ex-info "no git" {})))]
+                  (impl-context/host-head "/host/worktree")))))))
+
+(use-fixtures :each
+  (fn [f]
+    (phase/reset-phase-loader!)
+    (try
+      (binding [loader/phase-loader-config-resource "config/phase/test-support-namespaces.edn"]
+        (f))
+      (finally
+        (phase/reset-phase-loader!)))))
