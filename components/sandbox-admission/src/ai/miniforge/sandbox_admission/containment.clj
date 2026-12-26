@@ -26,11 +26,11 @@
        (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
        (catch Exception _ nil)))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn- ^{:stratum 0} advance [previous expires at]
+  (when (and previous (instance? Instant at) (not (.isBefore at previous)) (.isBefore at expires))
+    at))
 
-(defn- ^{:stratum 1} current? [{:keys [issued expires]} clock]
-  (let [at (sample clock)]
-    (and (instance? Instant at) (not (.isBefore at issued)) (.isBefore at expires))))
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} attempt! [stop! target]
   ;; Give each bounded stop a chance even if the other one was interrupted.
@@ -45,16 +45,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} arm [target prior {:keys [clock execution! preview!]}]
-  (when (and (= target (:target prior)) (current? prior clock))
-    (let [closed? (atom false)]
-      {:close! #(reset! closed? true)
-       :within? (fn [observed]
-                  (when-not (or @closed? (current? prior clock)) (reset! closed? true))
-                  (and (= target observed) (not @closed?)))
-       :withdraw! (fn [observed cause]
-                    (let [matched? (= target observed)
-                          stop! #(if matched? (attempt! % target) :unconfirmed)
-                          execution (stop! execution!)
-                          preview (stop! preview!)]
-                      {:prior prior :trigger cause :audit :pending
-                       :execution execution :preview preview}))})))
+  (when (= target (:target prior))
+    (when-let [start (advance (:issued prior) (:expires prior) (sample clock))]
+      ;; Nil is absorbing, including if withdrawal races a sample.
+      (let [latest (atom start)]
+        {:close! #(reset! latest nil)
+         :within? (fn [observed]
+                    (when @latest (swap! latest advance (:expires prior) (sample clock)))
+                    (and (= target observed) (some? @latest)))
+         :withdraw! (fn [observed cause]
+                      (let [matched? (= target observed)
+                            stop! #(if matched? (attempt! % target) :unconfirmed)
+                            execution (stop! execution!)
+                            preview (stop! preview!)]
+                        {:prior prior :trigger cause :audit :pending
+                         :execution execution :preview preview}))}))))

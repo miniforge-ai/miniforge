@@ -142,3 +142,17 @@
     (is interrupted?)
     (is (= :unknown (:execution result)))
     (is (= :applied (:preview result)))))
+
+(deftest ^{:stratum 2} rollback-inside-window-closes-permanently
+  (doseq [start [now (.plusSeconds now 20)]]
+    (let [at (atom start)
+          p (assoc (ports (atom [])) :clock #(deref at))
+          {:keys [within-window?]} (fence/arm target prior p)]
+      (when (= start now)
+        (reset! at (.plusSeconds now 20))
+        (is (true? (within-window? target)))
+        (is (true? (within-window? target))))
+      (reset! at (.plusSeconds now 10))
+      (is (false? (within-window? target)))
+      (reset! at (.plusSeconds now 25))
+      (is (false? (within-window? target))))))
