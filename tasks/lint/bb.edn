@@ -1,0 +1,12 @@
+;; The :lint gate's two linters (.miniforge/config.edn), without the
+;; workspace's dependencies. Babashka caches a resolved :local/root
+;; dependency by its full path, so with the workspace's bb.edn each fresh
+;; checkout would start Java to resolve it, inside the linter's time limit.
+{:paths [".." "../../components/messages/src" "../../components/messages/resources"]
+ :tasks
+ {lint:kondo-files {:doc "`bb lint:kondo-files` of the workspace"
+                    :requires ([lint])
+                    :task (System/exit (lint/kondo-files *command-line-args*))}
+  lint:stratum-files {:doc "`bb lint:stratum-files` of the workspace"
+                      :requires ([stratum])
+                      :task (stratum/lint-files! *command-line-args*)}}}

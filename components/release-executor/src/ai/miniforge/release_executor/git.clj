@@ -41,6 +41,7 @@
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.shell :as shell]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [babashka.fs :as fs]
    [clojure.string :as str]))
 
@@ -171,12 +172,11 @@
 
 (def ^{:stratum 0} config-list-timeout-ms
   "Deadline for `config-hooks-failure`'s listing of the repository's
-   config and for `remote-branch-sha!`'s `git remote get-url` calls. Each
-   is local, but the config, or a file it includes, can be a FIFO no
-   process writes, and git waits on it with no end. Such a call takes
-   milliseconds; 30 seconds leaves room for a loaded machine and still
-   ends a blocked read."
-  (* 30 1000))
+   config and for `remote-branch-sha!`'s `git remote get-url` calls, from
+   config/release-executor/timeouts.edn. Each is local, but the config, or
+   a file it includes, can be a FIFO no process writes, and git waits on
+   it with no end."
+  (get timeouts-config/timeouts :release-executor/config-list-timeout-ms))
 
 ;; Generic command runner
 (defn ^{:stratum 0} exec!
@@ -851,7 +851,7 @@
    turns off git's own fast-forward checks: git replaces the branch even
    when `sha` does not descend from `expected`, or when the store lacks
    `expected` (a plain push's \"fetch first\"). The caller pushes only a
-   commit whose one parent is `expected`. Git reads parents only down to
+   commit whose one parent is `expected`, or its rebase. Git reads parents only down to
    the commits :shallow lists. `sha` and `expected` must be full commit
    ids. Token handling as push-branch!.
    Returns {:success? bool :error string}"

@@ -9,6 +9,7 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
    [ai.miniforge.workflow.runner-environment :as env]
    [ai.miniforge.workflow.runner-preparation :as sut]
    [slingshot.slingshot :refer [try+]]))
@@ -50,18 +51,20 @@
       (is (= "env-1" (:environment-id (first (acquire calls {:execution-mode :local})))))
       (is (= 1 @calls)))))
 
-(deftest ^{:stratum 1} a-run-that-skips-its-environment-refuses-options-that-need-one-test
-  (doseq [[option value] [[:execution-mode :governed]
-                          [:executor ::executor]
-                          [:environment-id "env-1"]
-                          [:worktree-path "/checkout"]
-                          [:sandbox-workdir "/workspace"]
-                          [:resume-workspace {:branch "task"}]
-                          [:expected-start-commit "abc123"]]]
-    (let [calls (atom 0)
-          refusal (acquire calls {:skip-environment? true option value})]
-      (is (= :anomalies/incorrect (:anomaly/category refusal)) (pr-str option))
-      (is (= option (:option refusal)))
-      (is (zero? @calls) "nothing is acquired"))))
+(deftest ^{:stratum 1} test-a-run-that-skips-its-environment-refuses-options-that-need-one
+  (testing "given a run that skips its environment and an option that needs one → refused, naming the option,
+            and nothing is acquired"
+    (doseq [[option value] [[:execution-mode :governed]
+                            [:executor (env-fixtures/task-executor :worktree)]
+                            [:environment-id "env-1"]
+                            [:worktree-path "/checkout"]
+                            [:sandbox-workdir "/workspace"]
+                            [:resume-workspace {:branch "task"}]
+                            [:expected-start-commit "abc123"]]]
+      (let [calls (atom 0)
+            refusal (acquire calls {:skip-environment? true option value})]
+        (is (= :anomalies/incorrect (:anomaly/category refusal)) (pr-str option))
+        (is (= option (:option refusal)))
+        (is (zero? @calls) "nothing is acquired")))))
 
 (comment ::skipped-environment)

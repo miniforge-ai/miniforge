@@ -67,11 +67,17 @@ Where agent environments run: one namespace and one pod per environment.
       class, node selector or tolerations outside the settings. Refuse a
       pod with a `nodeName`, affinity, topology spread or scheduler of its
       own.
-6. Prevent tenant workloads and other untrusted principals from creating
-   workloads in the provider's namespaces. Deny them edits to its account,
-   bindings and admission policies. The owner's
+6. Prevent tenant workloads and other untrusted principals from creating,
+   changing or ending workloads in the provider's namespaces. Refuse them
+   commands, added containers and connections to pods there. Refuse them
+   acting as its account, and making or reading Secrets in its account's
+   namespace. Deny them edits to its account and bindings, and to what
+   confines its pods. That is admission policies and webhooks, network
+   policies, quotas and limits, RuntimeClasses, PriorityClasses, API
+   services and nodes. Deny them volumes of a node's disk. The owner's
    administrators keep those rights. The owner's policy engine enforces
-   this, whichever one they use.
+   this, whichever one they use. Kubernetes' built-in `edit` role, granted
+   cluster-wide, breaks it: it gives the provider account's token.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
    declares. Another environment, the cloud metadata address and, without a
    namespace key, the Kubernetes API are never among them.
@@ -97,7 +103,10 @@ Where agent environments run: one namespace and one pod per environment.
     admitted. The owner names a RuntimeClass outside the settings, so that
     each isolation level has another class to be refused. Grants of single
     objects by name are read from the API server's own list. The check of
-    them is unrun on a cluster that cannot list every grant.
+    them is unrun on a cluster that cannot list every grant. For item 6 the
+    owner gives a way to call as each principal to try. Without one that
+    check is unrun. Each principal's grants of single objects are tried by
+    name too, under the same rule.
 
 #### Hosted native worker egress
 
@@ -151,8 +160,10 @@ Where a run's built images are pushed and pulled.
       confirmed it, or `:uncertain` when it could not be confirmed. An
       uncertain revocation is retried and reported, never assumed.
    3. `probe`: the registry is reachable and issues scoped credentials.
-3. Local adapter, planned: a registry running in the local cluster, behind
-   a token service that miniforge runs.
+3. Local adapter: `registry-gateway`, an HTTP server that miniforge runs in
+   front of a registry only it can reach. It issues the credentials and
+   checks every request. A token service would not do: a registry takes its
+   tokens until they expire, so a revoked run could go on pushing.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
@@ -195,16 +206,17 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: two fixtures check an adapter. `run-conformance`
+5. Conformance: three fixtures check an adapter. `run-conformance`
    (`ledger-store` interface) checks any `LedgerStore`: writers race for
    one revision, and one must win. `run-publication-conformance`
    (`artifact` interface) checks any `PublicationStorage`: callers race to
-   store one record, and one must win. The adapter's owner supplies how to
+   store one record, and one must win. `run-store-conformance` (`artifact`
+   interface) checks any `ArtifactStore`: what it confirms on `close` must
+   be there when it is opened next. The adapter's owner supplies how to
    reopen a store, cut it off from its storage, and write as another
    identity. Without those, their checks are unrun, so the memory ledger
-   and the in-memory publication fake cannot qualify a target. The
-   `ArtifactStore` fixture is planned. An object-store adapter then
-   qualifies by passing them.
+   and the in-memory publication fake cannot qualify a target. An
+   object-store adapter qualifies by passing them.
 
 ### 4. Key custody
 
@@ -293,7 +305,9 @@ Where miniforge sends the events it must keep outside its own process.
    check that did not run, are unrun and keep the gate from passing.
 6. A need whose fixture the suite does not run yet has one unrun criterion,
    so no target passes before the suite covers every need. Today it runs
-   the fixtures for key custody and the audit sink.
+   the fixtures for the ledger store, publication storage, key custody and
+   the audit sink. The cluster, the image registry and the artifact store
+   are still to join.
 7. Each result names its adapter, and records whether that is a miniforge
    local adapter or the target owner's. A run against local adapters
    qualifies the local target only.
@@ -322,6 +336,8 @@ target's actual configuration when running privately.
  :cluster/settings {:kubernetes/kubeconfig "/tmp/fixture-provider.kubeconfig"
                     :kubernetes/context "kind-fixture"}
  :cluster/other-class "alternate-runtime"
+ :cluster/other-principals {"stranger" {:kubernetes/kubeconfig "/tmp/fixture-stranger.kubeconfig"
+                                        :kubernetes/context "kind-fixture-stranger"}}
  :cluster/allowed {"mirror" {:receiver/host "192.0.2.10" :receiver/port 443}}
  :cluster/refused {"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}}
 ```
@@ -329,7 +345,9 @@ target's actual configuration when running privately.
 The settings merge over the shipped provider defaults. Supply the target's
 configured isolation levels, service templates and image as needed. The
 other RuntimeClass must be installed and outside the configured runtime
-classes. The refused receiver must answer the owner-run process before and
+classes. Each other principal is a kubeconfig and context that call as a
+principal the owner does not trust. Its calls go to the same server. The
+refused receiver must answer the owner-run process before and
 after the sandbox attempts. For a hosted target, set `:target/origin` to
 `:target/owner`. The egress deadline may be set with
 `:cluster/egress-check-answer-ms`.
@@ -375,7 +393,7 @@ configuration outside the repository and use synthetic names in public evidence.
 2. `AuditSink`: protocol, fake, directory adapter with its ledger
    checkpoint, conformance fixture.
 3. `RegistryScope`: protocol, fake, conformance fixture.
-4. `RegistryScope` local adapter: in-cluster registry and token service.
+4. `RegistryScope` local adapter: a gateway in front of a registry. Exists.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a
    publication port over `artifact/publish!`, with its fixture.
 6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture,
