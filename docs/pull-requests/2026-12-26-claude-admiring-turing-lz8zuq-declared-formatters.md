@@ -89,9 +89,9 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 - `format_test`: 9 tests.
   - Every behavior test fails or errors against #3453's gate: 13 failures and 3 errors.
   - The two passing-path tests also fail there, because #3453's gate returns `response/success`.
-- The gate brick's test namespaces, phase-software-factory's, and the phase-registry tests pass under
-  `LC_ALL=C.UTF-8`.
-- The `projects/miniforge` lint-redirect and lint integration tests pass. They drive implement's default gates.
+- Under `LC_ALL=C.UTF-8`, 817 tests and 3373 assertions pass, with no failures. They cover:
+  - the gate brick's, phase-software-factory's, and the phase-registry test namespaces (85);
+  - the `projects/miniforge` lint-redirect and lint integration tests, which drive implement's default gates.
 - `bb pre-commit` passed for each commit, run by hand: this clone has no git hooks installed.
 
 ## Deployment Plan
