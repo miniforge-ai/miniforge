@@ -11,16 +11,25 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} admit! [stage dispatch launch!]
+(defn ^{:stratum 0} defer-interruption! [interrupted?]
+  (when (Thread/interrupted) (vreset! interrupted? true))
+  @interrupted?)
+
+(defn- ^{:stratum 0} admit! [stage defer! dispatch launch!]
   (try+ (dispatch launch!)
     (catch Error error
-      (compare-and-set! stage ::admitting error)
+      (case @stage
+        ::submitted (defer! error)
+        ::starting nil
+        (reset! stage error))
       (throw+ error))))
 
 (defn- ^{:stratum 0} with-permit! [stage prepared permit!]
   (let [owned (volatile! nil)
         submit! #(when (compare-and-set! stage ::admitting ::starting)
-                   (vreset! owned (http/start! prepared)))]
+                   (let [handle (http/start! prepared)]
+                     (reset! stage (if handle ::submitted ::not-submitted))
+                     (vreset! owned handle)))]
     (try+
       (permit! submit!)
       @owned
@@ -31,23 +40,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} launch! [stage settings record permit!]
-  ;; Authority can lapse during preparation. After start! a throw cannot prove non-submission.
+(defn- ^{:stratum 1} launch! [stage settings record permit! defer!]
+  ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.
   (try+
     (when-let [prepared (http/prepare settings record)]
       (with-permit! stage prepared permit!))
+    (catch Error error
+      ;; A nil start is conclusive. Settle and audit that refusal before propagating the release failure.
+      (if (= ::not-submitted @stage) (do (defer! error) nil) (throw+)))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
-      (when (= ::starting @stage) (throw+ e)))
+      (when (#{::starting ::submitted} @stage) (throw+ e)))
     (catch exceptions/nonfatal? _
-      (when (= ::starting @stage) (throw+)))))
+      (when (#{::starting ::submitted} @stage) (throw+)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit!]
+(defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit! defer!]
   (let [stage (atom ::admitting)
-        admission (partial admit! stage dispatch)
-        start! (partial launch! stage settings record permit!)
+        admission (partial admit! stage defer! dispatch)
+        start! (partial launch! stage settings record permit! defer!)
         result (effect/call-with-provider-handoff! admission start! observe! diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))
 
