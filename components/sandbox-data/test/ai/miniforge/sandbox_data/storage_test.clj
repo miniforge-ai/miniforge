@@ -43,6 +43,8 @@
       (f #(ledger/file-ledger (str root "/" %)))
       (finally (doseq [file (reverse (file-seq root))] (Files/delete (.toPath file)))))))
 
+(defrecord ^{:stratum 0} Scope [tenant environment fingerprint])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} binding-a
@@ -118,3 +120,65 @@
     (is (string? (:fingerprint paid)))
     (is (not= (:fingerprint seeded) (:fingerprint paid)))
     (is (anomaly/anomaly? (data/pay-order! db binding-a 4281 (:ledger/revision paid))))))
+
+(deftest ^{:stratum 2} invalid-requests-never-touch-storage
+  (let [calls (atom 0)
+        db (reify store/LedgerStore
+             (read-entry [_ _] (swap! calls inc) store/absent)
+             (write-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
+             (entries [_] (swap! calls inc) []))]
+    (doseq [bad [nil (dissoc binding-a :tenant) (assoc binding-a :environment "name")]]
+      (is (anomaly/anomaly? (data/outstanding-orders db bad)))
+      (is (anomaly/anomaly? (data/reset-orders! db bad plan 1)))
+      (is (anomaly/anomaly? (data/pay-order! db bad 4281 1))))
+    (is (anomaly/anomaly? (data/reset-orders! db binding-a plan 0)))
+    (is (anomaly/anomaly? (data/pay-order! db binding-a "4281" 1)))
+    (is (anomaly/anomaly? (data/pay-order! db binding-a 4281 nil)))
+    (is (zero? @calls))
+    (is (anomaly/anomaly? (data/outstanding-orders nil binding-a)))
+    (is (anomaly/anomaly? (data/orders-baseline {:data {:kind :empty} :pins nil})))))
+
+(deftest ^{:stratum 2} require-confirmation-before-recovery
+  (let [db (ledger/memory-ledger)
+        calls (atom 0)
+        uncertain (reify
+                    store/LedgerStore
+                    (read-entry [_ k] (store/read-entry db k))
+                    (entries [_] (store/entries db))
+                    (write-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 2})
+                    store/DurableLedger
+                    (durable? [_] true)
+                    store/ConfirmEntry
+                    (confirm-entry! [_ _ _] (anomaly/anomaly :unavailable "Storage unavailable" {})))]
+    (is (= 1 (:ledger/revision (data/seed-orders! db binding-a plan))))
+    (is (anomaly/anomaly? (data/outstanding-orders uncertain binding-a)))
+    (is (anomaly/anomaly? (data/reset-orders! uncertain binding-a plan 1)))
+    (is (anomaly/anomaly? (data/pay-order! uncertain binding-a 4281 1)))
+    (is (zero? @calls))))
+
+(deftest ^{:stratum 2} payment-wins-between-reset-read-and-write
+  (let [db (ledger/memory-ledger)
+        once (atom 0)
+        contested (reify store/LedgerStore
+                    (entries [_] (store/entries db))
+                    (read-entry [_ k] (store/read-entry db k))
+                    (write-entry! [_ k revision entry]
+                      (when (= 1 (swap! once inc))
+                        (is (= 2 (:ledger/revision (data/pay-order! db binding-a 4281 1)))))
+                      (store/write-entry! db k revision entry)))]
+    (is (= 1 (:ledger/revision (data/seed-orders! db binding-a plan))))
+    (is (= :anomalies.agent-environment/ledger-conflict
+           (anomaly/subtype (data/reset-orders! contested binding-a plan 1))))
+    (is (= 1 @once))
+    (is (= {:revision 2 :orders []} (data/outstanding-orders db binding-a)))))
+
+(deftest ^{:stratum 2} reject-non-data-scope
+  (let [calls (atom 0)
+        db (reify store/LedgerStore
+             (entries [_] [])
+             (read-entry [_ _] (swap! calls inc) store/absent)
+             (write-entry! [_ _ _ _] (swap! calls inc) {:ledger/revision 1}))]
+    (doseq [bad [(map->Scope binding-a) (update binding-a :fingerprint #(StringBuilder. ^String %))]]
+      (is (= :invalid-input (:anomaly/type (data/seed-orders! db bad plan))))
+      (is (= :invalid-input (:anomaly/type (data/outstanding-orders db bad)))))
+    (is (zero? @calls))))

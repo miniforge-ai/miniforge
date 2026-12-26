@@ -36,8 +36,9 @@
   (m/validator [:map [:data :map] [:pins :map]]))
 
 (def ^{:stratum 0} valid-scope?
-  (m/validator [:map {:closed true} [:tenant :uuid] [:environment :uuid]
-                [:fingerprint [:re #"\A[0-9a-f]{64}\z"]]]))
+  (m/validator [:and [:fn (complement record?)]
+                [:map {:closed true} [:tenant :uuid] [:environment :uuid]
+                 [:fingerprint [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]]))
 
 (def ^{:private true :stratum 0} valid-rows?
   (m/validator
@@ -58,6 +59,7 @@
 (defn ^{:stratum 1} matches? [scope rows]
   ;; Payment is the only mutable fact. All IDs and relationships remain pinned.
   (and (valid-rows? rows)
+       (not-any? record? [rows (first (:orders rows)) (first (:customers rows))])
        (= (:fingerprint scope)
           (fingerprint (update rows :orders (fn [items] (mapv #(assoc % :paid false) items)))))))
 
