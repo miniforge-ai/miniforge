@@ -58,6 +58,9 @@
     (is (= "x\n" (:out (shell/run-bounded ["sh" "-c" "echo \"$ONLY\""]
                                           {:env (java.util.HashMap. {"ONLY" "x" "PATH" (System/getenv "PATH")})})))
         "a java.util.Map works as :env")
+    (fs/with-temp-dir [dir {}]
+      (spit (str (fs/path dir "in")) "file\n")
+      (is (= "file\n" (:out (shell/run-bounded ["cat"] {:in (fs/file dir "in")})))))
     (is (= [-1 10] (vec (:out (shell/run-bounded ["printf" "\\377\\n"] {:out :bytes})))))))
 
 (deftest ^{:stratum 0} signalable-test

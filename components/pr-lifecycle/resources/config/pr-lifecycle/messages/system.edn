@@ -158,6 +158,14 @@
   "Not rebased: the tip of {branch} on origin cannot be read from {path}: {error}"
   :rebase/not-at-origin
   "{path} has {ref} at {head}, and not {branch} at {tip}, as origin has it. Its commits and files are left in place."
+  :rebase/repository-programs
+  "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
+  :rebase/repository-transport
+  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. A rebase runs one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it. Git's other limits on transports still apply."
+  :rebase/local-destination
+  "Not pushed: origin of {path} is a repository on this machine, whose hooks a push runs here. A rebase pushes to one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it."
+  :rebase/origin-group
+  "Not pushed: the config that git reads in {path} sets remotes.origin, a group of remotes. Newer git pushes to a group before a remote of the same name. Give the group another name."
   :rebase/worktree-behind
   "Rebased: origin has {branch} at {sha}. {path} could not move to it and must be brought up to date by hand: {error}"
 

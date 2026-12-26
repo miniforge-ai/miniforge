@@ -77,8 +77,9 @@
 
 (def ^{:stratum 0} fix-git-args
   "Global git options for every call here: objects pinned as the push
-   reads them, then the fix path's hooks-disabled options."
-  (into release/pinned-object-args git-dir/hooks-disabled-args))
+   reads them, the fix path's hooks-disabled options, and no bundle that
+   the config names, from which a fetch would make refs."
+  (conj (into release/pinned-object-args git-dir/hooks-disabled-args) "-c" "fetch.bundleURI="))
 
 (defn ^{:stratum 0} check-hooks
   "dag/ok when the config of `worktree-path` defines no hook, else dag/err
