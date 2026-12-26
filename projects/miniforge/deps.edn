@@ -166,7 +166,9 @@
                               "../../components/dag-executor/test"
                               "../../components/gate/test"
                               "../../components/subprocess/test"
-                              "../../components/llm/test"]}
+                              "../../components/llm/test"
+                              ;; relay-test's helpers, for the relay's split sweep.
+                              "../../components/model-gateway/test"]}
   ;; Real-backend tests (claude CLI, Docker). Not run in CI; see e2e/README.md.
   ;; Carries test/ too: the e2e namespaces require its support namespaces
   ;; (ai.miniforge.workflow.isolation-support).

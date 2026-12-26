@@ -36,10 +36,12 @@
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-creation :as creation]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-run-deadline :as run-deadline]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-settings :as settings]
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
@@ -198,7 +200,7 @@
 ;; ============================================================================
 ;; KubernetesExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 1} KubernetesExecutor [config namespace image kubectl-path
+(defrecord ^{:stratum 1} KubernetesExecutor [config operator-budget namespace image kubectl-path
                                ;; Runtime state: job-name -> pod-name mapping
                                pod-cache]
   proto/TaskExecutor
@@ -212,7 +214,11 @@
         (result/ok {:available? false :reason (.getMessage e)}))))
 
   (acquire-environment! [_this task-id env-config]
-    (let [effective (settings/task-resources config (:resources env-config))
+    ;; A run's deadline bounds the Job, its creation, the wait for its pod
+    ;; and the pod's observation, each by the time left when it starts
+    ;; (N11 §2.2); past it no Job is created.
+    (let [left (run-deadline/ms-left env-config (run-deadline/now-ms))
+          effective (settings/task-resources config operator-budget (:resources env-config) left)
           job-name (str job-prefix (subs (str task-id) 0 task-id-width))
           workdir (get env-config :workdir (resources/default-workdir))
           job-spec (build-job-spec job-name namespace image workdir
@@ -232,15 +238,26 @@
         (some? (:repo-url env-config))
         (result/err :repo-url-unsupported (messages/t :kubernetes/repo-url-unsupported))
 
+        (and left (not (pos? left))) (run-deadline/passed-result env-config)
         (result/err? effective) effective
         (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
+        ;; Its Job does not merge a DAG task's parents into the workspace,
+        ;; so a task that needs them is refused, not run on one parent.
+        (capsule-merge/parents-given? env-config)
+        (result/err :merge-parents-unsupported (messages/t :kubernetes/merge-parents-unsupported)
+                    {:merge/parents (:workspace/merge-parents env-config)})
         :else
-        (acquisition/acquire! (partial creation/create! kubectl-path job-spec
-                                                     (:kubernetes/creation-request-timeout-ms config))
-                            (partial client/wait-for-pod-ready kubectl-path namespace job-name config)
+        (acquisition/acquire! #(creation/create! kubectl-path job-spec
+                                                 (:kubernetes/creation-request-timeout-ms
+                                                  (run-deadline/step-config config env-config)))
+                            #(client/wait-for-pod-ready kubectl-path namespace job-name
+                                                        (run-deadline/step-config config env-config))
                             (constantly nil)
-                            (partial admission/retain! pod-cache context kubectl-path
-                                     (:kubernetes/pod-observation-request-timeout-ms config))))))
+                            (fn [created observed]
+                              (admission/retain! pod-cache context kubectl-path
+                                                 (:kubernetes/pod-observation-request-timeout-ms
+                                                  (run-deadline/step-config config env-config))
+                                                 created observed))))))
 
   (execute! [_this environment-id command opts]
     (try+
@@ -377,6 +394,8 @@
             effective (:data configured)]
         (map->KubernetesExecutor
          {:config effective
+          ;; What the operator set, apart from the packaged defaults.
+          :operator-budget (select-keys config [:resources/timeout-seconds])
           :namespace (get config :namespace (:namespace packaged))
           :image (get config :image (:image packaged))
           :kubectl-path (:kubectl-path config)
