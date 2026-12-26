@@ -1,0 +1,5 @@
+{:paths ["src"]
+ :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/caller-identity {:local/root "../caller-identity"}
+        ai.miniforge/sandbox-lifecycle {:local/root "../sandbox-lifecycle"}}
+ :aliases {:test {:extra-paths ["test"]}}}
