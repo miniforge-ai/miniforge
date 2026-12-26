@@ -12,8 +12,9 @@
    at the task's base commit as `:lint/linters` is (see lint.declaration),
    and its commands run as declared linters do (see lint.command). A
    formatter is given only changed paths that name a regular file at that
-   very path in the checkout, never a link to another, so it rewrites only
-   what the change touched. A repository that declares no formatter passes,
+   very path in the checkout, never a link to another, and never a path
+   text could not carry unchanged, so it rewrites only what the change
+   touched. A repository that declares no formatter passes,
    untouched. A formatter that exits nonzero or does not finish denies
    with its output, as does a declaration that does not read or does not
    match its schema; one stopped for writing more output than the gate
@@ -48,6 +49,11 @@
                 :not-started :format/not-started
                 :killed      :format/killed}
    :unfinished #{:timed-out :interrupted :not-started :overflowed}})
+
+(def ^{:stratum 0} replacement-char
+  "What decoding puts where a path's bytes are not UTF-8. A path holding
+   it may name another file than the one git listed."
+  "\uFFFD")
 
 (def ^{:stratum 0} in-place-files-script
   "A POSIX sh script printing each of its arguments, paths relative to the
@@ -90,10 +96,14 @@
 
 (defn- ^{:stratum 1} in-place-paths
   "The PATHS a formatter may rewrite in place (`in-place-files-script`),
-   checked where the checkout is, or nil when the check cannot run."
+   checked where the checkout is, or nil when the check cannot run. A path
+   holding `replacement-char`, or one the script was handed changed (an
+   argument encoding other than UTF-8 can do that), is left out: the file
+   it names may not be the one git listed."
   [ctx paths]
-  (when-let [out (git-change/run ctx (into ["sh" "-c" in-place-files-script "sh"] paths))]
-    (into [] (remove empty?) (str/split out #"\u0000"))))
+  (let [named (into [] (remove #(str/includes? % replacement-char)) paths)]
+    (when-let [out (git-change/run ctx (into ["sh" "-c" in-place-files-script "sh"] named))]
+      (into [] (comp (remove empty?) (filter (set named))) (str/split out #"\u0000")))))
 
 (defn- ^{:stratum 1} formatter-error
   "FORMATTER run over the changed PATHS it covers: nil when it covers none

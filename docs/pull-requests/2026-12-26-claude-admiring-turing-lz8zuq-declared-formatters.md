@@ -50,7 +50,7 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 | No config file, no `:format/formatters`, or an empty vector | Passes, with no warning, and nothing runs |
 | The config is not one EDN map, or `:format/formatters` fails its schema | Denies (`:format-declaration`) |
 | Git cannot list the changed files, or the check for links cannot run | Denies (`:format-unlisted-changes`) |
-| A changed path is a symbolic link, passes through one, is hard-linked, or is not a regular file | No formatter is given it |
+| A changed path is a symbolic link, passes through one, is hard-linked, is not a regular file, or is not UTF-8 | No formatter is given it |
 | A formatter exits nonzero | Denies (`:format-failed`) with its output; the formatters after it still run |
 | A formatter times out, is interrupted, cannot start, is ended by a signal, or is stopped for writing more output than the gate keeps | Denies (`:format-failed`), marked `:check/unfinished`, as `:lint` marks its first three. Implement ends the run when every failed gate's errors are unfinished (`phase.interface.gate/unfinished-reason`); otherwise it returns the other findings to the implementer |
 | Every formatter that covers a changed file exits 0 | Passes |
@@ -91,9 +91,12 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
   The check's output is NUL-separated, so a name ending in a carriage return is not read as another file's. Once a
   path is a regular file and not a link, `realpath` and `find` have no reason to fail on it, so either failing ends
   the check nonzero and the gate denies: a `find` without `-links` cannot let changes through unformatted.
-  `:lint` still gives its linters every changed path, links included, and a declared linter can rewrite too: this
-  repository's `.miniforge/config.edn` runs stratum-lint with `--fix`. That predates this PR; giving `:lint` the same
-  check is a separate change.
+  A changed name that is not UTF-8 decodes with U+FFFD in place of its bytes, and that text names another file,
+  so a path holding U+FFFD is left out. A JVM whose argument encoding is not UTF-8 hands the check a changed name
+  (`é` becomes `?`), so only names the check printed back as given are kept.
+  `:lint` still gives its linters every changed path, links and undecodable names included, and a declared linter
+  can rewrite too: this repository's `.miniforge/config.edn` runs stratum-lint with `--fix`. That predates this PR;
+  giving `:lint` the same check is a separate change.
 - A linter stopped for its output printed findings until then, so `:lint` keeps that a failure to repair. A
   formatter's output is not what it found, so `:format` marks the same ending unfinished. Each error kind now holds
   its own set of unfinished endings (`:unfinished`).
@@ -104,14 +107,18 @@ The PR doc is named with a `-declared-formatters` suffix: #3453's doc already ho
 
 ## Testing Plan
 
-- `format_test`: 13 tests.
+- `format_test`: 14 tests.
   - Every behavior test fails or errors against #3453's gate: 19 failures and 4 errors.
   - The link and output-flood tests also fail on this PR's first head: a formatter overwrote a file outside the
     checkout and an unchanged tracked file, on the host and in the capsule, and a flooded run was not unfinished.
   - The failing-link-check test fails on the second head (d93243d0): with a `find` that exits 1, the gate passed
     without running the formatter.
   - The two passing-path tests also fail there, because #3453's gate returns `response/success`.
-- Under `LC_ALL=C.UTF-8`, 840 tests and 4064 assertions pass (on main with #3482 merged in), with no failures. They cover:
+  - The undecodable-name test fails on f5be4560, on the host and in the capsule: a changed `src/<0xff>.clj`
+    made the formatter rewrite the unchanged `src/<U+FFFD>.clj`.
+  - Checked by hand under `LC_ALL=C`, where the JVM encodes arguments as ASCII: on f5be4560, a changed
+    `src/é.clj` made the formatter rewrite an unchanged `src/?.clj`; with this fix, it does not.
+- Under `LC_ALL=C.UTF-8`, 841 tests and 4070 assertions pass (on main with #3482 merged in), with no failures. They cover:
   - the gate brick's, phase-software-factory's, and the phase-registry test namespaces (85);
   - the `projects/miniforge` lint-redirect and lint integration tests, which drive implement's default gates.
 - `bb pre-commit` passed for each commit, run by hand: this clone has no git hooks installed.

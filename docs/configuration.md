@@ -221,9 +221,9 @@ commit, so an edit in the task's worktree does not change them.
   without these. Declare only tools the run's environment has.
 - The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its
   files in place, and the phase's commit keeps what it wrote. A formatter is not given a changed path that is a
-  symbolic link, passes through one, or is a file with more than one hard link. A formatter that exits nonzero denies
-  the phase with its output. One stopped for writing more output than the run keeps counts as one that reached its
-  deadline.
+  symbolic link, passes through one, or is a file with more than one hard link, nor one whose name is not UTF-8 or
+  holds U+FFFD. A formatter that exits nonzero denies the phase with its output. One stopped for writing more output
+  than the run keeps counts as one that reached its deadline.
 - The `:lint` gate denies the phase when a linter exits nonzero, with its output, unless the task's base commit already
   fails the same way. A failing linter runs again on the base's copy of the files; when that run reports everything
   the change's run did (for a `:scope :repository` linter, prints each of its lines), the failure is a warning

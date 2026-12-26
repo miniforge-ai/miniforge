@@ -23,6 +23,7 @@
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.gate.lint.command :as command]
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.schema.interface :as schema])
@@ -101,6 +102,16 @@
                 config (assoc ".miniforge/config.edn" config)))
         base (git-fixture/head-of dir)]
     (git-fixture/persist-attempt! dir {"src/a.clj" "(ns a)  \n" "notes.md" "more notes\n"})
+    [dir base]))
+
+(defn ^{:stratum 0} undecodable-attempt
+  "A repo whose base commit holds CONFIG and src/<U+FFFD>.clj, with a
+   file beside it, untracked, named src/<byte 0xff>.clj, which no UTF-8
+   text can name: [dir base]."
+  [config]
+  (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" config "src/\uFFFD.clj" "(ns kept)\n"})
+        base (git-fixture/head-of dir)]
+    (shell/sh "sh" "-c" "printf '(ns odd)\\n' > \"src/$(printf '\\377').clj\"" :dir (str dir))
     [dir base]))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -201,6 +212,15 @@
         (is (= "(ns cr)\n" (contents dir "src/old.clj\r")))
         (is (= "outside\n" (slurp outside)))
         (is (= "(ns old)\n" (contents dir "src/old.clj")))))))
+
+(deftest ^{:stratum 2} test-a-formatter-is-given-no-path-text-cannot-name
+  (doseq [[where ctx-of] [["on the host" host-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
+    (let [[dir base] (undecodable-attempt (config-edn rewrite))]
+      (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
+                    " → neither is rewritten")
+        (is (true? (:passed? (check dir base (ctx-of dir)))))
+        (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj")))
+        (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
 
 (deftest ^{:stratum 2} test-a-formatter-stopped-for-its-output-never-finished
   (let [flood      (str "head -c " (inc command/max-output-bytes) " /dev/zero | tr '\\000' x")
