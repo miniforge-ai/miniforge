@@ -956,9 +956,10 @@
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
                                                 (result/ok {:exit-code 0
-                                                            :stdout (if (= ["git" "--version"] cmd)
-                                                                      "git version 2.43.0\n"
-                                                                      "")}))]
+                                                            :stdout (cond
+                                                                      (= ["git" "--version"] cmd) "git version 2.43.0\n"
+                                                                      (some #{"for-each-ref"} cmd) "main\n"
+                                                                      :else "")}))]
         (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
                                                     {:repo-url "git@github.com:o/r.git"})]
           (is (result/ok? r))

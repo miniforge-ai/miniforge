@@ -28,6 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
     :refer [combine-git-env credential-git-check git-auth git-config-entries git-credential-env
             git-network-command? git-remote git-trace-off-env]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.repo-address :refer [repo-name]]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -89,6 +90,15 @@
         (merge (combine-git-env container-config cred) git-trace-off-env))
       cred)))
 
+(defn ^{:stratum 0} clone-command
+  "The `git clone` argv for CLONE-URL into WORKDIR: of BRANCH, or, with no
+   BRANCH, with no --branch, so the clone checks out the remote's default,
+   the branch its HEAD names."
+  [branch clone-url workdir]
+  (-> ["git" "clone"]
+      (cond-> branch (into ["--branch" (str branch)]))
+      (into ["--" clone-url workdir])))
+
 (defn- ^{:stratum 0} network-command-for
   "`cmd` as a remote command runs with credential env `env`: with no HTTP
    credential, the recorded `remote`'s :https-url becomes its :clone-url,
@@ -115,7 +125,52 @@
   [env-config clone-url]
   (some-> (git-remote env-config) (assoc :clone-url clone-url)))
 
+(def ^{:stratum 0} checked-out-branch-command
+  "Args, after `git -C <workdir>`, that print the exact name of the
+   branch checked out, with no `heads/` a same-named tag would add, or
+   nothing when HEAD is detached or names a branch that does not exist."
+  ["for-each-ref" "--format=%(if)%(HEAD)%(then)%(refname:lstrip=2)%(end)" "refs/heads/"])
+
+(def ^{:stratum 0} decode-replacement
+  "U+FFFD, the character a UTF-8 decode puts in place of bytes that are
+   not UTF-8, as the runtime CLI's output is decoded."
+  "\uFFFD")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cloned-base-branch
+  "The base branch of a clone made at BRANCH: BRANCH, or, with none, the
+   branch the clone checked out, read by LISTED, the result of
+   `checked-out-branch-command` in it. A failed lookup is returned as it
+   is. A lookup that prints no branch has no base branch: the clone of a
+   remote whose HEAD is detached at a commit no branch points to, or
+   names a branch the remote does not have, or of an empty remote. That
+   is an error naming the repository by its `repo-name`, in its text and
+   its data. Only empty lines of the lookup's output are dropped, not
+   whitespace: git allows a branch name to end in non-ASCII whitespace,
+   such as U+2003.
+
+   A branch name that is not valid UTF-8 reaches here decoded, with
+   `decode-replacement` in place of its bytes: a name the clone does not
+   have. A valid name that holds U+FFFD itself reads the same. A
+   looked-up name holding that character is refused either way, with an
+   error naming the repository and no part of the name; its text gives
+   the way out for each. A run that names its branch is not looked up."
+  [branch listed repo-url]
+  (let [checked-out (when (result/ok? listed)
+                      (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))
+        repo        (repo-name repo-url)]
+    (cond
+      branch               (result/ok (str branch))
+      (result/err? listed) listed
+      (some-> checked-out (str/includes? decode-replacement))
+      (result/err :capsule-default-branch-not-utf8
+                  (messages/t :oci/default-branch-not-utf8 {:repo repo})
+                  {:repo repo})
+      checked-out          (result/ok checked-out)
+      :else                (result/err :capsule-default-branch-unresolved
+                                       (messages/t :oci/default-branch-unresolved {:repo repo})
+                                       {:repo repo}))))
 
 (defn ^{:stratum 1} workspace-exec-fn
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
@@ -155,9 +210,14 @@
         (capsule-credential-env descriptor environment-id (:https-url remote) auth until)))
     {}))
 
-(defn ^{:stratum 1} bootstrap-workspace!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} bootstrap-workspace!
   "Clone a git repository into the container workspace after creation.
-   Runs git clone, configures git identity, and checks out the target branch.
+   Runs git clone, at env-config's :branch or, with none, at the remote's
+   default (`clone-command`), and configures git identity. The result's
+   :base-branch is that branch, read from the clone when none was named
+   (`cloned-base-branch`), never a fixed \"main\".
    Returns a result map with bootstrap metadata. No-op success when
    repo-url is nil (local mode / pre-existing workspace).
    Uses config-based token resolution (profile + env fallback) rather than
@@ -174,19 +234,21 @@
    With `:workspace/merge-parents`, every parent of a DAG task, the
    clone's branch is the first, and `capsule-merge/merge-parents!` merges
    the others after the git identity is set, so :base-sha is the merge
-   commit and the result carries :merged-parents. Those parents with no
+   commit and the result carries :merged-parents. The clone's branch is
+   the base branch, looked up first when the run names none, so the first
+   parent must be the remote's default then. Those parents with no
    repo-url to clone are an error, not a no-op."
   [descriptor container-name workdir env-config]
   (if-let [{:keys [repo-url https-url] :as remote} (git-remote env-config)]
-    (let [branch    (get env-config :branch "main")
+    (let [branch    (get env-config :branch)
           auth      (git-auth remote)
           clone-url (if auth https-url repo-url)
           exec!  (container-exec-fn descriptor container-name "/"
                                     :error-on-failure? true
                                     :error-prefix (messages/t :oci/bootstrap-failed)
                                     :sanitize? true)
-          clone-cmd ["git" "clone" "--branch" (str branch) "--" clone-url workdir]
-          result (-> (cond
+          clone-cmd (clone-command branch clone-url workdir)
+          base   (-> (cond
                        (result/err? auth) auth
                        auth (credential-git-check (exec! ["git" "--version"]))
                        :else (result/ok nil))
@@ -198,20 +260,25 @@
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"]))
                      (chain-container-command
-                      ;; The branch the clone checked out, its default included.
-                      #(capsule-merge/merge-parents! descriptor container-name workdir
-                                                     (assoc env-config :branch branch))))]
-      (if (result/err? result)
-        result
-        (let [sha-r (exec! ["git" "-C" workdir "rev-parse" "HEAD"])]
-          (if (result/ok? sha-r)
-            (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
-              ;; RESULT is merge-parents!'s, the last step: nil data, or
-              ;; the parents it merged.
-              (result/ok (merge (cond-> {:base-branch (str branch) :clone-url clone-url}
-                                  (seq base-sha) (assoc :base-sha base-sha))
-                                (:data result))))
-            sha-r))))
+                      #(cloned-base-branch branch
+                                           (when-not branch
+                                             (exec! (into ["git" "-C" workdir] checked-out-branch-command)))
+                                           repo-url)))
+          merged (chain-container-command
+                  base
+                  ;; The branch the clone checked out, its default included.
+                  #(capsule-merge/merge-parents! descriptor container-name workdir
+                                                 (assoc env-config :branch (:data base))))
+          sha-r  (when (result/ok? merged) (exec! ["git" "-C" workdir "rev-parse" "HEAD"]))]
+      (cond
+        (result/err? merged) merged
+        ;; MERGED is merge-parents!'s result: nil data, or the parents it
+        ;; merged.
+        (result/ok? sha-r) (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
+                             (result/ok (merge (cond-> {:base-branch (:data base) :clone-url clone-url}
+                                                 (seq base-sha) (assoc :base-sha base-sha))
+                                               (:data merged))))
+        :else sha-r))
     (if (capsule-merge/parents-given? env-config)
       (result/err :merge-parents-without-repo (messages/t :oci/merge-parents-without-repo)
                   {:merge/parents (:workspace/merge-parents env-config)})
