@@ -103,7 +103,8 @@
     [:stream-interrupted [:map {:closed true}
                           [:event EventName]
                           [:data [:map [:error {:optional true} [:maybe map?]]]]]]
-    [:provider-env [:vector EnvName]]]
+    [:provider-env [:vector EnvName]]
+    [:drain-ms {:optional true} pos-int?]]
    [:fn {:error/path [:auth-headers]} auth-headers-cover-both?]])
 
 ;------------------------------------------------------------------------------ Layer 2

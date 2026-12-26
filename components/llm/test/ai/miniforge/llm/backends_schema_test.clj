@@ -57,13 +57,6 @@
       (catch [:anomaly/category :anomalies/incorrect] a a)
       (finally (.delete f)))))
 
-(def ^{:stratum 0} accepted-values
-  "`[label ks value]`: `value` at `ks` in the :claude backend's `:gateway`
-   map passes."
-  [["an upstream with a port" [:upstream] "https://api.anthropic.com:8443"]
-   ["an interrupted-stream event with no error" [:stream-interrupted :data] {:type "error"}]
-   ["an interrupted-stream error of nil" [:stream-interrupted :data :error] nil]])
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} refused-values
@@ -80,6 +73,7 @@
    ["an upstream with a fragment" [:upstream] "https://api.anthropic.com#f"]
    ["an upstream that does not parse" [:upstream] unparseable-upstream]
    ["an unknown field" [:drain-msec] drain-ms]
+   ["a drain time of zero" [:drain-ms] 0]
    ["an upper-case header" [:credential-header] "X-Api-Key"]
    ["auth headers without the client header" [:auth-headers] ["x-api-key"]]
    ["auth headers without the credential header" [:auth-headers] ["authorization"]]
@@ -90,6 +84,14 @@
    ["an event name with a carriage return" [:stream-interrupted :event] "error\r"]
    ["an error that is not a map" [:stream-interrupted :data :error] "invalid"]
    ["a provider selector that is no variable name" [:provider-env 0] "use bedrock"]])
+
+(def ^{:stratum 1} accepted-values
+  "`[label ks value]`: `value` at `ks` in the :claude backend's `:gateway`
+   map passes."
+  [["an upstream with a port" [:upstream] "https://api.anthropic.com:8443"]
+   ["an interrupted-stream event with no error" [:stream-interrupted :data] {:type "error"}]
+   ["an interrupted-stream error of nil" [:stream-interrupted :data :error] nil]
+   ["a drain time" [:drain-ms] drain-ms]])
 
 (defn- ^{:stratum 1} invalid-path-with
   "`invalid-path` of the shipped file with `value` at `ks` in the :claude
@@ -111,6 +113,11 @@
       (is (= [:claude :gateway :upstream] (:backends/path thrown)))
       (is (re-find #"llm/backends\.edn is invalid at \[:claude :gateway :upstream\]"
                    (str (:anomaly/message thrown)))))))
+
+(deftest ^{:stratum 1} test-a-gateway-drain-time-loads
+  (testing "given a :gateway map with :drain-ms 5000 → the file loads with it"
+    (is (= drain-ms (get-in (load-data (assoc-in shipped [:claude :gateway :drain-ms] drain-ms))
+                            [:claude :gateway :drain-ms])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
