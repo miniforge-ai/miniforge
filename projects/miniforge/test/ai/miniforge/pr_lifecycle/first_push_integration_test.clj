@@ -1,0 +1,184 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.first-push-integration-test
+  "The push that opens a PR carries one commit, which holds only the
+   agent's files and which the fix gates passed.
+   Project tests: they build repositories and run git against them."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.git-repo-fixtures :refer [commit-text! git! marker-script! pushed-repo!]]
+   [ai.miniforge.pr-lifecycle.fix-objects-fixtures :refer [fake-credential]]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} base-branch
+  "The branch the PR merges into, which the release executor takes when
+   origin names no default."
+  "main")
+
+(def ^{:private true :stratum 0} task
+  "The task whose PR is opened."
+  {:task/id "task-1" :task/title "Add b"})
+
+(def ^{:private true :stratum 0} pr-branch
+  "The branch the controller makes for `task`: its default prefix, then
+   the start of the task's id."
+  "task-task-1")
+
+(def ^{:private true :stratum 0} artifact
+  "An agent's work: a file in a new folder, and a change to one the base
+   holds."
+  {:code/files [{:path "new/b.txt" :content "b\n" :action :create}
+                {:path "a.txt" :content "changed\n" :action :modify}]})
+
+(defn- ^{:stratum 0} git-lines
+  "The lines git prints in `dir` for `args`."
+  [dir & args]
+  (remove str/blank? (str/split-lines (apply git! dir args))))
+
+(defn- ^{:stratum 0} refused
+  "The error code of an `open-pr!` that did not open a PR, else nil."
+  [{:keys [result opened?]}]
+  (when-not opened?
+    (get-in result [:error :code])))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} with-base
+  "Call `f` with a `pushed-repo!` whose HEAD is also origin's base branch.
+   The repositories are deleted afterwards."
+  [f]
+  (let [{:keys [base worktree] :as repo} (pushed-repo! "first-push-")]
+    (try
+      (git! worktree "push" "-q" "origin" (str "HEAD:refs/heads/" base-branch))
+      (f repo)
+      (finally (fs/delete-tree base)))))
+
+(defn- ^{:stratum 1} open-pr!
+  "Create the PR for `files` in `worktree`, with GitHub answering that it
+   is open. Returns :result, and :opened?, whether GitHub was asked."
+  [worktree files]
+  (let [opened?    (atom false)
+        controller (pr-lifecycle/create-controller "dag" "run" (:task/id task) task :worktree-path worktree)
+        result     (with-redefs [release/create-pr! (fn [_path _opts]
+                                                      (reset! opened? true)
+                                                      {:success? true :pr-number 1 :pr-url "url"})]
+                     (pr-lifecycle/create-pr! controller files))]
+    {:result result :opened? @opened?}))
+
+(defn- ^{:stratum 1} on-origin
+  "The commit `pr-branch` names on origin, or nil when origin has none."
+  [{:keys [remote]}]
+  (first (git-lines remote "for-each-ref" "--format=%(objectname)" (str "refs/heads/" pr-branch))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} the-pr-opens-with-one-commit-of-the-agents-files-test
+  (testing "given a worktree with a file the agent did not write → origin's new branch is one commit on the base, with the agent's two files changed"
+    (with-base
+      (fn [{:keys [worktree remote] :as repo}]
+        (let [base (git! worktree "rev-parse" "HEAD")]
+          (spit (str (fs/path worktree "notes.txt")) "not the agent's\n")
+          (let [{:keys [result]} (open-pr! worktree artifact)
+                sha              (on-origin repo)]
+            (is (dag/ok? result) (pr-str result))
+            (is (= sha (get-in result [:data :pr/head-sha])))
+            (is (= base (git! remote "show" "-s" "--format=%P" sha)))
+            (is (= ["a.txt" "new/b.txt"] (git-lines remote "diff" "--name-only" base sha)))
+            (is (= "changed" (git! remote "show" (str sha ":a.txt"))))
+            (is (str/includes? (git! remote "show" "-s" "--format=%B" sha) (:task/title task)))))))))
+
+(deftest ^{:stratum 2} files-a-gate-refuses-open-no-pr-test
+  (testing "given a file with a credential → no PR is opened, origin gets no branch, and the error does not repeat it"
+    (with-base
+      (fn [{:keys [worktree] :as repo}]
+        (let [{:keys [result] :as opened}
+              (open-pr! worktree {:code/files [{:path "b.txt" :content (str fake-credential "\n") :action :create}]})]
+          (is (= :fix-rejected (refused opened)))
+          (is (nil? (on-origin repo)))
+          (is (not (str/includes? (pr-str result) fake-credential))))))))
+
+(deftest ^{:stratum 2} commits-origin-lacks-open-no-pr-test
+  (testing "given a HEAD with a commit the base branch lacks on origin → no PR is opened, and the error names the commit"
+    (with-base
+      (fn [{:keys [worktree] :as repo}]
+        (let [extra                       (commit-text! worktree "unpublished\n")
+              {:keys [result] :as opened} (open-pr! worktree artifact)]
+          (is (= :unpublished-commits (refused opened)))
+          (is (str/includes? (get-in result [:error :message]) extra))
+          (is (nil? (on-origin repo)))
+          (is (not (fs/exists? (fs/path worktree "new" "b.txt")))))))))
+
+(deftest ^{:stratum 2} a-false-local-record-of-origin-opens-no-pr-test
+  (testing "given a commit origin lacks, and a process that records it as origin's base branch once that is fetched → the push fails, and origin gets no branch"
+    (with-base
+      (fn [{:keys [worktree] :as repo}]
+        (let [extra  (commit-text! worktree "unpublished\n")
+              create release/create-branch!]
+          (with-redefs [release/create-branch! (fn [& args]
+                                                 (let [result (apply create args)]
+                                                   (git! worktree "update-ref" (str "refs/remotes/origin/" base-branch) extra)
+                                                   result))]
+            (is (= :push-failed (refused (open-pr! worktree artifact))))
+            (is (nil? (on-origin repo)))))))))
+
+(deftest ^{:stratum 2} a-staged-file-of-another-writer-opens-no-pr-test
+  (testing "given a file someone else staged → no PR is opened, and that file is still staged"
+    (with-base
+      (fn [{:keys [worktree] :as repo}]
+        (spit (str (fs/path worktree "staged.txt")) "not the agent's\n")
+        (git! worktree "add" "staged.txt")
+        (is (= :stage-failed (refused (open-pr! worktree artifact))))
+        (is (nil? (on-origin repo)))
+        (is (= ["staged.txt"] (git-lines worktree "diff" "--cached" "--name-only")))))))
+
+(deftest ^{:stratum 2} a-branch-origin-already-has-is-left-alone-test
+  (testing "given origin already has the PR's branch → the push is refused, and that branch stays"
+    (with-base
+      (fn [{:keys [worktree remote] :as repo}]
+        (let [taken (git! worktree "rev-parse" "HEAD")]
+          (git! worktree "push" "-q" remote (str taken ":refs/heads/" pr-branch))
+          (is (= :push-failed (refused (open-pr! worktree artifact))))
+          (is (= taken (on-origin repo))))))))
+
+(deftest ^{:stratum 2} a-hook-in-the-config-opens-no-pr-test
+  (testing "given a hook that the checkout's config defines → no PR is opened, no git command of the commit ran the hook, and no file is written"
+    (with-base
+      (fn [{:keys [base worktree] :as repo}]
+        (let [marker (str (fs/path base "hook-ran"))]
+          (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
+          (git! worktree "config" "hook.marker.event" "post-index-change")
+          (is (= :push-failed (refused (open-pr! worktree artifact))))
+          (is (not (fs/exists? marker)))
+          (is (nil? (on-origin repo)))
+          (is (not (fs/exists? (fs/path worktree "new" "b.txt")))))))))
+
+(deftest ^{:stratum 2} no-commit-or-push-hook-runs-test
+  (testing "given hooks for a commit and a push in the checkout → none runs"
+    (with-base
+      (fn [{:keys [base worktree]}]
+        (let [marker (str (fs/path base "hook-ran"))]
+          (doseq [hook ["pre-commit" "prepare-commit-msg" "post-commit" "pre-push"]]
+            (marker-script! (fs/path worktree ".git" "hooks" hook) marker))
+          (is (dag/ok? (:result (open-pr! worktree artifact))))
+          (is (not (fs/exists? marker))))))))
