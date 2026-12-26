@@ -119,10 +119,13 @@ read the others whole before changing them.
       and `read-through` serves it as the current file.
    2. mcp-context-server's `load-cache!` keeps an entry of the cross-phase
       cache only when it matches the file on disk at load
-      (`matches-disk?`): the path resolves under the source root, the file
-      exists, and its content, read as `read-through` reads it, equals the
-      cached body. Every other persisted entry is dropped, and a kept one
-      gets the file's current mtime. `save-cache!` no longer writes
+      (`matches-disk?`): the path resolves under the source root (by
+      canonical path, so a link out of it is refused), the file exists,
+      and its bytes are the cached body in UTF-8. The check reads at most
+      one byte past the body's length, so an entry for a large file costs
+      the load no more than its cached body. Every other persisted entry,
+      one with no content included, is dropped, and a kept one gets the
+      file's current mtime. `save-cache!` no longer writes
       mtimes, and `load-cache!` no longer reads them.
       So a body an earlier phase cut is read whole, a file changed since is
       read again, and a path with no file is not served. Seeded entries
@@ -132,13 +135,15 @@ read the others whole before changing them.
       reads the run's worktree since #3433, merged into this branch;
       before it, the whole file would have come from the user's checkout.
    4. tool-policy.edn adds `.miniforge/context-cache.edn` to
-      `:tool/protected-paths` and `:opencode/edit-deny`, and `.miniforge`
-      with `.miniforge/context-cache.edn` to `:tool/managed-config-paths`,
-      as `.claude` and its files are listed. A session's file tools then
-      refuse the cache file, and Cursor's deny rules cover it. This is
-      defense in depth: the check at load (item 5.2) is what keeps an
-      entry from being served unless it matches its file. The rest of
-      `.miniforge/` stays editable.
+      `:tool/protected-paths`, `:opencode/edit-deny` and the
+      `:bash/deny-patterns` entry for agent config, and `.miniforge` with
+      `.miniforge/context-cache.edn` to `:tool/managed-config-paths`, as
+      `.claude` and its files are listed. A session's file tools and shell
+      commands then refuse the cache file, OpenCode's edit rules deny it,
+      and Cursor's deny rules cover it. This is defense in depth: the
+      check at load (item 5.2) is what keeps an entry from being served
+      unless it matches its file. The rest of `.miniforge/` stays
+      editable.
 6. The agent catalog gets the three bail messages,
    `:implementer/context-overflow-after-shed`,
    `:implementer/context-overflow-unshed` and
@@ -293,37 +298,66 @@ What the implement phase does with the bail, unchanged here:
       that differs from the file, at the file's mtime, is read from the
       file, as are one with no stored mtime, one with no content, and one
       with other content at a later mtime than the file, as a cache
-      written before this change can hold. One equal to the file is served from
-      the cache; stored at a later mtime, it is read again once the file
-      changes after load. A persisted path with no file is not cached, and
-      its read fails. The three tests take 67.2, 20.1 and 6.1 ms.
-   2. `prompts_test.clj`: no implementer text says every file is given
+      written before this change can hold; each is dropped at load. One
+      equal to the file is served from the cache; stored at a later mtime,
+      it is read again once the file changes after load. A persisted path
+      with no file is not cached, and its read fails. A persisted 4-byte
+      body of a 64 KiB file is dropped, and the load reads 5 bytes of the
+      file. An entry with no content does not stop the load serving one
+      beside it that equals its file. A persisted entry whose path is a
+      link out of the source root, equal to its target, is dropped, and
+      the load reads nothing through it. The five tests take 7.1, 5.3,
+      6.1, 10.8 and 2.1 ms.
+   2. `tool_policy_test.clj`: the hook refuses a Write, an Edit and a
+      `context_write` of `.miniforge/context-cache.edn`, and two shell
+      commands that write it, and allows a shell write of another
+      `.miniforge` file; OpenCode's edit rules deny the cache file. 0.3
+      ms. `artifact_session_test.clj`: Cursor's deny rules cover the cache
+      file in each spelling, 174 rules in all, and add none for
+      `.miniforge/` as a whole.
+   3. `prompts_test.clj`: no implementer text says every file is given
       in full; the prompt has a truncated or listed file read whole
       before a change, and lets that read come before the first write;
       the list it names is the one `context-budget/manifest-header`
       heads. 0.9 ms.
-   3. Through the shared JVM lock, before and after the mutants: the
-      mcp-context-server cache, additional and confinement tests, the
-      artifact-session, capsule, capsule-workdir, extended and
-      capsule-files tests, prompts, planner, tester, tester-workdir,
-      implementer, implementer extended, session-check and budget tests:
-      288 tests, 1429 assertions, 0 failures. The two project cache tests
-      (91.2 and 39.3 ms) with the window-load, context-read-root and
-      codex-session tests: 7 tests, 35 assertions, 0 failures.
-   4. 9 more mutants, each written to disk, its namespaces reloaded, its
+   4. Through the shared JVM lock: the mcp-context-server cache,
+      additional and confinement tests, the artifact-session, capsule,
+      capsule-workdir, extended, cursor-deny and capsule-files tests, the
+      Claude hook settings, hook end-to-end, tool-policy and releaser
+      tests, prompts, planner, tester, tester-workdir, implementer,
+      implementer extended, session-check and budget tests, and llm's
+      args-fn test: 366 tests, 1898 assertions, 0 failures. The two
+      project cache tests (63.1 and 28.2 ms) with the window-load,
+      context-read-root and codex-session tests: 7 tests, 35 assertions,
+      0 failures. After the check at load was bounded, the three
+      mcp-context-server namespaces: 57 tests, 180 assertions, 0
+      failures.
+   5. 19 more mutants, each written to disk, its namespaces reloaded, its
       tests run, and restored. All were killed:
       1. `load-cache!` keeping a persisted entry that differs from the
          file, against the context server's test and again against the
          project test.
       2. `load-cache!` keeping a persisted entry's stored mtime.
-      3. The session caching the truncated bodies as well.
-      4. The prompt saying again that every file is given in full.
-      5. The prompt dropping the read before a change.
-      6. The turn budget without the exception for those reads.
-      7. The prompt naming a list the manifest header does not head.
-      8. The manifest header reworded away from the prompt's name for it.
+      3. `load-cache!` keeping a persisted entry with no content.
+      4. The session caching the truncated bodies as well.
+      5. The protected-path pattern no longer matching the cache file.
+      6. OpenCode's edit rule for the cache file removed.
+      7. The cache file removed from the managed config paths.
+      8. The shell pattern without the cache file.
+      9. `matches-disk?` reading the whole file.
+      10. `matches-disk?` reading the whole file with `slurp`, as before
+          its read was bounded.
+      11. `matches-disk?` without its check that an entry has content.
+      12. `matches-disk?` reading a persisted path as given, not through
+          `state/resolve-source-path`.
+      13. `load-cache!` not resolving persisted paths at all.
+      14. The prompt saying again that every file is given in full.
+      15. The prompt dropping the read before a change.
+      16. The turn budget without the exception for those reads.
+      17. The prompt naming a list the manifest header does not head.
+      18. The manifest header reworded away from the prompt's name for it.
       The last five ran in the earlier run; the prompt has not changed
-      since.
+      since. Mutants 1 and 3 ran again against the bounded read.
 8. `bb test:graalvm` passes.
 9. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.
@@ -343,14 +377,15 @@ at startup.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 624 of 600 lines; the last 139 fix two review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: 718 of 600 lines; the last 233 fix two review findings in this PR's own change.
 
-1. `bb pr-budget` counts 624 reportable lines. Before the two later
+1. `bb pr-budget` counts 718 reportable lines. Before the two later
    review threads the PR had 485.
-2. The 139 lines are the check at load of what an earlier phase cached
-   (Changes in Detail, item 5), with its tests in the context server and
-   projects/miniforge, and the implementer prompt's re-read rule (item
-   9), with its test. Both fix
+2. The 233 lines are the check at load of what an earlier phase cached
+   and the tool policy's refusal of the cache file (Changes in Detail,
+   items 5.2 and 5.4), with their tests in the context server, the agent
+   and projects/miniforge, and the implementer prompt's re-read rule
+   (item 9), with its test. Both fix
    defects in this PR's own change: without them the implementer could
    still read a cut body as the whole file, and its prompt told it not to
    read the files a shed left out. A separate PR would merge this one

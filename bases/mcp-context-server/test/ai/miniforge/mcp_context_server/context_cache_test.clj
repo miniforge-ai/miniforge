@@ -230,6 +230,18 @@
 
 (defn- ^{:stratum 0} a-day-ahead [_] (+ (System/currentTimeMillis) 86400000))
 
+(def ^{:stratum 0} ^:private large-file-bytes 65536)
+
+(defn- ^{:stratum 0} counting-stream
+  "`in`, adding to the atom `counter` each byte read through it."
+  [^java.io.InputStream in counter]
+  (proxy [java.io.FilterInputStream] [in]
+    (read
+      ([] (let [b (proxy-super read)] (when (<= 0 b) (swap! counter inc)) b))
+      ([buf] (.read ^java.io.InputStream this buf 0 (alength ^bytes buf)))
+      ([buf off len]
+       (let [n (proxy-super read buf off len)] (when (pos? n) (swap! counter + n)) n)))))
+
 (defn- ^{:stratum 0} read-after-load
   "Load the cache for source root `dir` with no seed, then `context_read` `path`."
   [dir path]
@@ -237,6 +249,17 @@
   (cache/handle-context-read {"path" path}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} bytes-read-by-load
+  "Load the cache for source root `dir` with no seed, and return how many
+   bytes the load read through `io/input-stream`."
+  [dir]
+  (let [counter           (atom 0)
+        real-input-stream io/input-stream]
+    (with-redefs [io/input-stream (fn [x & opts]
+                                    (counting-stream (apply real-input-stream x opts) counter))]
+      (cache/load-cache! (str dir "/no-prepop") dir))
+    @counter))
 
 (defn- ^{:stratum 1} persist-entry!
   "Under `dir`, write `disk` to `path` (no file when nil) and the
@@ -509,6 +532,25 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-a-persisted-link-out-of-the-source-root-is-dropped-at-load
+  (testing "given a persisted entry whose path is a link out of the source root, equal to its target → dropped, and load reads nothing through it"
+    (with-temp-dir
+      (fn [outside]
+        (with-temp-dir
+          (fn [dir]
+            (let [target (io/file outside "secret.txt")
+                  link   (io/file dir "src" "link.txt")
+                  path   (str link)
+                  stored (io/file dir ".miniforge" cache-file-name)]
+              (spit target "outside")
+              (io/make-parents link)
+              (java.nio.file.Files/createSymbolicLink
+               (.toPath link) (.toPath target) (make-array java.nio.file.attribute.FileAttribute 0))
+              (io/make-parents stored)
+              (spit stored (pr-str {:files {path "outside"}}))
+              (is (zero? (bytes-read-by-load dir)))
+              (is (not (contains? (:files @cache/cache-state) path))))))))))
+
 (deftest ^{:stratum 2} test-a-persisted-entry-unlike-the-file-is-read-from-disk
   (doseq [[given cached mtime-of]
           [["a body that differs from the file, at the file's mtime" "head" disk-mtime]
@@ -530,6 +572,14 @@
         (persist-entry! dir "src/a.clj" "same" "same" disk-mtime)
         (is (= "same" (read-text (read-after-load dir "src/a.clj"))))
         (is (= :cache (:source (last (:reads @cache/cache-state))))))))
+  (testing "given a persisted entry with no content beside one equal to its file → the equal one is still served"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/a.clj" "same" "same" (constantly nil))
+        (let [stored (io/file dir ".miniforge" cache-file-name)]
+          (spit stored (pr-str (assoc-in (edn/read-string (slurp stored)) [:files "src/b.clj"] nil))))
+        (is (= "same" (read-text (read-after-load dir "src/a.clj"))))
+        (is (= :cache (:source (last (:reads @cache/cache-state))))))))
   (testing "given an entry equal to the file at a later stored mtime, and the file changed after load → the changed file"
     (with-temp-dir
       (fn [dir]
@@ -539,6 +589,15 @@
           (spit f "new")
           (is (.setLastModified f (+ (System/currentTimeMillis) 60000)) "precondition"))
         (is (= "new" (read-text (cache/handle-context-read {"path" "src/a.clj"}))))))))
+
+(deftest ^{:stratum 2} test-the-load-reads-a-file-only-to-its-cached-length
+  (testing "given a persisted 4-byte body of a 64 KiB file → load reads 5 bytes of it and drops the entry"
+    (with-temp-dir
+      (fn [dir]
+        (persist-entry! dir "src/big.clj" (apply str "head" (repeat large-file-bytes \x))
+                        "head" (constantly nil))
+        (is (= 5 (bytes-read-by-load dir)))
+        (is (not (contains? (:files @cache/cache-state) "src/big.clj")))))))
 
 (deftest ^{:stratum 2} test-a-persisted-path-with-no-file-is-not-served
   (testing "given a persisted entry whose file does not exist → not cached, and the read fails"

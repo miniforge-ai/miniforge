@@ -45,13 +45,19 @@
 
 (defn- ^{:stratum 0} matches-disk?
   "True when a persisted `[path content]` entry is the file on disk: the
-   path resolves under source-root to a readable file whose content, read
-   as `read-through` reads it, equals `content`."
+   path resolves under source-root to a readable file whose bytes are
+   `content` in UTF-8. Reads at most one byte more than `content`, so a
+   large file costs the load no more than its cached body."
   [[path content]]
   (boolean
-   (when-let [resolved (state/resolve-source-path path)]
-     (let [f (io/file resolved)]
-       (and (.isFile f) (.canRead f) (= content (slurp resolved)))))))
+   (when-let [resolved (and (string? content) (state/resolve-source-path path))]
+     (let [f    (io/file resolved)
+           body (.getBytes ^String content "UTF-8")]
+       (and (.isFile f) (.canRead f)
+            (java.util.Arrays/equals
+             body
+             ^bytes (with-open [^java.io.InputStream in (io/input-stream f)]
+                      (.readNBytes in (int (inc (alength body)))))))))))
 
 (defn ^{:stratum 0} within-write-root?
   "True when the resolved target canonicalizes to a path inside write-root.
