@@ -56,6 +56,16 @@
     (let [host (.toLowerCase ^String host java.util.Locale/ROOT)]
       [host (str "https://" host "/" path)])))
 
+(defn ^{:stratum 0} authority-host
+  "The lowercased host of URL, a URL with a scheme, as RFC 3986 reads it:
+   its authority ends at the first /, ? or #, and at a \\, as WHATWG URL
+   parsing reads one, and its host follows the authority's last @, up to
+   a :port. nil for a URL with no scheme."
+  [url]
+  (when-let [[_ authority] (re-find #"^[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\]*)" (str url))]
+    (let [host (subs authority (inc (or (str/last-index-of authority "@") -1)))]
+      (.toLowerCase ^String (str/replace host #":\d*$" "") java.util.Locale/ROOT))))
+
 (defn ^{:stratum 0} inherited-env-config?
   "True when `env`, the environment the retry would start from, already
    carries git config (GIT_CONFIG_COUNT or GIT_CONFIG_PARAMETERS). The
@@ -107,13 +117,19 @@
 (defn ^{:stratum 1} url-host
   "The lowercased host of URL, for a form `https-url` reads and for an
    scp-like `host:path` with no user and a host of two or more characters
-   (one letter is a Windows drive), or nil: for any other form, and for a
-   host with characters a DNS name does not have, since gh is given it as
-   an argument."
+   (one letter is a Windows drive), or nil: for any other form, for a host
+   with characters a DNS name does not have, since gh is given it as an
+   argument, and for a URL with a scheme whose host `https-url` and
+   `authority-host` read differently, as when a ?, # or \\ comes before an
+   @."
   [url]
-  (let [host (or (first (https-url url))
-                 (when-let [[_ scp-host] (re-matches #"([^@/:\\]{2,}):(?!//).+" (str url))]
-                   (.toLowerCase ^String scp-host java.util.Locale/ROOT)))]
+  (let [[https-host] (https-url url)
+        authority    (authority-host url)
+        host (cond
+               authority  (when (= https-host authority) https-host)
+               https-host https-host
+               :else (when-let [[_ scp-host] (re-matches #"([^@/:\\]{2,}):(?!//).+" (str url))]
+                       (.toLowerCase ^String scp-host java.util.Locale/ROOT)))]
     (when (and host (re-matches #"[a-z0-9][a-z0-9.-]*" host)) host)))
 
 (defn ^{:stratum 1} retry-plan

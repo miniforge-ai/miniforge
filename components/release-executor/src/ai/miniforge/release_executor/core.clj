@@ -473,7 +473,8 @@
    :pr-host and no token.
 
    A token that is an anomaly, as the release phase gives a refused one,
-   fails the release with its type and text when it would be kept, and
+   fails the release with its text and its :type, else the anomaly's own
+   type, when it would be kept, and
    is dropped otherwise. Each read is bounded by
    `git/config-list-timeout-ms`, on the host and in the sandbox, and one
    stopped at that deadline or interrupted fails the release.
@@ -512,7 +513,7 @@
         (dissoc (assoc state :pr-host host) :github-token)
 
         (anomaly/anomaly? token)
-        (fail state (get-in token [:anomaly/data :type] :release/token-unresolved) (:anomaly/message token))
+        (fail state (or (get-in token [:anomaly/data :type]) (:anomaly/type token)) (:anomaly/message token))
 
         :else
         (assoc state :pr-host host)))))

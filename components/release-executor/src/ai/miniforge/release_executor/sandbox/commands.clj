@@ -44,7 +44,9 @@
    :timed-out? true when the runtime stopped the command at its deadline
    (exit 124, coreutils timeout(1)'s convention), or :interrupted? true
    when it was interrupted (exit 130, or the executor's :exec-interrupted):
-   either way it may have taken effect.
+   either way it may have taken effect. A Kubernetes pod lookup the
+   deadline or an interrupt stopped (:pod-timeout, :pod-interrupted) is
+   marked the same way.
    Optional opts map is merged with {:capture-output? true} and
    forwarded to the executor (supports :env, :timeout-ms, :workdir)."
   ([executor env-id command] (exec! executor env-id command {}))
@@ -59,10 +61,11 @@
                                  (cond-> {:output (str/trim (or stdout ""))}
                                    (= 124 exit-code) (assoc :timed-out? true)
                                    (= 130 exit-code) (assoc :interrupted? true)))))
-       (result/shell-failure (str "Executor error: " (:error r))
-                             (cond-> {:output ""}
-                               (= :exec-interrupted (get-in r [:error :code]))
-                               (assoc :interrupted? true)))))))
+       (let [code (get-in r [:error :code])]
+         (result/shell-failure (str "Executor error: " (:error r))
+                               (cond-> {:output ""}
+                                 (= :pod-timeout code)                       (assoc :timed-out? true)
+                                 (#{:exec-interrupted :pod-interrupted} code) (assoc :interrupted? true))))))))
 
 (defn ^{:stratum 0} token-auth-env
   "Environment for one push that authenticates to GitHub with `token`, or

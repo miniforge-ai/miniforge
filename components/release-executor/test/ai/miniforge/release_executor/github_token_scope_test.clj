@@ -116,20 +116,24 @@
    unless CREATE-PR? is false. REMOTES is the `git remote -v` output,
    origin's URL for fetch and push when not given; URL-EXIT and
    LISTING-EXIT, when given, the exit codes of the origin read and the
-   listing; AUTH-EXIT that of gh's login check. Returns the state and
-   each [command opts] the executor ran."
-  [origin-url & {:keys [github-token create-pr? remotes url-exit listing-exit auth-exit]
+   listing, and URL-ERROR and LISTING-ERROR the executor error codes
+   they fail with instead; AUTH-EXIT that of gh's login check. Returns
+   the state and each [command opts] the executor ran."
+  [origin-url & {:keys [github-token create-pr? remotes url-exit listing-exit url-error listing-error auth-exit]
                  :or {github-token token create-pr? true listing-exit 0 auth-exit 0}}]
   (let [calls   (atom [])
         replies {"git remote get-url origin" {:exit-code (or url-exit (if origin-url 0 2))
                                               :stdout (str origin-url "\n") :stderr ""}
                  "git remote -v"             {:exit-code listing-exit :stderr ""
                                               :stdout (or remotes (format origin-listing origin-url origin-url))}}
+        errors  {"git remote get-url origin" url-error "git remote -v" listing-error}
         exec    (reify dag/TaskExecutor
                   (executor-type [_] :mock)
                   (execute! [_ _env-id command opts]
                     (swap! calls conj [(str command) opts])
-                    (dag/ok (get replies (str command) {:exit-code auth-exit :stdout "Logged in" :stderr ""}))))
+                    (if-let [code (get errors (str command))]
+                      (dag/err code (name code))
+                      (dag/ok (get replies (str command) {:exit-code auth-exit :stdout "Logged in" :stderr ""})))))
         state (-> {:executor exec :environment-id "env" :worktree-path "/tmp/wt"
                    :create-pr? create-pr? :github-token github-token}
                   core/step-validate-inputs
@@ -236,10 +240,13 @@
 
 (deftest ^{:stratum 2} test-an-origin-with-no-host-gets-no-token
   (testing "given no origin, a local path, a Windows drive path, file://, https
-            on another port, or a host a DNS name cannot be → no token, no
-            :pr-host, and gh's login checked unscoped with no token"
+            on another port, a host a DNS name cannot be, or an https URL whose
+            ?, # or \\ comes before an @github.com → no token, no :pr-host, and
+            gh's login checked unscoped with no token"
     (doseq [url [nil "/srv/repo.git" "C:/srv/repo.git" "file:///srv/repo.git"
-                 "https://github.com:8443/o/r.git" "git@github.com;x:o/r.git"]]
+                 "https://github.com:8443/o/r.git" "git@github.com;x:o/r.git"
+                 "https://tenant.ghe.com?x=@github.com/o/r.git" "https://tenant.ghe.com#@github.com/o/r.git"
+                 "https://tenant.ghe.com\\@github.com/o/r.git"]]
       (let [[state calls] (sandbox-release url)
             [command opts] (auth-call calls)]
         (is (nil? (:github-token state)) (pr-str url))
@@ -272,6 +279,15 @@
         (is (nil? (:github-token state)) (pr-str url))
         (is (some? argv) (pr-str url))
         (is (nil? (:extra-env opts)) (pr-str url))))))
+
+(deftest ^{:stratum 2} test-a-token-anomaly-with-no-type-of-its-own-fails-with-the-anomaly-s-type
+  (testing "given a token anomaly whose data has no :type and a github.com origin →
+            the release fails with the anomaly's own type and its text"
+    (let [busy (anomaly/anomaly :unavailable "The token source is busy" {})]
+      (let [[state] (sandbox-release github-origin :github-token busy)]
+        (is (= {:type :unavailable :message "The token source is busy"} (:failure state))))
+      (let [[state] (host-release github-origin :github-token busy)]
+        (is (= {:type :unavailable :message "The token source is busy"} (:failure state)))))))
 
 (deftest ^{:stratum 2} test-a-pr-release-with-no-token-checks-its-origins-login
   (testing "given a PR to open, no token and a GitHub Enterprise Server origin →
@@ -365,6 +381,14 @@
       (let [[state calls] (sandbox-release github-origin read exit)]
         (is (= :origin-read-stopped (get-in state [:failure :type])) (pr-str read exit))
         (is (nil? (auth-call calls)) (pr-str read exit)))))
+  (testing "given a sandbox read of origin's URL or of the listing whose pod lookup
+            hit its deadline or was interrupted → the release fails, and gh is
+            not checked"
+    (doseq [code [:pod-timeout :pod-interrupted]
+            read [:url-error :listing-error]]
+      (let [[state calls] (sandbox-release github-origin read code)]
+        (is (= :origin-read-stopped (get-in state [:failure :type])) (pr-str read code))
+        (is (nil? (auth-call calls)) (pr-str read code)))))
   (testing "given a host read of the listing stopped → the release fails, and gh
             is not checked"
     (doseq [stop [:timed-out? :interrupted?]]

@@ -14,8 +14,8 @@ remote of the checkout, as `git remote -v` lists them. The release
 executor's scope step, `step-scope-github-token`, runs first after the
 input check in each release entry point. It reads origin's URL, then,
 for a github.com origin with a token, the listing, and drops the token
-for any other host, or for an origin whose host it cannot read; gh then
-authenticates as it does on its own. Every command that carries the
+for any other host, or for an origin whose host it cannot read or
+reads two ways; gh then authenticates as it does on its own. Every command that carries the
 token runs with `GH_REPO` set empty, which gh reads as unset, so gh
 picks the PR's repository among the checkout's remotes, all on
 github.com. `gh auth status` checks origin's host alone (`--hostname`)
@@ -80,13 +80,13 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `development/test/test_runner_test.clj` | `integration-classpath-roots`, the `:integration` paths the commit hook's test expects, adds the same path. |
 | `release_test_support.clj` | New `with-no-host-token` fixture: `config/resolve-token` returns nil, so a test does not read this host's token chain. |
 | `release_checking_commits_test.clj`, `release_committed_work_test.clj`, `release_file_scan_test.clj`, `release_resume_base_test.clj` | Use `with-no-host-token` for each test. |
-| `release_executor/push_auth.clj` | New `url-host`: the lowercased host of a URL `https-url` reads, or of an scp-like `host:path` with no user, or nil, also for a host with characters a DNS name does not have and for a one-letter host (a Windows drive). New `login-host`: github.com for `ssh.github.com`. New `remote-urls`: the URLs of `git remote -v` output. New `token-env`: `GH_TOKEN`, and `GH_REPO` set empty. |
-| `release_executor/core.clj` | New `step-scope-github-token`, first after `step-validate-inputs` in `prepare-release`: given a token, it reads origin's URL and, for a github.com origin, `git remote -v` (through `read-origin`, under `git/config-list-timeout-ms`, on the host and in the sandbox), sets `:pr-host` (`login-host` of origin's host), and drops `:github-token` unless origin's host and every listed URL are github.com. For a kept token an anomaly fails the release with its type and text. A read stopped at its deadline or interrupted fails the release as `:origin-read-stopped`. `gh-exec-opts` builds its env with `token-env`. `step-check-gh-auth` passes `:pr-host` on; for a host other than github.com its failure's hint is `:gh/auth-login-host-hint`. |
+| `release_executor/push_auth.clj` | New `url-host`: the lowercased host of a URL `https-url` reads, or of an scp-like `host:path` with no user, or nil, also for a host with characters a DNS name does not have, for a one-letter host (a Windows drive), and for a URL with a scheme whose host `https-url` and `authority-host` read differently. New `authority-host`: a URL's host as RFC 3986 reads it, the authority ending at the first `/`, `?`, `#` or `\`. New `login-host`: github.com for `ssh.github.com`. New `remote-urls`: the URLs of `git remote -v` output. New `token-env`: `GH_TOKEN`, and `GH_REPO` set empty. |
+| `release_executor/core.clj` | New `step-scope-github-token`, first after `step-validate-inputs` in `prepare-release`: given a token, it reads origin's URL and, for a github.com origin, `git remote -v` (through `read-origin`, under `git/config-list-timeout-ms`, on the host and in the sandbox), sets `:pr-host` (`login-host` of origin's host), and drops `:github-token` unless origin's host and every listed URL are github.com. For a kept token an anomaly fails the release with its text and its data's `:type`, else its `:anomaly/type`. A read stopped at its deadline or interrupted fails the release as `:origin-read-stopped`. `gh-exec-opts` builds its env with `token-env`. `step-check-gh-auth` passes `:pr-host` on; for a host other than github.com its failure's hint is `:gh/auth-login-host-hint`. |
 | `release-executor/messages/en-US.edn` | `:gh/auth-login-host-hint`: `gh auth login --hostname <host>`, and `GH_HOST` for a login from `GH_ENTERPRISE_TOKEN` alone. |
 | `release_executor/pipeline.clj` | `execute-release-phase` and `publish-release` run `core/step-scope-github-token` after `core/step-validate-inputs`. PR #3401 moved them here from `core.clj`. |
 | `release_executor/publication.clj` | `publish-committed-release` runs `step-scope-github-token` too. |
-| `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. `git/gh-shell-opts` builds its env with `token-env`. |
-| `github_token_scope_test.clj` | New: github.com, `*.ghe.com`, GitHub Enterprise Server and hostless origins, on the host and in the sandbox; a refused token, by origin; a release with no token; a stopped read; and the scope step's place in each release entry point. The remote listing: a fork, a remote or pushurl on another host, a stopped listing; the cleared `GH_REPO`; an `ssh.github.com` origin; the hint for another host. |
+| `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. `git/gh-shell-opts` builds its env with `token-env`. `sandbox/exec!` marks an executor error `:pod-timeout` `:timed-out?` and `:pod-interrupted` `:interrupted?`. |
+| `github_token_scope_test.clj` | New: github.com, `*.ghe.com`, GitHub Enterprise Server and hostless origins, on the host and in the sandbox; a refused token, by origin; a release with no token; a stopped read; and the scope step's place in each release entry point. The remote listing: a fork, a remote or pushurl on another host, a stopped listing; the cleared `GH_REPO`; an `ssh.github.com` origin; the hint for another host; a `?`, `#` or `\` before an `@github.com`; a pod lookup stopped during a read; an anomaly with no `:type` in its data. |
 | `core_sandbox_test.clj`, `step_update_pr_body_test.clj` | The token env they check includes `GH_REPO` set empty; the two tests are renamed to `test-gh-exec-opts-carry-the-token-with-gh-repo-cleared` and `test-the-pr-body-update-carries-the-token-env`. |
 | `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, the cleared `GH_REPO`, and `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`. |
 
@@ -243,6 +243,25 @@ Copilot's review of e5dee03706:
 4. Thread 5058717442: an scp-like origin with no user,
    `github.com:o/r.git`, had no host, so it lost the token. `url-host`
    reads that form; the push retry's `https-url` does not change.
+
+Copilot's review of 58697a295d:
+
+1. Thread 5059547537: `https-url`'s user pattern, `[^@/]+@`, also
+   matched `?`, `#` and `\`, so `https://tenant.ghe.com?x=@github.com/o/r.git`
+   read as github.com. curl and gh take its host from the authority,
+   which ends at the `?`. `url-host` now also reads a URL with a scheme
+   through `authority-host`, and gives no host when the two readings
+   differ. scp-style addresses keep their own pattern.
+2. Thread 5059547552: a Kubernetes pod lookup that hit the call's
+   deadline returned `:pod-timeout`, and an interrupted one
+   `:pod-interrupted`. `sandbox/exec!` set no stop flag for either, so
+   the scope step read a stopped origin read as an unreadable origin
+   and went on. It now marks them `:timed-out?` and `:interrupted?`,
+   and the release fails as `:origin-read-stopped`.
+3. Thread 5059547559: a kept anomaly token with no `:type` in its data
+   failed the release as `:release/token-unresolved`, not its own type.
+   It now fails with `:anomaly/type` then, and the fallback keyword is
+   gone.
 
 ### Size
 
