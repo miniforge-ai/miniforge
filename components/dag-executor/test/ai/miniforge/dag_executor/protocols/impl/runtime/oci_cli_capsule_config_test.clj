@@ -236,10 +236,11 @@
         (is (= "never" (lock "protocol.allow")) url)))))
 
 (deftest ^{:stratum 1} test-the-listing-and-a-credentialed-command-find-programs-only-on-the-trusted-path
-  (testing "given a command env whose PATH starts with a workspace directory → the listing and the
-            command both run with the trusted PATH"
+  (testing "given a command env whose PATH starts with a workspace directory → the listing, git's
+            repository check and the command all run with the trusted PATH"
     (let [env {"GH_TOKEN" planted "PATH" "/workspace/bin:/usr/bin"}]
       (is (= trusted-path (get-in (cc/listing-opts {:env env} "/workspace") [:env "PATH"])))
+      (is (= trusted-path (get-in (cc/probe-opts {:env env} "/workspace/sub") [:env "PATH"])))
       (is (= trusted-path (get (cc/locked-env env "https://h/o/r.git" (delay 0)) "PATH"))))))
 
 (deftest ^{:stratum 1} test-a-credentialed-command-runs-ssh-with-no-config-file
