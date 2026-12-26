@@ -40,14 +40,14 @@
   "A `run-runtime-timed` that records each build's args and the context's
    files, and writes `iid-text` to the `--iidfile` path when given one. An
    `image inspect` finds an image when `present` holds true, and a build
-   first waits on `gate` when given one."
+   first waits up to 5 s on `gate` when given one."
   ([calls exit iid-text] (fake-build calls exit iid-text (atom true) nil))
   ([calls exit iid-text present gate]
    (fn [_timeout _descriptor & args]
      (if (= ["image" "inspect"] (take 2 args))
        {:exit (if @present 0 1) :out "" :err ""}
        (let [ctx (io/file (last args))]
-         (some-> gate deref)
+         (some-> gate (deref 5000 nil))
          (swap! calls conj {:args (vec args) :context (sort (map #(.getName ^java.io.File %) (.listFiles ctx)))})
          (when iid-text
            (spit (second (drop-while #(not= "--iidfile" %) args)) iid-text))
@@ -130,10 +130,10 @@
                   gateway-image/claim!      (fn [k kept build]
                                               (when (compare-and-set! first? true false)
                                                 (deliver paused true)
-                                                @resume)
+                                                (deref resume 5000 nil))
                                               (claim k kept build))]
       (let [slow (future (ensure! podman))]
-        @paused
+        (is (deref paused 5000 false) "the first caller paused at its claim")
         (is (= {:image id :built? true} (:data (ensure! podman))) "the other caller builds")
         (deliver resume true)
         (is (= {:image id :built? false} (:data (deref slow 5000 nil))) "the paused caller uses that id")
@@ -225,13 +225,15 @@
 
 (deftest ^{:stratum 1} test-a-build-stores-its-id-under-the-claim-lock
   ;; The build's thread is BLOCKED once it waits to enter the lock this
-  ;; test holds, so the check below runs after its attempt to store.
+  ;; test holds, so the check below runs after its attempt to store. The
+  ;; wait for that state is this file's one poll, bounded at 5000 reads a
+  ;; millisecond apart: no event signals a thread's state.
   (let [worker  (promise)
         proceed (promise)
         k       [:podman "podman" "fake-sha"]
         running (gateway-image/claim! k nil (fn []
                                              (deliver worker (Thread/currentThread))
-                                             @proceed
+                                             (deref proceed 5000 nil)
                                              (result/ok {:image id})))
         ^Thread w (deref worker 1000 nil)]
     (locking gateway-image/builds

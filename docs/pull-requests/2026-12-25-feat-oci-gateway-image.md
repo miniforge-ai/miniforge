@@ -107,6 +107,13 @@ name, so only the executor's build may be run. This PR therefore takes the image
    beside a running one, keying without the executable, letting a throwing build's exception escape, starting
    a build without checking for a newer entry, comparing entries by value, storing the entry outside the lock,
    letting a failed removal replace the build's result, and dropping the removal's message.
+7. Each of the follow-up commit's two mutants failed the tests: `task-runner-images` keeping `:gateway`, and
+   `ensure-image!` reusing an image found by name. The second first hung the test run for an hour:
+   `test-a-caller-paused-after-its-lookup-uses-the-build-that-ended-meanwhile` waited on its pause promise without a
+   bound, and under that mutant no caller reaches `claim!`. Every wait on a promise in `gateway-image-test` now
+   gives up after 5 s, so a wait that gives up fails its test. The one poll left, for the build thread's `BLOCKED`
+   state in the claim-lock test, is bounded at 5000 reads a millisecond apart, since no event signals a thread's
+   state.
 
 ## Deployment Plan
 
