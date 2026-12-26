@@ -113,6 +113,7 @@
 (defn ^{:stratum 2} listing [{:keys [now scope idle-refresh]} {:keys [environments nextCursor]}]
   (parts/page
    {:scope scope :title (t :nav/environments) :current :environments :refresh idle-refresh}
+   [:p [:a.button {:href "/catalog" :data-primary true} (t :verb/create)]]
    (cond
      (seq environments)
      [:table.environments

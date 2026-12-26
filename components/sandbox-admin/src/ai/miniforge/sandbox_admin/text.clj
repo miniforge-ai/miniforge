@@ -19,7 +19,8 @@
   "Words, times and amounts as the portal shows them. A state this version
    does not know reads as unknown, never as healthy."
   (:require
-   [ai.miniforge.messages.interface :as messages])
+   [ai.miniforge.messages.interface :as messages]
+   [clojure.string :as str])
   (:import
    [java.time Duration Instant]))
 
@@ -85,6 +86,15 @@
   "The tone of `value`; a value with no label in `group` is a warning."
   [group value]
   (if (known? (keyword (name group) (str value))) (get tones value :neutral) :warn))
+
+(defn ^{:stratum 2} duration
+  "All of `seconds`, for a length of time the person agrees to. An age or the
+   time left is rounded down instead."
+  [seconds]
+  (let [[parts] (reduce (fn [[parts left] [size unit]]
+                          [(cond-> parts (<= size left) (conj (t unit {:n (quot left size)}))) (rem left size)])
+                        [[] seconds] [[86400 :time/days] [3600 :time/hours] [60 :time/minutes] [1 :time/seconds]])]
+    (str/join " " parts)))
 
 (defn ^{:stratum 2} elapsed
   "Time from the reported `start` to the instant `end`."

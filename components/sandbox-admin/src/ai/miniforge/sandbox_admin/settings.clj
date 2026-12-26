@@ -16,9 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.settings
-  "How often pages refresh, how long a refresh may take and how old a reading
-   may be. The shipped values are in `portal.edn`; a deployment may override
-   any of them."
+  "How often pages refresh, how long a refresh may take, how old a reading may
+   be and how large a form. The shipped values are in `portal.edn`; a
+   deployment may override any of them."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]))
@@ -26,14 +26,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} Settings
-  "Each is at most a day. A browser timer longer than 24 days overflows and
+  "Each time is at most a day. A browser timer longer than 24 days overflows and
    fires at once, over and over."
   (let [seconds [:int {:min 1 :max 86400}]]
     [:map {:closed true}
      [:refresh/pending-seconds seconds]
      [:refresh/settled-seconds seconds]
      [:refresh/timeout-ms [:int {:min 1 :max 86400000}]]
-     [:observation/stale-after-seconds seconds]]))
+     [:observation/stale-after-seconds seconds]
+     [:form/max-bytes [:int {:min 1024 :max 1048576}]]]))
 
 (def ^{:private true :stratum 0} defaults
   (delay (:sandbox-admin/settings (edn/read-string (slurp (io/resource "config/sandbox-admin/portal.edn"))))))

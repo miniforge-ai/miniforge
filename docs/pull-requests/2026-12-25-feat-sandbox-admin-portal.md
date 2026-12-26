@@ -8,9 +8,9 @@
 
 ## Overview
 
-The first of three changes that add the Sandbox admin portal.
+The first of four changes that add the Sandbox admin portal.
 This one adds a server-rendered page that lists the environments a caller may see.
-The next adds environment and operation detail. The last adds launch, reset, clone, preview and release.
+The next adds environment and operation detail. The last two add launch, then reset, clone, preview and release.
 
 ## Motivation
 

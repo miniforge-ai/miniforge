@@ -24,15 +24,27 @@
 
 (defn ^{:stratum 0} answer [status body] {:status status :body body})
 
+(defn ^{:stratum 0} operation-id [n] (format "00000000-0000-4000-8000-%012d" n))
+
 (defn ^{:stratum 0} store
   "A service holding `environments`, a caller who may use project Apollo, and
    one environment that caller may not see."
   [& environments]
   (atom {:environments (into {"env-hidden" (assoc samples/environment :environmentId "env-hidden" :name "secret-name" :project samples/hidden-project)}
                              (map (juxt :environmentId identity)) environments)
-         :operations {} :calls [] :projects #{"p-apollo"}
-         :capabilities {:target {:name "test-target" :mode "local"} :tenant {:id "t-1" :name "Test tenant"} :operator {:name "Ada"}}}))
+         :operations {} :seen {} :calls [] :projects #{"p-apollo"} :plan samples/plan
+         :capabilities {:target {:name "test-target" :mode "local"} :tenant {:id "t-1" :name "Test tenant"} :operator {:id "u-ada" :name "Ada"}}}))
 
 (defn ^{:stratum 0} visible [{:keys [environments projects]} id]
   (let [env (get environments id)]
     (when (contains? projects (get-in env [:project :id])) env)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} admit
+  "Record an operation on `environment-id` and answer 202 with it."
+  [state action environment-id]
+  (let [id (operation-id (inc (count (:operations state))))
+        op (cond-> {:operationId id :action action :state "admitted" :requestedAt samples/now :changedAt samples/now}
+             environment-id (assoc :environmentId environment-id))]
+    [(assoc-in state [:operations id] op) (answer 202 {:operationId id})]))

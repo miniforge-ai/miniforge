@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.schema
-  "The field shapes shared by v1 responses."
+  "The field shapes shared by v1 responses and submitted forms."
   (:import
    [java.time Instant]
    [java.time.format DateTimeParseException]))
@@ -29,9 +29,13 @@
   (try (some? (Instant/parse text))
        (catch DateTimeParseException _ false)))
 
+(def ^{:stratum 0} Digest [:re #"\A[0-9a-f]{64}\z"])
+
 (def ^{:stratum 0} Cost
   "`amountUsd` is present only for a reported or estimated cost."
   [:map [:status :string] [:amountUsd {:optional true} number?]])
+
+(def ^{:stratum 0} Limits [:map [:cpuMillicores pos-int?] [:memoryMib pos-int?] [:storageMib pos-int?]])
 
 (def ^{:stratum 0} Data [:map [:kind :string] [:profile {:optional true} :string] [:seed {:optional true} int?]])
 

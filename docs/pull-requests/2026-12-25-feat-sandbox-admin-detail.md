@@ -8,7 +8,7 @@
 
 ## Overview
 
-The second of three changes that add the Sandbox admin portal.
+The second of four changes that add the Sandbox admin portal.
 An operator can open an environment from the list and follow an operation until it settles.
 
 ## Motivation
