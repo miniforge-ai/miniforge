@@ -77,13 +77,14 @@
    (`git-dir/hooks-disabled-args`) and return DAG result. Args are the
    trailing args after `git -C <repo>`. A relative `core.hooksPath` names
    a directory in a working tree, so a hook there can be PR content. No
-   variable that names another repository reaches git."
+   variable that names another repository reaches git, and it reads each
+   object as stored (`release/pinned-object-args`), not a replacement."
   [repo & args]
   (try
     (let [r (apply process/shell
-                   {:dir (str repo) :env (release/local-git-env)
+                   {:dir (str repo) :env (merge (release/local-git-env) release/pinned-object-env)
                     :out :string :err :string :continue true}
-                   "git" (concat git-dir/hooks-disabled-args ["-C" (str repo)] args))]
+                   "git" (concat release/pinned-object-args git-dir/hooks-disabled-args ["-C" (str repo)] args))]
       (if (zero? (:exit r))
         (dag/ok {:output (str/trim (:out r ""))})
         (dag/err :git-command-failed (str/trim (:err r ""))

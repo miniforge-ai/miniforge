@@ -151,11 +151,12 @@
   "Run git diff and return the output string. The lines are the files' own:
    no diff or text conversion program that git's config names runs. A
    changed submodule is its two commits, since a diff inside it would run
-   the programs of its own config."
+   the programs of its own config. A commit is read as stored, not as a
+   local replacement of it."
   [repo-path since-ref]
   (when (safe-git-ref? since-ref)
     (try
-      (let [proc (start-diff-process repo-path ["git" "diff" "--no-ext-diff" "--no-textconv" "--submodule=short" (str since-ref "..HEAD")])
+      (let [proc (start-diff-process repo-path ["git" "--no-replace-objects" "diff" "--no-ext-diff" "--no-textconv" "--submodule=short" (str since-ref "..HEAD")])
             out  (slurp (.getInputStream proc))]
         (.waitFor proc)
         (when-not (str/blank? out) out))
@@ -170,7 +171,7 @@
   [repo-path since-ref]
   (when (safe-git-ref? since-ref)
     (try
-      (let [proc (start-diff-process repo-path ["git" "diff" "--name-only" "-z" (str since-ref "..HEAD")])
+      (let [proc (start-diff-process repo-path ["git" "--no-replace-objects" "diff" "--name-only" "-z" (str since-ref "..HEAD")])
             out  (slurp (.getInputStream proc))]
         (when (zero? (.waitFor proc))
           (into #{} (remove empty?) (str/split out #"\u0000"))))

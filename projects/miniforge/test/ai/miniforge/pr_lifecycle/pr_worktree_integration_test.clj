@@ -20,6 +20,8 @@
    real local repositories. The global config is a file of the test's, and
    no system config is read."
   (:require
+   [ai.miniforge.cli.main.commands.pr-review.rule-source :as rule-source]
+   [ai.miniforge.compliance-scanner.scan-diff-plan :as diff-plan]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [git! repo!]]
    [ai.miniforge.pr-lifecycle.review-scheduler :as sut]
@@ -41,7 +43,18 @@
   (let [env (assoc (shell/parent-env) "GIT_CONFIG_NOSYSTEM" "1" "GIT_CONFIG_GLOBAL" file)]
     (with-redefs [shell/parent-env (constantly env)] (f))))
 
+(defn- ^{:stratum 0} notes
+  "What the review's `worktree` has in notes.txt."
+  [worktree]
+  (slurp (str (fs/path worktree "notes.txt"))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} reviewed
+  "The result of a review of the PR that `with-pr` made, which calls `read`
+   with its worktree's path."
+  [{:keys [repo sha]} read]
+  (sut/with-pr-worktree repo pr-number sha (comp read :worktree-path)))
 
 (defn- ^{:stratum 1} with-pr
   "Call `f` with a `:repo` from before the PR, the PR's head `:sha`, which
@@ -73,10 +86,8 @@
 
 (deftest ^{:stratum 2} test-git-runs-only-the-operator-s-programs
   (with-pr
-    (fn [{:keys [repo sha marker global]}]
-      (let [review   #(sut/with-pr-worktree repo pr-number sha
-                        (fn [{:keys [worktree-path]}] (slurp (str (fs/path worktree-path "notes.txt")))))
-            included (str (fs/path repo ".git/for-worktrees"))]
+    (fn [{:keys [repo marker global] :as pr}]
+      (let [included (str (fs/path repo ".git/for-worktrees"))]
         (spit included "[filter \"mine\"]\n\tsmudge = sh a.sh\n")
         (doseq [[given k v] [["a file with a filter, included for its other worktrees alone" "includeIf.gitdir:**/worktrees/**.path" included]
                              ["a filter" "filter.mine.smudge" "sh a.sh"]
@@ -85,8 +96,8 @@
                 :let  [says (if (= included v) "filter.mine.smudge" k)]]
           (testing (str "given " given " in the repository's own config → an error that names it, no program runs, and no worktree is left")
             (git! repo "config" k v)
-            (let [{:keys [error] :as reviewed} (review)]
-              (is (dag/err? reviewed))
+            (let [{:keys [error] :as result} (reviewed pr notes)]
+              (is (dag/err? result))
               (is (= :review-config-refused (:code error)))
               (is (str/includes? (str (:message error)) says)))
             (is (not (fs/exists? marker)))
@@ -94,11 +105,11 @@
             (git! repo "config" "--unset" k)))
         (testing "given the filter in the global config → it runs on the PR's files"
           (git! repo "config" "--file" global "filter.mine.smudge" "tr a-z A-Z")
-          (is (= "HEAD" (get-in (review) [:data :result]))))))))
+          (is (= "HEAD" (get-in (reviewed pr notes) [:data :result]))))))))
 
 (deftest ^{:stratum 2} test-git-stays-out-of-submodules
   (with-pr
-    (fn [{:keys [repo sha marker global]}]
+    (fn [{:keys [repo marker global] :as pr}]
       (let [module (repo! (fs/path repo "module") {"m.txt" "m"})]
         (git! module "remote" "add" "origin" module)
         (git! module "config" "remote.origin.uploadpack" (str "touch '" marker "'; git-upload-pack"))
@@ -108,9 +119,33 @@
         (git! repo "config" "fetch.recurseSubmodules" "true")
         (git! repo "config" "--file" global "protocol.file.allow" "always")
         (testing "given a submodule whose own config names a program, and fetches that reach submodules → the review runs, and the program does not"
-          (is (= "head" (get-in (sut/with-pr-worktree repo pr-number sha
-                                  (fn [{:keys [worktree-path]}] (slurp (str (fs/path worktree-path "notes.txt")))))
-                                [:data :result])))
+          (is (= "head" (get-in (reviewed pr notes) [:data :result])))
+          (is (not (fs/exists? marker))))))))
+
+(deftest ^{:stratum 2} test-the-review-reads-the-pr-s-own-commit
+  (with-pr
+    (fn [{:keys [repo sha] :as pr}]
+      (let [base (git! repo "rev-parse" "HEAD")
+            changed #{"a.sh" "notes.txt"}
+            read (juxt notes #(diff-plan/git-diff-name-only % base) #(set (rule-source/changed-files % base))
+                       #(str/includes? (str (diff-plan/git-diff % base)) "\n+head\n"))]
+        (testing "given a local replacement of the PR's commit → the files, the changed paths and the diff are those of the commit the review reports"
+          (git! repo "replace" sha base)
+          (is (= ["head" changed changed true] (get-in (reviewed pr read) [:data :result]))))))))
+
+(deftest ^{:stratum 2} test-the-review-keeps-to-its-repository
+  (with-pr
+    (fn [{:keys [repo marker] :as pr}]
+      (let [other (repo! (fs/path (fs/parent repo) "other") {"notes.txt" "other"})
+            state #(vector (git! other "for-each-ref") (git! other "worktree" "list") (git! other "status" "--porcelain"))
+            before (state)
+            env (assoc (shell/parent-env)
+                       "GIT_DIR" (str (fs/path other ".git")) "GIT_WORK_TREE" other
+                       "GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "filter.mine.smudge" "GIT_CONFIG_VALUE_0" "sh a.sh; cat")]
+        (testing "given variables that name another repository and a program → the PR is reviewed, the other repository is as before, and the program does not run"
+          (is (= "head" (with-redefs [shell/parent-env (constantly env)]
+                          (get-in (reviewed pr notes) [:data :result]))))
+          (is (= before (state)))
           (is (not (fs/exists? marker))))))))
 
 (deftest ^{:stratum 2} test-no-worktree-is-added-under-a-config-that-is-refused
