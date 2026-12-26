@@ -24,13 +24,25 @@
    [ai.miniforge.sandbox-admin.service :as service]
    [clojure.string :as str])
   (:import
+   [java.net URLEncoder]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} origin "http://portal.test:8080")
 
+(defn ^{:stratum 0} encoded [form]
+  (str/join "&" (for [[k v] form] (str (name k) "=" (URLEncoder/encode (str v) "UTF-8")))))
+
+(defn ^{:stratum 0} hidden-fields
+  "The first form's hidden fields, as a browser would send them."
+  [{:keys [body]}]
+  (into {} (for [tag (re-seq #"<input[^>]*type=\"hidden\"[^>]*>" (first (str/split (str body) #"</form>")))]
+             [(keyword (second (re-find #" name=\"([^\"]*)\"" tag))) (second (re-find #" value=\"([^\"]*)\"" tag))])))
+
 (defn ^{:stratum 0} shows? [{:keys [body]} text] (str/includes? (str body) text))
+
+(defn ^{:stratum 0} changes [store] (filterv #(= :post (:method %)) (:calls @store)))
 
 (defn ^{:stratum 0} visit [app uri]
   (let [[path query] (str/split uri #"\?")]
@@ -39,9 +51,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} portal-over [store]
-  (portal/handler {:origin origin
-                   :authenticate (fn [_] (when-not (:signed-out @store) {:request! (service/port store)}))
-                   :clock #(Instant/parse samples/now)}))
+  (let [keys (atom 0)]
+    (portal/handler {:origin origin
+                     :authenticate (fn [_] (when-not (:signed-out @store) {:csrf-token "token-1" :request! (service/port store)}))
+                     :clock #(Instant/parse samples/now)
+                     :new-key #(str "key-" (swap! keys inc))})))
+
+(defn ^{:stratum 1} send! [app uri form]
+  (app {:request-method :post :uri uri :headers {"host" "portal.test:8080" "origin" origin} :body (encoded form)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -80,6 +80,7 @@
 (deftest ^{:stratum 0} pages-are-private-and-run-no-inline-code
   (let [[_ app] (browser/opened samples/environment)
         page (browser/visit app "/")]
+    (is (= "same-origin" (get-in page [:headers "Referrer-Policy"])) "no-referrer would make browsers send Origin: null")
     (is (= "no-store" (get-in page [:headers "Cache-Control"])))
     (is (str/includes? (get-in page [:headers "Content-Security-Policy"]) "default-src 'none'"))
     (is (not (re-find #"(?i)<script(?![^>]*src=)|\son[a-z]+=|\sstyle=" (:body page))))
