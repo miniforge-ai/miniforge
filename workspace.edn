@@ -36,6 +36,7 @@
                                               "sandbox-admin" "sandbox-definition" "relation-checker" "agent-worker"
                                               "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
+                                              "sandbox-admission"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
                                               "redaction" "registry-admission" "registry-gateway" "registry-scope"
