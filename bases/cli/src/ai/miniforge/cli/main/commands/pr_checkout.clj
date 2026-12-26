@@ -22,20 +22,20 @@
    Simple vs easy:
    - Simple: three public functions, zero global state; hooks disabled in
      exactly one place (the git! helper); gh used only for read-only lookups;
-     checkout policy expressed as a cond with named predicates.
-   - Easy: would call `gh pr checkout` directly — one call, but runs all
-     git hooks and couples the caller to gh for a mutating operation.
+     checkout policy expressed as a cond with let-bound predicates.
+   - Easy: would call `gh pr checkout` directly — one call, but runs all git
+     hooks and couples the caller to gh for a mutating operation.
 
    Layers:
-   - Stratum 0: git! helper, branch predicates, gh-pr-cross-repository
-   - Stratum 1: checkout-pr!, push!
+   - Stratum 0: git! helper, gh-pr-cross-repository
+   - Stratum 1: push!, checkout-pr!
 
    State/concurrency: none. All functions operate on a git working directory
    supplied by the caller, who is responsible for serialising concurrent git
    operations in the same worktree.
 
-   Policy — hooks disabled unconditionally: the PR's own .githooks/ trees
-   are agent output and must never execute on the host during checkout or push.
+   Policy — hooks disabled unconditionally: the PR's own .githooks/ trees are
+   agent output and must never execute on the host during checkout or push.
    core.hooksPath=/dev/null (embedded in pr-lifecycle/hooks-disabled-git-args)
    overrides any core.hooksPath the clone's config declares."
   (:require
@@ -76,30 +76,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} branch-exists?
-  "True when local branch `branch-name` exists in the repo at `dir`."
-  [dir branch-name]
-  (zero? (:exit (git! dir "rev-parse" "--verify"
-                      (str "refs/heads/" branch-name)))))
-
-(defn- ^{:stratum 1} ancestor-of-fetch-head?
-  "True when the commit at `ref` is an ancestor of FETCH_HEAD in `dir`.
-   A commit that IS FETCH_HEAD (same SHA) is its own ancestor; a branch
-   tip that is strictly ahead of FETCH_HEAD is not."
-  [dir ref]
-  (zero? (:exit (git! dir "merge-base" "--is-ancestor" ref "FETCH_HEAD"))))
-
-(defn ^{:stratum 1} push!
-  "Push the current branch with git hooks disabled.
-   Returns true on success, false on any failure."
-  [dir]
-  (try+
-   (zero? (:exit (git! dir "push")))
-   (catch Object _ false)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} checkout-pr!
+(defn ^{:stratum 1} checkout-pr!
   "Fetch `refs/pull/<pr-number>/head` from origin, resolve the head branch
    name via `gh-head-ref-name-fn`, then:
 
@@ -116,30 +93,30 @@
    can stub gh in tests."
   [dir pr-number gh-head-ref-name-fn]
   (try+
-   (let [fetch-ref (str "refs/pull/" pr-number "/head")
-         fetch-r   (git! dir "fetch" "origin" fetch-ref)]
+   (let [fetch-ref  (str "refs/pull/" pr-number "/head")
+         fetch-r    (git! dir "fetch" "origin" fetch-ref)
+         branch-at? (fn [name] (zero? (:exit (git! dir "rev-parse" "--verify"
+                                                   (str "refs/heads/" name)))))
+         ancestor?  (fn [ref] (zero? (:exit (git! dir "merge-base"
+                                                   "--is-ancestor" ref "FETCH_HEAD"))))]
      (if-not (zero? (:exit fetch-r))
        (do (display/print-error (messages/t :pr/checkout-fetch-failed {:n pr-number}))
            nil)
        (if-let [head-branch (gh-head-ref-name-fn pr-number)]
-         (let [exists? (branch-exists? dir head-branch)]
+         (let [exists? (branch-at? head-branch)]
            (cond
-             (and exists?
-                  (ancestor-of-fetch-head? dir (str "refs/heads/" head-branch)))
+             (and exists? (ancestor? (str "refs/heads/" head-branch)))
              (let [ff (git! dir "update-ref"
-                            (str "refs/heads/" head-branch) "FETCH_HEAD")]
-               (if-not (zero? (:exit ff))
-                 (do (display/print-error (messages/t :pr/checkout-failed {:n pr-number}))
-                     nil)
-                 (let [co (git! dir "checkout" head-branch)
-                       up (when (zero? (:exit co))
-                            (git! dir "branch" "--set-upstream-to"
-                                  (str "origin/" head-branch) head-branch))]
-                   (if (and up (zero? (:exit up)))
-                     head-branch
-                     (do (display/print-error
-                          (messages/t :pr/checkout-failed {:n pr-number}))
-                         nil)))))
+                            (str "refs/heads/" head-branch) "FETCH_HEAD")
+                   co (when (zero? (:exit ff)) (git! dir "checkout" head-branch))
+                   up (when (and co (zero? (:exit co)))
+                        (git! dir "branch" "--set-upstream-to"
+                              (str "origin/" head-branch) head-branch))]
+               (if (and up (zero? (:exit up)))
+                 head-branch
+                 (do (display/print-error
+                      (messages/t :pr/checkout-failed {:n pr-number}))
+                     nil)))
 
              exists?
              (do (display/print-error
@@ -157,8 +134,17 @@
                  (do (display/print-error
                       (messages/t :pr/checkout-failed {:n pr-number}))
                      nil)))))
-         (do (display/print-error (messages/t :pr/checkout-no-head-ref {:n pr-number}))
+         (do (display/print-error
+              (messages/t :pr/checkout-no-head-ref {:n pr-number}))
              nil))))
    (catch Object _
      (display/print-error (messages/t :pr/checkout-failed {:n pr-number}))
      nil)))
+
+(defn ^{:stratum 1} push!
+  "Push the current branch with git hooks disabled.
+   Returns true on success, false on any failure."
+  [dir]
+  (try+
+   (zero? (:exit (git! dir "push")))
+   (catch Object _ false)))

@@ -74,29 +74,14 @@
     (when (zero? (:exit r))
       (str/trim (:out r "")))))
 
-(defn- ^{:stratum 0} stub-head-ref-fn
-  "Returns a gh-head-ref-name-fn stub that always returns `branch-name`."
-  [branch-name]
-  (constantly branch-name))
-
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} configure-git-identity!
-  "Set commit identity and signing-off config in `dir`."
-  [dir]
-  (doseq [[k v] {"user.email"     "t@example.com"
-                 "user.name"      "t"
-                 "commit.gpgsign" "false"}]
-    (git-plain! dir "config" k v)))
 
 (defn- ^{:stratum 1} head-sha
   "Return the SHA that HEAD resolves to in `dir`."
   [dir]
   (git-plain! dir "rev-parse" "HEAD"))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} make-bare-origin
+(defn- ^{:stratum 1} make-bare-origin
   "Create a fixture for PR checkout tests under a fresh temp directory.
 
    Structure:
@@ -126,7 +111,9 @@
     (git-plain! base "init" "--bare" "-q" origin)
     (fs/create-dirs work)
     (git-plain! work "init" "-q")
-    (configure-git-identity! work)
+    (git-plain! work "config" "user.email" "t@example.com")
+    (git-plain! work "config" "user.name" "t")
+    (git-plain! work "config" "commit.gpgsign" "false")
     (git-plain! work "remote" "add" "origin" origin)
     (spit (str (fs/path work "readme.txt")) "PR content\n")
     (fs/create-dirs (fs/path work ".githooks"))
@@ -139,11 +126,13 @@
                   (str "HEAD:refs/pull/" pr-number "/head"))
       (git-plain! work "push" "-q" "origin" "HEAD:main")
       (git-plain! base "clone" "-q" origin clone)
-      (configure-git-identity! clone)
+      (git-plain! clone "config" "user.email" "t@example.com")
+      (git-plain! clone "config" "user.name" "t")
+      (git-plain! clone "config" "commit.gpgsign" "false")
       (git-plain! clone "config" "core.hooksPath" ".githooks")
       {:base base :origin origin :clone clone :pr-sha pr-sha :marker marker})))
 
-(defn- ^{:stratum 2} make-two-commit-fixture
+(defn- ^{:stratum 1} make-two-commit-fixture
   "Create a fixture with two commits: sha-v1 and sha-v2 (child of v1).
    Only sha-v2 is pushed as refs/pull/<pr-number>/head; sha-v1 is on main.
    Returns {:base :origin :clone :sha-v1 :sha-v2}."
@@ -155,7 +144,9 @@
     (git-plain! base "init" "--bare" "-q" origin)
     (fs/create-dirs work)
     (git-plain! work "init" "-q")
-    (configure-git-identity! work)
+    (git-plain! work "config" "user.email" "t@example.com")
+    (git-plain! work "config" "user.name" "t")
+    (git-plain! work "config" "commit.gpgsign" "false")
     (git-plain! work "remote" "add" "origin" origin)
     (spit (str (fs/path work "a.txt")) "v1\n")
     (git-plain! work "add" "a.txt")
@@ -168,18 +159,20 @@
         (git-plain! work "push" "-q" "origin"
                     (str "HEAD:refs/pull/" pr-number "/head"))
         (git-plain! base "clone" "-q" origin clone)
-        (configure-git-identity! clone)
+        (git-plain! clone "config" "user.email" "t@example.com")
+        (git-plain! clone "config" "user.name" "t")
+        (git-plain! clone "config" "commit.gpgsign" "false")
         {:base base :origin origin :clone clone :sha-v1 sha-v1 :sha-v2 sha-v2}))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
 ;; AC1 — post-checkout hook must not run
-(deftest ^{:stratum 3} checkout-no-post-checkout-hook-test
+(deftest ^{:stratum 2} checkout-no-post-checkout-hook-test
   (testing "AC1: core.hooksPath=.githooks configured; PR commit adds an executable
             .githooks/post-checkout that writes a marker file; checkout-pr! must
             not invoke the hook"
     (let [{:keys [base clone pr-sha marker]} (make-bare-origin 1)
-          branch-fn (stub-head-ref-fn "feature/pr-1")]
+          branch-fn (constantly "feature/pr-1")]
       (try
         (let [result (sut/checkout-pr! clone 1 branch-fn)]
           (is (= "feature/pr-1" result))
@@ -189,12 +182,12 @@
         (finally (fs/delete-tree base))))))
 
 ;; AC2 — HEAD at PR commit, on named branch, upstream set
-(deftest ^{:stratum 3} checkout-sets-head-branch-and-upstream-test
+(deftest ^{:stratum 2} checkout-sets-head-branch-and-upstream-test
   (testing "AC2: checkout-pr! places HEAD at the PR commit, on the named branch,
             with upstream tracking origin/<head-branch>"
     (let [{:keys [base clone pr-sha]} (make-bare-origin 2)
           head-branch "feature/pr-2"
-          branch-fn   (stub-head-ref-fn head-branch)]
+          branch-fn   (constantly head-branch)]
       (try
         (let [result (sut/checkout-pr! clone 2 branch-fn)]
           (is (= head-branch result))
@@ -208,11 +201,11 @@
         (finally (fs/delete-tree base))))))
 
 ;; AC3 — push! runs no pre-push hook and updates origin
-(deftest ^{:stratum 3} push-runs-no-pre-push-hook-test
+(deftest ^{:stratum 2} push-runs-no-pre-push-hook-test
   (testing "AC3: push! with core.hooksPath=.githooks and .githooks/pre-push in the
             checkout tree must not run the hook and must update origin's branch"
     (let [{:keys [base origin clone pr-sha marker]} (make-bare-origin 3)
-          branch-fn (stub-head-ref-fn "feature/pr-3")]
+          branch-fn (constantly "feature/pr-3")]
       (try
         (sut/checkout-pr! clone 3 branch-fn)
         (is (fs/exists? (fs/path clone ".githooks" "pre-push"))
@@ -226,17 +219,17 @@
         (finally (fs/delete-tree base))))))
 
 ;; AC4 — no refs/pull/<n>/head → checkout returns nil
-(deftest ^{:stratum 3} checkout-missing-pr-ref-returns-nil-test
+(deftest ^{:stratum 2} checkout-missing-pr-ref-returns-nil-test
   (testing "AC4: PR number with no refs/pull/<n>/head on origin → nil"
     (let [{:keys [base clone]} (make-bare-origin 4)
-          branch-fn (stub-head-ref-fn "feature/pr-99")]
+          branch-fn (constantly "feature/pr-99")]
       (try
         (let [result (sut/checkout-pr! clone 99 branch-fn)]
           (is (nil? result)))
         (finally (fs/delete-tree base))))))
 
 ;; AC5 — local branch behind PR head → fast-forward
-(deftest ^{:stratum 3} checkout-fast-forwards-branch-behind-test
+(deftest ^{:stratum 2} checkout-fast-forwards-branch-behind-test
   (testing "AC5: local branch behind PR head → checkout ends at PR head"
     (let [{:keys [base clone sha-v1 sha-v2]} (make-two-commit-fixture 5)
           head-branch "feature/pr-5"]
@@ -250,7 +243,7 @@
         (finally (fs/delete-tree base))))))
 
 ;; AC6 — local branch diverged → returns nil, branch unchanged
-(deftest ^{:stratum 3} checkout-diverged-branch-returns-nil-test
+(deftest ^{:stratum 2} checkout-diverged-branch-returns-nil-test
   (testing "AC6: local branch with a commit the PR head lacks → returns nil and
             branch is unchanged"
     (let [{:keys [base clone sha-v1]} (make-two-commit-fixture 6)
