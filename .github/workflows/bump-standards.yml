@@ -41,11 +41,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # Exact toolchain versions live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
       - name: Install Clojure
         uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
-          cli: latest
-          bb: latest
+          cli: ${{ steps.tools.outputs.clojure-cli }}
+          bb: ${{ steps.tools.outputs.babashka }}
           # This job makes a token that can write, so it downloads its tools
           # and libraries instead of restoring them from a cache.
           invalidate-cache: true
