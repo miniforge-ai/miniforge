@@ -38,8 +38,10 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
 3. `tasks/fmt.clj`, `md-staged`: it restaged every Markdown file it formatted with `git add`, which also staged
    changes left unstaged. Listing renames as well would have done that to a renamed, partly staged file too. It
    now splits the files by `staged/unstaged`. A fully staged file is wrapped, fixed and restaged (`fix-md!`). A
-   partly staged one gets plain `markdownlint` (`check-md-only!`), and a finding fails the commit with a message
-   to stage the file fully or fix it by hand. The two messages are in the task catalog.
+   partly staged one is only checked (`check-md-only!`): its staged content, `git show :<path>`, goes to
+   `markdownlint --stdin` with the repository's lint config, so the check reads what the commit holds, not the
+   working tree. A finding fails the commit with a message naming the file, to stage it fully or fix the staged
+   content by hand. The two messages are in the task catalog.
 
 ## Testing Plan
 
@@ -55,11 +57,11 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    3. The unstaged list read without `-z`: it holds `"caf\303\251.clj"`, not `café.clj`.
 3. `test-markdown-with-unstaged-changes-is-checked-not-restaged`: with a stub `markdownlint` on PATH that logs
    its calls, it stages a Markdown file and leaves a further edit unstaged, and stages a second file fully. After
-   `fmt/md-staged`, the first file's staged content is unchanged and its edit is still unstaged. The stub saw
-   plain `markdownlint` for it and `--fix` only for the second file. With the stub reporting a finding, the step
-   exits 1 and stages nothing more.
-4. Mutants, each failing that test: every file fixed and restaged (5 failures), and a finding that does not fail
-   the commit (1).
+   `fmt/md-staged`, the first file's staged content is unchanged and its edit is still unstaged. The stub was
+   called with `--stdin` for it and `--fix` only for the second file. Then a finding is staged and removed by an
+   unstaged edit: the stub fails on the staged content, the step exits 1, and nothing more is staged.
+4. Mutants, each failing that test: every file fixed and restaged (3 failures), a finding that does not fail the
+   commit (1), and the working-tree file linted instead of the staged content (2).
 5. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 

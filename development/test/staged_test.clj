@@ -53,12 +53,13 @@
 
 (defn ^{:stratum 0} ^:private stub-markdownlint!
   "An executable `markdownlint` in DIR that appends each call's arguments,
-   a line a call, to LOG. A `--fix` call exits 0; any other exits with
-   MDL_EXIT, else 0."
+   a line a call, to LOG. A `--fix` call exits 0. A `--stdin` call exits 1
+   when its input holds the line BAD, else 0."
   [dir log]
   (let [f (io/file dir "markdownlint")]
     (spit f (str "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" log "'\n"
-                 "[ \"$1\" = --fix ] || exit \"${MDL_EXIT:-0}\"\n"))
+                 "[ \"$1\" = --stdin ] || exit 0\n"
+                 "! grep -qx BAD\n"))
     (.setExecutable f true)))
 
 (defn ^{:stratum 0} ^:private probe
@@ -97,12 +98,11 @@
 (defn ^{:stratum 1} ^:private md-staged-at
   "`fmt/md-staged` run in DIR, in its own bb process on this repository's
    bb.edn (so its :paths, tasks/ among them, resolve from here), with BIN
-   ahead on PATH and MDL-EXIT as MDL_EXIT. Returns the process result."
-  [dir empty-config bin mdl-exit]
+   ahead on PATH. Returns the process result."
+  [dir empty-config bin]
   (p/sh {:dir dir :out :string :err :string
          :env (assoc (hermetic-git-env empty-config)
-                     "PATH" (str bin java.io.File/pathSeparator (System/getenv "PATH"))
-                     "MDL_EXIT" (str mdl-exit))}
+                     "PATH" (str bin java.io.File/pathSeparator (System/getenv "PATH")))}
         "bb" "--config" (.getAbsolutePath (io/file "bb.edn"))
         "-e" "(require 'fmt) (fmt/md-staged)"))
 
@@ -161,15 +161,18 @@
         (spit (io/file repo "whole.md") "# Whole\n\nstaged\n")
         (git! repo cfg "add" "-A")
         (spit (io/file repo "part.md") "# Part\n\nstaged\n\nunstaged\n")
-        (let [{:keys [exit err]} (md-staged-at repo cfg bin 0)]
+        (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
           (is (zero? exit) err))
         (is (= "# Part\n\nstaged\n" (:out (git! repo cfg "show" ":part.md"))))
         (is (= #{"part.md"} (listed-at repo cfg "(staged/unstaged)")))
-        (is (= #{"part.md" "--fix whole.md"} (set (str/split-lines (slurp log)))))
-        (testing "and a finding in it → the commit fails, and nothing more is staged"
-          (let [{:keys [exit]} (md-staged-at repo cfg bin 1)]
+        (is (= #{"--stdin" "--fix whole.md"} (set (str/split-lines (slurp log)))))
+        (testing "and a finding in its staged content that the unstaged edit removes → the commit fails, and nothing more is staged"
+          (spit (io/file repo "part.md") "# Part\n\nBAD\n")
+          (git! repo cfg "add" "part.md")
+          (spit (io/file repo "part.md") "# Part\n\nfixed\n")
+          (let [{:keys [exit]} (md-staged-at repo cfg bin)]
             (is (= 1 exit)))
-          (is (= "# Part\n\nstaged\n" (:out (git! repo cfg "show" ":part.md")))))
+          (is (= "# Part\n\nBAD\n" (:out (git! repo cfg "show" ":part.md")))))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

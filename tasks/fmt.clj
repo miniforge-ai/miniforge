@@ -44,17 +44,25 @@
     (p/sh "git" "add" f)))
 
 (defn ^{:stratum 0} check-md-only!
-  "Plain `markdownlint` over FILES, which have changes left unstaged:
-   fixing and staging them would stage that work too. Fails the commit on
-   any finding."
+  "Plain `markdownlint` over the staged content of FILES, which have
+   changes left unstaged: fixing and staging them would stage that work
+   too. Each file's index version (`git show :<path>`) is linted from
+   stdin, with the repository's lint config, so what is checked is what
+   the commit holds. Fails the commit on any finding."
   [files]
   (println (msg/t :severity/warning)
            (msg/t :fmt/partially-staged-check-only)
            (str/join (msg/t :list/separator) files))
-  (let [{:keys [exit]} (apply p/shell {:continue true} "markdownlint" files)]
-    (when-not (zero? exit)
-      (println (msg/t :severity/error) (msg/t :fmt/check-only-failed {:exit exit}))
-      (System/exit exit))))
+  (let [failed (filterv (fn [f]
+                          (println f)
+                          (let [{:keys [exit out]} (p/sh "git" "show" (str ":" f))]
+                            (or (not (zero? exit))
+                                (not (zero? (:exit (p/shell {:in out :continue true} "markdownlint" "--stdin")))))))
+                        files)]
+    (when (seq failed)
+      (println (msg/t :severity/error)
+               (msg/t :fmt/check-only-failed {:files (str/join (msg/t :list/separator) failed)}))
+      (System/exit 1))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

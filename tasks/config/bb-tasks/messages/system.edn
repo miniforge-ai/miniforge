@@ -12,7 +12,7 @@
   :storage-guard-check/wrong-architecture "Expected a native ARM64 runtime."
   :storage-guard-check/failed "Native guard verification failed."
   :fmt/partially-staged-check-only "Skipping the Markdown fix for file(s) with unstaged changes — checking only:"
-  :fmt/check-only-failed "Markdown lint failed — stage the file fully to allow the fix, or fix it by hand. Exit code: {exit}"
+  :fmt/check-only-failed "Markdown lint failed on the staged content of {files} — stage the file fully to allow the fix, or fix the staged content by hand."
   :stratum/restage-failed "Failed to re-stage {file} after autofix:"
   :stratum/partially-staged-check-only "Skipping autofix for partially-staged file(s) — checking only:"
   :stratum/check-only-failed "Stratified-design lint failed — stage the file fully to allow autofix, or fix headings by hand. Exit code: {exit}"
