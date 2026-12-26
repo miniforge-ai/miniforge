@@ -12,7 +12,8 @@
 
 The implementer's prompt now says that a design recap a rule asks for, such as a
 "simple vs easy" comparison, stays out of comments and docstrings. Comments a rule
-requires beside the code, and what a caller must know or do, stay in the source.
+requires beside the code, reasons and invariants the code does not show, and what
+a caller must know or do stay in the source.
 
 ## Motivation
 

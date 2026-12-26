@@ -81,9 +81,10 @@
   "Implementer text keeping a design recap out of the source."
   #"leave that recap out of comments and docstrings")
 
-(def ^{:stratum 0} required-comments-stay-in
-  "Implementer text keeping required comments and caller duties there."
-  #"Keep in the\s+source a comment that a rule requires beside the code, and what a caller\s+must know or do")
+(def ^{:stratum 0} needed-comments-stay-in
+  "Implementer text keeping there required comments, reasons and
+   invariants the code does not show, and caller duties."
+  #"Keep in the\s+source a comment that a rule requires beside the code, a reason or an\s+invariant the code does not show, and what a caller must know or do")
 
 (def ^{:stratum 0} uncited-exemption-blocks
   "Reviewer text making an uncited exemption claim a blocking issue."
@@ -197,10 +198,10 @@
       (is (re-find policy-rules-precedence system)))))
 
 (deftest ^{:stratum 1} test-implementer-keeps-a-design-recap-out-of-the-source
-  (testing "given the implementer prompt → a design recap stays out of comments and docstrings, and required comments and caller duties stay in"
+  (testing "given the implementer prompt → a design recap stays out of comments and docstrings, and the notes a reader needs stay in"
     (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
       (is (re-find design-recap-stays-out system))
-      (is (re-find required-comments-stay-in system)))))
+      (is (re-find needed-comments-stay-in system)))))
 
 (deftest ^{:stratum 1} test-prompts-require-a-source-for-any-exemption
   (testing "given the implementer prompt → it forbids claiming an exemption no repository file grants"
