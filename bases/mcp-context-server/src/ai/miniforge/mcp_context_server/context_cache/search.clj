@@ -99,14 +99,6 @@
         matches))
     (catch Exception _e nil)))
 
-(defn- ^{:stratum 0} superseded?
-  "True when the cache holds the file of ripgrep's result with other text on
-   that line: a change made in the worktree, which source-root lacks."
-  [{:keys [path line-number text]}]
-  (let [key     (read-write/cached-key path)
-        content (when-not (read-write/cache-stale? key) (state/cache-get key))]
-    (and content (not= text (nth (str/split-lines content) (dec line-number) nil)))))
-
 (defn- ^{:stratum 0} cache-new-files!
   "Cache files discovered by shell grep that aren't already cached.
    Records a miss for each newly cached file."
@@ -141,8 +133,7 @@
 
 (defn ^{:stratum 1} grep-with-fallback
   "Search cached files first. On cache miss, fall back to ripgrep,
-   cache any newly discovered files, and record misses. Lines the cache holds
-   other text for (`superseded?`) are left out. Results name a file
+   cache any newly discovered files, and record misses. Results name a file
    as `target-path` does, or by the name `glob-filter` matched."
   [pattern-str target-path glob-filter]
   (let [target-key    (some-> target-path read-write/cached-key)
@@ -162,7 +153,7 @@
       cache-results
 
       :else
-      (let [rg-results (vec (remove superseded? (shell-grep pattern-str target-path glob-filter)))]
+      (let [rg-results (or (shell-grep pattern-str target-path glob-filter) [])]
         (if (seq rg-results)
           (do (run! read-write/record-names! (distinct (map :path rg-results)))
               (cache-new-files! rg-results pattern-str)

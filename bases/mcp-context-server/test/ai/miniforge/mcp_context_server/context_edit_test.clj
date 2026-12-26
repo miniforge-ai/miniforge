@@ -161,13 +161,9 @@
           (is (not (:isError response)) (response-text response)))
         (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "src/a.clj"}))))
         (is (= "(ns b)" (response-text (cache/handle-context-read {"path" "./src/a.clj"}))))
-        (is (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns b" "path" "./src/a.clj"})) "(ns b)"))
-        (is (not (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns a"})) "(ns a)")))))
-    (testing "given a pattern only ripgrep reads as meant → the line of a cached file is found, as nobody changed it"
-      (swap! cache/cache-state assoc :files {} :mtimes {})
-      (read-text "src/a.clj")
-      (is (= "src/a.clj:1:(ns a)" (response-text (cache/handle-context-grep {"pattern" "n[[:alpha:]] a"})))))
+        (is (str/includes? (response-text (cache/handle-context-grep {"pattern" "ns b" "path" "./src/a.clj"})) "(ns b)"))))
     (testing "given a search in a directory only the source root links to → a glob finds its files by the names found"
+      (swap! cache/cache-state assoc :files {} :mtimes {})
       (link! (io/file source "linked") "src")
       (grep-text {"path" "linked"})
       (is (= "linked/a.clj:1:(ns a)" (grep-text {"glob" "linked/*.clj"}))))
@@ -232,7 +228,6 @@
     (testing "given a newer copy of the file in the source root → a read through the link returns it"
       (spit (io/file source "real.txt") "(ns c)")
       (.setLastModified (io/file source "real.txt") (+ (.lastModified (io/file *worktree* "real.txt")) 60000))
-      (is (= "real.txt:1:(ns c)" (response-text (cache/handle-context-grep {"pattern" "ns c"}))))
       (is (= "(ns c)" (read-text "link.clj"))))))
 
 (deftest ^{:stratum 2} an-edit-that-names-no-single-place-writes-nothing-test

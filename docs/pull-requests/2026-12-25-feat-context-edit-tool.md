@@ -45,7 +45,7 @@ found the parenthesis, retyped the file, and left out a closing one elsewhere.
 | `mcp_context_server/context_cache.clj` | `handle-context-edit`. `with-write-target` holds the path check and the error response that `handle-context-write` had, and both use it. |
 | `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, and `utf-8-content`. `cached-key` follows the worktree's symlinks before the source root's. `record-names!` keeps the names a path has from both. `named-files` lists the cached files under every name, for a glob. |
 | `context_cache/state.clj` | `cache-key`: the one name the cache has for a file, whatever spelling of its path a call uses. Reads, writes, searches and the loaded cache go through it. `record-name!` keeps the symlinks a file was reached by, and the saved cache holds them for the next phase. |
-| `context_cache/search.clj` | A search of one file that was not cached names that file (`rg -H`). A search or listing by glob matches a cached file by its symlinks too. A line ripgrep finds is left out when the cache holds other text there. |
+| `context_cache/search.clj` | A search of one file that was not cached names that file (`rg -H`). A search or listing by glob matches a cached file by its symlinks too. |
 | `context_cache/text.clj` | `count-occurrences`. |
 | `tool-registry.edn`, `messages/en-US.edn`, `server.clj` | The tool's definition, its answers and its registration. |
 | `agent/tool-policy.edn` | Each role that has `context_write` has `context_edit`. The hook checks its path the same way, and OpenCode maps it to the same permission. |
@@ -74,12 +74,6 @@ a read of it after an edit looks where the worktree's link leads. Every link a
 file was read, searched or changed through is a name a glob can match, whichever
 checkout has the link (found by Copilot).
 
-A search runs ripgrep on the source root when the cached files hold no match.
-After an edit in another checkout, a search for the text it removed found it
-there (found by Copilot). Such lines are now left out. The rest of a cached
-file's lines stay, because ripgrep reads some patterns, such as `[[:alpha:]]`,
-that the search of the cache does not.
-
 A search of one file printed its line number as the path and dropped the text,
 because ripgrep names no file when it is given only one. The test for the cache
 name found this.
@@ -94,26 +88,30 @@ name found this.
 3. Under Cursor, which has no per-call hook, `context_write` can already change
    the session's own config files (#2936). `context_edit` reaches the same
    files and no others.
+4. A search runs ripgrep on the source root when the cached files hold no match.
+   When the worktree is another checkout, a search for text a change removed
+   finds it there. `context_write` has this on main too. Claude and Cursor
+   sessions on the host still start the server that way. The branch
+   `fix/claude-context-reads-worktree` starts it on the worktree for them too,
+   and the search then reads the changed files.
 
 ## Testing Plan
 
 1. `context_edit_test`: an edit changes only its place, in a file with CRLF
    lines, text outside ASCII and no final newline. A read or a search after it
    returns the new text, for five spellings of the path and through symlinks. A
-   search for the old text finds nothing. A glob that matches only a symlink finds
-   its file, in the next phase as well.
+   glob that matches only a symlink finds its file, in the next phase as well.
    Each refusal above leaves the file as it was.
 2. `tool_policy_test`, `artifact_session_test`, `claude_hook_settings_test`,
    `hook_eval_test` and `codex_session_integration_test`: the reviewer and
    Codex sessions do not get the tool, and the hook refuses a protected path.
 3. These, the implementer's tests and the context server's other tests pass
-   under Babashka: 204 tests, 1204 assertions in the last run. CI runs them on
+   under Babashka: 204 tests, 1197 assertions in the last run. CI runs them on
    the JVM.
 4. Forty-four breakages: 42 fail a test. One, accepting an empty
    `old_string`, makes the test run loop without end. One, removing the
    OpenCode mapping, changes nothing, because `context_write` grants the same
-   permission. Ten more, for the last two fixes to search and link names, each
-   fail a test.
+   permission. Seven more, for the last fix to link names, each fail a test.
 5. Not yet checked: whether an implementer picks the tool in a real run. The
    next dogfood run shows it.
 

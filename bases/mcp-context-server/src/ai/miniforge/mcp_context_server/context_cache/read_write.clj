@@ -151,7 +151,7 @@
                                 (assoc-in [:files key] content)
                                 (assoc-in [:mtimes key] (file-mtime key)))))
 
-(defn ^{:stratum 1} cache-stale?
+(defn- ^{:stratum 1} cache-stale?
   "True only when the cached entry can be PROVEN out of date: we recorded an
    mtime for it, the file still exists, and it was modified after we cached.
    When there's no recorded mtime or no on-disk file, staleness cannot be
