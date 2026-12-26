@@ -24,19 +24,23 @@
    when the program is an interpreter that could load worktree code
    (`interpreter-refused?`), when a word is a project runner, which reads
    its project from the directory it runs in, or when another word names
-   an existing file inside them (`inside-word?`). A remote or insteadOf
-   base on the ext:: transport is refused too (`ext-transport?`), and so
-   is an alias git would run for a credential helper, and every
-   configuration while PATH has an entry a session can write
-   (`context`'s :unsafe-path?). Paths are compared as real paths, so
-   neither a link nor a change of case hides one. Reads the file system
-   and runs no program: it judges where a program is and what its words
-   name, not what the program does once it runs."
+   a path inside them (`inside-word?`). A remote or insteadOf base on the
+   ext:: transport is refused too (`ext-transport?`), and so is an alias
+   git would run for a credential helper, and every configuration while
+   PATH or the exec path has an entry a session can write (`context`'s
+   :unsafe-path? and :unsafe-exec-path?). A path is inside when a path it
+   passes through as written resolves into them (`helper-paths/inside?`),
+   so neither a link, a change of case, `..` nor a file added later hides
+   one. Reads the file system and runs no program: it judges where a
+   program is and what its words name, not what the program does once it
+   runs."
   (:require
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   (java.nio.file Files LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -104,6 +108,12 @@
   [value]
   (remove str/blank? (str/split (str/replace-first (str/trim (str value)) #"^!" "") #"\s+")))
 
+(defn ^{:stratum 0} path-word?
+  "True when `word` names a path, not a bare name: it starts with `~` or
+   holds a `/`."
+  [word]
+  (boolean (re-find #"^~|/" (str word))))
+
 (defn ^{:stratum 0} option-value
   "`word` without a leading `--option=` or one-letter `-x` prefix: what
    a path joined to an option leaves."
@@ -135,26 +145,29 @@
    and its git dirs `git-dirs` (`roots`), the home directory and the PATH
    entries of `git-env`, git's exec path `exec-path` (nil when unknown),
    the interpreters, code options, stdin roots and project runners of
-   `helper-rules`, and :unsafe-path?, true when a PATH entry is empty or
-   relative, which git and its helpers resolve in the worktree they run
-   in, or lies in the worktree or a git dir: a program found there is one
-   a session can write."
+   `helper-rules`, and :unsafe-path? and :unsafe-exec-path?,
+   true when a PATH entry or the exec path is empty or relative, which git
+   and its helpers resolve in the worktree they run in, or is inside the
+   worktree or a git dir (`helper-paths/inside?`), whether or not it
+   exists: a program found there is one a session can write."
   [worktree-path git-dirs git-env exec-path]
   (let [roots (vec (keep helper-paths/real-path (remove nil? (cons worktree-path git-dirs))))
         path  (str/split (str (get git-env "PATH")) #":" -1)
-        home  (or (get git-env "HOME") (System/getProperty "user.home"))]
+        home  (or (get git-env "HOME") (System/getProperty "user.home"))
+        worktree (or (helper-paths/real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
+        unsafe? #(or (not (str/starts-with? % "/"))
+                     (helper-paths/inside? {:worktree worktree :home home :roots roots} %))]
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
      :project-runners (mapv re-pattern (:fix-helpers/project-runners @helper-rules))
-     :worktree     (or (helper-paths/real-path worktree-path) (.getAbsolutePath (io/file (str worktree-path))))
+     :worktree     worktree
      :roots        roots
      :home         home
      :path         path
      :exec-path    exec-path
-     :unsafe-path? (boolean (some #(or (not (str/starts-with? % "/"))
-                                       (helper-paths/under? roots (helper-paths/real-path %)))
-                                  path))}))
+     :unsafe-path? (boolean (some unsafe? path))
+     :unsafe-exec-path? (boolean (and exec-path (unsafe? exec-path)))}))
 
 (defn ^{:stratum 1} program-entries
   "The entries of config `entries` whose key is a `program-key?`, by key."
@@ -168,15 +181,15 @@
    and the words after the first such word could load worktree code: one
    is a code option (`code-option?`) or `-`, the stdin script operand;
    none names a script, so it reads code from stdin (a filter's stdin is
-   the file); or one that is not an option is not an absolute path
-   resolving outside the worktree and its git dirs, such as %f, which git
-   fills in with a worktree file, or is one under the stdin roots, such
-   as /dev/stdin. Git
+   the file); or one that is not an option is not an absolute path to a
+   file outside the worktree and its git dirs, as written and as resolved
+   (`helper-paths/inside?`), such as %f, which git fills in with a
+   worktree file, or is one under the stdin roots, such as /dev/stdin. Git
    runs helpers in the worktree, so `node x` can load x.js and `python -m
    mod` a module from there without naming an existing path. Every word
    is searched, not only the first, so a launcher not on the list, such
    as `stdbuf -o0 python3 -m mod`, is no way around it."
-  [{:keys [interpreters code-options stdin-roots roots home]} words paths]
+  [{:keys [interpreters code-options stdin-roots home] :as ctx} words paths]
   (let [at (first (keep-indexed (fn [i [w p]] (when (interpreter? interpreters w p) i))
                                 (map vector words paths)))
         args (drop (inc (or at 0)) words)
@@ -189,25 +202,29 @@
               (some (fn [arg]
                       (let [w (helper-paths/expand-home home arg)
                             p (when (and w (str/starts-with? w "/")) (helper-paths/real-path w))]
-                        (or (nil? p) (helper-paths/under? roots p)
+                        (or (nil? p) (helper-paths/inside? ctx w)
                             (helper-paths/under? stdin-roots w) (helper-paths/under? stdin-roots p))))
                     plain))))))
 
 (defn ^{:stratum 1} inside-word?
-  "True when `word`, an argument of a helper command, names an existing
-   file in the worktree or a git dir: as written, without an option
-   prefix (`option-value`), or after an `=`, with `~` expanded and a
-   relative path taken from the worktree. A `~user` word counts as
-   inside, since it is not resolved."
-  [{:keys [worktree roots home]} word]
-  (let [stripped (option-value word)]
+  "True when `word`, an argument of a helper command, names a path in the
+   worktree or a git dir. Its candidates are the word as written, without
+   an option prefix (`option-value`) and after an `=`, each also without
+   a leading `!`. One that is absolute or starts with `~`, or is a
+   relative path (`path-word?`) that is neither an option nor holds an
+   `=`, is inside as `helper-paths/inside?` decides, whether or not it
+   exists, so a relative one always is. Any other is inside when the
+   worktree has an entry of that name, a link included."
+  [{:keys [worktree] :as ctx} word]
+  (let [stripped (option-value word)
+        path? #(and (path-word? %) (or (re-find #"^[/~]" %) (not (re-find #"^-|=" %))))]
     (boolean
-     (some (fn [candidate]
-             (let [w (helper-paths/expand-home home candidate)]
-               (or (nil? w)
-                   (helper-paths/under? roots (helper-paths/real-path
-                                               (if (str/starts-with? w "/") w (io/file worktree w)))))))
-           (distinct (remove str/blank? [word stripped (second (str/split stripped #"=" 2))]))))))
+     (some (fn [c]
+             (if (path? c)
+               (helper-paths/inside? ctx c)
+               (Files/exists (.toPath (io/file worktree c)) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
+           (distinct (mapcat (juxt identity #(str/replace-first % #"^!" ""))
+                             (remove str/blank? [word stripped (second (str/split stripped #"=" 2))])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -217,11 +234,13 @@
    alias named credential-<name>, which git runs when it finds no
    git-credential-<name>; or a program key, an alias only as a `!`
    command, whose value is shell syntax, names a program that does not
-   resolve outside the worktree and its git dirs, runs an interpreter
-   that could load worktree code (`interpreter-refused?`, given every
-   word with the program it resolves to), has a word that is a project
-   runner, or has a word naming a file inside them. A blank value runs
-   nothing; a git boolean where git takes one is not a command."
+   resolve to a file outside the worktree and its git dirs, or one named
+   by a path that is inside them as written (`helper-paths/inside?`), so
+   every relative path; runs an interpreter that could load worktree code
+   (`interpreter-refused?`, given every word with the program it resolves
+   to); has a word that is a project runner; or has a word naming a path
+   inside them (`inside-word?`). A blank value runs nothing; a git boolean
+   where git takes one is not a command."
   [ctx k value]
   (let [k (str k)
         bang? (str/starts-with? (str/trim (str value)) "!")
@@ -238,6 +257,7 @@
             paths (cons resolved (map (partial helper-paths/program-path ctx false) args))]
         (or (nil? resolved)
             (helper-paths/under? (:roots ctx) resolved)
+            (and (path-word? program) (helper-paths/inside? ctx program))
             (interpreter-refused? ctx (cons program args) paths)
             (boolean (some (fn [[w p]] (interpreter? (:project-runners ctx) w p))
                            (map vector (cons program args) paths)))

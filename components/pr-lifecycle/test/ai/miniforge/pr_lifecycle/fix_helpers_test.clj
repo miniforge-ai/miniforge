@@ -17,11 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-helpers-test
   "Which helper commands the fix loop refuses: shell syntax, a program
-   that does not resolve outside the worktree and its git dirs, a word
-   naming a file inside them, an unsafe PATH, an ext:: transport, a
-   PATH file the shell or git skips that hides the one they run. Files
-   in a temp layout stand in for PATH, git's exec path and the home
-   directory."
+   that does not resolve outside the worktree and its git dirs, a path
+   inside them as written, a word naming one, an unsafe PATH or exec
+   path, an ext:: transport, a PATH file the shell or git skips that
+   hides the one they run. Files in a temp layout stand in for PATH,
+   git's exec path and the home directory."
   (:require
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
@@ -34,9 +34,10 @@
 
 (defn- ^{:stratum 0} layout!
   "A temp directory, returned as a string, holding the worktree repo/
-   (git dir repo/.git, scripts/x, scripts/key, x.js), a git dir outside
-   it (gitdir/hooks/x), PATH programs bin/{git-lfs,sh,ssh,node,python3,
-   perl,env,stdbuf,xargs} and bin/py, a link to bin/python3, an exec path
+   (git dir repo/.git, scripts/x, scripts/key, x.js, and links bin/x to
+   opt/gh and d to opt/tools, both outside), a git dir outside it
+   (gitdir/hooks/x), PATH programs bin/{git-lfs,sh,ssh,node,python3,perl,
+   env,stdbuf,xargs} and bin/py, a link to bin/python3, an exec path
    exec/git-credential-osxkeychain, opt/gh, opt/tools/helper.py,
    .ssh/id_ed25519, a sibling repo-other/x, and link, a symbolic link to
    repo/scripts/x. Every file is executable by its owner, as programs on
@@ -54,6 +55,9 @@
       (.setExecutable f true))
     (fs/create-sym-link (fs/path base "link") (fs/path base "repo" "scripts" "x"))
     (fs/create-sym-link (fs/path base "bin" "py") (fs/path base "bin" "python3"))
+    (fs/create-dirs (fs/path base "repo" "bin"))
+    (fs/create-sym-link (fs/path base "repo" "bin" "x") (fs/path base "opt" "gh"))
+    (fs/create-sym-link (fs/path base "repo" "d") (fs/path base "opt" "tools"))
     base))
 
 (defn- ^{:stratum 0} ctx
@@ -158,8 +162,31 @@
           (is (sut/refused? c "filter.x.clean" v) (pr-str v)))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} test-a-path-is-inside-by-where-it-is-written
+  (testing "given a program or word whose path passes through the worktree or a git dir as written: a link there to a file outside, a path that leaves through a link there with .., a file not there yet, a relative path, a bare word naming a link there, a worktree file behind ! → each refused"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))
+          gh (str base "/opt/gh ")]
+      (try
+        (doseq [v ["bin/x" (str base "/repo/bin/x") (str base "/repo/d/../../opt/gh")
+                   (str gh base "/repo/bin/x") (str gh base "/repo/d/../../opt/gh")
+                   (str gh base "/repo/missing") (str gh base "/gitdir/missing") (str gh "scripts/missing")
+                   (str gh "~/repo/missing") (str gh "--file=" base "/repo/missing")
+                   (str gh "d") (str gh "--x=!x.js") (str gh "alias.x=!./scripts/x")]]
+          (is (sut/refused? c "filter.x.clean" v) v))
+        (testing "given an interpreter's script reached through a link in the worktree → refused"
+          (let [ws ["sh" (str base "/repo/bin/x")]]
+            (is (sut/interpreter-refused? c ws (map #(helper-paths/program-path c false %) ws)))))
+        (testing "given a PATH entry or an exec path in the worktree that does not exist yet → a bare name is refused"
+          (is (sut/refused? (ctx base (str base "/repo/missing-bin:" base "/bin"))
+                            "filter.lfs.process" "git-lfs filter-process"))
+          (is (sut/refused? (sut/context (str base "/repo") [] {"HOME" base "PATH" (str base "/bin")}
+                                         (str base "/repo/missing-exec"))
+                            "filter.lfs.process" "git-lfs filter-process")))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} test-programs-outside-the-checkout-are-accepted
-  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program; arguments outside; git booleans; keys that run nothing → each accepted"
+  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program, also one whose .. stays outside; arguments outside, also joined to an option; git booleans; keys that run nothing → each accepted"
     (let [base (layout!)
           c (ctx base (str base "/bin"))]
       (try
@@ -177,7 +204,10 @@
                        ["filter.x.clean" (str base "/bin/python3 " base "/opt/tools/helper.py")]
                        ["alias.co" "checkout"]
                        ["alias.x" (str "!" base "/opt/gh pr status")]
-                       ["filter.x.clean" (str base "/bin/stdbuf -o0 " base "/bin/python3 " base "/opt/tools/helper.py")]]]
+                       ["filter.x.clean" (str base "/bin/stdbuf -o0 " base "/bin/python3 " base "/opt/tools/helper.py")]
+                       ["filter.x.clean" (str base "/opt/tools/../gh")]
+                       ["core.sshcommand" "ssh -oIdentityFile=~/.ssh/id_ed25519"]
+                       ["core.sshcommand" (str "ssh -i" base "/.ssh/id_ed25519")]]]
           (is (not (sut/refused? c k v)) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
