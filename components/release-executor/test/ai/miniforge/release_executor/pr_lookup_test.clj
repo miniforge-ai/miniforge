@@ -107,6 +107,8 @@
       (is (= "o-1:mf/x" (pr-lookup/head-ref url "mf/x")) url)))
   (testing "several push URLs that name one owner → <owner>:<branch>"
     (is (= "o:mf/x" (pr-lookup/head-ref "git@github.com:o/r.git\nhttps://github.com/o/r.git\n" "mf/x")))
+    (is (= "o:mf/x" (pr-lookup/head-ref "git@github.com:o/r.git\nhttps://github.com/O/r.git\n" "mf/x"))
+        "GitHub ignores the case of an owner")
     (is (= "o:mf/x" (pr-lookup/head-ref "/srv/mirror/r.git\ngit@github.com:o/r.git\n" "mf/x"))))
   (testing "push URLs that name different owners → the bare branch"
     (is (= "mf/x" (pr-lookup/head-ref "git@mirror.example.com:mirror-owner/r.git\ngit@github.com:o/r.git\n"
@@ -128,6 +130,9 @@
       (doseq [urls ["git@github.com:o/r.git\nhttps://github.com/o/r\n" "ssh://git@github.com/o/r.git/"
                     "/srv/mirror/r.git\ngit@github.com:o/r.git\n"]]
         (is (= "o/r" (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) urls)))
+    (testing "given push URLs that differ in letter case alone → one repository, as first written"
+      (is (= "forker/r" (:repository (pr-lookup/head-from-lookups
+                                      branch-r (read-ok "git@github.com:forker/r.git\nhttps://github.com/Forker/R\n"))))))
     (testing "given push URLs that name several repositories, or none → no repository"
       (doseq [urls ["git@github.com:o/r.git\ngit@github.com:o/r-mirror.git\n" "/srv/git/r.git" ""]]
         (is (nil? (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) (pr-str urls))))

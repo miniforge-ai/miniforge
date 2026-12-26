@@ -68,6 +68,13 @@
            (re-matches #"https://[^/]+/([A-Za-z0-9][A-Za-z0-9-]*/[^/]+?)(?:\.git)?/?")
            second))
 
+(defn- ^{:stratum 0} sole-name
+  "The one owner or repository `names` hold, as first written, or nil when
+   they hold none, or several. GitHub ignores letter case in both."
+  [names]
+  (when (= 1 (count (distinct (map #(.toLowerCase ^String % java.util.Locale/ROOT) names))))
+    (first names)))
+
 (defn- ^{:stratum 0} stopped?
   "True for a shell-result whose command was interrupted or timed out."
   [r]
@@ -120,22 +127,19 @@
    different owners (a mirror beside the repository) do not say which one
    holds the PR head, so no owner is given."
   [push-urls branch]
-  (let [owners (->> (str/split-lines (str push-urls))
-                    (keep url-repository)
-                    (map #(first (str/split % #"/")))
-                    distinct)]
-    (if (= 1 (count owners))
-      (str (first owners) ":" branch)
-      branch)))
+  (if-let [owner (->> (str/split-lines (str push-urls))
+                      (keep url-repository)
+                      (map #(first (str/split % #"/")))
+                      sole-name)]
+    (str owner ":" branch)
+    branch))
 
 (defn- ^{:stratum 1} push-repository
   "The `<owner>/<name>` that `push-urls`, the output of `push-url-argv`,
    name, or nil when they name none, or several: those do not say which one
    holds the PR head."
   [push-urls]
-  (let [repositories (distinct (keep url-repository (str/split-lines (str push-urls))))]
-    (when (= 1 (count repositories))
-      (first repositories))))
+  (sole-name (keep url-repository (str/split-lines (str push-urls)))))
 
 (defn ^{:stratum 1} parse-lookup
   "The PR whose head is in `repository`, from `lookup-argv` output, as
