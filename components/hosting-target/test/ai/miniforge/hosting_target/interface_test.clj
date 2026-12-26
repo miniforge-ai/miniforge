@@ -11,8 +11,9 @@
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.owner :as owner]
    [ai.miniforge.hosting-target.runs :as runs]
+   [babashka.fs :as fs]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,6 +35,16 @@
       (is (= [2 nil] [exit report]) text)
       (is (str/includes? err told))))
   (is (= 2 (binding [*err* (java.io.StringWriter.)] (sut/qualify! ["bb" "qualify" "no/such/file.edn"])))))
+
+(deftest ^{:stratum 0} an-interrupt-ends-the-command-test
+  (testing "given an adapter whose checks are interrupted → the command throws the interrupt on, and writes no report"
+    (fs/with-temp-dir [directory {}]
+      (let [file (str (fs/path directory "target.edn"))
+            _ (spit file (runs/target {:key-custody [`owner/interrupted nil]}))
+            ended (try (runs/run file directory) (catch InterruptedException _ :interrupted))
+            ;; Read before `is`, which can clear the flag.
+            interrupted? (Thread/interrupted)]
+        (is (= [:interrupted true false] [ended interrupted? (fs/exists? (fs/path directory "reports"))]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -38,7 +38,17 @@
   {:pre [(some? settings)]}
   {})
 
+(defn- ^{:stratum 0} interrupt!
+  "Fails as a blocked call does when its thread is interrupted."
+  []
+  (throw (InterruptedException.)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} interrupted
+  "An adapter whose checks are interrupted."
+  [_settings _directory]
+  {:make-target interrupt!})
 
 (defn- ^{:stratum 1} memory-custody
   "A key custody target over a new memory custody, whose key leaves it

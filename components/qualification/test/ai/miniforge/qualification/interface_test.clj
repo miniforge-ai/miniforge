@@ -20,6 +20,7 @@
    run where every criterion passed exits 0."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.qualification.interface :as qualification]
+            [ai.miniforge.qualification.writer :as writer]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.pprint :as pprint]
@@ -101,6 +102,18 @@
       (is (= :verdict/pass (get-in result [:report :report/verdict])))
       (is (= 1 (qualification/exit-code result))))))
 
+(deftest ^{:stratum 1} test-interrupted-scenario-ends-the-run
+  (testing "given a scenario that throws an interrupt, or an exception that one caused → it is thrown on, the thread stays interrupted, the build is not read again, and nothing is written"
+    (doseq [thrown [(InterruptedException.) (ex-info "stopped" {} (InterruptedException.))]]
+      (let [dir   (temp-dir)
+            reads (atom 0)
+            ended (try (qualification/run-gate! gate (fn [] (throw thrown))
+                                                {:out-dir dir :command command :build-fn (fn [_] (swap! reads inc) clean-build)})
+                       (catch InterruptedException _ :interrupted))
+            ;; Read before `is`, which can clear the flag.
+            interrupted? (Thread/interrupted)]
+        (is (= [:interrupted true 1 []] [ended interrupted? @reads (vec (.list (io/file dir)))]))))))
+
 (deftest ^{:stratum 1} test-build-that-changes-during-the-run-is-not-a-pass
   (testing "given a different build read after the scenario → the first build, recorded as not clean, verdict incomplete"
     (let [reads  (atom [clean-build (assoc clean-build :build/git-sha (apply str (repeat 40 "c")))])
@@ -111,6 +124,14 @@
       (is (= :verdict/incomplete (:report/verdict report))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-interrupted-report-ends-the-run
+  (testing "given an interrupt while the report is written → it is thrown on, and the thread stays interrupted"
+    (let [ended (with-redefs [writer/write-report! (fn [_ _] (throw (InterruptedException.)))]
+                  (try (run-in-temp (scenario-returning all-pass)) (catch InterruptedException _ :interrupted)))
+          ;; Read before `is`, which can clear the flag.
+          interrupted? (Thread/interrupted)]
+      (is (= [:interrupted true] [ended interrupted?])))))
 
 ;; Tests
 (deftest ^{:stratum 2} test-passing-run

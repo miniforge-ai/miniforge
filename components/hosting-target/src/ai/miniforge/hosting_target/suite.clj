@@ -9,6 +9,7 @@
    [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.target :as target]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,8 +34,10 @@
     {:criterion/id id :criterion/description description}))
 
 (defn- ^{:stratum 0} failed-checks
-  "A failed result for each of `checks`: opening the adapter threw `thrown`."
+  "A failed result for each of `checks`: opening the adapter threw `thrown`,
+   unless that is or holds what must end the run, which is thrown on."
   [checks thrown]
+  (resource-cleanup/propagate-stop! thrown)
   (let [detail {:thrown (target/class-name thrown)}]
     (for [check checks]
       {:check/id check :check/outcome :check/failed :check/detail detail})))

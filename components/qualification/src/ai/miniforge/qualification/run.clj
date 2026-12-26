@@ -19,7 +19,8 @@
   "Run one gate's scenario and write its report. The scenario is caller
    code, so this is the boundary where its throw or malformed output
    becomes a recorded failure: every criterion is then unrun, and the
-   verdict is never a pass."
+   verdict is never a pass. An interrupt or a fatal error is for the run:
+   it is thrown on, and no report is written."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as content-hash]
@@ -29,6 +30,7 @@
    [ai.miniforge.qualification.verdict :as verdict]
    [ai.miniforge.qualification.vocabulary :as vocab]
    [ai.miniforge.qualification.writer :as writer]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [clojure.string :as str]
    [malli.core :as m]
    [malli.error :as me]
@@ -43,8 +45,10 @@
   (not (instance? Throwable x)))
 
 (defn- ^{:stratum 0} thrown-failure
-  "The failure for a scenario that threw `throwable`."
+  "The failure for a scenario that threw `throwable`, unless that is or
+   holds what must end the run, which is thrown on."
   [throwable]
+  (resource-cleanup/propagate-stop! throwable)
   {:error/kind    :scenario/threw
    :error/message (msg/t :criterion/scenario-threw
                          {:type    (.getName (class throwable))
@@ -64,7 +68,11 @@
   [before after]
   (if (= before after) before (assoc before :build/clean? false)))
 
-(defn- ^{:stratum 0} write-failure-message [throwable]
+(defn- ^{:stratum 0} write-failure-message
+  "Why the report was not written, unless `throwable` is or holds what must
+   end the run, which is thrown on."
+  [throwable]
+  (resource-cleanup/propagate-stop! throwable)
   (or (ex-message throwable) (.getName (class throwable))))
 
 (defn- ^{:stratum 0} unpinned-pass?
