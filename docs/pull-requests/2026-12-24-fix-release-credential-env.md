@@ -20,7 +20,11 @@ workspace's git config before a credentialed command
 2. The Kubernetes executor refuses a credentialed command with
    `:credential-unsupported` and catalog text, before any `kubectl`
    call. It does not check the pod's workspace config. Its refusal of a
-   task with a `:repo-url` (#3405) stays as it is.
+   task with a `:repo-url` (#3405) stays as it is. Its exec
+   (`kubernetes_exec`) never reads `:env`, so before this PR such a
+   command ran with its `GH_TOKEN` dropped. A Kubernetes release that
+   passes a token now fails, saying why, where before it ran without
+   the token.
 3. A project test runs the check on a real Podman, in each local task
    image.
 
@@ -93,7 +97,8 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 ## Deployment Plan
 
 No configuration change. A release on the Kubernetes executor now gets
-`:credential-unsupported` for its credentialed commands.
+`:credential-unsupported` for its credentialed commands, where before
+they ran without the token.
 
 ## Related Issues/PRs
 
