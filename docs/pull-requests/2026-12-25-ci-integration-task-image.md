@@ -69,6 +69,11 @@ hand.
    interface answered.
 3. With `server-ip`, `capsule_git_workdir_test` passes on macOS with rootful Podman 5.8.3, its server on
    127.0.0.1 as before: 1 test, 7 assertions. The next CI run shows the Linux side.
+4. Second CI run (run 51893784047, ubuntu-latest runner), at commit 4cb825af76, with `server-ip`: the build step took
+   32 s. `capsule_git_workdir_test` and `capsule_session_mount_test` ran, with no `SKIP` line, and
+   `kubernetes_pod_images_test` ran its `:minimal` case, its other two cases printing `SKIP` as before. The miniforge
+   project's integration tests, these three included, gave 1210 tests and 15245 assertions with 0 failures and 0
+   errors. The step took 56 min, from 04:17:28 to 05:13:27.
 
 ## Deployment Plan
 
@@ -84,4 +89,4 @@ CLI downloads: 30 s on the first run.
 1. [x] The image name and Dockerfile come from `runtime/images.edn`, their one canonical location.
 2. [x] No new image or download: the base, Claude Code and Codex builds are already pinned in the Dockerfile.
 3. [x] CI shows the three tests running on Linux (run 51874011747).
-4. [ ] CI shows them passing on Linux.
+4. [x] CI shows them passing on Linux (run 51893784047).
