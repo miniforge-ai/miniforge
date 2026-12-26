@@ -1,0 +1,6 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:sandbox-data/messages {:invalid "The orders dataset does not match the pinned recipe."
+                         :unavailable "The orders dataset is unavailable or has changed."}}

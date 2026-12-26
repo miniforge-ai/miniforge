@@ -37,6 +37,7 @@
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
+                                              "sandbox-data"
                                               "redaction" "registry-admission" "registry-gateway" "registry-scope"
                                               "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
