@@ -30,7 +30,9 @@
    config/registry-gateway/gateway.edn gives; an answer's body must arrive
    within the answer timeout too. `:gateway/max-requests` replaces the
    number it serves at once, and `:gateway/head-timeout-ms` the wait for a
-   request's head; it closes a connection past either unanswered. It speaks
+   request's head; it closes a connection past either unanswered.
+   `:gateway/own-answer-timeout-ms` replaces the wait for a client to take
+   an answer that is the gateway's own, such as a refusal. It speaks
    plain HTTP, so a client on another machine needs TLS in front of it.
    Unless the process sets `jdk.httpserver.maxConnections`, its first
    gateway does: each JDK server in it then holds at most 512 connections."

@@ -722,7 +722,8 @@
     :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {} :fresh-after-id {}}}
 
    {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
-    :spec {:source {:require true} :request {:require true} :output {:require true}}}
+    :spec {:source {:require true} :request {:require true} :output {:require true}
+           :retry-id {:coerce :string} :proposal-sha {:coerce :string}}}
 
    {:cmds ["catalog" "publish"] :fn catalog/publish! :restrict true
     :spec {:state {:require true} :source {:require true} :id {:require true}

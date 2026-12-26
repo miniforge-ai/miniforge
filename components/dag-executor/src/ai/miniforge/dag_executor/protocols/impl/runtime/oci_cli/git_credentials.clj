@@ -20,6 +20,7 @@
    URL, resolving the token for its host, and the per-command git config env
    (GIT_CONFIG_COUNT/KEY/VALUE) that carries it."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
@@ -171,13 +172,23 @@
 (defn ^{:stratum 1} git-auth
   "{:user :token} that authenticates git to `remote`: the credential its URL
    carried, else the token resolved for its host kind. A resolved token is
-   never sent to a plain-http remote. nil without one."
+   never sent to a plain-http remote. nil without one.
+
+   Only a string is a token. Anything else resolved, an anomaly from
+   config or another value, is a :git-token-invalid error naming the host
+   kind, never the value, with config's anomaly as :anomaly when there is
+   one."
   [{:keys [repo-url https-url host-kind url-auth]}]
   (or url-auth
       (when-let [token (when-not (str/starts-with? (str/lower-case (str https-url)) "http://")
                          (resolve-git-token repo-url {:host-kind host-kind}))]
-        {:user  (get git-auth-users host-kind default-git-auth-user)
-         :token token})))
+        (if (string? token)
+          {:user  (get git-auth-users host-kind default-git-auth-user)
+           :token token}
+          (result/err :git-token-invalid
+                      (messages/t :oci/git-token-invalid {:host-kind host-kind})
+                      (cond-> {:host-kind host-kind}
+                        (anomaly/anomaly? token) (assoc :anomaly token)))))))
 
 (defn ^{:stratum 1} git-credential-env
   "Env that authenticates one git command to the host of `https-url` with
@@ -190,9 +201,10 @@
    Env-supplied config is never written to .git/config, and exec passes the
    values in an env file, so the token lands in neither the capsule's repo
    state nor the runtime argv (N11 §2.2). An http origin also allows the
-   http transport. Empty without a token or for a URL that is not http(s)."
+   http transport. Empty without a string token, so a refused one from
+   `git-auth` sends nothing, or for a URL that is not http(s)."
   [https-url {:keys [user token]}]
-  (if-let [[_ origin scheme] (when token (re-find #"^((https?)://[^/]+)(?:/|$)" https-url))]
+  (if-let [[_ origin scheme] (when (string? token) (re-find #"^((https?)://[^/]+)(?:/|$)" https-url))]
     (merge (git-config-env (conj (cond-> git-credential-config
                                    (= "http" scheme) (conj ["protocol.http.allow" "always"]))
                                  [(str "http." origin "/.extraheader") ""]

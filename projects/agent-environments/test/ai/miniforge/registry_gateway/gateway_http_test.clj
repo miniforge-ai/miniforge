@@ -82,11 +82,6 @@
   "How many platform threads carry virtual ones, as the JDK counts them."
   (Integer/getInteger "jdk.virtualThreadScheduler.parallelism" (.availableProcessors (Runtime/getRuntime))))
 
-(def ^{:private true :stratum 0} unread-bytes
-  "The stated length of an answer that its client reads none of: past what
-   any connection holds in flight."
-  (* 1024 1024 1024))
-
 (defn- ^{:stratum 0} endless
   "A body that never ends. A proxy takes every arity of `read` from one fn,
    so each is given."
@@ -94,13 +89,10 @@
   (proxy [InputStream] []
     (read ([] 0) ([^bytes buffer] (alength buffer)) ([_ _ length] length))))
 
-(defn- ^{:stratum 0} never-reading!
-  "A client of `server` that asks for its root over a socket that holds
-   almost nothing, and reads none of the answer."
-  ^Socket [^HttpServer server]
-  (let [socket (doto (Socket.) (.setReceiveBufferSize 1024) (.connect (.getAddress server)))]
-    (doto (.getOutputStream socket) (.write (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8")) (.flush))
-    socket))
+(defn- ^{:stratum 0} narrow
+  "A connection to `address` over a socket that holds almost nothing."
+  ^Socket [^InetSocketAddress address]
+  (doto (Socket.) (.setReceiveBufferSize 1024) (.connect address)))
 
 (def ^{:private true :stratum 0} unsent-head
   "A request whose head never ends."
@@ -143,14 +135,40 @@
   (try+ (.statusCode (http/send! nil "GET" (str "http://" host "/v2/")))
         (catch IOException _ (Thread/sleep 20) nil)))
 
-(defn- ^{:stratum 0} upload-request
-  "A request with `credential` that begins an upload to `repository` and
-   declares a body it never sends."
-  [credential repository]
-  (str "POST " (.getRawPath (URI/create (str (http/uri-of repository) "/blobs/uploads/"))) " HTTP/1.1\r\nHost: here\r\n"
-       "Authorization: " (http/authorization credential) "\r\nContent-Length: 10\r\n\r\n"))
+(def ^{:private true :stratum 0} undelivered
+  "The header that declares a body, for a request that never sends it."
+  "Content-Length: 10\r\n")
+
+(defn- ^{:stratum 0} request-head
+  "The head of a request with `credential` for `uri`, with any `more`
+   headers."
+  [credential method uri & more]
+  (str method " " (.getRawPath (URI/create uri)) " HTTP/1.1\r\nHost: here\r\n"
+       "Authorization: " (http/authorization credential) "\r\n" (str/join more) "\r\n"))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} never-reading!
+  "A client of `server` that asks for its root and reads none of the answer."
+  ^Socket [^HttpServer server]
+  (let [socket (narrow (.getAddress server))]
+    (.write (.getOutputStream socket) (.getBytes "GET / HTTP/1.1\r\nHost: here\r\n\r\n" "UTF-8"))
+    socket))
+
+(defn- ^{:stratum 1} next-status
+  "The status of the first request the gateway at `host` answers, of 100."
+  [host]
+  (first (drop-while nil? (repeatedly 100 #(status-or-refused host)))))
+
+(defn- ^{:stratum 1} taking-one-byte!
+  "A client of the gateway at `host` that sends `request`, reads the first
+   byte of its answer, and then no more."
+  ^Socket [host ^String request]
+  (let [[address port] (str/split host #":")
+        socket (doto (narrow (InetSocketAddress. ^String address (int (parse-long port)))) (.setSoTimeout hang-ms))]
+    (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
+    (.read (.getInputStream socket))
+    socket))
 
 (defn- ^{:stratum 1} stalling!
   "A client of the gateway at `host` that sends `request`, delivers
@@ -212,12 +230,12 @@
 
 (defn- ^{:stratum 1} copied-into!
   "How a copy of an endless body into `exchange`, as an answer of
-   `unread-bytes`, ends: `:cut-off` at the timeout, `:whole`, or the
-   test's own error. It is stopped as the gateway stops one."
+   `stub/unread-bytes`, ends: `:cut-off` at the timeout, `:whole`, or the
+   test's own error."
   [timer ^HttpExchange exchange]
-  (.sendResponseHeaders exchange 200 unread-bytes)
+  (.sendResponseHeaders exchange 200 stub/unread-bytes)
   (try+
-    (forward/within! timer copy-ms #(io/copy (endless) (.getResponseBody exchange)) (partial forward/abort! exchange))
+    (forward/within! timer copy-ms #(io/copy (endless) (.getResponseBody exchange)))
     :whole
     (catch IOException _ :cut-off)
     ;; Returned, so the assertion shows it, where a throw would read as hung.
@@ -235,8 +253,8 @@
           (is (= :broken (deref pulled hang-ms :hung))))))))
 
 (deftest ^{:stratum 2} requests-whose-bodies-never-come-end-at-the-timeout-test
-  (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the answer timeout, and a request in the meantime is answered first"
-    (with-gateway {:registry/answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers)}
+  (testing "given more clients than carriers of virtual threads that send no credential and declare a body they never send → each is refused, its connection closed at the timeout for the gateway's own answers, and a request in the meantime is answered first"
+    (with-gateway {:gateway/own-answer-timeout-ms 1000 :gateway/max-requests (+ 2 carriers)}
       (fn [gateway _]
         (let [answered (vec (repeatedly (inc carriers) promise))
               clients (mapv (partial stalling! (:host gateway) unsent-body) answered)
@@ -255,12 +273,12 @@
     (with-gateway {:registry/answer-timeout-ms 1000}
       (fn [gateway _]
         (let [{:credential/keys [prefix] :as credential} (protocol/issue! gateway (scope))
-              ended (deref (stalling! (:host gateway) (upload-request credential (str prefix "app")) (promise)) end-wait-ms :hung)]
+              ended (deref (stalling! (:host gateway) (request-head credential "POST" (str (http/uri-of (str prefix "app")) "/blobs/uploads/") undelivered) (promise)) end-wait-ms :hung)]
           (is (= "" (:answer ended))))))))
 
 (deftest ^{:stratum 2} requests-past-the-limit-are-closed-unanswered-test
   (testing "given as many held requests as the gateway serves at once → one more connection is closed unanswered while they are held"
-    (with-gateway {:gateway/max-requests 2 :registry/answer-timeout-ms 30000}
+    (with-gateway {:gateway/max-requests 2 :gateway/own-answer-timeout-ms 30000}
       (fn [gateway _]
         (let [answered (vec (repeatedly 2 promise))
               held (mapv (partial stalling! (:host gateway) unsent-body) answered)
@@ -284,7 +302,17 @@
     (with-gateway {:gateway/max-requests 1 :gateway/head-timeout-ms 500}
       (fn [gateway _]
         (is (= "" (:answer (deref (stalling! (:host gateway) unsent-head (promise)) end-wait-ms :hung))))
-        (is (= 401 (first (drop-while nil? (repeatedly 100 #(status-or-refused (:host gateway)))))))))))
+        (is (= 401 (next-status (:host gateway))))))))
+
+(deftest ^{:stratum 2} an-answer-its-client-stops-taking-frees-its-place-test
+  (doseq [[length tag] {"unstated" stub/endless "stated" stub/huge}]
+    (testing (str "given a gateway that serves one request at once, held by a client that stops reading an answer of " length " length → the next request answered once the answer timeout passes")
+      (with-gateway {:gateway/max-requests 1 :registry/answer-timeout-ms 500}
+        (fn [gateway _]
+          (let [credential (protocol/issue! gateway (scope))
+                request (request-head credential "GET" (manifest-uri credential tag))]
+            (with-open [_ (taking-one-byte! (:host gateway) request)]
+              (is (= 401 (next-status (:host gateway)))))))))))
 
 (deftest ^{:stratum 2} a-registry-that-sends-no-headers-is-reported-test
   (testing "given a registry that never answers a request whose body is whole → 502 once the answer timeout passes, though the head's has too"
@@ -295,7 +323,7 @@
           (is (= 502 (.statusCode (http/send! credential "GET" uri)))))))))
 
 (deftest ^{:stratum 2} writes-to-clients-that-read-nothing-end-at-the-timeout-test
-  (testing "given more clients that read none of an answer of stated length than there are carriers of virtual threads, over real sockets → each copy ends at the timeout, as the exchange is closed"
+  (testing "given more clients that read none of an answer of stated length than there are carriers of virtual threads, over real sockets → each copy ends at the timeout, as its thread is interrupted"
     (let [timer (forward/timer)
           executor (Executors/newVirtualThreadPerTaskExecutor)
           copies (vec (repeatedly (inc carriers) promise))
