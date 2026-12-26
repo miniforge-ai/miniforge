@@ -319,6 +319,14 @@
       (is (= [2 4 5] (map first (placement/quote-spans file {:file source-file :current "(try ..."}))))
       (is (= [1] (map first (placement/quote-spans file {:file source-file :current "... y+ (f)"})))
           "run back to the start of its form"))
+    (testing "given :inside-tokens? → any end may stop inside a token, and nothing is run on or back"
+      (doseq [[spans quote] [[[[2 2] [4 4] [5 5]] "(try"]
+                             [[[2 2]] "y+ (f)"]
+                             [[[1 2]] "(defn a []\n  (try"]
+                             [[[1 2]] "(defn a\n  (tr"]
+                             [[[1 2]] "(defn a [] (try"]
+                             [[] "(tryst"]]]
+        (is (= spans (placement/quote-spans file {:file source-file :current quote} {:inside-tokens? true})) quote)))
     (testing "punctuation after a quoted word ends the word"
       (is (= [[2 2]] (placement/quote-spans ["(defn f" "  \"Uses the default.\"" "  [] 1)"]
                                             {:file source-file :current "Uses the default"}))))
