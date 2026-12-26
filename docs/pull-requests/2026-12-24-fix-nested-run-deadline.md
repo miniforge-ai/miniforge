@@ -259,15 +259,26 @@ deadline clause and the pause test; the cleanup unbound, and the grace
 at 0, each with the cleanup test. clj-kondo: 0 errors, 0 warnings.
 `bb lint:stratum-files` passes and changes no file.
 
+The numbers in the two test namespaces this PR adds are then named
+(dewey 400). `run-deadline-inheritance-test` gets `child-own-workflow`,
+`child-own-limit-ms` and `late-start-ms`, and its cooldown test expects
+`parent-limit`'s `:time-limit-ms`. `dag-merge-deadline-integration-test`
+gets `ahead-ms`, `refused-within-ms`, `hang-deadline-ms`, `hang-seconds`,
+`stopped-within-ms` and `run-deadline-ms`. Each value is unchanged. The
+two namespaces ran 12 tests with 39 assertions, 0 failures and 0
+errors. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
+passes and changes no file.
+
 ### Size
 
-This PR is 676 reportable lines against #3328, over the 600-line
+This PR is 705 reportable lines against #3328, over the 600-line
 budget. It was 554 before the review of c273d40ab3. The two fixes and
-their tests add the rest. They fix gaps this PR's own deadline checks
-made, so they stay with the code they fix. The two gaps that are on
+their tests add 122, and naming the new tests' numbers 29. The fixes
+close gaps this PR's own deadline checks made, so they stay with the
+code they fix. The two gaps that are on
 main went to `fix/nested-run-deadline-bounds`.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: two review fixes of gaps this PR made, with their tests; main's gaps are in a stacked PR
+MINIFORGE_PR_BUDGET_OVERRIDE: review fixes of gaps this PR made, their tests, named test values; main's gaps are stacked
 
 ## Deployment Plan
 

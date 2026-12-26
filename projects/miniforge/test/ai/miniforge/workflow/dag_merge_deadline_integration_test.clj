@@ -36,6 +36,30 @@
 (def ^{:stratum 0 :private true} multi-parent-task
   {:task/id :c :task/deps [:a :b]})
 
+(def ^{:stratum 0 :private true} ahead-ms
+  "How far ahead the first call's deadline is: time for `git --version`."
+  10000)
+
+(def ^{:stratum 0 :private true} refused-within-ms
+  "The most a call past its deadline may take: it starts no git."
+  1000)
+
+(def ^{:stratum 0 :private true} hang-deadline-ms
+  "The time a hanging git step is given before its deadline."
+  300)
+
+(def ^{:stratum 0 :private true} hang-seconds
+  "How long the hanging step would sleep if nothing stopped it."
+  30)
+
+(def ^{:stratum 0 :private true} stopped-within-ms
+  "The most the hanging call may take: far less than `hang-seconds`."
+  5000)
+
+(def ^{:stratum 0 :private true} run-deadline-ms
+  "A run's deadline, as its context carries it."
+  1234)
+
 (defn- ^{:stratum 0} git-by
   "`merge-git/run-git` ARGS in this directory under DEADLINE-MS, with the
    milliseconds it took."
@@ -75,19 +99,19 @@
 (deftest ^{:stratum 1} test-merge-git-ends-at-the-deadline
   (let [now (System/currentTimeMillis)]
     (testing "given a deadline ahead → git runs as before"
-      (let [[{:keys [exit out]}] (git-by (+ now 10000) "--version")]
+      (let [[{:keys [exit out]}] (git-by (+ now ahead-ms) "--version")]
         (is (zero? exit))
         (is (re-find #"git version" out))))
     (testing "given a passed deadline → git is not started"
       (let [[result took] (git-by (dec now) "--version")]
         (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)} result))
-        (is (< took 1000))))
+        (is (< took refused-within-ms))))
     (testing "given a git step that hangs → it is stopped at the deadline"
-      (let [[{:keys [exit err]} took] (git-by (+ (System/currentTimeMillis) 300)
-                                              "-c" "alias.hang=!sleep 30" "hang")]
+      (let [[{:keys [exit err]} took] (git-by (+ (System/currentTimeMillis) hang-deadline-ms)
+                                              "-c" (str "alias.hang=!sleep " hang-seconds) "hang")]
         (is (= -1 exit))
         (is (= (messages/t :dag.merge/git-deadline-passed) err))
-        (is (< took 5000) "stopped at the deadline, not after the 30 s sleep")))))
+        (is (< took stopped-within-ms) "stopped at the deadline, not after the sleep")))))
 
 (deftest ^{:stratum 1} test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration
   (testing "given a merge worktree and a run deadline already passed → cleanup
@@ -109,7 +133,8 @@
 
 (deftest ^{:stratum 2} test-the-merge-runs-under-the-runs-deadline
   (testing "given a run with a deadline → the merge runs under it, and given none → under none"
-    (is (= 1234 (deadline-seen-by-the-merge {:execution/time-limit {:time-limit-ms 1 :deadline-ms 1234}})))
+    (is (= run-deadline-ms
+           (deadline-seen-by-the-merge {:execution/time-limit {:time-limit-ms 1 :deadline-ms run-deadline-ms}})))
     (is (nil? (deadline-seen-by-the-merge {})))))
 
 (comment

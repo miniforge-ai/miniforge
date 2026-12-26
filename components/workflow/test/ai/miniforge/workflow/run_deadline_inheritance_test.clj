@@ -38,6 +38,19 @@
    parent has left."
   {:workflow/id :child :workflow/config {:max-total-time-seconds 3600}})
 
+(def ^{:stratum 0} ^:private child-own-workflow
+  "A child workflow whose own limit, 5 s, ends before the 20 s the parent
+   has left at `child-start-ms`."
+  {:workflow/config {:max-total-time-seconds 5}})
+
+(def ^{:stratum 0} ^:private child-own-limit-ms
+  "`child-own-workflow`'s limit in milliseconds."
+  5000)
+
+(def ^{:stratum 0} ^:private late-start-ms
+  "How long after the parent's deadline the late child starts."
+  5000)
+
 (def ^{:stratum 0} ^:private root-id (random-uuid))
 
 (def ^{:stratum 0} ^:private left-id (random-uuid))
@@ -86,16 +99,16 @@
              (:run-time-limit (time-limit/with-run-time-limit
                                child-workflow {:run-time-limit parent-limit} child-start-ms)))))
     (testing "given a child limit that ends first → the child's own limit wins"
-      (is (= {:time-limit-ms 5000 :deadline-ms (+ child-start-ms 5000)}
+      (is (= {:time-limit-ms child-own-limit-ms :deadline-ms (+ child-start-ms child-own-limit-ms)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               {:workflow/config {:max-total-time-seconds 5}}
+                               child-own-workflow
                                {:execution-mode :governed :run-time-limit parent-limit}
                                child-start-ms)))))
     (testing "given a child started after the deadline → it has no time left"
-      (is (= -5000 (get-in (time-limit/with-run-time-limit
-                            child-workflow {:run-time-limit parent-limit}
-                            (+ (:deadline-ms parent-limit) 5000))
-                           [:run-time-limit :time-limit-ms]))))))
+      (is (= (- late-start-ms) (get-in (time-limit/with-run-time-limit
+                                         child-workflow {:run-time-limit parent-limit}
+                                         (+ (:deadline-ms parent-limit) late-start-ms))
+                                        [:run-time-limit :time-limit-ms]))))))
 
 (deftest ^{:stratum 1} test-a-dag-task-run-inherits-the-limit
   (is (= parent-limit (:run-time-limit (sub-workflow/task-sub-opts {:execution/time-limit parent-limit}))))
@@ -184,7 +197,7 @@
                                  dag-orch/execute-single-task (fn [task-def _] (rate-limited task-def "10 minutes"))]
                      (dag-orch/execute-plan-as-dag chain-plan {:logger logger
                                                                :execution/time-limit parent-limit})))]
-      (is (= [30000] @slept))
+      (is (= [(:time-limit-ms parent-limit)] @slept))
       (is (= :anomalies.executor/timeout (anomaly/subtype (:error result))))
       (is (= 100 (get-in result [:metrics :tokens])) "the rate-limited batch's spend is kept"))))
 
