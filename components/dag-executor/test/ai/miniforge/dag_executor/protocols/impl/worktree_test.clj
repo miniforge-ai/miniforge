@@ -41,6 +41,10 @@
   "The id git gives a tree with no files."
   "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
 
+(def ^{:stratum 0} ^:private unmatched-path-exit-code
+  "What git exits with when a path it is given matches no file."
+  1)
+
 (defn- ^{:stratum 0} submodule-exit-result
   "Mocked git whose submodule commands exit with `exit`, and whose other
    commands print `out`."
@@ -820,10 +824,11 @@
         (is (= {:path "/tmp/base/task-abc" :interrupted? false} @cleanup))))))
 
 (deftest ^{:stratum 1} test-a-failed-submodule-checkout-is-accepted-only-for-a-commit-with-no-files
-  (doseq [[given exit tree ready?] [["a commit with no files" 1 empty-tree-id true]
-                                    ["a commit with files" 1 "0123456789012345678901234567890123456789" false]
-                                    ["a tree that git does not name" 1 "" false]
-                                    ["a timeout, with no files" 124 empty-tree-id false]]]
+  (doseq [[given exit tree ready?]
+          [["a commit with no files" unmatched-path-exit-code empty-tree-id true]
+           ["a commit with files" unmatched-path-exit-code "0123456789012345678901234567890123456789" false]
+           ["a tree that git does not name" unmatched-path-exit-code "" false]
+           ["a timeout, with no files" runtime-process/timeout-exit-code empty-tree-id false]]]
     (let [rolled-back (atom nil)]
       (with-redefs [worktree/run-git (partial submodule-exit-result exit (str tree "\n"))
                     worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
