@@ -23,8 +23,8 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 
 ### Size
 
-This PR is 650 reportable lines against #3329, 50 over the 600-line budget. The reviewed server and entry point
-came to 476. Three later commits added the rest:
+This PR is 784 reportable lines against #3329, 184 over the 600-line budget. The reviewed server and entry point
+came to 476. Four later commits added the rest:
 
 1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
    `start!`, the `:drain-ms` check, and their tests.
@@ -33,13 +33,16 @@ came to 476. Three later commits added the rest:
 3. The fix for three review findings, 49 lines: `counted`, which keeps an evidence write that throws an
    `Exception` from reaching http-kit or costing the capsule its answer, and `drain!` reading the clock before the
    tally, with their tests.
+4. The boundary that keeps a request's failure from reaching http-kit, whose logger names the request's method and
+   path (§5.8.10), 134 lines: `request-count`, the catch in `start!` and on the relay thread, http-kit's error and
+   warning loggers, and their tests.
 
-Tests are 418 of the 813 lines added under `components`, before the budget's exclusions. All three commits
-change `server.clj`, which this PR adds, and the later two fix code the earlier ones added, so none can move to
-a PR of its own without the code it changes. Only the docstrings could have been cut to fit, and they say what
+Tests are 518 of the 961 lines added under `components`, before the budget's exclusions. All four commits
+change `server.clj`, which this PR adds, and the later three fix code the earlier ones added, so none can move
+to a PR of its own without the code it changes. Only the docstrings could have been cut to fit, and they say what
 each path guarantees.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the drain and two later fixes to the server, each kept with the code it changes
+MINIFORGE_PR_BUDGET_OVERRIDE: the drain and three later fixes to the server, each kept with the code it changes
 
 ## Changes in Detail
 
@@ -61,7 +64,9 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain and two later fixes to the server, each 
       A relay thread that cannot start gets a `502` and its line, `gateway-error`. So each request the server
       counts as started writes one line, and `drain!` never waits out `:drain-ms` for a run that lost nothing.
       http-kit runs `:on-open` within `as-channel` for an HTTP request, so a request whose capsule disconnected
-      first still starts its relay, which the close interrupts.
+      first still starts its relay, which the close interrupts. On the relay thread, where no caller catches, a
+      line that cannot be built or written gives only the `listener-logger` line and then the request's count,
+      so the line is out before `drain!` can count the request.
    4. `relayed!`: a failure inside the gateway (`gateway-error`) gets the gateway's own `502` when nothing was
       sent yet. Once a response is under way it gets the interrupted event and close, so an open stream never
       looks complete (§7.1, §5.8.7). A failure answer that throws too closes the channel, so `relayed!` always
@@ -72,10 +77,20 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain and two later fixes to the server, each 
       rejects a send on a channel the client closed, and runs `:on-close` after releasing its lock, so that
       callback can come after the gateway's closing send.
    5. `start!`: http-kit on the gateway port at the bind address, with the request body bound and no `Server`
-      header. It counts in a tally each request that starts and, through `counted`, each evidence line written,
-      a write that throws included. `counted` returns nil for a write that throws an `Exception`, so the
-      refusal, local-route and relay-start handlers still answer the capsule, and no exception reaches http-kit,
-      which would log the request's method and path (§5.8.10). An `Error` is counted and thrown.
+      header. It counts in a tally each request that starts and, once per request (`request-count`), its
+      evidence line. `counted` calls that count once a write is written or has thrown an `Exception`, and
+      returns nil for the latter, so the refusal, local-route and relay-start handlers still answer the capsule.
+      It leaves an `Error` uncounted for the catch that ends it, so every path writes its line before it counts.
+      Whatever else a
+      request throws, an `Error` from the write or an `Exception` from building the line or from `request/check`,
+      ends at a catch of `Throwable` around the handler: the capsule gets `500` `gateway-error` with no request
+      detail, the `listener-logger` line and then the request's count are made, and no evidence line is written,
+      so release reports `:count-mismatch`. Nothing reaches http-kit, whose default error logger prints the
+      request's method and path and the exception's trace (§5.8.10). Its `:error-logger` and `:warn-logger` are
+      `listener-logger`s all the same, which write one stderr line from the system catalog naming only the
+      exception's class.
+      babashka 1.13.231's `run-server` takes both options; with `:error-logger` set, a handler that throws gets
+      the logger called and nothing else on stderr.
    6. `drain!`: waits up to `drain-ms` until every request that started has had its line written, then prints
       `{:model-gateway/drained true :model-gateway/requests N}`. With a request still in flight at the deadline
       it prints nothing, so release finds no drained line and marks the evidence missing (#3359). Each check
@@ -103,13 +118,15 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain and two later fixes to the server, each 
       of its own, so `-main` checks it first and does not start without it, printing the system catalog's reason.
    5. `interrupted-event`: the event's data as one line of JSON (cheshire, bundled in babashka), so no message
       can break the frame.
-3. Catalogs: `:stream-interrupted` for the capsule; `system.edn` for the operator.
+3. Catalogs: `:stream-interrupted` for the capsule; `system.edn` for the operator, with `:listener-error` and
+   `:listener-warning` naming only an exception's class.
 4. `program-files` lists the new sources and `system.edn`; the interface test allows `cheshire.`.
 5. `tests/graalvm_compatibility_test.clj`: `bb test:graalvm` runs the server and entry-point tests.
 
 ## Testing Plan
 
-1. The server and entry-point tests pass on the JVM and under babashka.
+1. The server and entry-point tests pass on the JVM and under babashka. The server and relay tests also pass under
+   babashka 1.13.231, the gateway image's, run in that image.
 2. Server: a refusal is answered at once and logged without headers; the `:local` route is answered without a
    credential; evidence never holds the client's path or method; an accepted request with a query holding the
    token is relayed with its query and logged as `POST /v1/messages` without it; a failure inside the gateway
@@ -121,19 +138,31 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the drain and two later fixes to the server, each 
    http-kit's does. A closing send rejected with `:on-close` arriving after it gives `client-closed`, and a send
    rejected after the gateway's own close does not. `drain!` prints the count at once with nothing in flight,
    prints it once a request in flight writes its line, and prints nothing when one is still in flight at its
-   deadline, or ends during the last wait after it. `counted` returns nil and counts the line for a write that
-   throws an `Exception`, and counts and throws an `Error`. A server from `start!` counts a `:local` request and
-   a refused one whose line write throws as two started and two written, with one line printed. With every write
-   throwing, a refused request still gets `403`, a local route `204`, and a relay thread that cannot start `502`.
+   deadline, or ends during the last wait after it. `counted` counts a write that succeeds, returns nil and
+   counts the line for a write that throws an `Exception`, and throws an `Error` uncounted. A server from
+   `start!` counts a `:local` request and a refused one whose line write throws as two started and two written,
+   with one line printed. With every write throwing, a refused request still gets `403`, a local route `204`, and
+   a relay thread that cannot start `502`.
    A request in flight when the server stops gets its line, with reason `client-closed`, before the drained line
    counts it: stopping http-kit closes the pending channel, and its `:on-close` interrupts the relay. A relay
    thread that cannot start gives one `gateway-error` line and a closing `502`; a relay failure whose `502`
-   answer throws as well gives one `gateway-error` line and closes the channel.
+   answer throws as well gives one `gateway-error` line and closes the channel. A request's count called three
+   times counts once. On a refused request whose path holds the fake token, an `Error` from the evidence write,
+   and an `Exception` from building the line, each give `500`, one started and one written, no line, and the
+   exception's class on stderr. The token appears nowhere on stderr, captured both at `System/err` and at the root
+   `*err*`, though the `Exception`'s message holds the path. The same holds for a line the relay thread cannot
+   build. On each of these three paths, stderr already holds the class when the request is counted: the relay
+   thread's test reads it in the count callback, and the boundary's in a watch on the tally. Each of the error
+   and warning loggers `start!` passes http-kit writes the class and not the request.
    These mutants each failed the tests: a line counted only when its write succeeds, a request start not counted,
    no wait for a request in flight, a drained line printed at the deadline, an `:on-close` that does not interrupt
    the relay, no catch for a relay thread that cannot start, no `502` after it, no catch for a failure answer
    that throws, no close after it, the completion check before the deadline check in `drain!`, no catch in
-   `counted`, a catch of `Throwable` there, and no count there.
+   `counted`, a catch of `Throwable` there, and no count there; a request counted on every call; the exception
+   itself in the logger line; no boundary catch in `start!`, no count there, and `502` in place of `500`; no
+   `:error-logger`, and no `:warn-logger`; no count in the relay thread's catch, no catch there, and the count
+   made there before the line; the count made before the line at the boundary; and `counted` counting an
+   `Error` in a `finally`.
 3. Entry point: a config whose `:drain-ms` is missing, zero, negative, fractional or a string does not start, and
    5000 does; the secret file is read once and deleted, a missing or unparseable one gives nothing; the
    context carries the interrupted event and the redactor; a blank or short value gives no context, and neither

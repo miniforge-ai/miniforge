@@ -36,7 +36,7 @@
   [req]
   (let [logged (atom [])
         resp   ((server/handler {:declaration fixture/declaration :token fixture/token}
-                                #(swap! logged conj %))
+                                #(swap! logged conj %) (constantly nil))
                 req)]
     [resp @logged]))
 
@@ -71,7 +71,7 @@
                   hk/close      (fn [ch] (swap! closes inc) ((:on-close @callbacks) ch :server-close) true)
                   relay/relay!  relay-fn]
       ((server/handler {:declaration fixture/declaration :token fixture/token}
-                       #(do (swap! logged conj %) (deliver one true)))
+                       #(do (swap! logged conj %) (deliver one true)) (constantly nil))
        {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
       (deref one 1000 nil)
       (Thread/sleep 20) ; time for a second entry, which must not come
@@ -85,7 +85,7 @@
         query  (str "beta=true&t=" fixture/token)]
     (with-redefs [hk/as-channel (fn [_req {:keys [on-open]}] (on-open ::channel) {:status 200})
                   relay/relay!  (fn [_ctx _send! req] (reset! seen req) {:status 200 :reason nil})]
-      ((server/handler {:declaration fixture/declaration :token fixture/token} #(deliver logged %))
+      ((server/handler {:declaration fixture/declaration :token fixture/token} #(deliver logged %) (constantly nil))
        {:request-method :post :uri "/v1/messages" :query-string query :headers fixture/bearer})
       (let [entry (deref logged 5000 nil)]
         (is (= {:route "POST /v1/messages" :status 200 :reason nil} (dissoc entry :ms)))
@@ -107,7 +107,7 @@
                                     (doseq [_ results] (send! {:status 200 :body "x"} true))
                                     ((:on-close @callbacks) ::channel :client-close)
                                     {:status 200 :reason nil})]
-        ((server/handler {:declaration fixture/declaration :token fixture/token} #(deliver logged %))
+        ((server/handler {:declaration fixture/declaration :token fixture/token} #(deliver logged %) (constantly nil))
          {:request-method :post :uri "/v1/messages" :headers fixture/bearer})
         (is (= reason (:reason (deref logged 1000 nil))) label)))))
 
@@ -136,15 +136,44 @@
       (is (false? (server/drain! tally #(swap! logged conj %) 1)))
       (is (empty? @logged)))))
 
+(deftest ^{:stratum 0} test-a-request-counts-once
+  (testing "given a request's count called three times → one line counted"
+    (let [tally  (atom {:written 0})
+          count! (server/request-count tally)]
+      (dotimes [_ 3] (count!))
+      (is (= {:written 1} @tally)))))
+
 (deftest ^{:stratum 0} test-counted-counts-each-write-and-swallows-only-an-exception
+  (testing "given a write that succeeds → the line counted"
+    (let [tally (atom {:written 0})]
+      ((server/counted (fn [_] :written) (server/request-count tally)) {})
+      (is (= {:written 1} @tally))))
   (testing "given a write that throws an Exception → nil, and the line counted"
     (let [tally (atom {:written 0})]
-      (is (nil? ((server/counted (fn [_] (throw (ex-info "FAKE write failure" {}))) tally) {})))
+      (is (nil? ((server/counted (fn [_] (throw (ex-info "FAKE write failure" {}))) (server/request-count tally)) {})))
       (is (= {:written 1} @tally))))
-  (testing "given a write that throws an Error → thrown, and the line counted"
+  (testing "given a write that throws an Error → thrown and not counted, for the catch that ends it to count"
     (let [tally (atom {:written 0})]
-      (is (thrown? AssertionError ((server/counted (fn [_] (throw (AssertionError. "FAKE error"))) tally) {})))
-      (is (= {:written 1} @tally)))))
+      (is (thrown? AssertionError
+                   ((server/counted (fn [_] (throw (AssertionError. "FAKE error"))) (server/request-count tally)) {})))
+      (is (= {:written 0} @tally)))))
+
+(defn- ^{:stratum 0} stderr-of
+  "Runs `f` with stderr captured: `System/err`, where http-kit's default
+   logger writes, and `*err*`, where `listener-logger` writes, both its root
+   for threads with no binding and its binding on this thread. `f` gets the
+   writer behind `*err*`, so a callback can read what is written so far.
+   Returns `[result text]`."
+  [f]
+  (let [bytes (java.io.ByteArrayOutputStream.)
+        sw    (java.io.StringWriter.)
+        pw    (java.io.PrintWriter. sw true)
+        old   System/err]
+    (System/setErr (java.io.PrintStream. bytes true "UTF-8"))
+    (try
+      (let [r (with-redefs [*err* pw] (binding [*err* pw] (f sw)))]
+        [r (str (.toString bytes "UTF-8") sw)])
+      (finally (System/setErr old)))))
 
 (deftest ^{:stratum 0} test-start-counts-each-request-and-each-line-it-tried-to-write
   ;; A line whose write throws is counted, so the drained count exceeds
@@ -209,6 +238,58 @@
       (finally (stop)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} refused-at-boundary
+  "Starts the gateway with `log!`, sends a refused request whose path holds
+   the fake token, and stops it. Returns `[status tally stderr
+   stderr-when-counted]`, the last being what `*err*` held when the request
+   was counted."
+  [log!]
+  (let [port     (with-open [s (ServerSocket. 0)] (.getLocalPort s))
+        tally    (atom {:started 0 :written 0})
+        at-count (promise)
+        [status text]
+        (stderr-of (fn [sw]
+                     (add-watch tally ::at-count (fn [_ _ old new]
+                                                   (when (< (:written old) (:written new)) (deliver at-count (str sw)))))
+                     (let [stop (server/start! {:declaration fixture/declaration :token fixture/token}
+                                               log! tally {:port port :max-body 1024} "127.0.0.1")]
+                       (try (:status @(http/request {:method :post
+                                                     :url    (str "http://127.0.0.1:" port "/v1/" fixture/token)}))
+                            (finally (stop))))))]
+    [status @tally text (deref at-count 0 nil)]))
+
+(deftest ^{:stratum 1} test-a-line-the-relay-thread-cannot-build-is-counted-and-never-logged
+  (testing "given an accepted request whose evidence line throws on the relay thread → counted once, the path nowhere"
+    (let [counts (atom 0)
+          ended  (promise)
+          [at-count text]
+          (stderr-of
+           (fn [sw]
+            (with-redefs-fn {#'hk/as-channel          (fn [_req {:keys [on-open]}] (on-open ::channel) {:status 200})
+                             #'relay/relay!           (fn [_ctx _send! _req] {:status 200 :reason nil})
+                             #'server/evidence-entry  (fn [_routes req _outcome _start]
+                                                        (throw (ex-info (str "FAKE " (:query-string req)) {})))}
+              (fn []
+                ((server/handler {:declaration fixture/declaration :token fixture/token}
+                                 (fn [_] (deliver ended :logged))
+                                 (fn [] (swap! counts inc) (deliver ended (str sw))))
+                 {:request-method :post :uri "/v1/messages" :query-string (str "t=" fixture/token)
+                  :headers fixture/bearer})
+                (deref ended 2000 nil)))))]
+      (is (= 1 @counts))
+      (is (str/includes? (str at-count) "clojure.lang.ExceptionInfo") "the line is written before the request counts")
+      (is (not (str/includes? text fixture/token)) text))))
+
+(deftest ^{:stratum 1} test-http-kits-loggers-name-only-the-exception-class
+  (testing "given the options start! passes http-kit → each logger writes the class, never the request"
+    (let [opts (atom nil)]
+      (with-redefs [hk/run-server (fn [_h o] (reset! opts o) (constantly nil))]
+        (server/start! {:declaration fixture/declaration :token fixture/token} identity (atom {}) {:port 0} "127.0.0.1"))
+      (doseq [k [:error-logger :warn-logger]]
+        (let [[_ text] (stderr-of (fn [_] ((get @opts k) (str "POST /v1/" fixture/token) (ex-info (str "FAKE " fixture/token) {}))))]
+          (is (str/includes? text "clojure.lang.ExceptionInfo") (name k))
+          (is (not (str/includes? text fixture/token)) (name k)))))))
 
 (deftest ^{:stratum 1} test-a-capsule-disconnect-interrupts-the-relay-and-is-logged-once
   (let [waiting      (promise)
@@ -304,6 +385,25 @@
       (is (not (str/includes? (pr-str entry) (subs fixture/token 0 8)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-failure-the-handler-throws-ends-at-the-boundary
+  (testing "given an Error from the evidence write on a refused request → 500, counted once, the path nowhere"
+    (let [[status tally text at-count] (refused-at-boundary (fn [_] (throw (AssertionError. "FAKE error"))))]
+      (is (= 500 status))
+      (is (= {:started 1 :written 1} tally))
+      (is (str/includes? (str at-count) "java.lang.AssertionError") "the line is written before the request counts")
+      (is (not (str/includes? text fixture/token)) text)))
+  (testing "given an Exception from building the evidence line → 500, counted once, nothing written, the path nowhere"
+    (let [logged (atom [])
+          [status tally text at-count]
+          (with-redefs-fn {#'server/evidence-entry (fn [_routes req _outcome _start]
+                                                    (throw (ex-info (str "FAKE " (:uri req)) {})))}
+            #(refused-at-boundary (fn [entry] (swap! logged conj entry))))]
+      (is (= 500 status))
+      (is (= {:started 1 :written 1} tally))
+      (is (= [] @logged))
+      (is (str/includes? (str at-count) "clojure.lang.ExceptionInfo") "the line is written before the request counts")
+      (is (not (str/includes? text fixture/token)) text))))
 
 (deftest ^{:stratum 2} test-a-failure-inside-the-gateway-never-looks-complete
   (testing "before anything is sent: the gateway's own 502"

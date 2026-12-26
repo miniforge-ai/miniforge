@@ -22,6 +22,7 @@
    request is relayed on its own thread."
   (:require
    [ai.miniforge.model-gateway.http.relay :as relay]
+   [ai.miniforge.model-gateway.messages :as messages]
    [ai.miniforge.model-gateway.request :as request]
    [clojure.string :as str]
    [org.httpkit.server :as hk])
@@ -68,19 +69,43 @@
                                   true)
           :else               (do (Thread/sleep 10) (recur)))))))
 
+(defn ^{:stratum 0} request-count
+  "One request's share of the count `drain!` waits for: a function that
+   adds one to `tally`'s `:written` the first time it is called and does
+   nothing after. The request counts once, whether its line was written,
+   its write failed, or the line was never built."
+  [tally]
+  (let [counted? (atom false)]
+    (fn []
+      (when (compare-and-set! counted? false true)
+        (swap! tally update :written inc))
+      nil)))
+
 (defn ^{:stratum 0} counted
-  "`log!` that counts in `tally` each line it tries to write, for
-   `drain!`. A write that throws an `Exception` is counted and returns
-   nil, so every handler still answers the capsule and no exception
-   reaches http-kit, which would log the request's method and path
-   (§5.8.10). The drained count then exceeds the lines release reads,
-   which release reports as `:count-mismatch`. An `Error` is counted and
-   thrown. The catch is plain `try` for the reason `relay` gives."
-  [log! tally]
+  "`log!` for one request, calling `count!` once the line it tries to
+   write is written or its write has failed. A write that throws an
+   `Exception` returns nil, so the handler still answers the capsule. The
+   drained count then exceeds the lines release reads, which release
+   reports as `:count-mismatch`. An `Error` is thrown uncounted: the catch
+   that ends it, in `start!` or on the relay thread, writes its
+   `listener-logger` line and then counts. The catch is plain `try` for
+   the reason `relay` gives."
+  [log! count!]
   (fn [entry]
     (try (log! entry)
-         (catch Exception _ nil)
-         (finally (swap! tally update :written inc)))))
+         (catch Exception _ nil))
+    (count!)))
+
+(defn ^{:stratum 0} listener-logger
+  "An http-kit `:error-logger` or `:warn-logger` that writes one line on
+   stderr, system message `k` naming only the exception's class. http-kit's
+   own message names the request's method and path, where a capsule can put
+   the token (§5.8.10), so neither it nor the exception's message is
+   written."
+  [k]
+  (fn [_message ex]
+    (binding [*out* *err*]
+      (println (messages/system k {:class (if ex (.getName (class ex)) "none")})))))
 
 (defn ^{:stratum 0} upstream-http-request
   "The `HttpRequest` for transport request map `r`. Its timeout bounds the
@@ -184,11 +209,18 @@
    thread, which a capsule disconnect interrupts and records as
    `client-closed`. A relay thread that cannot start gets a `502` and its
    line, `gateway-error`, so `drain!` never waits for a request that has
-   no relay to write it."
-  [{:keys [declaration token] :as ctx} log!]
+   no relay to write it. When the relay ends, on its own thread where no
+   caller catches, or cannot start, a line that cannot be built or written
+   gives only the `listener-logger` line, and then `count!`, so the line is
+   out before `drain!` can count the request."
+  [{:keys [declaration token] :as ctx} log! count!]
   (fn [req]
     (let [start                   (System/nanoTime)
           done!                   #(log! (evidence-entry (:routes declaration) req % start))
+          finish!                 #(try (done! %)
+                                        (catch Throwable t
+                                          (try ((listener-logger :listener-error) nil t)
+                                               (finally (count!)))))
           {:keys [refusal route]} (request/check declaration token req)]
       (cond
         refusal        (do (done! {:status 403 :reason refusal})
@@ -202,11 +234,11 @@
                                                           (fn []
                                                             (let [out (relayed! ctx ch req state)]
                                                               (Thread/interrupted)
-                                                              (done! (cond-> out
-                                                                       (:client-closed? @state)
-                                                                       (assoc :reason :client-closed))))))
+                                                              (finish! (cond-> out
+                                                                         (:client-closed? @state)
+                                                                         (assoc :reason :client-closed))))))
                                             (catch Throwable _
-                                              (done! {:status 502 :reason :gateway-error})
+                                              (finish! {:status 502 :reason :gateway-error})
                                               (swap! state assoc :done? true)
                                               (hk/send! ch (relay/gateway-response 502 :gateway-error) true))))
                               :on-close (fn [_ch _status] (closed-by-client! state))}))))))
@@ -217,12 +249,22 @@
   "Starts the gateway on `port` at address `bind`: every interface under
    `:standard`, whose sidecar has only the gateway network, and the
    internal address under `:restricted` (§5.8.2). Counts in `tally` each
-   request that starts and, through `counted`, each evidence line written,
-   a write that throws included, for `drain!`. Returns a function that
-   stops it."
+   request that starts and, once per request, its evidence line, for
+   `drain!`. Whatever a request throws, an `Error` included, ends at this
+   boundary as a `500` `gateway-error` with no request detail: its
+   `listener-logger` line is written and then the request is counted, with
+   no evidence line, so the drained count exceeds the lines release reads
+   (`:count-mismatch`). Nothing reaches http-kit, whose loggers would name
+   the request's method and path (§5.8.10); its error and warning loggers
+   are `listener-logger`s all the same. Returns a function that stops it."
   [ctx log! tally {:keys [port max-body]} bind]
-  (let [h (handler ctx (counted log! tally))]
+  (let [report! (listener-logger :listener-error)]
     (hk/run-server (fn [req]
                      (swap! tally update :started inc)
-                     (h req))
-                   {:ip bind :port port :max-body max-body :server-header nil})))
+                     (let [count! (request-count tally)]
+                       (try ((handler ctx (counted log! count!) count!) req)
+                            (catch Throwable t
+                              (try (report! nil t) (finally (count!)))
+                              (relay/gateway-response 500 :gateway-error)))))
+                   {:ip bind :port port :max-body max-body :server-header nil
+                    :error-logger report! :warn-logger (listener-logger :listener-warning)})))

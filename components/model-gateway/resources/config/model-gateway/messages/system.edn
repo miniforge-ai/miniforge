@@ -9,4 +9,10 @@
   "The model gateway's credential value is only whitespace, so it did not start."
 
   :drain-ms-invalid
-  "The model gateway's configuration has no positive whole-number :drain-ms, so it did not start."}}
+  "The model gateway's configuration has no positive whole-number :drain-ms, so it did not start."
+
+  :listener-error
+  "The model gateway's listener failed on a request with {class}; the request is not logged."
+
+  :listener-warning
+  "The model gateway's listener reported {class}; the connection is not logged."}}
