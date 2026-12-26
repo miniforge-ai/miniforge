@@ -365,7 +365,10 @@
              :workflow-data  (extract-workflow-data workflow-artifacts)
              :executor       (:executor context)
              :environment-id (:environment-id context)
-             :github-token   (:github-token context)}
+             :github-token   (:github-token context)
+             ;; `<host>/<owner>/<repo>` a caller requires the PR in; the
+             ;; release refuses it unless it is origin's.
+             :target-repository (:target-repository context)}
       (:release-meta opts) (assoc :release-meta (:release-meta opts)))))
 
 (defn- ^{:stratum 1} yaml-scalar
@@ -482,6 +485,14 @@
    that cannot be read, or a URL with no host `url-host` reads, gives no
    :pr-host and no token.
 
+   STATE also gets :pr-repository, origin's `<host>/<owner>/<repo>`
+   (`push-auth/url-repository`), the one repository every host-mode gh
+   PR command runs against, whatever other remotes the checkout has. A
+   host-mode release that opens a PR fails here when origin's URL names
+   none, and a release that reads origin fails when its
+   :target-repository is set and is not that one, ignoring case, so gh
+   never starts against another.
+
    A token that is an anomaly, as the release phase gives a refused one,
    fails the release with its text and its :type, else the anomaly's own
    type, when it would be kept, and
@@ -507,6 +518,9 @@
           url-r     (read-origin state url-argv)
           url       (when (result/succeeded? url-r) (str/trim (str (:output url-r))))
           host      (some-> url push-auth/url-host)
+          repository (some-> url push-auth/url-repository)
+          target    (:target-repository state)
+          pinned    (assoc state :pr-repository repository)
           token     (:github-token state)
           remotes-r (when (and token (= push-auth/trusted-host host))
                       (read-origin state list-argv))]
@@ -514,23 +528,30 @@
         (stopped? url-r)
         (fail state :origin-read-stopped (stop-message url-r url-argv))
 
+        (and (:host-mode? state) (:create-pr? state) (nil? repository))
+        (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))
+
+        (and target (not= (str/lower-case target) (str/lower-case (str repository))))
+        (fail state :pr-repository-differs (msg/t :scope/target-repository-differs
+                                                  {:target target :origin (or repository "")}))
+
         (not= push-auth/trusted-host host)
-        (dissoc (assoc state :pr-host (push-auth/login-host url host)) :github-token)
+        (dissoc (assoc pinned :pr-host (push-auth/login-host url host)) :github-token)
 
         (nil? token)
-        (assoc state :pr-host host)
+        (assoc pinned :pr-host host)
 
         (stopped? remotes-r)
         (fail state :origin-read-stopped (stop-message remotes-r list-argv))
 
         (not (trusted-remotes? remotes-r))
-        (dissoc (assoc state :pr-host host) :github-token)
+        (dissoc (assoc pinned :pr-host host) :github-token)
 
         (anomaly/anomaly? token)
         (fail state (or (get-in token [:anomaly/data :type]) (:anomaly/type token)) (:anomaly/message token))
 
         :else
-        (assoc state :pr-host host)))))
+        (assoc pinned :pr-host host)))))
 
 (defn ^{:stratum 1} step-check-gh-auth
   "Check gh CLI auth, of origin's host (:pr-host) when it is known.
@@ -652,7 +673,7 @@
                                (git/exec! worktree-path ["git" "rev-parse" "HEAD"])
                                (sandbox/exec! executor environment-id "git rev-parse HEAD"))
                       :found (if host-mode?
-                               (git/find-pr! worktree-path branch (:github-token state))
+                               (git/find-pr! worktree-path branch (:github-token state) (:pr-repository state))
                                (sandbox/find-pr! executor environment-id branch
                                                  (gh-exec-opts state)))}))]
       (cond

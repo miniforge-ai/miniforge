@@ -192,3 +192,23 @@
                            (assoc env (str "GIT_CONFIG_KEY_" i) k (str "GIT_CONFIG_VALUE_" i) v))
                          {"GIT_CONFIG_COUNT" (str (count entries))}
                          entries)}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} url-repository
+  "The repository URL names, in gh's `<host>/<owner>/<repo>` form, or nil.
+   The host is `url-host`'s as `login-host` maps it: ssh.github.com is
+   github.com, and an SSH address on another host gives nil. The path is
+   the one `https-url` reads, or an scp-like `host:path`'s, and must be
+   `<owner>/<repo>` with an optional .git and /: the owner letters,
+   digits and -, starting with a letter or digit; the repository letters,
+   digits and . _ -, and not . or .., which name no repository."
+  [url]
+  (let [host (some->> (url-host url) (login-host url))
+        path (if-let [[_ https] (https-url url)]
+               (second (re-matches #"https://[^/]+/(.*)" https))
+               (second (re-matches #"[^@/:\\]{2,}:(?!//)/?(.*)" (str url))))]
+    (when-let [[_ owner repo] (and host (re-matches #"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?"
+                                                    (str path)))]
+      (when-not (#{"." ".."} repo)
+        (str host "/" owner "/" repo)))))

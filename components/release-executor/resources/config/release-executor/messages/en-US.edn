@@ -22,6 +22,10 @@
   :scope/origin-read-timed-out "{command} did not finish within its deadline, so origin's host could not be checked"
   :scope/origin-read-interrupted "{command} was interrupted, so origin's host could not be checked"
 
+  ;; repository: host-mode gh runs only against origin's
+  :scope/origin-repository-unknown "origin's URL names no <host>/<owner>/<repo> gh can run against (an SSH address must be on github.com), so no PR is opened"
+  :scope/target-repository-differs "the release is for {target}, but origin is {origin}, the only repository gh runs against, so no PR is opened"
+
   ;; pr creation
   :pr/create-unconfirmed "gh pr create reported success but printed no PR URL — cannot confirm a PR was opened (output: {output})"
   :pr/reuse-unresolved "A PR already exists for this branch but could not be resolved via gh pr view: {error}"

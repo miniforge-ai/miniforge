@@ -75,7 +75,7 @@
         (is (some #{(str "Fix push with " (redaction/marker))} argv))
         (is (some #{(str "Pushed using " (redaction/marker) " as GH_TOKEN.")} argv))))
     (testing "git/edit-pr-body! passes no token to gh"
-      (let [argv (first (capture-host-gh #(git/edit-pr-body! "/tmp/wt" 7 body "tok")))]
+      (let [argv (first (capture-host-gh #(git/edit-pr-body! "/tmp/wt" 7 body "tok" nil)))]
         (is (= ["gh" "pr" "edit" "7"] (subvec argv 0 4)))
         (is (not-any? #(str/includes? % fake-token) argv))
         (is (some #{(str "Pushed using " (redaction/marker) " as GH_TOKEN.")} argv))))))

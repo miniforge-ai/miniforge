@@ -246,7 +246,9 @@
   (testing "given no origin, a local path, a Windows drive path, file://, https
             on another port, a host a DNS name cannot be, an https URL whose
             ?, # or \\ comes before an @github.com, or a remote-helper address
-            → no token, no :pr-host, and gh's login checked unscoped with no token"
+            → no token, no :pr-host, and in the sandbox gh's login checked unscoped
+            with no token; on the host the release fails, as origin names no
+            repository for gh, before gh runs"
     (doseq [url [nil "/srv/repo.git" "C:/srv/repo.git" "file:///srv/repo.git"
                  "https://github.com:8443/o/r.git" "git@github.com;x:o/r.git"
                  "https://tenant.ghe.com?x=@github.com/o/r.git" "https://tenant.ghe.com#@github.com/o/r.git"
@@ -258,10 +260,9 @@
         (is (nil? (:pr-host state)) (pr-str url))
         (is (= "gh auth status" command) (pr-str url))
         (is (nil? (get-in opts [:env "GH_TOKEN"])) (pr-str url)))
-      (let [[state [argv opts]] (host-release url)]
-        (is (nil? (:github-token state)) (pr-str url))
-        (is (= ["gh" "auth" "status"] argv) (pr-str url))
-        (is (= cleared-repo (:extra-env opts)) (pr-str url))))))
+      (let [[state [argv]] (host-release url)]
+        (is (= :pr-repository-unknown (get-in state [:failure :type])) (pr-str url))
+        (is (nil? argv) (pr-str url))))))
 
 (deftest ^{:stratum 2} test-a-refused-token-fails-the-release-only-for-a-github-com-origin
   (testing "given a refused token and a github.com origin → the release fails with
@@ -272,13 +273,14 @@
     (let [[state [argv]] (host-release "git@github.com:o/r.git" :github-token refused)]
       (is (= {:type :release/invalid-token :message (:anomaly/message refused)} (:failure state)))
       (is (nil? argv))))
-  (testing "given a refused token and any other origin → it is dropped, and gh's
-            login for that host checked without it"
+  (testing "given a refused token and any other origin (in the sandbox, none too) → it
+            is dropped, and gh's login for that host checked without it"
     (doseq [url ["https://tenant.ghe.com/o/r.git" "https://ghes.example.com/o/r.git" nil]]
       (let [[state calls] (sandbox-release url :github-token refused)]
         (is (not (core/failed? state)) (pr-str url))
         (is (nil? (:github-token state)) (pr-str url))
-        (is (some? (auth-call calls)) (pr-str url)))
+        (is (some? (auth-call calls)) (pr-str url))))
+    (doseq [url ["https://tenant.ghe.com/o/r.git" "https://ghes.example.com/o/r.git"]]
       (let [[state [argv opts]] (host-release url :github-token refused)]
         (is (not (core/failed? state)) (pr-str url))
         (is (nil? (:github-token state)) (pr-str url))
@@ -438,15 +440,16 @@
 
 (deftest ^{:stratum 2} test-an-ssh-origin-on-another-host-checks-gh-s-login-for-every-host
   (testing "given an SSH origin on a host other than github.com, which gh reads through
-            ssh config, where it can be a Host alias → no token, no :pr-host, and gh's
-            login checked with no --hostname"
+            ssh config, where it can be a Host alias → no token, no :pr-host, and in
+            the sandbox gh's login checked with no --hostname; on the host the
+            release fails, as origin names no repository for gh, before gh runs"
     (doseq [url ["git@gh-work:o/r.git" "gh-work:o/r.git" "ssh://git@gh-work/o/r.git"
                  "git@tenant.ghe.com:o/r.git" "ssh://git@ghes.example.com:22/o/r.git"]]
       (let [[state calls] (sandbox-release url)
-            [state-h [argv opts-h]] (host-release url)]
+            [state-h [argv]] (host-release url)]
         (is (= [nil nil "gh auth status"] [(:github-token state) (:pr-host state) (first (auth-call calls))]) url)
-        (is (= [nil nil ["gh" "auth" "status"]] [(:github-token state-h) (:pr-host state-h) argv]) url)
-        (is (= cleared-repo (:extra-env opts-h)) url)))))
+        (is (= :pr-repository-unknown (get-in state-h [:failure :type])) url)
+        (is (nil? argv) url)))))
 
 (deftest ^{:stratum 2} test-a-failed-login-check-for-another-host-names-the-host-and-gh-host
   (testing "given gh's login check failing for a GitHub Enterprise Server origin →

@@ -406,7 +406,7 @@
 (deftest ^{:stratum 0} a-caller-without-a-catch-keeps-an-interrupt-test
   (testing "find-pr! on an interrupted thread starts no gh, fails with :interrupted? and gh's not-started message, and leaves the flag set"
     (.interrupt (Thread/currentThread))
-    (let [[r flag?] (try [(git/find-pr! "/nonexistent" "feat/x" nil) (Thread/interrupted)]
+    (let [[r flag?] (try [(git/find-pr! "/nonexistent" "feat/x" nil nil) (Thread/interrupted)]
                          (finally (Thread/interrupted)))]
       (is flag?)
       (is (not (:success? r)))

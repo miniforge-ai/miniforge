@@ -70,7 +70,7 @@
     (let [{:keys [release-meta base-branch host-mode? worktree-path
                   executor environment-id branch commit-sha]} state
           lookup   #(if host-mode?
-                      (git/find-pr! worktree-path branch (:github-token state))
+                      (git/find-pr! worktree-path branch (:github-token state) (:pr-repository state))
                       (sandbox/find-pr! executor environment-id branch (core/gh-exec-opts state)))
           found    (lookup)
           existing (:pr found)
@@ -112,7 +112,8 @@
                        :body        (with-provenance (:release/pr-body release-meta) state)
                        :base-branch base-branch}
               create  #(if host-mode?
-                         (git/create-pr! worktree-path pr-opts (:github-token state))
+                         (git/create-pr! worktree-path (assoc pr-opts :repository (:pr-repository state))
+                                         (:github-token state))
                          (sandbox/create-pr! executor environment-id pr-opts
                                              (core/gh-exec-opts state)))
               {:keys [outcome observed failure detail ran?]}
@@ -170,7 +171,7 @@
                 state)]
       (try
         (if host-mode?
-          (git/edit-pr-body! worktree-path pr-number body (:github-token state))
+          (git/edit-pr-body! worktree-path pr-number body (:github-token state) (:pr-repository state))
           (sandbox/edit-pr-body! executor environment-id pr-number body
                                  (core/gh-exec-opts state)))
         (when logger
