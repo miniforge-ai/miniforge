@@ -89,19 +89,30 @@
   [paths]
   (str/join ", " (map pr-str paths)))
 
+(defn ^{:stratum 0} too-many-files
+  "The :exhausted anomaly that refuses a change of `file-count` files
+   before any is read, when that is more than `limits`'
+   :capsule/max-files (capsule-reads.edn's); nil otherwise."
+  [{:capsule/keys [max-files]} file-count]
+  (when (< max-files file-count)
+    (anomaly/anomaly :exhausted
+                     (messages/t :capsule/too-many-files {:file-count file-count :max-files max-files})
+                     {:limit :capsule/max-files :max-files max-files :file-count file-count})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} past-limit
+(defn ^{:stratum 1} past-cap
   "The :exhausted anomaly that stops a change at `path`, the first file
-   that takes it past `limit`, :capsule/max-file-bytes for one file or
-   :capsule/max-total-bytes for the change, of `max-bytes` bytes."
-  [limit path max-bytes]
-  (anomaly/anomaly :exhausted
-                   (messages/t (case limit
-                                 :capsule/max-file-bytes  :capsule/file-over-cap
-                                 :capsule/max-total-bytes :capsule/change-over-total)
-                               {:paths (quoted-paths [path]) :max-bytes max-bytes})
-                   {:limit limit :paths [path] :max-bytes max-bytes}))
+   read past `cap` under `limits` (capsule-reads.edn's). A cap under
+   :capsule/max-file-bytes is what was left of :capsule/max-total-bytes,
+   so the total is the limit named; otherwise the file cap is."
+  [{:capsule/keys [max-file-bytes max-total-bytes]} cap path]
+  (let [[limit max-bytes message] (if (< cap max-file-bytes)
+                                    [:capsule/max-total-bytes max-total-bytes :capsule/change-over-total]
+                                    [:capsule/max-file-bytes max-file-bytes :capsule/file-over-cap])]
+    (anomaly/anomaly :exhausted
+                     (messages/t message {:paths (quoted-paths [path]) :max-bytes max-bytes})
+                     {:limit limit :paths [path] :max-bytes max-bytes})))
 
 (defn ^{:stratum 1} load-files-in-scope
   "`phase/load-files-in-scope` for a governed run: `files-in-scope` read
@@ -137,7 +148,7 @@
    A phase that judged or released the rest, or part of a file, would pass
    a change it has not seen whole."
   [capsule paths actions]
-  (let [{:capsule/keys [max-file-bytes max-total-bytes max-files]} capsule-reads/reads
+  (let [{:capsule/keys [max-file-bytes max-total-bytes]} capsule-reads/reads
         action-by-path (zipmap paths (or actions (repeat :modify)))
         read-entry     (fn [{:keys [left] :as acc} path]
                          (let [action (get action-by-path path :modify)
@@ -147,20 +158,14 @@
                            (cond
                              (= :delete action) (update acc :entries conj {:path path :content "" :action action})
                              (nil? bytes)       (update acc :unread conj path)
-                             ;; A cap under the file cap is what was left of the total.
-                             (< cap n)          (reduced (assoc acc :refusal
-                                                                (if (< cap max-file-bytes)
-                                                                  (past-limit :capsule/max-total-bytes path max-total-bytes)
-                                                                  (past-limit :capsule/max-file-bytes path max-file-bytes))))
+                             (< cap n)          (reduced (assoc acc :refusal (past-cap capsule-reads/reads cap path)))
                              :else              (-> acc
                                                     (update :entries conj
                                                             {:path path :action action
                                                              :content (String. ^bytes bytes StandardCharsets/UTF_8)})
                                                     (update :left - n)))))]
-    (if (< max-files (count paths))
-      (anomaly/anomaly :exhausted
-                       (messages/t :capsule/too-many-files {:file-count (count paths) :max-files max-files})
-                       {:limit :capsule/max-files :max-files max-files :file-count (count paths)})
+    (or
+      (too-many-files capsule-reads/reads (count paths))
       (let [{:keys [entries unread refusal]} (reduce read-entry {:entries [] :unread [] :left max-total-bytes} paths)]
         (cond
           (seq unread) (anomaly/anomaly :unavailable
