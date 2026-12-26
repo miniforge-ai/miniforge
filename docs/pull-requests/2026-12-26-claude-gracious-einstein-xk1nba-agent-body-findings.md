@@ -34,11 +34,12 @@ the posted body build release metadata by hand, with `:release/pr-body` set to a
 
 ## Changes in Detail
 
-1. `pr_body_test/agent-written-body-records-review-findings-test`: runs `step-generate-metadata` with a releaser that
-   returns the agent's output shape, then `step-update-pr-body`. It asserts that the posted body keeps the agent's
-   summary and lists a blocking finding on an unchanged file. New factories: `agent-release-output` and
-   `releaser-returning` (Layer 0), and the scenario `agent-release-state` (Layer 2).
-2. `pr_body_test/step-update-pr-body-skips-when-agent-body-present-test` is renamed
+1. `step_update_pr_body_test/agent-written-body-records-review-findings-test`: runs `core/step-generate-metadata`
+   with a releaser that returns the agent's output shape, then `pipeline/step-update-pr-body`. It asserts that the
+   posted body keeps the agent's summary and lists a blocking finding on an unchanged file. New factories:
+   `agent-release-output` and `releaser-returning` (Layer 0), and the scenario `agent-release-state` (Layer 1). The
+   namespace docstring now names this path.
+2. `step_update_pr_body_test/step-update-pr-body-skips-when-agent-body-present-test` is renamed
    `step-update-pr-body-skips-when-body-present-test`. Its description said "a real agent :release/pr-body"; the
    agent is never asked for one. It now says that the fallback metadata sets one. The assertion is unchanged.
 3. The #3410 PR doc (`2026-12-25-claude-gracious-einstein-xk1nba-out-of-scope-findings.md`): "Where it appears" now
@@ -54,12 +55,14 @@ requires, and `render-pr-body-fallback` appends a second one. Agent-written PR b
 
 ## Stratum budget
 
-`pr_body_test.clj` has 4 layers on `main` (SL003). This change adds no layer: the factories are Layers 0 and 2 and the
-test is Layer 3. The commit runs with `MINIFORGE_STRATUM_BUDGET_MODE=warn`, as #3410's renderer commit did.
+`step_update_pr_body_test.clj` keeps its 3 layers: the factories are Layer 0, the scenario Layer 1 and the test Layer 2.
+No stratum override. The first commit put these tests in `pr_body_test.clj` under
+`MINIFORGE_STRATUM_BUDGET_MODE=warn`, before #3401 moved that file's `step-update-pr-body` tests here; the merge of
+`main` took #3401's `pr_body_test.clj`, and the next commit ports the tests.
 
 ## Testing Plan
 
-- `pr_body_test`: 15 tests, 30 assertions, all passing.
+- `step_update_pr_body_test` and `pr_body_test`: 15 tests, 30 assertions, all passing.
 - Mutation check: with `agent-release-output` changed to also return `:release/pr-body`, the new test fails 4
   assertions, the first with "the agent's PR is given the fallback render". Restored, it passes.
 - The new test passes on `main`'s source as well: it pins current behavior rather than a fix.
@@ -77,4 +80,4 @@ Merge after the four merge gates pass. Test and doc only; no runtime change.
 
 - [x] Test covers the agent path and fails when the agent returns its own body
 - [x] Incorrect claim in the #3410 PR doc corrected
-- [x] Stratum budget exception disclosed
+- [x] Stratum budget: no override in the final head; the first commit's override disclosed
