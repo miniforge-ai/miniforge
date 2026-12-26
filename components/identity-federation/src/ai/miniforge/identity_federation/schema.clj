@@ -24,6 +24,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} plain? [value]
+  (and (map? value) (not (record? value))))
+
 (def ^{:stratum 0} Label [:and :string [:fn (complement str/blank?)]])
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -38,12 +41,13 @@
 
 (def ^{:stratum 1} Assertion
   [:map {:closed true}
-   [:signature [:and :map signing/Signature]]
-   [:claims [:map {:closed true}
-             [:issuer Label] [:subject Label] [:tenant :uuid] [:audience Label]
-             [:revision pos-int?] [:issued nat-int?] [:expires pos-int?]
-             [:elevated-until {:optional true} pos-int?]
-             [:groups [:set Label]] [:complete? [:= true]]]]])
+   [:signature [:and [:fn plain?] signing/Signature]]
+   [:claims [:and [:fn plain?]
+             [:map {:closed true}
+              [:issuer Label] [:subject Label] [:tenant :uuid] [:audience Label]
+              [:revision pos-int?] [:issued nat-int?] [:expires pos-int?]
+              [:elevated-until {:optional true} pos-int?]
+              [:groups [:set Label]] [:complete? [:= true]]]]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -56,6 +60,6 @@
    [:map {:closed true}
     [:now nat-int?] [:revision pos-int?]
     [:sources [:map-of Source [:map {:closed true} [:watermark pos-int?] [:confirmed-at nat-int?]
-                                   [:assertion-sha256 [:re #"\A[0-9a-f]{64}\z"]]
+                                   [:assertion-sha256 [:and :string [:re #"\A[0-9a-f]{64}\z"]]]
                                    [:confirmed-for {:optional true} :uuid]]]]]
-   [:vector {:min 1} Assertion]])
+   [:vector {:min 1} [:and [:fn plain?] Assertion]]])

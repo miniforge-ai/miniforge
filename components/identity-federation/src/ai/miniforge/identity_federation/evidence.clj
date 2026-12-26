@@ -44,7 +44,8 @@
   (try+
     (let [bytes (signing/canonical-bytes assertion)]
       (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes))))
-    (catch CharacterCodingException _ nil)))
+    (catch CharacterCodingException _ nil)
+    (catch IllegalArgumentException _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

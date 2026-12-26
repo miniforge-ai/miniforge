@@ -34,6 +34,8 @@
 
 (def ^{:stratum 0} project (random-uuid))
 
+(defrecord ^{:stratum 0} UntrustedMap [])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} enrollment
@@ -218,3 +220,9 @@
                                                [(assertion custody facts)])))
     (is (anomaly/anomaly? (federation/qualify evaluation optional cached [withdrawn])))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [withdrawn])))))
+
+(deftest ^{:stratum 2} reject-records-before-canonicalization
+  (let [proof (assertion custody facts)
+        wrap #(into (->UntrustedMap) %)]
+    (doseq [bad [(wrap proof) (update proof :claims wrap) (update proof :signature wrap)]]
+      (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
