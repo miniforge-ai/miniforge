@@ -56,6 +56,11 @@ and `branch.<name>.remote` and `branch.<name>.merge`. The system and
 command scopes are not checked: the capsule runs as uid 1000 on a
 read-only root, and the command scope is the executor's own env.
 
+Main's PR #3379 refuses a token that is not a string. For a command
+with `:git-credentials?`, `execute!` returns that `:git-token-invalid`
+error first, before the listing runs (`refused-credential`). A command
+whose token is accepted then gets the check.
+
 This PR also takes out what the branch first added for the same path:
 `sandbox.git-env/hook-free-env`, its tests and the task-image git
 version guard. The release's `exec!` is back to main's.
@@ -74,7 +79,7 @@ gets the check, whichever caller runs it.
 |------|--------|
 | `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols and the env. |
 | `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `workspace-config-failure`, `locked-env`. |
-| `runtime/oci_cli.clj` | `execute!` runs the listing and the check before a credentialed command. |
+| `runtime/oci_cli.clj` | `execute!` runs the listing and the check before a credentialed command, after #3379's token refusal. |
 | `protocols/executor.clj` | `credentialed?`; `execute!`'s docstring names `:credential-env?`. |
 | `runtime/oci_cli/git_credentials.clj` | `git-config-env` is public, for `lock-entries`. |
 | `runtime/messages/en-US.edn` | Catalog text for each refusal. |
@@ -160,6 +165,16 @@ Results on this PR's tree:
    checking, 8.
 4. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
+5. After the merge of main f1f06d68fb, which brought #3379's token
+   refusal: the namespaces of items 1 and 2 ran 297 tests and 1092
+   assertions. Two failed, both in main's
+   `a-sleep-without-fractions-rounds-up-to-whole-seconds-test`: with two
+   CPUs shown to the JVM, the host's 1000 ms bound stopped the
+   supervised command first. With every CPU shown,
+   `environment-deadline-integration-test` ran 24 tests and 72
+   assertions with 0 failures. A mutant that runs the listing before
+   the token refusal failed 1 assertion, in #3379's
+   `test-a-refused-token-fails-a-credentialed-command-before-it-runs`.
 
 ## Deployment Plan
 
@@ -172,11 +187,13 @@ runs only after its workspace config passes the check.
 2. The follow-up PR, branch `fix/release-credential-env`, stacked on
    this one: the release sets `:credential-env?`, and the Kubernetes
    executor refuses a credentialed command.
-3. PR #3405: the Kubernetes executor refuses a task with a repository
-   to clone. It and the follow-up both change `kubernetes.clj` and the
-   runtime catalog; whichever lands second merges main and keeps both
-   refusals and both catalog entries.
-4. A later PR applies the check to the DAG's persist and restore.
+3. PR #3405, merged: the Kubernetes executor refuses a task with a
+   repository to clone. The follow-up also changes `kubernetes.clj` and
+   the runtime catalog, and keeps both refusals and both catalog
+   entries when it merges main.
+4. PR #3379, merged and merged here from main: a refused git token
+   fails the command before any git command runs.
+5. A later PR applies the check to the DAG's persist and restore.
 
 ## Checklist
 
@@ -184,4 +201,4 @@ runs only after its workspace config passes the check.
 2. [x] Catalog text for each refusal.
 3. [x] stratum-lint passes on the changed files without warn mode.
 4. [x] The new tests take under 100 ms.
-5. [ ] Results recorded above.
+5. [x] Results recorded above.
