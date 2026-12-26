@@ -56,48 +56,42 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} formatted-result
-  "Every one of FORMATTERS run over the files changed against BASE that it
-   covers. All of them run, so one denial carries every failing
-   formatter's output. When git cannot list the changed files, nothing
-   runs: denied."
-  [ctx base formatters]
-  (if-let [paths (declaration/changed-paths ctx base)]
-    (let [run-one (fn [formatter]
-                    (let [files (declaration/linter-paths formatter paths)]
-                      (when (seq files)
-                        (finding/run-error formatter-kind formatter files
-                                           (command/run-linter ctx formatter files)))))
-          errors  (into [] (keep run-one) formatters)]
-      (if (seq errors) {:passed? false :errors errors} {:passed? true}))
-    (denied :format-unlisted-changes :format/no-changes {})))
+(defn- ^{:stratum 1} formatter-error
+  "FORMATTER run over the changed PATHS it covers: nil when it covers none
+   of them or exited 0, else its gate error."
+  [ctx paths formatter]
+  (when-let [files (not-empty (declaration/linter-paths formatter paths))]
+    (finding/run-error formatter-kind formatter files (command/run-linter ctx formatter files))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-format
   "Run the formatters the repository declares at the task's base commit
-   over the files the change touches. See the ns doc for each outcome."
+   over the files the change touches. Every formatter runs, so one denial
+   carries every failing formatter's output. See the ns doc for each
+   outcome."
   [artifact ctx]
   (let [inspectable? (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
         base         (when inspectable?
                        (git-change/resolve-base ctx (git-change/base-candidates artifact ctx)))
         declared     (when base
                        (declaration/config-at-base ctx base [:format/formatters] Declaration))
+        status       (get declared :status)
         formatters   (get-in declared [:config :format/formatters])
+        paths        (when (seq formatters) (declaration/changed-paths ctx base))
+        errors       (when paths (into [] (keep (partial formatter-error ctx paths)) formatters))
         path         {:path declaration/config-path}]
     (cond
-      (not inspectable?) (skipped :format/no-worktree)
-      (nil? base)        (skipped :format/no-base)
-      :else
-      (case (get declared :status)
-        :unlisted   (skipped :format/no-listing)
-        :absent     {:passed? true}
-        :unreadable (denied :format-declaration :format/unreadable path)
-        :invalid    (denied :format-declaration :format/invalid
-                            (assoc path :errors (pr-str (get declared :errors))))
-        :read       (if (seq formatters)
-                      (formatted-result ctx base formatters)
-                      {:passed? true})))))
+      (not inspectable?)     (skipped :format/no-worktree)
+      (nil? base)            (skipped :format/no-base)
+      (= :unlisted status)   (skipped :format/no-listing)
+      (= :unreadable status) (denied :format-declaration :format/unreadable path)
+      (= :invalid status)    (denied :format-declaration :format/invalid
+                                     (assoc path :errors (pr-str (get declared :errors))))
+      (empty? formatters)    {:passed? true}
+      (nil? paths)           (denied :format-unlisted-changes :format/no-changes {})
+      (seq errors)           {:passed? false :errors errors}
+      :else                  {:passed? true})))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
