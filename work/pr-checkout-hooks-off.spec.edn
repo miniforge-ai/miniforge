@@ -10,10 +10,11 @@
   runs its own code on the operator's machine during the checkout (issue
   #3059). `mf pr respond` then pushes with a plain `git push` (`push!`) from
   that tree, which runs the PR's `pre-push` hook. Checked by hand with git
-  2.48.1: `-c core.hooksPath=/dev/null` stops every hook.
+  2.48.1: `-c core.hooksPath=/dev/null` stops every hook a PR can add.
 
   pr-lifecycle already runs its own git commands this way: its interface
-  exposes `hooks-disabled-git-args` (`[\"-c\" \"core.hooksPath=/dev/null\"]`).
+  exposes `hooks-disabled-git-args`, the options that turn off the hooks
+  directory and fsmonitor and refuse the ext:: transport.
 
   Change: one checkout function, used by both commands, replaces
   `gh pr checkout`. It looks up the PR's head branch name (read-only
@@ -21,6 +22,11 @@
   (`refs/pull/<n>/head`) from origin with hooks off, and checks it out with
   hooks off on a local branch named for the PR's head branch, whose upstream
   is that branch on origin, as `gh pr checkout` leaves it for a same-repo PR.
+  A local branch of that name that is behind the PR's head moves forward to
+  it. One with a commit the PR's head lacks is left as it is and the checkout
+  returns nil: `git checkout -B` would drop that commit from the branch, and
+  `git merge --ff-only` exits 0 there and leaves it for the push to publish
+  (both checked by hand).
   `push!` pushes with hooks off; policy-respond's push
   (`pr-lifecycle.policy-eval.git/commit-and-push!`) already does.
 
@@ -29,7 +35,9 @@
   fork PR before the checkout (`gh-pr-cross-repository`,
   `:pr/respond-fork-refused`, `:pr/respond-fork-unknown`); policy-respond
   pushes too and has no such check, so it gets the same one. Both commands
-  otherwise keep their current messages and exit codes."
+  otherwise keep their current messages and exit codes, except that
+  `:pr/policy-respond-checkout` and `:pr/policy-respond-checkout-failed` stop
+  naming `gh pr checkout`, which no longer runs."
 
  :spec/intent
  {:type :bugfix
@@ -39,6 +47,7 @@
           "bases/cli/resources/config/cli/messages/en-US.edn"
           "bases/cli/test/ai/miniforge/cli/main/commands/pr_checkout_test.clj"
           "bases/cli/test/ai/miniforge/cli/main/commands/pr_respond_test.clj"
+          "bases/cli/test/ai/miniforge/cli/main/commands/pr_policy_respond_test.clj"
           "bases/cli/test/ai/miniforge/cli/workflow_runner/execution_mode_test.clj"]}
 
  :spec/constraints
@@ -52,7 +61,9 @@
  ["With core.hooksPath=.githooks and a PR head that adds an executable .githooks/post-checkout writing a marker file, the checkout leaves no marker"
   "After the checkout the working tree is at the PR's head commit, on a local branch named for the PR's head branch, whose upstream is origin/<head branch>"
   "push! with a pre-push hook in the PR's tree runs no hook and updates the PR's branch on origin"
-  "A PR number with no refs/pull/<n>/head on origin returns nil from the checkout, and the command prints its existing checkout-failed message"
+  "A PR number with no refs/pull/<n>/head on origin returns nil from the checkout, and the command prints its checkout-failed message"
+  "With a local branch of the PR's name that is behind the PR's head, the checkout ends at the PR's head"
+  "With a local branch of the PR's name that has a commit the PR's head lacks, the checkout returns nil and the branch still ends at that commit"
   "mf pr policy-respond uses the same checkout function and passes the same marker test"
   "mf pr policy-respond refuses a cross-repository PR, and one whose cross-repository answer gh cannot give, before any checkout, as mf pr respond does"]
 
@@ -63,5 +74,9 @@
   :rationale "A PR's author can run code on the operator's machine by adding a hook file, before any review."
   :blocks []
   :blocked-by []}
+
+ ;; Two hours: verify's own limit is 30 minutes, and on a shared host that
+ ;; includes waiting for a turn to run the test suite.
+ :spec/test-timeout-ms 7200000
 
  :spec/workflow-type :canonical-sdlc}
