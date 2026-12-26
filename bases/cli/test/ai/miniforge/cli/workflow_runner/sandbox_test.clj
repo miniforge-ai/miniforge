@@ -71,19 +71,24 @@
 (defn- ^{:stratum 1} setup-at
   "`setup-sandbox-context` for a run whose 1 s limit started at
    `start-ms`, with the clock at NOW-MS and ACQUIRE as the capsule's
-   acquisition. Returns [context prepared], PREPARED the config each
-   `prepare-runtime-executor!` call got."
+   acquisition. Its cleanup, when it gives one, is run. Returns [context
+   prepared released]: PREPARED the config each `prepare-runtime-executor!`
+   call got, RELEASED the [executor environment-id] each release got."
   [now-ms acquire]
   (let [prepared (atom [])
+        released (atom [])
         now      (atom now-ms)]
     (with-redefs [clock/now-ms                  (fn [] @now)
                   dag/prepare-runtime-executor! (fn [config] (swap! prepared conj config) (dag/ok {:executor :executor}))
                   dag/acquire-environment!      (fn [_ _ env-config] (acquire now env-config))
+                  dag/release-environment!      (fn [executor env-id] (swap! released conj [executor env-id]))
                   clone-target/infer-repo-url   (fn [_ _] "https://github.com/o/r.git")
                   clone-target/infer-branch     (fn [_ _] "main")]
-      [(first (sut/setup-sandbox-context {:run-time-limit {:time-limit-ms 1000 :deadline-ms (+ start-ms 1000)}}
-                                         true {} {} true))
-       @prepared])))
+      (let [[context cleanup] (sut/setup-sandbox-context
+                               {:run-time-limit {:time-limit-ms 1000 :deadline-ms (+ start-ms 1000)}}
+                               true {} {} true)]
+        (when cleanup (cleanup))
+        [context @prepared @released]))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -107,6 +112,17 @@
                                          (dag/err :timeout "deadline")))]
       (is (= :timeout (:timeout/cause (:execution/timed-out-before-start context))))
       (is (nil? (:sandbox-error context)))))
+  (testing "given a capsule returned after the deadline → the run's timeout, the capsule in
+            the context for the run's evidence, and released by the cleanup"
+    (let [[context _ released] (setup-at start-ms (fn [now _]
+                                                    (reset! now (+ start-ms 2000))
+                                                    (dag/ok {:environment-id "env-1"
+                                                             :metadata {:image-digest "sha256:late"}})))]
+      (is (= :anomalies.executor/timeout
+             (:anomaly/category (:execution/timed-out-before-start context))))
+      (is (= [:executor "env-1" {:image-digest "sha256:late"}]
+             ((juxt :executor :environment-id :environment-metadata) context)))
+      (is (= [[:executor "env-1"]] released))))
   (testing "given an acquisition that fails before the deadline → a
             sandbox error"
     (let [[context] (setup-at start-ms (fn [_ _] (dag/err :acquire-failed "no")))]

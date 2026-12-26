@@ -87,10 +87,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Composes Layer 0. A sandbox that fails after the run's deadline gives
-;; the run's timeout as :execution/timed-out-before-start, so the run fails
-;; with its timeout and starts no phase, as a governed run whose own
-;; acquisition times out does. Any other failure is a :sandbox-error.
+;; Composes Layer 0. A sandbox that fails or returns after the run's
+;; deadline gives the run's timeout as :execution/timed-out-before-start,
+;; so the run fails with its timeout and starts no phase, as a governed run
+;; whose own acquisition times out does. A capsule returned by then is
+;; still in the context, for the run's evidence, and released with the
+;; cleanup. Any other failure is a :sandbox-error.
 (defn ^{:stratum 1} setup-sandbox-context [base-context sandbox? spec enriched-spec quiet]
   (if-not sandbox?
     [base-context nil]
@@ -102,21 +104,21 @@
                               run-limit #(prepare-sandbox spec enriched-spec run-limit))
             timeout          (or (when (and result (not (dag/ok? result)))
                                    (workflow/acquisition-timeout run-limit result))
-                                 thrown)]
+                                 thrown)
+            {:keys [executor environment-id] :as acquired} (when (dag/ok? result) (dag/unwrap result))
+            context          (cond-> base-context
+                               acquired (merge (select-keys acquired [:executor :environment-id
+                                                                      :environment-metadata :sandbox-workdir])))
+            release          (when acquired (sandbox-release-fn executor environment-id))]
         (cond
           timeout
-          [(assoc base-context :execution/timed-out-before-start timeout) nil]
+          [(assoc context :execution/timed-out-before-start timeout) release]
 
-          (not (dag/ok? result))
+          (not acquired)
           [(assoc base-context :sandbox-error result) nil]
 
           :else
-          (let [{:keys [executor environment-id environment-metadata sandbox-workdir]} (dag/unwrap result)]
+          (do
             (when-not quiet
               (println (display/colorize :green "  ✓ Sandbox container ready")))
-            [(assoc base-context
-                    :executor executor
-                    :environment-id environment-id
-                    :environment-metadata environment-metadata
-                    :sandbox-workdir sandbox-workdir)
-             (sandbox-release-fn executor environment-id)]))))))
+            [context release]))))))
