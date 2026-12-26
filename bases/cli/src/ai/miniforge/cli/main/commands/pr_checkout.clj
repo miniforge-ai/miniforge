@@ -54,6 +54,13 @@
   [branch]
   (str "refs/heads/" branch))
 
+(defn- ^{:stratum 0} plain-name?
+  "Whether git takes `branch`, the branch of PR `number`, for a name. It
+   reads one that starts with a dash as an option. Prints if not."
+  [branch number]
+  (or (not (str/starts-with? branch "-"))
+      (display/print-error (messages/t :pr/checkout-branch-name {:branch branch :n number}))))
+
 (defn- ^{:stratum 0} commit-named
   "What git takes for the commit `id` alone: a bare id can name a branch."
   [id]
@@ -197,13 +204,14 @@
 
    It refuses a fork's PR, and one when origin is not its repository or
    origin's branch is not at that commit: a push would then miss the PR.
+   It refuses a branch whose name git reads as an option, too.
 
    A local branch of that name with a commit the PR lacks is left as it is,
    and so is a file in the way, ignored or not."
   [dir {:keys [number] :as pr} {:keys [branch commit fork?] :as head}]
   (let [local (branch-ref branch)
         run   #(command/run-or-report dir (apply command/git %&))
-        known (when (and (command/safe-config? dir) (push-url dir pr))
+        known (when (and (plain-name? branch number) (command/safe-config? dir) (push-url dir pr))
                 (run "for-each-ref" "--format=%(objectname)" (tracking-ref branch)))]
     (when (and known
                ;; Moves no ref: a tracking ref can point to a branch, and the

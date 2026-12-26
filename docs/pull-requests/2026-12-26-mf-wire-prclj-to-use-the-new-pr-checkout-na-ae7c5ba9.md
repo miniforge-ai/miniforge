@@ -6,15 +6,16 @@
 # fix(cli): mf pr respond checks out and pushes with git hooks off
 
 **Branch:** `mf/wire-prclj-to-use-the-new-pr-checkout-na-ae7c5ba9`
-**Base:** `mf/create-aiminiforgeclimaincommandspr-chec-bd26ad8c` (#3458), then `main`
+**Base:** `main`
 
 ## Overview
 
 `mf pr respond <url>` now checks out the PR and pushes through `pr-checkout`,
-which runs git with hooks off. Second of three PRs for #3059.
+which runs git with hooks off. Second of three PRs for #3059. `checkout-pr!` also
+refuses a branch whose name git would read as an option.
 
 Miniforge wrote this PR from the spec `pr-checkout-hooks-off.spec.edn`. The review
-changed four things (see Changes in Detail).
+changed five things (see Changes in Detail).
 
 ## Motivation
 
@@ -26,8 +27,10 @@ checkout. With a relative `core.hooksPath`, both ran hook files the PR brought.
 | File | Change |
 |------|--------|
 | `cli/main/commands/pr.clj` | Its own `checkout-pr!`, `push!` and `gh-pr-cross-repository` are gone, and it asks gh once about the PR's head. `pr-respond-cmd` calls `pr-checkout`. |
-| `cli/main/commands/pr_checkout.clj` | `in-repository-of` has the gh commands of a call ask about the PR's repository. |
+| `cli/main/commands/pr_checkout.clj` | `in-repository-of` has the gh commands of a call ask about the PR's repository. `checkout-pr!` refuses a branch whose name starts with a dash before it runs git. |
+| `messages/en-US.edn` | The reason for that refusal. |
 | `pr_respond_test.clj`, `execution_mode_test.clj` | They stub `pr-checkout`. |
+| `pr_checkout_integration_test.clj` | A test of the refusal. |
 
 `pr-respond-cmd` moves up a layer in the file, since it no longer calls another
 function of that layer. Its body changes only where it calls `pr-checkout`, which
@@ -48,6 +51,9 @@ The review changed these things in what Miniforge wrote:
    now gets the repository from the URL too, and an inherited `GIT_DIR` is left out,
    as the catalog commands do it. The checkout, with its check for configured hooks,
    runs under the same settings.
+5. The checkout gives git the branch by its short name. Git's own commands do not
+   make a branch whose name starts with a dash, but a push can. `git checkout` would
+   take such a name for an option.
 
 ## Known limits
 
@@ -57,9 +63,13 @@ why the command refuses a fork's PR.
 
 ## Testing Plan
 
-1. `pr_respond_test` and `execution_mode_test` pass under Babashka. CI runs them on
-   the JVM.
-2. #3458 tests the checkout and the push against real repositories.
+1. `pr_respond_test` and `execution_mode_test` pass under Babashka: 5 tests, 23
+   assertions. CI runs them on the JVM.
+2. All 17 tests of `pr_checkout_integration_test` pass on the merge with `main`. They
+   check out and push against real local repositories.
+3. The new one, `test-a-branch-that-git-reads-as-an-option-is-refused`, fails without
+   the refusal.
+4. 18 deliberate breakages each fail a test: 14 of the wiring and 4 of the refusal.
 
 ## Deployment Plan
 
@@ -68,7 +78,7 @@ None.
 ## Related Issues/PRs
 
 1. #3059 is the issue. `mf pr policy-respond` follows in the third PR.
-2. #3458 is the PR this one builds on.
+2. #3458 added `pr-checkout`, and #3491 made its checks stricter.
 
 ## Checklist
 
