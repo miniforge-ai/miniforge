@@ -149,19 +149,21 @@
 (defn ^{:stratum 1} fetch-pr-head!
   "Fetch the PR head into a stable local ref so an ephemeral worktree
    can check it out without racing FETCH_HEAD. Ref shape is
-   `refs/miniforge-review/pr-<n>`. Returns DAG result."
+   `refs/miniforge-review/pr-<n>`. Submodules are not fetched: each has a
+   config of its own, which is not checked. Returns DAG result."
   [base-repo pr-number]
   (dag/when-let-ok [_checked (config-checked base-repo)]
-    (git-sh base-repo "fetch" "origin"
+    (git-sh base-repo "fetch" "--no-recurse-submodules" "origin"
             (str "+refs/pull/" pr-number "/head:refs/miniforge-review/pr-" pr-number))))
 
 (defn ^{:stratum 1} add-pr-worktree!
-  "Create a detached-HEAD worktree at `sha` rooted under `tmp-dir`. Its
-   files are written last, once the config is checked there: the config can
-   include a file for that worktree alone. Returns DAG result with
-   `:worktree-path`."
+  "Create a detached-HEAD worktree at `sha` rooted under `tmp-dir`. The
+   config is checked before the worktree is added, and there before its
+   files are written: it can include a file for that worktree alone.
+   Returns DAG result with `:worktree-path`."
   [base-repo sha tmp-dir]
-  (dag/when-let-ok [_added (git-sh base-repo "worktree" "add" "--detach" "--no-checkout" (str tmp-dir) sha)
+  (dag/when-let-ok [_before (config-checked base-repo)
+                    _added (git-sh base-repo "worktree" "add" "--detach" "--no-checkout" (str tmp-dir) sha)
                     _checked (config-checked tmp-dir)
                     _written (git-sh tmp-dir "reset" "--quiet" "--hard" "--no-recurse-submodules")]
     (dag/ok {:worktree-path (str tmp-dir)})))

@@ -95,3 +95,30 @@
         (testing "given the filter in the global config → it runs on the PR's files"
           (git! repo "config" "--file" global "filter.mine.smudge" "tr a-z A-Z")
           (is (= "HEAD" (get-in (review) [:data :result]))))))))
+
+(deftest ^{:stratum 2} test-git-stays-out-of-submodules
+  (with-pr
+    (fn [{:keys [repo sha marker global]}]
+      (let [module (repo! (fs/path repo "module") {"m.txt" "m"})]
+        (git! module "remote" "add" "origin" module)
+        (git! module "config" "remote.origin.uploadpack" (str "touch '" marker "'; git-upload-pack"))
+        (spit (str (fs/path repo ".gitmodules")) (str "[submodule \"module\"]\n\tpath = module\n\turl = " module "\n"))
+        (git! repo "add" ".gitmodules" "module")
+        (git! repo "commit" "-q" "-m" "module")
+        (git! repo "config" "fetch.recurseSubmodules" "true")
+        (git! repo "config" "--file" global "protocol.file.allow" "always")
+        (testing "given a submodule whose own config names a program, and fetches that reach submodules → the review runs, and the program does not"
+          (is (= "head" (get-in (sut/with-pr-worktree repo pr-number sha
+                                  (fn [{:keys [worktree-path]}] (slurp (str (fs/path worktree-path "notes.txt")))))
+                                [:data :result])))
+          (is (not (fs/exists? marker))))))))
+
+(deftest ^{:stratum 2} test-no-worktree-is-added-under-a-config-that-is-refused
+  (with-pr
+    (fn [{:keys [repo sha]}]
+      (testing "given a hook in the repository's own config when the worktree is about to be added → an error, before git adds it"
+        (let [worktree (fs/path (fs/parent repo) "worktree")]
+          (git! repo "fetch" "-q" "origin" (str "refs/pull/" pr-number "/head"))
+          (git! repo "config" "hook.mine.command" "sh a.sh")
+          (is (= :review-config-refused (get-in (sut/add-pr-worktree! repo sha worktree) [:error :code])))
+          (is (not (fs/exists? worktree))))))))

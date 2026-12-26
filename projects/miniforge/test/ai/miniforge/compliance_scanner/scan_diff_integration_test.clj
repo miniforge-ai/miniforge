@@ -37,5 +37,17 @@
           (testing (str "given a program in " k " → the lines of the file as git has them")
             (git! repo "config" k program)
             (is (str/includes? (str (sut/git-diff repo "HEAD~1")) "\n-old\n+new\n"))
-            (git! repo "config" "--unset" k))))
+            (git! repo "config" "--unset" k)))
+        (testing "given diffs that go into submodules, and one whose own config names a diff program → it does not run"
+          (let [module (repo! (fs/path repo "module") {"m.txt" "old\n"})]
+            (git! repo "add" "module")
+            (git! repo "commit" "-q" "-m" "module")
+            (spit (str (fs/path module "m.txt")) "new\n")
+            (git! module "commit" "-q" "-am" "new")
+            (git! repo "commit" "-q" "-am" "newer module")
+            (git! module "config" "diff.external" "echo external")
+            (git! repo "config" "diff.submodule" "diff")
+            (let [diff (str (sut/git-diff repo "HEAD~1"))]
+              (is (str/includes? diff "+Subproject commit "))
+              (is (not (str/includes? diff "external")))))))
       (finally (fs/delete-tree root)))))
