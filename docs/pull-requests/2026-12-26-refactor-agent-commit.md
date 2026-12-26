@@ -29,7 +29,8 @@ Application: the `pr-lifecycle` component.
    empty folders there are deleted, and the file returns. A folder that holds something
    else stays, and no link is followed.
 3. `fix_commit.clj` is new and holds the body of `fix-loop/commit-fix`, which now calls it.
-   What it does is unchanged.
+4. That commit reads the config for hooks first, and stages nothing when it defines one. The
+   push made this check already, after the commit.
 
 ## Testing Plan
 
@@ -37,7 +38,9 @@ Application: the `pr-lifecycle` component.
    process put in that folder stays.
 2. `fix_loop_head_test.clj`: a write into a missing folder no longer fails, so the test of a
    failed write now writes to a path that is a folder.
-3. The existing tests of `commit-fix` cover the moved code. They did not change.
+3. `fix_git_integration_test.clj`: a fix to a file that the config includes, which then
+   defines a hook, is not committed, and the hook does not run.
+4. The existing tests of `commit-fix` cover the moved code. They did not change.
 
 ## Deployment Plan
 
