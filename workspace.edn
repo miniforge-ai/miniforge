@@ -55,8 +55,9 @@
                                          "anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
                                          "execution-grant" "file-durability" "hosting-target" "kubernetes-target"
                                          "latency" "ledger-store" "logging" "messages" "policy-clause"
-                                         "qualification" "redaction" "registry-scope" "resource-cleanup"
-                                         "runtime-signing" "schema" "subprocess" "tenancy"]}
+                                         "qualification" "redaction" "registry-admission" "registry-gateway"
+                                         "registry-scope" "resource-cleanup" "runtime-signing" "schema"
+                                         "subprocess" "tenancy"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
                               :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "publish-effect" "qualification"]}

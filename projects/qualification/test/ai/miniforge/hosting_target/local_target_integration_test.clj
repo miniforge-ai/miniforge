@@ -9,6 +9,7 @@
    [ai.miniforge.hosting-target.cluster-checks :as cluster-checks]
    [ai.miniforge.hosting-target.cluster-stand-ins :as stand-ins]
    [ai.miniforge.hosting-target.local :as local]
+   [ai.miniforge.hosting-target.local-registry :as local-registry]
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.owner :as owner]
    [ai.miniforge.hosting-target.runs :as runs]
@@ -65,6 +66,12 @@
               :status/unrun #{"unowned-names-refused" "other-host-refused" "expired-credential-refused"
                               "unconfirmed-revocation-is-uncertain" "issue-refused-to-others"}}
              (runs/statuses result "image-registry"))))))
+
+(deftest ^{:stratum 0} a-registry-adapter-without-a-url-fails-test
+  (testing "given miniforge's registry adapter and no registry → each check failed, and none waited for an expiry"
+    (let [{:keys [rows] :as result} (runs/run-text (runs/target {:image-registry [`local-registry/image-registry]}))]
+      (is (= [:status/fail] (keys (runs/statuses result "image-registry"))))
+      (is (= :owner/miniforge (get-in rows [:image-registry/probe-answers :criterion/observed :adapter/owner]))))))
 
 (deftest ^{:stratum 0} what-each-run-of-the-cluster-found-is-reported-test
   (testing "given suites that pass at each isolation level → the report holds each check, passed, with its runs"

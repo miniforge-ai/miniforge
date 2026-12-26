@@ -2,9 +2,10 @@
 ;;
 ;; Each need names the function that opens its adapter, called with the
 ;; adapter's settings (a map, or nil) and an empty directory for its files.
-;; A need that is missing here is reported as not run. The image registry's
-;; local adapter, registry-gateway, needs a registry to stand in front of, and
-;; this file cannot start one.
+;; A need that is missing here is reported as not run. This file names no
+;; adapter for the image registry or the cluster, as it can start neither.
+;; ai.miniforge.hosting-target.local-registry/image-registry and
+;; ai.miniforge.hosting-target.local/cluster take one that is running.
 {:target/id :local
  :target/adapters
  {:ledger-store {:adapter/name ai.miniforge.hosting-target.local/ledger-store}

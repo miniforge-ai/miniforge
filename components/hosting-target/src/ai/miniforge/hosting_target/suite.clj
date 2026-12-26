@@ -43,7 +43,7 @@
   "What the report records beside a check: the adapter, whose it is, and
    what the check saw."
   [{adapter :adapter/name} detail]
-  (let [owner (if (= local/adapters-namespace (namespace adapter)) :owner/miniforge :owner/target)]
+  (let [owner (if (contains? local/adapters-namespaces (namespace adapter)) :owner/miniforge :owner/target)]
     {:adapter/name adapter :adapter/owner owner :check/detail detail}))
 
 (defn- ^{:stratum 0} unrun

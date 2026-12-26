@@ -164,6 +164,10 @@ Where a run's built images are pushed and pulled.
    front of a registry only it can reach. It issues the credentials and
    checks every request. A token service would not do: a registry takes its
    tokens until they expire, so a revoked run could go on pushing.
+   A target file names it as `ai.miniforge.hosting-target.local-registry/image-registry`.
+   Its settings are `:registry/url`, a registry that only this machine reaches,
+   and `:registry/login-file`, the file that holds its `user:password` if it has
+   one. The checks leave small images in that registry.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
