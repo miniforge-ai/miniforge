@@ -10,8 +10,9 @@
 
 ## Overview
 
-The implementer's prompt now says that a note a rule asks for, such as a design
-comparison, goes in its reply and not in a comment or a docstring.
+The implementer's prompt now says that a design recap a rule asks for, such as a
+"simple vs easy" comparison, stays out of comments and docstrings. Comments a rule
+requires beside the code, and what a caller must know or do, stay in the source.
 
 ## Motivation
 
@@ -31,6 +32,10 @@ through.
 |------|--------|
 | `agent/resources/prompts/implementer.edn` | One paragraph in Standards Enforcement. |
 | `prompts_test.clj` | A test for it. |
+
+The paragraph does not say where else to put the recap. Nothing reads one from the
+implementer, and the prompt for a retry that only submits files asks for no
+narration.
 
 The rule itself stays as it is. Its advice fits a planner, which does propose a
 design.
