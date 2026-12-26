@@ -16,23 +16,18 @@ Retries must preserve the operation ID and the remaining parent budget across re
 
 ## Changes in Detail
 
-- Bind the authenticated tenant, caller, principal and original session to a pinned
-  plan and resolved targets. On first use, supply the trusted resolver's plan
-  reference, digest, project, definition and dataset IDs in `[:targets :plan]`.
-  Match the request reference and digest and check each object against its descriptor.
-  Store the three IDs separately from the original request. Reject client-supplied IDs.
-  Verify authoritative creators, creation rights and
-  operation visibility before inserting independent task and environment IDs.
-- Require the same human and fresh read rights before confirming a retry or
-  exposing conflicts. The original key, version, reference and digest suffice for
-  a retry. Check read access against the stored project without resolution. A new login
-  cannot change the session or repeat the effect.
-- Use conditional writes for spend, count and concurrency. Bind each claim to
-  its root, tenant and project. Limit each root to 64 claims including settlements.
-  Release only slots after independent confirmation. Reread after a conflict.
-- Checksum the immutable intent and each account including all charges and
-  settlements. A damaged operation cannot establish read authority. Return the
-  same refusal as an invisible operation. Never grant capacity from a damaged account.
+- Pin tenant, caller, human and session. Match the request reference and digest to
+  `[:targets :plan]`. Store project, definition and dataset IDs from this resolver
+  separately. Reject client IDs. Check each descriptor, creator and permission
+  before recording independent task and environment IDs.
+- Allow retries with the original key, version, reference and digest. Check the
+  same human's current read access on the stored project before confirming or
+  exposing conflicts. Reconnecting cannot transfer the session or repeat work.
+- Treat damaged and unreadable records as invisible even after contention.
+  Only explicit absence allows insertion. Store pin failures remain distinct.
+- Checksum intents and accounts. Conditionally charge count, spend and slots
+  per root, tenant and project. Cap claims at 64 including settlements.
+  Release slots only on independent confirmation. Reread after conflicts.
 
 ## Testing Plan
 

@@ -23,7 +23,6 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
-   [ai.miniforge.sandbox-admission.core :as core]
    [ai.miniforge.sandbox-admission.intent :as intent]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
@@ -54,7 +53,7 @@
   [db context request]
   (if (and (valid? [context request])
            (= :human (get-in context [:principal :principal/kind])))
-    (anomaly/let-ok [pinned (reopen db)] (core/record-create! pinned context request))
+    (anomaly/let-ok [pinned (reopen db)] (registry/record-create! pinned context request))
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2

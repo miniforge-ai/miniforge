@@ -22,15 +22,13 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.sandbox-admission.access :as access]
-   [ai.miniforge.sandbox-admission.intent :as intent]
-   [malli.core :as m]))
+   [ai.miniforge.sandbox-admission.intent :as intent]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} translate
-  (messages/create-translator "config/sandbox-admission/messages/system.edn" :sandbox-admission/messages))
-
-(def ^{:private true :stratum 0} valid? (m/validator intent/Record))
+(def ^{:stratum 0} refusal
+  (let [translate (messages/create-translator "config/sandbox-admission/messages/system.edn" :sandbox-admission/messages)]
+    (fn [type code] (anomaly/anomaly type (translate code) {}))))
 
 (defn ^{:stratum 0} confirmed-read! [db k]
   ;; Reopening after a crash can reveal a rename that was never synced.
@@ -39,24 +37,29 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} refusal [type code]
-  (anomaly/anomaly type (translate code) {}))
-
-(defn- ^{:stratum 1} intact? [{:keys [actor request objects digest] :as record}]
-  (and (valid? record) (= digest (intent/fingerprint actor [request objects]))
-       (= (:checksum record) (intent/fingerprint :immutable-record (dissoc record :checksum)))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} existing! [db k context request {:ledger/keys [entry] :as row}]
-  (if (and (intact? entry) (access/readable? context entry))
+(defn ^{:stratum 1} existing! [db k context request {:ledger/keys [entry] :as row}]
+  (if (and (not (anomaly/anomaly? row)) (access/readable? context entry))
     (anomaly/let-ok [_ (store/confirm-entry! db k row)]
       (if (= request (:request entry)) (select-keys entry [:operation-id]) (refusal :conflict :conflict)))
     (refusal :not-found :refused)))
 
-(defn ^{:stratum 2} insert! [db k context request]
+(defn- ^{:stratum 1} insert! [db k context request]
   (let [record (intent/queued context request)]
-    (if (and (valid? record) (access/creatable? context record))
+    (if (access/creatable? context record)
       (anomaly/let-ok [_ (store/write-entry! db k nil record)]
         (select-keys record [:operation-id]))
       (refusal :not-found :refused))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} record-create! [db context request]
+  ;; The interface already checked the store generation. Only an explicit
+  ;; absence allows insertion. A failed key lookup cannot establish access.
+  (let [k (intent/key-for context request)
+        stored (store/read-entry db k)]
+    (if (= store/absent stored)
+      (let [result (insert! db k context request)]
+        (if (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+          (existing! db k context request (store/read-entry db k))
+          result))
+      (existing! db k context request stored))))

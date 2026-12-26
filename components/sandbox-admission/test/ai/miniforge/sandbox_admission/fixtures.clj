@@ -59,7 +59,7 @@
              (durable? [_] true)
              store/LedgerStore
              (entries [_] (store/entries backing))
-             (read-entry [_ k] (store/read-entry backing k))
+             (read-entry [_ k] ((:read! db store/read-entry) backing k))
              (write-entry! [_ k revision entry] (write backing k revision entry))
              store/ConfirmEntry
              (confirm-entry! [_ k row] (confirm backing k row))))))

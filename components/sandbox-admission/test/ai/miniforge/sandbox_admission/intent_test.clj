@@ -27,29 +27,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} no-operation-without-authority
-  (with-store
-    (fn [open]
-      (let [db (open)]
-        (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
-                     (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :plan-ref)
-                     (assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))
-                     (assoc request :project (random-uuid))]]
-          (is (anomaly/anomaly? (admission/record-create! db context bad))))
-        (is (anomaly/anomaly? (admission/record-create! db (update-in context [:targets :plan] dissoc :project) request)))
-        (doseq [k [:project :definition :dataset]]
-          (is (anomaly/anomaly? (admission/record-create! db (assoc-in context [:targets :plan k] (random-uuid)) request))))
-        (doseq [names [["status"] ["plan" "use" "status"] ["create" "use" "status"]
-                       ["create" "plan" "status"] ["create" "plan" "use"]]]
-          (is (anomaly/anomaly? (admission/record-create! db (assoc context :snapshot (snapshot names)) request))))
-        (doseq [bad [(assoc context :grant {}) (dissoc context :session)
-                     (assoc-in context [:snapshot :revision] (float 1.2))
-                     (assoc-in context [:snapshot :mapping-revision] (Object.))
-                     (assoc-in context [:snapshot :controllers fx/actor] (Object.))
-                     (assoc-in context [:principal :principal/kind] :agent-instance)
-                     (assoc-in context [:principal :principal/tenant-id] (random-uuid))]]
-          (is (anomaly/anomaly? (admission/record-create! db bad request))))
-        (is (empty? (store/entries (:ledger db))))))))
+(defrecord ^{:stratum 0} WireRequest [key version plan-ref plan-digest])
 
 (deftest ^{:stratum 0} read-only-retry-after-restart
   (with-store
@@ -99,6 +77,20 @@
             (is (apply = results))
             (is (= [:unavailable] (keep :anomaly/type results)))))))))
 
+(deftest ^{:stratum 0} hide-read-failures-before-and-after-conflict
+  (with-store
+    (fn [open]
+      (doseq [race? [false true]]
+        (let [writes (atom 0)
+              read! (fn [& _] (if (and race? (zero? @writes)) store/absent
+                                 (anomaly/anomaly :fault "Private" {:ledger/path "secret"})))
+              write! (fn [& _] (swap! writes inc)
+                           (anomaly/sub-anomaly :conflict :anomalies.agent-environment/ledger-conflict "Race" {}))
+              db (instrument (assoc (open) :read! read!) write! store/confirm-entry!)
+              result (admission/record-create! db context request)]
+          (is (= [:not-found {}] ((juxt :anomaly/type :anomaly/data) result)))
+          (is (= (if race? 1 0) @writes)))))))
+
 (deftest ^{:stratum 0} lost-write-acknowledgment
   (with-store
     (fn [open]
@@ -118,20 +110,15 @@
         (is (= (:operation-id after) (get-in records [0 :ledger/entry :operation-id])))
         (is (= 1 (get-in records [0 :ledger/revision])))))))
 
-(deftest ^{:stratum 0} refuse-ephemeral-or-missing-storage
-  (doseq [store [nil (ledger/memory-ledger)]]
-    (is (anomaly/anomaly? (admission/record-create! store context request)))))
-
-(deftest ^{:stratum 0} confirmation-alone-is-not-a-ledger
+(deftest ^{:stratum 0} refuse-missing-ephemeral-or-partial-storage
   (let [partial-store (reify
                         store/DurableLedger
                         (durable? [_] true)
                         store/ConfirmEntry
-                        (confirm-entry! [_ _ row] row))
-        db {:ledger partial-store :expected {:ledger/kind :file}}]
-    (is (= :invalid-input (:anomaly/type (admission/record-create! db context request))))))
-
-(defrecord ^{:stratum 0} WireRequest [key version plan-ref plan-digest])
+                        (confirm-entry! [_ _ row] row))]
+    (doseq [backend [nil (ledger/memory-ledger) partial-store]
+            :let [db {:ledger backend :expected {:ledger/kind :file}}]]
+      (is (= :invalid-input (:anomaly/type (admission/record-create! db context request)))))))
 
 (deftest ^{:stratum 0} authoritative-creators
   (with-store
@@ -176,9 +163,29 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} refuse-non-data-before-fingerprinting
+(deftest ^{:stratum 1} no-operation-without-authority
   (with-store
     (fn [open]
-      (doseq [bad [(map->WireRequest request) (update request :plan-ref #(StringBuilder. ^String %))
-                   (update request :key #(StringBuilder. ^String %))]]
-        (is (= :invalid-input (:anomaly/type (admission/record-create! (open) context bad))))))))
+      (let [db (open)]
+        (doseq [bad [(map->WireRequest request) (update request :plan-ref #(StringBuilder. ^String %))
+                     (update request :key #(StringBuilder. ^String %))]]
+          (is (= :invalid-input (:anomaly/type (admission/record-create! db context bad)))))
+        (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
+                     (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :plan-ref)
+                     (assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))
+                     (assoc request :project (random-uuid))]]
+          (is (anomaly/anomaly? (admission/record-create! db context bad))))
+        (is (anomaly/anomaly? (admission/record-create! db (update-in context [:targets :plan] dissoc :project) request)))
+        (doseq [k [:project :definition :dataset]]
+          (is (anomaly/anomaly? (admission/record-create! db (assoc-in context [:targets :plan k] (random-uuid)) request))))
+        (doseq [names [["status"] ["plan" "use" "status"] ["create" "use" "status"]
+                       ["create" "plan" "status"] ["create" "plan" "use"]]]
+          (is (anomaly/anomaly? (admission/record-create! db (assoc context :snapshot (snapshot names)) request))))
+        (doseq [bad [(assoc context :grant {}) (dissoc context :session)
+                     (assoc-in context [:snapshot :revision] (float 1.2))
+                     (assoc-in context [:snapshot :mapping-revision] (Object.))
+                     (assoc-in context [:snapshot :controllers fx/actor] (Object.))
+                     (assoc-in context [:principal :principal/kind] :agent-instance)
+                     (assoc-in context [:principal :principal/tenant-id] (random-uuid))]]
+          (is (anomaly/anomaly? (admission/record-create! db bad request))))
+        (is (empty? (store/entries (:ledger db))))))))

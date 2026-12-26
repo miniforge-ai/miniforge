@@ -18,7 +18,8 @@
 (ns ai.miniforge.sandbox-admission.access
   "Check every object against the same current snapshot."
   (:require
-   [ai.miniforge.sandbox-admission.intent :as intent]))
+   [ai.miniforge.sandbox-admission.intent :as intent]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,12 +32,17 @@
         (and (= target (dissoc object :creator))
              (= :allow (checker snapshot principal action object)))))))
 
+(defn- ^{:stratum 0} intact? [{:keys [actor request objects digest] :as record}]
+  (and (m/validate intent/Record record) (= digest (intent/fingerprint actor [request objects]))
+       (= (:checksum record) (intent/fingerprint :immutable-record (dissoc record :checksum)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} readable? [context record]
   ;; A new login can recover the ID for this human. The queued session
   ;; remains immutable and never transfers its authority to the reader.
-  (and (= (dissoc (intent/actor context) :session) (dissoc (:actor record) :session))
+  (and (intact? record)
+       (= (dissoc (intent/actor context) :session) (dissoc (:actor record) :session))
        (= (:person record) (get-in context [:snapshot :controllers (get-in record [:actor :principal])]))
        (permits? context record :sandbox/read :sandbox/operation (:operation-id record))))
 
