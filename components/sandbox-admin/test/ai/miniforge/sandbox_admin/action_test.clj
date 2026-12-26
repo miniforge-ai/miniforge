@@ -124,12 +124,15 @@
     (is (= 409 (:status (browser/send! app (str cancellation "/cancel") (assoc fields :key "other-1")))))
     (swap! store update-in [:operations (subs uri 12)] assoc :state "applied" :cancellable false)
     (is (not (browser/shows? (browser/visit app uri) "/cancel\"")))
-    (is (= 409 (:status (browser/send! app (str uri "/cancel") (assoc fields :key "other-2")))))))
+    (is (= 409 (:status (browser/send! app (str uri "/cancel") (assoc fields :key "other-2")))))
+    (is (= 404 (:status (browser/send! app "/operations/00000000-0000-4000-8000-000000000999/cancel" (assoc fields :key "other-3")))))))
 
 (deftest ^{:stratum 0} clone-offers-the-projects-the-service-allows
   (let [[store app] (browser/opened samples/environment)
         page (browser/visit app "/environments/env-1/clone")
+        reset (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))
         cloned (browser/send! app "/environments/env-1/clone" (assoc (browser/hidden-fields page) :destinationProject "p-empty"))]
+    (is (= 303 (:status (browser/send! app "/environments/env-1/reset" reset))) "a clone does not outdate a reviewed reset")
     (is (browser/shows? page "No definitions yet") "a project needs no definitions to be a destination")
     (is (not (browser/shows? (browser/visit app (get-in cloned [:headers "Location"])) "/environments/env-1")) "the source is not the clone")
     (doseq [without [#(assoc % :cloneDestinations []) #(dissoc % :cloneDestinations)]]

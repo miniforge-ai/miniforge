@@ -44,10 +44,11 @@
     ["environments" 4] (if-let [refused (rules/fence-problem (rules/visible state id) verb body)]
                          [state refused]
                          (rules/admit (rules/verb-applied state id verb arguments) verb (when (not= "clone" verb) id)))
-    ["operations" 3] (let [{:keys [operationRevision cancellable]} (get-in state [:operations id])]
-                       (if (and cancellable (= (:operationRevision arguments) operationRevision))
-                         (rules/admit state "cancel" nil)
-                         [state (rules/answer 409 {})]))
+    ["operations" 3] (let [{:keys [operationRevision cancellable] :as op} (get-in state [:operations id])]
+                       (cond
+                         (nil? op) [state (rules/answer 404 {})]
+                         (and cancellable (= (:operationRevision arguments) operationRevision)) (rules/admit state "cancel" nil)
+                         :else [state (rules/answer 409 {})]))
     [state (rules/answer 404 {})]))
 
 ;------------------------------------------------------------------------------ Layer 1

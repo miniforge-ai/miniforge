@@ -42,8 +42,11 @@
   (let [env (get environments id)]
     (when (contains? projects (get-in env [:project :id])) env)))
 
-(defn ^{:stratum 0} verb-applied [state id verb {:keys [previewId]}]
-  (cond-> (update-in state [:environments id :revision] inc)
+(defn ^{:stratum 0} verb-applied
+  "What `verb` changes on environment `id`. A clone leaves its source alone."
+  [state id verb {:keys [previewId]}]
+  (cond-> state
+    (not= "clone" verb) (update-in [:environments id :revision] inc)
     (= "revoke-preview" verb)
     (update-in [:environments id :previews] (partial mapv #(cond-> % (= previewId (:previewId %)) (assoc :status "withdrawn"))))))
 
