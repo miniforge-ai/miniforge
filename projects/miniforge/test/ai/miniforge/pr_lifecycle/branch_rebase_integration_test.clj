@@ -21,8 +21,10 @@
    Project tests: they build repositories and run git against them."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! repo! sha256-format]]
+   [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -47,6 +49,11 @@
   [{:keys [remote]} ref]
   (git! remote "rev-parse" (str "refs/heads/" ref)))
 
+(defn- ^{:stratum 0} files-on-origin
+  "The files of the pull request's branch on origin."
+  [{:keys [remote]}]
+  (str/split-lines (git! remote "ls-tree" "--name-only" branch)))
+
 (defn- ^{:stratum 0} standing
   "What a refused or failed rebase must leave alone: the branch HEAD is on,
    its commit, whether a rebase is under way, and origin's branch."
@@ -55,6 +62,25 @@
    :head     (git! worktree "rev-parse" "HEAD")
    :rebasing (fs/exists? (fs/path worktree ".git" "rebase-merge"))
    :origin   (git! remote "rev-parse" branch)})
+
+(defn- ^{:stratum 0} around-replay
+  "The answer of `f`, with `before!` called just before git replays the
+   commits and `after!` just after, each with the directory git runs in."
+  [before! after! f]
+  (let [git replay/git]
+    (with-redefs [replay/git (fn [dir & args]
+                               (let [replay? (some #{"rebase"} args)
+                                     _       (when replay? (before! dir))
+                                     result  (apply git dir args)]
+                                 (when replay? (after! dir))
+                                 result))]
+      (f))))
+
+(defn- ^{:stratum 0} behind
+  "What an error says of a worktree that could not follow: its code, and
+   the commit that origin has."
+  [{:keys [error]}]
+  [(:code error) (get-in error [:data :new-sha])])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -66,10 +92,12 @@
 (defn- ^{:stratum 1} with-stale-repo
   "Call `f` with a `pushed-repo!` whose branch has a commit of its own,
    pushed, and whose base has moved on origin by a commit that writes
-   `base-file`. The repositories are deleted afterwards."
+   `base-file`. Two older commits are in both. The repositories are
+   deleted afterwards."
   [base-file f]
   (let [{:keys [base worktree] :as repo} (pushed-repo! "branch-rebase-")]
     (try
+      (commit-text! worktree "older\n")
       (git! worktree "checkout" "-q" "-b" base-branch)
       (spit (str (fs/path worktree base-file)) "base\n")
       (git! worktree "add" base-file)
@@ -81,6 +109,17 @@
       (git! worktree "push" "-q" "origin" branch)
       (f repo)
       (finally (fs/delete-tree base)))))
+
+(deftest ^{:stratum 1} the-replay-has-the-repositorys-object-format-test
+  (testing "given a repository with SHA-256 ids → its commits are replayed"
+    (fs/with-temp-dir [dir {}]
+      (let [repo (repo! (fs/path dir "repo") {"a.txt" "init\n"} sha256-format)
+            base (add-file! repo "b.txt")
+            _    (git! repo "checkout" "-q" "-b" branch "HEAD^")
+            tip  (add-file! repo "mine.txt")
+            {:keys [ok? data]} (replay/commits! repo base tip)]
+        (is ok?)
+        (is (= base (git! repo "rev-parse" (str data "^"))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -95,6 +134,8 @@
           (is (= head origin))
           (is (= (on-origin repo base-branch) (git! worktree "rev-parse" "HEAD^")))
           (is (= "feature" (git! worktree "show" "HEAD:a.txt")))
+          (is (= "" (git! worktree "status" "--porcelain")))
+          (is (= (git! worktree "config" "user.name") (git! worktree "log" "-1" "--format=%cn")))
           (is (= [(str "refs/heads/" branch) false] [on rebasing])))
         (testing "given a branch rebased already → it can be rebased again, and nothing changes"
           (is (dag/ok? (rebase! repo)))
@@ -116,7 +157,7 @@
 (deftest ^{:stratum 2} only-origins-commits-are-replayed-test
   (testing "given an unread commit that a branch named like origin's tip and a replace ref for that tip lead to → it does not reach origin"
     (with-stale-repo "b.txt"
-      (fn [{:keys [worktree remote] :as repo}]
+      (fn [{:keys [worktree] :as repo}]
         (let [tip (on-origin repo branch)]
           (git! worktree "checkout" "-q" "--detach")
           (let [unread (add-file! worktree "unread.txt")]
@@ -124,7 +165,70 @@
             (git! worktree "update-ref" (str "refs/heads/" tip) unread)
             (git! worktree "replace" tip unread)))
         (is (dag/ok? (rebase! repo)))
-        (is (= ["a.txt" "b.txt"] (str/split-lines (git! remote "ls-tree" "--name-only" branch))))))))
+        (is (= ["a.txt" "b.txt"] (files-on-origin repo)))))))
+
+(deftest ^{:stratum 2} no-merge-driver-of-the-checkout-runs-test
+  (testing "given a base that changed the same line, and a merge driver in the checkout that would settle it → the conflict stands, and origin is as it was"
+    (with-stale-repo "a.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (git! worktree "config" "merge.settling.driver" "echo settled > %A")
+        (spit (str (fs/path worktree ".git" "info" "attributes")) "* merge=settling\n")
+        (let [before (standing repo)]
+          (is (= :rebase-failed (get-in (rebase! repo) [:error :code])))
+          (is (= before (standing repo))))))))
+
+(deftest ^{:stratum 2} a-worktree-that-cannot-follow-is-reported-test
+  (testing "given a lock on the local branch → the error names the commit origin has, and the worktree is as it was"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (let [before (standing repo)
+              _      (spit (str (fs/path worktree ".git" "refs" "heads" (str branch ".lock"))) "")
+              result (rebase! repo)]
+          (is (= [:worktree-behind (on-origin repo branch)] (behind result)))
+          (is (= ["a.txt" "b.txt"] (files-on-origin repo)))
+          (is (= (dissoc before :origin) (dissoc (standing repo) :origin)))
+          (is (= "" (git! worktree "status" "--porcelain"))))))))
+
+(deftest ^{:stratum 2} what-is-not-committed-is-kept-test
+  (testing "given an untracked file where the base adds one → an error before the push, and the file stays"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (let [before (standing repo)
+              mine (str (fs/path worktree "b.txt"))]
+          (spit mine "mine\n")
+          (is (= :rebase-failed (get-in (rebase! repo) [:error :code])))
+          (is (= [before "mine\n"] [(standing repo) (slurp mine)]))))))
+  (testing "given an uncommitted change to a file the base left alone → the branch is rebased, and the change stays"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (let [mine (str (fs/path worktree "a.txt"))]
+          (spit mine "mine\n")
+          (is (dag/ok? (rebase! repo)))
+          (is (= ["mine\n" "feature"] [(slurp mine) (git! worktree "show" "HEAD:a.txt")])))))))
+
+(deftest ^{:stratum 2} a-file-with-a-new-date-is-no-change-test
+  (testing "given a base that changes a file again, which has a new date in the worktree and the same text → the branch is rebased"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (rebase! repo)
+        (git! worktree "checkout" "-q" "-b" base-branch (on-origin repo base-branch))
+        (spit (str (fs/path worktree "b.txt")) "changed\n")
+        (git! worktree "commit" "-q" "-a" "-m" "base moves again")
+        (git! worktree "push" "-q" "origin" base-branch)
+        (git! worktree "checkout" "-q" branch)
+        (fs/set-last-modified-time (fs/path worktree "b.txt") 0)
+        (is (dag/ok? (rebase! repo)))
+        (is (= "changed\n" (slurp (str (fs/path worktree "b.txt")))))))))
+
+(deftest ^{:stratum 2} a-shallow-checkout-can-be-rebased-test
+  (testing "given a clone whose history ends where the branches part → its branch is rebased"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [base remote] :as repo}]
+        (let [shallow (str (fs/path base "shallow"))]
+          (git! base "clone" "-q" "--depth" "2" "--no-single-branch" "--branch" branch (str "file://" remote) shallow)
+          (is (fs/exists? (fs/path shallow ".git" "shallow")))
+          (is (dag/ok? (rebase! {:worktree shallow})))
+          (is (= ["a.txt" "b.txt"] (files-on-origin repo))))))))
 
 (deftest ^{:stratum 2} a-replay-that-conflicts-is-taken-back-test
   (testing "given a base that changed the same line → an error, the worktree back on the branch with no rebase under way, and origin as it was"
@@ -155,6 +259,18 @@
           (is (dag/ok? (rebase! repo)))
           (is (= before (git! worktree "rev-parse" "stacked"))))))))
 
+(deftest ^{:stratum 2} a-hook-in-the-config-is-refused-before-it-runs-test
+  (testing "given a hook that the checkout's config defines → the rebase is refused, and none of its git commands ran the hook"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [base worktree] :as repo}]
+        (let [marker (str (fs/path base "hook-ran"))
+              before (on-origin repo branch)]
+          (git! worktree "config" "hook.marker.command" (str "touch '" marker "'"))
+          (git! worktree "config" "hook.marker.event" "post-index-change")
+          (is (= :push-failed (get-in (rebase! repo) [:error :code])))
+          (is (not (fs/exists? marker)))
+          (is (= before (on-origin repo branch))))))))
+
 (deftest ^{:stratum 2} no-hook-of-the-checkout-runs-test
   (testing "given a script for every hook a fetch, rebase, checkout or push runs → none runs"
     (with-stale-repo "b.txt"
@@ -164,3 +280,40 @@
             (marker-script! (fs/path worktree ".git" "hooks" hook) marker))
           (is (dag/ok? (rebase! repo)))
           (is (not (fs/exists? marker))))))))
+
+(deftest ^{:stratum 2} a-commit-made-meanwhile-is-not-pushed-test
+  (testing "given a process that commits to the branch right after the replay → origin gets the replay alone, the commit stays, and the error names what origin has"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (let [unread (promise)
+              result (around-replay (constantly nil) (fn [_] (deliver unread (add-file! worktree "unread.txt"))) #(rebase! repo))]
+          (is (= [:worktree-behind (on-origin repo branch)] (behind result)))
+          (is (= ["a.txt" "b.txt"] (files-on-origin repo)))
+          (is (= @unread (git! worktree "rev-parse" branch))))))))
+
+(deftest ^{:stratum 2} the-base-is-the-one-origin-names-test
+  (testing "given a process that writes a commit into FETCH_HEAD right after the fetch → that commit does not reach origin"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (git! worktree "checkout" "-q" "--detach")
+        (let [unread (add-file! worktree "unread.txt")
+              run    release/run-bounded]
+          (git! worktree "checkout" "-q" branch)
+          (with-redefs [release/run-bounded (fn [& args]
+                                              (let [result (apply run args)]
+                                                (spit (str (fs/path worktree ".git" "FETCH_HEAD")) (str unread "\t\tunread\n"))
+                                                result))]
+            (is (dag/ok? (rebase! repo))))
+          (is (= ["a.txt" "b.txt"] (files-on-origin repo))))))))
+
+(deftest ^{:stratum 2} an-interrupted-rebase-leaves-nothing-behind-test
+  (testing "given an interrupt as the replay starts → an error, the worktree and origin as they were, and the replay's repository gone"
+    (with-stale-repo "b.txt"
+      (fn [repo]
+        (let [before (standing repo)
+              ran-in (promise)
+              result (around-replay (fn [dir] (deliver ran-in dir) (.interrupt (Thread/currentThread))) (constantly nil) #(rebase! repo))
+              interrupted? (Thread/interrupted)]
+          (is (= [:rebase-failed true] [(get-in result [:error :code]) interrupted?]))
+          (is (= before (standing repo)))
+          (is (not (fs/exists? @ran-in))))))))
