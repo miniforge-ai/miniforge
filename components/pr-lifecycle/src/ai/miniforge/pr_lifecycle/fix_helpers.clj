@@ -28,6 +28,7 @@
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
@@ -57,12 +58,20 @@
 (defn ^{:stratum 0} git-out
   "Stdout of `git args` in `worktree-path` from `git-env` under the fix
    path's deadline (`bounded-git/run`), or nil when git fails, runs past
-   it, is interrupted, or anything is thrown, ex-info included."
+   it or throws. An interrupt, as a result, the thread's flag or thrown,
+   is rethrown with the flag set, and an Error is rethrown
+   (`cleanup/propagate!`): a cancelled fix loop is not an unreadable config."
   [worktree-path git-env args]
-  (let [{:keys [exit out]} (try+ (bounded-git/run worktree-path git-env args)
-                                 (catch Object _ nil))]
-    (when (= 0 exit)
-      out)))
+  (try+
+    (let [{:keys [exit out interrupted?]} (bounded-git/run worktree-path git-env args)]
+      (when (or interrupted? (.isInterrupted (Thread/currentThread)))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (= 0 exit)
+        out))
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
 
 (defn ^{:stratum 0} refusals
   "Each entry of `listing` (`parse-listing`) whose key `registry` and
@@ -98,7 +107,8 @@
    `worktree-path` read, from `git-env`, names only helpers the allowlist
    approves (`refusals`); else dag/err :fix-helper-refused
    (`refused-error`), or :fix-helper-unreadable when git's exec path, the
-   worktree's top level and git dirs, or the listing cannot be read. Runs
+   worktree's top level and git dirs, or the listing cannot be read. An
+   interrupt throws InterruptedException, the thread's flag set (`git-out`). Runs
    `git --exec-path`, `git rev-parse` and `git config --list` under the
    fix path's deadline. The listing takes includeIf conditions (onbranch:,
    gitdir:, hasconfig:remote.*.url:) as the checkout meets them now, so

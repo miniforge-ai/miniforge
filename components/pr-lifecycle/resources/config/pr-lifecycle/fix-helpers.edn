@@ -23,6 +23,7 @@
  [{:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-osxkeychain" :prefix "" :args []}
   {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-store" :prefix "" :args []}
   {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-cache" :prefix "" :args []}
+  {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-libsecret" :prefix "" :args []}
   {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-manager" :prefix "" :args []
    :paths ["/usr/local/share/gcm-core/git-credential-manager"]}
   {:keys ["credential\\.(.*\\.)?helper"] :program "gh" :prefix "!" :args ["auth" "git-credential"]}

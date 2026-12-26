@@ -25,9 +25,9 @@ that the program the value names is a file the worktree cannot change.
 1. `config/pr-lifecycle/fix-helpers.edn` (new): the link limit, the credential helper key, the entries that allow a
    value, and the exempt keys.
    1. Each entry names the keys it applies to, a program name, a prefix (`""` or `"!"`), its args and, optionally,
-      absolute paths the program may also be installed at. The shipped entries cover the osxkeychain, store, cache
-      and manager credential helpers, `gh auth git-credential`, the three git-lfs filter commands, and gpg, gpg2,
-      gpgsm and ssh-keygen for signing.
+      absolute paths the program may also be installed at. The shipped entries cover the osxkeychain, store, cache,
+      libsecret and manager credential helpers, `gh auth git-credential`, the three git-lfs filter commands, and
+      gpg, gpg2, gpgsm and ssh-keygen for signing.
    2. An exempt key is `:pinned` (the fix loop's git commands set it with `-c`), `:expanded` (`include.path` and
       `includeIf.*.path`, whose files the listing expands) or `:never-read` (read by none of the git subcommands
       the fix loop runs).
@@ -53,7 +53,9 @@ that the program the value names is a file the worktree cannot change.
    when every judged value is allowed, else `:fix-helper-refused`, whose message names each refused key with its
    scope, origin and reason and leaves the value out. It returns `:fix-helper-unreadable` when any of the three
    cannot be read. includeIf conditions are met as the checkout is now, so the caller runs `check` on the HEAD,
-   branch and remotes of the command it guards, right before it.
+   branch and remotes of the command it guards, right before it. An interrupt of these reads, returned by
+   `bounded-git/run` with the thread's flag set or thrown, throws InterruptedException with the flag set, and an
+   Error is rethrown, so a cancelled fix loop does not read as an unreadable config.
 5. Six messages in `messages/system.edn` for the refusals.
 
 Keys in the registry with no entry and no exemption, such as `core.pager` and `core.editor`, are refused with any
@@ -83,7 +85,10 @@ value.
    2. `test-a-listing-refuses-each-judged-value-the-allowlist-does-not-approve`: refusals carry key, scope, origin
       and reason but no value, and the message names them.
    3. `test-git-output-is-read-only-from-a-run-that-succeeds`: a run that exits 1, or throws an ex-info, gives nil.
-   4. `test-the-check-reads-git-and-judges-with-its-roots`: with git's answers stubbed, a PATH entry in a git dir
+   4. `test-an-interrupt-of-a-git-read-is-rethrown-with-the-flag-set`: an interrupted result with the flag set or
+      not, a timed-out result with the flag set, and an InterruptedException as an ex-info's cause each make
+      `check` throw InterruptedException with the flag set; an Error is rethrown.
+   5. `test-the-check-reads-git-and-judges-with-its-roots`: with git's answers stubbed, a PATH entry in a git dir
       refuses the value, and a missing exec path, wrong root count or missing listing is unreadable.
 4. `fix-helpers-integration-test` (miniforge project, real git):
    1. `test-the-check-judges-every-scope-and-an-included-file`: approved helpers pass; refused values in the global
@@ -93,25 +98,25 @@ value.
    2. `test-a-never-read-key-runs-nothing-on-the-fix-loop-subcommands`: every never-read key, and an alias named
       for each subcommand, set to a script that leaves a marker; each of the 16 subcommands the fix loop runs
       succeeds and leaves no marker, while the same script run as an alias does.
-5. Under babashka: the three component namespaces, 10 tests, 86 assertions passed; the project namespace, 2 tests,
+5. Under babashka: the three component namespaces, 11 tests, 95 assertions passed; the project namespace, 2 tests,
    79 assertions passed.
-6. Under babashka, 43 mutants, all killed, with the restored namespaces' 12 tests and 165 assertions passing.
+6. Under babashka, 47 mutants, all killed, with the restored namespaces' 13 tests and 174 assertions passing.
    Among them: each schema constraint loosened, regexes matched in part, args joined without spaces, an absolute
    path not checked for its place, file type or execute bit, a credential full name accepted as a short name, the
    shell's `git` not compared, the unresolved reason dropped, exempt keys judged, the listing's framing not
-   checked, values kept in refusals, a failed or throwing git run read, roots not counted or not passed, and
-   includes turned off.
-7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 10 tests,
-   86 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 60 tests, 516
-   assertions. The slowest best warm pass was 9 ms (`test-a-value-that-is-not-exactly-an-entry-is-refused`, first pass
+   checked, values kept in refusals, a failed or throwing git run read, an interrupt (returned, flagged or
+   thrown) or an Error not rethrown, roots not counted or not passed, and includes turned off.
+7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 11 tests,
+   95 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 66 tests, 570
+   assertions. The slowest best warm pass was 10 ms (`test-a-value-that-is-not-exactly-an-entry-is-refused`, first pass
    14 ms). The project namespace, as `bb test:integration` runs it: 2 tests, 79 assertions, 0 failures, 0 errors.
 
 ## Size
 
-567 reportable lines, under the 600-line budget: 237 source, 330 test, counted from the merge of
-`fix/pr-fix-command-config-keys` into `fix/pr-fix-helper-paths`. Four commits, of 99 lines (the allowlist file, its
+596 reportable lines, under the 600-line budget: 247 source, 349 test, counted from the merge of
+`fix/pr-fix-command-config-keys` into `fix/pr-fix-helper-paths`. Five commits, of 99 lines (the allowlist file, its
 schema and the registry in the dag-executor interface), 188 (`fix-helper-match`), 178 (`fix-helpers` and its
-messages) and 102 (the project test).
+messages), 102 (the project test) and 43 (an interrupt of `check`'s git reads rethrown).
 
 ## Deployment Plan
 

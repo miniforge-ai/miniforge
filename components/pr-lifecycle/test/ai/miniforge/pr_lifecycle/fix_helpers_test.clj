@@ -24,10 +24,12 @@
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,6 +52,13 @@
                             [(fn [& _] (throw (ex-info "no git" {}))) nil]]]
       (with-redefs [bounded-git/run run]
         (is (= expected (sut/git-out "/w" {} ["config" "--list"])))))))
+
+(defn- ^{:stratum 0} ended-run
+  "`bounded-git/run`'s result for a git that `outcome`, :interrupted? or
+   :timed-out?, stopped, the thread's flag set when `flag?`."
+  [outcome flag?]
+  (when flag? (.interrupt (Thread/currentThread)))
+  {:exit (if (= :interrupted? outcome) release/interrupted-exit-code 124) :out "" :err "" outcome true})
 
 (deftest ^{:stratum 0} test-the-check-reads-git-and-judges-with-its-roots
   (testing "given git's answers, as git-out returns them: a PATH entry in a git dir the worktree's git names → refused; given no exec path, roots not three, or no listing → unreadable"
@@ -77,6 +86,18 @@
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-an-interrupt-of-a-git-read-is-rethrown-with-the-flag-set
+  (testing "given git's run interrupted, with the flag set or not, past the deadline with the flag set, or an InterruptedException thrown as an ex-info's cause → check throws InterruptedException with the flag set; given an Error → rethrown"
+    (doseq [run [(fn [& _] (ended-run :interrupted? true)) (fn [& _] (ended-run :interrupted? false))
+                 (fn [& _] (ended-run :timed-out? true))
+                 (fn [& _] (throw (ex-info "exec stopped" {} (InterruptedException. "cancelled"))))]]
+      (let [[thrown flag] (with-redefs [bounded-git/run run]
+                            [(try+ (sut/check "/w" {}) (catch InterruptedException e e)) (Thread/interrupted)])]
+        (is (instance? InterruptedException thrown))
+        (is (true? flag))))
+    (with-redefs [bounded-git/run (fn [& _] (throw (AssertionError. "fatal")))]
+      (is (thrown? AssertionError (sut/check "/w" {}))))))
 
 (deftest ^{:stratum 1} test-a-listing-is-read-as-scope-origin-key-and-value
   (testing "given -z output with a value holding a newline, an empty value and a key without one → each entry; given nothing → none; given fields not in threes or not ended → nil"
