@@ -1,6 +1,5 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
-        ai.miniforge/workflow {:local/root "../workflow"}
         ai.miniforge/artifact {:local/root "../artifact"}
         ai.miniforge/config {:local/root "../config"}
         ai.miniforge/dag-executor {:local/root "../dag-executor"}

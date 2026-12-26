@@ -47,6 +47,11 @@ run verifies the work again. So a probe that cannot answer in time gives no.
 3. `components/workflow/deps.edn` adds `ai.miniforge/release-executor`. workflow already reaches it through
    pr-lifecycle, which requires `release-executor.interface`. No release-executor namespace, in src or test,
    requires a workflow namespace, so this adds no brick cycle; `poly check` passes (Results).
+   `components/release-executor/deps.edn` drops its `ai.miniforge/workflow` entry, which no release-executor
+   namespace used and which, with the line above, made the two deps.edn files name each other. The component
+   classpaths of release-executor, pr-lifecycle and phase-software-factory (`clojure -Spath -A:test`) are the same
+   before and after: release-executor still reaches workflow through dag-executor → agent → reliability →
+   observer, whose `observer.core` requires `workflow.interface`. That chain is outside this PR.
 4. `projects/miniforge/test/ai/miniforge/workflow/dag_combined_output_integration_test.clj`,
    `a-git-that-cannot-tell-lands-without-the-mark-test`: its stub that makes one probe's git fail now wraps
    `release-executor/run-bounded` instead of `dag-merge-git/run-git`, which the probes no longer call. Against
