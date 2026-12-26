@@ -26,23 +26,27 @@ not spend the same capacity twice, even after the service restarts.
   on first write. On retry, check the same human and current read rights before
   exposing an operation reference or intent conflict. A fresh login cannot change
   the original session or initiate another effect through replay.
+  A missing key and an unreadable operation return the same refusal to a revoked caller.
 - Account for a single level of child claims under an immutable parent budget.
   Conditional writes protect spend, concurrency and counts. A losing writer must
   reread before retrying. Release only slots after independent confirmation.
+  Bind each allocation to its root, tenant and project. Retain at most 64 claims
+  per root to bound the local snapshot, even if the configured count is higher.
   Never reuse a settled claim for new work.
 
 ## Testing Plan
 
-Exercise denial, revocation, new logins, changed requests, journal restart,
+Exercise denial, revocation, new logins, changed requests, store restart,
 lost acknowledgments, concurrent writers, damaged accounts and overflow. Run
 the opt-in and ledger integration checks, Polylith checks and full tests.
 
 ## Deployment Plan
 
-Use dedicated durable ledgers controlled by the service. The service must supply
+Use dedicated file ledgers controlled by the service. Require exact row confirmation
+on replay, including after an insert conflict. Stores without this capability are refused. The service must supply
 verified context, plan inputs, parent limits and settlement evidence. Never accept
 these from a client. Keep provisioning disabled pending trusted grant issuance,
-current authority checks, provider fencing and reconciliation. Preserve journals
+current authority checks, provider fencing and reconciliation. Preserve ledgers
 on rollback and disable callers before reverting the component.
 
 ## Related Issues/PRs

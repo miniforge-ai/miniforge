@@ -34,22 +34,23 @@
     finish? (registry/refusal :not-found :refused)
     (some #(= (:grant request) (:grant %)) (vals claims)) (registry/refusal :conflict :conflict)
     :else (let [next-state (assoc-in account [:claims operation] request)]
-            (if (account/within? next-state) next-state (registry/refusal :unauthorized :refused)))))
+            (if (account/within? next-state) next-state (registry/refusal :exhausted :exhausted)))))
 
 (defn- ^{:stratum 0} consistent? [{:keys [claims settled] :as account} basis]
   (and (account/well-formed? account)
        (= basis (:pool account))
        (every? #(contains? claims %) settled)
-       (every? (fn [[id c]] (and (= id (:operation c)) (not= (:root basis) (:grant c)))) claims)
+       (every? (fn [[id c]] (and (account/matches-pool? basis c) (= id (:operation c)) (not= (:root basis) (:grant c)))) claims)
        (= (count claims) (count (set (map :grant (vals claims)))))
        (account/within? account)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} change! [db basis request finish?]
-  (if (and (ledger/durable? db) (account/valid? [basis request]) (not= (:grant request) (:root basis)))
+  (if (and (ledger/durable? db) (satisfies? store/ConfirmEntry db)
+           (account/valid? [basis request]) (account/matches-pool? basis request) (not= (:grant request) (:root basis)))
     (let [key [:sandbox/reservations (:root basis)]]
-      (anomaly/let-ok [row (store/read-entry db key)
+      (anomaly/let-ok [row (registry/confirmed-read! db key)
                        current (if (= store/absent row)
                                  {:pool basis :claims {} :settled #{}}
                                  (:ledger/entry row))

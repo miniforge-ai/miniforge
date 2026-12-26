@@ -45,16 +45,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} record-create!
-  "Persist one standalone human create intent in a dedicated durable store.
+  "Persist one standalone human create intent in a durable store with exact row confirmation.
    The service supplies the authenticated operator, session, current checker
    and assignments. Resolve project, definition and dataset IDs from the
    trusted plan, never from the wire. Replays require current read access.
    The operation reference grants no dispatch or delegated authority."
   [db context request]
-  (if (and (ledger/durable? db) (valid? [context request])
+  (if (and (ledger/durable? db) (satisfies? store/ConfirmEntry db) (valid? [context request])
            (= :human (get-in context [:principal :principal/kind])))
     (let [k (intent/key-for context request)]
-      (anomaly/let-ok [stored (store/read-entry db k)
+      (anomaly/let-ok [stored (registry/confirmed-read! db k)
                        record (if (= store/absent stored)
                                 (registry/insert! db k context request)
                                 (:ledger/entry stored))]

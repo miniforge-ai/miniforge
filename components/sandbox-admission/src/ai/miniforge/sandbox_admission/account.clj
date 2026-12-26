@@ -30,18 +30,27 @@
                (merge-with +' total (if (contains? settled id) (dissoc units :slots) units)))
              {:slots 0 :microusd 0 :count 0} claims))
 
+(def ^{:stratum 0} claim-limit
+  "Maximum retained claims in one local account snapshot, including settled allocations."
+  64)
+
+(defn ^{:stratum 0} matches-pool? [pool child]
+  (= (dissoc pool :units) (select-keys child [:root :tenant :project])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:private true :stratum 1} pool
   [:map {:closed true} [:root :uuid] [:tenant :uuid] [:project :uuid] [:units units]])
 
 (def ^{:private true :stratum 1} claim
-  [:map {:closed true} [:operation :uuid] [:grant :uuid] [:principal :uuid] [:session :uuid]
+  [:map {:closed true} [:root :uuid] [:tenant :uuid] [:project :uuid]
+   [:operation :uuid] [:grant :uuid] [:principal :uuid] [:session :uuid]
    [:intent [:re #"\A[0-9a-f]{64}\z"]] [:units units]])
 
 (defn ^{:stratum 1} within? [account]
   (let [limits (get-in account [:pool :units])]
-    (every? (fn [[axis total]] (<= total (limits axis))) (used account))))
+    (and (<= (count (:claims account)) claim-limit)
+         (every? (fn [[axis total]] (<= total (limits axis))) (used account)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

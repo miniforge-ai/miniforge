@@ -30,14 +30,17 @@
   {:root (random-uuid) :tenant fixtures/tenant :project fixtures/project
    :units {:microusd 10 :slots 2 :count 3}})
 
-(defn ^{:stratum 0} child []
-  {:operation (random-uuid) :grant (random-uuid) :principal (random-uuid) :session (random-uuid)
-   :intent (:plan-digest fixtures/request) :units {:microusd 4 :slots 1 :count 1}})
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} refuse-unbounded-or-unattributed-spend
-  (fixtures/with-journal
+(defn ^{:stratum 1} child []
+  {:root (:root pool) :tenant (:tenant pool) :project (:project pool)
+   :operation (random-uuid) :grant (random-uuid) :principal (random-uuid) :session (random-uuid)
+   :intent (:plan-digest fixtures/request) :units {:microusd 4 :slots 1 :count 1}})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} refuse-unbounded-or-unattributed-spend
+  (fixtures/with-store
     (fn [open]
       (let [request (child)]
         (is (anomaly/anomaly? (admission/reserve! (ledger/memory-ledger) pool request)))
@@ -48,25 +51,22 @@
           (is (anomaly/anomaly? (admission/reserve! (open) pool bad))))
         (is (empty? (store/entries (open))))))))
 
-(deftest ^{:stratum 1} sibling-race-on-each-axis
+(deftest ^{:stratum 2} sibling-race-on-each-axis
   (doseq [[axis limit] [[:slots 1] [:count 1] [:microusd 7]]]
-    (fixtures/with-journal
+    (fixtures/with-store
       (fn [open]
         (let [base (assoc-in pool [:units axis] limit)
-              gate (promise)
               siblings [(child) (child)]
-              workers (mapv #(future @gate (admission/reserve! (open) base %)) siblings)]
-          (deliver gate true)
-          (let [answers (mapv deref workers)
-                [winner loser] (if (= :reserved (first answers)) siblings (reverse siblings))]
-            (is (= 1 (count (filter anomaly/anomaly? answers))))
-            (is (= 1 (count (filter #{:reserved} answers))))
-            (is (anomaly/anomaly? (admission/reserve! (open) base loser)))
-            (is (= :existing (admission/reserve! (open) base winner)))
-            (is (= [1] (mapv :ledger/revision (store/entries (open)))))))))))
+              {:keys [results conflicts]} (fixtures/race open #(admission/reserve! %1 base %2) siblings)
+              [winner loser] (if (= :reserved (first results)) siblings (reverse siblings))]
+          (is (= 1 conflicts))
+          (is (= 1 (count (filter #{:reserved} results))))
+          (is (= :exhausted (:anomaly/type (admission/reserve! (open) base loser))))
+          (is (= :existing (admission/reserve! (open) base winner)))
+          (is (= [1] (mapv :ledger/revision (store/entries (open))))))))))
 
-(deftest ^{:stratum 1} reservation-cannot-move-or-be-refunded-twice
-  (fixtures/with-journal
+(deftest ^{:stratum 2} reservation-cannot-move-or-be-refunded-twice
+  (fixtures/with-store
     (fn [open]
       (let [a (child)
             b (child)
@@ -74,6 +74,10 @@
             reserve #(admission/reserve! (open) pool %)]
         (is (anomaly/anomaly? (admission/settle! (open) pool a)))
         (is (= :reserved (reserve a)))
+        (is (anomaly/anomaly? (admission/reserve! (fixtures/unconfirmed (open)) pool a)))
+        (doseq [field [:root :tenant :project]]
+          (is (anomaly/anomaly? (admission/reserve! (open) (assoc pool field (random-uuid)) a))))
+        (is (= 1 (count (store/entries (open)))))
         (doseq [bad [(assoc a :session (random-uuid)) (assoc a :operation (random-uuid))
                      (assoc a :principal (random-uuid)) (assoc a :grant (random-uuid))
                      (assoc-in a [:units :count] 2)]]
@@ -86,13 +90,14 @@
         (is (= :settled (admission/settle! (open) pool a)))
         (is (= :settled (admission/settle! (open) pool a)))
         (is (= :settled (reserve a)))
+        (is (anomaly/anomaly? (admission/settle! (fixtures/unconfirmed (open)) pool a)))
         (is (anomaly/anomaly? (reserve c)))
         (is (anomaly/anomaly? (reserve (assoc c :units {:slots 2 :count 1 :microusd 2}))))
         (is (= :reserved (reserve (assoc-in c [:units :microusd] 2))))
         (is (= [4] (mapv :ledger/revision (store/entries (open)))))))))
 
-(deftest ^{:stratum 1} exact-ceilings-and-overflow
-  (fixtures/with-journal
+(deftest ^{:stratum 2} exact-ceilings-and-overflow
+  (fixtures/with-store
     (fn [open]
       (let [maximum {:microusd Long/MAX_VALUE :count Long/MAX_VALUE :slots Long/MAX_VALUE}
             root (assoc pool :units maximum)
@@ -103,8 +108,8 @@
         (is (anomaly/anomaly? (admission/reserve! (open) root (child))))
         (is (= [2] (mapv :ledger/revision (store/entries (open)))))))))
 
-(deftest ^{:stratum 1} refuse-damaged-accounting
-  (fixtures/with-journal
+(deftest ^{:stratum 2} refuse-damaged-accounting
+  (fixtures/with-store
     (fn [open]
       (let [a (child)
             db (open)]
@@ -114,3 +119,17 @@
           (is (anomaly/anomaly? (admission/reserve! (open) pool (child))))
           (is (anomaly/anomaly? (admission/settle! (open) pool a)))
           (is (= [2] (mapv :ledger/revision (store/entries (open))))))))))
+
+(deftest ^{:stratum 2} bound-retained-claims-even-after-settlement
+  (fixtures/with-store
+    (fn [open]
+      (let [db (open)
+            root (assoc pool :units {:microusd 1000 :slots 100 :count 100})
+            children (repeatedly 64 child)
+            key [:sandbox/reservations (:root root)]
+            claims (into {} (map (juxt :operation identity)) children)
+            account {:pool root :claims claims :settled (set (keys claims))}]
+        (is (= {:ledger/revision 1} (store/write-entry! db key nil account)))
+        (is (= :settled (admission/reserve! (open) root (first children))))
+        (is (= :exhausted (:anomaly/type (admission/reserve! (open) root (child)))))
+        (is (= 1 (:ledger/revision (store/read-entry db key))))))))

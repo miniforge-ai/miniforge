@@ -32,6 +32,11 @@
 
 (def ^{:private true :stratum 0} valid? (m/validator intent/Record))
 
+(defn ^{:stratum 0} confirmed-read! [db k]
+  ;; Reopening after a crash can reveal a rename that was never synced.
+  (anomaly/let-ok [row (store/read-entry db k)]
+    (if (= store/absent row) row (store/confirm-entry! db k row))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} refusal [type code]
@@ -56,6 +61,6 @@
         (cond
           (not (anomaly/anomaly? written)) record
           (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype written))
-          (anomaly/let-ok [found (store/read-entry db k)] (:ledger/entry found))
+          (anomaly/let-ok [found (confirmed-read! db k)] (:ledger/entry found))
           :else written))
-      (refusal :unauthorized :refused))))
+      (refusal :not-found :refused))))

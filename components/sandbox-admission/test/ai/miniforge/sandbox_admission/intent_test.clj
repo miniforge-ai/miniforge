@@ -20,14 +20,14 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
-   [ai.miniforge.sandbox-admission.fixtures :refer [context request snapshot with-journal]]
+   [ai.miniforge.sandbox-admission.fixtures :refer [context instrument race request snapshot unconfirmed with-store]]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} no-operation-without-authority
-  (with-journal
+  (with-store
     (fn [open]
       (let [db (open)]
         (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
@@ -44,7 +44,7 @@
         (is (empty? (store/entries db)))))))
 
 (deftest ^{:stratum 0} read-only-retry-after-restart
-  (with-journal
+  (with-store
     (fn [open]
       (let [result (admission/record-create! (open) context request)
             {:ledger/keys [entry revision]} (first (store/entries (open)))
@@ -61,7 +61,9 @@
               revoked (assoc reader :snapshot (snapshot []))]
           (is (= :conflict (:anomaly/type (retry reader changed))))
           (is (= :not-found (:anomaly/type (retry revoked changed))))
-          (is (= :not-found (:anomaly/type (retry revoked request)))))
+          (is (= :not-found (:anomaly/type (retry revoked request))))
+          (is (= (dissoc (retry revoked request) :anomaly/at)
+                 (dissoc (retry revoked (assoc request :key "unused")) :anomaly/at))))
         (let [reconnected (assoc reader :session (random-uuid))
               impostor (random-uuid)
               actor (get-in context [:principal :principal/id])
@@ -77,33 +79,29 @@
         (is (= 1 revision (:ledger/revision (first (store/entries (open))))))))))
 
 (deftest ^{:stratum 0} concurrent-same-key
-  (with-journal
+  (with-store
     (fn [open]
-      (let [gate (promise)
-            calls (mapv (fn [_] (future @gate (admission/record-create! (open) context request))) (range 2))]
-        (deliver gate true)
-        (let [[a b] (mapv deref calls)]
-          (is (uuid? (:operation-id a)))
-          (is (= a b))
-          (is (= 1 (count (store/entries (open))))))))))
+      (let [{:keys [results conflicts]} (race open #(admission/record-create! %1 context %2) [request request])
+            [a b] results]
+        (is (= 1 conflicts))
+        (is (uuid? (:operation-id a)))
+        (is (= a b))
+        (is (= 1 (count (store/entries (open)))))))))
 
 (deftest ^{:stratum 0} lost-write-acknowledgment
-  (with-journal
+  (with-store
     (fn [open]
       (let [backing (open)
-            lost (reify
-                   store/DurableLedger
-                   (durable? [_] true)
-                   store/LedgerStore
-                   (entries [_] (store/entries backing))
-                   (read-entry [_ k] (store/read-entry backing k))
-                   (write-entry! [_ k revision entry]
-                     (anomaly/let-ok [_ (store/write-entry! backing k revision entry)]
-                       (anomaly/anomaly :timeout "No reply" {}))))
+            lost (instrument backing
+                             (fn [& args]
+                               (anomaly/let-ok [_ (apply store/write-entry! args)]
+                                 (anomaly/anomaly :timeout "No reply" {})))
+                             store/confirm-entry!)
             initial (admission/record-create! lost context request)
             after (admission/record-create! (open) context request)
             records (store/entries (open))]
         (is (anomaly/anomaly? initial))
+        (is (anomaly/anomaly? (admission/record-create! (unconfirmed backing) context request)))
         (is (uuid? (:operation-id after)))
         (is (= 1 (count records)))
         (is (= (:operation-id after) (get-in records [0 :ledger/entry :operation-id])))
@@ -112,3 +110,12 @@
 (deftest ^{:stratum 0} refuse-ephemeral-or-missing-storage
   (doseq [store [nil (ledger/memory-ledger)]]
     (is (anomaly/anomaly? (admission/record-create! store context request)))))
+
+(deftest ^{:stratum 0} losing-insert-cannot-acknowledge-unconfirmed-winner
+  (with-store
+    (fn [open]
+      (let [{:keys [results conflicts]} (race #(unconfirmed (open)) #(admission/record-create! %1 context %2)
+                                               [request request])]
+        (is (= 1 conflicts))
+        (is (= 1 (count (filter #(uuid? (:operation-id %)) results))))
+        (is (= [:unavailable] (keep :anomaly/type results)))))))

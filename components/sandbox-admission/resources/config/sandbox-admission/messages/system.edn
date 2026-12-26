@@ -3,6 +3,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
 {:sandbox-admission/messages {:invalid "Invalid standalone creation request."
+                              :exhausted "The reservation budget is exhausted."
                               :unavailable "The recorded operation is unavailable."
                               :refused "This operation is unavailable to the caller."
                               :conflict "The key already names a different request."}}

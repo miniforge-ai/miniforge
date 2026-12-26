@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.fixtures
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.relation-checker.interface :as checker])
   (:import
    (java.nio.file Files)
@@ -38,13 +40,42 @@
 (defn ^{:stratum 0} role [kind action]
   {:kind kind :includes #{} :deny #{} :own #{} :allow #{action}})
 
-(defn ^{:stratum 0} with-journal [check]
+(defn ^{:stratum 0} with-store [check]
   (let [dir (.toFile (Files/createTempDirectory "sandbox-create-" (make-array FileAttribute 0)))]
     (try
-      (check #(ledger/journal-ledger (str dir)))
+      (check #(ledger/file-ledger (str dir)))
       (finally (doseq [f (reverse (file-seq dir))] (Files/delete (.toPath f)))))))
 
+(defn ^{:stratum 0} instrument [backing write confirm]
+  (reify
+    store/DurableLedger
+    (durable? [_] true)
+    store/LedgerStore
+    (entries [_] (store/entries backing))
+    (read-entry [_ k] (store/read-entry backing k))
+    (write-entry! [_ k revision entry] (write backing k revision entry))
+    store/ConfirmEntry
+    (confirm-entry! [_ k row] (confirm backing k row))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} unconfirmed [db]
+  (instrument db store/write-entry! (fn [& _] (anomaly/anomaly :unavailable "No sync" {}))))
+
+(defn ^{:stratum 1} race [open f inputs]
+  (let [arrivals (atom 0)
+        ready (promise)
+        conflicts (atom 0)
+        write (fn [& args]
+                (when (= 2 (swap! arrivals inc)) (deliver ready true))
+                (if (deref ready 10000 false)
+                  (let [result (apply store/write-entry! args)]
+                    (when (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype result))
+                      (swap! conflicts inc))
+                    result)
+                  (anomaly/anomaly :timeout "Writer missing" {})))
+        jobs (mapv #(future (f (instrument (open) write store/confirm-entry!) %)) inputs)]
+    {:results (mapv deref jobs) :conflicts @conflicts}))
 
 (def ^{:stratum 1} principal
   {:principal/kind :human :principal/id actor :principal/tenant-id tenant :principal/display-name "Example"})
