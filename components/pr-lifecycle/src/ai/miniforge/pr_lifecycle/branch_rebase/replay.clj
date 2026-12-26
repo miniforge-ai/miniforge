@@ -1,0 +1,106 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.branch-rebase.replay
+  "Replay a branch's commits on another commit, in a repository made for
+   it that reads the checkout's objects and not its config. No merge
+   driver or filter that the checkout names runs there, and no process at
+   work in the checkout moves its HEAD. A replay that stops, or is
+   interrupted, leaves nothing in the checkout to take back."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} signature-settings
+  "Matches the settings that say who commits, and whether and with which
+   key a commit is signed: all that a replay takes from the checkout's
+   config."
+  "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.format)$")
+
+(def ^{:private true :stratum 0} replay-args
+  "Global git options for the replay's repository. Its sparse checkout
+   names no file, so none is written but one that a conflict is in. It
+   does no upkeep: the objects it reads are not its own."
+  ["-c" "core.sparseCheckout=true" "-c" "core.sparseCheckoutCone=false" "-c" "maintenance.auto=false" "-c" "gc.auto=0"])
+
+(defn ^{:stratum 0} git
+  "`fix-stage/git-result` of `args` in `dir`: dag/ok of git's trimmed
+   output, or dag/err with its error."
+  [dir & args]
+  (apply fix-stage/git-result dir (release/local-git-env) nil args))
+
+(defn ^{:stratum 0} commit-of
+  "Names commit `sha` and nothing else: git takes a bare id for a branch
+   when one has that name."
+  [sha]
+  (str sha "^{commit}"))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} signature-args
+  "Global git options that give the replay the `signature-settings` of
+   `worktree-path`. A setting with no value has no `=`, and is true."
+  [worktree-path]
+  (let [settings (dag/unwrap-or (git worktree-path "config" "--null" "--get-regexp" signature-settings) "")]
+    (mapcat (fn [setting] ["-c" (str/replace-first setting "\n" "=")])
+            (remove str/blank? (str/split settings #"\u0000")))))
+
+(defn- ^{:stratum 1} repository!
+  "Make `dir`, an empty directory, a repository that reads the objects of
+   `worktree-path`, and has the history a shallow one ends at. HEAD is
+   detached at commit `tip`, with no file written. dag/ok, or dag/err."
+  [dir worktree-path tip]
+  (dag/when-let-ok [{found :data} (git worktree-path "rev-parse" "--show-object-format" "--path-format=absolute"
+                                       "--git-path" "objects" "--git-path" "shallow")]
+    (let [[object-format objects shallow] (str/split-lines found)
+          git-dir (fs/path dir ".git")]
+      (dag/when-let-ok [_made (git dir "init" "--quiet" "--template=" (str "--object-format=" object-format))]
+        (run! fs/create-dirs [(fs/path git-dir "objects" "info") (fs/path git-dir "info")])
+        (spit (str (fs/path git-dir "objects" "info" "alternates")) (str objects "\n"))
+        (spit (str (fs/path git-dir "info" "sparse-checkout")) "")
+        (when (fs/exists? shallow)
+          (fs/copy shallow (fs/path git-dir "shallow")))
+        (apply git dir (concat replay-args ["checkout" "--quiet" "--detach" (commit-of tip)]))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} commits!
+  "Replay the commits that `tip` has and `base` lacks on `base`: dag/ok of
+   the commit they end in, which the repository of `worktree-path` then
+   holds too, with no ref to it; or dag/err. The replay's own repository
+   is deleted afterwards."
+  [worktree-path base tip]
+  (let [dir (str (fs/create-temp-dir {:prefix "miniforge-rebase-"}))]
+    (try+
+     (dag/when-let-ok [_ready (repository! dir worktree-path tip)
+                       _replayed (apply git dir (concat replay-args (signature-args worktree-path)
+                                                        ["rebase" "--merge" (commit-of base)]))
+                       {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
+                       _kept (git worktree-path "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")]
+       (dag/ok sha))
+     (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (commits! "/path/to/worktree" "<base sha>" "<tip sha>")
+  :leave-this-here)
