@@ -1128,8 +1128,11 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
    policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
    node's addresses or to a port served by a host-network pod.
-5. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
-   sent out through an allowed host and used against a public API endpoint.
+5. The task pod MUST set `automountServiceAccountToken: false` and MUST draw nothing from a Secret: no `secret`
+   volume, no projected volume with a `serviceAccountToken` or `secret` source, and no container, init container
+   or ephemeral container whose `env` uses `secretKeyRef` or whose `envFrom` uses `secretRef`. A service-account
+   token or other Secret value in the pod could be sent out through an allowed host and used against a public API
+   endpoint.
 6. The proxy pod's ingress policy MUST admit only its task pod.
 7. The task pod's and the proxy pod's NetworkPolicies MUST exist before either pod is created. Teardown deletes the
    task pod, then the proxy pod, and MUST delete a NetworkPolicy only when no pod that the policy selects remains.
@@ -1705,8 +1708,11 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   namespace. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
-  (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
-  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code loads
+  (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
+  forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
+  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
+  `relay!`. The miniforge project lists the component, and no brick requires it.
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads
   it yet; `request.clj` and `resolve-gateway` take a map of its shape. The map has no `:drain-ms` field yet.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
@@ -1756,8 +1762,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set
-  it and project no service-account token (`mount-disabled?`, `protocols/impl/kubernetes_task_token.clj`), which
-  meets §10 item 5. The Job spec carries no network restriction, and the executor creates no NetworkPolicy. The separate
+  it and carry none of the token and Secret sources that §10 item 5 lists (`mount-disabled?`,
+  `protocols/impl/kubernetes_task_token.clj`), which meets that item. The Job spec carries no network restriction, and
+  the executor creates no NetworkPolicy. The separate
   `components/agent-environment-kubernetes`, which `projects/agent-environments` and `projects/job-service` use,
   builds one Namespace and one Pod per environment, and its pod sets `automountServiceAccountToken: false`. A
   keyed namespace (`room.clj`) gets a NetworkPolicy that allows traffic only within the namespace plus DNS to
