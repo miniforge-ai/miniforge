@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.artifact-session-command-test
   "Resolution of the MCP context server and PreToolUse hook commands from
-   the directory miniforge runs in and the binaries on PATH."
+   the directory the running code was loaded from and the binaries on PATH."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.artifact-session.own-checkout :as own-checkout]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest testing is]])
@@ -70,15 +71,22 @@
     (io/delete-file f true)))
 
 (defn- ^{:stratum 0} resolve-from
-  "Resolve the server and hook commands with user.dir set to `dir` and only
-   the commands in the set `on-path` found on PATH."
+  "Resolve the server and hook commands as if the running code had been
+   loaded from `dir` (nil: not from a file), with only the commands in the
+   set `on-path` found on PATH."
   [dir on-path]
+  (with-redefs [own-checkout/code-dir (constantly (some-> dir io/file))
+                cli-config/command-on-path? on-path]
+    {:server (session/server-command "/tmp/artifacts" nil)
+     :hook   (session/resolve-miniforge-command)}))
+
+(defn- ^{:stratum 0} with-user-dir
+  "Call `f` with the user.dir property set to `dir`, then put it back."
+  [dir f]
   (let [original (System/getProperty "user.dir")]
     (try
       (System/setProperty "user.dir" (str dir))
-      (with-redefs [cli-config/command-on-path? on-path]
-        {:server (session/server-command "/tmp/artifacts" nil)
-         :hook   (session/resolve-miniforge-command)})
+      (f)
       (finally
         (System/setProperty "user.dir" original)))))
 
@@ -89,6 +97,17 @@
       (is (false? (session/command-on-path? "sh")) "found by `which`, not by fs/which")))
   (testing "a missing command name is not on PATH"
     (is (false? (session/command-on-path? nil)))))
+
+(deftest ^{:stratum 0} test-the-code-dir-is-where-this-namespace-was-loaded-from
+  (testing "given this namespace loaded from a source file → that file's directory"
+    (is (= (.getCanonicalFile (.getParentFile (io/file (.toURI (io/resource own-checkout/own-source)))))
+           (own-checkout/code-dir)))
+    (is (= "artifact_session" (.getName (own-checkout/code-dir)))))
+  (testing "given the source in a jar, or not found → nil"
+    (with-redefs [io/resource (constantly (java.net.URL. (str "jar:file:/x/mf.jar!/" own-checkout/own-source)))]
+      (is (nil? (own-checkout/code-dir))))
+    (with-redefs [io/resource (constantly nil)]
+      (is (nil? (own-checkout/code-dir))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -143,6 +162,19 @@
             (is (= ["bb" "--config" (str root-path "/bb.edn")
                     "--deps-root" root-path "miniforge"]
                    hook)))
+          (finally (delete-tree! root)))))))
+
+;; Where miniforge runs plays no part
+(deftest ^{:stratum 1} test-a-checkout-miniforge-runs-in-is-not-its-own
+  (when-not env-override?
+    (testing "given the directory miniforge runs in shaped as its checkout, and code not loaded from a file → the installed mf binary"
+      (let [root (temp-dir!)]
+        (try
+          (write-file! root "bb.edn" miniforge-bb-edn)
+          (write-file! root server-bb-edn "{}")
+          (let [{:keys [server hook]} (with-user-dir root #(resolve-from nil #{"mf"}))]
+            (is (= "mf" (:command server)))
+            (is (= ["mf"] hook)))
           (finally (delete-tree! root)))))))
 
 ;; Installed binaries, no bb.edn
