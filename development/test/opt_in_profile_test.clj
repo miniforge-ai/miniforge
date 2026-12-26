@@ -39,7 +39,7 @@
   #{"components/agent-environment" "components/agent-environment-kubernetes"
     "components/agent-environment-readiness"
     "components/sandbox-lifecycle"
-    "components/sandbox-data"
+    "components/sandbox-data" "components/sandbox-client"
     "components/sandbox-admin" "components/sandbox-definition" "components/relation-checker" "components/agent-worker" "components/caller-identity"
     "components/identity-federation"
     "components/job-contract" "components/job-run" "components/job-runner" "components/job-runner-environment" "components/job-service"

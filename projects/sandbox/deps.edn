@@ -2,8 +2,11 @@
 {:paths []
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
+        ai.miniforge/tenancy {:local/root "../../components/tenancy"}
         ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
+        ai.miniforge/sandbox-client {:local/root "../../components/sandbox-client"}
         ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}

@@ -1,0 +1,108 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-client.request-test
+  (:require
+   [ai.miniforge.caller-identity.interface :as caller]
+   [ai.miniforge.sandbox-client.interface :as client]
+   [clojure.test :refer [deftest is]])
+  (:import (java.time Instant)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} operator {:caller "operator" :principal (random-uuid)})
+
+(def ^{:stratum 0} credential (apply str (repeat 8 "a11ce224")))
+
+(def ^{:stratum 0} now (Instant/ofEpochSecond 1765454400))
+
+(def ^{:stratum 0} empty-digest "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} id (:principal operator))
+
+(defn ^{:stratum 1} prepare [command]
+  (client/request operator credential now 1024 command))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} sign-only-typed-reads
+  (doseq [[command target version?] [[[:capabilities] "/v1/capabilities" false]
+                                     [[:catalog] "/v1/definitions" false]
+                                     [[:list] "/v1/environments" false]
+                                     [[:list "abc"] "/v1/environments?cursor=abc" false]
+                                     [[:inspect "demo"] "/v1/environments/demo" true]
+                                     [[:activity "demo"] "/v1/environments/demo/events" true]
+                                     [[:activity "demo" "a_b"] "/v1/environments/demo/events?cursor=a_b" true]
+                                     [[:status id] (str "/v1/operations/" id) true]
+                                     [[:events id "b-c"] (str "/v1/operations/" id "/events?cursor=b-c") true]]]
+    (let [{:keys [method headers body] :as result} (prepare command)
+          proof {:material/caller-id "operator" :material/principal-id id :material/timestamp "1765454400"
+                 :material/request {:request/method "GET" :request/target target :request/body-sha256 empty-digest}}]
+      (is (= "GET" method))
+      (is (= target (:target result)))
+      (is (and (bytes? body) (zero? (alength ^bytes body))))
+      (is (= (cond-> {"X-Miniforge-Caller" "operator" "X-Miniforge-Principal" (str id)
+                      "X-Miniforge-Timestamp" "1765454400" "X-Miniforge-Signature" (caller/request-signature credential proof)}
+               version? (assoc "Sandbox-Event-Version" "1.0"))
+             (into {} headers))))))
+
+(deftest ^{:stratum 2} reject-ambiguous-targets-and-credentials
+  (doseq [command [nil {} [:status (str id)] [:activity ".."] [:inspect "x/y"] [:catalog :extra]
+                   [:inspect "one" "cursor"] [:events id ""] [:events id nil] [:list "?other"]
+                   [:events id "one&cursor=two"] [:list "a" "b"] ["/v1/jobs"] [:activities]
+                   [:events id "a" nil] [:inspect] [:capabilities nil] '(:capabilities)]]
+    (is (nil? (prepare command))))
+  (doseq [bad [(assoc operator :admin true) (assoc operator :caller "a\nX-Key: bad")
+               (assoc operator :principal (str id)) (sorted-map "caller" "operator") nil]]
+    (is (nil? (client/request bad credential now 1024 [:catalog]))))
+  (doseq [bad [nil "" "data" "0" (str credential "0")]]
+    (is (nil? (client/request operator bad now 1024 [:catalog]))))
+  (doseq [bad [nil Instant/MIN Instant/MAX "1765454400"]]
+    (is (nil? (client/request operator credential bad 1024 [:catalog])))))
+
+(deftest ^{:stratum 2} send-only-the-validated-command
+  (let [utf8 #(.getBytes ^String % "UTF-8")
+        text "{\"version\":\"1.0\",\"arguments\":{\"project\":\"a\",\"definition\":\"example/orders\",\"definitionVersion\":\"1\"}}"
+        payload (utf8 text)
+        command [:plan "Case_Key" payload]
+        {:keys [method target headers body]} (prepare command)]
+    (is (= "POST" method))
+    (is (= "/v1/plans" target))
+    (is (= "application/json" (get (into {} headers) "Content-Type")))
+    (is (= "Case_Key" (get (into {} headers) "Idempotency-Key")))
+    (doseq [bad [[:plan "key" "{}"] [:plan "key" (utf8 "{}")] [:create "key" payload]
+                 [:plan "" payload] [:plan "key" payload nil] [:plan "x,y" payload]
+                 [:unknown "key" payload] [:plan "key" nil]]]
+      (is (nil? (prepare bad))))
+    (is (nil? (client/request operator credential now (dec (alength payload)) command)))
+    (aset-byte payload 0 (byte 0))
+    (is (= (vec (utf8 text)) (vec body)))))
+
+(deftest ^{:stratum 2} bind-the-action-to-the-target
+  (let [body (fn [terms] (.getBytes (str "{\"version\":\"1.0\"," terms "}") "UTF-8"))
+        cancel (body "\"arguments\":{\"operationRevision\":3}")
+        confirmation "\"arguments\":{\"confirm\":true},\"expectedRevision\":2"
+        reset-body (body (str confirmation ",\"leaseId\":\"l\",\"leaseGeneration\":1"))
+        destroy-body (body confirmation)]
+    (is (= (str "/v1/operations/" id "/cancel") (:target (prepare [:cancel id "k" cancel]))))
+    (is (= "/v1/environments/E/actions/reset" (:target (prepare [:reset "E" "k" reset-body]))))
+    (is (= "/v1/environments/E/actions/destroy" (:target (prepare [:destroy "E" "k" destroy-body]))))
+    (doseq [command [[:cancel "E" "k" cancel] [:cancel id "k" reset-body] [:reset "E" "k" destroy-body]
+                     [:destroy "E" "k" reset-body] [:reset "../E" "k" reset-body] [:reset "E" reset-body]]]
+      (is (nil? (prepare command))))))
