@@ -100,7 +100,10 @@
 (deftest ^{:stratum 0} head-ref-test
   (testing "an owner/repo URL in any push form → <owner>:<branch>"
     (doseq [url ["git@github.com:o-1/r.git"
+                 "github.com:o-1/r.git"
                  "ssh://git@github.com/o-1/r.git"
+                 "ssh://git@ssh.github.com:443/o-1/r.git"
+                 "https://ghe.example.com:8443/o-1/r.git"
                  "https://github.com/o-1/r.git"
                  "https://github.com/o-1/r.git/"
                  "https://x-access-token@github.com/o-1/r"]]
@@ -114,7 +117,7 @@
     (is (= "mf/x" (pr-lookup/head-ref "git@mirror.example.com:mirror-owner/r.git\ngit@github.com:o/r.git\n"
                                       "mf/x"))))
   (testing "no owner to read → the bare branch"
-    (doseq [url [nil "" "/srv/git/r.git" "file:///srv/git/r.git"
+    (doseq [url [nil "" "/srv/git/r.git" "file:///srv/git/r.git" "file://host/git/r.git" "C:/git/r.git" "../git/r.git"
                  "https://github.com/o/group/r.git" "https://github.com/-o/r.git"]]
       (is (= "mf/x" (pr-lookup/head-ref url "mf/x")) (pr-str url)))))
 
@@ -130,6 +133,9 @@
       (doseq [urls ["git@github.com:o/r.git\nhttps://github.com/o/r\n" "ssh://git@github.com/o/r.git/"
                     "/srv/mirror/r.git\ngit@github.com:o/r.git\n"]]
         (is (= "o/r" (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) urls)))
+    (testing "given an SSH URL with no user, or a managed user's fork → that repository"
+      (doseq [[url repository] [["github.com:forker/r.git\n" "forker/r"] ["git@github.com:dev_corp/r.git\n" "dev_corp/r"]]]
+        (is (= repository (:repository (pr-lookup/head-from-lookups branch-r (read-ok url)))) url)))
     (testing "given push URLs that differ in letter case alone → one repository, as first written"
       (is (= "forker/r" (:repository (pr-lookup/head-from-lookups
                                       branch-r (read-ok "git@github.com:forker/r.git\nhttps://github.com/Forker/R\n"))))))

@@ -29,7 +29,7 @@ name. The lookup did not read which repository a PR came from.
 
 ## Known Limits
 
-1. With no repository in the push URLs, or several, only a PR from the base repository counts.
+1. With no `<owner>/<name>` in the push URLs (a local path), or several, only a PR from the base repository counts.
 2. GitHub follows a renamed repository's old URL, but this compares names. While origin still pushes to the old name,
    the release's earlier PR is not found here. If it is open, `gh pr create` reports it and it is reused from there.
 3. `catalog/github.clj`'s `find-pr` reads one PR by branch name. Adoption checks the head repository, so it takes no
