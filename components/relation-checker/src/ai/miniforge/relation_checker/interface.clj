@@ -18,19 +18,11 @@
 (ns ai.miniforge.relation-checker.interface
   "Versioned authorization on trusted Sandbox objects. Jobs retains its own closed ports."
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.relation-checker.decision :as decision]
-   [ai.miniforge.relation-checker.graph :as graph]
+   [ai.miniforge.relation-checker.core :as core]
    [ai.miniforge.relation-checker.schema :as schema]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:private true :stratum 0} translate
-  (messages/create-translator "config/relation-checker/messages/system.edn" :relation-checker/messages))
-
-(def ^{:private true :stratum 0} valid-query? (m/validator schema/Query))
 
 (defn- ^{:stratum 0} invalid-shape [policy]
   ;; Never forward raw Malli errors. Map keys may contain issuer and group labels.
@@ -44,58 +36,24 @@
                   (nat-int? i) (assoc :binding-index i))
       {:reason :invalid-policy})))
 
-(defn- ^{:stratum 0} bounded? [{:keys [work fan-out]} snapshot]
-  (let [assignments (:assignments snapshot)
-        controllers (:controllers snapshot)]
-    (and (map? controllers) (map? assignments)
-         (<= (+ (count controllers) (count assignments)) work)
-         (every? #(and (set? %) (<= (count %) fan-out)) (vals assignments))
-         (<= (reduce + (count controllers) (map (comp inc count) (vals assignments))) work))))
-
 (defn ^{:stratum 0} visible
   "Filter a bounded batch of stored objects before exposing rows, events or totals.
    Check discovery for projects and read access for all other resources.
    Use a fresh protected snapshot for each page and watch delivery. A failed
    activation or unavailable authority exposes no objects."
   [checker snapshot principal objects]
-  (if (and (fn? checker) (vector? objects))
-    (filterv (fn [object]
-               (let [action (if (= :sandbox/project (:kind object)) :sandbox/discover :sandbox/read)]
-                 (= :allow (checker snapshot principal action object))))
-             objects)
-    []))
+  (core/visible checker snapshot principal objects))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} page
+(defn ^{:stratum 0} page
   "Page a stable ordered batch of distinct records after checking current access.
    Keep :next in protected server state bound to this collection. Never accept
    caller-supplied continuation data. A stale continuation returns nil."
   [checker snapshot principal objects limit continuation]
-  (when (pos-int? limit)
-    (let [scope [(:tenant snapshot) (:revision snapshot) (:mapping-revision snapshot)
-                 (:principal/kind principal) (:principal/id principal)]
-          rows (visible checker snapshot principal objects)
-          position (juxt :kind :id)
-          offset (if (nil? continuation) 0
-                     (when (= scope (:scope continuation))
-                       (inc (.indexOf (mapv position rows) (:after continuation)))))]
-      (when (or (nil? continuation) (and (pos-int? offset) (< offset (count rows))))
-        (let [items (vec (take limit (drop offset rows)))]
-          (cond-> {:objects items :total (count rows)}
-            (< (+ offset (count items)) (count rows))
-            (assoc :next {:scope scope :after (position (peek items))})))))))
+  (core/page checker snapshot principal objects limit continuation))
 
-(defn- ^{:stratum 1} evaluator [policy resolved]
-  (fn [snapshot principal action object]
-    (if (and (map? snapshot) (bounded? (:limits policy) snapshot)
-             (valid-query? [snapshot principal action object]))
-      (decision/decide policy resolved snapshot principal action object)
-      :indeterminate)))
+;------------------------------------------------------------------------------ Layer 1
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} activate
+(defn ^{:stratum 1} activate
   "Compile a trusted policy revision or return an invalid-input anomaly.
    Keep diagnostics private to the publisher. Group and binding indexes are
    zero-based in the submitted map iteration order and binding vector.
@@ -104,7 +62,9 @@
    :deny and :indeterminate both withhold access. The identity adapter must supply
    complete verified memberships and current controller bindings at each use."
   [policy]
-  (let [result (if (m/validate schema/Policy policy) (graph/resolve-sets policy) (invalid-shape policy))]
-    (if-let [resolved (:resolved result)]
-      (evaluator policy resolved)
-      (anomaly/anomaly :invalid-input (translate :invalid-policy) result))))
+  (if (m/validate schema/Policy policy)
+    (core/activate policy)
+    (core/refusal (invalid-shape policy))))
+
+(comment
+  (activate {}))
