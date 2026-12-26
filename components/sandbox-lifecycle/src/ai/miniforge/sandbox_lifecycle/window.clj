@@ -40,7 +40,8 @@
     (not (.isBefore now limit))))
 
 (defn- ^{:stratum 0} in-scope? [state event]
-  (and (map? event) (every? string? (keys event))
+  (and (map? event) (not (sorted? event)) (not (record? event)) (every? string? (keys event))
+       (not (sorted? (get event "payload"))) (not (record? (get event "payload")))
        (map? (get event "payload")) (every? string? (keys (get event "payload")))
        (observation/valid? event)
        (= (:scope state) (select-keys event ["tenantId" "operationId" "version"]))))
@@ -58,11 +59,14 @@
 (defn ^{:stratum 1} append [{:keys [high seen] :as state} event]
   (when (in-scope? state event)
     (let [id (get event "eventId")
+          source (get event "sourceEnvironmentId")
           pin (digest event)]
       (if-let [old (get seen id)]
         (when (= old pin) state)
-        (when (= (inc high) (get event "position"))
-          (-> state (update :high inc) (update :events conj event) (assoc-in [:seen id] pin)))))))
+        (when (and (= (inc high) (get event "position"))
+                   (or (nil? (:source state)) (= (:source state) source)))
+          (-> state (assoc :source source) (update :high inc)
+              (update :events conj event) (assoc-in [:seen id] pin)))))))
 
 (defn- ^{:stratum 1} contiguous? [state position event]
   (and (in-scope? state event) (= position (get event "position"))

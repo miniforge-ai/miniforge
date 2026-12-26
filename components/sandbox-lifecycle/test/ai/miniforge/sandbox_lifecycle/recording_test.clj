@@ -135,3 +135,39 @@
                 projection (cond-> {:state "failed"} other (assoc :environmentId other))]
             (is (anomaly/anomaly? (save! event projection)))
             (is (= 1 (:ledger/revision (read!))))))))))
+
+(deftest ^{:stratum 1} reject-a-different-confirmation
+  (with-log
+    (fn [open custody]
+      (let [db (open)
+            scope fixture/scope
+            bad (reify
+                  store/LedgerStore
+                  (read-entry [_ k] (store/read-entry db k))
+                  (write-entry! [_ _ _ _] nil)
+                  (entries [_] [])
+                  store/ConfirmEntry
+                  (confirm-entry! [_ _ row] (assoc-in row [:ledger/entry :projection :state] "changed")))]
+        (is (= {:ledger/revision 1} (audit/save! db custody scope store/absent (fixture/next-event 1) {:state "admitted"})))
+        (is (anomaly/anomaly? (audit/load! bad custody scope)))))))
+
+(deftest ^{:stratum 1} reject-noncanonical-records
+  (doseq [edit [#(update % :signature :signature/value)
+                #(assoc % :signature (sorted-map "value" "invalid"))
+                #(assoc % :state (sorted-map "scope" "other"))
+                #(assoc % :projection (sorted-map "state" "ready"))
+                #(assoc % :extra true)]]
+    (with-log
+      (fn [open custody]
+        (let [db (open)
+              scope fixture/scope
+              key [:sandbox/replay-v1 (get scope "tenantId") (get scope "operationId") "1.0"]
+              _ (audit/save! db custody scope store/absent (fixture/next-event 1) {:state "admitted"})
+              wrapper (reify store/LedgerStore
+                        (read-entry [_ k] (update (store/read-entry db k) :ledger/entry edit))
+                        (write-entry! [_ _ _ _] nil)
+                        (entries [_] [])
+                        store/ConfirmEntry
+                        (confirm-entry! [_ _ row] row))]
+          (is (= 1 (:ledger/revision (store/read-entry db key))))
+          (is (anomaly/anomaly? (audit/load! wrapper custody scope))))))))

@@ -100,3 +100,17 @@
                      (assoc release :hold? nil)
                      (sorted-map "hold" true "terminal" false "reconciling" true)]]
       (is (= state (window/expire state expiry control))))))
+
+(deftest ^{:stratum 2} preserve-clone-source-through-expiry
+  (let [first-item (assoc (next-event 1) "sourceEnvironmentId" "source")
+        allocated (assoc (next-event 2) "sourceEnvironmentId" "source" "environmentId" "target")
+        retained (window/expire (window/append stream first-item) expiry release)]
+    (is (= [allocated] (:events (window/append retained allocated))))
+    (is (nil? (window/append retained (dissoc allocated "sourceEnvironmentId"))))
+    (is (nil? (window/append retained (assoc allocated "sourceEnvironmentId" "another"))))))
+
+(deftest ^{:stratum 2} refuse-comparator-dependent-input
+  (let [item (next-event 1)
+        ordered #(into (sorted-map-by String/CASE_INSENSITIVE_ORDER) %)]
+    (is (nil? (window/append stream (ordered item))))
+    (is (nil? (window/append stream (update item "payload" ordered))))))
