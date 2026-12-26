@@ -81,19 +81,21 @@
 
 (defn ^{:stratum 0} failure-lines
   "The lines check-all! prints under REPORT for a task whose entry
-   namespaces did not load: a header, the captured output with paths
-   relative to REPO-ROOT (under :findings, only its lines that name the
-   cause, or every line when none does, each after the task's name, so
-   one task's cause never matches another's), and, when that output names
-   a namespace a brick under REPO-ROOT holds and the task lacks one of the
-   :extra-paths entries that put it on the task's classpath, every one of
-   those entries, so a partial repair prints the line the base printed."
+   namespaces did not load: a header, the captured output with REPO-ROOT's
+   path taken out before its lines are picked, so a message that names a
+   file reads the same in every checkout (under :findings, only its lines
+   that name the cause, or every line when none does, each after the
+   task's name, so one task's cause never matches another's), and, when
+   that output names a namespace a brick under REPO-ROOT holds and the
+   task's :extra-paths lack that brick's src directory, a line that names
+   it. The line names src alone, so a resources directory added to the
+   brick or to the task leaves it as the base printed it."
   [report repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
   (let [paths     (some->> (remedy/missing-resource (str out "\n" err))
                            (remedy/extra-paths-for repo-root))
         lacking?  (some (complement (set listed)) paths)
         path-list (str/join " " (map pr-str paths))
-        streams   [out err]
+        streams   (map #(remedy/without-root repo-root %) [out err])
         causes    (into [] (mapcat remedy/cause-lines) streams)
         cause     #(msg/system :log/entry-namespaces-cause {:task task :cause %})
         shown     (cond
@@ -104,7 +106,6 @@
                                                  (remove str/blank?)
                                                  (map cause)))]
     (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
-                  (map #(remedy/without-root repo-root %))
                   shown)
       lacking? (conj (msg/system :log/extra-paths-remedy
                                  {:task task :file bb-edn-path :paths path-list})))))

@@ -63,12 +63,12 @@
 
 (def ^{:stratum 0} holding-src
   "The src directory of the brick that holds the missing namespace: the
-   first :extra-paths entry the remedy names."
+   :extra-paths entry the remedy names."
   "components/tech-version-predicates/src")
 
 (def ^{:stratum 0} holding-resources
-  "The resources directory of that brick: the second entry the remedy
-   names, when the brick has one."
+  "The resources directory of that brick, which the remedy line leaves
+   out, so the line reads the same whether the brick has one."
   "components/tech-version-predicates/resources")
 
 (def ^{:stratum 0} cli-main-file
@@ -143,6 +143,16 @@
   "Another such failure, which differs from startup-error."
   "Exception in thread \"main\" java.lang.NoClassDefFoundError: c/D")
 
+(def ^{:stratum 0} checkout-dir
+  "A directory under a test root whose name holds a backslash, so its
+   path has one on every platform, as a Windows checkout's path does."
+  "checkout\\copy")
+
+(def ^{:stratum 0} unreadable-file-message
+  "The start of a Babashka message that names a file by its absolute
+   path."
+  "Message:  Could not read ")
+
 (def ^{:stratum 0} unnamed-failure
   "Output of a check that names no missing namespace."
   "Syntax error")
@@ -150,7 +160,7 @@
 (def ^{:stratum 0} remedy-prefix
   "The start of the remedy line for failed-task in bb-edn-file, before
    the entries it names."
-  "Task miniforge in bb.edn needs these in its :extra-paths: ")
+  "Task miniforge in bb.edn needs these in its :extra-paths, each with its brick's resources directory if it has one: ")
 
 (defn ^{:stratum 0} brick-tree!
   "A new temporary repository root holding FILES and DIRS, both given
@@ -246,10 +256,10 @@
                                    "components/plain/src/ai/miniforge/plain/core.cljc"
                                    cli-main-file]
                                   [holding-resources])]
-    (testing "a component's src directory, then its resources directory"
-      (is (= [holding-src holding-resources]
+    (testing "a component's src directory, not its resources directory"
+      (is (= [holding-src]
              (remedy/extra-paths-for root missing-resource-path))))
-    (testing "src alone for a brick without resources, whatever the extension"
+    (testing "whatever the source file's extension"
       (is (= ["components/plain/src"] (remedy/extra-paths-for root "ai/miniforge/plain/core"))))
     (testing "bases are searched too"
       (is (= ["bases/cli/src"] (remedy/extra-paths-for root "ai/miniforge/cli/main"))))
@@ -269,14 +279,15 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} failure-lines-test
-  (let [root          (brick-tree! [(str holding-src "/" missing-resource-path ".clj")]
-                                   [holding-resources])
-        remedy-line   (str remedy-prefix (pr-str holding-src) " " (pr-str holding-resources))
+  (let [holding-file  (str holding-src "/" missing-resource-path ".clj")
+        root          (brick-tree! [holding-file] [holding-resources checkout-dir])
+        bare-root     (brick-tree! [holding-file] [])
+        remedy-line   (str remedy-prefix (pr-str holding-src))
         location-line (task-cause (str location-prefix cli-main-file))
         findings-for  #(sut/failure-lines :findings root bb-edn-file
                                           {:task failed-task :exit 1 :out "" :err %1 :paths %2})
         findings-of   #(findings-for % nil)]
-    (testing "names the :extra-paths entries that hold the missing namespace"
+    (testing "names the :extra-paths entry that holds the missing namespace"
       (is (= [failed-header missing-namespace-error remedy-line]
              (sut/failure-lines :full root bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error}))))
@@ -307,12 +318,15 @@
                 (findings-of (str/replace spanning-message-error
                                           (str spanning-message-start "\n" spanning-message-rest)
                                           (str spanning-message-start escaped-newline spanning-message-rest))))))
-    (testing "while the task lacks one of the entries, names every one, so a partial repair prints what the base printed"
+    (testing "while the task lacks the src directory, the base's line, whether the task or the brick has a resources directory"
       (is (= (findings-of missing-namespace-report)
-             (findings-for missing-namespace-report [holding-resources]))))
-    (testing "no remedy line once the task lists every entry"
+             (findings-for missing-namespace-report [holding-resources])))
+      (is (= (findings-of missing-namespace-report)
+             (sut/failure-lines :findings bare-root bb-edn-file
+                                {:task failed-task :exit 1 :out "" :err missing-namespace-report}))))
+    (testing "no remedy line once the task lists the src directory"
       (is (= (butlast (findings-of missing-namespace-report))
-             (findings-for missing-namespace-report [holding-src holding-resources]))))
+             (findings-for missing-namespace-report [holding-src]))))
     (testing "the header and output alone when no brick holds the namespace"
       (is (= [failed-header unnamed-failure]
              (sut/failure-lines :full root bb-edn-file {:task failed-task :exit 1 :out unnamed-failure :err ""}))))
@@ -322,6 +336,14 @@
         (is (= (str location-prefix location)
                (second (sut/failure-lines :full root bb-edn-file
                                           {:task failed-task :exit 1 :out "" :err err}))))))
+    (testing "under :findings, a message names a file from the checkout's root, whatever backslashes the root's path holds"
+      (let [checkout (io/file root checkout-dir)
+            err      (str unreadable-file-message (.getCanonicalPath checkout)
+                          java.io.File/separator cli-main-file)]
+        (is (= [failed-header (task-cause (str unreadable-file-message cli-main-file))]
+               (sut/failure-lines :findings (str checkout) bb-edn-file
+                                  {:task failed-task :exit 1 :out "" :err err})))))
+    (delete-tree! bare-root)
     (delete-tree! root)))
 
 (deftest ^{:stratum 2} task-lines-test

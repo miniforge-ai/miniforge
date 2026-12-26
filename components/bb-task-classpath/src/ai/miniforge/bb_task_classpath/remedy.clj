@@ -71,8 +71,8 @@
   {\\ "\\\\"})
 
 (def ^{:stratum 0} brick-kinds
-  "Workspace directories whose subdirectories are bricks with their own
-   src and resources directories."
+  "Workspace directories whose subdirectories are bricks, each with its
+   own src directory."
   ["components" "bases"])
 
 (def ^{:stratum 0} source-extensions
@@ -119,18 +119,16 @@
 
 (defn ^{:stratum 1} extra-paths-for
   "The directories under REPO-ROOT that put RESOURCE on a classpath: the
-   src directory of each brick holding RESOURCE as a source file, then
-   that brick's resources directory when it has one. Paths are relative
-   to REPO-ROOT."
+   src directory of each brick holding RESOURCE as a source file, relative
+   to REPO-ROOT. A brick's resources directory is left out, so whether the
+   brick has one does not change what a failure names."
   [repo-root resource]
   (vec (for [kind  brick-kinds
              brick (sort (.list (io/file repo-root kind)))
-             :let  [dir (str kind "/" brick)]
-             :when (some #(.isFile (io/file repo-root dir "src" (str resource %)))
-                         source-extensions)
-             path  [(str dir "/src") (str dir "/resources")]
-             :when (.isDirectory (io/file repo-root path))]
-         path)))
+             :let  [src (str kind "/" brick "/src")]
+             :when (some #(.isFile (io/file repo-root src (str resource %)))
+                         source-extensions)]
+         src)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
