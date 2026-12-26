@@ -33,7 +33,8 @@
    Layer 1: one task's check, the lines it prints, and the exit code of
             every check
    Layer 2: checking every task"
-  (:require [ai.miniforge.bb-task-classpath.messages :as msg]
+  (:require [ai.miniforge.bb-task-classpath.failure :as failure]
+            [ai.miniforge.bb-task-classpath.messages :as msg]
             [ai.miniforge.bb-task-classpath.remedy :as remedy]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -64,16 +65,25 @@
 (defn ^{:stratum 0} load-program
   "Program for a fresh bb process: reconstruct the task's classpath,
    then require its entry namespaces. The path separator is resolved
-   in the child so the program is portable across platforms."
+   in the child so the program is portable across platforms. When a
+   step throws, the child prints the exception and its causes to stderr
+   as one EDN map under failure/failure-key, each as its message and the
+   file its data names, and exits 1."
   [{:keys [paths deps namespaces]}]
-  (->> [(list 'babashka.deps/add-deps (list 'quote {:deps deps}))
-        (list 'babashka.classpath/add-classpath
-              (list 'clojure.string/join
-                    '(System/getProperty "path.separator")
-                    paths))
-        (cons 'require (map (fn [n] (list 'quote n)) namespaces))]
-       (map pr-str)
-       (str/join " ")))
+  (pr-str
+   `(try
+      (babashka.deps/add-deps '{:deps ~deps})
+      (babashka.classpath/add-classpath
+       (str/join (System/getProperty "path.separator") ~paths))
+      (require ~@(map (fn [n] (list 'quote n)) namespaces))
+      (catch Throwable failure#
+        (binding [*out*                  *err*
+                  *print-namespace-maps* false]
+          (prn {~failure/failure-key
+                (mapv (fn [cause#] {:message (ex-message cause#)
+                                    :file    (:file (ex-data cause#))})
+                      (take-while some? (iterate ex-cause failure#)))}))
+        (System/exit 1)))))
 
 (def ^{:stratum 0} first-signal-exit
   "The lowest exit code of a process a signal ended: 128 plus the signal."

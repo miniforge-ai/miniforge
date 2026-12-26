@@ -241,20 +241,27 @@
              (:namespaces (first specs)))))))
 
 (deftest ^{:stratum 1} load-program-test
-  (let [spec  (second (sut/check-specs sample-bb-edn))
-        forms (read-string (str "[" (sut/load-program spec) "]"))]
+  (let [spec                  (second (sut/check-specs sample-bb-edn))
+        [head & steps]        (read-string (sut/load-program spec))
+        [deps paths requires] steps
+        [catch-head]          (last steps)]
+    (testing "runs every step inside one try, whose catch prints the failure"
+      (is (= 'try head))
+      (is (= 'catch catch-head)))
     (testing "adds the merged deps first"
       (is (= (list 'babashka.deps/add-deps (list 'quote {:deps (:deps spec)}))
-             (first forms))))
+             deps)))
+    ;; Syntax-quoted as load-program writes it, so the class name
+    ;; resolves the same way on the JVM and in Babashka.
     (testing "adds the full path list with the child's path separator"
       (is (= (list 'babashka.classpath/add-classpath
                    (list 'clojure.string/join
-                         '(System/getProperty "path.separator")
+                         `(System/getProperty "path.separator")
                          (:paths spec)))
-             (second forms))))
+             paths)))
     (testing "requires every entry namespace"
-      (is (= '(require (quote ai.miniforge.mcp-context-server.main))
-             (nth forms 2))))))
+      (is (= '(clojure.core/require (quote ai.miniforge.mcp-context-server.main))
+             requires)))))
 
 (deftest ^{:stratum 1} missing-resource-test
   (testing "the namespace path without its extension"
