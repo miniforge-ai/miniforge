@@ -121,6 +121,8 @@
     (checked [:= (str sha ":G:" factory-email)] (str/trim (:out verified)))))
 
 (defn ^{:stratum 1} setup-factory! []
+  ;; Exercise the release executor's required Git option before any model work.
+  (command! "." "git" "--no-lazy-fetch" "rev-parse" "--verify" "HEAD")
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
                (str "opencode-ai@" (:opencode versions)))

@@ -851,7 +851,7 @@
    turns off git's own fast-forward checks: git replaces the branch even
    when `sha` does not descend from `expected`, or when the store lacks
    `expected` (a plain push's \"fetch first\"). The caller pushes only a
-   commit whose one parent is `expected`. Git reads parents only down to
+   commit whose one parent is `expected`, or its rebase. Git reads parents only down to
    the commits :shallow lists. `sha` and `expected` must be full commit
    ids. Token handling as push-branch!.
    Returns {:success? bool :error string}"
