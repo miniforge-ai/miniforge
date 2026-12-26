@@ -64,7 +64,11 @@
     (is (= ["sha256:0123" "bb" "-cp" "/opt/miniforge-gateway/src" "-m" "ai.miniforge.model-gateway.main"
             "/opt/miniforge-gateway/config.edn"]
            (subvec argv (- (count argv) 7)))))
-  (is (= ["exec" "-i" "sc" "sh" "-c"] (subvec (gateway/deliver-args "sc") 0 5))))
+  (testing "given sidecar sc → stdin goes to an owner-only temp file in the tmpfs, then is renamed into place"
+    (is (= ["exec" "-i" "sc" "sh" "-c"
+            (str "umask 077 && cat > /run/miniforge-gateway/secret.tmp"
+                 " && mv /run/miniforge-gateway/secret.tmp /run/miniforge-gateway/secret.edn")]
+           (gateway/deliver-args "sc")))))
 
 (deftest ^{:stratum 0} test-no-proxy-keeps-what-it-had-and-gains-the-gateway
   (is (= "sc" (oci-env/merge-no-proxy nil ["sc"])))
