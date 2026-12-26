@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.interface
-  "Single service owner. Share one Semaphore(Integer/MAX_VALUE) per protected directory.
+  "API surface class 1. Single service owner. Share one Semaphore(Integer/MAX_VALUE) per protected directory.
    Stop admissions and acquire all permits permanently before any maintenance or move."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -26,6 +26,8 @@
    [ai.miniforge.sandbox-admission.intent :as intent]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
+   [ai.miniforge.sandbox-admission.delegation :as delegation]
+   [ai.miniforge.sandbox-admission.delegation-schema :as delegated]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,7 +44,30 @@
       (registry/refusal :unavailable :unavailable))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 0} execution-allocation
+  "Derive the exact inputs for reserve! from current verified standalone
+   delegation records and a recomputed execution context. Nil refuses.
+   Retain the pool and claim for independent settlement."
+  [context root child now]
+  (when (delegated/valid? [context root child now])
+    (delegation/allocation context root child now)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-execution!
+  "Confirm the same live reservation at handoff. Hold the authority and
+   settlement fence throughout. Recheck relations, policy, lease and
+   dispatch ownership separately. Only :held proves a reservation."
+  [db context root child clock]
+  (if-let [allocation (when (fn? clock) (execution-allocation context root child (clock)))]
+    (with-store! db
+      (fn [pinned]
+        (anomaly/let-ok [result (reservation/held! pinned allocation)]
+          (let [now (clock)]
+            (if (and (instance? java.time.Instant now) (delegation/current? child now))
+              result
+              (registry/refusal :unauthorized :refused))))))
+    (registry/refusal :unauthorized :refused)))
 
 (defn- ^{:stratum 1} change-reservation! [db basis request finish?]
   (if (and (account/valid? [basis request])
