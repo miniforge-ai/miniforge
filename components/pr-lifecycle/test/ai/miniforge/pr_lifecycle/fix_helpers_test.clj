@@ -19,8 +19,10 @@
   "Which helper commands the fix loop refuses: shell syntax, a program
    that does not resolve outside the worktree and its git dirs, a path
    inside them as written, a word naming one, git given a config option,
-   an unsafe PATH or exec path, an ext:: transport, a PATH file the shell
-   or git skips that hides the one they run. Files in a temp layout stand
+   ssh given -F or an -o setting off its list, an unsafe PATH or exec
+   path, an ext:: transport, a remote's vcs, each key the host git guard
+   watches, a link chain through the worktree, a PATH file the shell or
+   git skips that hides the one they run. Files in a temp layout stand
    in for PATH, git's exec path and the home directory."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
@@ -70,7 +72,7 @@
                {"HOME" base "PATH" path} (str base "/exec")))
 
 (deftest ^{:stratum 0} test-the-rules-file-is-checked-against-its-schema
-  (testing "given the shipped rules → they load; given a key left out, an unknown key, a name list that is not a vector of strings or a blank name → each throws"
+  (testing "given the shipped rules → they load; given a key left out, an unknown key, a name list that is not a vector of strings, an empty or whitespace-only name or option, an ssh setting neither :value nor :path, or no link limit → each throws"
     (is (seq (:fix-helpers/interpreters @rules/helper-rules)))
     (doseq [bad [(dissoc @rules/helper-rules :fix-helpers/git-options)
                  (assoc @rules/helper-rules :fix-helpers/extra [])
@@ -109,11 +111,14 @@
             "a key here for each of the guard's patterns")
         (doseq [k ks]
           (is (sut/program-key? k) k)
-          (is (sut/refused? c k "!scripts/x") k))
+          (is (sut/refused? c k (cond (str/starts-with? k "alias.") "!scripts/x"
+                                      (str/ends-with? k ".smtpserver") "~/repo/scripts/x"
+                                      :else "scripts/x"))
+              k))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-each-way-around-the-helper-check-is-refused
-  (testing "given shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin, also behind a launcher, a hook command, a key with a line separator → each refused"
+  (testing "given shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin, also behind a launcher, a hook command, a key with a line separator, a remote's vcs, ssh given -F anywhere in a cluster, a setting not on the list, in any case or form, also in a cluster or after the host, or none, or a path setting naming the worktree or a git dir, also by a bare name, a send-email server that is a worktree path, a worktree file joined after a later letter of a cluster, a leading ! for a key that is not an alias or credential helper, a non-shell alias giving git a config option, also quoted, or naming a worktree or git dir path, or that git cannot split → each refused"
     (let [base (layout!)
           c (ctx base (str base "/bin"))
           _ (fs/create-sym-link (fs/path base "stdin") (fs/path "/dev/stdin"))]
@@ -202,7 +207,18 @@
                        ["core.sshcommand" "ssh -o IdentityFile=id_key"]
                        ["core.sshcommand" "ssh -o UserKnownHostsFile known"]
                        ["core.sshcommand" "ssh git@example.invalid -F /etc/ssh/x"]
-                       ["filter.x.clean" (str base "/opt/gh -vFx.js")]]]
+                       ["filter.x.clean" (str base "/opt/gh -vFx.js")]
+                       ["sendemail.smtpserver" (str base "/repo/scripts/x")]
+                       ["filter.x.clean" "!/usr/bin/ssh"]
+                       ["filter.x.clean" (str "!" base "/opt/gh")]
+                       ["core.pager" (str "!" base "/opt/gh")]
+                       ["alias.x" "-c core.sshCommand=./scripts/x ls-remote origin"]
+                       ["alias.x" "\"-c\" core.pager=x log"]
+                       ["alias.x" "--exec-path=/usr/lib log"]
+                       ["alias.x" "log 'unclosed"]
+                       ["alias.x" "\\-c core.pager=x log"]
+                       ["alias.x" "-C scripts/sub status"]
+                       ["alias.x" (str "--git-dir=" base "/gitdir log")]]]
           (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
@@ -236,7 +252,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-a-path-is-inside-by-where-it-is-written
-  (testing "given a program or word whose path passes through the worktree or a git dir as written: a link there to a file outside, a path that leaves through a link there with .., a file not there yet, a relative path, a bare word naming a link there, a worktree file behind ! → each refused"
+  (testing "given a program or word whose path passes through the worktree or a git dir as written: a link there to a file outside, a path with .., also one that stays outside or that a link outside takes back into the worktree, a file not there yet, a relative path, a bare word naming a link there, a worktree file behind ! → each refused"
     (let [base (layout!)
           c (ctx base (str base "/bin"))
           gh (str base "/opt/gh ")]
@@ -262,7 +278,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-programs-outside-the-checkout-are-accepted
-  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program, also one whose .. stays outside; arguments outside, also joined to an option; git with no config option; git booleans; keys that run nothing → each accepted"
+  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program; arguments outside, also joined to an option; git with no config option, also in a quoting alias; ssh with options other than -F and settings on the list in either form, also in a cluster, a path one naming a file outside; a send-email server that is a host name, also one written as a relative path; an alias quoting an argument that holds -c; git booleans; keys that run nothing → each accepted"
     (let [base (layout!)
           c (ctx base (str base "/bin"))]
       (try
@@ -288,7 +304,12 @@
                        ["core.sshcommand" "ssh -o IdentitiesOnly=yes -i ~/.ssh/key"]
                        ["core.sshcommand" "ssh -o IdentitiesOnly yes -o StrictHostKeyChecking=accept-new"]
                        ["core.sshcommand" "ssh -voPort=22 -o UserKnownHostsFile=/dev/null"]
-                       ["core.sshcommand" (str "ssh -o identityfile " base "/.ssh/key")]]]
+                       ["core.sshcommand" (str "ssh -o identityfile " base "/.ssh/key")]
+                       ["alias.lg" "log --pretty='%h %s' --graph"]
+                       ["sendemail.smtpserver" "smtp.example.invalid"]
+                       ["sendemail.work.smtpserver" "scripts/x"]
+                       ["alias.s" "log --format='x -c y'"]
+                       ["alias.s" "log --format=\"x -c y\""]]]
           (is (not (sut/refused? c k v)) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
