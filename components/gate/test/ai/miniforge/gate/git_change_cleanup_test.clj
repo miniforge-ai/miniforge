@@ -7,10 +7,10 @@
    the `failing-closed` watch, so how it ends never changes a gate's
    verdict, and any ending but exit 0 is logged."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-fixtures :refer [ended exited host-ctx]]
+            [ai.miniforge.gate.git-fixtures :refer [deadlines ended exited host-ctx]]
             [ai.miniforge.gate.lint.base :as base]
             [ai.miniforge.gate.messages :as messages]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.string :as str]
@@ -19,11 +19,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private read-ms
-  "A read deadline no default has."
+  "A read deadline the shipped file does not set."
   4321)
 
 (def ^{:stratum 0} ^:private cleanup-ms
-  "A cleanup bound no default has, unlike `read-ms`."
+  "A cleanup bound the shipped file does not set, unlike `read-ms`."
   1234)
 
 (def ^{:stratum 0} ^:private export-dir
@@ -61,9 +61,9 @@
         seen             (atom [])
         closed           (git-change/failing-closed (partial exporting-check findings)
                                                     :test-unfinished :lint/git-unfinished)]
-    (with-redefs [git-config/timeout-ms         read-ms
-                  git-config/cleanup-timeout-ms cleanup-ms
-                  subprocess/run-bounded        (removing-with seen removal export-dir)]
+    (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms     read-ms
+                                                       :gate/cleanup-timeout-ms cleanup-ms})
+                  subprocess/run-bounded   (removing-with seen removal export-dir)]
       [(closed {} (assoc host-ctx :execution/logger logger)) @entries @seen])))
 
 ;------------------------------------------------------------------------------ Layer 2

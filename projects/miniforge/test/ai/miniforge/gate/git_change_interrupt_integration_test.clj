@@ -25,10 +25,10 @@
    end is stopped at its own bound. Project tests: they build repositories
    and wait out a deadline."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-fixtures :refer [head-of on-thread temp-git-repo without-blocking]]
+            [ai.miniforge.gate.git-fixtures :refer [deadlines head-of on-thread temp-git-repo without-blocking]]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.base :as base]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [ai.miniforge.logging.interface :as log]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
@@ -126,7 +126,7 @@
       (try
         (fs/delete config)
         (shell/sh "mkfifo" config)
-        (with-redefs [git-config/timeout-ms short-deadline-ms]
+        (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms short-deadline-ms})]
           (let [started (System/nanoTime)
                 out     (without-blocking config #(git-change/run {:execution/worktree-path dir}
                                                                   (git-change/git-argv "rev-parse" "HEAD")))
@@ -142,7 +142,7 @@
           pid-file         (str dir "/pid")
           [logger entries] (log/collecting-logger)]
       (try
-        (with-redefs [git-config/cleanup-timeout-ms cleanup-bound-ms]
+        (with-redefs [timeouts-config/timeouts (deadlines {:gate/cleanup-timeout-ms cleanup-bound-ms})]
           (let [started (System/nanoTime)
                 out     (git-change/cleanup! {:execution/worktree-path dir :execution/logger logger}
                                              ["sh" "-c" hung-script "sh" pid-file (str hung-seconds)])
@@ -162,7 +162,7 @@
       (try
         (fs/delete config)
         (shell/sh "mkfifo" config)
-        (with-redefs [git-config/timeout-ms short-deadline-ms]
+        (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms short-deadline-ms})]
           (let [lint  (without-blocking config #(gate/check-gate :lint {:code/base-refs ["HEAD"]} ctx))
                 stale (without-blocking config #(gate/check-gate :stale-references plain-artifact ctx))]
             (is (= [:lint-git-unfinished] (mapv :type (:errors lint))))

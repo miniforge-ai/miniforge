@@ -40,8 +40,7 @@
    with an error marked :check/unfinished. A cleanup command after the
    reads runs through `cleanup!`, under its own bound and outside that
    watch."
-  (:require [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-change-runner :as runner]
+  (:require [ai.miniforge.gate.git-change-runner :as runner]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.shell-quote :as shell-quote]
@@ -138,8 +137,8 @@
 
 (defn ^{:stratum 0} run
   "Run ARGV where CTX's checkout is and return its stdout, or nil when it
-   cannot be run, is still running at `git-config/timeout-ms`
-   (config/gate/git-change.edn), outgrows subprocess's capture limit, or
+   cannot be run, is still running at :gate/git-timeout-ms
+   (config/gate/timeouts.edn), outgrows subprocess's capture limit, or
    exits outside OK-EXITS (default 0). Through :execution/execute-fn in
    :execution/capsule-workdir (the executor's default when absent) for
    governed runs; otherwise on the host under `subprocess/run-bounded`, in
@@ -152,7 +151,7 @@
    exiting is noted in a context `failing-closed` gives."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
-   (let [r (watch/noted ctx (runner/attempt ctx argv git-config/timeout-ms))]
+   (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))]
      (when (contains? ok-exits (:exit r))
        (str (:out r))))))
 
@@ -161,10 +160,11 @@
    cleanup-failed message names it. Nil R, an executor that threw, reads
    as not started."
   [r]
-  (let [outcome (get r :outcome :not-started)]
+  (let [outcome (get r :outcome :not-started)
+        bound   (:gate/cleanup-timeout-ms timeouts-config/timeouts)]
     (cond
       (= :exited outcome)                           (messages/t :git-change/exited {:exit (get r :exit)})
-      (contains? watch/unfinished-outcomes outcome) (watch/reason git-config/cleanup-timeout-ms outcome)
+      (contains? watch/unfinished-outcomes outcome) (watch/reason bound outcome)
       :else                                         (messages/t :git-change/not-started))))
 
 (defn ^{:stratum 0} watch-only
@@ -178,7 +178,7 @@
    one error of TYPE whose MESSAGE-KEY text names the reasons. The text is
    also its :check/unfinished, so no phase asks the implementer to fix it."
   [type message-key outcomes]
-  (let [reasons (map (partial watch/reason git-config/timeout-ms) (sort outcomes))
+  (let [reasons (map (partial watch/reason (:gate/git-timeout-ms timeouts-config/timeouts)) (sort outcomes))
         text    (messages/t message-key {:reasons (str/join "; " reasons)})]
     {:passed? false
      :errors  [{:type type :message text :check/unfinished text}]}))
@@ -326,12 +326,12 @@
 
 (defn ^{:stratum 1} cleanup!
   "Run ARGV, a cleanup command such as a removal, where CTX's checkout is,
-   as `run` does, but under `git-config/cleanup-timeout-ms`
-   (config/gate/git-change.edn) and outside any `failing-closed` watch, so
+   as `run` does, but under :gate/cleanup-timeout-ms
+   (config/gate/timeouts.edn) and outside any `failing-closed` watch, so
    how it ends never changes a gate's verdict. Any ending but exit 0 is
    logged as a cleanup failure on CTX's :execution/logger. Returns nil."
   [ctx argv]
-  (let [r (runner/attempt ctx argv git-config/cleanup-timeout-ms)]
+  (let [r (runner/attempt ctx argv (:gate/cleanup-timeout-ms timeouts-config/timeouts))]
     (when-not (= 0 (get r :exit))
       (log/warn (get ctx :execution/logger) :gate :gate/cleanup-failed
                 {:message (messages/t :git-change/cleanup-failed {:command (str/join " " argv)

@@ -25,10 +25,10 @@
    git-change-interrupt-integration-test runs gates over real
    repositories."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-change-config :as git-config]
-            [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx on-thread]]
+            [ai.miniforge.gate.git-fixtures :refer [deadlines ended exited git-failed host-ctx on-thread]]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.stale-references.repo :as repo]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
@@ -36,7 +36,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private configured-ms
-  "A deadline no default has, so the tests see where it came from."
+  "A deadline the shipped file does not set, so the tests see where it came from."
   4321)
 
 (def ^{:stratum 0} ^:private printed-host
@@ -109,8 +109,8 @@
 (deftest ^{:stratum 1} test-every-call-gets-the-configured-deadline
   (testing "given a host call and a capsule call → each gets the configured deadline and its own options"
     (let [seen (atom [])]
-      (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (recording seen printed-host)]
+      (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
+                    subprocess/run-bounded   (recording seen printed-host)]
         (is (= "host" (git-change/run (assoc host-ctx :execution/git-env {"A" "1"}) ["git" "status"])))
         (is (= "capsule" (git-change/run (capsule seen printed-capsule)
                                          ["git" "status"]))))
@@ -147,8 +147,8 @@
     (let [seen (atom [])
           ctx  (assoc (capsule (atom []) printed-capsule)
                       :execution/worktree-path "/elsewhere")]
-      (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (recording seen printed-host)]
+      (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
+                    subprocess/run-bounded   (recording seen printed-host)]
         (is (= "host" (repo/git ctx "/w" "rev-parse" "--git-dir"))))
       (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
 
@@ -163,8 +163,8 @@
         (with-redefs [subprocess/run-bounded (constantly (ended outcome))]
           (is (denied-unfinished? (closed {} host-ctx)) (name outcome)))))
     (testing "given the deadline → the reason names it"
-      (with-redefs [git-config/timeout-ms  configured-ms
-                    subprocess/run-bounded (constantly (ended :timed-out))]
+      (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
+                    subprocess/run-bounded   (constantly (ended :timed-out))]
         (is (str/includes? (-> (closed {} host-ctx) :errors first :message)
                            (messages/t :git-change/timed-out {:timeout-ms configured-ms})))))
     (testing "given a capsule call the executor marks timed out, its pod lookup included, or stops at its output limit → denied"

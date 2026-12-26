@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.git-fixtures
   "Temporary git repositories, and governed-run contexts over them, for the
    gate tests that read a checkout."
-  (:require [clojure.java.shell :as shell]
+  (:require [ai.miniforge.gate.timeouts-config :as timeouts-config]
+            [clojure.java.shell :as shell]
             [clojure.string :as str])
   (:import (java.nio.file Files Paths)
            (java.nio.file.attribute FileAttribute)))
@@ -99,6 +100,13 @@
    (:timed-out, :overflowed or :interrupted) having read nothing."
   [outcome]
   {:outcome outcome :out "" :err ""})
+
+(defn ^{:stratum 0} deadlines
+  "The gates' deadlines as shipped (`timeouts-config/timeouts`), with
+   OVERRIDES, timeouts.edn keys and values, in their place: a stand-in for
+   that var."
+  [overrides]
+  (merge timeouts-config/timeouts overrides))
 
 (defn ^{:stratum 0} capsule-ctx
   "A governed-run context: the host path does not exist, and the fake

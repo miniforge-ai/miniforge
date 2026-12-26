@@ -16,9 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.timeouts-config
-  "The gates' read deadlines, read from config/gate/timeouts.edn and
-   checked against `Timeouts` when this namespace loads. Every key is
-   required: the file is the only place a deadline is set."
+  "The gates' deadlines, read from config/gate/timeouts.edn and checked
+   against `Timeouts` when this namespace loads. Every key is required:
+   the file is the only place a deadline is set."
   (:require
    [ai.miniforge.config.interface :as config]
    [malli.core :as m]))
@@ -26,25 +26,32 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} config-path
-  "Classpath resource holding the gates' read deadlines."
+  "Classpath resource holding the gates' deadlines."
   "config/gate/timeouts.edn")
 
 (def ^{:stratum 0} Timeouts
-  "Every deadline is required, a positive whole number of milliseconds."
-  [:map [:gate/capsule-read-timeout-ms [:int {:min 1}]]])
+  "Every deadline is required, a positive whole number of milliseconds.
+   The read and cleanup deadlines of `git-change/run` and
+   `git-change/cleanup!` are at most Integer/MAX_VALUE (about 24 days):
+   `subprocess/run-bounded` turns them into nanoseconds, which must stay a
+   long."
+  [:map
+   [:gate/capsule-read-timeout-ms [:int {:min 1}]]
+   [:gate/git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]
+   [:gate/cleanup-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} configured-timeouts
   "TIMEOUTS, a parsed timeouts.edn, checked against `Timeouts`. Throws for
    a missing key or a bad value, so a bad deadline stops the gates loading
-   instead of reaching a read."
+   instead of reaching a command."
   [timeouts]
   (m/coerce Timeouts timeouts))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} timeouts
-  "The gates' read deadlines, from `config-path`. A missing or malformed
-   file throws, as `config/load-config-resource` does."
+  "The gates' deadlines, from `config-path`. A missing or malformed file
+   throws, as `config/load-config-resource` does."
   (configured-timeouts (config/load-config-resource config-path)))
