@@ -121,7 +121,9 @@
           repo-path     (get env-config :repo-path ".")
           branch        (get env-config :branch "main")
           workflow-id   (get env-config :workflow-id)
-          create-result (provision/create-worktree base-path repo-path worktree-name branch)]
+          ;; A governed run's deadline (N11 §2.2): provisioning ends by it.
+          create-result (provision/create-worktree base-path repo-path worktree-name branch
+                                                   (get env-config :deadline-ms))]
       (if (result/ok? create-result)
         (let [data          (:data create-result)
               worktree-path (:worktree-path data)]

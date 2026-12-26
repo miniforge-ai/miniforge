@@ -78,6 +78,11 @@
   :executor/exec-argv-env  "exec-argv takes no per-call environment entries ({names}): set them when the environment is acquired"
   :executor/exec-argv-host "A worktree environment runs on this host, so it has no exec argv to give: run the command with execute!"
 
+  ;; worktree provisioning
+  :worktree/deadline-passed  "The run's deadline passed before its worktree was ready"
+  :worktree/lock-interrupted "Interrupted while waiting to create the worktree"
+  :worktree/base-interrupted "Interrupted while resolving {branch}, the worktree's base"
+
   ;; Kubernetes observations
   :kubernetes/pod-not-found "No pod found for job"
   :kubernetes/pod-not-cached "Pod not in cache"
