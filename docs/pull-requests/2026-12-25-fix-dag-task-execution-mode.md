@@ -46,14 +46,24 @@ executor and runtime config, rather than the run's. With a config that requires 
       as before, so each task acquires its own.
    4. `:resume-workspace`, `:expected-start-commit`, `:skip-environment?`: a resumed run's and a data-only
       workflow's. A task's sub-workflow is a fresh run of a workflow that needs an environment.
+4. The deadline. Since #3328, a governed run's registry slot carries `:deadline-ms`, the run's deadline
+   (`runner-environment/with-probe-deadline`), and its capsule stops by then. A governed task's sub-workflow is a
+   governed run, so it computes its own deadline when it acquires: the workflow's `:max-total-time-seconds`, else
+   the runner default, `governed-time-limit-seconds`, 21600 s on main. `task-sub-opts` passes no time limit, so
+   that deadline counts from the task's start, not the parent run's deadline. #3338 passes the run's
+   `:execution/time-limit` as `:run-time-limit`, and `with-run-time-limit` keeps the earlier of the two. #3338
+   merges before this PR.
 
 ## Testing Plan
 
 1. JVM, `components/workflow`, new `dag_task_environment_test`. The executor registry is faked: it records the
    config it is built from and stops the acquisition there. No container runtime runs.
-   1. A governed run's task builds a governed registry from the run's executor and runtime config
-      (`{:docker {:image … :runtime-kind :podman}}`), its acquisition is given the run's `:repo-url`, and its opts
-      carry none of the run's own environment keys. A run given its URL only in its input: its task's acquisition
+   1. A governed run's task builds a governed registry from the run's executor and runtime config, its
+      acquisition is given the run's `:repo-url`, and its opts carry none of the run's own environment keys. With
+      the clock fixed, the registry is exactly
+      `{:docker {:image … :runtime-kind :podman :deadline-ms <now + governed-time-limit-seconds × 1000>}}`: the
+      run's image and runtime kind, the task's own deadline, read from the default rather than a literal, and no
+      `:worktree` slot. A run given its URL only in its input: its task's acquisition
       is given that URL. A run with a URL in both: the opts' URL.
    2. A run with no mode or `:local`: its task builds the host worktree registry, `{:worktree {}}`, as before.
    3. With governed execution required, a governed run's task is not refused and goes on to build its registry.
@@ -65,18 +75,23 @@ executor and runtime config, rather than the run's. With a config that requires 
    3. `:runtime-config`: 1 fails, the registry's runtime kind.
    4. `:repo-url`: 1 fails, the repository URL the acquisition is given.
    5. The input's URL not passed: 1 fails, the input-only case.
-3. With `dag_orchestrator_test`, `dag_resilience_execution_test`, `runner_preparation_test`,
-   `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`, on the tree merged
-   with main f1f06d68fb: 70 tests, 222 assertions, no failure. The new tests take 1.2 to 22.9 ms each on the first
-   run. `poly check` on that tree: no error.
-4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
-   warning.
+3. On the tree merged with main cda5505db5, the workflow component's 200 test namespaces and the 4 DAG namespaces
+   in `projects/miniforge`: 1345 tests, 5553 assertions, one failure and one error, both in
+   `runner_checkpoint_test`'s `the-announced-path-is-absolute-for-a-relative-root`. That test announces a
+   checkpoint path from a relative root and depends on the host's volumes; this PR does not touch it or what it
+   calls. `dag_task_environment_test` alone: 3 tests, 15 assertions, no failure. `poly check` on that tree: no
+   error; warning 207, model-gateway unused in the miniforge project, is main's.
+4. stratum-lint (`bb lint:stratum-files`, whose autofix runs in place): no finding. With the fixed clock, the
+   autofix moved `dag_task_environment_test`'s two helpers to layer 1 and its tests to layer 2, since both helpers
+   now use `now`. clj-kondo: no error or warning.
 
 ## Deployment Plan
 
 No configuration change. A DAG task of a governed run now acquires a governed environment of its own, with the
 run's executor and runtime config, so a governed DAG run holds one capsule for each running task as well as its
-own, and needs the container runtime for each. A task of a local run is unchanged. With `[:execution :require-governed?]`
+own, and needs the container runtime for each. Each task's capsule stops at its own deadline, 21600 s after the
+task acquires it by default; with #3338 it stops by the parent run's deadline when that comes first. A task of a
+local run is unchanged. With `[:execution :require-governed?]`
 set, the tasks of a governed run now run instead of being refused.
 
 On main, a governed task still stops at implement. No workflow sets `:execution/write-session-files-fn`, so a
@@ -92,8 +107,9 @@ branch into its capsule.
 
 ## Related Issues/PRs
 
-1. #3338 also changes what `task-sub-opts` passes, the run's deadline. The two change different lines and merge
-   cleanly in either order.
+1. #3338 passes the run's time limit in `task-sub-opts`, so a governed task's capsule stops by the parent run's
+   deadline. It merges first. This PR then merges main and adds the governed-task case where the parent's earlier
+   deadline wins, with a mutant.
 2. #3340 (merged) warns about a governed capsule's open egress in `acquire-execution-environment!`, which each task
    of a governed run now goes through. A test that each task's environment warns follows this PR.
 3. #3365 builds a governed implement's context pack only from a host worktree at the capsule's commit, a mismatch
