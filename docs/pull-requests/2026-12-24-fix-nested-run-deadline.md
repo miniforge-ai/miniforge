@@ -159,9 +159,9 @@ fix is its own PR off main, `fix/llm-http-cancel`:
     `workflow/dag_merge_attempt.clj`: `cleanup-worktree!` binds
     `*deadline-ms*` to it for its git steps.
 12. `config/workflow/runner/defaults.edn`: `:merge-cleanup-grace-ms`,
-    10000, in the file's documented shape too.
-    `runner-defaults/merge-cleanup-grace-ms` reads it. Like the file's
-    other keys, it is documented, not validated at load.
+    10000. `runner-defaults/merge-cleanup-grace-ms` reads it, and
+    `runner-defaults-resource/defaults-schema`, which #3328 checks at
+    load, gives it as an int.
 
 A DAG task's run still runs in a local worktree, not a capsule, because
 `task-sub-opts` passes no `:execution-mode`. That is unchanged here: the
@@ -271,8 +271,9 @@ passes and changes no file.
 
 ### Size
 
-This PR is 705 reportable lines against #3328, over the 600-line
-budget. It was 554 before the review of c273d40ab3. The two fixes and
+This PR is 698 reportable lines against #3328, over the 600-line
+budget; it was 705 before #3328's later head was merged in. It was 554
+before the review of c273d40ab3. The two fixes and
 their tests add 122, and naming the new tests' numbers 29. The fixes
 close gaps this PR's own deadline checks made, so they stay with the
 code they fix. The two gaps that are on
