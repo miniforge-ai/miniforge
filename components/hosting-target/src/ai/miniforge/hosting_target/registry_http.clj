@@ -76,3 +76,6 @@
       (.header builder header value))
     (with-open [client (HttpClient/newHttpClient)]
       (.send client (.build builder) (HttpResponse$BodyHandlers/ofByteArray)))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (uri-of "127.0.0.1:5000/team/app"))

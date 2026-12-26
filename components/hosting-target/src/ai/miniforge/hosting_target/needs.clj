@@ -61,3 +61,6 @@
   "The gate criterion for one of `need`'s checks: `:audit-sink/append-read-roundtrip`."
   [need check]
   (keyword (name (:need/id need)) (name check)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (criterion-id (first needs) (first (:need/checks (first needs)))))

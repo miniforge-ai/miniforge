@@ -13,3 +13,6 @@
   (messages/create-translator
    "config/hosting-target/messages/en-US.edn"
    :hosting-target/messages))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (t :gate/title {:target "local"}))

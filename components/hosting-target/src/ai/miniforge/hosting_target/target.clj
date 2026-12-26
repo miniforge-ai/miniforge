@@ -86,3 +86,6 @@
       (let [adapters (update-vals (:target/adapters config) opened)]
         (or (first (filter anomaly/anomaly? (vals adapters)))
             {:target/config config :target/adapters adapters})))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (read-target "resources/qualification/hosting-targets/local.edn"))

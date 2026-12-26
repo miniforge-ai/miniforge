@@ -95,3 +95,6 @@
   (if-let [adapter (get adapters (:need/id need))]
     (map (partial criterion-result need adapter) (outcomes need adapter directory))
     (unrun need)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (gate {:target/config {:target/id :target/local}}))

@@ -94,3 +94,6 @@
   "Published artifacts in a directory, one create-only file each."
   [_settings directory]
   {:make-target (partial stored-in :storage artifact/directory-publication-storage directory)})
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment ((:make-target (ledger-store {} "/tmp/hosting-target"))))
