@@ -35,6 +35,7 @@
    - domain payload (`:operation`, `:url`) lives under `:anomaly/data` —
      the canonical schema is closed."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -59,8 +60,9 @@
   "shape_test_error_type")
 
 (defn- ^{:stratum 0} delivered-future
-  "Wrap a value in an already-resolved future so `@(http/post ...)`
-   returns it synchronously under `with-redefs`."
+  "Wrap a value in an already-resolved promise, as http-kit's `http/post`
+   returns one, so `http-post-request`'s timed deref returns it at once
+   under `with-redefs`."
   [v]
   (let [p (promise)]
     (deliver p v)
@@ -69,11 +71,15 @@
 (defn- ^{:stratum 0} stub-http-post-throwing
   "`http/post` stub whose deref throws the given exception — mirrors
    http-kit's throwing failure mode (e.g. body serialization or an
-   `IllegalArgumentException` on a malformed URL)."
+   `IllegalArgumentException` on a malformed URL). It throws from the
+   timed deref `http-post-request` makes, as well as the plain one."
   [^Throwable ex]
   (fn [_url _opts]
-    (reify clojure.lang.IDeref
-      (deref [_] (throw ex)))))
+    (reify
+      clojure.lang.IDeref
+      (deref [_] (throw ex))
+      clojure.lang.IBlockingDeref
+      (deref [_ _timeout-ms _timeout-value] (throw ex)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -93,13 +99,15 @@
   (fn [_url _opts]
     (delivered-future {:error cause :opts {}})))
 
-(deftest ^{:stratum 1} http-post-request-throwing-failure-emits-canonical-unavailable
-  (testing "thrown exception on deref → canonical :unavailable anomaly"
+(deftest ^{:stratum 1} test-a-throwing-transport-gives-the-canonical-unavailable-anomaly
+  (testing "given a transport whose deref throws → the canonical :unavailable
+            anomaly, carrying that exception's message"
     (let [cause (java.net.ConnectException. "Connection refused")]
       (with-redefs [http/post (stub-http-post-throwing cause)]
         (let [a (client/http-post-request test-url test-headers {})]
           (is (anomaly/anomaly? a)
               "throwing path must produce a canonical anomaly")
+          (is (str/includes? (:anomaly/message a) (.getMessage cause)))
           (is (= :unavailable (:anomaly/type a)))
           (is (nil? (:anomaly/subtype a))
               ":anomalies/unavailable is generic-standard — no subtype")
