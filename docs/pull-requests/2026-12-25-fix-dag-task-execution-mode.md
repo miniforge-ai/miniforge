@@ -75,7 +75,7 @@ executor and runtime config, rather than the run's. With a config that requires 
    3. `:runtime-config`: 1 fails, the registry's runtime kind.
    4. `:repo-url`: 1 fails, the repository URL the acquisition is given.
    5. The input's URL not passed: 1 fails, the input-only case.
-3. On the tree merged with main cda5505db5, the workflow component's 200 test namespaces and the 4 DAG namespaces
+3. On the tree merged with main a142616130, the workflow component's 200 test namespaces and the 4 DAG namespaces
    in `projects/miniforge`: 1345 tests, 5553 assertions, one failure and one error, both in
    `runner_checkpoint_test`'s `the-announced-path-is-absolute-for-a-relative-root`. That test announces a
    checkpoint path from a relative root and depends on the host's volumes; this PR does not touch it or what it
