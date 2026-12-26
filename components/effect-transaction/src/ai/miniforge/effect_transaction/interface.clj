@@ -85,8 +85,9 @@
   "Confirm the file and directory, then reread the exact expected effect.
    Supply an absolute private directory and a trusted record returned by this
    component. Hold exclusive operation ownership across publication and
-   confirmation. On failure, retry the confirmation without repeating the
-   effect. Hosted records require their existing owner-specific protocol."
+   confirmation. Refusals carry :reason and the valid :effect/id when known.
+   Correct the cause before retrying confirmation. Never repeat the effect.
+   Hosted records require their existing owner-specific protocol."
   record/confirm-unowned!)
 
 (def ^{:stratum 0} list-records
