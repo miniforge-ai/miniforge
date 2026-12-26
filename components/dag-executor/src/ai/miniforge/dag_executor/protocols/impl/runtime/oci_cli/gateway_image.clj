@@ -63,12 +63,16 @@
    acquisition that finds one waits on it rather than start another."
   (atom {}))
 
-(defn ^{:stratum 0} present?
-  "True when the store the runtime reaches now holds image `id`. A kept id
-   can be gone: the image removed (`rmi`, a prune), or the runtime pointed
-   at another store, which the descriptor does not name."
-  [descriptor id]
-  (zero? (:exit (run-runtime-timed default-exec-timeout-ms descriptor "image" "inspect" id))))
+(defn- ^{:stratum 0} unless-interrupted
+  "`r`, a runtime command's result, unless the thread's interrupt flag is
+   set. A command an interrupt ended returns exit 130 with the flag set
+   again, which must read neither as the command's own failure nor as an
+   image's absence: then this throws an InterruptedException, the flag
+   still set, so the interrupt propagates (`cleanup/fatal-cause`)."
+  [r]
+  (if (.isInterrupted (Thread/currentThread))
+    (throw (InterruptedException. (messages/t :gateway/image-interrupted)))
+    r))
 
 (defn ^{:stratum 0} sha256-hex
   "The lowercase hex sha256 of `b`."
@@ -107,11 +111,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} present?
+  "True when the store the runtime reaches now holds image `id`. A kept id
+   can be gone: the image removed (`rmi`, a prune), or the runtime pointed
+   at another store, which the descriptor does not name. An interrupted
+   `image inspect` throws (`unless-interrupted`)."
+  [descriptor id]
+  (zero? (:exit (unless-interrupted (run-runtime-timed default-exec-timeout-ms descriptor "image" "inspect" id)))))
+
 (defn ^{:stratum 1} build!
   "Builds `dockerfile` (its bytes) with `descriptor`'s runtime, from a new
    directory holding only that file as the context, and returns the id the
    runtime wrote to its `--iidfile`, or a failure. Then it removes the
-   directory. A throw before that removes it through
+   directory. A build an interrupt ended throws (`unless-interrupted`) and
+   is no build failure. A throw before that removes it through
    `cleanup/after-failure!` and propagates. A removal that fails after the
    build returned keeps the build's result, with the removal's message
    under `:cleanup`; an Error or interrupt from it propagates."
@@ -122,11 +135,12 @@
         built   (try+
                   (.mkdir ctx)
                   (io/copy dockerfile (io/file ctx "Dockerfile"))
-                  (let [r  (run-runtime-timed build-timeout-ms descriptor "build"
-                                              "--iidfile" (str iid)
-                                              "-t" (images/image :gateway)
-                                              "-f" (str (io/file ctx "Dockerfile"))
-                                              (str ctx))
+                  (let [r  (unless-interrupted
+                             (run-runtime-timed build-timeout-ms descriptor "build"
+                                                "--iidfile" (str iid)
+                                                "-t" (images/image :gateway)
+                                                "-f" (str (io/file ctx "Dockerfile"))
+                                                (str ctx)))
                         id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
                     (cond
                       (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
@@ -192,7 +206,11 @@
    at most `wait-ms`: past that it fails with
    `:egress/gateway-image-building`, and the build goes on, keeping its id
    for a later acquisition. A failed build is refused and not kept, so the
-   next acquisition builds again."
+   next acquisition builds again. A build's id is returned only when
+   `present?` finds it in the store the runtime reaches now, since the
+   runtime can reach another store than the one the build ran in, as the
+   cached id is; otherwise the acquisition is refused, and the next one
+   finds the kept id missing and builds again."
   [descriptor wait-ms]
   (if-let [dockerfile (resource-bytes (images/dockerfile :gateway))]
     (let [k [(descriptor/kind descriptor) (descriptor/executable descriptor) (sha256-hex dockerfile)]]
@@ -205,7 +223,11 @@
                 (recur)
                 (let [r (deref running wait-ms ::building)]
                   (cond
-                    (= ::building r) (still-building wait-ms)
-                    (result/ok? r)   (assoc-in r [:data :built?] true)
-                    :else            r))))))))
+                    (= ::building r)     (still-building wait-ms)
+                    (not (result/ok? r)) r
+
+                    (present? descriptor (get-in r [:data :image]))
+                    (assoc-in r [:data :built?] true)
+
+                    :else (failed (messages/t :gateway/image-not-in-store))))))))))
     (failed (messages/t :gateway/image-no-dockerfile {:path (images/dockerfile :gateway)}))))
