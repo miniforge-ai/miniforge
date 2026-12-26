@@ -171,20 +171,23 @@
   "Block while the run is paused, then answer whether it is stopped.
    :stopped is re-read on every poll, so a cancel issued during a pause
    ends the wait instead of waiting for a resume that may never come.
-   A passed deadline (`expired?` true) ends it too, answering false, so
-   the loop takes its timeout path. nil when there is no control state."
-  [control-state logger expired?]
+   The deadline of CONTEXT's run ends it too, answering false, so the
+   loop takes its timeout path: each poll's sleep is cut to the time
+   left (`bound-wait-ms`). nil when there is no control state."
+  [control-state logger context]
   (when control-state
     (loop [logged? false]
       (let [{:keys [paused stopped]} @control-state]
         (cond
           stopped true
-          (expired?) false
+          (time-limit/deadline-passed? context) false
           paused  (do (when-not logged?
                         (log/info logger :dag-orchestrator :dag/paused
                                   {:message (messages/t :status/paused)}))
                       ;; A cancel ends the wait; the loop then returns the cancelled result.
-                      (stop-signal/sleep! control-state (runner-defaults/pause-poll-interval-ms))
+                      (stop-signal/sleep! control-state
+                                          (time-limit/bound-wait-ms
+                                           context (runner-defaults/pause-poll-interval-ms)))
                       (recur true))
           :else   false)))))
 
@@ -311,8 +314,7 @@
             ;; an in-flight sub-workflow stopped on it and its failure took
             ;; every remaining task down with it (nothing left ready).
             stopped? (if (seq ready-tasks)
-                       (await-launch-clearance! control-state logger
-                                                #(time-limit/deadline-passed? context))
+                       (await-launch-clearance! control-state logger context)
                        (some-> control-state deref :stopped))
             cut-short? (and stopped? (not-every? completed-ids (keys tasks-map)))]
         (cond

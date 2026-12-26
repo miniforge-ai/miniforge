@@ -8,8 +8,8 @@
 
 ## Overview
 
-PR #3328 gives a governed run a deadline (N11 §2.2) and bounds that run
-and its capsule. This PR, stacked on #3328, bounds the runs it starts:
+PR #3328, now merged, gives a governed run a deadline (N11 §2.2) and
+bounds that run and its capsule. This PR bounds the runs it starts:
 
 1. A DAG task runs as its own sub-workflow.
    `dag-sub-workflow/task-sub-opts` now passes the parent's
@@ -40,7 +40,7 @@ and its capsule. This PR, stacked on #3328, bounds the runs it starts:
 
 Copilot's first review of #3328 (thread 5053150810) and a security review
 of the same head found that a parent's deadline did not reach the runs a
-DAG phase starts. On #3328's base:
+DAG phase starts. With #3328 alone:
 
 1. `task-sub-opts` passes neither `:run-time-limit` nor
    `:execution-mode`, so each task's `run-pipeline` runs as a local run
@@ -95,6 +95,19 @@ them: the final `dag-combined-output/combine!` and `land!` run outside
 the merge's deadline (thread 5056761050), and a local child's
 acquisition gets no `:deadline-ms` (thread 5056761081).
 
+Its review of 0d3103b8bf found two more, fixed here:
+
+1. A paused DAG checked the deadline only between pause polls, so with
+   the default 1 s poll it could wait up to a second past the deadline
+   (thread 5061787294). `await-launch-clearance!` now cuts each poll's
+   sleep to the time left (`bound-wait-ms`).
+2. On the host, `run-tests!` waited up to 5 s for each of the two output
+   readers after the test process exited, and up to 5 s for the process
+   after a timeout. So verify could end up to 10 s past a timeout cut to
+   the deadline (thread 5061787265). The two readers now share one 5 s
+   window, and both waits end by the run's deadline, which verify passes
+   as `:deadline-ms`.
+
 ### The deadline sweep
 
 A sweep of every blocking call between a run's start and its last
@@ -123,8 +136,9 @@ fix is its own PR off main, `fix/llm-http-cancel`:
 3. `workflow/dag_loop.clj`: new `timed-out-dag-result` (the finalized
    DAG, `:success? false`, the timeout anomaly). `execute-dag-loop` takes
    that path when a batch is ready and the deadline has passed.
-   `await-launch-clearance!` takes an `expired?` check and ends the
-   pause wait when it is true.
+   `await-launch-clearance!` takes the context, ends the pause wait
+   once its deadline has passed, and cuts each poll's sleep to the time
+   left.
 4. `config/workflow/messages/en-US.edn`: `:status/pipeline-timeout` now
    says the runs a governed run starts stop at its deadline too.
    `:dag.merge/git-deadline-passed` and `:dag.merge/git-stopped` are
@@ -143,6 +157,10 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    left as the tests start (`bounded-test-timeout`).
    `:verify/deadline-passed` and `:verify/deadline-passed-waiting` are
    new catalog text. The component now lists `clock` in its deps.
+   `run-tests!` takes `:deadline-ms`, the run's deadline, from verify:
+   `drains-settled?` gives the output readers one settle window between
+   them, and `wait-before-deadline-ms` ends that window, and the wait for
+   a timed-out process, by the deadline.
 8. `workflow/dag_merge_git.clj`: `*deadline-ms*`, bound by
    `dag-sub-workflow/merge-parents` from the run's time limit. With it
    bound, `run-git` runs git through `subprocess/run-bounded` with the
@@ -269,30 +287,47 @@ two namespaces ran 12 tests with 39 assertions, 0 failures and 0
 errors. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
 passes and changes no file.
 
+After the review of 0d3103b8bf:
+
+1. `run-deadline-inheritance-test`, `dag-rate-limit-test`,
+   `stop-signal-test` and the four verify namespaces it reaches
+   (`verify-test-run-slot-test`, `verify-output-limit-test`,
+   `verify-gate-validation-test`, `verify-failure-modes-test`) pass, 3
+   runs of 3. The new pause test takes 54.9 ms warm, best of three.
+2. In `projects/miniforge`, the new
+   `verify-settle-deadline-integration-test` passes 3 runs of 3. Its
+   tests wait on real processes and pipes: 302 ms, 307 ms and 2.0 s.
+3. Each mutant was caught: the pause sleep not cut to the time left, 1
+   failure; verify passing no deadline, 1; the settle window not cut to
+   the deadline, 1; a window per reader, 1; the wait after a timeout not
+   cut, 1. With each restored, 0 failures.
+4. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
 ### Size
 
-This PR is 698 reportable lines against #3328, over the 600-line
-budget; it was 705 before #3328's later head was merged in. It was 554
-before the review of c273d40ab3. The two fixes and
-their tests add 122, and naming the new tests' numbers 29. The fixes
-close gaps this PR's own deadline checks made, so they stay with the
-code they fix. The two gaps that are on
-main went to `fix/nested-run-deadline-bounds`.
+This PR is 834 reportable lines against main, over the 600-line
+budget. It was 698 before the review of 0d3103b8bf, whose two fixes and
+their tests add 136. It was 554 before the review of c273d40ab3, whose
+two fixes and their tests added 122, and naming the new tests' numbers
+29. Each fix closes a gap in this PR's own deadline checks, so it stays
+with the code it fixes. The two gaps that are on main went to
+`fix/nested-run-deadline-bounds`.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: review fixes of gaps this PR made, their tests, named test values; main's gaps are stacked
 
 ## Deployment Plan
 
-None. Merge in order, back to back: #3332, #3328, this PR, then #3339
-and `fix/nested-run-deadline-bounds`.
+None. #3332 and #3328 are merged. Merge this PR, then #3434 and #3339,
+which are stacked on it.
 
 ## Related Issues/PRs
 
-1. #3328, this PR's base: a governed run's deadline.
-2. #3332, #3328's base: the OCI capsule stops itself by its deadline.
+1. #3328 (merged): a governed run's deadline.
+2. #3332 (merged): the OCI capsule stops itself by its deadline.
 3. #3339 (`fix/cli-sandbox-deadline`), stacked on this PR: the
    `mf run --sandbox` capsule gets the run's deadline.
-4. `fix/nested-run-deadline-bounds`, stacked on this PR: the final
+4. #3434 (`fix/nested-run-deadline-bounds`), stacked on this PR: the final
    combine and landing, and a local child's acquisition, end by the
    deadline (threads 5056761050 and 5056761081).
 5. N11 §2.2; N11 §12 N11.CP.2 (time bounds).

@@ -99,7 +99,8 @@ they should, without new review churn.
 - #1037, #1039: scope-bound verdict this narrows.
 - #2674: shared curator/reviewer path matching.
 - Follow-up: option (c). Separately, a reviewer reply of `:approved` with a `:blocking` issue still approves, because
-  the phase reads the decision, not the issues.
+  the phase reads the decision, not the issues. Fixed later; see
+  `2026-12-26-claude-gracious-einstein-xk1nba-approval-blocker.md`.
 
 ## Checklist
 
