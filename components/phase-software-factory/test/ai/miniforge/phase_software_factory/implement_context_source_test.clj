@@ -19,9 +19,9 @@
   "Where implement takes its context pack from. A governed run reads its
    files from the capsule either way; the pack gives it the repository
    map, index and search. Its host worktree is a placeholder cut on the
-   host, so implement builds the pack there only when it is at the commit
-   the capsule's clean checkout is at, and uses it only when its files'
-   bytes are the capsule's. The capsule is a fake `:execution/execute-fn`
+   host, so implement builds the pack there only when both are clean at
+   the same commit, uses it only when its files' bytes are the capsule's,
+   and checks both again before reusing it on a later pass. The capsule is a fake `:execution/execute-fn`
    that answers git and the capsule reader's `head -c` script, and the
    host worktree's git a stub of `host-git`; the integration test in
    projects/miniforge reads a real host repository and runs the reader's
@@ -186,7 +186,15 @@
       (is (not (str/blank? (:message (first @logged)))))
       (enter (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
                     :execution/context-source :capsule))
-      (is (= 1 (count @logged)) "a later attempt reuses the decision without a second warning"))))
+      (is (= 1 (count @logged)) "a later attempt reuses the decision without a second warning"))
+    (testing "given a later pass whose cached pack the capsule moved past → a second
+              warning, the capsule recorded, and the pack dropped"
+      (let [entry (enter (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
+                                :execution/context-source :worktree
+                                :execution/pack-context host-pack))]
+        (is (= 2 (count @logged)))
+        (is (= :capsule (:execution/context-source entry)))
+        (is (not (contains? entry :execution/pack-context)))))))
 
 (deftest ^{:stratum 1} test-the-host-git-runs-without-the-hook-s-repository
   (testing "given a git hook's GIT_DIR in the environment → host git runs with
@@ -249,6 +257,30 @@
     (testing "given the same → each probe asked for implement-probes.edn's deadline"
       (is (seq @opts))
       (is (every? #(= (:implement/capsule-git-timeout-ms probes-config/probes) (:timeout-ms %)) @opts)))))
+
+(deftest ^{:stratum 2} test-a-governed-pack-is-checked-again-before-reuse
+  (let [cached #(assoc (governed-ctx "/host/worktree" %)
+                       :execution/pack-context host-pack
+                       :execution/context-source :worktree)]
+    (testing "given a cached pack, the capsule still clean at the host's commit
+              with the same bytes → the pack, not rebuilt"
+      (let [{:keys [task context-source host-pack-built?]}
+            (build-task (cached (capsule (atom []) host-sha "")) host-sha)]
+        (is (= :worktree context-source))
+        (is (not host-pack-built?))
+        (is (every? some? (pack-fields task)))))
+    (testing "given a cached pack after an earlier pass committed in the capsule → the capsule, no pack"
+      (let [{:keys [task context-source host-pack-built?]}
+            (build-task (cached (capsule (atom []) task-a-sha "")) host-sha)]
+        (is (= :capsule context-source))
+        (is (not host-pack-built?))
+        (is (= [nil nil nil] (pack-fields task)))))
+    (testing "given a cached pack and the capsule clean at the host's commit with
+              its file's bytes changed → the capsule, no pack"
+      (let [{:keys [task context-source]}
+            (build-task (cached (capsule (atom []) host-sha "" :blobs blob-changed)) host-sha)]
+        (is (= :capsule context-source))
+        (is (= [nil nil nil] (pack-fields task)))))))
 
 (deftest ^{:stratum 2} test-a-pack-whose-files-differ-from-the-capsule-s-is-not-used
   (let [calls (atom [])

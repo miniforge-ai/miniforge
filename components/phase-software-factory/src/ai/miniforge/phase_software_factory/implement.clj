@@ -69,16 +69,20 @@
         cached-pack (get-in ctx [:execution/pack-context])
         governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
         ;; Decided once, when the pack is first built, and carried with it.
-        eligible (or (get ctx :execution/context-source)
-                     (when-not cached-pack (impl-context/context-source ctx worktree-path)))
+        ;; A governed run decides again before reusing it: an earlier pass,
+        ;; a review repair's, can have committed in the capsule since.
+        eligible (if (and governed? cached-pack)
+                   (impl-context/context-source ctx worktree-path)
+                   (or (get ctx :execution/context-source)
+                       (when-not cached-pack (impl-context/context-source ctx worktree-path))))
         built (when (and (not cached-pack) (= :worktree eligible))
                 (impl-context/build-context-pack worktree-path files-in-scope))
-        ;; A governed run's host pack is used only when its files' bytes are
-        ;; the capsule's.
-        pack-ctx (or cached-pack
-                     (when (and built (or (not governed?)
-                                          (impl-context/pack-matches-capsule? ctx worktree-path built)))
-                       built))
+        ;; A governed run's host pack, built or reused, is used only when its
+        ;; files' bytes are the capsule's.
+        candidate (or (when-not (= :capsule eligible) cached-pack) built)
+        pack-ctx (when (and candidate (or (not governed?)
+                                          (impl-context/pack-matches-capsule? ctx worktree-path candidate)))
+                   candidate)
         ;; A governed run reads its files from the capsule either way; with
         ;; no pack it has no repository map, index or search.
         context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
@@ -395,7 +399,7 @@
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
         {:keys [task rules-manifest codex-outcome context-source]} (build-implement-task ctx)
-        _ (when (and (= :capsule context-source) (not (get ctx :execution/context-source)))
+        _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
             (log/warn logger :implement :implement/context-from-capsule
                       {:message (messages/t :implement/context-from-capsule)}))
         ;; Cache loaded files and context pack for subsequent retries
@@ -407,8 +411,11 @@
               (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
               (not (get-in ctx [:execution/cached-files]))
               (assoc-in [:execution/cached-files] (:task/existing-files task))
-              (and context-source (not (get ctx :execution/context-source)))
+              (and context-source (not= context-source (get ctx :execution/context-source)))
               (assoc :execution/context-source context-source)
+              ;; A governed pack that no longer matches the capsule is dropped.
+              (= :capsule context-source)
+              (dissoc :execution/pack-context)
               (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
               (assoc-in [:execution/pack-context]
                         (context-pack/->pack-context
