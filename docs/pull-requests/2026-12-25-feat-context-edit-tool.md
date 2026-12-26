@@ -85,13 +85,13 @@ paths found this.
 3. Under Cursor, which has no per-call hook, `context_write` can already change
    the session's own config files (#2936). `context_edit` reaches the same
    files and no others.
-4. On main, a Claude or Cursor session on the host starts a server that reads
-   the source root and writes the worktree. There, a changed file shows its old
-   text when it is read by a name the session has not used before, as after
-   `context_write` on main. #3433 starts the server on the worktree for every
-   backend, and this PR merges after it. An earlier version of this PR handled
-   links that exist in only one of the two checkouts. That code is removed: with
-   one checkout those cases do not arise.
+4. Codex gets neither write tool. Miniforge gives it the server and the list of
+   allowed tools on the command line. The session also writes a server entry
+   without such a list to `.codex/config.toml`, but Codex does not load it: it
+   reads that file only in a project its user has trusted, and miniforge runs
+   Codex with `--ignore-user-config`, which skips the setting. Checked with
+   codex-cli 0.179.0 in a repository marked trusted: with that flag the file's
+   server does not start, and without it the server does.
 
 ## Testing Plan
 
@@ -104,16 +104,22 @@ paths found this.
 2. `tool_policy_test`, `artifact_session_test`, `claude_hook_settings_test`,
    `hook_eval_test` and `codex_session_integration_test`: the reviewer and
    Codex sessions do not get the tool, and the hook refuses a protected path.
-3. Under Babashka the context server's tests pass (70 tests, 310 assertions), and
+3. `context_read_root_integration_test`: with the source root and the worktree
+   apart, a change made by `context_edit` or `context_write` is what each
+   backend's server then reads, by a name the session has not used before, and
+   finds with a search. This runs on #3433, which main now has.
+4. Under Babashka the context server's tests pass (70 tests, 310 assertions), and
    so do the agent's session, policy and implementer tests with `hook_eval_test`
-   (262 tests, 1452 assertions), except one. It is in
+   (276 tests, 1499 assertions), except one. It is in
    `artifact_session_error_test`, which this PR does not change, and it fails
    there on main's code too. CI runs all of them on the JVM.
-4. Twenty-three breakages: 22 fail a test. Ten are in `write-through!` and the
+5. Twenty-five breakages: 24 fail a test. Ten are in `write-through!` and the
    search, and thirteen in the write checks, the edit's registration and the
-   roles that get it. One, accepting an empty `old_string`, makes the test run loop without
-   end.
-5. Not yet checked: whether an implementer picks the tool in a real run. The
+   roles that get it. Two are for the combined test: servers that read the
+   source root, and a change that reaches the cache but not the file. The one
+   that fails no test, accepting an empty `old_string`, makes the test run loop
+   without end.
+6. Not yet checked: whether an implementer picks the tool in a real run. The
    next dogfood run shows it.
 
 ## Deployment Plan
@@ -124,7 +130,7 @@ None. A session that starts after the merge has the tool.
 
 1. #1150 added `context_write`.
 2. #2936 is the open issue about Cursor and protected paths.
-3. #3433 has every host session's server read the worktree.
+3. #3433, merged, has every host session's server read the worktree.
 
 ## Checklist
 
