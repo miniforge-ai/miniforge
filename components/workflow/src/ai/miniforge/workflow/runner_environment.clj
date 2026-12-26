@@ -80,6 +80,17 @@
     (and (:docker registry-config) (seq runtime-config))
     (update :docker merge runtime-config)))
 
+(defn ^{:stratum 0} with-probe-deadline
+  "Give the registry's :docker and :kubernetes slots DEADLINE-MS, a
+   governed run's deadline or nil, so the probes that pick and check its
+   capsule executor end by then (N11 §2.2)."
+  [registry-config deadline-ms]
+  (reduce (fn [config slot]
+            (cond-> config
+              (and deadline-ms (get config slot)) (assoc-in [slot :deadline-ms] deadline-ms)))
+          registry-config
+          [:docker :kubernetes]))
+
 (defn ^{:stratum 0} select-capsule-executor
   "Select executor for mode; rejects worktree fallback in governed mode (N11 §7.4)."
   [registry mode {:keys [select-exec executor-type]}]
@@ -575,20 +586,27 @@
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace event-stream run-id]}]
+                       runtime-config resume-workspace deadline-ms event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
           (let [fns      (dag-executor-fns)
-                config   (with-runtime-config (registry-config-for-mode mode executor-config)
-                                              runtime-config)
+                config   (-> (registry-config-for-mode mode executor-config)
+                             (with-runtime-config runtime-config)
+                             (with-probe-deadline (when (= :governed mode) deadline-ms)))
                 registry ((:create-registry fns) config)
                 executor (select-capsule-executor registry mode fns)
                 branch   (or (:branch resume-workspace) branch)
                 env-config (cond-> {}
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
-                             repo-path (assoc :repo-path repo-path))]
+                             repo-path (assoc :repo-path repo-path)
+                             ;; A governed run's deadline: the capsule's
+                             ;; executor gives it the time left at launch,
+                             ;; so it stops itself by then (N11 §2.2). A
+                             ;; worktree has no keep-alive to bound.
+                             (and deadline-ms (= :governed mode))
+                             (assoc :deadline-ms deadline-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode
                           (when-not executor (runtime-selection-failure registry fns)))]
