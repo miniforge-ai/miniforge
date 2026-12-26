@@ -21,39 +21,50 @@ this one uses it.
    `https://<host>/<owner>/<repo>`, with an optional `.git`, gives no
    `:repository`.
 3. The config check before a credentialed command (`config-checked-exec`)
-   lists the config of the recorded workspace, wherever the command
-   runs. With no workspace recorded, it lists where the command runs, as
-   before.
+   reads the config of the workspace and of the directory the command
+   runs in. It lists the recorded workspace's config, then, when the
+   command runs elsewhere, that directory's, and refuses the command if
+   either listing refuses. A directory in no repository, whose listing
+   has nothing in a scope the capsule can write, passes
+   (`outside-repository?`); a repository there, such as one nested in
+   the workspace, is checked as the workspace is. With no workspace recorded, it lists where the command
+   runs, as before.
 
 ## Motivation
 
 In an OCI capsule the task's code writes the workspace. Release's gh
 commands will run outside it, in a directory with no repository, so the
 repository has to come from the executor. The config check must still
-list the workspace's config for a credentialed command run elsewhere.
+list the workspace's config for a credentialed command run elsewhere,
+and the config of the directory the command runs in.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
 | `oci_cli.clj` | Acquire's metadata gains `:gh/outside-workspace?` and `:repository`; `execute!` passes the recorded workdir to the config check. |
-| `oci_cli/capsule_git.clj` | New `remote-repository`; `recorded-remote` and `config-checked-exec` take the workdir; `workspace-exec-fn` passes its own. |
-| `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir. |
-| `oci_cli_capsule_config_test.clj` | New `test-the-listing-runs-in-the-workspace-wherever-the-command-runs`; the listing-opts test uses the new arity. |
+| `oci_cli/capsule_git.clj` | New `remote-repository`; `recorded-remote` and `config-checked-exec` take the workdir; `config-checked-exec` also lists the command's own directory when that differs; `workspace-exec-fn` passes its own. |
+| `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir; new `writable`, and `outside-repository?`, true for a listing with nothing in a scope the capsule can write. |
+| `oci_cli_capsule_config_test.clj` | New `test-the-config-is-checked-in-the-workspace-and-where-the-command-runs`; the listing-opts test uses the new arity. |
 | `oci_cli_security_gate_test.clj` | New `test-an-acquire-says-gh-runs-outside-the-workspace-against-its-repository` and `test-a-recorded-remote-names-its-repository-in-gh-s-form`; the recorded-remote test expects the workdir. |
-| `capsule_config_integration_test.clj` | The recorded remote carries the workdir, as acquire records it. |
+| `capsule_config_integration_test.clj` | The recorded remote carries the workdir, as acquire records it; a command in a directory in no repository runs, and one in a nested repository that sets a key outside the allowlist is refused. |
 
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`).
 
-1. New tests: the listing runs in the recorded workdir while the
-   command runs in its own, and where the command runs with none
-   recorded; acquire's metadata with and without a repo URL;
+1. New tests: a command in a nested repository that sets a key outside
+   the allowlist, or sets no origin, is refused after the workspace's
+   listing and the nested one's; a command in the workspace gets one
+   listing and runs; a command in a directory in no repository gets
+   both listings and runs; with no workspace recorded, one listing runs
+   where the command runs; acquire's metadata with and without a repo URL;
    `remote-repository` for accepted and refused URLs.
 2. The dag-executor namespaces this touches and their neighbours, and
-   the Podman project test of the config check.
+   the Podman project test of the config check, which now also runs a
+   command in a directory in no repository and one in a nested
+   repository.
 3. Mutants, each run and restored in one JVM.
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.

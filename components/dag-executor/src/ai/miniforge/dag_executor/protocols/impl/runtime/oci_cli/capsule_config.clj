@@ -20,10 +20,12 @@
    OCI capsule. Untrusted code in the capsule writes the workspace's
    .git/config, and git reads it while the credential is in its
    environment. Before such a command, the executor lists that config
-   (`listing-argv`, run with `listing-opts`) and refuses the command when
-   a scope the capsule can write sets a key outside the allowlist, or
-   origin is not the URL the workspace was cloned from
-   (`workspace-config-failure`). A command whose env would make git read
+   (`listing-argv`, run with `listing-opts`), and the config of the
+   directory the command runs in when that is elsewhere. It refuses the
+   command when a scope the capsule can write sets a key outside the
+   allowlist, or origin is not the URL the workspace was cloned from
+   (`workspace-config-failure`); a directory in no repository passes
+   (`outside-repository?`). A command whose env would make git read
    another repository or system config than the listing does is refused
    before it (`selector-env-failure`). The command then runs with
    `locked-env`. The allowlist and the locks are data, in
@@ -59,6 +61,12 @@
                           (partition 2 body))]
         (when (every? #(and (seq (:scope %)) (seq (:key %))) entries)
           entries)))))
+
+(defn ^{:stratum 0} writable
+  "The entries of ENTRIES, a parsed listing, in a scope the capsule can
+   write: any but RULES' :trusted-scopes."
+  [{:keys [trusted-scopes]} entries]
+  (remove #(contains? trusted-scopes (:scope %)) entries))
 
 (defn ^{:stratum 0} allowed-key?
   "True when key K may be set in a scope the capsule can write: one of
@@ -106,11 +114,9 @@
 
 (defn ^{:stratum 0} listing-opts
   "execute! opts for `listing-argv` before a command with OPTS: WORKDIR,
-   the capsule's workspace, OPTS' :timeout-ms, and the config file's :env.
-   The listing reads the workspace's config wherever the command runs: in
-   the workspace, or in a directory with no repository, as release's gh
-   commands are. Not the command's own :env, which may hold the
-   credential."
+   the directory to list the config of (the capsule's workspace, or where
+   the command runs), OPTS' :timeout-ms, and the config file's :env. Not
+   the command's own :env, which may hold the credential."
   [opts workdir]
   (assoc (select-keys opts [:timeout-ms]) :workdir workdir :env (:env @rules)))
 
@@ -123,12 +129,11 @@
    remote.origin.url unless it is set once, to CLONE-URL ({:key
    \"remote.origin.url\"} when none is set); and a branch.<name>.remote
    other than :branch-remote."
-  [{:keys [trusted-scopes branch-remote] :as rules} entries clone-url]
-  (let [named    #(select-keys % [:scope :key])
-        origins  (filter #(= "remote.origin.url" (:key %)) entries)
-        writable (remove #(contains? trusted-scopes (:scope %)) entries)]
+  [{:keys [branch-remote] :as rules} entries clone-url]
+  (let [named   #(select-keys % [:scope :key])
+        origins (filter #(= "remote.origin.url" (:key %)) entries)]
     (distinct
-     (concat (map named (remove #(allowed-key? rules (:key %)) writable))
+     (concat (map named (remove #(allowed-key? rules (:key %)) (writable rules entries)))
              (cond
                (= [clone-url] (map :value origins)) []
                (seq origins)                        (map named origins)
@@ -136,6 +141,17 @@
              (map named (filter #(and (re-matches #"branch\..+\.remote" (:key %))
                                       (not= branch-remote (:value %)))
                                 entries))))))
+
+(defn ^{:stratum 1} outside-repository?
+  "True when LISTED, `listing-argv`'s execute! result in a directory other
+   than the workspace, exited 0 and lists nothing in a scope the capsule
+   can write (`writable`): that directory is in no repository, and a
+   command there reads no config the capsule wrote. A stopped listing
+   exits 124 or 130."
+  [listed]
+  (let [{:keys [exit-code stdout]} (:data listed)
+        entries (when (= 0 exit-code) (parse-listing stdout))]
+    (boolean (and entries (empty? (writable @rules entries))))))
 
 (defn ^{:stratum 1} lock-entries
   "The [key value] git config entries a command with a credential runs

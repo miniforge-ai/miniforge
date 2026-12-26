@@ -24,7 +24,8 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
-    :refer [listing-argv listing-opts locked-env selector-env-failure workspace-config-failure]]
+    :refer [listing-argv listing-opts locked-env outside-repository? selector-env-failure
+            workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
@@ -43,15 +44,22 @@
    workspace's git config pass. An env naming another repository or
    system config (`selector-env-failure`) is refused before anything
    runs. Then `listing-argv` runs in WORKDIR, the capsule's workspace,
-   whatever OPTS' :workdir (`listing-opts`: OPTS' deadline, not its env),
-   and a refusal (`workspace-config-failure` for CLONE-URL) is returned in
-   place of the command. The command runs with `locked-env`, after GIT-COUNT (a delay
-   of the container's own entry count) when OPTS' env has no count.
+   and in OPTS' :workdir when that differs (`listing-opts`: OPTS'
+   deadline, not its env), and a refusal from either
+   (`workspace-config-failure` for CLONE-URL) is returned in place of the
+   command. The second passes as well when that directory is in no
+   repository (`outside-repository?`). The command runs with
+   `locked-env`, after GIT-COUNT (a delay of the container's own entry
+   count) when OPTS' env has no count.
    execute!'s credentialed commands and persist and restore's network
    commands (`workspace-exec-fn`) both run through it."
   [exec! command opts workdir clone-url git-count]
   (or (selector-env-failure (:env opts))
       (workspace-config-failure (exec! listing-argv (listing-opts opts workdir)) clone-url)
+      (when (not= workdir (:workdir opts))
+        (let [listed (exec! listing-argv (listing-opts opts (:workdir opts)))]
+          (when-not (outside-repository? listed)
+            (workspace-config-failure listed clone-url))))
       (exec! command (update opts :env locked-env clone-url git-count))))
 
 (defn ^{:stratum 0} workspace-opts

@@ -312,23 +312,47 @@
       (is (= :selector-env (get-in r [:error :data :reason])))
       (is (empty? execs)))))
 
-(deftest ^{:stratum 2} test-the-listing-runs-in-the-workspace-wherever-the-command-runs
-  (testing "given a credentialed command run outside the workspace → the listing runs in the
-            workspace the remote was recorded with, and the command in its own directory"
-    (let [execs (atom [])
-          gh    ["gh" "pr" "list"]]
-      (with-redefs [oci-ctr/container-git-count (fn [_ _ _] 0)
-                    oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
-                                                  (swap! execs conj [cmd (:workdir o)])
-                                                  (if (= cc/listing-argv cmd) (listed cloned) (result/ok {:exit-code 0})))]
-        (proto/execute! (recorded-remote-executor {:workdir "/workspace/task"}) "c1" gh
-                        {:workdir "/tmp/mf-gh.x" :credential-env? true :env {"GH_TOKEN" planted}})
-        (is (= [[cc/listing-argv "/workspace/task"] [gh "/tmp/mf-gh.x"]] @execs))
-        (reset! execs [])
-        (testing "and given a recorded remote with no workdir → the listing runs where the command runs"
-          (proto/execute! (recorded-remote-executor) "c1" gh
-                          {:workdir "/tmp/mf-gh.x" :credential-env? true :env {"GH_TOKEN" planted}})
-          (is (= [[cc/listing-argv "/tmp/mf-gh.x"] [gh "/tmp/mf-gh.x"]] @execs)))))))
+(deftest ^{:stratum 2} test-the-config-is-checked-in-the-workspace-and-where-the-command-runs
+  (let [workspace "/workspace/task"
+        nested    "/workspace/task/vendor/lib"
+        fresh     "/tmp/mf-gh.x"
+        no-repo   [["system" "credential.helper" "store"] ["command" "safe.directory" "/workspace"]]
+        run-in    (fn [executor listings workdir]
+                    (let [execs (atom [])]
+                      (with-redefs [oci-ctr/container-git-count (fn [_ _ _] 0)
+                                    oci-ctr/exec-in-container
+                                    (fn [_d _id cmd o _started]
+                                      (swap! execs conj [cmd (:workdir o)])
+                                      (if (= cc/listing-argv cmd)
+                                        (listed (get listings (:workdir o)))
+                                        (result/ok {:exit-code 0})))]
+                        [(proto/execute! executor "c1" command
+                                         {:workdir workdir :credential-env? true :env {"GH_TOKEN" planted}})
+                         @execs])))
+        recorded  (recorded-remote-executor {:workdir workspace})]
+    (testing "given a command in a nested repository that sets a key outside the allowlist → refused,
+              naming it, after the workspace's listing and the nested one's, and the command did not run"
+      (let [[r execs] (run-in recorded {workspace cloned nested (conj cloned ["local" "core.hookspath" planted])}
+                              nested)]
+        (is (= [{:scope "local" :key "core.hookspath"}] (get-in r [:error :data :findings])))
+        (is (= [[cc/listing-argv workspace] [cc/listing-argv nested]] execs))))
+    (testing "given a nested repository whose origin is not set → refused"
+      (let [[r] (run-in recorded {workspace cloned nested (remove #(= "remote.origin.url" (second %)) cloned)}
+                        nested)]
+        (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])))))
+    (testing "given a command in the workspace → one listing, and the command runs"
+      (let [[r execs] (run-in recorded {workspace cloned} workspace)]
+        (is (result/ok? r))
+        (is (= [[cc/listing-argv workspace] [command workspace]] execs))))
+    (testing "given a command in a directory in no repository → both listings pass, and the command
+              runs there; the workspace's own check refuses that listing, which sets no origin"
+      (let [[r execs] (run-in recorded {workspace cloned fresh no-repo} fresh)]
+        (is (result/ok? r))
+        (is (= [[cc/listing-argv workspace] [cc/listing-argv fresh] [command fresh]] execs))
+        (is (result/err? (cc/workspace-config-failure (listed no-repo) recorded-clone-url)))))
+    (testing "given a recorded remote with no workdir → one listing, where the command runs"
+      (let [[_ execs] (run-in (recorded-remote-executor) {fresh cloned} fresh)]
+        (is (= [[cc/listing-argv fresh] [command fresh]] execs))))))
 
 (deftest ^{:stratum 2} test-each-config-a-credential-must-not-run-with-refuses-the-command
   (testing "given each entry outside the allowlist in a scope the capsule can write → refused, naming its scope and key"
