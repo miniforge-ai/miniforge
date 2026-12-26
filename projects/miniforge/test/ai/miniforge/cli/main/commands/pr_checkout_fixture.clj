@@ -18,7 +18,8 @@
 (ns ai.miniforge.cli.main.commands.pr-checkout-fixture
   "Local repositories for the PR checkout tests: a bare origin that holds a
    PR's head, and a clone of it whose `core.hooksPath` is a directory that
-   holds a hook and that the PR adds hooks to."
+   holds a hook and that the PR adds hooks to. The clone's origin has a
+   github.com URL, and its ssh command serves that from the local one."
   (:require
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -31,7 +32,7 @@
   "feature/hooks")
 
 (def ^{:stratum 0} pr-7
-  "The PR, as `parse-pr-url` gives it. Its origin is at `o/r.git`."
+  "The PR, as `parse-pr-url` gives it."
   {:owner "o" :repo "r" :number 7})
 
 (defn ^{:stratum 0} git
@@ -41,15 +42,19 @@
   (str/trim (:out (apply process/shell {:dir dir :out :string :err :string}
                          "git" "-c" "core.hooksPath=/dev/null" args))))
 
-(defn- ^{:stratum 0} write-hook!
-  "Write an executable git hook `name` in `dir` that creates `marker`."
-  [dir name marker]
-  (let [hook (fs/path dir ".githooks" name)]
-    (fs/create-dirs (fs/parent hook))
-    (spit (str hook) (str "#!/bin/sh\ntouch '" marker "'\n"))
-    (fs/set-posix-file-permissions hook "rwxr-xr-x")))
+(defn- ^{:stratum 0} write-script!
+  "Write an executable shell script at `path` that runs `line`."
+  [path line]
+  (fs/create-dirs (fs/parent path))
+  (spit (str path) (str "#!/bin/sh\n" line "\n"))
+  (fs/set-posix-file-permissions path "rwxr-xr-x"))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} write-hook!
+  "Write a git hook `name` in `dir` that creates `marker`."
+  [dir name marker]
+  (write-script! (fs/path dir ".githooks" name) (str "touch '" marker "'")))
 
 (defn ^{:stratum 1} commit!
   "Write `text` to `dir`'s notes.txt, commit everything, and return the commit."
@@ -70,7 +75,8 @@
   [f]
   (let [root   (str (fs/create-temp-dir {:prefix "pr-checkout"}))
         path   #(str (fs/path root %))
-        origin (path "o/r.git") author (path "author") clone (path "clone") marker (path "hook-ran")]
+        origin (path "o/r.git") author (path "author") clone (path "clone") marker (path "hook-ran")
+        ssh    (path "ssh")]
     (try
       (git root "init" "-q" "--bare" "-b" "main" origin)
       (git root "init" "-q" "-b" "main" author)
@@ -78,10 +84,12 @@
       (write-hook! author "reference-transaction" marker)
       (let [base (commit! author "base")
             _    (git author "push" "-q" "origin" "main")
-            _    (git root "clone" "-q" origin clone)
+            _    (write-script! ssh (str "cd '" root "' && eval \"git ${2#git-}\""))
+            _    (git root "clone" "-q" "-c" (str "core.sshCommand='" ssh "'") "-c" "ssh.variant=simple"
+                      "git@github.com:o/r.git" clone)
             _    (run! #(write-hook! author % marker) ["post-checkout" "post-merge" "pre-push"])
             head (commit! author "head")]
-        (git author "push" "-q" "origin" "HEAD:refs/pull/7/head" (str "HEAD:refs/heads/" head-branch))
+        (git author "push" "-q" "origin" (str "HEAD:refs/heads/" head-branch))
         (git clone "config" "core.hooksPath" ".githooks")
         (f {:origin origin :clone clone :marker marker :base base :head head}))
       (finally (fs/delete-tree root)))))

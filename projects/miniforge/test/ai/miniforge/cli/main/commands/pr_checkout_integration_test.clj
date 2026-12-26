@@ -37,6 +37,11 @@
         result (binding [*err* err] (run))]
     {:result result :printed (str err)}))
 
+(defn- ^{:stratum 0} head-at
+  "The PR's head at `commit`, as `gh-pr-head` gives it."
+  [commit]
+  {:branch head-branch :commit commit :fork? false})
+
 (defn- ^{:stratum 0} state
   "Where `clone` is: its branch, commit, upstream and notes.txt."
   [clone]
@@ -46,57 +51,53 @@
    :notes    (slurp (str (fs/path clone "notes.txt")))})
 
 (deftest ^{:stratum 0} test-a-remote-url-names-its-repository
-  (doseq [url ["https://github.com/o/r.git" "https://github.com/o/r/" "git@github.com:o/r.git"
-               "ssh://git@github.com/o/r" "git@work-account:o/r.git"]]
+  (doseq [url ["https://github.com/o/r.git" "https://GitHub.com/o/r/" "https://user:token@github.com/o/r"
+               "git@github.com:o/r.git" "ssh://git@github.com/o/r" "ssh://git@ssh.github.com:443/o/r.git"]]
     (testing (str "given " url " → o/r")
-      (is (= "o/r" (#'sut/url-repository url))))))
+      (is (= "o/r" (#'sut/github-repository url)))))
+  (doseq [url ["https://gitlab.com/o/r.git" "https://github.com:x@example.com/o/r" "https://github.com.example.com/o/r"
+               "git@work-account:o/r.git" "github.com/o/r" "https://github.com/x/o/r"]]
+    (testing (str "given " url " → nil: not a repository on github.com, or not known to be one")
+      (is (nil? (#'sut/github-repository url))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} checkout
-  "`checkout-pr!` of the PR in `clone`, and what it printed."
-  [clone]
-  (printed-errors #(sut/checkout-pr! clone pr-7 head-branch)))
+  "`checkout-pr!` in `clone` of the PR, whose head gh puts at `commit`, and
+   what it printed."
+  [clone commit]
+  (printed-errors #(sut/checkout-pr! clone pr-7 (head-at commit))))
 
-(deftest ^{:stratum 1} test-gh-answers-questions-about-a-pr
-  (doseq [[ask field out answer]
-          [[sut/gh-pr-cross-repository "isCrossRepository" "true\n" true]
-           [sut/gh-pr-cross-repository "isCrossRepository" "false\n" false]
-           [sut/gh-pr-cross-repository "isCrossRepository" "null\n" nil]
-           [sut/gh-pr-head-branch "headRefName" "feature/hooks\n" "feature/hooks"]
-           [sut/gh-pr-head-branch "headRefName" "\n" nil]]
-          :let [asked (atom nil)]]
-    (testing (str "given gh prints " (pr-str out) " for " field " → " (pr-str answer))
-      (with-redefs [process/sh (fn [& call] (reset! asked call) {:exit 0 :out out :err ""})]
-        (is (= {:result answer :printed ""} (printed-errors #(ask "." pr-7))))
+(deftest ^{:stratum 1} test-gh-tells-where-a-pr-s-head-is
+  (testing "given gh's answer → the head's branch and commit, and whether it is a fork's"
+    (let [asked (atom nil)]
+      (with-redefs [process/sh (fn [& call]
+                                 (reset! asked call)
+                                 {:exit 0 :err "" :out "{\"headRefName\":\"feature/hooks\",\"headRefOid\":\"abc\",\"isCrossRepository\":false}\n"})]
+        (is (= {:result (head-at "abc") :printed ""} (printed-errors #(sut/gh-pr-head "." pr-7))))
         (is (= [{:dir "." :env (release/local-git-env)}
-                "gh" "pr" "view" "7" "--repo" "github.com/o/r" "--json" field "--jq" (str "." field)]
+                "gh" "pr" "view" "7" "--repo" "github.com/o/r" "--json" "headRefName,headRefOid,isCrossRepository"]
                @asked)))))
-  (doseq [ask [sut/gh-pr-cross-repository sut/gh-pr-head-branch]]
-    (testing "given gh fails → nil, and gh's error"
-      (with-redefs [process/sh (constantly {:exit 1 :out "" :err "no such PR"})]
-        (let [{:keys [result printed]} (printed-errors #(ask "." pr-7))]
+  (doseq [[given sh says] [["gh fails" (constantly {:exit 1 :out "" :err "no such PR"}) "no such PR"]
+                           ["gh is not installed" (fn [& _call] (throw (java.io.IOException. "Cannot run program"))) "Cannot run program"]]]
+    (testing (str "given " given " → nil, and the reason")
+      (with-redefs [process/sh sh]
+        (let [{:keys [result printed]} (printed-errors #(sut/gh-pr-head "." pr-7))]
           (is (nil? result))
-          (is (str/includes? printed "no such PR")))))
-    (testing "given gh is not installed → nil, and the reason"
-      (with-redefs [process/sh (fn [& _call] (throw (java.io.IOException. "Cannot run program \"gh\"")))]
-        (let [{:keys [result printed]} (printed-errors #(ask "." pr-7))]
-          (is (nil? result))
-          (is (str/includes? printed "Cannot run program")))))))
+          (is (str/includes? printed says)))))))
 
 (deftest ^{:stratum 1} test-a-checkout-that-is-refused-changes-no-branch
   (with-pr
-    (fn [{:keys [clone marker]}]
-      (doseq [[given config pr branch says]
-              [["no PR of that number on origin" nil (assoc pr-7 :number 99) head-branch "refs/pull/99/head"]
-               ["a branch origin does not have" nil pr-7 "gone" "refs/heads/gone"]
-               ["origin's branch is not at the PR's head" nil pr-7 "main" "not at origin's branch main"]
-               ["a PR of another repository" nil (assoc pr-7 :owner "else") head-branch "not else/r"]
-               ["a push URL of another repository" ["remote.origin.pushurl" "/tmp/else/r.git"] pr-7 head-branch "not o/r"]
-               ["a hook in the repository's config" ["hook.mine.command" "true"] pr-7 head-branch "hook.mine.command"]]]
+    (fn [{:keys [clone marker base head]}]
+      (doseq [[given config pr branch commit says]
+              [["a branch origin does not have" nil pr-7 "gone" head "refs/heads/gone"]
+               ["origin's branch is not at the PR's head" nil pr-7 head-branch base "not at origin's branch"]
+               ["a PR of another repository" nil (assoc pr-7 :owner "else") head-branch head "else/r"]
+               ["a push URL on another host" ["remote.origin.pushurl" "git@gitlab.com:o/r.git"] pr-7 head-branch head "o/r"]
+               ["a hook in the repository's config" ["hook.mine.command" "true"] pr-7 head-branch head "hook.mine.command"]]]
         (testing (str "given " given " → nil, and the reason")
           (when config (apply git clone "config" config))
-          (let [{:keys [result printed]} (printed-errors #(sut/checkout-pr! clone pr branch))]
+          (let [{:keys [result printed]} (printed-errors #(sut/checkout-pr! clone pr {:branch branch :commit commit}))]
             (is (nil? result))
             (is (str/includes? printed says)))
           (is (= "main" (git clone "branch" "--format=%(refname:short)")))
@@ -109,12 +110,12 @@
   (with-pr
     (fn [{:keys [clone marker head]}]
       (testing "given no local branch of the PR's name → it is made at the PR's head, tracks origin's, and no hook runs"
-        (is (= {:result head-branch :printed ""} (checkout clone)))
+        (is (= {:result head-branch :printed ""} (checkout clone head)))
         (is (= {:branch head-branch :commit head :upstream (str "origin/" head-branch) :notes "head"}
                (state clone)))
         (is (not (fs/exists? marker))))
       (testing "given the repository's name in another case → it is the same repository"
-        (is (= head-branch (sut/checkout-pr! clone (assoc pr-7 :owner "O") head-branch)))))))
+        (is (= head-branch (sut/checkout-pr! clone (assoc pr-7 :owner "O") (head-at head))))))))
 
 (deftest ^{:stratum 2} test-a-branch-behind-the-pr-moves-forward
   (doseq [current ["main" head-branch]]
@@ -123,7 +124,7 @@
         (git clone "branch" "--no-track" head-branch base)
         (git clone "checkout" "-q" current)
         (testing (str "given a local branch behind the PR, with " current " checked out → branch and files are the PR's, and no hook runs")
-          (is (= {:result head-branch :printed ""} (checkout clone)))
+          (is (= {:result head-branch :printed ""} (checkout clone head)))
           (is (= {:branch head-branch :commit head :upstream (str "origin/" head-branch) :notes "head"}
                  (state clone)))
           (is (= "" (git clone "status" "--porcelain")))
@@ -136,32 +137,35 @@
         (let [old (git clone "-c" "user.name=t" "-c" "user.email=t@example.com"
                        "commit-tree" "-m" "old head" "HEAD^{tree}")]
           (git clone "update-ref" (str "refs/remotes/origin/" head-branch) old)
-          (is (= {:result head-branch :printed ""} (checkout clone)))
+          (is (= {:result head-branch :printed ""} (checkout clone head)))
           (is (= head (git clone "rev-parse" "HEAD"))))))))
 
 (deftest ^{:stratum 2} test-a-clone-of-one-branch-gets-the-pr-s
   (with-pr
     (fn [{:keys [clone head]}]
-      (testing "given a clone that tracks only main → the PR is checked out, and a pull finds its branch"
+      (testing "given a clone that tracks only main, and maps the PR's branch to one of its own → only the PR's branch is made, and a pull finds origin's"
         (git clone "config" "remote.origin.fetch" "+refs/heads/main:refs/remotes/origin/main")
-        (is (= {:result head-branch :printed ""} (checkout clone)))
+        (git clone "config" "--add" "remote.origin.fetch" (str "+refs/heads/" head-branch ":refs/heads/mapped"))
+        (is (= {:result head-branch :printed ""} (checkout clone head)))
+        (is (= [head-branch "main"] (str/split-lines (git clone "branch" "--format=%(refname:short)"))))
         (is (= head (git clone "rev-parse" "HEAD")))
+        (git clone "config" "--unset" "remote.origin.fetch" "mapped$")
         (git clone "pull" "-q")))))
 
 (deftest ^{:stratum 2} test-work-in-a-local-branch-is-left-alone
   (with-pr
-    (fn [{:keys [clone base]}]
+    (fn [{:keys [clone base head]}]
       (testing "given an edit the PR's files would overwrite → nil, git's error, and the edit is kept"
         (git clone "checkout" "-q" "--no-track" "-b" head-branch base)
         (spit (str (fs/path clone "notes.txt")) "my edit")
-        (let [{:keys [result printed]} (checkout clone)]
+        (let [{:keys [result printed]} (checkout clone head)]
           (is (nil? result))
           (is (str/includes? printed "notes.txt"))
           (is (= "my edit" (slurp (str (fs/path clone "notes.txt")))))))
       (testing "given a local branch with a commit the PR lacks → nil, a message, and the branch still ends at that commit"
         (let [own (commit! clone "own")]
           (git clone "checkout" "-q" "main")
-          (let [{:keys [result printed]} (checkout clone)]
+          (let [{:keys [result printed]} (checkout clone head)]
             (is (nil? result))
             (is (str/includes? printed head-branch))
             (is (= own (git clone "rev-parse" (str "refs/heads/" head-branch))))
@@ -169,19 +173,22 @@
 
 (deftest ^{:stratum 2} test-a-push-updates-the-pr-s-branch-and-runs-no-hook
   (with-pr
-    (fn [{:keys [origin clone marker base]}]
+    (fn [{:keys [origin clone marker base head]}]
       (let [push #(printed-errors (fn [] (sut/push! clone pr-7 head-branch)))]
         (git clone "checkout" "-q" "main")
         (commit! clone "work on main")
-        (checkout clone)
-        (testing "given defaults that name another remote and every branch → only the PR's branch on origin moves, and no hook ran"
+        (checkout clone head)
+        (testing "given defaults that name another remote, every branch and tags → only the PR's branch on origin moves, and no hook ran"
           (git clone "remote" "add" "elsewhere" "/tmp/else/r.git")
           (git clone "config" "remote.pushDefault" "elsewhere")
           (git clone "config" "push.default" "matching")
+          (git clone "config" "push.followTags" "true")
           (let [fix (commit! clone "fix")]
+            (git clone "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "tag.gpgsign=false" "tag" "-m" "mine" "mine")
             (is (= {:result true :printed ""} (push)))
             (is (= fix (git origin "rev-parse" (str "refs/heads/" head-branch))))
             (is (= base (git origin "rev-parse" "refs/heads/main")))
+            (is (= "" (git origin "tag")))
             (is (not (fs/exists? marker)))))
         (testing "given a hook the repository's config gained since → false, and its name"
           (git clone "config" "hook.mine.command" "true")
@@ -198,3 +205,31 @@
           (let [{:keys [result printed]} (printed-errors #(sut/push! (str clone "-gone") pr-7 head-branch))]
             (is (false? result))
             (is (str/includes? printed "clone-gone"))))))))
+
+(deftest ^{:stratum 2} test-a-submodule-is-left-alone
+  (with-pr
+    (fn [{:keys [origin clone]}]
+      (testing "given submodule.recurse, and a PR that moves a submodule → the checkout and the push do not touch it"
+        (let [library (str (fs/path (fs/parent (fs/parent origin)) "library"))
+              module  (str (fs/path clone "module"))
+              _       (git clone "init" "-q" "-b" "main" library)
+              old     (commit! library "old")
+              _       (git clone "clone" "-q" library module)
+              new     (commit! library "new")
+              gitlink #(git clone "update-index" "--add" "--cacheinfo" (str "160000," % ",module"))]
+          (spit (str (fs/path clone ".gitmodules")) (str "[submodule \"module\"]\n\tpath = module\n\turl = " library "\n"))
+          (git clone "config" "submodule.module.url" library)
+          (commit! clone "with a submodule")
+          (gitlink new)
+          (let [head (git clone "-c" "user.name=t" "-c" "user.email=t@example.com"
+                          "commit-tree" "-p" "HEAD" "-m" "newer submodule" (git clone "write-tree"))]
+            (gitlink old)
+            (git clone "push" "-q" "-f" "origin" (str head ":refs/heads/" head-branch))
+            (git clone "config" "submodule.recurse" "true")
+            (is (= {:result head-branch :printed ""} (checkout clone head)))
+            (is (= old (git module "rev-parse" "HEAD")))
+            (is (not (str/includes? (git module "cat-file" "--batch-all-objects" "--batch-check") new))))
+          (commit! module "mine")
+          (commit! clone "my submodule")
+          (is (= {:result true :printed ""} (printed-errors #(sut/push! clone pr-7 head-branch))))
+          (is (= new (git library "rev-parse" "main"))))))))
