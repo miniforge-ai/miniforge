@@ -25,6 +25,9 @@
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
    [ai.miniforge.pr-lifecycle.ci-monitor :as ci-monitor]
    [ai.miniforge.pr-lifecycle.gh-output :as sut]
+   [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
+   [ai.miniforge.pr-lifecycle.github-review-threads :as review-threads]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
@@ -53,6 +56,13 @@
     (is (= 0 (sut/byte-count nil))))
   (testing "given a parser message with no position → no position"
     (is (= {} (sut/parse-position (ex-info "no position here" {})))))
+  (testing "given a quoted source that holds a position, and a byte offset at the end → no position"
+    (is (= {} (sut/parse-position
+               (ex-info "Unrecognized token 'x'\n at [Source: (String)\"line: 9, column: 9]\"; byte offset: #5]" {})))))
+  (testing "given a quoted source that holds a position, and a position at the end → the one at the end"
+    (is (= {:line 1 :column 32}
+           (sut/parse-position
+            (ex-info "Unrecognized token 'x'\n at [Source: (String)\"line: 9, column: 9]\"; line: 1, column: 32]" {})))))
   (testing "given parsed values → their JSON type names"
     (is (= ["object" "array" "string" "number" "boolean" "null"]
            (map sut/json-type [{} [] "s" 1 true nil])))))
@@ -76,9 +86,25 @@
   "A comment list that is not JSON: the parser stops at the marker."
   (str "[[{\"body\": " marker "}]]"))
 
+(def ^{:stratum 1} ^:private not-json-object
+  "A reply object that is not JSON: the parser stops at the marker. The
+   site-8 readers use the lazy parse, which reads a top-level array only
+   as far as it is used, so the fault is reached through a reply whose top
+   level is an object, as GitHub's are for these calls."
+  (str "{\"body\": " marker "}"))
+
 (defn- ^{:stratum 1} mentions-marker?
   [x]
   (str/includes? (pr-str x) marker))
+
+(defn- ^{:stratum 1} at-the-marker?
+  "Whether error `data` puts the parser on line 1 of the one-line `text`, at
+   the marker. Jackson releases differ on the column: some give where the
+   marker starts, others where they stopped reading it, just past its end."
+  [text data]
+  (let [start (inc (str/index-of text marker))]
+    (and (= 1 (:line data))
+         (contains? #{start (+ start (count marker))} (:column data)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -88,7 +114,8 @@
       (let [result (pr-reviews/fetch-comments "/wt" 7)]
         (is (= :gh-output-unparseable (get-in result [:error :code])))
         (is (= (messages/system-t :gh-output/not-json) (get-in result [:error :message])))
-        (is (= {:bytes (count not-json) :line 1 :column 12} (get-in result [:error :data])))
+        (is (= {:bytes (count not-json)} (dissoc (get-in result [:error :data]) :line :column)))
+        (is (at-the-marker? not-json (get-in result [:error :data])))
         (is (not (mentions-marker? result))))))
   (testing "given checks output the parser refuses → the same, from ci-checks"
     (let [result (ci-checks/parse-checks-json not-json)]
@@ -104,14 +131,16 @@
     (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json :err ""})]
       (let [result (review-scheduler/existing-review-shas "/wt" 7)]
         (is (= :json-parse-error (get-in result [:error :code])))
-        (is (= {:bytes (count not-json) :line 1 :column 12} (get-in result [:error :data])))
+        (is (= {:bytes (count not-json)} (dissoc (get-in result [:error :data]) :line :column)))
+        (is (at-the-marker? not-json (get-in result [:error :data])))
         (is (not (mentions-marker? result))))))
   (testing "given a PR lookup the parser refuses → an error naming the PR, size and position, without the text"
     (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json :err ""})]
       (let [result (poller/poll-prs "/wt" [7])]
         (is (= :gh-output-unparseable (get-in result [:error :code])))
-        (is (= {:pr-number 7 :bytes (count not-json) :line 1 :column 12}
-               (get-in result [:error :data])))
+        (is (= {:pr-number 7 :bytes (count not-json)}
+               (dissoc (get-in result [:error :data]) :line :column)))
+        (is (at-the-marker? not-json (get-in result [:error :data])))
         (is (not (mentions-marker? result))))))
   (testing "given a PR lookup whose JSON is not a PR → an error naming the PR and size, without the text"
     (let [reply (str "{\"title\": \"" marker "\"}")]
@@ -213,6 +242,51 @@
         (is (= [{:code :gh-command-failed :message "gh failed"}]
                (map #(get-in % [:data :error]) (filter #(= :ci/poll-failed (:log/event %)) @entries))))
         (is (not (mentions-marker? @entries)))))))
+
+(deftest ^{:stratum 2} test-github-replies-the-parser-refuses-are-described-not-quoted
+  (let [size {:bytes (count not-json-object)}]
+    (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json-object :err ""})]
+      (testing "given a GraphQL reply the parser refuses → its size and position, without the text"
+        (let [result (github/graphql-query "query { viewer { login } }" "/wt")]
+          (is (= :json-parse-error (get-in result [:error :code])))
+          (is (= size (dissoc (get-in result [:error :data]) :line :column)))
+          (is (at-the-marker? not-json-object (get-in result [:error :data])))
+          (is (not (mentions-marker? result)))))
+      (testing "given a comment reply's response the parser refuses → its size and position, without the text"
+        (let [result (github/reply-to-comment "/wt" 7 42 "Fixed")]
+          (is (= :json-parse-error (get-in result [:error :code])))
+          (is (= size (dissoc (get-in result [:error :data]) :line :column)))
+          (is (at-the-marker? not-json-object (get-in result [:error :data])))
+          (is (not (mentions-marker? result)))))
+      (testing "given a posted review's response the parser refuses → its size and position, without the text"
+        (let [result (github/post-review! "/wt" 7 "abc123" "Summary" [])]
+          (is (= :json-parse-error (get-in result [:error :code])))
+          (is (= size (dissoc (get-in result [:error :data]) :line :column)))
+          (is (at-the-marker? not-json-object (get-in result [:error :data])))
+          (is (not (mentions-marker? result))))))
+    (testing "given a review comment lookup the parser refuses → its size and position, without the text"
+      (let [run-command (fn [args _worktree-path]
+                          (dag/ok {:output (if (= "git" (first args))
+                                             "https://github.com/acme/app.git"
+                                             not-json-object)}))
+            graphql-query (fn [& _] (dag/err :graphql-not-expected "the lookup stops at the root comment"))
+            result (review-threads/get-thread-id run-command graphql-query "/wt" 7 42)]
+        (is (= :json-parse-error (get-in result [:error :code])))
+        (is (= size (dissoc (get-in result [:error :data]) :line :column)))
+        (is (at-the-marker? not-json-object (get-in result [:error :data])))
+        (is (not (mentions-marker? result)))))))
+
+(deftest ^{:stratum 2} test-a-failed-reply-is-logged-without-the-output
+  (testing "given a comment reply's response the parser refuses → neither the error nor the warn holds the text"
+    (let [[logger entries] (log/collecting-logger {:min-level :trace})]
+      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json-object :err ""})]
+        (let [result (conversation/link-fix-pr-to-comment "/wt" 7 42 9 logger)]
+          (is (= :reply-failed (get-in result [:error :code])))
+          (is (not (mentions-marker? result)))))
+      (is (= [:json-parse-error]
+             (map #(get-in % [:data :error :code])
+                  (filter #(= :github/reply-failed (:log/event %)) @entries))))
+      (is (not (mentions-marker? @entries))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -47,11 +47,15 @@
     :else "other"))
 
 (defn ^{:stratum 0} parse-position
-  "{:line :column} where the JSON parser stopped, read from the digits at
-   the end of its message (`line: N, column: M]`), or {} when the message
-   has none. Only the two numbers are kept."
+  "{:line :column} where the JSON parser stopped, or {} when its message
+   does not end with a position. Only the two numbers at the very end are
+   read. Jackson ends the message with `line: N, column: M]`, after any
+   `[Source: ...]` part, and releases before 2.16 quote the input there.
+   Babashka, where pr-poller also loads, cannot call the exception's
+   `getLocation`, so the message's last characters are the one source of
+   the position that both runtimes share."
   [e]
-  (if-let [[_ line column] (last (re-seq #"line: (\d+), column: (\d+)\]" (str (ex-message e))))]
+  (if-let [[_ line column] (re-find #"line: (\d+), column: (\d+)\]\z" (str (ex-message e)))]
     {:line (parse-long line) :column (parse-long column)}
     {}))
 

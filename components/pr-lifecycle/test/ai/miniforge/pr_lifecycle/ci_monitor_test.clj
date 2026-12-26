@@ -236,7 +236,10 @@
       (let [result (checks/get-pr-checks "/tmp/repo" 42)]
         (is (dag/err? result))
         (is (= :gh-output-unparseable (get-in result [:error :code])))
-        (is (= {:bytes 25 :line 1 :column 1} (get-in result [:error :data])))))))
+        (is (= {:bytes 25 :line 1} (dissoc (get-in result [:error :data]) :column)))
+        ;; Jackson releases differ: some give where the bad token `not`
+        ;; starts, others where they stopped reading it.
+        (is (contains? #{1 4} (get-in result [:error :data :column])))))))
 
 (deftest ^{:stratum 0} get-pr-checks-failure-propagates-test
   (testing "get-pr-checks propagates error when gh command fails"

@@ -24,11 +24,13 @@ error's code and message.
    and its `:poller/fetch-failed` warn logged `:error (:error result)`
    whole. So the PR's comment and review text, of any size, went into the
    log entry.
-2. The parse failure's message was `(ex-message e)`. The dev and test
-   classpath resolves jackson-core 2.21.2, under cheshire 5.13.0. Since
-   Jackson 2.16, `INCLUDE_SOURCE_IN_LOCATION` is off by default, so the
-   location reads `[Source: REDACTED ...]`. The message still quotes the
-   token the parser refused. For `[[{"body": X}]]` it begins
+2. The parse failure's message was `(ex-message e)`. jackson-core comes
+   from datalevin's jsonista, which supersedes cheshire 5.13.0's 2.17.0.
+   The dev classpath resolves 2.21.2, and the miniforge project, which the
+   CLI is built from, resolves 2.18.2. Since Jackson 2.16,
+   `INCLUDE_SOURCE_IN_LOCATION` is off by default, so on both the location
+   reads `[Source: REDACTED ...]`. The message still quotes the token the
+   parser refused. For `[[{"body": X}]]` it begins
    `Unrecognized token 'X'`, so the message can carry review text too.
 3. The same parser message was the whole message of six `:json-parse-error`
    errors, two of which reach a log, and of the lookup error of
@@ -38,8 +40,12 @@ error's code and message.
 
 1. New namespace `gh-output`, which describes output without quoting it:
    1. `byte-count`, `json-type` (object, array, string, number, boolean,
-      null) and `parse-position`, which keeps only the line and column digits
-      at the end of the parser's message.
+      null) and `parse-position`, which reads only the line and column
+      digits that end the parser's message. They come after any
+      `[Source: ...]` part, where releases before 2.16 quote the input, so
+      nothing in the input can supply them. Babashka, where pr-poller also
+      loads, cannot call the exception's `getLocation`, so the message's
+      end is the one source of the position that both runtimes share.
    2. `page-fault`: for `--paginate --slurp` output, the first page that is
       not a list (`{:page i :found type}`) or the first item that is not a
       valid comment (`{:page i :item j :found type}`).
@@ -148,7 +154,8 @@ error's code and message.
       two resolution warns): the code, and GitHub's error list as the
       message and as data.
 5. `ci_monitor_test`'s unparseable-output test asserted `:raw` in the error
-   data. It now asserts the data is `{:bytes 25 :line 1 :column 1}`, and is
+   data. It now asserts the data is `{:bytes 25 :line 1}` with column 1 or
+   4 (item 7), and is
    renamed `test-unparseable-checks-output-is-an-error-not-no-checks`, with
    a "given … → …" description (testing/standards.mdc).
 6. Known limits. In `poll-prs`, a `throw+` of a value that is not a
@@ -157,21 +164,26 @@ error's code and message.
    `:poller/unusable-pr-reply`, not thrown on. Nothing in the reply's read
    throws such a value today: the parse throws Jackson's `IOException`s,
    and `schema/validate` throws `ex-info`.
+7. Jackson releases put the column in different places. 2.21.2, on the dev
+   classpath, gives where the bad token starts. 2.18.2, on the project's,
+   gives where it stopped reading, just past the token's end. The tests
+   accept either and check the rest of the data exactly.
 
 ## Testing Plan
 
-1. New `gh_output_test.clj`, six tests. Each uses a marker string,
+1. New `gh_output_test.clj`, eight tests. Each uses a marker string,
    `SecretReviewText7f3a`, in place of review text:
    1. Comments the parser refuses give `:gh-output-unparseable` with the
-      catalog message and `{:bytes 34 :line 1 :column 12}`. Checks output
+      catalog message, `{:bytes 34}` and line 1 with a column at the marker
+      (Changes in Detail, item 7). Checks output
       gives the same from ci-checks. A PR list gives `:json-parse-error`
       with `:bytes`. A PR lookup through `poll-prs` gives
       `:gh-output-unparseable` with
-      `{:pr-number 7 :bytes 34 :line 1 :column 12}`, and one whose JSON
+      `{:pr-number 7 :bytes 34}` and the same position, and one whose JSON
       holds the marker as a title but is not a PR gives
       `:poller/unusable-pr-reply` with `{:pr-number 7 :bytes}`. Review
       pages the parser refuses give `:json-parse-error` with
-      `{:bytes 34 :line 1 :column 12}` from `existing-review-shas`. None of
+      `{:bytes 34}` and the same position from `existing-review-shas`. None of
       the six errors contains the marker.
    2. JSON of the wrong shape names where and what: a page that is an
       object (`{:page 1 :found "object"}`), a page item that is a string
@@ -192,23 +204,43 @@ error's code and message.
       captured log entry contains the marker.
    4. When an error carries the marker in its data, review-monitor's and
       ci-monitor's warns log the code and message only, without the marker.
-   5. The helpers: UTF-8 byte length, no position from a message without
+   5. The helpers: UTF-8 byte length, only the position at the end of a
+      message whose quoted source holds another, no position from a
+      message that ends with a byte offset, no position from a message without
       one, and the JSON type names.
    6. `poll-prs` throws on an Error raised while reading a reply, and an
       interrupt with the thread's flag set.
+   7. Site 8: `graphql-query`, `reply-to-comment`, `post-review!` and
+      `get-thread-id`, which reads the root comment through
+      `parse-review-comment-root-id`, each given a reply the parser
+      refuses, give `:json-parse-error` with the catalog message and
+      `{:bytes 30}` and line 1 with a column at the marker, without the
+      marker. The reply's top
+      level is an object, as GitHub's are for these calls. These readers
+      use the lazy parse, which reads a top-level array only as far as it
+      is used, so an array does not reach the parse failure.
+   8. `github-conversation/link-fix-pr-to-comment` given such a reply
+      returns `:reply-failed`, and its `:github/reply-failed` warn carries
+      `:json-parse-error`. Neither holds the marker.
 2. `ci_monitor_test`'s unparseable-output test now expects
-   `{:bytes 25 :line 1 :column 1}`. `pr_poller_test`'s poll-prs test, from
-   #3341, now checks that an unreadable reply's data names PR 2 and holds
+   `{:bytes 25 :line 1}` with column 1 or 4. `pr_poller_test`'s poll-prs
+   test, from #3341, now checks that an unreadable reply's data names PR 2 and holds
    nothing but the PR number, the byte count, the position and the type
    found.
-3. Run through the shared JVM lock: the new namespace and 13 neighbours
-   (review-scheduler, responder-fix-diff, pr-reviews, review-poll,
-   review-monitor, ci-monitor, ci-checks-gh, pr-poller,
-   monitor-state-persistence, fetch-actionable-comments-result, responder,
-   merge, and the CLI's pr-policy-respond), on this branch with main
-   merged. 183 tests, 637 assertions, 0 failures. The new
-   tests take under 10 ms each.
-4. Mutants, each written to disk, run, and restored. All 25 were killed:
+3. Run through the shared JVM lock: the new namespace and 15 neighbours
+   (github-conversation, github, review-scheduler, responder-fix-diff,
+   pr-reviews, review-poll, review-monitor, ci-monitor, ci-checks-gh,
+   pr-poller, monitor-state-persistence, fetch-actionable-comments-result,
+   responder, merge, and the CLI's pr-policy-respond), on this branch with
+   main merged, on two classpaths:
+   1. The miniforge project's, which CI tests and the CLI is built from,
+      with Jackson 2.18.2: 207 tests, 729 assertions, 0 failures, and the
+      mutants below.
+   2. The dev classpath, with Jackson 2.21.2: 207 tests, 729 assertions,
+      0 failures.
+   3. The new tests take under 10 ms each.
+4. Mutants, run on the project's classpath, each written to disk, run,
+   and restored. All 30 were killed:
    1. `:raw output` and the parser's message put back in pr-reviews'
       parse failure.
    2. The parser's message alone put back there.
@@ -237,6 +269,12 @@ error's code and message.
    24. Review output that is a list of non-reviews read as no reviews.
    25. The errors for review pages describing the output before the
        pages are joined.
+   26. The parser's message put back in `graphql-query`.
+   27. The parser's message put back in `reply-to-comment`.
+   28. The parser's message put back in `post-review!`.
+   29. The parser's message put back in `parse-review-comment-root-id`.
+   30. The position read from the last match anywhere in the message, not
+       from its end.
 5. After the mutants were restored, the same run had 0 failures.
 6. The runner replaced `babashka.process` `sh`, `shell` and `process`
    with a stand-in that answers any `gh` call with exit 1 and records it.
@@ -263,9 +301,12 @@ an error.
 ## Checklist
 
 1. No error built from what gh printed on stdout carries it, its PR
-   state included. A failed command's stderr stays its message (Changes
-   in Detail, item 4).
-2. No parse error of gh output carries the JSON parser's message.
+   state included, except that a GraphQL error carries GitHub's error
+   list (Changes in Detail, item 4.4). A failed command's stderr stays its
+   message (Changes in Detail, item 4).
+2. No parse error of gh output carries the JSON parser's message. Its
+   position comes only from the end of that message, after any quoted
+   source.
 3. The three monitors log an error's code and message only.
 4. A marker in malformed output appears in neither the error nor the log.
 5. New Clojure files carry the Apache 2.0 header.
