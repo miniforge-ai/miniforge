@@ -212,22 +212,21 @@
    cached id is; otherwise the acquisition is refused, and the next one
    finds the kept id missing and builds again."
   [descriptor wait-ms]
-  (if-let [dockerfile (resource-bytes (images/dockerfile :gateway))]
-    (let [k [(descriptor/kind descriptor) (descriptor/executable descriptor) (sha256-hex dockerfile)]]
-      (loop []
-        (let [kept (get @built-ids k)]
-          (if (and kept (present? descriptor (:image kept)))
-            (result/ok {:image (:image kept) :built? false})
-            (let [running (claim! k kept (partial build! descriptor dockerfile))]
-              (if (= ::changed running)
-                (recur)
-                (let [r (deref running wait-ms ::building)]
-                  (cond
-                    (= ::building r)     (still-building wait-ms)
-                    (not (result/ok? r)) r
+  (let [dockerfile (resource-bytes (images/dockerfile :gateway))
+        k          [(descriptor/kind descriptor) (descriptor/executable descriptor) (some-> dockerfile sha256-hex)]]
+    (loop []
+      (let [kept    (get @built-ids k)
+            hit?    (boolean (and dockerfile kept (present? descriptor (:image kept))))
+            running (when (and dockerfile (not hit?)) (claim! k kept (partial build! descriptor dockerfile)))
+            r       (when (future? running) (deref running wait-ms ::building))]
+        (cond
+          (nil? dockerfile)     (failed (messages/t :gateway/image-no-dockerfile {:path (images/dockerfile :gateway)}))
+          hit?                  (result/ok {:image (:image kept) :built? false})
+          (= ::changed running) (recur)
+          (= ::building r)      (still-building wait-ms)
+          (not (result/ok? r))  r
 
-                    (present? descriptor (get-in r [:data :image]))
-                    (assoc-in r [:data :built?] true)
+          (present? descriptor (get-in r [:data :image]))
+          (assoc-in r [:data :built?] true)
 
-                    :else (failed (messages/t :gateway/image-not-in-store))))))))))
-    (failed (messages/t :gateway/image-no-dockerfile {:path (images/dockerfile :gateway)}))))
+          :else (failed (messages/t :gateway/image-not-in-store)))))))
