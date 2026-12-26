@@ -448,6 +448,9 @@
           (is (nil? (hosted/resume-placement! options (assoc-in plan [:config :config/model] "changed") handoff)))
           (is (nil? (hosted/resume-placement! (assoc options :gateway-url "https://other.fixture.invalid/v1") plan handoff)))
           (is (nil? (hosted/resume-placement! options plan (update-in handoff [:placement/lease :lease/generation] inc))))
+          (let [unreadable (anomaly/sub-anomaly :unavailable :anomalies.worker-model/readiness-settings-invalid "fixture" {})]
+            (with-redefs [model/hosted-authority (constantly unreadable)]
+              (is (= unreadable (hosted/resume-placement! options plan handoff)))))
           (is (= {:usage/status :usage/partial :usage/input-tokens 30 :usage/output-tokens 40 :usage/cost-usd nil}
                  (worker/usage wc acting initial)))
           (swap! now #(.plusSeconds ^Instant % 30))

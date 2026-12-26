@@ -23,13 +23,13 @@
    over it (`readers/replace-file!`): a hard link there to a file outside
    is replaced, never written through."
   (:require
+   [ai.miniforge.agent.artifact-session.own-checkout :as own-checkout]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.tool-policy :as tool-policy]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -42,32 +42,6 @@
    (with PATHEXT on Windows, which has no `which` binary)."
   [cmd]
   (boolean (some-> cmd fs/which)))
-
-(defn- ^{:stratum 0} find-bb-root
-  "Find the nearest ancestor directory whose bb.edn is miniforge's own: its
-   :tasks define the `miniforge` and `mcp-context-server` tasks that the
-   MCP server and PreToolUse hook commands run.
-
-   Any other bb.edn (a user repository's own, or one that does not parse)
-   is skipped. Taking it would point both commands at tasks that do not
-   exist there: the MCP server would not start, and the PreToolUse hook
-   would fail and so block every tool (`hook-eval-command`)."
-  []
-  (loop [dir (.getCanonicalFile (io/file (System/getProperty "user.dir")))]
-    (let [bb-file (io/file dir "bb.edn")
-          tasks   (when (.isFile bb-file)
-                    (try+
-                     (:tasks (edn/read-string {:default tagged-literal}
-                                              (slurp bb-file)))
-                     (catch Exception _ nil)))]
-      (cond
-        (and (map? tasks)
-             (contains? tasks 'miniforge)
-             (contains? tasks 'mcp-context-server))
-        (.getPath dir)
-
-        (nil? (.getParentFile dir)) nil
-        :else (recur (.getParentFile dir))))))
 
 (def ^{:stratum 0} ^:private codex-artifact-table-pattern
   #"^\[mcp_servers\.artifact(?:\..+)?\]\s*$")
@@ -326,11 +300,12 @@
    ;; The explicit half of the §7.7 answer channel: records the agent's
    ;; answer to a presented peg (answers.edn beside context-reads.edn).
    {:mcp/server :context :mcp/tool :answer_peg}
-   ;; Agent-agnostic edit path: writes to the worktree + refreshes the cache,
-   ;; needs no prior native Read. The reliable way to modify EXISTING files
-   ;; across Claude/Codex/Cursor (native Write/Edit require a prior Read, which
-   ;; the implementer disallows to force the cache).
+   ;; Agent-agnostic write path: writes to the worktree + refreshes the cache,
+   ;; needs no prior native Read (native Write/Edit require one, which the
+   ;; implementer disallows to force the cache). context_write takes a whole
+   ;; file, context_edit replaces one place in a file that exists.
    {:mcp/server :context :mcp/tool :context_write}
+   {:mcp/server :context :mcp/tool :context_edit}
    ;; Native write tools: implementer needs all three patch shapes.
    ;; `Write` for full-file rewrites (planner's plan.edn, implementer
    ;; new files, releaser PR drafts). `Edit` for single-region patches.
@@ -500,7 +475,7 @@
    4. \"miniforge\" on PATH (full binary name)
    5. [\"bb\" \"miniforge\"] as a final fallback"
   []
-  (let [bb-root (find-bb-root)]
+  (let [bb-root (own-checkout/find-root)]
     (cond
       ;; 1. Explicit override
       (System/getenv "MINIFORGE_CMD")
@@ -557,30 +532,31 @@
 
    Resolution order:
    1. MINIFORGE_MCP_CMD env var (explicit override)
-   2. bb task (dev mode — miniforge's own bb.edn in an ancestor directory)
+   2. bb task (dev mode — miniforge's own checkout in an ancestor directory)
    3. mf context-server (production — bundled in the miniforge binary)
    4. miniforge context-server (fallback binary name)
 
    The server reads context-cache.edn from artifact-dir on startup and serves
-   context_read/context_grep/context_glob and context_write to the inner LLM
-   agent. `workdir` (the agent's worktree) is the context_write target."
+   context_read/context_grep/context_glob, context_write and context_edit to
+   the inner LLM agent. `workdir` (the agent's worktree) is what those two
+   write to."
   ([artifact-dir source-root] (server-command artifact-dir source-root nil))
   ([artifact-dir source-root workdir]
    (let [mcp-args (cond-> ["--artifact-dir" artifact-dir]
                     source-root (into ["--source-root" source-root])
-                    ;; Write target for context_write — the agent's worktree.
+                    ;; Where context_write and context_edit write — the agent's
+                    ;; worktree.
                     ;; Embedded in every backend's MCP config (claude/codex/
                     ;; cursor all launch the server via this same command).
                     workdir     (into ["--workdir" workdir]))
-         bb-root  (find-bb-root)]
+         bb-root  (own-checkout/find-root)]
     (cond
       (System/getenv "MINIFORGE_MCP_CMD")
       {:command (System/getenv "MINIFORGE_MCP_CMD") :args mcp-args}
 
       bb-root
       {:command "bb"
-       :args (into ["--config" (str bb-root "/bb.edn")
-                    "--deps-root" bb-root
+       :args (into ["--config" (str bb-root "/" own-checkout/context-server-config)
                     "mcp-context-server"]
                    mcp-args)}
 
@@ -642,8 +618,9 @@
   "Cursor `deny` rules for the MCP tools of `mcp-tools` that `role-tools`,
    a role's tools in the tool policy (`role-allowed-tools`), does not
    list by their Claude names (`mcp__<server>__<tool>`): `context_write`
-   for the reviewer. Every one of them for a role the policy does not
-   list (nil), as the Claude hook refuses every tool for such a role."
+   and `context_edit` for the reviewer. Every one of them for a role the
+   policy does not list (nil), as the Claude hook refuses every tool for such
+   a role."
   [role-tools]
   (let [allowed (set role-tools)]
     (->> mcp-tools

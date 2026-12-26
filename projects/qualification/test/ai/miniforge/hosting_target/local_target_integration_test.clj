@@ -6,6 +6,9 @@
    ships, and an owner's. Project tests, not component tests: the suite
    syncs files to disk, which takes longer than a component test may."
   (:require
+   [ai.miniforge.hosting-target.cluster-checks :as cluster-checks]
+   [ai.miniforge.hosting-target.cluster-stand-ins :as stand-ins]
+   [ai.miniforge.hosting-target.local :as local]
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.owner :as owner]
    [ai.miniforge.hosting-target.runs :as runs]
@@ -24,6 +27,7 @@
   "By need, the checks the local target's adapters cannot run: each needs
    another identity. Every other check of these needs passes."
   {:ledger-store #{"write-refused-to-others"}
+   :artifact-store #{"save-refused-to-others"}
    :artifact-publication #{"write-refused-to-others"}
    :key-custody #{"key-export-refused" "signing-as-other-refused"}
    :audit-sink #{}})
@@ -51,6 +55,35 @@
         (is (= [[settings true] [nil true]] (map (juxt :settings :empty?) [key-custody audit-sink])))
         (is (not= (:directory key-custody) (:directory audit-sink)))
         (is (not-any? (comp fs/exists? :directory) [key-custody audit-sink]))))))
+
+(deftest ^{:stratum 0} an-owners-registry-is-checked-test
+  (testing "given a registry that lets anyone push and pull → it fails, by the names of the checks it broke"
+    (let [{:keys [exit] :as result} (runs/run-text (runs/target {:image-registry [`owner/image-registry nil]}))]
+      (is (= 1 exit))
+      (is (= {:status/pass #{"probe-answers" "own-prefix-allowed" "invalid-scope-refused"}
+              :status/fail #{"outside-prefix-refused" "altered-secret-refused" "revoked-credential-refused"}
+              :status/unrun #{"unowned-names-refused" "other-host-refused" "expired-credential-refused"
+                              "unconfirmed-revocation-is-uncertain" "issue-refused-to-others"}}
+             (runs/statuses result "image-registry"))))))
+
+(deftest ^{:stratum 0} what-each-run-of-the-cluster-found-is-reported-test
+  (testing "given suites that pass at each isolation level → the report holds each check, passed, with its runs"
+    (let [target (runs/target {:cluster [`local/cluster stand-ins/cluster]})
+          {:keys [rows] :as result} (stand-ins/call-with (stand-ins/answers) {} #(runs/run-text target))]
+      (is (= {:status/pass (set (map name cluster-checks/checks))} (runs/statuses result "cluster")))
+      (is (= #{:isolation/shared-kernel :isolation/dedicated-kernel}
+             (set (map :run/scope (get-in rows [:cluster/egress-confined :criterion/observed :check/detail :check/runs]))))))))
+
+(deftest ^{:stratum 0} a-cluster-the-settings-do-not-reach-fails-test
+  (testing "given a kubeconfig that is not there → each check of the cluster failed, and the report says why"
+    (let [settings {:cluster/server "https://127.0.0.1:6443"
+                    :cluster/settings {:kubernetes/kubeconfig "/no/such/kubeconfig" :kubernetes/context "fixture"}}
+          {:keys [exit rows] :as result} (runs/run-text (runs/target {:cluster [`local/cluster settings]}))]
+      (is (= 1 exit))
+      (is (= [:status/fail] (keys (runs/statuses result "cluster"))))
+      (is (= {:adapter/name `local/cluster :adapter/owner :owner/miniforge
+              :check/detail {:cluster/unusable :server-unconfirmed}}
+             (get-in rows [:cluster/egress-confined :criterion/observed]))))))
 
 (deftest ^{:stratum 0} the-report-is-tied-to-the-target-file-test
   (let [texts (map #(runs/target {:key-custody [`owner/key-custody {:key-name %}]}) ["one" "another"])
@@ -89,6 +122,6 @@
         (is (= (expected-statuses need unrun) (runs/statuses result (name need))) need))
       (is (= {:adapter/name 'ai.miniforge.hosting-target.local/key-custody :adapter/owner :owner/miniforge}
              (dissoc (get-in rows [:key-custody/sign-verify-roundtrip :criterion/observed]) :check/detail)))
-      (testing "a need without a fixture says so"
-        (is (= "The suite has no checks for this need yet"
-               (get-in rows [:cluster/conformance :criterion/reason])))))))
+      (testing "given needs that it names no adapter for → none of their checks ran"
+        (doseq [need ["cluster" "image-registry"]]
+          (is (= [:status/unrun] (keys (runs/statuses result need))) need))))))

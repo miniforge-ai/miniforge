@@ -26,8 +26,8 @@
    second PR."
   (:require
    [ai.miniforge.effect-transaction.interface :as fx]
-   [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.fake-remote :as remote]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -64,7 +64,7 @@
    hooks. A crash returns ::crashed."
   [state origin before after]
   (try
-    (core/execute-release-phase
+    (pipeline/execute-release-phase
      {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
      {:executor (remote/executor state before after) :environment-id "fake-env"
       :worktree-path "/tmp/wt" :create-pr? true

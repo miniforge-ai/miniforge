@@ -374,14 +374,16 @@
                                                (assoc ctx :execution/origin-id "first-run"))))
           "the parent's lineage, which outlives its attempt ids")
       (is (= id-a (:task/id in)) "task id distinguishes PRs within the run")))
-  (testing "given a spec test command and deadline → each task's input carries them"
+  (testing "given a spec test command, test deadline and load deadline → each task's input carries them"
     (let [spec-input {:spec/path "work/x.spec.edn"
                       :spec/test-command "bb test:precommit"
-                      :spec/test-timeout-ms 900000}
+                      :spec/test-timeout-ms 900000
+                      :spec/load-timeout-ms 5400000}
           ctx {:execution/input spec-input}
           in  (dag-orch/task-sub-input (make-task-def id-a "A") ctx)]
       (is (= "bb test:precommit" (:spec/test-command in)))
       (is (= 900000 (:spec/test-timeout-ms in)))
+      (is (= 5400000 (:spec/load-timeout-ms in)))
       (is (not (contains? in :test-command)) "keys the spec lacks stay absent")))
   (testing "1-arity (no context) omits provenance — backward compatible"
     (let [in (dag-orch/task-sub-input (make-task-def id-a "A"))]
