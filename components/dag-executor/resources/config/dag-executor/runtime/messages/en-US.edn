@@ -5,6 +5,10 @@
   :descriptor/unsupported-kind
   "Runtime kind {kind} is not yet supported. Supported runtimes: {supported}."
 
+  :descriptor/invalid-schema        "Constructed descriptor failed schema validation"
+  :descriptor/probe-timeout         "Runtime probe timed out after {ms}ms"
+  :descriptor/probe-deadline-passed "The run's deadline passed before the runtime could be probed."
+
   ;; Runtime selection (N11-delta §3)
   :selector/explicit-unsupported      "Runtime kind {kind} is not supported."
   :selector/explicit-unavailable      "Runtime {kind} is configured but unavailable."
@@ -15,7 +19,20 @@
   :kubernetes/invalid-setting "Invalid Kubernetes executor setting: {key}."
   :kubernetes/job-creation-unconfirmed "Kubernetes did not confirm creation of the exact Job. Reconcile its identity before retrying."
   :kubernetes/pod-owner-unconfirmed "Kubernetes did not confirm that the observed Pod belongs to the created Job. Reconcile its identity before retrying."
+  :kubernetes/merge-parents-unsupported "The Kubernetes executor cannot merge a DAG task's parent branches into its workspace, so it does not run a task that has more than one parent."
   :kubernetes/pod-token-unconfirmed "Cannot verify that service account token mounting is disabled. Inspect the task Pod before retrying."
+  :kubernetes/repo-url-unsupported "The Kubernetes executor does not clone a repository into its workspace, so it does not run a task that has a :repo-url: the task's work would be lost."
+
+  ;; Isolated per-capsule network (N11-delta-2 §5.8.2)
+  :network/capability-missing "Runtime {kind} cannot create an isolated network ({capability}), which a governed launch with a model gateway needs."
+  :network/create-failed      "Could not create the capsule network {network}: {err}"
+  :network/list-failed        "Could not list the networks this launch created, so {network} was not removed."
+  :network/in-use             "The capsule network {network} is still used by: {containers}."
+  :network/remove-failed      "Could not remove the capsule network {network}."
+  :network/unqualified        "Runtime {kind} is not qualified for isolated networks: its {fact} is {value}; the qualified values are {expected}."
+  :network/too-old            "Runtime {kind} is not qualified for isolated networks: its version {value} is older than {expected}, the least qualified version."
+  :network/not-release        "Runtime {kind} is not qualified for isolated networks: its version {value} is not a release; only release versions {expected} or later are qualified."
+  :network/facts-unreadable   "Could not read runtime {kind}'s facts with info, so it is not qualified for isolated networks."
 
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"
@@ -28,8 +45,30 @@
   :oci/command-failed        "Command failed"
   :oci/command-failed-detail "{prefix}: {command}{stderr}"
   :oci/bootstrap-failed      "Workspace bootstrap failed"
+  :oci/merge-message         "Merge the task's parent branches"
+  :oci/merge-message-parent  "Parent {index}: {branch} at {sha}"
+  :oci/merge-parents-too-few "A merge needs at least two parent branches; the task lists {count}"
+  :oci/merge-parent-invalid  "Parent {parent} is not a plain branch name with a full commit id"
+  :oci/merge-parents-not-a-list "The task's parents must be an ordered list of branches, not {parents}"
+  :oci/merge-first-parent-mismatch "The first parent branch {first} is not the branch the workspace checked out ({branch})"
+  :oci/merge-parent-stale    "Parent branch {branch} is at {actual}, not at {expected}, the commit its task pushed"
+  :oci/merge-parent-unresolvable "Parent branch {branch} is not on the remote, so it cannot be merged into the task's workspace"
+  :oci/merge-parents-without-repo "The task has parent branches to merge but no repository to clone them from"
+  :oci/merge-conflict        "Merging the task's parent branches conflicts in: {paths}"
+  :oci/merge-unrelated-histories "The task's parent branches share no history, so they cannot be merged"
+  :oci/merge-failed          "Merging the task's parent branches failed (git exit {exit})"
+  :oci/merge-git-too-old     "The task image's git ({version}) is older than {floor}, which merging the task's parent branches needs"
+  :oci/merge-parent-check-failed "A check before merging the task's parent branches failed: {command} exited {exit}"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"
+  :oci/git-token-invalid     "The git token resolved for host kind {host-kind} is not a string, so the git command is refused and does not run"
   :oci/image-env-unreadable  "Cannot read the ENV of image {image}, so an untrusted capsule cannot clear the secrets it sets"
+  :oci/image-not-local       "Image {image} is given by tag and has no local digest: it is not present locally, or the runtime could not inspect it. An image given by tag is never pulled. Pull it yourself first, or give it by digest (<repo>@sha256:<digest>), which is pulled when it is missing."
+  :oci/task-image-not-local  "Task image {image} has no local digest: it is not present locally, or the runtime could not inspect it. Task images are built locally from their bundled Dockerfiles and never pulled. Rebuild it from its Dockerfile, and check that the runtime can inspect it."
+  :oci/task-repository-ref-not-local "Image {image} is in a task image's repository but is not its bundled catalog reference, and it has no local digest: it is not present locally, or the runtime could not inspect it. References to task image repositories are never pulled, and a rebuild makes only {catalog}. Use the bundled catalog reference {catalog}, or make this exact reference available locally."
+  :oci/image-ref-not-plain   "Image {image} is not a plain, fully qualified reference (host/path:tag or host/path@sha256:<digest>, with no transport prefix and not both a tag and a digest), so it is never pulled, and it has no local digest: it is not present locally, or the runtime could not inspect it. Give it in one of those forms, or pull it yourself so this exact reference is available locally."
+  :oci/pinned-image-not-local "Image {image} is pinned by digest and has no local digest: its pull failed, or the runtime could not inspect it. Check that the digest exists in that registry, and that this host can reach the registry and pull from it."
+  :oci/buildable-image-pinned "Image {image} is built from a bundled Dockerfile, so its images.edn entry must name it by tag, not by digest: a build names the image it makes by tag."
+  :oci/image-not-built       "Task image {image} is not present locally and its build from the bundled Dockerfile failed. Task images must be built locally (ensure-image!); they are never pulled from a registry."
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
   :oci/env-name-refused      "Container env names must be plain identifiers ([A-Za-z_][A-Za-z0-9_]*) and not DOCKER_CUSTOM_HEADERS; refused: {names}"
 
@@ -41,20 +80,24 @@
   :kubernetes/pod-not-found "No pod found for job"
   :kubernetes/pod-not-cached "Pod not in cache"
   :kubernetes/pod-timeout "Timed out waiting for pod to be ready"
+  :kubernetes/deadline-passed "The run's deadline passed before its Kubernetes capsule was created; no Job was created"
   :kubernetes/pod-lookup-deadline "The call's deadline passed while looking up its pod"
   :kubernetes/pod-interrupted "Pod readiness was interrupted"
   :kubernetes/pod-ended "Pod ended with status: {phase}"
+  :kubernetes/container-ended "Pod container {container} ended with exit code {exit}"
+  :kubernetes/containers-not-ready "Pod task and session-writer containers were not both ready when admission read the Pod"
+  :kubernetes/workdir-refused "Kubernetes capsule workdir {workdir} must be an absolute path that is not one of the capsule's own mounts ({mounts}), not above one, and not under the read-only session mount"
   :kubernetes/invalid-defaults "Invalid packaged Kubernetes projection defaults"
   :kubernetes/exec-deadline "kubectl exec passed its {ms}ms bound — process stopped"
   :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"
   :kubernetes/exec-interrupted "kubectl exec was interrupted"
   :kubernetes/exec-failed "kubectl exec failed: {reason}"
+  :kubernetes/kubectl-stopped "kubectl {op} stopped ({reason}); its bound is {ms}ms"
 
   ;; Session files (write-session-files!)
   :executor/session-names-invalid "Session ids and session file names must be plain names ([A-Za-z0-9][A-Za-z0-9._-]*); refused: {names}"
   :executor/session-mount-missing "Environment {environment-id} has no session mount: it was not acquired by this executor"
   :executor/session-files-host "A worktree environment runs on this host, so it has no read-only session mount"
-  :kubernetes/no-session-mount "A Kubernetes capsule has no read-only session mount yet"
 
   ;; State management
   :state/task-not-found          "Task {task-id} not found"

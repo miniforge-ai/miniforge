@@ -120,6 +120,14 @@
       structured
       (vec (get review-output :review/warnings [])))))
 
+(defn- ^{:stratum 0} blocking-observations
+  "The review's blocking findings on files the task did not change, to record
+   on the PR. The reviewer leaves them out of its verdict, so they never
+   stop the release; recorded, they reach whoever merges it."
+  [review-output]
+  (filterv (comp #{:blocking} :severity)
+           (get review-output :review/out-of-scope-observations [])))
+
 (defn- ^{:stratum 0} readiness-check
   "One phase's readiness evidence: verify completed, or review completed
    with an approving decision. A phase with no recorded result fails."
@@ -217,19 +225,22 @@
                                               :code/summary   (get impl-result :summary
                                                                    (messages/t :release/changes-description))
                                               :environment-id (:environment-id impl-result)}}]
-          ;; Carry the review phase's unresolved non-blocking warnings into the
-          ;; release as a :review artifact, so an :accept-with-warnings PR opens
-          ;; with those warnings recorded as known-issues (release-executor's
-          ;; PR-body renderer reads :review-typed artifacts). Pass-through only:
-          ;; presentation lives in the renderer. Clean reviews carry no warnings
-          ;; → no :review artifact → no change to the happy-path PR body.
+          ;; Carry the review phase's unresolved non-blocking warnings, and its
+          ;; blocking findings on files the task did not change, into the
+          ;; release as a :review artifact, so the PR opens with both recorded
+          ;; (release-executor's PR-body and PR-doc renderers read :review-typed
+          ;; artifacts). Pass-through only: presentation lives in the renderer.
+          ;; Clean reviews carry neither → no :review artifact → no change to
+          ;; the happy-path PR body.
           review-output  (get-in ctx [:execution/phase-results :review :result :output])
           known-issues   (unresolved-known-issues review-output)
-          review-artifacts (when (seq known-issues)
+          observations   (blocking-observations review-output)
+          review-artifacts (when (or (seq known-issues) (seq observations))
                              [{:artifact/type    :review
                                :artifact/content {:review/decision (:review/decision review-output)
                                                   :review/summary  (:review/summary review-output)
-                                                  :review/warnings known-issues}}])
+                                                  :review/warnings known-issues
+                                                  :review/out-of-scope-observations observations}}])
           input          (get-in ctx [:execution/input])]
       {:workflow/id       (or (get-in ctx [:execution/id]) (random-uuid))
        :workflow/phase    :release

@@ -75,6 +75,9 @@
 (defn- ^{:stratum 0} spec-run-context [intent]
   {:execution/input {:intent intent}})
 
+(defn- ^{:stratum 0} task-create-pr [run-opts task-def]
+  (:create-pr? (dag-orch/task-sub-opts {:execution/opts run-opts} task-def)))
+
 (defn- ^{:stratum 0} make-plan-task
   "Build a plan-task map for `execute-plan-as-dag` tests.
    `:task/type` is always `:implement`; `:task/dependencies` defaults to []."
@@ -346,6 +349,17 @@
       (is (= "feat/spec" (:branch opts))
           "zero-dep tasks fork from the spec branch resolved off context"))))
 
+(deftest ^{:stratum 1} task-sub-opts-follows-the-run-create-pr-test
+  (let [task-def (make-task-def id-a "A")]
+    (testing "a run started without PRs opens none for its tasks"
+      (is (false? (task-create-pr {:create-pr? false} task-def))))
+    (testing "a run that asks for PRs, or says nothing, opens one per task"
+      (is (true? (task-create-pr {:create-pr? true} task-def)))
+      (is (true? (task-create-pr {} task-def)))
+      (is (true? (:create-pr? (dag-orch/task-sub-opts {} task-def)))))
+    (testing "the single arity takes it from the run as well"
+      (is (false? (:create-pr? (dag-orch/task-sub-opts {:execution/opts {:create-pr? false}})))))))
+
 (deftest ^{:stratum 1} task-sub-input-threads-pr-provenance-test
   (testing "2-arity threads the parent run id + spec path into the sub-input
             so a DAG task's PR frontmatter maps back to its workflow + spec"
@@ -360,14 +374,16 @@
                                                (assoc ctx :execution/origin-id "first-run"))))
           "the parent's lineage, which outlives its attempt ids")
       (is (= id-a (:task/id in)) "task id distinguishes PRs within the run")))
-  (testing "given a spec test command and deadline → each task's input carries them"
+  (testing "given a spec test command, test deadline and load deadline → each task's input carries them"
     (let [spec-input {:spec/path "work/x.spec.edn"
                       :spec/test-command "bb test:precommit"
-                      :spec/test-timeout-ms 900000}
+                      :spec/test-timeout-ms 900000
+                      :spec/load-timeout-ms 5400000}
           ctx {:execution/input spec-input}
           in  (dag-orch/task-sub-input (make-task-def id-a "A") ctx)]
       (is (= "bb test:precommit" (:spec/test-command in)))
       (is (= 900000 (:spec/test-timeout-ms in)))
+      (is (= 5400000 (:spec/load-timeout-ms in)))
       (is (not (contains? in :test-command)) "keys the spec lacks stay absent")))
   (testing "1-arity (no context) omits provenance — backward compatible"
     (let [in (dag-orch/task-sub-input (make-task-def id-a "A"))]

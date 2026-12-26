@@ -26,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.subprocess.interface :as subprocess]))
 
@@ -44,8 +45,11 @@
    :interrupted :kubernetes/exec-interrupted})
 
 (defn ^{:stratum 0} exec-argv
+  "The `kubectl exec` argv for `command` in the pod's task container. It
+   names the container rather than rely on the pod's default-container
+   annotation, since the pod also runs the session writer."
   [kubectl namespace pod-name timeout-ms command]
-  (-> [kubectl "exec" pod-name "-n" namespace]
+  (-> [kubectl "exec" pod-name "-n" namespace "-c" "task"]
       (into (env-deadline/stdin-args timeout-ms))
       (conj "--")
       (into (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command)))))
@@ -68,10 +72,12 @@
         stderr (if reason
                  (messages/t (get failure-messages reason :kubernetes/exec-failed) params)
                  (:err reply))]
-    (result/ok {:exit-code (:exit reply)
-                :stdout (:out reply)
-                :stderr stderr
-                :duration-ms duration-ms})))
+    (runtime-process/mark-ending
+     (result/ok {:exit-code (:exit reply)
+                 :stdout (:out reply)
+                 :stderr stderr
+                 :duration-ms duration-ms})
+     reply)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -89,7 +95,9 @@
         reply (if close-at
                 (command/run-held! until close-at argv)
                 (command/run! until argv))]
-    (exec-result reply bound-ms (- (System/currentTimeMillis) start))))
+    (env-deadline/mark-timed-out
+     (exec-result reply bound-ms (- (System/currentTimeMillis) start))
+     close-at)))
 
 (comment
   (exec-argv "kubectl" "default" "task-pod" 30000 "make test")

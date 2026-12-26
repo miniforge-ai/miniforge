@@ -169,6 +169,67 @@
         (is (some? (:opts @seen)))
         (is (nil? (:snapshot @seen)))))))
 
+(deftest ^{:stratum 0} busy?-names-only-the-live-owner-refusal-test
+  (fs/with-temp-dir [root {:prefix "run-owner-busy-"}]
+    (let [id (random-uuid)
+          held (owner/acquire! root id)]
+      (try
+        (is (owner/busy? (owner/acquire! root id)) "a second claim of a held run")
+        (is (not (owner/busy? held)) "the held lock itself")
+        (is (not (owner/busy? (anomaly/anomaly :conflict "other" {}))) "a conflict naming no owner")
+        (is (not (owner/busy? (anomaly/anomaly :unavailable "io" {:run/owner {}}))) "another anomaly type")
+        (finally (owner/release! held))))))
+
+(deftest ^{:stratum 0} run-pipeline-calls-on-run-thrown-while-it-owns-the-run-test
+  (fs/with-temp-dir [root {:prefix "run-owner-thrown-"}]
+    (let [workflow {:workflow/id :owner-test :workflow/pipeline []}]
+      (testing "a run that throws as the owner: called with the lock still held, then rethrown"
+        (let [id (random-uuid)
+              boom (ex-info "stop here" {})
+              calls (atom [])
+              record-thrown (fn [run-id pinned-root thrown throwable]
+                              (swap! calls conj [run-id (:owner/run-id (owner/owner root run-id))
+                                                 (= (str (fs/real-path root)) pinned-root)
+                                                 ;; As slingshot binds it: an ex-info's data.
+                                                 (= (ex-data boom) thrown) (identical? boom throwable)]))
+              rethrown (with-redefs-fn {#'ai.miniforge.workflow.runner/acquire-environment
+                                        (fn [& _] (throw boom))}
+                         #(try (runner/run-pipeline workflow {}
+                                                    {:workflow-id id
+                                                     :checkpoint/root (str root)
+                                                     :on-run-thrown record-thrown})
+                               (catch clojure.lang.ExceptionInfo e e)))]
+          (is (= [[id (str id) true true true]] @calls))
+          (is (identical? boom rethrown) "the run's own exception reaches the caller")
+          (is (nil? (owner/owner root id)) "the lock is released afterwards")))
+      (testing "an :on-run-owned callback that throws: called with the lock still held"
+        (let [id (random-uuid)
+              boom (ex-info "owned hook failed" {})
+              calls (atom [])
+              rethrown (try (runner/run-pipeline workflow {}
+                                                 {:workflow-id id
+                                                  :checkpoint/root (str root)
+                                                  :on-run-owned (fn [_] (throw boom))
+                                                  :on-run-thrown (fn [run-id _ _ throwable]
+                                                                   (swap! calls conj
+                                                                          [run-id (:owner/run-id (owner/owner root run-id))
+                                                                           (identical? boom throwable)]))})
+                            (catch clojure.lang.ExceptionInfo e e))]
+          (is (= [[id (str id) true]] @calls))
+          (is (identical? boom rethrown))))
+      (testing "a start refused because the run is live: never called"
+        (let [id (random-uuid)
+              held (owner/acquire! root id)
+              called (atom false)]
+          (try
+            (try+ (runner/run-pipeline workflow {}
+                                       {:workflow-id id
+                                        :checkpoint/root (str root)
+                                        :on-run-thrown (fn [& _] (reset! called true))})
+                  (catch [:anomaly/type :conflict] _ nil))
+            (is (false? @called))
+            (finally (owner/release! held))))))))
+
 (deftest ^{:stratum 0} run-pipeline-calls-on-run-owned-only-as-the-owner-test
   (fs/with-temp-dir [root {:prefix "run-owner-pipeline-"}]
     (let [workflow {:workflow/id :owner-test :workflow/pipeline []}]

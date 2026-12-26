@@ -8,7 +8,8 @@
             [ai.miniforge.workflow.governed-host-reads :as host-reads]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -22,6 +23,17 @@
   "Drop-in for `dag-exec/executor-type`: the test executors are keywords."
   [executor]
   (get {::capsule :docker ::worktree :worktree} executor))
+
+(deftest ^{:stratum 0} test-a-run-handed-a-non-executor-is-refused-before-it-runs
+  (doseq [executor [::not-an-executor {:type :worktree}]]
+    (testing (str "given " (pr-str executor) " as the :executor → an :anomalies/incorrect refusal naming its type,
+                  before any environment is acquired or a phase runs")
+      (let [anomaly (try+ (preparation/acquire-environment {:workflow/id :test} {} {:executor executor :environment-id "env-1"})
+                          nil
+                          (catch [:anomaly/category :anomalies/incorrect] refusal refusal))]
+        (is (some? anomaly))
+        (is (= (type executor) (:executor/type anomaly)))
+        (is (re-find #"not a TaskExecutor" (str (:anomaly/message anomaly))))))))
 
 (deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
   (doseq [[acquired actual accepted?] [[nil nil false]

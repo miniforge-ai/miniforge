@@ -156,12 +156,15 @@
     (is (nil? (runner/publish-event! {} {:event/type :test})))))
 
 ;; ---------------------------------------------------------------------------- terminal-state?
-(deftest ^{:stratum 0} terminal-state-test
-  (testing "completed and failed are terminal"
+(deftest ^{:stratum 0} test-a-run-that-has-ended-is-terminal
+  (testing "given a completed or a failed run → terminal"
     (is (true? (runner/terminal-state? {:execution/status :completed})))
     (is (true? (runner/terminal-state? {:execution/status :failed}))))
 
-  (testing "running is not terminal"
+  (testing "given a run completed with warnings → terminal: the run has ended"
+    (is (true? (runner/terminal-state? {:execution/status :completed-with-warnings}))))
+
+  (testing "given a running run → not terminal"
     (is (false? (runner/terminal-state? {:execution/status :running})))))
 
 ;; ---------------------------------------------------------------------------- handle-empty-pipeline

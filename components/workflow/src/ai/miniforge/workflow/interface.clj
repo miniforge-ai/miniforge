@@ -238,7 +238,8 @@
      subscribers still see every event.
    - :logger - the run's structured logger, kept as :execution/logger; the
      default writes human-readable lines.
-   - :policy-packs - the packs the pack gates evaluate. Without it,
+   - :policy-packs - the packs the pack gates evaluate, in the run and in
+     the tasks of its plan. Without it,
      :policy-verify and :policy-review use the shipped standards pack, and
      :policy-pack blocks.
    - :resume-from - a resume's {:from-state :from-phase :skipping}. The run
@@ -251,6 +252,12 @@
      held and before anything else runs. A start refused because the run
      is live never calls it, so what a caller publishes there (a resume's
      event) is published only by the run's owner.
+   - :on-run-thrown - `(fn [run-id checkpoint-root thrown throwable])`,
+     called when the run (or its :on-run-owned callback) throws after
+     taking its owner lock, while the lock is still held, with the physical
+     path of the checkpoint root the run pinned. What a caller files there for the run (its spec, its manifest)
+     no retry can claim first. It must not throw; the run's own exception
+     is rethrown after it.
    - :skip-environment? - true runs a local workflow with no execution
      environment: no worktree is acquired, so the run needs no git
      checkout. For workflows whose phases only read and write data. Off by
@@ -319,6 +326,11 @@
    it holds the run, else the root its events announce, else nil. Args:
    [workflow-run-id events-dir]."
   checkpoint-gc/run-checkpoint-root)
+
+(def ^{:stratum 0} run-owner-busy?
+  "True when `x` is the anomaly run-pipeline throws because another process
+   holds the run's owner lock: the run is live elsewhere."
+  run-owner-lock/busy?)
 
 (defn ^{:stratum 0} run-owner
   "The process running a run, from the owner lock run-pipeline holds for

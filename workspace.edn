@@ -32,12 +32,12 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
-                                              "agent-environment-readiness" "agent-worker"
+                                              "agent-environment-readiness" "relation-checker" "agent-worker"
                                               "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
-                                              "redaction" "registry-admission" "registry-scope"
+                                              "redaction" "registry-admission" "registry-gateway" "registry-scope"
                                               "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
@@ -51,9 +51,10 @@
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
-                             :necessary ["anomaly" "audit-sink" "config" "conformance" "content-hash" "file-durability"
-                                         "hosting-target" "ledger-store" "messages" "qualification" "resource-cleanup"
-                                         "runtime-signing"]}
+                             :necessary ["anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
+                                         "file-durability" "hosting-target" "ledger-store" "logging" "messages"
+                                         "policy-clause" "qualification" "redaction" "resource-cleanup"
+                                         "runtime-signing" "schema"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
                               :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "publish-effect" "qualification"]}

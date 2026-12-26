@@ -49,16 +49,19 @@
    Every git command here but the one that finds the git dir
    (`index-paths`, which reads no object and runs no hook) runs with the
    hooks directory turned off (`git-dir/hooks-disabled-args`; `git add`
-   can run post-index-change); staging uses literal pathspecs, so a name with
-   glob characters stages only itself. The commit steps return dag
-   results."
+   can run post-index-change) and with objects pinned as the push reads them
+   (`release/pinned-object-args`), so HEAD's tree is the one the push
+   sends; staging uses literal pathspecs, so a name with glob
+   characters stages only itself. Every git command runs under
+   `bounded-git-config/timeout-ms` (`bounded-git/run`): one past it, as on
+   a FIFO, is killed and its step fails. The commit steps return dag results."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
-   [babashka.process :as process]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -72,12 +75,27 @@
   [^Throwable t]
   (or (ex-message t) (str t)))
 
+(def ^{:stratum 0} fix-git-args
+  "Global git options for every call here: objects pinned as the push
+   reads them, then the fix path's hooks-disabled options."
+  (into release/pinned-object-args git-dir/hooks-disabled-args))
+
+(defn ^{:stratum 0} check-hooks
+  "dag/ok when the config of `worktree-path` defines no hook, else dag/err
+   :push-failed. `release/push-commit!` refuses one too, but such a hook
+   runs whatever `git-dir/hooks-disabled-args` say, so a caller that runs
+   git before that push checks first."
+  [worktree-path]
+  (if-let [{:keys [error]} (release/config-hooks-failure worktree-path git-dir/hooks-disabled-args)]
+    (dag/err :push-failed error {:outcome-unknown? false})
+    (dag/ok worktree-path)))
+
 (defn ^{:stratum 0} git-env
   "`environment` (a map) without the variables that bind git to a
-   repository, with GIT_INDEX_FILE set to `index` when given, for one git
-   call."
+   repository, plus `release/pinned-object-env`, with GIT_INDEX_FILE set
+   to `index` when given, for one git call."
   [environment index]
-  (cond-> (release/without-repository-env environment)
+  (cond-> (merge (release/without-repository-env environment) release/pinned-object-env)
     index (assoc "GIT_INDEX_FILE" (str index))))
 
 (defn ^{:stratum 0} discard-index!
@@ -116,31 +134,25 @@
    `worktree-path` and of its lock file, from `git rev-parse
    --absolute-git-dir`; nil when git cannot say."
   [worktree-path environment]
-  (let [r (process/sh {:dir (str worktree-path) :env (git-env environment nil)}
-                      "git" "rev-parse" "--absolute-git-dir")]
+  (let [r (bounded-git/run worktree-path (git-env environment nil) ["rev-parse" "--absolute-git-dir"])]
     (when (zero? (:exit r))
       (let [git-dir (str/trim-newline (str (:out r)))]
         {:index (str (io/file git-dir "index"))
          :lock  (str (io/file git-dir "index.lock"))}))))
 
 (defn ^{:stratum 1} git-exit
-  "Exit code of `git <hooks-disabled-args> <args>` in `worktree-path`,
-   with GIT_INDEX_FILE set to `index`."
+  "Exit code of `git <fix-git-args> <args>` in `worktree-path`, with
+   GIT_INDEX_FILE set to `index`; 124 at the deadline and
+   `release/interrupted-exit-code` on an interrupt (`bounded-git/run`)."
   [worktree-path environment index args]
-  (:exit (apply process/shell
-                {:dir (str worktree-path) :continue true :out :string :err :string
-                 :env (git-env environment index)}
-                "git" (concat git-dir/hooks-disabled-args args))))
+  (:exit (bounded-git/run worktree-path (git-env environment index) (concat fix-git-args args))))
 
 (defn ^{:stratum 1} git-result
-  "`git <hooks-disabled-args> <args>` in `worktree-path`, with
-   GIT_INDEX_FILE set to `index` when given: dag/ok of its trimmed
-   stdout, or dag/err :git-failed with its trimmed stderr, redacted."
+  "`git <fix-git-args> <args>` in `worktree-path`, with GIT_INDEX_FILE
+   set to `index` when given: dag/ok of its trimmed stdout, or dag/err
+   :git-failed with its trimmed stderr, redacted."
   [worktree-path environment index & args]
-  (let [r (apply process/shell
-                 {:dir (str worktree-path) :continue true :out :string :err :string
-                  :env (git-env environment index)}
-                 "git" (concat git-dir/hooks-disabled-args args))]
+  (let [r (bounded-git/run worktree-path (git-env environment index) (concat fix-git-args args))]
     (if (zero? (:exit r))
       (dag/ok (str/trim (str (:out r))))
       (dag/err :git-failed (redaction/redact (str/trim (str (:err r))))))))
@@ -153,10 +165,8 @@
   (let [args (if (= :delete action)
                ["rm" "--cached" "--quiet" "--ignore-unmatch" "--" path]
                ["add" "--" path])
-        r    (apply process/shell
-                    {:dir (str worktree-path) :continue true :out :string :err :string
-                     :env (git-env environment index)}
-                    "git" (concat git-dir/hooks-disabled-args ["--literal-pathspecs"] args))]
+        r    (bounded-git/run worktree-path (git-env environment index)
+                             (concat fix-git-args ["--literal-pathspecs"] args))]
     (when-not (zero? (:exit r))
       (str path ": " (str/trim (str (:err r)))))))
 

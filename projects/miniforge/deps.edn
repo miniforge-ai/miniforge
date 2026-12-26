@@ -74,6 +74,7 @@
         ai.miniforge/evidence-bundle {:local/root "../../components/evidence-bundle"}
         ;; DAG orchestration components
         ai.miniforge/dag-executor {:local/root "../../components/dag-executor"}
+        ai.miniforge/model-gateway {:local/root "../../components/model-gateway"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/pr-lifecycle {:local/root "../../components/pr-lifecycle"}
         ai.miniforge/pr-label-watcher {:local/root "../../components/pr-label-watcher"}
@@ -157,6 +158,8 @@
   ;; Not under :test: Polylith runs :test paths as project tests, so
   ;; `poly test :all` would run them a second time inside `bb test:all`.
   :integration {:extra-paths ["test" "integration"
+                              ;; spec-run-harness, for CLI runs through run-workflow-from-spec!.
+                              "../../bases/cli/test"
                               "../../components/control-plane/test"
                               "../../components/execution-grant/test"
                               "../../components/file-durability/test"

@@ -28,6 +28,7 @@
    The canonical job configuration is documented in:
    resources/executor/kubernetes/job-template.yaml"
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-admission :as admission]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
@@ -35,10 +36,12 @@
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-creation :as creation]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-run-deadline :as run-deadline]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-settings :as settings]
    [ai.miniforge.dag-executor.protocols.impl.unavailable :as unavailable]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
@@ -64,8 +67,14 @@
 (defn ^{:stratum 0} build-job-spec
   "Build a Kubernetes Job spec for task execution.
 
-   Creates a Job with a single container that runs 'sleep infinity' to keep
-   the pod alive for interactive command execution.
+   The `task` container runs 'sleep infinity' to keep the pod alive for
+   interactive command execution, as uid 1000 on a read-only root with
+   writable /tmp, HOME and the workdir (`resources/capsule-workdir`), where
+   the workspace volume is mounted. Its emptyDir volumes are root's, so
+   its env marks the workdir safe for git (`workspace/safe-workdir-env`),
+   and the `git-config` init container writes the image's global git
+   config to HOME. The `session-writer` container, as another user, writes
+   the session files `task` mounts read-only.
 
    The spec matches the canonical template at:
    resources/executor/kubernetes/job-template.yaml"
@@ -87,26 +96,59 @@
           :template
           {:metadata {:labels {:app "miniforge"
                                :component "task-executor"
-                               :job-name job-name}}
+                               :job-name job-name}
+                      ;; kubectl exec and cp reach the task container. A
+                      ;; keyword key, as the Job's other keys: the Job
+                      ;; round-trips through JSON, which keywordizes keys.
+                      :annotations {:kubectl.kubernetes.io/default-container "task"}}
            :spec {:restartPolicy "Never"
                   :automountServiceAccountToken false
                   :terminationGracePeriodSeconds 10
+                  :securityContext {:runAsUser resources/capsule-uid
+                                    :runAsGroup resources/capsule-uid
+                                    :fsGroup resources/capsule-uid
+                                    :runAsNonRoot true
+                                    :seccompProfile {:type "RuntimeDefault"}}
+                  :initContainers
+                  [{:name "git-config"
+                    :image image
+                    :imagePullPolicy "IfNotPresent"
+                    :command ["sh" "-c" resources/git-config-script]
+                    :env [{:name "HOME" :value capsule-paths/home}]
+                    :resources {:limits {:memory "32Mi" :cpu "50m"}
+                                :requests {:memory "16Mi" :cpu "10m"}}
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "home" :mountPath capsule-paths/home}]}]
                   :containers
                   [{:name "task"
                     :image image
                     :imagePullPolicy "IfNotPresent"
-                    :workingDir (or workdir (resources/default-workdir))
-                    :command ["sh" "-c" "trap 'exit 0' TERM; sleep infinity & wait"]
-                    :env (resources/build-env-vars env-map)
+                    :workingDir (resources/capsule-workdir workdir)
+                    :command resources/keep-alive
+                    :env (resources/build-env-vars
+                          (-> (update-vals (update-keys env-map name) str)
+                              (assoc "HOME" capsule-paths/home)
+                              (workspace/safe-workdir-env {} (resources/capsule-workdir workdir))))
                     :resources (resources/build-resource-spec resources)
-                    :securityContext {:runAsNonRoot false
-                                      :readOnlyRootFilesystem false
-                                      :allowPrivilegeEscalation false
-                                      :capabilities {:drop ["ALL"]}}
-                    :volumeMounts [{:name "workspace"
-                                    :mountPath "/workspace"}]}]
-                  :volumes [{:name "workspace"
-                             :emptyDir {:sizeLimit "1Gi"}}]}}}})
+                    :securityContext resources/container-security
+                    :volumeMounts [{:name "workspace" :mountPath (resources/capsule-workdir workdir)}
+                                   {:name "tmp" :mountPath "/tmp"}
+                                   {:name "home" :mountPath capsule-paths/home}
+                                   {:name "session" :mountPath capsule-paths/session-mount
+                                    :readOnly true}]}
+                   {:name resources/session-writer
+                    :image image
+                    :imagePullPolicy "IfNotPresent"
+                    :command resources/keep-alive
+                    :resources {:limits {:memory "32Mi" :cpu "50m"}
+                                :requests {:memory "16Mi" :cpu "10m"}}
+                    :securityContext (assoc resources/container-security
+                                            :runAsUser resources/writer-uid :runAsGroup resources/writer-uid)
+                    :volumeMounts [{:name "session" :mountPath capsule-paths/session-mount}]}]
+                  :volumes [{:name "workspace" :emptyDir {:sizeLimit "1Gi"}}
+                            {:name "tmp" :emptyDir {:sizeLimit "512Mi"}}
+                            {:name "home" :emptyDir {:sizeLimit "512Mi"}}
+                            {:name "session" :emptyDir {:sizeLimit "16Mi"}}]}}}})
 
 ;; ============================================================================
 ;; Kubernetes Operations
@@ -114,8 +156,8 @@
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
-  (let [result (client/run-kubectl kubectl-path "cp" local-path
-                            (str namespace "/" pod-name ":" remote-path))]
+  (let [result (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil "cp" "-c" "task" local-path
+                                           (str namespace "/" pod-name ":" remote-path))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
       (result/err :copy-failed (:err result)))))
@@ -123,9 +165,9 @@
 (defn ^{:stratum 0} copy-from-pod
   "Copy files from pod to host."
   [kubectl-path namespace pod-name remote-path local-path]
-  (let [result (client/run-kubectl kubectl-path "cp"
-                            (str namespace "/" pod-name ":" remote-path)
-                            local-path)]
+  (let [result (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil "cp" "-c" "task"
+                                           (str namespace "/" pod-name ":" remote-path)
+                                           local-path)]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes -1})
       (result/err :copy-failed (:err result)))))
@@ -158,7 +200,7 @@
 ;; ============================================================================
 ;; KubernetesExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 1} KubernetesExecutor [config namespace image kubectl-path
+(defrecord ^{:stratum 1} KubernetesExecutor [config operator-budget namespace image kubectl-path
                                ;; Runtime state: job-name -> pod-name mapping
                                pod-cache]
   proto/TaskExecutor
@@ -172,7 +214,11 @@
         (result/ok {:available? false :reason (.getMessage e)}))))
 
   (acquire-environment! [_this task-id env-config]
-    (let [effective (settings/task-resources config (:resources env-config))
+    ;; A run's deadline bounds the Job, its creation, the wait for its pod
+    ;; and the pod's observation, each by the time left when it starts
+    ;; (N11 §2.2); past it no Job is created.
+    (let [left (run-deadline/ms-left env-config (run-deadline/now-ms))
+          effective (settings/task-resources config operator-budget (:resources env-config) left)
           job-name (str job-prefix (subs (str task-id) 0 task-id-width))
           workdir (get env-config :workdir (resources/default-workdir))
           job-spec (build-job-spec job-name namespace image workdir
@@ -181,17 +227,37 @@
                                    task-id)
           context {:job-name job-name
                    :task-id task-id
-                   :workdir workdir
+                   :workdir (resources/capsule-workdir workdir)
                    :namespace namespace
                    :options env-config}]
-      (if (result/err? effective)
-        effective
-        (acquisition/acquire! (partial creation/create! kubectl-path job-spec
-                                                     (:kubernetes/creation-request-timeout-ms config))
-                            (partial client/wait-for-pod-ready kubectl-path namespace job-name config)
+      (cond
+        ;; Its Job's workspace is an empty volume that nothing clones into,
+        ;; so a task with a repository would run without it and its persist
+        ;; would find no repository: refused before any Job exists. The URL
+        ;; is not echoed, since it can carry a credential.
+        (some? (:repo-url env-config))
+        (result/err :repo-url-unsupported (messages/t :kubernetes/repo-url-unsupported))
+
+        (and left (not (pos? left))) (run-deadline/passed-result env-config)
+        (result/err? effective) effective
+        (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
+        ;; Its Job does not merge a DAG task's parents into the workspace,
+        ;; so a task that needs them is refused, not run on one parent.
+        (capsule-merge/parents-given? env-config)
+        (result/err :merge-parents-unsupported (messages/t :kubernetes/merge-parents-unsupported)
+                    {:merge/parents (:workspace/merge-parents env-config)})
+        :else
+        (acquisition/acquire! #(creation/create! kubectl-path job-spec
+                                                 (:kubernetes/creation-request-timeout-ms
+                                                  (run-deadline/step-config config env-config)))
+                            #(client/wait-for-pod-ready kubectl-path namespace job-name
+                                                        (run-deadline/step-config config env-config))
                             (constantly nil)
-                            (partial admission/retain! pod-cache context kubectl-path
-                                     (:kubernetes/pod-observation-request-timeout-ms config))))))
+                            (fn [created observed]
+                              (admission/retain! pod-cache context kubectl-path
+                                                 (:kubernetes/pod-observation-request-timeout-ms
+                                                  (run-deadline/step-config config env-config))
+                                                 created observed))))))
 
   (execute! [_this environment-id command opts]
     (try+
@@ -254,12 +320,38 @@
       (catch Exception e
         (result/err :copy-failed (.getMessage e)))))
 
-  ;; A Kubernetes capsule has no session mount yet.
-  (write-session-files! [_this _environment-id _session-id _files]
-    (result/err :unsupported (messages/t :kubernetes/no-session-mount)))
+  ;; run-kubectl-bounded returns a failed reply rather than throwing.
+  (write-session-files! [_this environment-id session-id files]
+    (if-let [bad (capsule-paths/invalid-names session-id files)]
+      (result/err :invalid-session-files
+                  (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
+      (if-let [pod-name (get @pod-cache environment-id)]
+        (let [dir (capsule-paths/session-dir session-id)
+              failed (some (fn [[file-name content]]
+                             (let [r (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms
+                                                                 (.getBytes ^String content "UTF-8")
+                                                                 "exec" "-i" pod-name "-n" namespace
+                                                                 "-c" resources/session-writer "--" "sh" "-c"
+                                                                 resources/write-session-file-script "sh" dir file-name)]
+                               (when-not (zero? (:exit r)) r)))
+                           files)]
+          (if failed
+            (result/err :session-files-failed (:err failed))
+            (result/ok {:dir dir})))
+        (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))))
 
-  (remove-session-files! [_this _environment-id _session-id]
-    (result/err :unsupported (messages/t :kubernetes/no-session-mount)))
+  (remove-session-files! [_this environment-id session-id]
+    (if-let [bad (capsule-paths/invalid-names session-id {})]
+      (result/err :invalid-session-files
+                  (messages/t :executor/session-names-invalid {:names (str/join ", " (map pr-str bad))}))
+      (if-let [pod-name (get @pod-cache environment-id)]
+        (let [r (client/run-kubectl-bounded kubectl-path client/copy-timeout-ms nil
+                                            "exec" pod-name "-n" namespace "-c" resources/session-writer
+                                            "--" "rm" "-rf" (capsule-paths/session-dir session-id))]
+          (if (zero? (:exit r))
+            (result/ok {:removed? true})
+            (result/err :session-files-failed (:err r))))
+        (result/err :pod-not-found (messages/t :kubernetes/pod-not-cached)))))
 
   (release-environment! [_this environment-id]
     (try+
@@ -302,6 +394,8 @@
             effective (:data configured)]
         (map->KubernetesExecutor
          {:config effective
+          ;; What the operator set, apart from the packaged defaults.
+          :operator-budget (select-keys config [:resources/timeout-seconds])
           :namespace (get config :namespace (:namespace packaged))
           :image (get config :image (:image packaged))
           :kubectl-path (:kubectl-path config)

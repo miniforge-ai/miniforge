@@ -106,14 +106,13 @@
         (git! dir "add" "a.txt" "b.txt")
         (git! dir "commit" "-q" "-m" "init")
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-          (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
-            (is (dag/ok? result))
-            (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-            (is (= "" (git! dir "diff-files" "--name-only")) "the files the fix left alone keep their stat data")
-            (is (= "" (git! dir "status" "--short")))
-            (is (not (fs/exists? (fs/path dir ".git" "index.lock"))))))
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (= "" (git! dir "diff-files" "--name-only")) "the files the fix left alone keep their stat data")
+          (is (= "" (git! dir "status" "--short")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -126,7 +125,7 @@
                                                 :artifact {:code/files fix-files}
                                                 :metrics {}})
                     fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
-                    release/push-branch! (fn [& _] {:success? true})]
+                    release/push-commit! (fn [& _] {:success? true})]
         (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                        {:pr/id 1 :pr/branch "fix/x"}
                                        {:type :review-changes} (fn [& _]) {}
@@ -175,11 +174,10 @@
         (doseq [[k v] {"commit.gpgsign" "true" "gpg.format" "openpgp" "gpg.program" (str program)}]
           (git! dir "config" k v))
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-          (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
-            (is (dag/ok? result))
-            (is (str/includes? (git! dir "cat-file" "commit" "HEAD") "\ngpgsig -----BEGIN PGP SIGNATURE-----"))))
+        (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
+                                     [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (str/includes? (git! dir "cat-file" "commit" "HEAD") "\ngpgsig -----BEGIN PGP SIGNATURE-----")))
         (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
 
 (deftest ^{:stratum 2} the-commit-steps-name-git-s-own-error-test
@@ -328,18 +326,6 @@
           (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 2} commit-fix-reports-a-failed-push-test
-  (testing "the push fails after the commit: commit-fix fails with :push-failed and git's error"
-    (let [dir (repo-with-unrelated-change)]
-      (try
-        (spit (str (fs/path dir "a.txt")) "a2\n")
-        (with-redefs [release/push-branch! (fn [& _] {:success? false :error "fake push error"})]
-          (let [result (fix/commit-fix dir {:fix/type :review-changes} "fix/x" nil
-                                       [{:path "a.txt" :action :modify}])]
-            (is (= :push-failed (get-in result [:error :code])))
-            (is (str/includes? (str (:error result)) "fake push error"))))
-        (finally (fs/delete-tree dir))))))
-
 (deftest ^{:stratum 2} commit-fix-leaves-the-index-untouched-when-staging-fails-test
   (testing "when the second file cannot be staged, the index keeps what it had and nothing more"
     (let [dir (repo-with-unrelated-change)]
@@ -375,7 +361,7 @@
                                                                              :action :modify}]}
                                                     :metrics {}})
                         fix-head/remote-tip (constantly {:sha head})
-                        release/push-branch! (fn [& _] {:success? true})]
+                        release/push-commit! (fn [& _] {:success? true})]
             (let [result (fix/run-fix-loop {:task/id (random-uuid)}
                                            {:pr/id 1 :pr/branch "fix/x"}
                                            {:type :review-changes} (fn [& _]) {}
@@ -414,13 +400,12 @@
         (fs/move entry (fs/path (fs/create-dirs dir) (fs/file-name entry))))
       (try
         (spit (str (fs/path dir "a.txt")) "a2\n")
-        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))]
-          (with-redefs [release/push-branch! (fn [& _] {:success? true})]
-            (let [result (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
-                                         [{:path "a.txt" :action :modify}])]
-              (is (dag/ok? result))
-              (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
-              (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))))
+        (let [relative (str (fs/relativize (fs/canonicalize ".") (fs/canonicalize dir)))
+              result   (fix/commit-fix relative {:fix/type :review-changes} "fix/x" nil
+                                       [{:path "a.txt" :action :modify}])]
+          (is (dag/ok? result))
+          (is (= "M\ta.txt" (git! dir "show" "--name-status" "--format=" "HEAD")))
+          (is (not (fs/exists? (fs/path dir ".git" "index.lock")))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 2} commit-fix-refuses-when-changes-are-already-staged-test

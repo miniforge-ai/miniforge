@@ -33,7 +33,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.selector :as selector]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree-impl]
    [ai.miniforge.dag-executor.protocols.impl.worktree.registry :as worktree-registry]
-   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]))
+   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]
+   [ai.miniforge.dag-executor.workspace :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,6 +69,21 @@
   "Extract data from an ok result; for an error, a :fault anomaly carrying
    its message, code and data."
   result/unwrap-anomaly)
+
+;; Workspace primitives
+(def ^{:stratum 0} ls-remote-sha
+  "Parse `git ls-remote` stdout and return the SHA for exactly
+   `refs/heads/<branch>`, or nil when no such line exists.
+
+   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
+   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
+   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
+   ignored, and so is an exact line with an empty sha. Empty or nil output
+   returns nil.
+
+   Example:
+     (ls-remote-sha \"abc123\\trefs/heads/main\\n\" \"main\") ;=> \"abc123\""
+  workspace/ls-remote-sha)
 
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
@@ -430,7 +446,10 @@
    :namespace, :image and :kubectl-path select the target and CLI. Packaged defaults
    use namespace default and image docker.io/library/alpine:latest.
    :resources/timeout-seconds sets the positive signed-64-bit capsule lifetime
-   (default 3600); a task may override it under its :resources map.
+   (default 3600); a task may override it under its :resources map. Under a
+   run's deadline (env-config :deadline-ms) the lifetime is the time left,
+   or the task's or this config's timeout when that is sooner; the packaged
+   3600 applies only when the run has no deadline and neither is set.
    :kubernetes/creation-request-timeout-ms sets the HTTP timeout and shared encoding,
    native submission/capture and receipt-admission deadline (30000). Synchronous
    encoding/parsing is not preempted; an elapsed budget cannot admit the result.

@@ -464,11 +464,12 @@
   "Alias of `cli-config/server-command`."
   cli-config/server-command)
 
-(defn- ^{:stratum 0} codex-read-root
-  "Where a host session's Codex context server reads: the explicit worktree,
-   else the source root. A Codex role without a shell reads only through
-   that server, so a server reading the source root would show a reviewer
-   the code before the work in the worktree."
+(defn- ^{:stratum 0} context-read-root
+  "Where a host session's context server reads, for every backend: the
+   explicit worktree, else the source root. A Codex role without a shell,
+   and the implementer, whose native reads are disallowed, read only
+   through that server, so a server reading the source root would show
+   them the checkout, not the run's work in the worktree."
   [{:keys [explicit-workdir? workdir source-root]}]
   (if explicit-workdir? workdir source-root))
 
@@ -606,8 +607,7 @@
 
    Returns: session (for threading)"
   [session]
-  (let [srv-cmd       (server-command (:dir session) (:source-root session) (:workdir session))
-        codex-cmd     (server-command (:dir session) (codex-read-root session) (:workdir session))
+  (let [read-cmd      (server-command (:dir session) (context-read-root session) (:workdir session))
         config-root   (:config-root session)
         ;; A config file with a link on its path is not written, so that
         ;; neither the write nor the restore follows the link.
@@ -618,13 +618,13 @@
               (cli-config/cursor-permissions-file config-root)])
         originals     (into {} (map (juxt str cli-config/file-bytes))
                             (remove nil? [codex-file cursor-file perms-file]))
-        mcp-config    {"mcpServers" {"context" {"command" (:command srv-cmd)
-                                                "args"    (:args srv-cmd)}}}
+        mcp-config    {"mcpServers" {"context" {"command" (:command read-cmd)
+                                                "args"    (:args read-cmd)}}}
         _             (spit (:mcp-config-path session)
                             (json/generate-string mcp-config {:pretty true}))
         settings-path (write-claude-settings! (:dir session) (:role session) (:workdir session))
-        codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root srv-cmd))
-        cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root srv-cmd))
+        codex-path    (when codex-file (cli-config/write-codex-mcp-config! config-root read-cmd))
+        cursor-path   (when cursor-file (cli-config/write-cursor-mcp-config! config-root read-cmd))
         cursor-perms  (when perms-file (write-cursor-permissions! config-root (:role session) mcp-tools nil))
         hook-eval-cmd (hook-eval-command (resolve-miniforge-command) (:role session)
                                          (:workdir session))]
@@ -637,7 +637,7 @@
            :supervision {:hook-eval-cmd hook-eval-cmd
                          :settings-path settings-path
                          :opencode-permission (tool-supervisor/opencode-permission (:role session))
-                         :codex (cli-config/codex-supervision (:role session) codex-cmd)
+                         :codex (cli-config/codex-supervision (:role session) read-cmd)
                          :policy :workspace-write
                          :task-context (:task-context session)
                          :phase (:phase session)})))

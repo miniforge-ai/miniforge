@@ -60,7 +60,8 @@
         (let [args (first @calls)
               i    (.indexOf ^java.util.List args "commit")]
           (is (some #{"core.hooksPath=/dev/null"} (subvec args 0 i)))
-          (is (some #{"core.fsmonitor=false"} (subvec args 0 i))))))))
+          (is (some #{"core.fsmonitor=false"} (subvec args 0 i)))
+          (is (some #{"protocol.ext.allow=never"} (subvec args 0 i))))))))
 
 (deftest ^{:stratum 0} persist-commit-failure-is-a-result-test
   (with-redefs [wt/run-git (fn [& _] {:exit 128 :out "" :err "error: 1Password: failed to fill whole buffer"})]
