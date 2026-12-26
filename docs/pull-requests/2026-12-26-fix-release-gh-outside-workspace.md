@@ -8,7 +8,7 @@
 
 ## Overview
 
-This PR is stacked on PR D1PR, which records an OCI capsule's
+This PR is stacked on PR #3496, which records an OCI capsule's
 workspace and repository at acquire. In an OCI capsule the task's code
 writes the workspace. This PR has release run its gh commands in that
 capsule outside the workspace, against the repository the executor
@@ -143,7 +143,7 @@ recorded remote.
 
 ## Related Issues/PRs
 
-1. PR D1PR: records the workspace and repository this PR reads. This
+1. PR #3496: records the workspace and repository this PR reads. This
    PR is stacked on it.
 2. PR #3440: release's `gh` commands ask for the config check.
 3. PR #3449: `git/create-pr!` takes `:head-branch`; the sandbox now
