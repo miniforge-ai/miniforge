@@ -23,7 +23,9 @@ it is given.
    deadline: the start time plus the workflow's
    `[:workflow/config :max-total-time-seconds]`, else the new runner
    default `:governed-time-limit-seconds`, 21600 (6 hours). An earlier
-   deadline already in the run's opts is kept.
+   deadline already in the run's opts is kept. defaults.edn is checked
+   against `runner-defaults-resource/defaults-schema` as it loads, and a limit
+   that is not a positive whole number of seconds fails the load.
 2. The capsule is given the deadline as env-config `:deadline-ms`. Its
    executor turns it into the time left as the capsule launches
    (#3332). If the deadline has already passed, nothing is acquired and
@@ -39,7 +41,9 @@ it is given.
    same way: `run-pipeline` returns it `:failed` with the
    `:pipeline-timeout` error and the response-chain entry, and no phase
    starts. An acquisition that failed after the deadline is named in the
-   error's `:timeout/cause`. The run's output and checkpoint record its
+   error's `:timeout/cause`. An acquisition that returns after the
+   deadline fails the run the same way, and the run releases what it
+   acquired. The run's output and checkpoint record its
    execution mode and limit, as for any other run. Acquisition cleanup
    is unchanged. With #3332, an OCI acquisition still running at the
    deadline is cancelled then.
@@ -175,6 +179,27 @@ concerns:
    explicit acquisition refusals throw in either mode. This PR only skips
    the check when acquisition timed out, and changes nothing here.
 
+Copilot's sixth review found one more (thread 5059057663). An
+acquisition that returned after the deadline, with an environment or
+nil, was taken as on time. The run then went on to build its context,
+and could fail there with an input refusal, recorded as
+`:initial-context-anomaly`, instead of its timeout.
+`outcome/call-before-deadline` now checks the deadline after a normal
+return too, and returns `[result timeout]`. `acquire-environment` merges
+an environment acquired by then into opts', with the timeout, and skips
+the start check, so the run fails with its timeout and still releases
+the environment.
+
+With the 6-hour default, `runner-defaults` names its fallback,
+`default-governed-time-limit-seconds`, and the new
+`runner-defaults-resource` checks defaults.edn against `defaults-schema`
+as it loads. The schema was documented in the namespace and the EDN
+header, and not checked. It reads with `config/load-config-resource`
+and checks with `schema/explain`; neither component has a helper that
+does both. It is a namespace of its own because the schema and the read
+add two layers below `runner-defaults`' delay, which would then have
+four (stratum-lint SL003 allows three).
+
 Fixed in the stacked PRs:
 
 1. #3338: a DAG task's run did not inherit its parent's deadline, and
@@ -188,7 +213,7 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 843 reportable lines against PR #3332, over the 600-line
+This PR is 1004 reportable lines against PR #3332, over the 600-line
 budget. Since the split, these commits added to it or changed it:
 
 1. The fourth review, 100 lines: the crash path in
@@ -210,8 +235,13 @@ budget. Since the split, these commits added to it or changed it:
    edits in `runner-preparation`.
 8. The full-loop test of a run completed with warnings at its deadline,
    29 lines.
+9. The sixth review, 63 lines: an acquisition that returns after the
+   deadline, with its `runner-time-limit-test` cases.
+10. The defaults check, 136 lines: `runner-defaults-resource`, the named
+    fallback and `runner-defaults-test`'s cases. 17 of them are the
+    schema leaving `runner-defaults`' docstring.
 
-501 of the 843 are tests, 340 of them in `runner-time-limit-test`.
+585 of the 1004 are tests, 370 of them in `runner-time-limit-test`.
 
 The parts that stand alone are already split out: the worktree
 executor as PR #3352, and the runtime probes as PR #3364. The rest
@@ -224,25 +254,30 @@ phase's exec throws, and without it the run reports
 correct this PR's limit logic, and belong with the code they fix.
 Only `with-probe-deadline`, about 35 lines, could go to a new stacked
 PR, which would leave this one about 35 lines smaller and add a PR and a
-re-merge of PRs #3338 and #3339.
+re-merge of PRs #3338 and #3339. The defaults check could also move to
+a PR of its own, about 136 lines, which would leave this one about 870,
+still over the budget.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: seven review fixes, each kept with its tests and code; the rename adds no behavior
+MINIFORGE_PR_BUDGET_OVERRIDE: eight review fixes and the defaults check, each kept with its tests and code; the rename
+adds no behavior
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
 | `workflow/runner_time_limit.clj` (new) | `with-run-time-limit` adds `:run-time-limit {:time-limit-ms :deadline-ms}` to a governed run's opts, keeping an earlier deadline already there. `expired?`, `deadline-passed?` and `limit-seconds` read it. `bound-wait-ms` cuts a wait to the time left. |
-| `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 21600`, 6 hours. |
-| `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`. The context gets `:execution/time-limit`. `resumed-or-new-context`, the restored or new context, is shared with `runner-session`. |
+| `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | `:governed-time-limit-seconds 21600`, 6 hours; `default-governed-time-limit-seconds` is the fallback when the file leaves the key out. |
+| `workflow/runner_defaults_resource.clj` (new) | `read-defaults` reads defaults.edn and checks it against `defaults-schema`, where the limit is a positive int. A value that fails it throws an `:invalid-input` anomaly with the catalog text `:runner/defaults-invalid`. The schema was in `runner-defaults`' docstring and the EDN header. |
+| `workflow/runner_preparation.clj` | `acquire-environment` computes the limit before acquisition, on both the acquiring and the pre-acquired path, and passes `:deadline-ms` to acquisition (`outcome/capsule-deadline-ms`). It wraps acquisition in `outcome/call-before-deadline`, and a timeout there goes into opts' as `:execution/timed-out-before-start`, with any environment acquired by then merged in for release. The context gets `:execution/time-limit`. `resumed-or-new-context`, the restored or new context, is shared with `runner-session`. |
 | `workflow/runner_session.clj` | `initial-context` fails a run whose opts carry `:execution/timed-out-before-start` with `handle-pipeline-timeout`, so it ends like any other timed-out run. That context is a resume's restored one, or a new one (`preparation/resumed-or-new-context`). It carries the requested `:execution/mode` and the `:execution/time-limit`, the keys `build-initial-context` sets. |
 | `workflow/runner_phase_step.clj` | `apply-backoff-if-retrying!` cuts the retry backoff to the time left (`time-limit/bound-wait-ms`). |
 | `workflow/checkpoint_store_records.clj` | `:execution/time-limit` joins `persisted-execution-keys`. |
 | `workflow/runner_environment.clj` | `acquire-execution-environment!` puts `:deadline-ms` in a governed run's env-config, and in its registry's `:docker` config for the runtime probes (`with-probe-deadline`). A worktree gets none. |
 | `workflow/runner_execution_boundary.clj` | `crashed` fails a run that threw after its deadline with its timeout, keeping the exception as an earlier error and as `:timeout/cause`, unless the run is stopped or the error is fatal. |
 | `workflow/runner_iteration.clj` | `execute-single-iteration` starts no phase once the deadline has passed. After a phase it fails the run on a passed deadline, unless the phase completed the run or a stop was recorded. A stop wins over a timeout. The cancel check for the phase's LLM calls is also true once the deadline passes. `await-resume!` ends on a passed deadline. |
-| `workflow/runner_outcome.clj` | `handle-pipeline-timeout`; `timeout-anomaly`; `capsule-deadline-ms`, which throws the timeout when the deadline has passed; `call-before-deadline`, which returns `[result nil]`, or `[nil timeout]` when the deadline passed before or during the call, with an acquisition failure's category as `:timeout/cause`. `pipeline-failure` gains an arity that adds keys to the execution error. |
+| `workflow/runner_outcome.clj` | `handle-pipeline-timeout`; `timeout-anomaly`; `capsule-deadline-ms`, which throws the timeout when the deadline has passed; `call-before-deadline`, which returns `[result nil]`, or `[result timeout]` when the deadline passed before or during the call: result is what the call returned after the deadline, or nil when it threw, with an acquisition failure's category as `:timeout/cause`. `pipeline-failure` gains an arity that adds keys to the execution error. |
 | `config/workflow/messages/en-US.edn` | `:status/pipeline-timeout`. |
+| `config/workflow/messages/system.edn` | `:runner/defaults-invalid`. |
 | `projects/miniforge/test/.../acquisition_deadline_test.clj` (new) | `run-pipeline` with a deadline that passes in acquisition, and with an `:on-phase-complete` that throws after the deadline. |
 
 Why the per-iteration check and not the earlier branch's future and
@@ -255,20 +290,23 @@ see the deadline, and the runner starts no phase after it.
 
 1. A governed run of any shipped workflow now fails after 6 hours,
    because none of them sets `:max-total-time-seconds`. The only override
-   in this PR is that workflow config key. A `--max-time` flag follows in
-   its own PR, stacked on #3339.
-2. A timed-out run ends `:failed`, not `:cancelled`.
-3. An agent call still running at the deadline is killed. Inside the
+   in this PR is that workflow config key. #3339 adds `mf run --max-time`,
+   which sets the limit of one run.
+2. A defaults.edn value that fails `defaults-schema` now fails the first
+   read of the runner defaults with an `:invalid-input` anomaly naming
+   the key. Before, the file was read unchecked.
+3. A timed-out run ends `:failed`, not `:cancelled`.
+4. An agent call still running at the deadline is killed. Inside the
    phase it reports as a cancelled LLM call. The run's errors then end
    with the `:pipeline-timeout` error.
-4. A phase that runs no LLM call, such as a long test command, runs until
+5. A phase that runs no LLM call, such as a long test command, runs until
    the capsule stops itself at the deadline. Its command then fails and
    the run times out after that phase.
-5. A run whose deadline passes before or during acquisition is returned
+6. A run whose deadline passes before or during acquisition is returned
    `:failed` with the `:pipeline-timeout` error. Before this PR every
    acquisition failure threw out of `run-pipeline`, and one before the
    deadline still does.
-6. A resumed governed run acquires a new capsule and gets a new, full
+7. A resumed governed run acquires a new capsule and gets a new, full
    limit from the time it resumes, not what was left of the original.
    Its checkpoint records the original limit and deadline, but a resume
    takes `:execution/time-limit` from its own opts. A local resume has
@@ -276,7 +314,7 @@ see the deadline, and the runner starts no phase after it.
    pinned by `test-a-checkpoint-records-the-runs-limit`. Whether a
    resume should keep the original deadline is an open design question
    for the operator.
-7. `:max-total-time-seconds` applies only to governed runs. Local runs
+8. `:max-total-time-seconds` applies only to governed runs. Local runs
    keep no wall-clock bound.
 
 ### Known limits
@@ -456,6 +494,16 @@ assertions, 0 failures, 0 errors; the new test takes 503 ms. The mutant
 that takes `:completed-with-warnings` out of
 `runner-outcome/terminal-state?` fails 2 assertions in the new test (the
 status and the errors) and 2 in #3388's.
+
+After the sixth review's fix and the defaults check:
+`runner-defaults-test` and `runner-time-limit-test`, 29 tests and 106
+assertions, 0 failures, 0 errors. Warm, best of three, every test takes
+7.4 ms or less; the new ones 4.3 ms or less. Six source mutants, each
+caught: the schema taking any int as the limit (6 failed assertions),
+`read-defaults` skipping the check (15), the getter falling back to one
+hour (1), `call-before-deadline` trusting a late return (2),
+`acquire-environment` dropping the timeout when it acquired something
+(1), and checking the start after a timeout (1).
 
 No test starts a real capsule.
 

@@ -16,20 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 ;;
-;; Documented shape for :runner/defaults (not currently validated at load time):
-;;
-;;   [:map {:closed false}
-;;    [:max-phases                     {:optional true} :int]
-;;    [:max-redirects                  {:optional true} :int]
-;;    [:max-infra-retries              {:optional true} :int]
-;;    [:max-consecutive-phase-retries  {:optional true} :int]
-;;    [:max-backoff-ms                 {:optional true} :int]
-;;    [:backoff-base-ms                {:optional true} :int]
-;;    [:pause-poll-interval-ms         {:optional true} :int]
-;;    [:governed-time-limit-seconds    {:optional true} :int]
-;;    [:default-workdir                {:optional true} :string]
-;;    [:task-branch-prefix             {:optional true} :string]
-;;    [:default-docker-image           {:optional true} :string]]
+;; The shape of :runner/defaults is `defaults-schema` in
+;; ai.miniforge.workflow.runner-defaults-resource, checked when this file
+;; loads: a value that fails it fails the load.
 
 {:runner/defaults
  {;; Pipeline execution limits
@@ -46,8 +35,9 @@
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
   ;; Wall-clock limit of a governed run whose workflow sets no
-  ;; [:workflow/config :max-total-time-seconds]: 6 hours. Its capsule
-  ;; stops itself once the limit has passed (N11 §2.2).
+  ;; [:workflow/config :max-total-time-seconds]: 6 hours, a positive
+  ;; number of seconds. Its capsule stops itself once the limit has
+  ;; passed (N11 §2.2).
   :governed-time-limit-seconds 21600
 
   ;; Environment defaults
