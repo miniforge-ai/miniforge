@@ -489,6 +489,15 @@
       (is (false? (:success? missed)))
       (is (not (str/includes? (:error missed) "/pull/8")) "another fork's PR is not reported as this branch's"))))
 
+(deftest ^{:stratum 1} create-pr-refuses-a-blank-head-branch-test
+  (testing "given a head branch with a blank name → an error, and gh does not run: it would take the branch checked out"
+    (doseq [blank ["" " \n"]]
+      (let [ran? (atom false)]
+        (with-redefs [process/shell     (constantly (git-out "other"))
+                      shell/run-bounded (fn [_argv _opts] (reset! ran? true) (git-out "https://github.com/o/r/pull/7"))]
+          (is (false? (:success? (git/create-pr! "/tmp/wt" {:title "t" :head-branch blank} "tok"))) (pr-str blank))
+          (is (false? @ran?)))))))
+
 (deftest ^{:stratum 1} create-branch-stops-at-an-interrupted-fetch-test
   (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"
     (let [started (atom [])]

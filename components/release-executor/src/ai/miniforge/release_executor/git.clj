@@ -926,6 +926,7 @@
          body  (redaction/redact body)]
      (or
       (validate-safe-branch-name base)
+      (some-> head-branch validate-safe-branch-name)
       (let [{:keys [stopped branch head]} (look-up-head worktree-path head-branch)]
         (or
          stopped

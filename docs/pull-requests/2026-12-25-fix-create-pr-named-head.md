@@ -26,7 +26,8 @@ Infrastructure: the `release-executor` component.
 ## Changes in Detail
 
 1. `git.clj`: `create-pr!` passes the named branch to `gh pr create --head`, with origin's
-   owner in front, as it does for the branch checked out.
+   owner in front, as it does for the branch checked out. A blank or unsafe name is
+   refused before `gh` runs.
 2. `pr_lookup.clj`: `open-argv` lists the open PRs from a branch of that name into the
    requested base. `gh` matches the name in every fork, so `open-url` picks the PR from
    the head's own owner. When the head names no owner, it picks the one from the base
@@ -40,8 +41,9 @@ Infrastructure: the `release-executor` component.
 1. `pr_lookup_test.clj`: a PR from the head's owner is picked among PRs of other forks, one
    of them deleted. Logins are compared without regard to case, as GitHub does.
 2. `git_test.clj`: with another branch checked out, the PR of the named branch and base is
-   reused. When only a fork has one, the call fails.
-3. Seven weakened versions of the code each failed a test.
+   reused. When only a fork has one, the call fails. A blank name fails too, and `gh` does
+   not run.
+3. Eight weakened versions of the code each failed a test.
 4. By hand: the listing command, run by the real `gh` on a branch of this repository, gave
    its PR in the form that the tests use.
 
