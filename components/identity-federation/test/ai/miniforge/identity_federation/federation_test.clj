@@ -38,6 +38,12 @@
 
 (defrecord ^{:stratum 0} UntrustedMap [])
 
+(defn- ^{:stratum 0} verifier [verify!]
+  (reify protocol/KeyCustody
+    (key-id [_] (protocol/key-id custody))
+    (sign [_ _] nil)
+    (verify [_ payload sig] (verify! payload sig))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} enrollment
@@ -201,6 +207,9 @@
         signed (assertion custody facts)
         previous (assertion former facts)
         previous-observation (confirmed observation previous)
+        rotating (verifier (partial protocol/verify former))
+        aliases (sorted-map-by (constantly 0) (protocol/key-id rotating) rotating)
+        retired (assoc-in enrollment [:sources [issuer subject] :verification-keys] aliases)
         check (fn [source keys]
                 (let [[name who] source
                       config (assoc-in primary [:sources source] (assoc other :verification-keys keys))
@@ -209,6 +218,7 @@
                   (federation/qualify evaluation config (confirmed seen proof) [signed proof])))
         fresh {(protocol/key-id alternate) alternate}
         rotated (assoc fresh retired-id former)]
+    (is (anomaly/anomaly? (federation/qualify evaluation retired previous-observation [previous])))
     (is (:snapshot (federation/qualify evaluation primary previous-observation [previous])))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment previous-observation [previous])))
     (is (anomaly/anomaly? (federation/qualify evaluation primary observation [previous])))
@@ -258,11 +268,7 @@
   (let [proof (assertion custody facts)
         ;; Closed comparator throws on lookup of the absent optional elevation.
         ordering (fn [a b] (compare (key (find facts a)) (key (find facts b))))
-        offline (fn [result]
-                  (reify protocol/KeyCustody
-                    (key-id [_] (protocol/key-id custody))
-                    (sign [_ _] nil)
-                    (verify [_ _ _] (result))))]
+        offline (fn [result] (verifier (fn [_ _] (result))))]
     (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation
                                                           [(update proof :claims #(into (sorted-map-by ordering) %))]))))
     (doseq [result [#(anomaly/anomaly :unavailable "offline" {}) #(throw (java.io.IOException. "offline"))]]

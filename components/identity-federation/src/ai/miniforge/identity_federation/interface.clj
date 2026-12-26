@@ -33,23 +33,19 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} authenticate-local
-  "Authenticate a local signed request using a dedicated key under a
-   trusted service-owned directory. Use one process and serialize all
-   credential changes with locking on local-credential-lock. Protect the path and its ancestors
-   against replacement and inherited ACLs. The server supplies owner,
-   path and observed request fields. No relationship grant is implied."
+  "Verify server-observed request fields for an enrolled local owner.
+   Protect the private key path, ancestors and ACLs. Use one process and
+   serialize key changes on local-credential-lock. Authorize separately."
   [owner path material]
   (locking local-credential-lock (core/authenticate-local owner path material)))
 
 (defn ^{:stratum 1} qualify
-  "Private isolated qualification only. Trust the harness for enrollment,
-   observations, clock and watermarks. Require one unsorted assertion per
-   enrolled source with unsorted claims and signature maps. Pin each whole
-   signed assertion by its lowercase canonical SHA-256 in :assertion-sha256.
-   Generate a fresh evaluation UUID before each check. Only live sources
-   carry that :confirmed-for UUID. Elevation requires all sources live.
-   Advance observation :revision on any visibility or data change, separately
-   from each :watermark. Never publish evidence or reuse stale continuations."
+  "Isolated harness only. Trust its clock, enrollment and watermarks.
+   Supply one unsorted assertion, claims and signature map per source.
+   Pin the signed assertion by lowercase canonical SHA-256 in :assertion-sha256.
+   Only live responses carry the fresh evaluation UUID in :confirmed-for.
+   Elevation needs all sources live. Advance :revision on every visibility
+   or data change. Keep evidence private and invalidate stale continuations."
   [evaluation enrollment observation assertions]
   (try+
     (if (and (vector? assertions) (map? enrollment) (map? (:sources enrollment))

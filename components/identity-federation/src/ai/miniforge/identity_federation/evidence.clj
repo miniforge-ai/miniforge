@@ -28,8 +28,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} source-id [{{:keys [issuer subject]} :claims}]
-  [issuer subject])
+(def ^{:private true :stratum 0} source-id (comp (juxt :issuer :subject) :claims))
 
 (defn- ^{:stratum 0} separate-issuers? [sources]
   ;; Check the entire enrollment, including keys retained across rotation.
@@ -53,7 +52,7 @@
   [tenant {:keys [now evaluation]} {:keys [verification-keys audience allowed max-age require-current? require-elevation?]}
    {:keys [confirmed-at watermark confirmed-for assertion-sha256]} {:keys [claims signature] :as proof}]
   (let [{:keys [issued expires elevated-until revision groups]} claims
-        custody (get verification-keys (:signature/key-id signature))
+        custody (get (into {} verification-keys) (:signature/key-id signature))
         end (min expires (or elevated-until expires) (+' issued max-age))]
     (when (and (= tenant (:tenant claims)) (= audience (:audience claims))
                (= watermark revision) (<= issued confirmed-at now) (< now end)
