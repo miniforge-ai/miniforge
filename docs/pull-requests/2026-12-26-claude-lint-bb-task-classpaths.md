@@ -100,6 +100,22 @@ On the round where the doctor command still required the component directly,
    gate excused the identical header and passed with a warning, though
    neither check finished. `exit-code` now returns the highest exit of 128 or
    more, which the gate treats as unfinished and denies (#3482).
+9. **The minimum Babashka is 1.13.229.** For each task, the check starts a
+   child `bb -e` in the checkout, and that child resolves `bb.edn`'s `:deps`.
+   Babashka 1.13.221 and later resolve dependencies without Java. Before that
+   release, each child in a fresh checkout started Java to resolve them,
+   inside the linter's 120 s limit. A resolved `:local/root` dependency is
+   cached by its full path, so every new checkout did it again. `bb.edn`'s
+   `:min-bb-version` goes from 1.12.215 to 1.13.229, the version CI pins;
+   CI's minimum-version job then runs on it. `docs/platform-support.md`
+   follows, and two comments that called 1.12.215 the minimum drop that
+   phrase. Babashka 1.13.229 resolves `StackOverflowError` in a catch clause,
+   which 1.12.215 does not, so the three places that match it by name could
+   now catch it by class. That is left to a separate change.
+10. **The test that refuses Java also sets `JAVA_CMD`.**
+   `lint_gate_commands_test` put a `java` that fails first on `PATH`.
+   Babashka takes Java from `JAVA_CMD` before `PATH`, so with `JAVA_CMD`
+   exported the test passed on 1.12.215 while each child started Java.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
 same remedy line.
@@ -139,6 +155,14 @@ same remedy line.
   file without its position, with no line for the tasks that load.
   `bb check:bb-classpaths` prints the whole report.
 - A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 5.7 s.
+- Java starts, counted by a `JAVA_CMD` that logs each start, in two fresh
+  copies of the tree: 4 in each on Babashka 1.12.215, none in either on
+  1.13.229. With `JAVA_CMD` and `JAVA_HOME` pointing at no working Java and
+  an empty dependency cache, `bb check:bb-classpaths` passes in 7 s on
+  1.13.229 and fails on 1.12.215.
+- `lint_gate_commands_test` with `JAVA_CMD` exported to a working Java: on
+  1.12.215 it fails on `:bb-classpaths` (the test before this change passes
+  there), and on 1.13.229 it passes.
 - `bb check:bb-classpaths` in the workspace exits 0.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.
@@ -152,6 +176,13 @@ The check resolves `bb.edn`'s own `:deps`. Like stratum-lint, it needs GitHub
 access or a cached copy of the git dependency where the checkout is. When the
 base tree fails the same way (main itself broken), the gate warns instead of
 denying.
+
+Hosts that run the gate need Babashka 1.13.229 or later. An older one only
+prints a warning, and the check then starts Java in each fresh checkout. The
+Homebrew `mf` launcher takes its floor from `:min-bb-version`, so after the
+next release it refuses an older Babashka and says to run
+`brew upgrade babashka`. The `borkdude/brew` tap and the `scoop-clojure`
+bucket carry 1.13.232.
 
 A linter declaration is a closed map, so a miniforge built before #3482
 rejects the `:scope` key and denies every task whose base includes this
@@ -178,3 +209,5 @@ change. Run miniforge from a checkout that includes #3482.
       keeping their exit, each with a regression test
 - [x] Tests for each new function
 - [x] Reproduction against the failing round
+- [x] Minimum Babashka raised to the first pinned version that resolves
+      dependencies without Java, with the no-Java test covering `JAVA_CMD`

@@ -1,7 +1,8 @@
 ;; The :lint gate's linters (.miniforge/config.edn), without the
 ;; workspace's dependencies. Babashka caches a resolved :local/root
 ;; dependency by its full path, so with the workspace's bb.edn each fresh
-;; checkout would start Java to resolve it, inside the linter's time limit.
+;; checkout would resolve it again, inside the linter's time limit; before
+;; Babashka 1.13.221 that started Java.
 {:paths [".." "../../components/messages/src" "../../components/messages/resources"
          "../../components/bb-task-classpath/src" "../../components/bb-task-classpath/resources"]
  :tasks

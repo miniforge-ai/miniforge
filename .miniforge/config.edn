@@ -43,8 +43,10 @@
 ;; line for line does not block the change.
 ;;
 ;; All three start through tasks/lint/bb.edn, which declares no
-;; dependencies, so a fresh checkout lints without starting Java to resolve
-;; the workspace's.
+;; dependencies, so the linter itself resolves none. The processes
+;; bb-classpaths starts for each task do resolve bb.edn's :deps. Babashka
+;; 1.13.221 and later resolve them without Java; bb.edn's :min-bb-version
+;; is above that. An older Babashka starts Java in each fresh checkout.
 ;; Where another process decides when Java may start, that wait would count
 ;; against :timeout-ms.
 ;;
