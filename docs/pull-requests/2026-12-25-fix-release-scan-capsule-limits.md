@@ -44,7 +44,7 @@ of the capsule checkout are bounded as review's are. It lands before the governe
    naming the total when the cap was what was left of it; it replaces the private `past-limit`. `rehydrate-files`
    calls both and is otherwise unchanged.
 4. `gate`: `decode-base64`, split out of `capsule-file-bytes`, and `base64-head` are in gate's interface, so
-   release's reader uses the same read and decoder.
+   release's reader uses the same read and decoder: the strict decoder #3438 uses, once the line breaks are removed.
 5. Message catalog: `:capsule/too-many-files` now reads "The change holds {file-count} files", since release's scan
    lists files that implement did not record. `:release/capsule-read-undecodable` is new.
 
@@ -91,17 +91,18 @@ A new test pins this.
    10. R10, every file past its cap is named as past the file cap (`capsule-checkout/past-cap`).
    11. R11, the scan goes on past the file that stops it.
    12. R12, `capsule-checkout/too-many-files` never refuses.
+   13. R13, `gate/decode-base64` uses the MIME decoder, which skips characters outside the alphabet.
 6. With the release, review and capsule suites listed in the results.
 7. stratum-lint on the changed files. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (14 namespaces): 198 tests, 869 assertions, 0 failures, 0 errors.
-2. Each test's fastest of three runs in one JVM: the two new component tests take 0.9 and
-   0.1 ms. The new shell test takes 558 ms; it runs git and a shell, so it sits in
+1. The listed suites with the new tests (14 namespaces): 198 tests, 871 assertions, 0 failures, 0 errors.
+2. Each test's fastest of three runs in one JVM: the two new component tests take 0.6 and
+   0.1 ms. The new shell test takes 537 ms; it runs git and a shell, so it sits in
    `projects/miniforge/test`.
-3. Mutants: all 12 killed, and with the source restored, 0 failures. Failing assertions per mutant: R1 9, R2 1, R3 2,
-   R4 4, R5 6, R6 3, R7 2, R8 2, R9 2, R10 6, R11 1, R12 6.
+3. Mutants: all 13 killed, and with the source restored, 0 failures. Failing assertions per mutant: R1 9, R2 1, R3 2,
+   R4 4, R5 6, R6 3, R7 2, R8 2, R9 2, R10 6, R11 1, R12 6, R13 2.
 4. stratum-lint on the changed files: no finding, and no definition relabeled. clj-kondo: no error or warning.
 
 ## Deployment Plan
