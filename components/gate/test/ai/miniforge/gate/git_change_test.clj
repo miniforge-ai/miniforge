@@ -18,12 +18,16 @@
 (ns ai.miniforge.gate.git-change-test
   "The shared git helpers read a zero-context diff into added lines and
    base text, and measure from the task base, never HEAD."
-  (:require [ai.miniforge.gate.git-change :as git-change]
+  (:require [ai.miniforge.config.interface :as config]
+            [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-of temp-git-repo
                                                     without-blocking]]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
-            [clojure.test :refer [deftest is]]))
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -98,6 +102,73 @@
       (is (= "(ns a)\n" (git-change/file-text ctx "link.clj")) "a link to a regular file is read through")
       (is (nil? (without-blocking fifo #(git-change/file-text ctx "pipe.clj"))) "a link to a FIFO is not opened")
       (is (nil? (git-change/file-text ctx "missing.clj"))))))
+
+(deftest ^{:stratum 0} test-a-checkout-file-script-runs-its-read-only-after-the-checks
+  (testing "given cat → #3275's checkout-file-cat, character for character"
+    (is (= (str "root=$(realpath .) && f=$(realpath \"./$1\" && printf x) && f=${f%?x} && "
+                "case \"$f\" in *\"\n\"*) exit 4 ;; \"$root\"/*) test -f \"$f\" && exec cat \"$f\" ;; *) exit 3 ;; esac")
+           (git-change/checkout-file-script "cat"))))
+  (testing "given another read → it runs only on a regular file under the checkout"
+    (is (str/includes? (git-change/checkout-file-script "head -c \"$2\"")
+                       "\"$root\"/*) test -f \"$f\" && exec head -c \"$2\" \"$f\" ;; *) exit 3 ;; esac"))))
+
+(deftest ^{:stratum 0} test-a-capped-capsule-read-stops-one-byte-past-the-cap
+  ;; The path checks are checkout-file-script's, run through this read by
+  ;; capsule_checkout_shell_integration_test. A plain directory and two
+  ;; reads keep the shell spawns few.
+  (let [dir  (str (fs/create-temp-dir {:prefix "mf-gate-capsule-head-"}))
+        fifo (fifo-link! dir "pipe.clj")
+        ctx  (capsule-ctx dir)]
+    (try+
+      (spit (str dir "/a file.clj") "0123456789")
+      (testing "given a file past the cap → the cap and one byte"
+        (is (= "0123" (git-change/capsule-file-head ctx "a file.clj" 3))))
+      (testing "given a link to a FIFO → not opened"
+        (is (nil? (without-blocking fifo #(git-change/capsule-file-head ctx "pipe.clj" 3)))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-the-capsule-read-deadline-comes-from-the-config
+  (testing "given the shipped timeouts.edn → its deadline is the one each capsule read gets"
+    (let [seen (atom nil)
+          ctx  {:execution/executor       ::capsule
+                :execution/environment-id "env-1"
+                :execution/execute-fn     (fn [_ _ _ opts] (reset! seen (:timeout-ms opts)) nil)}]
+      (git-change/capsule-file-head ctx "a.clj" 10)
+      (is (= (:gate/capsule-read-timeout-ms (config/load-config-resource timeouts-config/config-path))
+             git-change/capsule-read-timeout-ms
+             @seen)))))
+
+(deftest ^{:stratum 0} test-a-capsule-read-passes-on-an-interrupt-or-error-an-exec-carries
+  (let [throwing (fn [t] {:execution/executor       ::capsule
+                          :execution/environment-id "env-1"
+                          :execution/execute-fn     (fn [& _] (throw t))})
+        outcome  (fn [t]
+                   (let [thrown (try+ (git-change/capsule-file-head (throwing t) "a.clj" 10)
+                                      ::returned
+                                      (catch Object _ (class (:throwable &throw-context))))]
+                     ;; Read and clear the flag before any `is`, which clears it.
+                     [thrown (Thread/interrupted)]))]
+    (testing "given an ex-info caused by an interrupt → the interrupt rethrown, the thread's flag set"
+      (is (= [InterruptedException true] (outcome (ex-info "exec failed" {} (InterruptedException.))))))
+    (testing "given an interrupt → rethrown, the flag set"
+      (is (= [InterruptedException true] (outcome (InterruptedException.)))))
+    (testing "given an ex-info caused by an Error → the Error rethrown"
+      (is (= [StackOverflowError false] (outcome (ex-info "exec failed" {} (StackOverflowError.))))))
+    (testing "given an interrupt returned as a result, with the flag set → rethrown, the flag set"
+      (is (= [InterruptedException true]
+             (let [interrupted {:execution/executor       ::capsule
+                                :execution/environment-id "env-1"
+                                :execution/execute-fn     (fn [& _]
+                                                            (.interrupt (Thread/currentThread))
+                                                            {:ok? false :error {:code :interrupted}})}
+                   thrown (try+ (git-change/capsule-file-head interrupted "a.clj" 10)
+                                ::returned
+                                (catch Object _ (class (:throwable &throw-context))))]
+               [thrown (Thread/interrupted)]))))
+    (testing "given an ex-info with no fatal cause → nil"
+      (is (= [nil false]
+             (let [result (git-change/capsule-file-head (throwing (ex-info "exec failed" {})) "a.clj" 10)]
+               [result (Thread/interrupted)]))))))
 
 (deftest ^{:stratum 0} base-or-head-prefers-a-resolvable-base-test
   (let [dir  (temp-git-repo {"a.clj" "(ns a)\n"})
