@@ -16,147 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.triage-test
-  "Unit tests for comment triage and CI failure parsing.
+  "Unit tests for CI failure parsing.
 
-   Tests comment classification, batch triage, CI log parsing,
-   file extraction, and review change grouping."
+   Tests CI log parsing, file extraction, and review change grouping."
   (:require
    [clojure.string]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.pr-lifecycle.triage :as triage]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;------------------------------------------------------------------------------ Comment Parsing
-(deftest ^{:stratum 0} parse-comment-string-test
-  (testing "parse-comment from plain string"
-    (let [parsed (triage/parse-comment "Fix the bug")]
-      (is (= "Fix the bug" (:comment/body parsed)))
-      (is (nil? (:comment/author parsed)))
-      (is (nil? (:comment/path parsed)))
-      (is (nil? (:comment/line parsed))))))
-
-(deftest ^{:stratum 0} parse-comment-map-test
-  (testing "parse-comment from structured map"
-    (let [parsed (triage/parse-comment {:body "Fix this"
-                                         :author "alice"
-                                         :path "src/foo.clj"
-                                         :line 42})]
-      (is (= "Fix this" (:comment/body parsed)))
-      (is (= "alice" (:comment/author parsed)))
-      (is (= "src/foo.clj" (:comment/path parsed)))
-      (is (= 42 (:comment/line parsed))))))
-
-;------------------------------------------------------------------------------ Comment Classification
-(deftest ^{:stratum 0} classify-actionable-comment-test
-  (testing "Comment with fix request is actionable"
-    (let [result (triage/classify-comment "Please fix the null pointer exception")]
-      (is (:actionable? result))
-      (is (= :actionable-indicators (:reason result)))
-      (is (pos? (get-in result [:scores :actionable])))))
-
-  (testing "Comment with bug report is actionable"
-    (let [result (triage/classify-comment "Bug: this crashes when input is nil")]
-      (is (:actionable? result))))
-
-  (testing "Comment about security is actionable"
-    (let [result (triage/classify-comment "This is a security vulnerability - SQL injection possible")]
-      (is (:actionable? result))
-      (is (pos? (get-in result [:scores :actionable]))))))
-
-(deftest ^{:stratum 0} classify-non-actionable-comment-test
-  (testing "LGTM comment is non-actionable"
-    (let [result (triage/classify-comment "LGTM, looks good!")]
-      (is (not (:actionable? result)))
-      (is (= :non-actionable-indicators (:reason result)))))
-
-  (testing "Approval comment is non-actionable"
-    (let [result (triage/classify-comment "Approved, ship it!")]
-      (is (not (:actionable? result)))))
-
-  (testing "Nitpick comment is non-actionable"
-    (let [result (triage/classify-comment "nit: maybe rename this variable")]
-      (is (not (:actionable? result))))))
-
-(deftest ^{:stratum 0} classify-empty-comment-test
-  (testing "Empty comment is non-actionable"
-    (let [result (triage/classify-comment "")]
-      (is (not (:actionable? result)))
-      (is (= :no-indicators (:reason result)))))
-
-  (testing "Nil body in map is non-actionable"
-    (let [result (triage/classify-comment {:body nil})]
-      (is (not (:actionable? result))))))
-
-(deftest ^{:stratum 0} classify-whitelisted-author-test
-  (testing "Whitelisted author always actionable"
-    (let [result (triage/classify-comment
-                   {:body "Just a note" :author "boss"}
-                   :author-whitelist #{"boss"})]
-      (is (:actionable? result))
-      (is (= :whitelisted-author (:reason result))))))
-
-(deftest ^{:stratum 0} classify-threshold-test
-  (testing "Higher threshold requires more indicators"
-    (let [result-low (triage/classify-comment "please check" :threshold 1)
-          result-high (triage/classify-comment "please check" :threshold 5)]
-      (is (:actionable? result-low)
-          "Low threshold should match")
-      (is (not (:actionable? result-high))
-          "High threshold should not match"))))
-
-(deftest ^{:stratum 0} classify-mixed-signals-test
-  (testing "Actionable wins when score exceeds non-actionable"
-    (let [result (triage/classify-comment
-                   "Please fix this bug, it's a security issue")]
-      (is (:actionable? result))
-      (is (> (get-in result [:scores :actionable])
-             (get-in result [:scores :non-actionable])))))
-
-  (testing "Non-actionable wins when it has higher score"
-    (let [result (triage/classify-comment "Looks good, LGTM, nice work!")]
-      (is (not (:actionable? result))))))
-
-(deftest ^{:stratum 0} classify-indicators-returned-test
-  (testing "Matching indicators are returned for inspection"
-    (let [result (triage/classify-comment "Please fix the error")]
-      (is (seq (get-in result [:indicators :actionable])))
-      (is (some #{"please"} (get-in result [:indicators :actionable])))
-      (is (some #{"fix"} (get-in result [:indicators :actionable]))))))
-
-;------------------------------------------------------------------------------ Batch Triage
-(deftest ^{:stratum 0} triage-comments-default-policy-test
-  (testing "Default policy returns only actionable comments"
-    (let [comments ["Please fix the bug"
-                    "LGTM"
-                    "Great work!"
-                    "This is a security vulnerability"]
-          result (triage/triage-comments comments)]
-      (is (= 2 (get-in result [:stats :actionable-count])))
-      (is (= 2 (get-in result [:stats :non-actionable-count])))
-      (is (= 4 (get-in result [:stats :total])))
-      (is (= :actionable-only (get-in result [:stats :policy])))
-      (is (every? :actionable? (:actionable result))))))
-
-(deftest ^{:stratum 0} triage-comments-all-policy-test
-  (testing ":all policy returns all classified comments"
-    (let [comments ["Fix this" "LGTM"]
-          result (triage/triage-comments comments :policy :all)]
-      (is (= 2 (count (:actionable result)))
-          "All comments should appear in :actionable when policy is :all"))))
-
-(deftest ^{:stratum 0} triage-comments-none-policy-test
-  (testing ":none policy returns empty actionable"
-    (let [comments ["Fix this" "Security bug here"]
-          result (triage/triage-comments comments :policy :none)]
-      (is (empty? (:actionable result))))))
-
-(deftest ^{:stratum 0} triage-empty-comments-test
-  (testing "Triaging empty sequence returns zero stats"
-    (let [result (triage/triage-comments [])]
-      (is (= 0 (get-in result [:stats :total])))
-      (is (empty? (:actionable result)))
-      (is (empty? (:non-actionable result))))))
 
 ;------------------------------------------------------------------------------ CI Failure Parsing
 (deftest ^{:stratum 0} parse-ci-failure-test-failures-test

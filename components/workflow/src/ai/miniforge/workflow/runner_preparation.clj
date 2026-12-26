@@ -47,7 +47,9 @@
    With `:skip-environment?` set, a local run acquires nothing and runs
    with no worktree, for a workflow whose phases only read and write data;
    one that also needs an environment is refused
-   (`refuse-skipped-environment-conflict!`).
+   (`refuse-skipped-environment-conflict!`). A governed capsule acquired
+   before the run is warned about for its egress here
+   (`env/warn-pre-acquired-egress!`), since its acquisition did not.
 
    A governed run's opts' carry its :run-time-limit, from now
    (`time-limit/with-run-time-limit`), or the earlier one opts already
@@ -64,7 +66,9 @@
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
-    [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))]
+    (do (when (and (:executor opts) (:environment-id opts))
+          (env/warn-pre-acquired-egress! opts))
+        [nil (time-limit/with-run-time-limit workflow opts (clock/now-ms))])
     (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
           run-limit (get opts :run-time-limit)
           repo-url (get opts :repo-url (get input :repo-url))
@@ -76,7 +80,9 @@
                     :execution-mode  (:execution-mode opts)
                     :executor-config (:executor-config opts)
                     :runtime-config  (:runtime-config opts)
-                    :resume-workspace (:resume-workspace opts)}
+                    :resume-workspace (:resume-workspace opts)
+                    :event-stream    (:event-stream opts)
+                    :run-id          (:workflow-id opts)}
           [acquired timeout] (outcome/call-before-deadline
                               run-limit
                               #(env/acquire-execution-environment!

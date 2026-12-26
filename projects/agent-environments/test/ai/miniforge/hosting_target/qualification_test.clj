@@ -11,7 +11,7 @@
             [ai.miniforge.qualification.interface :as qualification]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]])
+            [clojure.test :refer [deftest is testing]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -47,6 +47,19 @@
         (is (= [[:refusal (:cluster/server target) {:other-class "another-runtime"}]
                 [:provider (:cluster/server target)] [:provider (:cluster/server target)]]
                @invoked))))))
+
+(deftest ^{:stratum 0} other-principals-are-asked-as-themselves-test
+  (let [target (assoc config :cluster/other-principals {"stranger" {:kubernetes/context "stranger"}})
+        asked (atom nil)
+        refusal (fn [settings _ opts] (reset! asked ((get-in opts [:other-principals "stranger"]) settings ["auth" "whoami"] nil)) (results :cluster-refusal))
+        runner (fn [settings args _] (if (= "config" (first args)) (kubeconfig-reply (:cluster/server target)) ((juxt :kubernetes/context :kubernetes/server) settings)))]
+    (with-redefs [kubernetes/kubectl-run runner
+                  kubernetes/create-provider (constantly :provider)
+                  kubernetes/run-refusal-checks refusal
+                  environment/run-egress-conformance default-egress]
+      (testing "given a principal in the target file → the check asks as it, at the provider's server"
+        (is (= #{:status/pass} (set (map :criterion/status (:scenario/results (sut/scenario target))))))
+        (is (= ["stranger" (:cluster/server target)] @asked))))))
 
 (deftest ^{:stratum 0} the-narrow-gate-writes-build-bound-evidence-test
   (let [out (.toFile (Files/createTempDirectory "hosting-target-qualification" (into-array FileAttribute [])))

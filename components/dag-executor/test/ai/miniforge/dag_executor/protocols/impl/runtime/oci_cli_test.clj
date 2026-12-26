@@ -25,6 +25,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor-schema :as descriptor-schema]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [basic-auth env-file-path fake-token git-config-of inspect-env-result private-fn
@@ -41,7 +42,8 @@
    [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.shell :as shell]
    [clojure.string]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +55,10 @@
   (clojure.string/includes?
    (if (string? cmd) cmd (clojure.string/join " " cmd))
    s))
+
+(def ^{:stratum 0 :private true} signal-wait-ms
+  "Longest a test waits for another thread's signal before it fails."
+  2000)
 
 ;; Default descriptor used by tests that exercise CLI argument shaping
 ;; rather than runtime selection. `make-descriptor` defaults to :docker.
@@ -117,7 +123,7 @@
 
 (deftest ^{:stratum 0} descriptor-validation-result-returns-anomaly-test
   (testing "constructed descriptor schema drift returns a canonical anomaly"
-    (let [result (@#'descriptor/validate-descriptor-result
+    (let [result (descriptor-schema/validate-descriptor-result
                   {:runtime/kind :docker})]
       (is (anomaly/anomaly? result))
       (is (= :invalid-input (:anomaly/type result)))
@@ -856,6 +862,37 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} without-interrupt-keeps-an-interrupt-that-arrives-while-f-runs-test
+  (testing "given an interrupt while this thread waits for (f) → (f) finishes
+            without seeing it, its value is returned, and the interrupt is
+            set again after"
+    (let [^Thread waiter (Thread/currentThread)
+          waiting (promise)
+          taken   (promise)
+          start   future-call
+          ;; A future that signals when it is waited on, and when that wait
+          ;; ends with an interrupt.
+          watched (fn [task]
+                    (reify clojure.lang.IDeref
+                      (deref [_]
+                        (deliver waiting true)
+                        (try+ @task
+                              (catch InterruptedException e
+                                (deliver taken true)
+                                (throw e))))))
+          run     (with-redefs [future-call #(watched (start %))]
+                    (oci-acq/without-interrupt
+                     (fn []
+                       (let [waiting? (deref waiting signal-wait-ms false)]
+                         (.interrupt waiter)
+                         {:waiting? waiting?
+                          :taken?   (deref taken signal-wait-ms false)
+                          :seen?    (.isInterrupted (Thread/currentThread))}))))
+          ;; Read before `is`, which clears a pending interrupt.
+          flag    (Thread/interrupted)]
+      (is (= {:waiting? true :taken? true :seen? false} run))
+      (is (true? flag)))))
+
 (defn- ^{:stratum 1} cancel-once-started
   "A `future-cancel` that cancels only once STARTED is delivered. The
    deadline can fire before the future's thread begins the body; a body
@@ -1152,20 +1189,19 @@
       (let [args (capture-create-container-args {:runtime/kind kind})]
         (is (= ["run" "-d" "--pull=never"] (take 3 args)) (str kind))))))
 
-(deftest ^{:stratum 1} create-container-time-limit-test
+(deftest ^{:stratum 1} test-a-plans-time-limit-reaches-the-container-as-its-entrypoint
   (doseq [kind supported-kinds-under-test]
     (testing (str "runtime " kind)
-      (testing "  a plan's time limit reaches the container as its keep-alive
-                command, run as the entrypoint so an image ENTRYPOINT that
-                ignores its arguments cannot replace it"
+      (testing "  given a plan with a time limit → its keep-alive command is the
+                container's entrypoint, so an image ENTRYPOINT that ignores
+                its arguments cannot replace it"
         (let [args (capture-create-container-args
                     (descriptor-for-kind kind)
                     :execution-plan time-limited-plan)]
           (is (= ["--entrypoint" "sleep" "alpine" "120"] (take-last 4 args)))
-          (is (not-any? #{"--stop-timeout"} args)
-              "the limit is not the SIGTERM-to-SIGKILL wait of a stop")))
+          (is (not-any? #{"--stop-timeout"} args))))
 
-      (testing "  without a plan the container keeps running until released"
+      (testing "  given no plan → the container keeps running until released"
         (let [args (capture-create-container-args (descriptor-for-kind kind))]
           (is (= ["alpine" "sleep" "infinity"] (take-last 3 args)))
           (is (not-any? #{"--stop-timeout" "--entrypoint"} args)))))))
