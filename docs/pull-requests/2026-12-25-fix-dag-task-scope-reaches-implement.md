@@ -54,8 +54,9 @@ What changes for a run:
    so it sits with the project's tests.
    1. Local: a host repository holding the task's file. The input has the file at its top level and no `:context`,
       and `build-implement-task` shows its contents.
-   2. Governed, with a fake capsule exec and a host directory that is not a repository: the file is read in the
-      capsule, at the capsule's workdir, and shown.
+   2. Governed, with a host directory that is not a repository and a capsule exec that runs each command with
+      `sh -c` in a temporary capsule checkout: the file is read there through #3394's capsule reader and shown.
+      The run is marked governed (`:execution/mode`), which `capsule-checkout/capsule-target` requires.
 3. Mutants, each run against both namespaces:
    1. The task's files not read.
    2. The task's files read before the `:context` files.
@@ -83,8 +84,8 @@ context pack and the file loaders already apply.
 
 1. #3365 reads a governed task's files from its capsule when its host worktree is stale. Its tests take this input
    shape after this PR merges.
-2. #3394 puts limits and a workspace check on the capsule's file reads. #3394 merges first; this PR then merges main
-   and runs its tests again.
+2. #3394 (merged) puts limits and a workspace check on the capsule's file reads. This PR merged main after it and ran
+   its tests and `poly check` again on the merged tree.
 
 ## Checklist
 

@@ -93,20 +93,27 @@
 
 (deftest ^{:stratum 2} test-a-governed-dag-task-reads-its-file-in-the-capsule
   (testing "given a governed DAG task whose host worktree has no repository →
-            the file is read in the capsule and shown"
+            the file is read in the capsule's checkout and shown"
     (let [dir      (temp-dir)
+          checkout (temp-dir)
           commands (atom [])
-          exec     (fn [_executor _env-id command _opts]
+          ;; Runs each command with `sh -c` in the opts' workdir, as the OCI
+          ;; and Kubernetes executors run it in a capsule.
+          exec     (fn [_executor _env-id command {:keys [workdir]}]
                      (swap! commands conj command)
-                     (if (str/starts-with? command "cat ")
-                       {:data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
-                       {:data {:exit-code 1 :stdout ""}}))]
+                     (let [{:keys [exit out]} (shell/sh "sh" "-c" command :dir workdir)]
+                       {:data {:exit-code exit :stdout out}}))]
       (try
+        (io/make-parents (io/file checkout "src" "a.clj"))
+        (spit (io/file checkout "src" "a.clj") "(ns a) ;; capsule")
         (let [ctx            (assoc (task-ctx dir)
+                                    :execution/mode :governed
                                     :execution/executor ::capsule
                                     :execution/execute-fn exec
-                                    :execution/capsule-workdir "/workspace")
+                                    :execution/capsule-workdir checkout)
               {:keys [task]} (implement/build-implement-task ctx)]
           (is (= ["(ns a) ;; capsule"] (shown task "src/a.clj")))
-          (is (some #(str/includes? % "/workspace/src/a.clj") @commands)))
-        (finally (delete-tree! dir))))))
+          (is (some #(str/includes? % "src/a.clj") @commands)))
+        (finally
+          (delete-tree! dir)
+          (delete-tree! checkout))))))
