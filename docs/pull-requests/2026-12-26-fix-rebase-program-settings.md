@@ -30,14 +30,23 @@ Application: the `pr-lifecycle` component.
 2. The programs are those that a rebase's git commands could run: to reach origin, to
    ask for a credential, to list or keep objects, to filter a file, or to sign. The
    settings that Git LFS reads for its extensions and transfer programs count too.
-3. The check comes right before each git command that runs in the checkout, with the
-   check for hooks that was there. `branch_rebase.clj` and `replay.clj` call both as
-   one.
-4. The code that passes the signing settings to the replay moves to the new file. It
-   reads them from the listing that was checked. Only a key's path is still looked up in
-   the checkout.
-5. The files of the worktree move with `--no-recurse-submodules`. A submodule has a
+3. `branch_rebase/origin_config.clj` is new. Git reaches an address like `foo::x` or
+   `foo://x` with an installed program, `git-remote-foo`. The rebase is refused when a
+   remote's address needs one, unless the operator's config sets `protocol.foo.allow` to
+   `always` or `user`. URL rewrites count.
+4. The checks come right before each git command in the checkout that could run a program:
+   the lookup of each branch, the fetches, the moves of the branch and files, and the
+   push. `branch_rebase.clj` and `replay.clj` call them, and the check for hooks that was
+   there, as one.
+5. The code that passes the signing settings to the replay moves to the new file. It
+   reads them from the listing that was checked, and passes 12 settings by name. Only a
+   key's path is still looked up in the checkout.
+6. The checkout fetches the replay's commits as a local path, whatever its URL rewrites
+   say.
+7. The files of the worktree move with `--no-recurse-submodules`. A submodule has a
    config of its own.
+8. A refusal names the settings without a user or password that an address in a
+   setting's name holds.
 
 ### Decisions
 
@@ -50,6 +59,9 @@ Application: the `pr-lifecycle` component.
    can still limit one to a repository.
 3. **A blank value is accepted.** It names no program. An empty `credential.helper` is
    the usual way to clear the list.
+4. **Every remote's address is checked, not only origin's.** Git can ask any remote that
+   the config calls a promisor for an object it lacks.
+5. **The config is read again before each command.** The rebase makes no copy of it.
 
 ### Known Limits
 
@@ -65,10 +77,13 @@ Application: the `pr-lifecycle` component.
    moves, and its program does not run. So does one in the worktree's config or an
    included file.
 2. A filter named while origin is asked, during the replay, before the push or after it
-   does not run.
-3. The global config's signing program signs with the checkout's key, in three forms.
-4. A submodule's own filter does not run.
-5. Weakened versions of the check each failed a test.
+   does not run. Nor does a hook, also when it is defined just before the base is fetched.
+3. A signing program that the global config names for that checkout alone signs with the
+   checkout's key, in three forms.
+4. Addresses that need a transport helper stop the rebase in six forms. Only the global
+   config can allow one.
+5. A submodule's own filter does not run.
+6. Weakened versions of the checks each failed a test.
 
 ## Deployment Plan
 
