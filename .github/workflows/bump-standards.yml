@@ -42,20 +42,13 @@ jobs:
           java-version: '21'
 
       - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@bc7570e912b028bbcc22f457adec7fdf98e2f4ed # 12.5
         with:
           cli: latest
           bb: latest
-
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          # This job makes a token that can write, so it downloads its tools
+          # and libraries instead of restoring them from a cache.
+          invalidate-cache: true
 
       - name: Update standards submodule
         env:

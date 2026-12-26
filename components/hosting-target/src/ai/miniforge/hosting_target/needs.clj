@@ -5,7 +5,9 @@
   "What miniforge needs from a hosting target, and the checks that qualify
    an adapter for each need (docs/architecture/hosting-target-contract.md)."
   (:require
+   [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.audit-sink.interface :as audit-sink]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
    [ai.miniforge.runtime-signing.interface :as signing]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -17,9 +19,19 @@
    is never run, so no target passes before the suite covers every need."
   [{:need/id :cluster :need/checks [:check/conformance]}
    {:need/id :image-registry :need/checks [:check/conformance]}
-   {:need/id :ledger-store :need/checks [:check/conformance]}
+   {:need/id :ledger-store
+    :need/run ledger-store/run-conformance
+    :need/checks [:check/unwritten-key-absent :check/writes-read-back
+                  :check/stale-write-refused :check/revisions-only-grow
+                  :check/one-writer-wins :check/writes-survive-a-restart
+                  :check/cut-off-store-is-unavailable :check/write-refused-to-others]}
    {:need/id :artifact-store :need/checks [:check/conformance]}
-   {:need/id :artifact-publication :need/checks [:check/conformance]}
+   {:need/id :artifact-publication
+    :need/run artifact/run-publication-conformance
+    :need/checks [:check/unstored-record-absent :check/records-read-back
+                  :check/rewrite-refused :check/one-creator-wins
+                  :check/records-survive-a-restart :check/cut-off-storage-is-an-anomaly
+                  :check/write-refused-to-others]}
    {:need/id :key-custody
     :need/run signing/run-conformance
     :need/checks [:check/sign-verify-roundtrip :check/false-signatures-refused
