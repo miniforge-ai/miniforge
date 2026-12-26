@@ -37,7 +37,8 @@ product changes.
 4. A pull compares the manifest and the blob with what was pushed. Other bytes count
    neither as allowed nor as refused.
 5. A request ends after 60 seconds, its answer's body included, or once that body is longer
-   than 8 MiB. Both limits are in `registry.edn`.
+   than 8 MiB. Both limits are in `registry.edn`. `registry_limits.clj`, new, checks them
+   against a schema when it loads, and its error names a bad key.
 6. The client sends a registry's login to that registry's origin only. An upload that a
    registry sends elsewhere goes without it.
 7. A request without a credential sends no `Authorization` header. It sent an empty login.
@@ -59,9 +60,11 @@ product changes.
    that send more than the client takes.
 2. `registry_http_test.clj`: an upload ends at the address the registry gave, whether that
    has a query or not. The login goes to the same scheme, host and port only.
-3. The gateway's own tests pass with the moved client. Their stand-in registry now answers
+3. `registry_limits_test.clj`: a limit that is missing, or no positive whole number, is
+   refused by name.
+4. The gateway's own tests pass with the moved client. Their stand-in registry now answers
    404 for a manifest whose type the client does not accept, as `registry:3` does.
-4. Eleven weakened versions of the client each failed a test.
+5. Eleven weakened versions of the client each failed a test.
 
 ## Deployment Plan
 

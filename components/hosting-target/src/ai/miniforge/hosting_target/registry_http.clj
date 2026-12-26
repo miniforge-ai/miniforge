@@ -4,9 +4,8 @@
 (ns ai.miniforge.hosting-target.registry-http
   "Requests to an image registry over HTTP, as one of its clients."
   (:require
+   [ai.miniforge.hosting-target.registry-limits :as registry-limits]
    [ai.miniforge.registry-scope.interface :as registry-scope]
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
    [java.io IOException]
@@ -20,10 +19,6 @@
    [java.util.function Supplier]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} limits
-  "How long a client waits for an answer, and how much of one it takes."
-  (delay (edn/read-string (slurp (io/resource "config/hosting-target/registry.edn")))))
 
 (def ^{:private true :stratum 0} statuses
   "The status by which a registry says that it did what a request asks."
@@ -116,12 +111,12 @@
   "The answer, with its body as bytes, to a request to `uri`. `content` is
    bytes, or an InputStream, whose length the request does not state.
    `headers` are pairs. A nil `credential` sends none. Throws when the
-   answer is not whole within the deadline that `limits` gives, or is
-   longer than they allow."
+   answer is not whole within the deadline of `registry-limits/limits`, or
+   is longer than they allow."
   ^HttpResponse [credential method uri & [content headers]]
   (let [builder (.method (HttpRequest/newBuilder (URI/create uri)) method (publisher content))
         client (HttpClient/newHttpClient)
-        {:registry-client/keys [deadline-ms answer-bytes]} @limits]
+        {:registry-client/keys [deadline-ms answer-bytes]} registry-limits/limits]
     (doseq [[header value] (cond-> (vec headers) credential (conj ["Authorization" (authorization credential)]))]
       (.header builder header value))
     ;; Plain try (dewey 211, exemption 1): this component has no slingshot
