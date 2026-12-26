@@ -100,9 +100,12 @@
 (defn ^{:stratum 1} remove-handle! [handle] (connector/remove-handle! handles handle))
 
 (defn- ^{:stratum 1} rate-limit!
-  "Sleep to enforce requests-per-second."
+  "Sleep to enforce requests-per-second. Callers are serialized on the
+   shared timestamp: without the lock, concurrent callers read the same
+   last-request time, all skip the wait, and exceed the SEC's rate limit."
   [rps]
-  (reset! last-request-at (http/time-based-acquire! rps @last-request-at)))
+  (locking last-request-at
+    (reset! last-request-at (http/time-based-acquire! rps @last-request-at))))
 
 (defn- ^{:stratum 1} text-content
   "Concatenated text content of the first descendant element with
