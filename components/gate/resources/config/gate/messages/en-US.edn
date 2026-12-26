@@ -277,7 +277,7 @@
 
   ;; Format gate — registry description
   :format/description
-  "LSP structural formatting of written files"
+  "Passes without formatting: no formatter runs on the checkout"
 
   ;; Gate interface — repair requested for a gate that has no repair function
   :gate/no-repair-fn
@@ -451,10 +451,6 @@
   ;; Format capability — neither check contract was supplied
   :capability/format-check-missing
   "Format capability requires :format-check-fn or :artifact/formatted-content"
-
-  ;; Format gate — how many changed files an LSP formatter can handle
-  :format/formattable-count
-  "{count} file(s) support LSP formatting"
 
   ;; Mechanical capability — the wrapped gate's check threw; exception is its message
   :capability/gate-threw
