@@ -42,10 +42,14 @@ listing and returns, in place of the command:
 
 A command that passes runs with `capsule-config/locked-env`: the lock
 entries of `capsule-git-config.edn`, numbered after the command's own
-so they apply last. They turn off submodule recursion and every
-protocol but https and the clone URL's own. Its env turns off outside
-config (`GIT_CONFIG_GLOBAL=/dev/null`, and `GH_CONFIG_DIR` at a path
-that does not exist) and git tracing.
+so they apply last. They turn off submodule recursion, fsmonitor
+(`core.fsmonitor` false) and the submodule summary
+(`status.submoduleSummary` false), make status and diff ignore
+submodules by default (`diff.ignoreSubmodules` all), and turn off every
+protocol but https and the clone URL's own. They reach the gits the
+command starts through its env, a submodule's included. Its env turns
+off outside config (`GIT_CONFIG_GLOBAL=/dev/null`, and `GH_CONFIG_DIR`
+at a path that does not exist) and git tracing.
 
 The allowlist, the locks and the env are data in one place,
 `capsule-git-config.edn`. The allowlist holds what `git clone` and the
@@ -119,8 +123,7 @@ the testing standard's names:
    own checkout, and is unchanged.
 2. The Kubernetes executor is unchanged here. PR #3440 has it refuse a
    credentialed command.
-3. The DAG's persist and restore run git through `workspace-exec-fn`,
-   not `execute!`. A later PR applies the same check there.
+3. The check covers the commands run through `execute!`.
 
 ## Testing Plan
 
@@ -176,6 +179,19 @@ Results on this PR's tree:
    the token refusal failed 1 assertion, in #3379's
    `test-a-refused-token-fails-a-credentialed-command-before-it-runs`.
 
+### Three more locks
+
+`capsule-git-config.edn`'s `:locks` gain `core.fsmonitor` false,
+`diff.ignoreSubmodules` all and `status.submoduleSummary` false.
+`test-a-credentialed-command-runs-with-fsmonitor-and-submodule-status-off`
+(new, `oci-cli-capsule-config-test`) checks that a credentialed
+command's locked env sets all three.
+
+Results: `oci-cli-capsule-config-test`, `oci-cli-test` and
+`oci-cli-fake-runtime-test` ran 100 tests and 447 assertions, 0
+failures, 0 errors; the new test takes under 1 ms. A mutant that drops
+each of the three locks from the file failed the new test once each.
+
 ## Deployment Plan
 
 No configuration change. A credentialed command in an OCI capsule now
@@ -192,7 +208,6 @@ runs only after its workspace config passes the check.
    runtime catalog, and keeps both refusals and both catalog entries.
 4. PR #3379, merged and merged here from main: a refused git token
    fails the command before any git command runs.
-5. A later PR applies the check to the DAG's persist and restore.
 
 ## Checklist
 

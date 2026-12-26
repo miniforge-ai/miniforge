@@ -149,6 +149,14 @@
     (let [env (cc/locked-env {"GH_TOKEN" planted} recorded-clone-url (delay container-count))]
       (is (= "core.hooksPath" (get env (str "GIT_CONFIG_KEY_" container-count)))))))
 
+(deftest ^{:stratum 1} test-a-credentialed-command-runs-with-fsmonitor-and-submodule-status-off
+  (testing "given a credentialed command's env → fsmonitor off, submodules ignored by status and
+            diff, and no submodule summary"
+    (let [lock (lock-of (cc/locked-env {"GH_TOKEN" planted} recorded-clone-url (delay 0)))]
+      (is (= "false" (lock "core.fsmonitor")))
+      (is (= "all" (lock "diff.ignoreSubmodules")))
+      (is (= "false" (lock "status.submoduleSummary"))))))
+
 (deftest ^{:stratum 1} test-the-clone-urls-own-protocol-stays-allowed
   (testing "given an SSH or a local-path clone → its protocol allowed, and the others not"
     (let [ssh   (lock-of (cc/locked-env {} "git@github.com:o/r.git" (delay 0)))
