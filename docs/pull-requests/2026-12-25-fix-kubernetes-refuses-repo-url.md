@@ -68,9 +68,6 @@ an error at acquisition instead of a run whose work is lost.
 1. #3361 refuses, in the same `cond`, a task with parents to merge, which the Kubernetes Job cannot do either.
 2. #3366 makes a governed DAG task whose work never reached the remote fail at its end, which a run in an empty
    workspace would also reach.
-3. #3387 makes the Kubernetes executor refuse an exec that carries `:credential-env?` or `:git-credentials?`, with
-   its own catalog entry. Both PRs change `kubernetes.clj` and the runtime catalog, so whichever lands second merges
-   main and keeps both refusals and both messages.
 
 ## Checklist
 
