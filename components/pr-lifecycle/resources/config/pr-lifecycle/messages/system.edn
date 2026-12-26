@@ -219,6 +219,20 @@
   :fix/head-not-recorded
   "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"
 
+  ;; fix-helpers — a helper value the allowlist does not approve
+  :fix/helper-refused
+  "The git config of {path} names a helper the fix loop does not run: {refusals}"
+  :fix/helper-refusal
+  "{key} ({scope} config, {origin}): {reason}"
+  :fix/helper-not-allowed
+  "the value is not on the helper allowlist (config/pr-lifecycle/fix-helpers.edn)"
+  :fix/helper-program-unresolved
+  "the value is on the helper allowlist, but its program is not found as a regular file with its owner execute bit outside the worktree and its git dirs, or PATH or git's exec path has an entry that is empty, relative or inside them"
+  :fix/helper-git-not-in-exec-path
+  "the value is a credential helper's short name, which git runs as `git credential-<name>` through the shell, and the git the shell finds is not the one in git's exec path {exec-path}; name the helper by its absolute path"
+  :fix/helper-config-unreadable
+  "The git config of {path} could not be listed, or its top level, git dirs or git's exec path read, so its helpers cannot be checked"
+
   ;; checked-push — a commit refused, or not pushed
   :checked-push/unexpected-parents
   "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"

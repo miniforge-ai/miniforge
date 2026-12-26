@@ -1,0 +1,115 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-helpers-test
+  "Reading `git config --list -z` output, the refusals a listing gives,
+   and the refusal's message."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
+   [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
+   [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
+   [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
+   [babashka.fs :as fs]
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} entry
+  "A `parse-listing` entry: key `k` with value `v` in `scope`, from
+   `origin`."
+  [scope origin k v]
+  {:scope scope :origin origin :key k :value v})
+
+(defn- ^{:stratum 0} refusal
+  "A `refusals` item: key `k` in `scope`, from `origin`, refused for
+   `reason`."
+  [k scope origin reason]
+  {:key k :scope scope :origin origin :reason reason})
+
+(deftest ^{:stratum 0} test-git-output-is-read-only-from-a-run-that-succeeds
+  (testing "given a run that exits 0 → its stdout; given one that exits 1 or throws → nil"
+    (doseq [[run expected] [[(constantly {:exit 0 :out "y" :err ""}) "y"]
+                            [(constantly {:exit 1 :out "y" :err ""}) nil]
+                            [(fn [& _] (throw (ex-info "no git" {}))) nil]]]
+      (with-redefs [bounded-git/run run]
+        (is (= expected (sut/git-out "/w" {} ["config" "--list"])))))))
+
+(deftest ^{:stratum 0} test-the-check-reads-git-and-judges-with-its-roots
+  (testing "given git's answers, as git-out returns them: a PATH entry in a git dir the worktree's git names → refused; given no exec path, roots not three, or no listing → unreadable"
+    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-check-"}))
+          at #(str base "/" %)
+          answers (fn [exec roots listing]
+                    (fn [_ _ args] (case (first args) "--exec-path" exec "rev-parse" roots "config" listing)))
+          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"
+          env {"PATH" (at "gitdir/bin")}]
+      (try
+        (io/make-parents (io/file base "gitdir/bin/git-lfs"))
+        (spit (at "gitdir/bin/git-lfs") "")
+        (.setExecutable (io/file (at "gitdir/bin/git-lfs")) true)
+        (fs/create-dirs (at "repo"))
+        (fs/create-dirs (at "exec"))
+        (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "gitdir") "\n" (at "gitdir") "\n") listing)]
+          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
+        (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing)]
+          (is (nil? (sut/check (at "repo") env))))
+        (doseq [[exec roots out] [[nil (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing]
+                                  [(at "exec") (str (at "repo") "\n" (at "repo") "\n") listing]
+                                  [(at "exec") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") nil]]]
+          (with-redefs [sut/git-out (answers exec roots out)]
+            (is (= :fix-helper-unreadable (get-in (sut/check (at "repo") env) [:error :code])) (pr-str [exec roots out]))))
+        (finally (fs/delete-tree base))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-listing-is-read-as-scope-origin-key-and-value
+  (testing "given -z output with a value holding a newline, an empty value and a key without one → each entry; given nothing → none; given fields not in threes or not ended → nil"
+    (is (= [(entry "local" "file:.git/config" "alias.l" "log\n--oneline")
+            (entry "global" "file:/h/.gitconfig" "credential.helper" "")
+            (entry "command" "command line:" "core.bare" nil)]
+           (sut/parse-listing (str "local\u0000file:.git/config\u0000alias.l\nlog\n--oneline\u0000"
+                                   "global\u0000file:/h/.gitconfig\u0000credential.helper\n\u0000"
+                                   "command\u0000command line:\u0000core.bare\u0000"))))
+    (is (= [] (sut/parse-listing "")))
+    (doseq [bad ["local\u0000file:x\u0000" "local\u0000file:x\u0000a.b\nc" "local\u0000file:x\u0000a.b\nc\u0000local"]]
+      (is (nil? (sut/parse-listing bad)) bad))))
+
+(deftest ^{:stratum 1} test-a-listing-refuses-each-judged-value-the-allowlist-does-not-approve
+  (testing "given judged keys with values the allowlist lacks, an exempt key and a key outside the registry → a refusal for each judged one, by key, scope, origin and reason, without its value, and a message naming them"
+    (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
+          listing [(entry "global" "file:/h/.gitconfig" "core.pager" "less")
+                   (entry "local" "file:.git/config" "filter.lfs.process" "git-lfs filter-process")
+                   (entry "local" "file:.git/config" "alias.st" "status")
+                   (entry "local" "file:.git/config" "user.name" "x")]
+          refused (sut/refusals c rules/rules dag/command-config-keys listing)
+          err (sut/refused-error "/w" "/x/git-core" refused)
+          text (get-in err [:error :message])]
+      (is (= [(refusal "core.pager" "global" "file:/h/.gitconfig" :not-allowed)
+              (refusal "filter.lfs.process" "local" "file:.git/config" :program-unresolved)]
+             refused))
+      (is (= [:fix-helper-refused refused] [(get-in err [:error :code]) (get-in err [:error :data :refused])]))
+      (doseq [s ["/w" "core.pager (global config, file:/h/.gitconfig)" "not on the helper allowlist"
+                 "filter.lfs.process (local config, file:.git/config)" "its program is not found"]]
+        (is (str/includes? text s) s))
+      (is (not (str/includes? text "less"))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests)
+  :leave-this-here)
