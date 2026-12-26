@@ -19,10 +19,14 @@
   "Helpers the OCI-CLI executor tests share: private-var access across the
    oci-cli namespaces, the runtime kinds under test, the fake token and its
    Basic header, env-file and git-config readers, an executor with a
-   recorded remote, and the stand-in runtime CLI (`with-fake-runtime`)."
+   recorded remote and a clean listing of its workspace config
+   (`after-clean-listing`), and the stand-in runtime CLI
+   (`with-fake-runtime`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as capsule-config]
+   [ai.miniforge.dag-executor.result :as result]
    [clojure.string]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -65,6 +69,10 @@
 (defn ^{:stratum 0} env-file-path [argv]
   (second (drop-while #(not= "--env-file" %) argv)))
 
+(def ^{:stratum 0} recorded-clone-url
+  "The URL `recorded-remote-executor`'s workspace was cloned from."
+  "https://github.com/o/r.git")
+
 (defn ^{:stratum 0} recorded-remote-executor
   "An executor that bootstrapped `c1` from https://github.com/o/r.git, with
    `overrides` merged into the remote it recorded."
@@ -84,6 +92,20 @@
   {:exit 0 :out (clojure.string/join "\n" (map pr-str entries))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} after-clean-listing
+  "EXEC, a stand-in for `exec-in-container`, behind one that answers the
+   workspace config listing a credentialed command runs first
+   (`capsule-config/listing-argv`) with a workspace cloned from CLONE-URL
+   (`recorded-clone-url` by default), so the command reaches EXEC."
+  ([exec] (after-clean-listing recorded-clone-url exec))
+  ([clone-url exec]
+   (fn [descriptor container-id command opts started]
+     (if (= capsule-config/listing-argv command)
+       (result/ok {:exit-code 0
+                   :stdout    (str "local\u0000remote.origin.url\n" clone-url "\u0000")
+                   :stderr    ""})
+       (exec descriptor container-id command opts started)))))
 
 (defn- ^{:stratum 1} parse-fake-runtime-log [lines]
   (->> lines

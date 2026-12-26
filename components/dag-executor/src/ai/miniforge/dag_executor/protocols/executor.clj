@@ -79,9 +79,13 @@
         :env map                ; Additional env vars
         :workdir string         ; Override working directory
         :capture-output? bool   ; Capture stdout/stderr
-        :git-credentials? bool} ; Container executors: authenticate this git
+        :git-credentials? bool  ; Container executors: authenticate this git
                                 ; command to the repo bootstrapped into the
                                 ; environment (origin holds no credential)
+        :credential-env? bool}  ; :env holds a credential (GH_TOKEN, say).
+                                ; With either flag the OCI executor checks
+                                ; the workspace's git config first
+                                ; (`credentialed?`)
 
      Returns result with:
      {:exit-code int
@@ -190,6 +194,13 @@
    created-at
    status
    metadata])
+
+(defn ^{:stratum 0} credentialed?
+  "True when execute! OPTS run a command with a credential: one the
+   executor resolves (:git-credentials?) or one the caller put in :env
+   (:credential-env?)."
+  [opts]
+  (boolean (or (:git-credentials? opts) (:credential-env? opts))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

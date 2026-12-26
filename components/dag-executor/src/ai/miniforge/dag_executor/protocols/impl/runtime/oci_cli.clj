@@ -42,6 +42,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
     :refer [default-acquisition-timeout-ms removing-unless-ok without-interrupt]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
+    :refer [listing-argv listing-opts locked-env selector-env-failure workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
             with-git-credentials workspace-exec-fn workspace-opts]]
@@ -225,17 +227,24 @@
 
   (execute! [_this environment-id command opts]
     (try
-      ;; The credential lookup runs within the call's deadline, and the
-      ;; command gets what is left of it. A refused token fails the command.
-      (let [started  (System/nanoTime)
-            until    (exec-deadline started opts)
-            cred-env (delay (remote-credential-env descriptor git-remotes environment-id until))]
+      ;; The credential lookup and a credentialed command's config listing
+      ;; run within the call's deadline, and the command gets what is left
+      ;; of it. A refused token fails the command.
+      (let [started   (System/nanoTime)
+            until     (exec-deadline started opts)
+            git-count (delay (container-git-count descriptor environment-id until))
+            cred-env  (delay (remote-credential-env descriptor git-remotes environment-id until))
+            exec!     #(exec-in-container descriptor environment-id %1 %2 started)]
         (or (refused-credential (:git-credentials? opts) cred-env)
-            (exec-in-container descriptor environment-id command
-                               (with-git-credentials
-                                 opts cred-env
-                                 (delay (container-git-count descriptor environment-id until)))
-                               started)))
+            (let [opts (with-git-credentials opts cred-env git-count)]
+              (if (proto/credentialed? opts)
+                ;; Untrusted code writes the workspace's config, and git reads
+                ;; it with the credential in its environment: check it first.
+                (let [clone-url (some-> git-remotes deref (get-in [environment-id :clone-url]))]
+                  (or (selector-env-failure (:env opts))
+                      (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
+                      (exec! command (update opts :env locked-env clone-url git-count))))
+                (exec! command opts)))))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
