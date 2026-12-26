@@ -974,6 +974,7 @@
                  "components/dag-executor/src"
                  "components/dag-executor/resources"
                  "components/model-gateway/src"
+                 "components/model-gateway/resources"
                  "components/subprocess/src"
                  "components/subprocess/resources"
                  "components/pr-lifecycle/src"

@@ -30,13 +30,13 @@
   [{:keys [scope refresh now]} {:keys [operationId action state reasonCode environmentId] :as op}]
   (parts/page
    {:scope scope :title (text/label :verb action) :refresh (when-not (parts/settled? state) refresh)}
-   [:p (parts/announced operationId (text/label :operation state) (text/label :operation-help state))
+   [:p (parts/announced (str "operation/" operationId) (text/label :operation state) (text/label :operation-help state))
     (parts/tag :operation state) " " (text/label :operation-help state)]
-   (parts/panel (t :operation/title)
+   (parts/panel (t :operation-page/title)
                 (parts/facts :column/requested [:time {:datetime (:requestedAt op)} (:requestedAt op)]
                              :column/changed [:time {:datetime (:changedAt op)} (:changedAt op)]
                              :column/elapsed (text/elapsed (:requestedAt op)
-                                                           (if (parts/settled? state) (Instant/parse (:changedAt op)) now))
+                                                           (if (parts/settled? state) (Instant/parse (:changedAt op)) (:at now)))
                              :column/reason (when reasonCode [:code reasonCode])
                              :column/id [:code (str operationId)]))
-   (when environmentId [:p [:a {:href (str "/environments/" environmentId)} (t :operation/environment)]])))
+   (when environmentId [:p [:a {:href (str "/environments/" environmentId)} (t :operation-page/environment)]])))

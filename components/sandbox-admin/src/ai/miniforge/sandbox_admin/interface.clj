@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.handler :as handler]
+   [ai.miniforge.sandbox-admin.settings :as settings]
    [ai.miniforge.sandbox-admin.text :refer [t]]
    [malli.core :as m])
   (:import
@@ -29,26 +30,39 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} Options
-  "`:origin` as a browser writes it: lower case, and no port when it is the
-   scheme's default. Any other spelling would never match a request."
-  [:map {:closed true}
-   [:origin [:re #"\A(?!http://.*:80\z|https://.*:443\z)https?://[^/?#@\sA-Z]+\z"]]
-   [:authenticate fn?]
-   [:clock {:optional true} fn?]
-   [:new-key {:optional true} fn?]])
+(def ^{:private true :stratum 0} browser-origin
+  "An origin as a browser writes it, because the handler compares it with the
+   Host and Origin headers as text: a lower-case host name, an IPv4 address or
+   the IPv6 loopback, and no port when it is the scheme's default. Any other
+   IPv6 address needs a host name: it has many spellings, and browsers send one."
+  (let [octet "(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+        ipv4  (str octet "(?:\\." octet "){3}")
+        names "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)*[a-z](?:[a-z0-9-]*[a-z0-9])?"
+        port  "(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})"]
+    (re-pattern (str "\\A(?!http://.*:80\\z|https://.*:443\\z)https?://(?:" ipv4 "|\\[::1\\]|" names ")(?::" port ")?\\z"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} handler
+(def ^{:stratum 1} Options
+  [:map {:closed true}
+   [:origin [:re browser-origin]]
+   [:authenticate fn?]
+   [:clock {:optional true} fn?]
+   [:new-key {:optional true} fn?]
+   [:settings {:optional true} map?]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} handler
   "The portal's Ring handler, or an invalid-input anomaly.
    `:origin` is the address browsers use; any other Host or Origin is refused.
    `(authenticate request)` returns nil, or this caller's session:
    `:csrf-token`, a secret held only by the session, and `:request!`, which
    sends `{:method :path :headers :body}` to the v1 API with the caller's own
    credentials and returns `{:status :body}`, the body as keyword-keyed data,
-   or an anomaly when there was no reply. Credentials stay behind that port."
+   or an anomaly when there was no reply. Credentials stay behind that port.
+   `:settings` overrides values of `config/sandbox-admin/portal.edn`."
   [options]
-  (if (m/validate Options options)
-    (handler/handler (merge {:clock #(Instant/now) :new-key #(str (random-uuid))} options))
+  (if (and (m/validate Options options) (m/validate settings/Settings (settings/resolved (:settings options))))
+    (handler/handler (merge {:clock #(Instant/now) :new-key #(str (random-uuid))} (update options :settings settings/resolved)))
     (anomaly/anomaly :invalid-input (t :problem/invalid) {})))

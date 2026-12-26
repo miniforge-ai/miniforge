@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.samples :as samples]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -44,6 +45,15 @@
     (doseq [uri ["/environments" "/environments/" "/environments/env-1/reset" "/environments/a.b" "/operations"]]
       (is (= 404 (:status (browser/visit app uri))) uri))))
 
+(deftest ^{:stratum 0} each-status-has-its-own-name
+  (let [id (:operationId samples/operation)
+        env (assoc samples/environment :environmentId id :operations [samples/operation]
+                   :previews (mapv #(assoc % :previewId id) (:previews samples/environment)))
+        page (browser/visit (second (browser/opened env)) (str "/environments/" id))
+        names (map second (re-seq #"data-status=\"([^\"]*)\"" (:body page)))]
+    (is (= #{id (str "preview/" id) (str "operation/" id)} (set (filter #(str/ends-with? % id) names))))
+    (is (= names (distinct names)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-ready-environment-shows-what-was-observed
@@ -51,7 +61,9 @@
     (doseq [text ["Ready" "Access active" "2 h left" "Requested: Dedicated kernel" "Observed: Dedicated kernel" "Healthy" "Passed"
                   "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/" "Open preview pv-1"]]
       (is (browser/shows? page text) text))
-    (is (browser/shows? page "data-status=\"env-1\" data-words=\"Ready, Access active\"") "the refresh module announces a change of this")
+    (doseq [[id words] [["env-1" "Ready, Access active"] ["env-1/service/web" "web, Healthy"] ["env-1/check" "Application check: Passed"]
+                        ["preview/pv-1" "pv-1, Access active"]]]
+      (is (browser/shows? page (str "data-status=\"" id "\" data-words=\"" words "\"")) "the refresh module announces a change of this"))
     (is (browser/shows? page "data-refresh=\"60\"") "a settled page is reread slowly, so its ages stay true")
     (is (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh=\"60\""))
     (let [listed (browser/visit (second (browser/opened samples/environment)) "/")]
@@ -75,12 +87,15 @@
                           [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]
                           [{:observedAt "2026-01-15T11:00:00Z" :access "expired"} "data-tone=\"neutral\">Access expired<"]
                           ;; With no access of its own, the only "Access active" is the preview's tag.
-                          [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]]]
+                          [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]
+                          [{:expiresAt samples/now :previews []} "data-tone=\"neutral\">Access active<"]
+                          [{:access "none" :previews [(assoc (first (:previews samples/environment)) :expiresAt samples/now)]}
+                           "data-tone=\"neutral\">Access active<"]]]
     (is (browser/shows? (detail-of (merge samples/environment changes)) text) text)))
 
 (deftest ^{:stratum 1} only-an-active-web-preview-is-linked
   (doseq [changes [{:status "withdrawn"} {:status "expired"} {:url "javascript:alert(1)"} {:url "https://"} {:url "https://:bad"}
-                   {:url "https://pv.test:70000/"} {:url nil}]]
+                   {:url "https://pv.test:70000/"} {:url nil} {:expiresAt samples/now}]]
     (let [preview (into {} (remove (comp nil? val)) (merge (first (:previews samples/environment)) changes))
           page (detail-of (assoc samples/environment :previews [preview]))]
       (is (= 200 (:status page)))

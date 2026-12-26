@@ -21,9 +21,13 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.interface :as portal]
+   [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
+   [ai.miniforge.sandbox-admin.service :as service]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -88,10 +92,29 @@
     (is (= 404 (:status (browser/visit app "/assets/../secret"))))))
 
 (deftest ^{:stratum 0} options-are-checked
-  (doseq [origin ["portal.test" "http://portal.test:80" "https://portal.test:443" "https://Portal.test"]]
-    (is (anomaly/anomaly? (portal/handler {:origin origin :authenticate (constantly nil)})) origin))
-  (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443"]]
+  (doseq [origin ["portal.test" "http://portal.test:80" "https://portal.test:443" "https://Portal.test" "http://portal.test:08080" "http://portal.test:"
+                  "http://portal.test/" "http://ada@portal.test" "http://portal.test:70000" "ftp://portal.test" "http://a b" nil
+                  "http://[0:0:0:0:0:0:0:1]:8080" "http://[2001:db8::1]" "http://[fe80::1%25en0]" "http://127.0.0.01" "http://0x7f"]]
+    (is (anomaly/anomaly? (portal/handler {:origin origin :authenticate (constantly nil)})) (str origin)))
+  (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443" "http://127.0.0.1:8080" "http://[::1]:8080" "https://10.0.0.5"]]
     (is (fn? (portal/handler {:origin origin :authenticate (constantly nil)})) origin)))
+
+(deftest ^{:stratum 0} a-deployment-tunes-its-own-form-limit
+  (doseq [[limit status] [[1024 403] [4096 303]]]
+    (let [app (portal/handler {:origin browser/origin :settings {:form/max-bytes limit}
+                               :authenticate (constantly {:csrf-token "token-1" :request! (service/port (rules/store))})})
+          fields (browser/hidden-fields (browser/send! app "/plans" (browser/hidden-fields (browser/visit app "/catalog"))))]
+      (is (= status (:status (browser/send! app "/environments" (assoc fields :pad (apply str (repeat 2000 "x"))))))))))
+
+(deftest ^{:stratum 0} a-deployment-tunes-its-own-timing
+  (let [options {:origin browser/origin :clock #(Instant/parse samples/now)
+                 :authenticate (constantly {:request! (service/port (rules/store samples/environment))})}
+        listed #(browser/visit (portal/handler (merge options %)) "/")]
+    (is (every? (partial browser/shows? (listed {})) ["data-refresh=\"60\"" "data-timeout=\"10000\"" "Observed 30 s ago"]))
+    (is (every? (partial browser/shows? (listed {:settings {:refresh/settled-seconds 300 :refresh/timeout-ms 30000 :observation/stale-after-seconds 20}}))
+                ["data-refresh=\"300\"" "data-timeout=\"30000\"" "Stale: last observed 30 s ago"]))
+    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} {:form/max-bytes 10} 7]]
+      (is (anomaly/anomaly? (portal/handler (assoc options :settings wrong))) wrong))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -112,6 +135,13 @@
     (let [[_ app] (browser/opened env)]
       (is (browser/shows? (browser/visit app "/") text) text))))
 
+(deftest ^{:stratum 1} a-value-without-a-label-is-unknown
+  (doseq [[env text] [[(env-with :state "strange") ">Unknown<"] [(env-with :cleanup "debt") ">Unknown<"]
+                      [(env-with :data {:kind "partial"}) "Unknown"]
+                      [(assoc-in samples/environment [:isolation :observed] "unobserved") "Observed: Unknown"]]]
+    (let [[_ app] (browser/opened env)]
+      (is (browser/shows? (browser/visit app "/environments/env-1") text) (str text)))))
+
 (deftest ^{:stratum 1} each-problem-is-its-own-page
   (let [[store app] (browser/opened)]
     (is (browser/shows? (browser/visit app "/") "No environments"))
@@ -123,6 +153,7 @@
         (swap! store merge change)
         (let [page (browser/visit app "/")]
           (is (= status (:status page)) text)
-          (is (browser/shows? page text)))
+          (is (browser/shows? page text))
+          (is (= (= 502 status) (browser/shows? page "data-problem=\"incompatible\"")) "only this one is not worth waiting out"))
         (reset! store before)))
     (is (= 200 (:status (browser/visit app "/"))) "the page recovers when the service does")))

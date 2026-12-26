@@ -24,7 +24,9 @@
    [ai.miniforge.sandbox-admin.request :as request]
    [ai.miniforge.sandbox-admin.routes :as routes]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   [java.time Duration]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,9 +43,13 @@
 (def ^{:private true :stratum 0} assets
   {"/assets/portal.css" "text/css; charset=utf-8" "/assets/portal.mjs" "text/javascript; charset=utf-8"})
 
-(def ^{:private true :stratum 0} defaults
-  "`:refresh` seconds while work is pending; `:idle-refresh` keeps ages and lifetimes true."
-  {:refresh 3 :idle-refresh 60})
+(defn- ^{:stratum 0} timing
+  "`:refresh` while work is pending; `:idle-refresh` keeps ages and lifetimes
+   true. `:now` also says how long an observation holds."
+  [clock {:keys [refresh/pending-seconds refresh/settled-seconds refresh/timeout-ms observation/stale-after-seconds]}]
+  {:now {:at (clock) :stale-after (Duration/ofSeconds stale-after-seconds)}
+   :refresh {:every pending-seconds :timeout-ms timeout-ms}
+   :idle-refresh {:every settled-seconds :timeout-ms timeout-ms}})
 
 (defn- ^{:stratum 0} pending
   "The change one of the portal's own forms asked for, to offer again."
@@ -57,12 +63,12 @@
   {:status 200 :headers {"Content-Type" (assets uri)} :body (slurp (io/resource (str "sandbox-admin/public" (subs uri 7))))})
 
 (defn- ^{:stratum 1} page
-  [{:keys [origin clock new-key]} session {:keys [request-method uri query-string] :as req}]
+  [{:keys [origin clock new-key settings]} session {:keys [request-method uri query-string] :as req}]
   (let [scope (client/capabilities session)
-        form (when (= :post request-method) (request/form req))
-        context (merge defaults {:session session :csrf (:csrf-token session) :now (clock) :new-key new-key
-                                 :scope (when-not (client/problem scope) scope)
-                                 :query (request/fields query-string) :form form})
+        form (when (= :post request-method) (request/form req (:form/max-bytes settings)))
+        context (merge (timing clock settings)
+                       {:session session :csrf (:csrf-token session) :new-key new-key :scope (when-not (client/problem scope) scope)
+                        :query (request/fields query-string) :form form})
         [respond params] (routes/route request-method uri)
         again (pending origin req form)]
     (cond
@@ -74,7 +80,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} handler [{:keys [origin authenticate] :as opts}]
+(defn ^{:stratum 2} handler [{:keys [origin authenticate settings] :as opts}]
   (let [host (subs origin (+ 3 (str/index-of origin "://")))]
     (fn [{:keys [uri request-method] :as req}]
       (let [own-host? (= host (get-in req [:headers "host"]))
@@ -82,6 +88,6 @@
         (update (cond
                   (not own-host?) (answers/problem {} :problem/forbidden)
                   (and (= :get request-method) (assets uri)) (asset uri)
-                  (nil? session) (answers/problem {} :problem/signed-out (when (= :post request-method) (pending origin req (request/form req))))
+                  (nil? session) (answers/problem {} :problem/signed-out (when (= :post request-method) (pending origin req (request/form req (:form/max-bytes settings)))))
                   :else (page opts session req))
                 :headers #(merge headers %))))))

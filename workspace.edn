@@ -32,7 +32,8 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
-                                              "agent-environment-readiness" "relation-checker" "sandbox-admin" "agent-worker"
+                                              "agent-environment-readiness"
+                                              "sandbox-admin" "sandbox-definition" "relation-checker" "agent-worker"
                                               "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
                                               "execution-grant" "file-durability"
@@ -53,8 +54,8 @@
             "qualification" {:alias "qual"
                              :necessary ["anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
                                          "file-durability" "hosting-target" "ledger-store" "logging" "messages"
-                                         "policy-clause" "qualification" "redaction" "resource-cleanup"
-                                         "runtime-signing" "schema"]}
+                                         "policy-clause" "qualification" "redaction" "registry-scope"
+                                         "resource-cleanup" "runtime-signing" "schema"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
                               :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "publish-effect" "qualification"]}

@@ -28,6 +28,7 @@ A lost reply must never create two environments.
 - Keep an unconfirmed request when the sign-in ends. After a new sign-in, offer it again with its original key.
 - Link the operation the service recorded for a failed request.
 - Accept a change only from the portal's own Origin with the session's form token.
+- Limit a form's size with `:form/max-bytes` in `portal.edn`.
 
 What each new control is for:
 

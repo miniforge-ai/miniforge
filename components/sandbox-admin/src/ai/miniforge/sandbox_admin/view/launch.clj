@@ -39,7 +39,7 @@
   "The dataset with everything that pins its content."
   [{:keys [fixture schemaVersion generatorVersion clock sha256] :as data}]
   [:span (parts/data-summary data)
-   (for [[k v] [[:data/fixture fixture] [:data/schema schemaVersion] [:data/generator generatorVersion] [:data/clock clock]] :when v]
+   (for [[k v] [[:dataset/fixture fixture] [:dataset/schema schemaVersion] [:dataset/generator generatorVersion] [:dataset/clock clock]] :when v]
      [:small (t k {:value v})])
    (when sha256 [:code sha256])])
 

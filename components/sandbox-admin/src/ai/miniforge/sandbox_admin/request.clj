@@ -29,8 +29,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} max-form-bytes 16384)
-
 (defn- ^{:stratum 0} decoded [text]
   (try (URLDecoder/decode ^String text StandardCharsets/UTF_8)
        (catch IllegalArgumentException _ nil)))
@@ -50,14 +48,14 @@
   [origin {:keys [headers]}]
   (= origin (get headers "origin")))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} body-text [body]
+(defn- ^{:stratum 0} body-text [body limit]
   (cond
-    (string? body) (when (<= (count body) max-form-bytes) body)
+    (string? body) (when (<= (count body) limit) body)
     (instance? java.io.InputStream body)
-    (let [bytes (.readNBytes ^java.io.InputStream body (inc max-form-bytes))]
-      (when (<= (alength bytes) max-form-bytes) (String. bytes StandardCharsets/UTF_8)))))
+    (let [bytes (.readNBytes ^java.io.InputStream body (inc limit))]
+      (when (<= (alength bytes) limit) (String. bytes StandardCharsets/UTF_8)))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} fields
   "The `name=value` pairs of `text` by keyword; nil when one is malformed or a
@@ -80,5 +78,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} form [{:keys [body]}]
-  (some-> (body-text body) fields))
+(defn ^{:stratum 2} form
+  "The fields of a form of at most `limit` bytes, else nil."
+  [{:keys [body]} limit]
+  (some-> (body-text body limit) fields))

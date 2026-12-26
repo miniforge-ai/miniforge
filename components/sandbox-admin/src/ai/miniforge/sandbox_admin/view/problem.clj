@@ -29,7 +29,7 @@
    is the operation the service kept for a request that failed."
   [{:keys [scope csrf recorded]} kind retry]
   (parts/page
-   {:scope scope :title (t kind)}
+   {:scope scope :title (t kind) :problem (name kind)}
    (parts/notice :bad (t (keyword "problem-help" (name kind))))
    (when recorded [:p [:a {:href (str "/operations/" recorded)} (t :problem/operation)]])
    (if retry
