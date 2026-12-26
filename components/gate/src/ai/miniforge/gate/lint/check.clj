@@ -74,12 +74,15 @@
 (defn- ^{:stratum 0} linter-entry
   "LINTER run over the changed PATHS it names: nil when it names none of
    them or passed, else its gate error, or a warning when the base tree
-   (EXPORT, a delay) already reports all its findings."
+   (EXPORT, a delay) already reports all its findings, or for a linter of
+   the whole repository, already fails the same way."
   [ctx base export paths linter]
   (let [files (declaration/linter-paths linter paths)
         run   (when (seq files) (command/run-linter ctx linter files))]
     (when (and run (not (finding/passed? run)))
-      (lint-base/outcome ctx base export linter files run))))
+      (if (= :repository (get linter :scope))
+        (lint-base/repository-outcome ctx base export linter files run)
+        (lint-base/outcome ctx base export linter files run)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

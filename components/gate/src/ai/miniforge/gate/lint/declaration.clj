@@ -46,11 +46,15 @@
 (def ^{:stratum 0} Linter
   "One declared linter: the extensions of the changed files it is given,
    and the argv it runs from the repository root with those paths
-   appended. Exit 0 passes; anything else denies with its output."
+   appended. Exit 0 passes; anything else denies with its output. Its
+   `:scope` is `:changed-files` (the default) when it reports findings on
+   the paths it is given, or `:repository` when it checks the whole
+   repository and the paths only decide that it runs."
   [:map {:closed true}
    [:id :keyword]
    [:extensions [:vector {:min 1} [:string {:min 1}]]]
    [:command [:vector {:min 1} [:string {:min 1}]]]
+   [:scope {:optional true} [:enum :changed-files :repository]]
    [:timeout-ms {:optional true} pos-int?]
    [:max-runs {:optional true} pos-int?]])
 

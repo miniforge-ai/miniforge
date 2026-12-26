@@ -38,7 +38,8 @@ On the round where the doctor command still required the component directly,
    `bb --config tasks/lint/bb.edn lint:bb-classpaths` when a change touches a
    `.clj`, `.cljc`, `.bb` or `.edn` file. The task ignores the file arguments and
    checks every task, because a new require anywhere in a task's load chain can
-   break it. The time limit is 120 s.
+   break it. The time limit is 120 s. It is declared `:scope :repository`
+   (item 6).
 2. **`tasks/lint/bb.edn`** gets the `lint:bb-classpaths` task and puts the
    component's `src` and `resources` on its `:paths`.
 3. **The report names the entries to add.** A new `remedy` namespace reads the
@@ -48,13 +49,26 @@ On the round where the doctor command still required the component directly,
    "<brick>/resources"`, without entries the task already lists, and without
    `resources` for a brick that has none.
 4. **Paths in the report are relative to the checkout.** Babashka prints
-   absolute file paths. The gate excuses a lint line that the base tree's run
-   prints too, and the base tree is a different directory, so the checkout's
+   absolute file paths. The gate compares the report with the base tree's run
+   (item 6), and the base tree is a different directory, so the checkout's
    path is taken out of the captured output.
 5. **The report's lines come from a system-locale catalog.** The component gets
    `messages.clj` and `resources/config/bb-task-classpath/messages/system.edn`.
    Its `deps.edn` adds the `messages` component and `resources`, and the root
    `deps.edn` adds the `resources` path.
+6. **A linter of the whole repository gets its own base comparison.** The
+   gate's existing comparison excuses only `path:line:message` findings on
+   changed files, and a classpath report has none. Without this item, a
+   classpath failure already on main would deny every task that touches a
+   Clojure or EDN file. A linter may now declare `:scope :repository` (the
+   default is `:changed-files`). For such a linter, `lint.base/repository-outcome`
+   runs it again in the base tree and warns instead of denying when that run
+   also fails and prints each of the change's lines at least as often, numbers
+   aside. Otherwise the denial shows the lines the base run lacks, then the
+   lines it shares. A base run that passes, or a change's run that a signal
+   ended, still denies with the whole report. The existing comparison and its
+   messages are unchanged; `base-warning` and `base-noted` now take their
+   message key.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
 same remedy line.
@@ -75,6 +89,10 @@ same remedy line.
   output. With those two entries added to that tree's `bb.edn`, it exits 0.
 - A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 4.9 s.
 - `bb check:bb-classpaths` in the workspace exits 0.
+- A new gate test runs a repository-wide stand-in linter. With a base that
+  already fails and an unrelated edit, the gate passes with a warning. With a
+  passing base, the gate denies. With a failing base and one more failure, the
+  denial shows only the new line, and lists the shared line after it.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.
 
@@ -85,12 +103,17 @@ runs whose base includes this change. Nothing else to deploy.
 
 The check resolves `bb.edn`'s own `:deps`. Like stratum-lint, it needs GitHub
 access or a cached copy of the git dependency where the checkout is. When the
-base tree fails the same way (main itself broken), the gate excuses those lines.
+base tree fails the same way (main itself broken), the gate warns instead of
+denying.
+
+A linter declaration is a closed map, so a miniforge built before this change
+rejects the `:scope` key and denies every task whose base includes it. Run
+miniforge from a checkout that includes this change.
 
 ## Related Issues/PRs
 
-- The `:lint` gate's base comparison, which excuses findings the base tree also
-  reports, is what keeps an already-broken main from blocking every task.
+- The `:lint` gate's base comparison for changed files, which excuses findings
+  the base tree also reports. Item 6 adds the repository-wide counterpart.
 
 ## Checklist
 
@@ -98,5 +121,7 @@ base tree fails the same way (main itself broken), the gate excuses those lines.
 - [x] Remedy line, with entries already listed left out
 - [x] Paths relative to the checkout
 - [x] Report lines from the system catalog
+- [x] Base comparison for a linter of the whole repository, with a regression
+      test
 - [x] Tests for each new function
 - [x] Reproduction against the failing round
