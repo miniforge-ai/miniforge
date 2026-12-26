@@ -39,11 +39,12 @@
   #{"components/agent-environment" "components/agent-environment-kubernetes"
     "components/agent-environment-readiness"
     "components/sandbox-lifecycle"
-    "components/sandbox-data" "components/sandbox-client"
+    "components/sandbox-data"
     "components/sandbox-admin" "components/sandbox-definition" "components/relation-checker" "components/agent-worker" "components/caller-identity"
     "components/identity-federation"
     "components/job-contract" "components/job-run" "components/job-runner" "components/job-runner-environment" "components/job-service"
     "components/sandbox-admission"
+    "components/sandbox-client"
     "components/job-store" "components/worker-model" "bases/worker-model-http" "bases/job-service-http"})
 
 (defn- ^{:stratum 0} local-roots

@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.sandbox-client.interface :as client]
+   [ai.miniforge.sandbox-client.request :as request]
    [clojure.test :refer [deftest is]])
   (:import (java.time Instant)))
 
@@ -106,3 +107,13 @@
     (doseq [command [[:cancel "E" "k" cancel] [:cancel id "k" reset-body] [:reset "E" "k" destroy-body]
                      [:destroy "E" "k" reset-body] [:reset "../E" "k" reset-body] [:reset "E" reset-body]]]
       (is (nil? (prepare command))))))
+
+(deftest ^{:stratum 2} validate-before-preparing-signed-material
+  (let [calls (atom 0)]
+    (with-redefs [request/prepare (fn [& _] (swap! calls inc) :prepared)]
+      (doseq [command [[:plan "key" (.getBytes "{}" "UTF-8")] [:events id ""] [:status "abc"]]]
+        (is (nil? (prepare command))))
+      (is (nil? (client/request operator nil now 1024 [:catalog])))
+      (is (zero? @calls))
+      (is (= :prepared (prepare [:catalog])))
+      (is (= 1 @calls)))))
