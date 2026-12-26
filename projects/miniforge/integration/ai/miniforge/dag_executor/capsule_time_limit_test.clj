@@ -54,17 +54,30 @@
       (some #(when (.canExecute (io/file %)) %)
             ["/opt/podman/bin/podman" "/usr/bin/podman" "/usr/local/bin/podman" "/opt/homebrew/bin/podman"])))
 
-(defn- ^{:stratum 0} running?
-  "Whether the container NAME is running; false once it has exited or is gone."
+(defn- ^{:stratum 0} run-state
+  "The container NAME's state from `inspect`: :running, :stopped, or, when
+   inspect fails or answers neither, its result, so a failure never reads
+   as a stop."
   [executable name]
-  (= "true" (str/trim (:out (shell/sh executable "inspect" "--format" "{{.State.Running}}" name)))))
+  (let [{:keys [exit out] :as result} (shell/sh executable "inspect" "--format" "{{.State.Running}}" name)]
+    (case (when (zero? exit) (str/trim out))
+      "true"  :running
+      "false" :stopped
+      result)))
 
 (defn- ^{:stratum 0} containers-named
-  "The names of the containers, running or not, named NAME."
+  "The names of the containers, running or not, named NAME; nil when `ps`
+   fails, so a failed listing never reads as none."
   [executable name]
-  (->> (:out (shell/sh executable "ps" "-a" "--filter" (str "name=^" name "$") "--format" "{{.Names}}"))
-       str/split-lines
-       (remove str/blank?)))
+  (let [{:keys [exit out]} (shell/sh executable "ps" "-a" "--filter" (str "name=^" name "$") "--format" "{{.Names}}")]
+    (when (zero? exit)
+      (vec (remove str/blank? (str/split-lines out))))))
+
+(defn- ^{:stratum 0} failing-executable
+  "A program that exits non-zero and prints nothing, standing in for a
+   runtime command that failed."
+  []
+  (some #(when (.canExecute (io/file %)) %) ["/usr/bin/false" "/bin/false"]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -73,13 +86,16 @@
 
 (defn- ^{:stratum 1} ms-until-stopped
   "Milliseconds from START-MS until the container NAME stops running,
-   polling until DEADLINE-MS; nil when it still runs then."
+   polling until DEADLINE-MS: nil when it still runs then, and the failed
+   `inspect` result when one fails."
   [executable name start-ms deadline-ms]
   (loop []
-    (cond
-      (not (running? executable name)) (- (System/currentTimeMillis) start-ms)
-      (< (System/currentTimeMillis) deadline-ms) (do (Thread/sleep 100) (recur))
-      :else nil)))
+    (let [state (run-state executable name)]
+      (cond
+        (= :stopped state)                         (- (System/currentTimeMillis) start-ms)
+        (not= :running state)                      state
+        (< (System/currentTimeMillis) deadline-ms) (do (Thread/sleep 100) (recur))
+        :else                                      nil))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -96,19 +112,30 @@
             env-id   (get-in acquired [:data :environment-id])]
         (try
           (when (is (:ok? acquired) (pr-str acquired))
-            (testing "given a deadline 2 s away → PID 1 exits by the limit plus the margin"
+            (testing "given a deadline 2 s away → PID 1 exits no sooner than the limit, and by the limit
+                      plus the margin"
+              ;; The keep-alive sleeps the time left at launch rounded up, so it ends no sooner.
               (let [stopped-ms (ms-until-stopped executable name start-ms (+ start-ms limit-ms margin-ms))]
-                (is (some? stopped-ms) (str name " still running " (+ limit-ms margin-ms) " ms after acquisition"))))
+                (is (and (int? stopped-ms) (<= limit-ms stopped-ms (+ limit-ms margin-ms)))
+                    (str name " stopped " (pr-str stopped-ms) " ms after acquisition; nil is still running"))))
             (testing "given a command run after the limit → it fails, as the executor reports it"
               (let [result (proto/execute! executor env-id ["true"] {:timeout-ms 10000})]
                 (is (not (and (:ok? result) (zero? (get-in result [:data :exit-code])))) (pr-str result))))
             (testing "given release → the stopped container, left until then, is removed"
               (is (= [name] (containers-named executable name)))
-              (proto/release-environment! executor env-id)
-              (is (empty? (containers-named executable name)))))
+              (let [released (proto/release-environment! executor env-id)]
+                (is (get-in released [:data :released?]) (pr-str released)))
+              (is (= [] (containers-named executable name)))))
           (finally
-            (when (seq (containers-named executable name))
+            (when-not (= [] (containers-named executable name))
               (shell/sh executable "rm" "-f" name))))))))
+
+(deftest ^{:stratum 2} test-a-failed-runtime-command-is-never-read-as-a-stop-or-a-removal
+  (testing "given inspect and ps that fail with no output → the poll gives the failure, not a
+            stop, and the listing gives nil, not none"
+    (let [failing (failing-executable)]
+      (is (map? (ms-until-stopped failing "absent" 0 0)))
+      (is (nil? (containers-named failing "absent"))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
