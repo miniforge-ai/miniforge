@@ -59,17 +59,18 @@
   "A fake capsule exec at commit `head` with a clean workspace, whose files
    hash to `blobs`, the ids a checkout of `head` with no filters gives.
    Any other command runs with `sh -c` in the opts' workdir, as the OCI and
-   Kubernetes executors run it in a capsule."
+   Kubernetes executors run it in a capsule. It answers as
+   `dag-executor/execute!` does: an ok result with the exit code and output."
   [head blobs]
   (fn [_executor _env-id command {:keys [workdir]}]
     (cond
-      (= command "git rev-parse HEAD")   {:data {:exit-code 0 :stdout (str head "\n")}}
-      (= command "git status --porcelain") {:data {:exit-code 0 :stdout ""}}
+      (= command "git rev-parse HEAD")   {:ok? true :data {:exit-code 0 :stdout (str head "\n")}}
+      (= command "git status --porcelain") {:ok? true :data {:exit-code 0 :stdout ""}}
       (str/starts-with? command "git hash-object --no-filters -- ")
-      {:data {:exit-code 0 :stdout (str blobs "\n")}}
+      {:ok? true :data {:exit-code 0 :stdout (str blobs "\n")}}
       :else
       (let [{:keys [exit out]} (shell/sh "sh" "-c" command :dir workdir)]
-        {:data {:exit-code exit :stdout out}}))))
+        {:ok? true :data {:exit-code exit :stdout out}}))))
 
 (defn- ^{:stratum 0} governed-ctx
   [worktree-path capsule-workdir execute-fn]

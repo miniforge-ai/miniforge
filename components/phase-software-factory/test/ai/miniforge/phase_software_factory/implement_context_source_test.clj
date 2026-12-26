@@ -72,30 +72,31 @@
   "A fake capsule exec at commit `head`, with `status` its porcelain status
    and `blobs` the ids its files hash to, src/a.clj's by default. A nil
    `head` makes rev-parse fail, and a nil `blobs` hash-object. Records
-   each command in `calls`."
+   each command in `calls`. It answers as `dag-executor/execute!` does:
+   an ok result with the exit code and output."
   [calls head status & {:keys [blobs] :or {blobs blob-a}}]
   (fn [_executor _env-id command _opts]
     (swap! calls conj command)
     (cond
       (= command "git rev-parse HEAD")
       (if head
-        {:data {:exit-code 0 :stdout (str head "\n")}}
-        {:data {:exit-code 128 :stdout ""}})
+        {:ok? true :data {:exit-code 0 :stdout (str head "\n")}}
+        {:ok? true :data {:exit-code 128 :stdout ""}})
 
       (= command "git status --porcelain")
-      {:data {:exit-code 0 :stdout status}}
+      {:ok? true :data {:exit-code 0 :stdout status}}
 
       (str/starts-with? command "git hash-object --no-filters -- ")
       (if blobs
-        {:data {:exit-code 0 :stdout (str blobs "\n")}}
-        {:data {:exit-code 128 :stdout ""}})
+        {:ok? true :data {:exit-code 0 :stdout (str blobs "\n")}}
+        {:ok? true :data {:exit-code 128 :stdout ""}})
 
-      ;; The capsule reader: `gate/capsule-file-head`'s `sh -c` script,
-      ;; which reads the file with `head -c`.
-      (and (str/starts-with? command "sh -c ") (str/includes? command "head -c"))
-      {:data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
+      ;; The capsule reader: `gate/capsule-file-head`'s quoted `sh -c`
+      ;; script, which reads the file with `head -c`.
+      (str/includes? command "head -c")
+      {:ok? true :data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
 
-      :else {:data {:exit-code 1 :stdout ""}})))
+      :else {:ok? true :data {:exit-code 1 :stdout ""}})))
 
 (defn- ^{:stratum 0} governed-ctx
   [worktree-path execute-fn]
@@ -204,7 +205,8 @@
       (is (= :capsule context-source))
       (is (not host-pack-built?))
       (is (= [nil nil nil] (pack-fields task)))
-      (is (some #(str/includes? % "head -c") @calls)))))
+      (is (some #(str/includes? % "head -c") @calls))
+      (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task)))))))
 
 (deftest ^{:stratum 2} test-a-placeholder-at-the-capsule-s-commit-gives-the-host-pack
   (let [ctx (governed-ctx "/host/worktree" (capsule (atom []) host-sha ""))]

@@ -14,7 +14,7 @@ governed mode that worktree is a placeholder cut on the host, and the agent's wo
 two are at different commits, the agent was shown a map, index and search results of files the capsule does not
 hold. Implement now builds its context pack from the host worktree only when the host worktree is at the commit the
 capsule's clean checkout is at, and uses it only when the bytes of the files it holds are the capsule's. Otherwise
-it uses no pack. It records which one it used, and says so at warn level when it has no repository index.
+it uses no pack. It records which one it used, and says so at warn level when it has none.
 
 ## Motivation
 
@@ -76,7 +76,7 @@ checked against the capsule file by file before it is used.
       with its text from the catalog. The result's output carries `:code/context-source`, which travels with the
       implement artifact as `:code/base-refs` does.
 3. `config/phase/messages/en-US.edn`: `:implement/context-from-capsule`, which says no context pack from the host
-   worktree matches the capsule's workspace.
+   worktree matches the capsule's workspace, so implement has no repository map, index or search results.
 
 A governed run whose host worktree and capsule are at different commits has no repository index or search ranking
 in implement. A context pack built inside the capsule is the follow-up that restores it.
@@ -84,73 +84,90 @@ in implement. A context pack built inside the capsule is the follow-up that rest
 ## Testing Plan
 
 1. JVM, `components/phase-software-factory`, new `implement_context_source_test`. The capsule is a fake
-   `:execution/execute-fn`, the host worktree's git a stub of `host-git`, and the context pack a fake in the shape
-   `context-pack/->pack-context` gives.
+   `:execution/execute-fn` that answers as `dag-executor/execute!` does, the capsule reader's `sh -c` script
+   included. The host worktree's git is a stub of `host-git`, and the context pack a fake in the shape
+   `context-pack/->pack-context` gives. A governed context sets `:execution/mode :governed`.
    1. A local run is `:worktree`, and no git runs.
-   2. A host worktree at the capsule's commit, with a clean capsule: `:worktree`. The host pack is built, and its
-      files are the ones shown.
-   3. An A → B chain: the host worktree at the host's commit, the capsule at task A's. `:capsule`, no host pack is
-      built, and the file shown is the capsule's, read with `cat`.
-   4. Not equal: a host worktree git cannot read, as a placeholder with no base commit; a capsule whose rev-parse
-      fails; a capsule with an uncommitted change; a capsule exec that throws.
-   5. An interrupt, as the cause of an ex-info from the capsule exec or from the host's `shell/sh`, propagates with
-      the thread's flag set. A `StackOverflowError` from either propagates. An ordinary exception from the host's
-      git gives nil.
-   6. `enter-implement`: the context carries `:execution/context-source :capsule`, the output carries
+   2. `pack-paths` gives a pack's files and its search results' files, each once, files first.
+   3. `enter-implement`: the context carries `:execution/context-source :capsule`, the output carries
       `:code/context-source :capsule`, and the warning is logged once with catalog text. A later attempt with the
       source recorded logs nothing.
-   7. A host worktree at the capsule's commit whose file hashes differently: the pack is built and not used,
-      `:capsule`, the capsule's file shown, and the capsule ran `git hash-object --no-filters -- 'src/a.clj'`. The
-      same for a hash-object that fails on the host, in the capsule, or on both.
-   8. A pack that could not be built, with the heads equal: `:capsule`, and the capsule's file shown.
-   9. `pack-paths` gives a pack's files and its search results' files, each once.
-   10. `host-head` runs git with the env `release-executor/local-git-env` gives, stubbed to a marker.
-2. JVM, `projects/miniforge`, new `implement_context_source_integration_test`, with a real host git repository
-   in a temp directory, hooks off, deleted after. Each test spawns git several times, so it sits with the
+   4. `host-head` runs git with the env `release-executor/local-git-env` gives, stubbed to a marker.
+   5. An A → B chain: the host worktree at the host's commit, the capsule at task A's. `:capsule`, no host pack is
+      built, the task has no `:task/repo-map`, `:task/repo-index` or `:task/context-pack`, and the file shown is
+      the capsule's, read by the capsule reader.
+   6. A host worktree at the clean capsule's commit: `:worktree`, the pack is built, and the task has all three.
+   7. Not equal: a host worktree git cannot read, as a placeholder with no base commit; a capsule whose rev-parse
+      fails; a capsule with an uncommitted change; a capsule exec that throws.
+   8. A host worktree at the capsule's commit whose file hashes differently: the pack is built and not used,
+      `:capsule`, none of the three, and the capsule ran `git hash-object --no-filters -- 'src/a.clj'`. A
+      hash-object that fails on the host, in the capsule, or on both is no match. A pack that could not be built:
+      `:capsule`, none of the three.
+   9. A run with an execute-fn but no governed mode, whose files `capsule-checkout/capsule-target` reads from the
+      host: `:worktree`, its pack used, and no git in the capsule.
+   10. An interrupt, as the cause of an ex-info from the capsule exec or from the host's `shell/sh`, propagates with
+       the thread's flag set. A `StackOverflowError` from either propagates. An ordinary exception from the host's
+       git gives nil.
+2. JVM, `projects/miniforge`, new `implement_context_source_integration_test`, with a real host git repository and a
+   capsule checkout in temp directories, hooks off, deleted after. The capsule fake runs commands other than its
+   git answers with `sh -c` in that checkout. Each test spawns git and sh several times, so it sits with the
    project's tests.
    1. `host-head` reads the repository's commit. It gives nil for a directory that is not a repository, and for a
       repository with no commit, where `git rev-parse HEAD` prints `HEAD` and exits 128.
    2. Through `build-implement-task` with the real `host-head` and context pack: the capsule at task A's commit
-      gives the capsule's file and no host pack; the capsule at the host's commit, with the committed file's id,
-      gives the host pack; the same after the host's file is changed in place gives the capsule's file.
+      gives no host pack and the capsule checkout's file; the capsule at the host's commit, with the committed
+      file's id, gives the host pack's map, index and context; the same after the host's file is changed in place
+      gives a pack that is built and not used.
 3. Mutants, each run against both namespaces:
-   1. Always use the host pack.
-   2. Ignore a capsule's uncommitted changes.
-   3. Do not record the source in the output.
-   4. Ignore git's exit code on the host.
-   5. The first version's catch (rethrow a bare InterruptedException, nil for anything else), in the capsule's git.
-   6. The same, in the host's git.
-   7. Use the host pack without the byte check.
-   8. Keep `:worktree` when no pack was built.
-   9. Host git inherits the environment.
-   10. Two failed hash-objects count as a match.
-   11. Search results' files not checked.
+   1. Use the host pack without the byte check.
+   2. Keep `:worktree` when no pack was built.
+   3. Host git inherits the environment.
+   4. Two failed hash-objects count as a match.
+   5. Search results' files not checked.
+   6. A catch that gives nil for anything, an interrupt or an Error too, in the capsule's git.
+   7. The same, in the host's git.
+   8. Ignore a capsule's uncommitted changes.
+   9. Always use the host pack.
+   10. Do not record the source in the output.
+   11. Ignore git's exit code on the host.
+   12. `governed?` read from `:execution/execute-fn` alone, not from `capsule-checkout/capsule-target`.
+   13. `context-source` builds its capsule from `:execution/execute-fn` alone, without the governed mode.
 4. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
-   `implement_spend_test` and `implement_retry_integration_test`.
-5. stratum-lint check, then `--fix` on a copy. clj-kondo.
+   `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test` and
+   `capsule_checkout_shell_integration_test`.
+5. `poly check` on the tree merged with main.
+6. stratum-lint check, then `--fix` on a copy. clj-kondo.
 
 ### Results
 
-1. The two new namespaces: 8 tests, 31 assertions, no failure. The component tests take under 52 ms each, warm;
-   the propagation test takes 0.3 ms. The integration tests take 155 ms and 217 ms, which is why they are in
-   `projects/miniforge`.
-2. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
-   `implement_spend_test` and `implement_retry_integration_test`: 132 tests, 520 assertions, no failure.
+On the tree merged with main c97a43fa30:
+
+1. The two new namespaces: 12 tests, 53 assertions, no failure. The component tests take 0.0–45.6 ms each,
+   the fastest of three runs in one JVM. The integration tests take 200 ms and 433 ms, which is why they are in `projects/miniforge`.
+2. With the eight other namespaces: 133 tests, 544 assertions, no failure.
 3. Each mutant fails tests, out of the new tests:
-   1. Always use the host pack: 16 failures.
-   2. Ignore a capsule's uncommitted changes: 1 failure.
-   3. Do not record the source in the output: 1 failure.
-   4. Ignore git's exit code on the host: 1 failure, the repository with no commit, where `git rev-parse HEAD`
-      prints `HEAD` and exits 128.
-   5. The first version's catch in `capsule-head`: 2 failures, the wrapped interrupt and the `StackOverflowError`.
-   6. The same in `host-head`: 2 failures, the same two.
-4. stratum-lint check, then `--fix` on a copy: no finding in the source; the new test files take its stratum
-   labels. clj-kondo: no error or warning. The pre-commit hook passed on each commit.
+   1. Use the host pack without the byte check: 5 failures.
+   2. Keep `:worktree` when no pack was built: 3 failures.
+   3. Host git inherits the environment: 1 failure.
+   4. Two failed hash-objects count as a match: 1 failure.
+   5. Search results' files not checked: 1 failure.
+   6. A catch that gives nil for anything, in the capsule's git: 2 failures.
+   7. The same, in the host's git: 2 failures.
+   8. Ignore a capsule's uncommitted changes: 1 failure.
+   9. Always use the host pack: 10 failures.
+   10. Do not record the source in the output: 1 failure.
+   11. Ignore git's exit code on the host: 1 failure.
+   12. `governed?` from `:execution/execute-fn` alone: 2 failures.
+   13. `context-source` from `:execution/execute-fn` alone: 1 failure.
+4. `poly check`: no error.
+5. stratum-lint check, then `--fix` on a copy: no finding; the test files keep the layout the fix gives them.
+   clj-kondo: no error or warning. The pre-commit hook passed on each commit.
 
 ## Deployment Plan
 
-No configuration change. A governed implement whose host worktree is not at its capsule's commit now reads its
-files from the capsule and has no repository index. It logs `:implement/context-from-capsule` at warn level when
+No configuration change. A governed implement whose host worktree is not at its capsule's commit, or whose pack's
+files differ from the capsule's, now has no repository map, index or search results. It logs
+`:implement/context-from-capsule` at warn level when
 that happens. A local run is unchanged and runs no extra git.
 
 ## Related Issues/PRs
