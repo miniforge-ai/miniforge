@@ -31,7 +31,8 @@
   "Judge with the rules a gate acts on: enabled, resolved to the semantic detector, enforcement :hard-halt or :require-approval. `gate/policy_pack/rules.clj` has that test. Move it to `policy-pack`, and let the gate and the scan both call it"
   "Judge with `analyze-rules-on-files`: each file apart, with all the rules it is due for, which is one judge call. Run 4 at a time, a number in `limits.edn`. Keep `:rules-refused` and the exit code: a rule the judge did not answer for makes the scan incomplete"
   "`--max-files N` sets how many files one call of the scan judges. Its default, 25, is in `limits.edn`. A file that is due but over that number is not a refusal"
-  "Order the due files so that one that was never judged comes before one whose verdicts are out of date, and by path within each group"
+  "Order the due files by the time the ledger says each was last sent to the judge: those never sent first, then the oldest, and by path where that is equal. A file the judge failed for stays due and goes to the back, so files that fail on every try cannot keep the scan from the rest"
+  "When an answer cannot be recorded, start no more judge calls, say why, and exit 1. The next scan would pay for the same files again"
   "The repository's `.miniforge/config.edn` may name `:repo/scan-globs`. With them the scan judges only paths that match one. Set them for this repository to its Clojure sources and tests under `components`, `bases` and `projects`"
   "The repository key for `ledger-dir` is what `dag-executor.scratch-gc-queue/repo-key` gives, the same for all worktrees of a clone. Export `repo-key` from the dag-executor interface. A directory outside any Git repository tracks no file, so there is nothing to judge"
   "Read files as `judge/analyze-file-in-repo` does, with `scanner/read-in-repo`: never through a symbolic link, and only files Git tracks"
@@ -47,7 +48,9 @@
   "The scan prints how many files it judged, how many are still due and how many are too large"
   "A rule whose enforcement is :warn or :audit is not judged"
   "With `:repo/scan-globs [\"src/**\"]`, a file outside `src` is not judged"
-  "A judge failure leaves the file due and the scan incomplete"]
+  "A judge failure leaves the file due and the scan incomplete"
+  "With 4 files due, `--max-files 2` and a judge that fails for the first two by path, the second scan judges the other two, and the third tries the first two again"
+  "When the ledger directory cannot be written, the scan starts no judge call after those already running, and exits 1"]
 
  ;; The JVM queue on the development host counts towards both limits.
  :spec/test-timeout-ms 7200000

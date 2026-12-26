@@ -70,6 +70,10 @@ every finding the ledger holds for the current files. It uses the rules the gate
 so a repository the scan finds clean is ready for strict mode. It says how many files are
 still due.
 
+The files that were sent to the judge longest ago go first, and those never sent before
+them. A file the judge fails for stays due and goes to the back, so a few files that always
+fail cannot keep the scan from the rest.
+
 ### The hygiene pass
 
 `mf hygiene` runs the scan, picks the rule with the most findings, and prints the fix it
