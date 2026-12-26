@@ -19,25 +19,18 @@
   (:require
    [babashka.process :as p]
    [clojure.string :as str]
-   [fmt-wrap]))
+   [fmt-wrap]
+   [staged]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} staged-files []
-  (-> (p/sh "git" "diff" "--cached" "--name-only" "--diff-filter=ACM")
-      :out
-      str/split-lines
-      (->> (remove str/blank?))))
+(defn ^{:stratum 0} staged-by-ext [ext]
+  (->> (staged/files)
+       (filter (fn [f] (str/ends-with? f ext)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} staged-by-ext [ext]
-  (->> (staged-files)
-       (filter (fn [f] (str/ends-with? f ext)))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} md-staged []
+(defn ^{:stratum 1} md-staged []
   (let [md-files (->> (staged-by-ext ".md")
                       ;; Markdown under test-resources/ or fixtures/ is DATA —
                       ;; verbatim copies of a generator's output that tests

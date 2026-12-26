@@ -1,0 +1,111 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns staged-test
+  "Pins which staged paths the pre-commit hook's lint and format steps
+   check (`staged/files`), against a real index in a scratch repository
+   under java.io.tmpdir, deleted afterwards."
+  (:require [babashka.process :as p]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} ^:private delete-tree!
+  "Recursively delete `f`, children before their parents."
+  [f]
+  (doseq [child (reverse (file-seq (io/file f)))]
+    (.delete child)))
+
+(defn ^{:stratum 0} ^:private hermetic-git-env
+  "The process environment without any `GIT_*` variable, with both config
+   scopes pointed at the empty file `empty-config` and a fixed identity.
+   The hook exports `GIT_DIR` and `GIT_INDEX_FILE`, which would otherwise
+   aim the scratch repo's git at the real repository."
+  [empty-config]
+  (let [cfg (str empty-config)]
+    (->> (System/getenv)
+         (remove (fn [[k _]] (str/starts-with? k "GIT_")))
+         (into {})
+         (merge {"GIT_CONFIG_GLOBAL"   cfg
+                 "GIT_CONFIG_SYSTEM"   cfg
+                 "GIT_AUTHOR_NAME"     "staged-test"
+                 "GIT_AUTHOR_EMAIL"    "staged-test@example.invalid"
+                 "GIT_COMMITTER_NAME"  "staged-test"
+                 "GIT_COMMITTER_EMAIL" "staged-test@example.invalid"}))))
+
+(def ^{:stratum 0} ^:private files-probe
+  "A bb program that prints `staged/files` for its own working directory,
+   one path a line. `pr-str` keeps a Windows path's backslashes."
+  (format "(load-file %s) (run! println (staged/files))"
+          (pr-str (.getAbsolutePath (io/file "tasks/staged.clj")))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ^:private git!
+  "Run git in `dir` under `hermetic-git-env`; throws on a non-zero exit."
+  [dir empty-config & args]
+  (let [{:keys [exit err] :as res}
+        (apply p/sh {:dir dir :out :string :err :string
+                     :env (hermetic-git-env empty-config)}
+               "git" args)]
+    (when-not (zero? exit)
+      (throw (ex-info "git fixture command failed" {:args args :exit exit :err err})))
+    res))
+
+(defn ^{:stratum 1} ^:private staged-files-at
+  "The production zero-arity `staged/files` run in `dir`, in its own bb
+   process, since it answers for the repository its process runs in."
+  [dir empty-config]
+  (let [{:keys [out err exit]}
+        (p/sh {:dir dir :out :string :err :string :env (hermetic-git-env empty-config)}
+              "bb" "-e" files-probe)]
+    (when-not (zero? exit)
+      (throw (ex-info "staged-files probe failed" {:exit exit :err err})))
+    (set (remove str/blank? (str/split-lines out)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-renamed-file-is-checked-under-its-new-name
+  (testing "given a rename with an edit, an added, a modified and a deleted file staged → the new name, the added and the modified file, and not the old name or the deleted file"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-files" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (doseq [[f body] {"old.clj" "(ns old)\n(def a 1)\n(def b 2)\n(def c 3)\n"
+                          "kept.md" "kept\n" "gone.txt" "gone\n"}]
+          (spit (io/file repo f) body))
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (git! repo cfg "mv" "old.clj" "new.clj")
+        (spit (io/file repo "new.clj") "(ns old)\n(def a 1)\n(def b 2)\n(def c 4)\n")
+        (spit (io/file repo "kept.md") "kept, edited\n")
+        (spit (io/file repo "added.md") "added\n")
+        (git! repo cfg "rm" "-q" "gone.txt")
+        (git! repo cfg "add" "-A")
+        (is (= #{"new.clj" "kept.md" "added.md"} (staged-files-at repo cfg)))
+        (finally (delete-tree! tmp))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests)
+  :leave-this-here)
