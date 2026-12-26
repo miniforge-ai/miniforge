@@ -133,7 +133,10 @@
     (testing "given base64 wrapped over lines → the bytes it encodes"
       (is (= [-1 -2 0 97] (vec (git-change/capsule-file-bytes (answer "//4A\nYQ==\n") "a.bin" 10)))))
     (testing "given output that is not base64 → nil, not an empty file"
-      (is (nil? (git-change/capsule-file-bytes (answer "YQ=") "a.bin" 10))))))
+      (is (nil? (git-change/capsule-file-bytes (answer "YQ=") "a.bin" 10))))
+    (testing "given base64 with a character outside its alphabet → nil, not the bytes of the rest"
+      (is (nil? (git-change/capsule-file-bytes (answer "!!!!") "a.bin" 10)))
+      (is (nil? (git-change/capsule-file-bytes (answer "Y!Q==") "a.bin" 10))))))
 
 (deftest ^{:stratum 0} test-the-capsule-read-deadline-comes-from-the-config
   (testing "given the shipped timeouts.edn → its deadline is the one each capsule read gets"

@@ -292,8 +292,8 @@
   "`capsule-file-head`'s read of PATH as the bytes it holds: at most
    MAX-BYTES plus one, sent as `base64-head` writes them, so a caller
    counts the bytes read, not their decoded text. Nil when
-   `capsule-file-head` would be, or when the output does not decode (the
-   MIME decoder, which skips the line breaks base64 wraps it in). Base64
+   `capsule-file-head` would be, or when the output, its line breaks
+   removed, is not strict base64: any other character refuses it. Base64
    is a third longer, so a read past the exec's capture limit fails too."
   [ctx path max-bytes]
   (when (checkout-relative-path? path)
@@ -302,7 +302,7 @@
                                                                  "sh" path (str (inc max-bytes))])
                                   capsule-read-timeout-ms))]
       (try+
-        (.decode (Base64/getMimeDecoder) ^String out)
+        (.decode (Base64/getDecoder) ^String (str/replace out #"[\r\n]" ""))
         (catch IllegalArgumentException _ nil)))))
 
 (defn ^{:stratum 1} base-text
