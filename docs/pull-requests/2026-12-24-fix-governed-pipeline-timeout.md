@@ -293,9 +293,9 @@ This PR alone bounds a single run. Read with it: #3338 and #3339.
 2. The Kubernetes capsule's own deadline still comes from its executor
    config, not from the run's deadline: `activeDeadlineSeconds` is
    `:resources/timeout-seconds`, 3600 by default. So a 6-hour governed
-   run on Kubernetes is still cut at 1 hour, when its Job is stopped,
-   until #3370 lands. #3370 makes the packaged 3600 apply only to a run
-   with no deadline. An executor `:resources/timeout-seconds` that an
+   run on Kubernetes was cut at 1 hour, when its Job is stopped. PR
+   #3370, merged and in this branch from main, makes the packaged 3600
+   apply only to a run with no deadline. An executor `:resources/timeout-seconds` that an
    operator sets still caps the Job. The runner's deadline applies to a
    Kubernetes run too.
 3. `mf run --sandbox` acquires its capsule in the CLI
@@ -438,6 +438,21 @@ takes under 1 ms. The mutant that sets defaults.edn's
 0 errors, 0 warnings; `bb lint:stratum-files` passes on the changed
 files.
 
+After the merge of #3332's head b8899537a0, which brings main's #3388
+and #3370:
+`test-a-run-completed-with-warnings-at-its-deadline-ends-the-loop` (new,
+in #3388's `runner-completed-with-warnings-test`, under
+`projects/miniforge/test` since it runs the loop and its checkpoint
+writes) runs the whole pipeline loop for a governed run whose last phase
+completes it with warnings as its deadline passes. The run ends
+`:completed-with-warnings`, its only error is the warning, and its phase
+ran once. `runner-completed-with-warnings-test`, `runner-time-limit-test`,
+`acquisition-deadline-test` and `runner-phase-step-test`: 25 tests and 98
+assertions, 0 failures, 0 errors; the new test takes 503 ms. The mutant
+that takes `:completed-with-warnings` out of
+`runner-outcome/terminal-state?` fails 2 assertions in the new test (the
+status and the errors) and 2 in #3388's.
+
 No test starts a real capsule.
 
 ## Deployment Plan
@@ -464,11 +479,11 @@ can merge before or after them.
    `feat/n11-artifact-export-timeout`.
 7. `work/done/capsule-timeout-enforcement.spec.edn`: the earlier plan.
 8. N11 §2.2 and §5.3; N11 §12 N11.CP.2 (time bounds).
-9. PR #3370 (`fix/kubernetes-run-deadline`), off main: the Kubernetes
+9. PR #3370 (`fix/kubernetes-run-deadline`), merged: the Kubernetes
    Job's deadline follows the run's (Known limits, item 2).
-10. PR #3388 (`fix/terminal-state-completed-with-warnings`), off main:
-    the pipeline loop ends a run completed with warnings. This PR merges
-    after it.
+10. PR #3388 (`fix/terminal-state-completed-with-warnings`), merged: the
+    pipeline loop ends a run completed with warnings. This branch has it
+    from main.
 
 ## Checklist
 
