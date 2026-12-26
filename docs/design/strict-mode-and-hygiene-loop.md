@@ -82,9 +82,10 @@ fail cannot keep the scan from the rest.
 would make for a few files. With `--fix` it starts a normal run for it, which goes through
 all gates and opens a PR. It starts none while an earlier hygiene PR is open or another
 pass is fixing the same repository on that machine, and it does not try a finding twice
-until the file or the rule changes. It leaves out files with uncommitted changes, which the
-run would not see. The report works for any path, `--fix` only from the root of the
-repository it fixes. One call is one pass, so cron can drive it.
+until the file or the rule changes. It leaves out files that differ from the commit the run
+starts from: HEAD for a local run, `main` on origin for a governed one. The report works for
+any path, `--fix` only from the root of the repository it fixes. One call is one pass, so
+cron can drive it.
 
 ## Cost
 
