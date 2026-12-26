@@ -6,7 +6,7 @@
    TCP egress, configured by EDN and recorded by the qualification gate."
   (:require [ai.miniforge.hosting-target.cluster :as cluster]
             [ai.miniforge.hosting-target.criteria :as criteria]
-            [ai.miniforge.hosting-target.messages :as msg]
+            [ai.miniforge.hosting-target.gate-messages :as msg]
             [ai.miniforge.qualification.interface :as qualification]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
