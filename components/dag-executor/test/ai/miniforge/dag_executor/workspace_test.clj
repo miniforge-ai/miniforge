@@ -448,6 +448,14 @@
       (is (= :persist-pending-failed
              (get-in (first (held "" {:data {:exit-code 128 :stderr "bad"}})) [:error :code]))))))
 
+(deftest ^{:stratum 2} test-a-failed-stage-runs-nothing-after-it
+  (doseq [push? [true false]]
+    (testing (str "given git add fails, :push? " push? " → the add error, and no other command")
+      (let [[exec-fn calls] (recording-exec-fn {"git add" {:data {:exit-code 128 :stderr "index.lock"}}})
+            r (sut/git-persist! exec-fn {:branch "task/x" :push? push?})]
+        (is (= :persist-add-failed (get-in r [:error :code])))
+        (is (= ["git add -A"] (map cmd->str @calls)))))))
+
 (deftest ^{:stratum 2} git-persist!-pending-check-failure-is-an-error-test
   (testing "a failed ls-remote on a clean worktree is an error, not :no-changes?"
     (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result "")

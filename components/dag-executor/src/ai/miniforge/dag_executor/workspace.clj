@@ -154,7 +154,9 @@
     (result/err :invalid-branch (str "Branch must be a non-empty string not starting with '-': " (pr-str branch)))
     (try
       (let [add-r (exec-fn "git add -A")
-            status-r (when-not (failed-step add-r "") (exec-fn "git status --porcelain"))
+            ;; Nothing else runs after a failed stage: it is the error.
+            staged? (not (failed-step add-r ""))
+            status-r (when staged? (exec-fn "git status --porcelain"))
             has-changes? (seq (str/trim (get-in status-r [:data :stdout] "")))
             ;; Before any push, ask the remote where the destination branch is
             ;; (empty when it does not exist). A clean worktree still owes a
@@ -163,12 +165,12 @@
             ;; The remote, not the remote-tracking refs: HEAD reachable from
             ;; another branch (the base, a parent task) says nothing about this
             ;; one. A held persist never asks: it runs no remote command.
-            remote-r (when (and push? (not (failed-step status-r "")))
+            remote-r (when (and push? staged? (not (failed-step status-r "")))
                        (exec-fn ["git" "ls-remote" remote (str "refs/heads/" branch)]))
             ;; ls-remote-sha performs an exact ref-column match so a decoy ref
             ;; that merely ends with refs/heads/<branch> is ignored.
             remote-sha (or (ls-remote-sha (get-in remote-r [:data :stdout] "") branch) "")
-            head-r (when (and (not has-changes?) (not (failed-step status-r ""))
+            head-r (when (and staged? (not has-changes?) (not (failed-step status-r ""))
                               (not (failed-step remote-r "")))
                      (exec-fn "git rev-parse HEAD"))
             head (str/trim (get-in head-r [:data :stdout] ""))
