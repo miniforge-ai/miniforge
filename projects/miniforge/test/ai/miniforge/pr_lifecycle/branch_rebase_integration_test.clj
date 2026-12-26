@@ -432,8 +432,8 @@
             (is (dag/ok? (around-replay rewrite! identity #(rebase! repo))))
             (is (= ["a.txt" "b.txt"] (files-on-origin repo)))))))))
 
-(deftest ^{:stratum 2} no-pack-size-limit-splits-the-replay-test
-  (testing "given commit messages that together are more than the global config lets one pack hold → the branch is rebased"
+(deftest ^{:stratum 2} a-replay-reaches-the-checkout-as-one-pack-test
+  (testing "given commit messages that together are more than the global config lets one pack hold → the branch is rebased, with no file per object"
     (with-stale-repo "b.txt"
       (fn [{:keys [base worktree] :as repo}]
         (doseq [seed [1 2] :let [most-of-a-pack (byte-array 900000)
@@ -442,7 +442,9 @@
           (spit message (.encodeToString (java.util.Base64/getEncoder) most-of-a-pack))
           (git! worktree "commit" "-q" "--allow-empty" "-F" message))
         (git! worktree "push" "-q" "origin" branch)
-        (is (dag/ok? (with-global-config repo {"pack.packSizeLimit" "1m"} #(rebase! repo))))))))
+        (let [loose (git! worktree "count-objects")]
+          (is (dag/ok? (with-global-config repo {"pack.packSizeLimit" "1m" "fetch.unpackLimit" "1"} #(rebase! repo))))
+          (is (= loose (git! worktree "count-objects"))))))))
 
 (deftest ^{:stratum 2} a-missing-commit-is-not-fetched-test
   (doseq [[given called ref code] [["the branch" #'fix-head/remote-tip branch :branch-not-at-origin]

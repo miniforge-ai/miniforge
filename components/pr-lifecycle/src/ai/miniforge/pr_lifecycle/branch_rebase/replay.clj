@@ -70,10 +70,9 @@
   (str "refs/heads/" branch))
 
 (defn ^{:stratum 0} checkout-git
-  "`fix-stage/git-result` of `args` in the checkout `worktree-path`,
-   refused while the repository's own config defines a hook or picks a
-   program (`origin-config/checked`). In a partial clone git can fetch the
-   objects of the files it writes."
+  "`fix-stage/git-result` of `args` in the checkout `worktree-path`, once
+   `origin-config/checked` lets git run there. In a partial clone git can
+   fetch the objects of the files it writes."
   [worktree-path & args]
   (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
     (apply fix-stage/git-result worktree-path (release/local-git-env) nil args)))
@@ -81,15 +80,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} keep!
-  "Give the repository of `worktree-path` the objects that the replay in
-   `dir`, on commit `base`, wrote. That runs no program."
+  "Give the repository of `worktree-path`, as one pack, the objects that
+   the replay in `dir` wrote on commit `base`. That runs no program."
   [worktree-path dir base]
   ;; Not by a fetch, which would take `dir` through the url rewrites of the checkout's config.
-  ;; pack.packSizeLimit could split the pack into several files.
+  ;; pack.packSizeLimit could split the pack into several files. A file per object would take minutes for a large replay.
   (let [packs (str (fs/path dir ".git" "replay"))]
     (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "-c" "pack.packSizeLimit=0"
                                       "pack-objects" "-q" "--revs" "--local" packs)]
-      (piped worktree-path (fs/file (str packs "-" id ".pack")) "unpack-objects" "-q"))))
+      (piped worktree-path (fs/file (str packs "-" id ".pack")) "index-pack" "--stdin"))))
 
 (defn- ^{:stratum 1} repository!
   "Make `dir`, an empty directory, a repository that reads the objects of

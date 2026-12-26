@@ -50,7 +50,9 @@ Application: the `pr-lifecycle` component.
    reads them from the listing that was checked, and passes 12 settings by name. Only a
    key's path is still looked up in the checkout.
 7. The replay's commits reach the checkout as a pack file on stdin. They were fetched by
-   path, and git applies the checkout's URL rewrites to a path too.
+   path, and git applies the checkout's URL rewrites to a path too. Git keeps the pack
+   whole. As a file for each object, 36,100 of them took three minutes on a busy Mac,
+   and a git call here may take one.
 8. The files of the worktree move with `--no-recurse-submodules`. A submodule has a
    config of its own.
 9. The two checks that a commit is in the checkout run with `GIT_NO_LAZY_FETCH`. In a
@@ -100,6 +102,9 @@ Application: the `pr-lifecycle` component.
 2. In a partial clone, a rebase fails when git lacks a version of a file that both sides
    changed. Nothing has moved by then. This was so before: the replay has a repository
    of its own, which fetches nothing.
+3. A signing program that the global config names by a path in the checkout, such as
+   `./sign`, is not found. The rebase fails before anything moves. Name one by its full
+   path or by a name on `PATH`.
 
 ## Testing Plan
 
@@ -120,7 +125,8 @@ Application: the `pr-lifecycle` component.
 5. A submodule's own filter does not run.
 6. A rewrite of the replay's path changes nothing. A commit that the checkout lost is not
    asked of a promisor.
-7. A replay larger than the operator's limit for one pack still reaches the checkout.
+7. A replay larger than the operator's limit for one pack still reaches the checkout, and
+   adds no file per object there.
 8. A config that names a bundle to fetch leaves no ref of it, in a partial clone that
    lacks a file of the base. That file is in a folder that the pull request changes, where
    git 2.54 needs the promisor too. A config that has a push fetch first, and rewrites
