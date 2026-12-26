@@ -41,7 +41,8 @@
   (if (and (not (anomaly/anomaly? row)) (access/readable? context entry))
     (anomaly/let-ok [_ (store/confirm-entry! db k row)]
       (if (= request (:request entry)) (select-keys entry [:operation-id]) (refusal :conflict :conflict)))
-    (refusal :not-found :refused)))
+    ;; Only a store-wide pin failure can distinguish this from an invisible record.
+    (anomaly/let-ok [_ (store/store-identity! db false)] (refusal :not-found :refused))))
 
 (defn- ^{:stratum 1} insert! [db k context request]
   (let [record (intent/queued context request)]

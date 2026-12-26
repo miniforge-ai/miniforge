@@ -53,7 +53,7 @@
     (assoc db :ledger
            (reify
              store/PinnedStore
-             (store-identity! [_ _] (store/store-identity! backing false))
+             (store-identity! [_ _] (if-let [pin (:pin db)] @pin (store/store-identity! backing false)))
              (probe-pinned! [_] (store/probe-pinned! backing))
              store/DurableLedger
              (durable? [_] true)

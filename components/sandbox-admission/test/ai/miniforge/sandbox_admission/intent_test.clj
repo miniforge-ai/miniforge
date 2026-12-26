@@ -80,15 +80,17 @@
 (deftest ^{:stratum 0} hide-read-failures-before-and-after-conflict
   (with-store
     (fn [open]
-      (doseq [race? [false true]]
-        (let [writes (atom 0)
-              read! (fn [& _] (if (and race? (zero? @writes)) store/absent
-                                 (anomaly/anomaly :fault "Private" {:ledger/path "secret"})))
+      (doseq [race? [false true] lost? [false true]]
+        (let [writes (atom 0) pin (atom (:expected (open)))
+              read! (fn [& _]
+                      (if (and race? (zero? @writes)) store/absent
+                          (do (when lost? (reset! pin nil))
+                              (anomaly/anomaly :fault "Private" {:ledger/path "secret"}))))
               write! (fn [& _] (swap! writes inc)
-                           (anomaly/sub-anomaly :conflict :anomalies.agent-environment/ledger-conflict "Race" {}))
-              db (instrument (assoc (open) :read! read!) write! store/confirm-entry!)
+                       (anomaly/sub-anomaly :conflict :anomalies.agent-environment/ledger-conflict "Race" {}))
+              db (instrument (assoc (open) :read! read! :pin pin) write! store/confirm-entry!)
               result (admission/record-create! db context request)]
-          (is (= [:not-found {}] ((juxt :anomaly/type :anomaly/data) result)))
+          (is (= [(if lost? :unavailable :not-found) {}] ((juxt :anomaly/type :anomaly/data) result)))
           (is (= (if race? 1 0) @writes)))))))
 
 (deftest ^{:stratum 0} lost-write-acknowledgment
