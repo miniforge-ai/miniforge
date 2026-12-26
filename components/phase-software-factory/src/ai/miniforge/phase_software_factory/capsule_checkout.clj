@@ -138,8 +138,7 @@
    a change it has not seen whole."
   [capsule paths actions]
   (let [{:capsule/keys [max-file-bytes max-total-bytes max-files]} capsule-reads/reads
-        action-by-path (zipmap paths (or actions (repeat :modify)))
-        read-entry     (fn [{:keys [left] :as acc} path]
+        read-entry     (fn [action-by-path {:keys [left] :as acc} path]
                          (let [action (get action-by-path path :modify)
                                cap    (min max-file-bytes left)
                                bytes  (when-not (= :delete action) (read-file-bytes capsule path cap))
@@ -161,7 +160,10 @@
       (anomaly/anomaly :exhausted
                        (messages/t :capsule/too-many-files {:file-count (count paths) :max-files max-files})
                        {:limit :capsule/max-files :max-files max-files :file-count (count paths)})
-      (let [{:keys [entries unread refusal]} (reduce read-entry {:entries [] :unread [] :left max-total-bytes} paths)]
+      ;; Built only once the count is accepted, so a refused change maps no path.
+      (let [action-by-path (zipmap paths (or actions (repeat :modify)))
+            {:keys [entries unread refusal]} (reduce (partial read-entry action-by-path)
+                                                     {:entries [] :unread [] :left max-total-bytes} paths)]
         (cond
           (seq unread) (anomaly/anomaly :unavailable
                                         (messages/t :capsule/unreadable-files {:paths (quoted-paths unread)})

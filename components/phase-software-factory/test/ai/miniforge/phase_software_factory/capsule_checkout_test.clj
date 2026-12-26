@@ -181,6 +181,10 @@
           (is (= (messages/t :capsule/too-many-files {:file-count 3 :max-files 2})
                  (:anomaly/message refusal)))
           (is (zero? @calls))))
+      (testing "given one path more than :capsule/max-files and actions that throw when realized → refused
+                before the actions are touched"
+        (let [actions (lazy-seq (throw (ex-info "actions realized" {})))]
+          (is (= :exhausted (:anomaly/type (sut/rehydrate-files target ["a.clj" "b.clj" "c.clj"] actions))))))
       (testing "given :capsule/max-files paths → each read"
         (is (= ["ab" "ab"] (mapv :content (sut/rehydrate-files target ["a.clj" "b.clj"] nil))))
         (is (= 2 @calls))))))
