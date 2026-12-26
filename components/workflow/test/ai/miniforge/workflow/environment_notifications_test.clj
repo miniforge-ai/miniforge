@@ -8,6 +8,7 @@
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.environment-notifications :as notifications]
+            [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
@@ -83,9 +84,8 @@
   [mode metadata]
   (let [sink (atom []) published (atom []) run-id (random-uuid)]
     (with-redefs [environment/env-logger (log/create-logger {:min-level :debug :output (partial capture! sink)})
-                  dag/executor-type identity
                   events/publish! (fn [_stream event] (swap! published conj event))]
-      (let [opts (cond-> {:execution-mode mode :executor :pre-acquired :environment-id "capsule"
+      (let [opts (cond-> {:execution-mode mode :executor (env-fixtures/task-executor :docker) :environment-id "capsule"
                           :event-stream (events/create-event-stream) :workflow-id run-id}
                    metadata (assoc :environment-metadata metadata))]
         {:run-id run-id

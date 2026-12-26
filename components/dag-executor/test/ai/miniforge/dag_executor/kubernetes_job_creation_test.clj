@@ -13,7 +13,7 @@
             [cheshire.core :as json]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -130,6 +130,16 @@
           (is (= {:reason :interrupted} (:data error)))
           (is interrupted?))
         (finally (Thread/interrupted))))))
+
+(deftest ^{:stratum 1} test-a-task-with-a-repository-to-clone-is-refused-before-provider-io
+  (testing "given a :repo-url → refused as :repo-url-unsupported before any Job is created or the cluster is
+            called, and the URL is not echoed"
+    (with-redefs [shell/sh reject-io! command/run! reject-io! client/wait-for-pod-ready reject-io!]
+      (let [r (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                             {:repo-url "https://x-access-token:fixture@github.com/o/r.git"
+                                              :branch "task/x"})]
+        (is (= :repo-url-unsupported (get-in r [:error :code])))
+        (is (not (str/includes? (pr-str r) "fixture@github.com")))))))
 
 (deftest ^{:stratum 1} test-invalid-settings-disable-the-executor-without-provider-io
   (with-redefs [shell/sh reject-io! command/run! reject-io! client/cluster-info reject-io!]
