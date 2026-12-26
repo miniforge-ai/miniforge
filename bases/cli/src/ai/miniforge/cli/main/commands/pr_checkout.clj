@@ -85,7 +85,10 @@
    - If the branch exists but is NOT an ancestor (diverged): return nil.
 
    After placing the branch at FETCH_HEAD, checks it out and sets its
-   upstream to `origin/<head-branch>`.
+   upstream to `origin/<head-branch>`.  A remote tracking ref
+   `refs/remotes/origin/<head-branch>` is written from FETCH_HEAD before
+   the upstream is set so that `--set-upstream-to` and subsequent `git push`
+   both resolve the ref without a separate fetch.
 
    Returns the branch name on success, nil on any failure.
 
@@ -93,17 +96,21 @@
    can stub gh in tests."
   [dir pr-number gh-head-ref-name-fn]
   (try+
-   (let [fetch-ref  (str "refs/pull/" pr-number "/head")
-         fetch-r    (git! dir "fetch" "origin" fetch-ref)
-         branch-at? (fn [name] (zero? (:exit (git! dir "rev-parse" "--verify"
-                                                   (str "refs/heads/" name)))))
-         ancestor?  (fn [ref] (zero? (:exit (git! dir "merge-base"
-                                                   "--is-ancestor" ref "FETCH_HEAD"))))]
+   (let [fetch-ref (str "refs/pull/" pr-number "/head")
+         fetch-r   (git! dir "fetch" "origin" fetch-ref)]
      (if-not (zero? (:exit fetch-r))
        (do (display/print-error (messages/t :pr/checkout-fetch-failed {:n pr-number}))
            nil)
        (if-let [head-branch (gh-head-ref-name-fn pr-number)]
-         (let [exists? (branch-at? head-branch)]
+         (let [;; Materialise the remote tracking ref from FETCH_HEAD so that
+               ;; --set-upstream-to, git push, and @{upstream} all resolve it.
+               _          (git! dir "update-ref"
+                                (str "refs/remotes/origin/" head-branch) "FETCH_HEAD")
+               branch-at? (fn [n] (zero? (:exit (git! dir "rev-parse" "--verify"
+                                                       (str "refs/heads/" n)))))
+               ancestor?  (fn [r] (zero? (:exit (git! dir "merge-base"
+                                                       "--is-ancestor" r "FETCH_HEAD"))))
+               exists?    (branch-at? head-branch)]
            (cond
              (and exists? (ancestor? (str "refs/heads/" head-branch)))
              (let [ff (git! dir "update-ref"
