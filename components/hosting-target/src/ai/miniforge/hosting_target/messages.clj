@@ -13,3 +13,12 @@
   (messages/create-translator
    "config/hosting-target/messages/en-US.edn"
    :hosting-target/messages))
+
+(def ^{:stratum 0} system-t
+  "Translate a hosting-target message for developers."
+  (messages/create-translator
+   "config/hosting-target/messages/system.edn"
+   :hosting-target/system))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (system-t :registry/answer-too-long {:limit 4}))
