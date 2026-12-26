@@ -55,6 +55,12 @@
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
   :oci/env-name-refused      "Container env names must be plain identifiers ([A-Za-z_][A-Za-z0-9_]*) and not DOCKER_CUSTOM_HEADERS; refused: {names}"
 
+  ;; The workspace git config check before a command with a credential
+  :oci/workspace-no-remote          "No repository was cloned into this capsule, so its workspace git config cannot be checked and the command with a credential did not run"
+  :oci/workspace-config-unreadable  "Listing the workspace git config exited {exit}, so the command with a credential did not run"
+  :oci/workspace-config-malformed   "The workspace git config listing was not in git's -z form, so the command with a credential did not run"
+  :oci/workspace-config-refused     "The workspace git config sets entries a command with a credential does not run with ({entries}): only the keys git clone and the workspace bootstrap write are allowed, with origin's URL as cloned. The command did not run"
+
   ;; exec-argv
   :executor/exec-argv-env  "exec-argv takes no per-call environment entries ({names}): set them when the environment is acquired"
   :executor/exec-argv-host "A worktree environment runs on this host, so it has no exec argv to give: run the command with execute!"

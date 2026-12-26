@@ -82,7 +82,7 @@
    ["protocol.allow" "never"]
    ["protocol.https.allow" "always"]])
 
-(defn- ^{:stratum 0} git-config-env
+(defn ^{:stratum 0} git-config-env
   "GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n for `entries`,
    a seq of [key value], numbered from `offset` (default 0); the count
    also covers the `offset` entries before them."
