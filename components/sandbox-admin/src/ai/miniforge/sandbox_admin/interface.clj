@@ -23,33 +23,28 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.handler :as handler]
    [ai.miniforge.sandbox-admin.text :refer [t]]
-   [clojure.string :as str]
    [malli.core :as m])
   (:import
-   [java.net URI URISyntaxException]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} browser-origin?
-  "True when `text` is spelled as a browser spells an origin, so that it can
-   be compared with a Host or Origin header as it stands."
-  [text]
-  (let [uri (try (URI. text) (catch URISyntaxException _ nil))
-        [scheme host port] (when uri [(.getScheme ^URI uri) (.getHost ^URI uri) (.getPort ^URI uri)])]
-    (and (some? host)
-         (contains? #{"http" "https"} scheme)
-         (< port 65536)
-         (not= port (get {"http" 80 "https" 443} scheme))
-         (= text (str scheme "://" (str/lower-case host) (when (pos? port) (str ":" port)))))))
+(def ^{:private true :stratum 0} browser-origin
+  "An origin as a browser writes it, because the handler compares it with the
+   Host and Origin headers as text: a lower-case host name, an IPv4 address or
+   the IPv6 loopback, and no port when it is the scheme's default. Any other
+   IPv6 address needs a host name: it has many spellings, and browsers send one."
+  (let [octet "(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+        ipv4  (str octet "(?:\\." octet "){3}")
+        names "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)*[a-z](?:[a-z0-9-]*[a-z0-9])?"
+        port  "(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})"]
+    (re-pattern (str "\\A(?!http://.*:80\\z|https://.*:443\\z)https?://(?:" ipv4 "|\\[::1\\]|" names ")(?::" port ")?\\z"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Options
-  "`:origin` as a browser writes it: lower case, and no port when it is the
-   scheme's default. Any other spelling would never match a request."
   [:map {:closed true}
-   [:origin [:and :string [:fn browser-origin?]]]
+   [:origin [:re browser-origin]]
    [:authenticate fn?]
    [:clock {:optional true} fn?]])
 

@@ -88,9 +88,10 @@
 
 (deftest ^{:stratum 0} options-are-checked
   (doseq [origin ["portal.test" "http://portal.test:80" "https://portal.test:443" "https://Portal.test" "http://portal.test:08080" "http://portal.test:"
-                  "http://portal.test/" "http://ada@portal.test" "http://portal.test:70000" "ftp://portal.test" "http://a b" nil]]
+                  "http://portal.test/" "http://ada@portal.test" "http://portal.test:70000" "ftp://portal.test" "http://a b" nil
+                  "http://[0:0:0:0:0:0:0:1]:8080" "http://[2001:db8::1]" "http://[fe80::1%25en0]" "http://127.0.0.01" "http://0x7f"]]
     (is (anomaly/anomaly? (portal/handler {:origin origin :authenticate (constantly nil)})) (str origin)))
-  (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443" "http://127.0.0.1:8080" "http://[::1]:8080"]]
+  (doseq [origin ["http://portal.test" "http://portal.test:8080" "http://portal.test:443" "http://127.0.0.1:8080" "http://[::1]:8080" "https://10.0.0.5"]]
     (is (fn? (portal/handler {:origin origin :authenticate (constantly nil)})) origin)))
 
 ;------------------------------------------------------------------------------ Layer 1
