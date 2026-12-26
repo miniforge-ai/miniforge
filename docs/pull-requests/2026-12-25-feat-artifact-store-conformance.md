@@ -56,13 +56,14 @@ Domain, in the `artifact` component.
 
 ## Testing Plan
 
-1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 36
+1. `store_conformance_test.clj`: a store that keeps every promise passes all nine checks. 37
    stores, each broken in one way, fail the checks of that fault and no others.
 2. The project test: each bundled store passes every check it has the hooks for.
 3. No result repeats an artifact's content, or what a store answered.
 4. Each store that a check opens is closed once, when a save, a link or a hook throws or
    fails an assertion too.
-5. A target may hold other artifacts before the checks.
+5. A target may hold other artifacts before the checks. A query that finds one must list
+   its links well too: in a vector, each once.
 
 ## Deployment Plan
 

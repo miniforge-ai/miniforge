@@ -34,7 +34,7 @@
 
 (def ^{:private true :stratum 0} older
   "An artifact that a target holds before the checks."
-  {:artifact/id (random-uuid) :artifact/type :code :artifact/version "1.0.0"})
+  {:artifact/id (random-uuid) :artifact/type :code :artifact/version "1.0.0" :artifact/children [(random-uuid)]})
 
 (defn- ^{:stratum 0} throwing
   "A store's call that throws, whatever it is given."
@@ -133,21 +133,17 @@
   [kept artifact]
   (p/save kept (dissoc artifact :artifact/parents :artifact/children)))
 
-(defn- ^{:stratum 0} finding-twice
-  "A `query` that finds the artifact saved under `id` twice."
-  [id store criteria]
-  (let [found (p/query store criteria)]
-    (into found (filter (comp #{id} :artifact/id)) found)))
-
 (defn- ^{:stratum 0} claims-kept
   "A `save` that answers with the id though the store threw."
   [store artifact]
   (try (p/save store artifact) (catch Exception _ (:artifact/id artifact))))
 
 (defn- ^{:stratum 0} holding
-  "A `target` that holds `artifact` already."
-  [artifact via]
-  (let [{:keys [open] :as made} (target via)]
+  "A target that holds `artifact`, and whose stores load the first and
+   find all of the artifacts that `change` makes of it."
+  [{:artifact/keys [id] :as artifact} change]
+  (let [changed (partial mapcat #(if (= id (:artifact/id %)) (change %) [%]))
+        {:keys [open] :as made} (target {:load (comp first changed vector p/load-artifact) :query (comp vec changed p/query)})]
     (p/save (open) artifact)
     made))
 
@@ -190,7 +186,10 @@
    ["finds one it does not hold" #(querying (fn [found] (into found (map (fn [a] (assoc a :artifact/id (random-uuid)))) (take 1 found))))
     find-checks]
    ["finds one artifact twice" #(querying (fn [found] (into found (take 1 found)))) find-checks]
-   ["finds one twice that it held before" #(holding older {:query (partial finding-twice (:artifact/id older))})
+   ["finds one twice that it held before" #(holding older (partial repeat 2)) #{:check/queries-find-what-matches}]
+   ["lists links in a set for one that it held before" #(holding older (fn [a] [(update a :artifact/children set)]))
+    #{:check/queries-find-what-matches}]
+   ["lists a link twice for one that it held before" #(holding older (fn [a] [(update a :artifact/children (fn [ids] (into ids ids)))]))
     #{:check/queries-find-what-matches}]
    ["finds ids alone" #(querying (partial mapv (fn [a] (select-keys a [:artifact/id])))) find-checks]
    ["finds artifacts without their content" #(querying (partial mapv (fn [a] (dissoc a :artifact/content)))) find-checks]
@@ -214,7 +213,6 @@
    ["hides the links a save gave behind those it linked" hiding-saved-links #{:check/links-listed-on-both-sides}]
    ["loses the links when a save gives none" #(tg/saving-by linked-saves-joined) #{:check/links-listed-on-both-sides}]
    ["lists links in a set" #(listing :artifact/children set) list-checks]
-   ["lists how often it has each link" #(listing :artifact/children frequencies) list-checks]
    ["shows a link on the parent's side alone" #(listing :artifact/parents empty) list-checks]
    ["lists one child of several" #(listing :artifact/children (partial into [] (take 1)))
     #{:check/links-listed-on-both-sides :check/changes-outlive-the-store}]
@@ -238,7 +236,7 @@
   (testing "given every hook → each check passes"
     (is (= {:check/passed checks} (outcomes #(target {})))))
   (testing "given an artifact that was there before → each check passes"
-    (is (= {:check/passed checks} (outcomes #(holding older {})))))
+    (is (= {:check/passed checks} (outcomes #(holding older vector)))))
   (testing "given no hooks → the checks that need one are unrun"
     (is (= {:check/passed (set/difference checks hook-checks) :check/unrun hook-checks}
            (outcomes #(select-keys (target {}) [:open]))))))
