@@ -142,7 +142,10 @@
   profile/profile-path)
 
 (defn ^{:stratum 0} load-profile
-  "Load user profile from ~/.miniforge/profile.edn."
+  "Load user profile from ~/.miniforge/profile.edn: the map, nil, or an
+   anomaly: :invalid-input when it fails `validate-profile` or is not a
+   regular file, :timeout when it is not read in time, :unavailable when
+   the read is interrupted. See `profile/load-profile`."
   ([] (profile/load-profile))
   ([path] (profile/load-profile path)))
 
@@ -152,7 +155,9 @@
   (profile/validate-profile p))
 
 (defn ^{:stratum 0} resolve-token
-  "Resolve git token for a host kind using profile + env var chain."
+  "Resolve git token for a host kind using profile + env var chain.
+   Returns a string, nil, or the anomaly `load-profile` returned:
+   :invalid-input, :timeout or :unavailable. See `profile/resolve-token`."
   [host-kind & [opts]]
   (profile/resolve-token host-kind opts))
 
