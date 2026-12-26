@@ -21,8 +21,9 @@ pinned by tag and digest, and nothing says when a new one is out.
 
 - `github-actions` for `/` and the two composite actions under
   `.github/actions/`. A root directory alone covers `.github/workflows/`
-  and not the composite actions, so each is listed. Every action is in
-  one group, so a month's bumps arrive together.
+  and not the composite actions, so each is listed. `actions/checkout`
+  and `actions/create-github-app-token` are in one group and every other
+  action in a second. A dependency joins the first group it matches.
 - Dependabot keeps each reference's form. A tag stays a tag, and a
   commit pin moves to a new commit, with its version comment updated
   where there is one.
@@ -39,6 +40,13 @@ pinned by tag and digest, and nothing says when a new one is out.
 
 ## Known limits
 
+- `development/test/fixtures/catalog/reader.edn` and
+  `development/test/catalog_workflow_test.clj` hold the exact commits that
+  `oss-improvement.yml` pins for `actions/checkout` and
+  `actions/create-github-app-token`. A pull request that moves those pins
+  fails `bb test:dev` until its reviewer reads the new commits and updates
+  both files in it. Their own group keeps that from blocking the other
+  actions' bumps.
 - CI builds only the minimal image from `Dockerfile.task-runner`. A green
   Dependabot pull request for the gateway or Clojure image does not show
   that the image builds.

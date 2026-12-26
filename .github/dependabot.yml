@@ -14,7 +14,17 @@ updates:
       - /.github/actions/setup-catalog-runtime
     schedule:
       interval: monthly
+    # Tests hold the exact commits that oss-improvement.yml pins for the first
+    # group's actions, in development/test/fixtures/catalog/reader.edn and
+    # development/test/catalog_workflow_test.clj. A pull request that moves
+    # those pins fails until its reviewer reads the new commits and updates
+    # both files in it. A dependency joins the first group it matches, so the
+    # other actions are not held back by that review.
     groups:
+      catalog-pins:
+        patterns:
+          - "actions/checkout"
+          - "actions/create-github-app-token"
       actions:
         patterns: ["*"]
 
