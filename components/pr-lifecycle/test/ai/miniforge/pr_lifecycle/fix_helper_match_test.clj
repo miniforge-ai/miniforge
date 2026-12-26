@@ -1,0 +1,136 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-helper-match-test
+  "Which values the shipped helper allowlist accepts, and why it refuses
+   the rest. Files in a temp layout stand in for PATH, git's exec path,
+   the worktree and a program installed off PATH."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-helper-match :as sut]
+   [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
+   [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
+   [babashka.fs :as fs]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} layout!
+  "A temp directory, returned as a string, holding the worktree repo/
+   with repo/.git and repo/tools/gpg, PATH programs bin/{gh,git-lfs,gpg,
+   git}, an exec path exec/{git,git-credential-osxkeychain,
+   git-credential-store}, one without git, nogit/git-credential-osxkeychain,
+   off/git-credential-manager, and off/plain, without execute bits. Every
+   other file is executable by its owner."
+  []
+  (let [base (str (fs/create-temp-dir {:prefix "fix-helper-match-"}))]
+    (doseq [rel ["repo/.git/HEAD" "repo/tools/gpg" "bin/gh" "bin/git-lfs" "bin/gpg" "bin/git"
+                 "exec/git" "exec/git-credential-osxkeychain" "exec/git-credential-store"
+                 "nogit/git-credential-osxkeychain" "off/git-credential-manager"]
+            :let [f (io/file base rel)]]
+      (io/make-parents f)
+      (spit f "")
+      (.setExecutable f true))
+    (spit (io/file base "off/plain") "")
+    base))
+
+(defn- ^{:stratum 0} with-manager-paths
+  "The shipped rules with the git-credential-manager entry's :paths set to
+   `paths`."
+  [paths]
+  (update rules/rules :fix-helpers/entries
+          (partial mapv #(cond-> % (= "git-credential-manager" (:program %)) (assoc :paths paths)))))
+
+(defn- ^{:stratum 0} ctx
+  "The context of base/repo with PATH base/`path` and exec path
+   base/`exec`."
+  [base path exec]
+  (helper-paths/context (str base "/repo") [(str base "/repo/.git")] {"PATH" (str base "/" path)}
+                        (str base "/" exec) 40))
+
+(deftest ^{:stratum 0} test-exempt-and-unregistered-keys-are-not-judged
+  (testing "given registry keys that are pinned, expanded or never read, and keys outside the registry → not judged; given registry keys with no exemption → judged"
+    (doseq [k ["core.hookspath" "include.path" "includeif.onbranch:main.path" "alias.st" "sendemail.tocmd"
+               "user.name" "core.autocrlf" "my.credential.helper.y"]]
+      (is (not (sut/judged? rules/rules dag/command-config-keys k)) k))
+    (doseq [k ["core.pager" "core.sshcommand" "hook.pre.command" "credential.helper" "filter.x.clean"
+               "diff.external" "merge.x.driver" "remote.origin.uploadpack"]]
+      (is (sut/judged? rules/rules dag/command-config-keys k) k))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-an-approved-value-is-accepted-in-each-form
+  (testing "given a credential helper's short name, the absolute path of its program, gh behind ! by name or path, an empty helper, git-lfs by name or path with its args, and gpg → each accepted"
+    (let [base (layout!)
+          c (ctx base "bin" "exec")
+          at #(str base "/" %)]
+      (try
+        (doseq [[k v] [["credential.helper" "osxkeychain"]
+                       ["credential.helper" "store"]
+                       ["credential.https://github.com.helper" (at "exec/git-credential-osxkeychain")]
+                       ["credential.https://github.com.helper" "!gh auth git-credential"]
+                       ["credential.helper" (str "!" (at "bin/gh") " auth git-credential")]
+                       ["credential.helper" ""]
+                       ["filter.lfs.process" "git-lfs filter-process"]
+                       ["filter.lfs.clean" "git-lfs clean -- %f"]
+                       ["filter.lfs.smudge" (str (at "bin/git-lfs") " smudge -- %f")]
+                       ["gpg.program" "gpg"]]]
+          (is (nil? (sut/verdict c rules/rules k v)) (pr-str [k v])))
+        (testing "given a program at one of an entry's :paths, off PATH → accepted"
+          (let [r (with-manager-paths [(at "off/git-credential-manager")])]
+            (is (nil? (sut/verdict c r "credential.helper" (at "off/git-credential-manager"))))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} test-a-value-that-is-not-exactly-an-entry-is-refused
+  (testing "given a space before, after or doubled, a tab, other args, a ! an entry lacks, a helper's full program name under a credential key, an entry's value under another key, a program at another path, and a key set without a value → not allowed"
+    (let [base (layout!)
+          c (ctx base "bin" "exec")]
+      (try
+        (doseq [[k v] [["credential.helper" " osxkeychain"] ["credential.helper" "osxkeychain "]
+                       ["filter.lfs.process" "git-lfs  filter-process"] ["filter.lfs.process" "git-lfs\tfilter-process"]
+                       ["filter.lfs.process" "git-lfs filter-process --x"] ["credential.helper" "cache --timeout=3600"]
+                       ["filter.lfs.process" "!git-lfs filter-process"] ["credential.helper" "git-credential-osxkeychain"]
+                       ["filter.x.clean" "git-lfs filter-process"] ["gpg.program" (str base "/repo/tools/gpg")]
+                       ["credential.helper" nil] ["credential.helperx" ""]]]
+          (is (= :not-allowed (sut/verdict c rules/rules k v)) (pr-str [k v])))
+        (testing "given a credential entry with no prefix whose program is not git-credential-<name> → only its absolute forms, not its bare name"
+          (let [r (assoc rules/rules :fix-helpers/entries
+                         [{:keys ["credential\\.(.*\\.)?helper"] :program "gh" :prefix "" :args []}])]
+            (is (= :not-allowed (sut/verdict c r "credential.helper" "gh")))
+            (is (nil? (sut/verdict c r "credential.helper" (str base "/bin/gh"))))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} test-a-value-whose-program-does-not-resolve-is-refused-as-such
+  (testing "given an approved value whose program PATH or the exec path does not hold, whose PATH is unsafe, or whose :paths file is not executable or is in the worktree → program unresolved; given a short name whose shell would find a git outside the exec path → git not in the exec path"
+    (let [base (layout!)
+          at #(str base "/" %)]
+      (try
+        (doseq [[c k v] [[(ctx base "off" "exec") "filter.lfs.process" "git-lfs filter-process"]
+                         [(ctx base "bin" "off") "credential.helper" "osxkeychain"]
+                         [(ctx base "repo/tools" "exec") "gpg.program" "gpg"]]]
+          (is (= :program-unresolved (sut/verdict c rules/rules k v)) (pr-str [k v])))
+        (doseq [p [(at "off/plain") (at "repo/tools/gpg") (at "off")]
+                :let [r (with-manager-paths [p])]]
+          (is (= :program-unresolved (sut/verdict (ctx base "bin" "exec") r "credential.helper" p)) p))
+        (is (= :git-not-in-exec-path (sut/verdict (ctx base "bin" "nogit") rules/rules "credential.helper" "osxkeychain")))
+        (finally (fs/delete-tree base))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests)
+  :leave-this-here)
