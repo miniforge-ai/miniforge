@@ -31,11 +31,11 @@
 (def ^{:private true :stratum 0} strict
   (factory/make-json-factory {:strict-duplicate-detection true :allow-unquoted-control-chars false}))
 
-(defn- ^{:stratum 0} shallow? [^String text]
-  ;; Events need two objects. A POST may also include one argv array.
+(defn- ^{:stratum 0} shallow? [^String text limit]
+  ;; Count all containers before parsing, including sibling arrays.
   (loop [pos 0 quoted false openings 0]
     (cond
-      (> openings 3) false
+      (> openings limit) false
       (>= pos (.length text)) true
       :else (let [c (.charAt text pos)]
               (cond
@@ -46,11 +46,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} read-object [data]
-  (binding [factory/*json-factory* strict]
-    (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap data)))]
-      (when (shallow? text)
-        (with-open [input (StringReader. text)]
-          (when (= 1 (count (take 2 (json/parsed-seq input false))))
-            (let [value (exact/read-str text :bigdec true)]
-              (when (map? value) value))))))))
+(defn ^{:stratum 1} read-object
+  ([data] (read-object data 3))
+  ([data limit]
+    (binding [factory/*json-factory* strict]
+      (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap data)))]
+        (when (shallow? text limit)
+          (with-open [input (StringReader. text)]
+            (when (= 1 (count (take 2 (json/parsed-seq input false))))
+              (let [value (exact/read-str text :bigdec true)]
+                (when (map? value) value)))))))))
