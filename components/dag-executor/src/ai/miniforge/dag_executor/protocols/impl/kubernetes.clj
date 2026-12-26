@@ -209,7 +209,8 @@
 
   (available? [_this]
     (try+
-      (result/ok (client/cluster-info kubectl-path))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (client/cluster-info kubectl-path (run-deadline/ms-left config (run-deadline/now-ms))))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 

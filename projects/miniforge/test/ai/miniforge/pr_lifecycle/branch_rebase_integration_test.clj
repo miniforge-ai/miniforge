@@ -44,6 +44,12 @@
   (git! worktree "commit" "-q" "-m" path)
   (git! worktree "rev-parse" "HEAD"))
 
+(def ^{:private true :stratum 0} ssh-signer
+  "A gpg.ssh.program that needs the key's file, git's sixth argument, and
+   writes a stub signature next to its last one, the text to sign."
+  (str "#!/bin/sh\ntest -f \"$6\" || exit 1\nfor last; do :; done\n"
+       "printf -- '-----BEGIN SSH SIGNATURE-----\\nstub\\n-----END SSH SIGNATURE-----\\n' > \"$last.sig\"\n"))
+
 (defn- ^{:stratum 0} on-origin
   "The commit `ref` names on origin."
   [{:keys [remote]} ref]
@@ -266,6 +272,24 @@
             (git! worktree "config" k v))
           (is (= pushed? (dag/ok? (rebase! repo))))
           (is (= (if pushed? "c" "t") (git! remote "log" "-1" "--format=%cn" branch))))))))
+
+(deftest ^{:stratum 2} the-checkout-s-program-signs-with-its-key-test
+  (doseq [[given program signing-key] [["paths from the top of the checkout" "tools/sign" "keys/id"]
+                                       ["a full path, and a file at the top" nil "id"]
+                                       ["a key written out" "tools/sign" "key::ssh-ed25519 AAAA/stub"]]]
+    (testing (str "given a signing program and a key that the checkout's config names by " given " → the replay is signed with them")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [worktree remote] :as repo}]
+          (let [signer (fs/path worktree "tools" "sign")]
+            (run! fs/create-dirs [(fs/path worktree "tools") (fs/path worktree "keys")])
+            (run! #(spit (str (fs/path worktree %)) "stub") ["keys/id" "id"])
+            (spit (str signer) ssh-signer)
+            (fs/set-posix-file-permissions signer "rwx------")
+            (doseq [[k v] {"gpg.format" "ssh" "gpg.ssh.program" (or program (str signer))
+                           "user.signingkey" signing-key "commit.gpgsign" "true"}]
+              (git! worktree "config" k v))
+            (is (dag/ok? (rebase! repo)))
+            (is (str/includes? (git! remote "cat-file" "commit" branch) "\ngpgsig -----BEGIN SSH SIGNATURE-----"))))))))
 
 (deftest ^{:stratum 2} settings-that-cannot-be-read-stop-the-replay-test
   (testing "given a git that cannot list the checkout's settings → the rebase stops with that error, and origin is as it was"
