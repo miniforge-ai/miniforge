@@ -47,6 +47,16 @@
    only makes the planner chain independent tasks."
   #"(?i)at most ONE entry|depend on exactly ONE upstream|dag-non-forest")
 
+(def ^{:stratum 0} verify-each-task-alone
+  "Planner text saying verify runs on each task by itself, with the tests
+   of every component that depends on what it changed."
+  #"(?i)verify runs on each task")
+
+(def ^{:stratum 0} verify-merge-across-components
+  "Planner text saying a task that would leave dependents' tests failing
+   is merged with the later task, across component boundaries."
+  #"(?i)across component boundaries")
+
 (def ^{:stratum 0} example-plan-section
   "The planner prompt's worked example plan, from its heading to the note
    that follows it."
@@ -191,6 +201,12 @@
   (testing "given the planner prompt → it does not limit a task to one dependency"
     (is (nil? (re-find single-parent-rule
                        (:prompt/system (prompts/load-prompt-data :planner)))))))
+
+(deftest ^{:stratum 1} test-planner-prompt-enforces-verify-isolation
+  (testing "given the planner prompt → heuristic 7 says each task is verified by itself and work that only passes verify together is merged, across component boundaries"
+    (let [system (:prompt/system (prompts/load-prompt-data :planner))]
+      (is (re-find verify-each-task-alone system))
+      (is (re-find verify-merge-across-components system)))))
 
 (deftest ^{:stratum 1} test-prompts-defer-error-handling-to-the-policy-rules
   (testing "given the implementer and reviewer prompts → no text prescribes ex-info, which the exceptions-as-data policy rule forbids"

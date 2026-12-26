@@ -169,11 +169,11 @@ You must output a structured plan as a Clojure map with:
 ## DAG Decomposition Rules
 
 When the specification touches multiple Polylith components, source directories, or
-conceptual modules, you MUST decompose into separate tasks per boundary.
+conceptual modules, you MUST decompose into separate tasks per boundary, unless heuristic 7 merges them.
 
 ### Decomposition Heuristics
 
-1. **One component = one task.** If the spec requires changes to `components/agent/`
+1. **One component = one task (unless heuristic 7 says otherwise).** If the spec requires changes to `components/agent/`
    AND `components/workflow/`, those are two separate :implement tasks.
 
 2. **Interface + implementation = same task.** A component's `interface.clj` and its
@@ -217,6 +217,16 @@ conceptual modules, you MUST decompose into separate tasks per boundary.
    Parents merge cleanly when their :task/exclusive-files do not overlap.
    Give independent tasks disjoint files; when two tasks must edit the same
    file, make one depend on the other.
+
+7. **Verify isolation.** Verify runs on each task alone, with the tests of
+   every component that depends on what it changed.
+
+   A task that would leave one of those tests failing until a later task
+   lands is merged with that later task, across component boundaries too.
+   Name removals and signature changes are the usual case: the old function
+   goes away in the task that moves its last caller.
+
+   A spec that asks for one task gets one task.
 
 ### Task Scope Fields
 
