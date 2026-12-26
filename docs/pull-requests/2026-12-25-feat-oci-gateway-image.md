@@ -43,6 +43,8 @@ name, so only the executor's build may be run. This PR therefore takes the image
       finds it in the store the runtime reaches then, since the runtime can have moved to another store during the
       build. Otherwise the acquisition fails with `:egress/gateway-image-failed`, and the next one finds the kept id
       missing and builds again.
+      Each pass of its loop names its stages in order: the kept id, whether `present?` finds it, the build it
+      claims, and that build's result. One flat `cond` then decides, the one level of nesting rule 002 allows.
    2. `claim!` starts or joins the build under one lock, so one build runs per key at a time, on its own thread. It
       starts one only when the key's entry is still the one the caller found missing; when another build stored an
       entry after the caller's lookup, the caller checks that entry instead. Each build stores a new map, so this
