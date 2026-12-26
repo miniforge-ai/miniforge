@@ -126,7 +126,10 @@ None. A string token, a credential in the URL, and no token behave as
 before. A profile whose token is not a string now fails the governed
 run's capsule bootstrap with `:git-token-invalid`, where it used to
 clone with that value as the token. A token refused by a later
-resolution fails that command with the same error.
+resolution fails that command with the same error. A pushing persist
+then makes no local checkpoint either. Its work stays only in the
+capsule's workspace, a tmpfs unless a mount covers the workdir, and is
+lost when release removes the container.
 
 ## Related Issues/PRs
 
