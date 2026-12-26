@@ -24,9 +24,34 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:private true :stratum 0} Accepted [:map [:operationId :uuid]])
+
 (defn ^{:stratum 0} problem [answer] (:problem answer))
 
 (defn ^{:stratum 0} capabilities [session] (wire/fetch session "/v1/capabilities" responses/Capabilities))
 
+(defn ^{:stratum 0} definitions [session] (wire/fetch session "/v1/definitions" responses/Definitions))
+
 (defn ^{:stratum 0} environments [session cursor]
   (wire/fetch session (cond-> "/v1/environments" cursor (str "?cursor=" cursor)) responses/Environments))
+
+(defn ^{:stratum 0} environment [session id] (wire/fetch session (str "/v1/environments/" id) responses/Environment))
+
+(defn ^{:stratum 0} operation [session id] (wire/fetch session (str "/v1/operations/" id) responses/Operation))
+
+(defn ^{:stratum 0} plan! [session key arguments]
+  (wire/submit! session "/v1/plans" responses/Plan key {:arguments arguments}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} create! [session key arguments]
+  (wire/submit! session "/v1/environments" Accepted key {:arguments arguments}))
+
+(defn ^{:stratum 1} act!
+  "Request `verb` on environment `id` at the revision, and for a fenced verb
+   the lease, that the person reviewed."
+  [session key id verb fence arguments]
+  (wire/submit! session (str "/v1/environments/" id "/actions/" verb) Accepted key (assoc fence :arguments arguments)))
+
+(defn ^{:stratum 1} cancel! [session key id revision]
+  (wire/submit! session (str "/v1/operations/" id "/cancel") Accepted key {:arguments {:operationRevision revision}}))

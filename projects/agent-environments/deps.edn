@@ -11,13 +11,16 @@
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/sandbox-definition {:local/root "../../components/sandbox-definition"}
         ai.miniforge/relation-checker {:local/root "../../components/relation-checker"}
+        ai.miniforge/sandbox-data {:local/root "../../components/sandbox-data"}
         ai.miniforge/sandbox-admin {:local/root "../../components/sandbox-admin"}
         ai.miniforge/agent-worker {:local/root "../../components/agent-worker"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/artifact {:local/root "../../components/artifact"}
         ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
+        ai.miniforge/identity-federation {:local/root "../../components/identity-federation"}
         ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
         ai.miniforge/job-contract {:local/root "../../components/job-contract"}
+        ai.miniforge/sandbox-admission {:local/root "../../components/sandbox-admission"}
         ai.miniforge/job-runner {:local/root "../../components/job-runner"}
         ai.miniforge/job-runner-environment {:local/root "../../components/job-runner-environment"}
         ai.miniforge/config {:local/root "../../components/config"}

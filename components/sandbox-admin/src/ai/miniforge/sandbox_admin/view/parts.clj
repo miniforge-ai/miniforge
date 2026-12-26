@@ -16,12 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.view.parts
-  "Shared markup: the page frame, panels, notices and state tags."
+  "Shared markup: the page frame, labelled facts, state tags and forms."
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
+   [clojure.string :as str]
    [hiccup2.core :as hiccup]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} destructive-verbs #{"reset" "destroy"})
 
 (def ^{:private true :stratum 0} logo
   [:svg {:viewBox "0 0 24 24" :aria-hidden "true" :width 28 :height 28}
@@ -35,15 +38,44 @@
   ([group value outdated?]
    [:span.tag {:data-tone (name (if outdated? :neutral (text/tone group value)))} (text/label group value)]))
 
+(defn ^{:stratum 0} facts
+  "Label and value pairs; a nil value is left out."
+  [& pairs]
+  [:dl.facts (for [[k v] (partition 2 pairs) :when (some? v)] [:div [:dt (t k)] [:dd v]])])
+
+(defn ^{:stratum 0} announced
+  "Attributes that have the refresh module read `words` out when the status
+   named `id` changes. An `id` appears once on a page, so all but an
+   environment's own begin with what they name."
+  [id & words]
+  {:data-status (str id) :data-words (str/join ", " words)})
+
+(defn ^{:stratum 0} settled?
+  "True when an operation in `state` will not change again."
+  [state]
+  (contains? #{"applied" "failed" "refused" "cancelled"} state))
+
 (defn ^{:stratum 0} panel [title & body]
   [:section.panel [:h2 title] body])
 
 (defn ^{:stratum 0} notice [tone & body]
   [:div.notice {:data-tone (name tone) :role (if (= :bad tone) "alert" "status")} body])
 
+(defn ^{:stratum 0} form
+  "A POST form. `hidden` holds what the person reviewed, sent back unchanged,
+   and `caller` whom it was made for, unless `hidden` already says."
+  [{:keys [action csrf caller hidden]} & body]
+  [:form.stack {:method "post" :action action}
+   (for [[k v] (assoc (merge {:caller caller} hidden) :csrf csrf) :when (some? v)]
+     [:input {:type "hidden" :name (name k) :value (str v)}])
+   body])
+
+(defn ^{:stratum 0} data-summary [{:keys [kind profile seed]}]
+  (str (text/label :data kind) (when profile (str " · " profile)) (when seed (str " · " (t :dataset/seed {:seed seed})))))
+
 (defn- ^{:stratum 0} nav [current]
   [:nav.tabs {:aria-label (t :nav/label)}
-   (for [[id href] [[:environments "/"]]]
+   (for [[id href] [[:environments "/"] [:catalog "/catalog"]]]
      [:a (cond-> {:href href} (= id current) (assoc :aria-current "page")) (t (keyword "nav" (name id)))])])
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -59,8 +91,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} page
-  "One HTML page. `:scope` is what the service said this caller is using."
-  [{:keys [scope title current]} & body]
+  "One HTML page. `:refresh` asks the browser module to reread it `:every` so
+   many seconds, giving up after `:timeout-ms`; without the module the page
+   stays usable. `:problem` names, for that module, what the page explains."
+  [{:keys [scope title current refresh problem]} & body]
   (str
    (hiccup/html
     {:mode :html}
@@ -70,11 +104,16 @@
       [:meta {:charset "utf-8"}]
       [:meta {:name "viewport" :content "width=device-width,initial-scale=1"}]
       [:title (t :app/title {:page title})]
-      [:link {:rel "stylesheet" :href "/assets/portal.css"}]]
+      [:link {:rel "stylesheet" :href "/assets/portal.css"}]
+      [:script {:type "module" :src "/assets/portal.mjs"}]]
      [:body
       [:a.skip {:href "#main"} (t :nav/skip)]
       (masthead scope)
       (when scope (nav current))
-      [:main#main {:tabindex "-1"}
+      [:p#connection.notice {:data-tone "warn" :role "status" :hidden true} (t :refresh/lost)]
+      [:p#announcement.offscreen {:role "status"}]
+      [:main#main (cond-> {:tabindex "-1"}
+                    problem (assoc :data-problem problem)
+                    refresh (assoc :data-refresh (:every refresh) :data-timeout (:timeout-ms refresh)))
        [:h1 title]
        body]]])))
