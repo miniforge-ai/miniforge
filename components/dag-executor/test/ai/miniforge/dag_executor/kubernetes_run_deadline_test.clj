@@ -116,7 +116,41 @@
                                                      (random-uuid) env-config)]
          [acquired @seen])))))
 
+(def ^{:stratum 0} ^:private reachable
+  "kubectl cluster-info's reply from a cluster that answers."
+  {:exit 0 :out "Kubernetes control plane is running" :err ""})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-availability-check-ends-by-the-deadline
+  (testing "given no time left → the cluster is unavailable, and kubectl does not run"
+    (let [ran (atom false)]
+      (with-redefs [client/run-kubectl         (fn [& _] (reset! ran true) reachable)
+                    client/run-kubectl-bounded (fn [& _] (reset! ran true) reachable)]
+        (let [info (client/cluster-info nil 0)]
+          (is (false? (:available? info)))
+          (is (= (messages/t :descriptor/probe-deadline-passed) (:reason info)))
+          (is (false? @ran))))))
+  (testing "given time left → kubectl is stopped by then"
+    (let [bound (atom nil)]
+      (with-redefs [client/run-kubectl-bounded (fn [_ timeout-ms _ & _] (reset! bound timeout-ms) reachable)]
+        (is (true? (:available? (client/cluster-info nil 1500))))
+        (is (= 1500 @bound)))))
+  (testing "given no deadline → kubectl runs as before, with no bound"
+    (let [bounded? (atom false)]
+      (with-redefs [client/run-kubectl         (fn [& _] reachable)
+                    client/run-kubectl-bounded (fn [& _] (reset! bounded? true) reachable)]
+        (is (true? (:available? (client/cluster-info nil nil))))
+        (is (false? @bounded?))))))
+
+(deftest ^{:stratum 1} test-an-executor-past-its-runs-deadline-is-unavailable
+  (testing "given an executor configured with a passed :deadline-ms → available? says no, and kubectl does not run"
+    (let [ran (atom false)]
+      (with-redefs [client/run-kubectl         (fn [& _] (reset! ran true) reachable)
+                    client/run-kubectl-bounded (fn [& _] (reset! ran true) reachable)]
+        (let [availability (executor/available? (kubernetes/create-kubernetes-executor {:deadline-ms 1}))]
+          (is (false? (get-in availability [:data :available?])))
+          (is (false? @ran)))))))
 
 (deftest ^{:stratum 1} test-the-job-deadline-is-the-time-left-or-a-sooner-task-timeout
   (testing "given no task timeout and 6 h, 90.5 s or 1 ms left → the time left,

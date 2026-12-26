@@ -173,7 +173,10 @@
                                                          :deadline-ms    (+ start-ms configured-limit-ms)}))
       (is (= (+ start-ms configured-limit-ms) (:deadline-ms @seen)))
       (is (= (+ start-ms configured-limit-ms) (get-in @registry [:docker :deadline-ms])))))
-  (testing "given a local run's registry → unchanged: it has no :docker slot to give it"
+  (testing "given a registry with a Kubernetes slot → that slot gets the deadline too"
+    (is (= {:kubernetes {:namespace "n" :deadline-ms 5} :docker {:image "i" :deadline-ms 5}}
+           (environment/with-probe-deadline {:kubernetes {:namespace "n"} :docker {:image "i"}} 5))))
+  (testing "given a local run's registry → unchanged: it has no capsule slot to give it"
     (is (= {:worktree {}} (environment/with-probe-deadline {:worktree {}} 5))))
   (testing "given no deadline → the config is unchanged"
     (is (= {:docker {:image "i"}} (environment/with-probe-deadline {:docker {:image "i"}} nil)))))
