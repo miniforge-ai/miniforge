@@ -23,6 +23,8 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.sandbox-admission.issuer :as issuer]
+   [ai.miniforge.sandbox-admission.authority :as authority]
    [ai.miniforge.sandbox-admission.intent :as intent]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
@@ -55,11 +57,16 @@
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
   (if (and (valid? [context request])
-           ;; No slingshot dependency. A sorted map can reject a UUID lookup.
-           (try ((some-fn nil? uuid?) (get-in context [:snapshot :controllers (get-in context [:principal :principal/id])]))
-                (catch ClassCastException _ false))
            (= :human (get-in context [:principal :principal/kind])))
     (with-store! db #(registry/record-create! % context request))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} prepare-provision!
+  "Trusted standalone issuer only. No workflow or delegated requests.
+   Supply the authenticated current policy, plan and session from the service."
+  [ports live]
+  (if (authority/valid? [ports live])
+    (with-store! ports #(issuer/prepare! (assoc ports :ledger %) live))
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2
