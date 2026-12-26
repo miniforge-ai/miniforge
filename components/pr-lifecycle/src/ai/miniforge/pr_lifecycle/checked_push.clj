@@ -27,7 +27,7 @@
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.git-object :as git-object]
    [ai.miniforge.pr-lifecycle.messages :as messages]
-   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.pr-lifecycle.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.store-push :as store-push]
    [ai.miniforge.release-executor.interface :as release]
    [clojure.string :as str]))
@@ -35,11 +35,20 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} push-args
-  "Hooks off, and push.negotiate on, so that git asks origin which commits
-   it has. Otherwise git knows of only the tips origin's refs name, and
-   when a parent of the commit is no longer a tip there, it looks for that
-   parent's files, which the push's store lacks."
-  (into git-dir/hooks-disabled-args ["-c" "push.negotiate=true"]))
+  "The fix path's options, and push.negotiate on, so that git asks origin
+   which commits it has. Otherwise git knows of only the tips origin's refs
+   name, and when a parent of the commit is no longer a tip there, it looks
+   for that parent's files, which the push's store lacks."
+  (conj fix-stage/fix-git-args "-c" "push.negotiate=true"))
+
+(defn- ^{:stratum 0} check-origin
+  "dag/ok while the config of `worktree-path` lets git run there
+   (`origin-config/checked`) and the operator's allows what `push!` needs to
+   reach origin, else dag/err."
+  [worktree-path]
+  (dag/when-let-ok [{found :data} (origin-config/checked worktree-path)
+                    _ (origin-config/push-approved worktree-path found)]
+    (origin-config/negotiation-approved worktree-path found)))
 
 (defn- ^{:stratum 0} check-parents
   "dag/ok when `parents` are the parents of commit `sha`, in that order,
@@ -86,14 +95,16 @@
    adds to it. The push (`store-push/push!`) takes effect only while
    origin's branch is at commit `expected`. A commit that is refused, or
    whose push fails, stays in `worktree-path`. No gate runs, and nothing
-   is pushed, while the checkout's config defines a hook.
-   Returns dag/ok {:commit-sha :branch}, or dag/err :unexpected-parents,
-   :fix-rejected or :push-failed."
+   is pushed, unless `check-origin` allows it.
+   Returns dag/ok {:commit-sha :branch}, or dag/err :git-program-refused,
+   :unexpected-parents, :fix-rejected or :push-failed."
   [{:keys [worktree-path sha parents base branch expected logger]}]
   (let [env    (release/local-git-env)
-        pushed (dag/when-let-ok [_               (fix-stage/check-hooks worktree-path)
+        pushed (dag/when-let-ok [_               (check-origin worktree-path)
                                  _               (check-parents worktree-path env sha parents)
-                                 {changes :data} (check-files worktree-path env base sha logger)]
+                                 {changes :data} (check-files worktree-path env base sha logger)
+                                 ;; Again: a process at work there can change the config while the gates run.
+                                 _               (check-origin worktree-path)]
                  (let [other-parents (map #(vector git-object/commit-type-name %) (remove #{base} parents))
                        objects       (into (:objects changes) other-parents)]
                    (store-push/push! {:worktree-path worktree-path

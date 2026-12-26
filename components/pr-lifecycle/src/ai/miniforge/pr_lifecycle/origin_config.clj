@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.origin-config
-  "Whether the checkout's config lets a rebase run git there. An address in
+  "Whether the checkout's config lets git run there. An address in
    the repository's own config can pick a program, as a setting that names
    one does: an installed one that reaches it, or a hook of the repository
    a push goes to. Only the operator's config, global or system, can allow
@@ -25,9 +25,9 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.checkout-config :as checkout-config]
-   [ai.miniforge.pr-lifecycle.remote-address :as remote-address]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.remote-address :as remote-address]
    [ai.miniforge.release-executor.interface :as release]
    [clojure.string :as str]))
 
@@ -53,16 +53,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} fetch-addresses
-  "dag/ok of the addresses that git can fetch from, with the config's url
-   rewrites applied: origin's and those of each remote that the settings
-   `found` name."
-  [worktree-path found]
+  "dag/ok of the addresses that git fetches from when told to fetch from
+   each of `remotes`, a name or an address: the config's url rewrites are
+   applied to both."
+  [worktree-path remotes]
   ;; Asked by the remote's name: an address can come from a file of its own, which no list shows.
   (reduce (fn [{addresses :data} remote]
             (let [{address :data :as asked} (git worktree-path "ls-remote" "--get-url" "--" remote)]
               (if (dag/ok? asked) (dag/ok (conj addresses address)) (reduced asked))))
           (dag/ok [])
-          (distinct (cons "origin" (keep remote-name found)))))
+          (distinct remotes)))
+
+(defn- ^{:stratum 1} push-addresses
+  "dag/ok of the addresses that a push to origin goes to now. Git is asked
+   by origin's name: one that has a file of its own is in no list."
+  [worktree-path]
+  (git worktree-path "remote" "get-url" "--push" "--all" "origin"))
 
 (defn- ^{:stratum 1} approved
   "dag/ok of the settings `found` while the operator's allow each of
@@ -81,7 +87,7 @@
    dag/err."
   [worktree-path]
   (dag/when-let-ok [{found :data} (checkout-config/checked worktree-path)
-                    {named :data} (fetch-addresses worktree-path found)]
+                    {named :data} (fetch-addresses worktree-path (cons "origin" (keep remote-name found)))]
     (approved worktree-path found :checkout-config/transport (keep remote-address/helper named))))
 
 (defn ^{:stratum 2} push-approved
@@ -93,11 +99,21 @@
   (dag/when-let-ok [_no-group (if (some (comp #{"remotes.origin"} :k) found)
                                 (dag/err :git-program-refused (messages/system-t :checkout-config/origin-group {:path worktree-path}))
                                 (dag/ok found))
-                    {listed :data} (git worktree-path "remote" "get-url" "--push" "--all" "origin")
+                    {listed :data} (push-addresses worktree-path)
                     _helpers (approved worktree-path found :checkout-config/transport
                                        (keep remote-address/helper (str/split-lines listed)))]
     (approved worktree-path found :checkout-config/local-destination
               (keep remote-address/local-transport (str/split-lines listed)))))
+
+(defn ^{:stratum 2} negotiation-approved
+  "dag/ok of the settings `found` while the operator's allow each transport
+   helper that a push to origin with push.negotiate needs to ask which
+   commits origin has, else dag/err."
+  [worktree-path found]
+  ;; Git asks with a fetch from the address the push goes to, and rewrites that address once more.
+  (dag/when-let-ok [{listed :data} (push-addresses worktree-path)
+                    {asked :data} (fetch-addresses worktree-path (str/split-lines listed))]
+    (approved worktree-path found :checkout-config/transport (keep remote-address/helper asked))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment (checked "/path/to/worktree"))
