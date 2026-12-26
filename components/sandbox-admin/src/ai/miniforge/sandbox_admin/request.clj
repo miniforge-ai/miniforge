@@ -49,11 +49,10 @@
   (= origin (get headers "origin")))
 
 (defn- ^{:stratum 0} body-text [body limit]
-  (cond
-    (string? body) (when (<= (count body) limit) body)
-    (instance? java.io.InputStream body)
-    (let [bytes (.readNBytes ^java.io.InputStream body (inc limit))]
-      (when (<= (alength bytes) limit) (String. bytes StandardCharsets/UTF_8)))))
+  (let [bytes (cond
+                (string? body) (.getBytes ^String body StandardCharsets/UTF_8)
+                (instance? java.io.InputStream body) (.readNBytes ^java.io.InputStream body (inc limit)))]
+    (when (and bytes (<= (alength ^bytes bytes) limit)) (String. ^bytes bytes StandardCharsets/UTF_8))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

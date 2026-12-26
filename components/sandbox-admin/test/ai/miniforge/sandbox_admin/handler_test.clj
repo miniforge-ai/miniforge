@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.sandbox-admin.browser :as browser]
    [ai.miniforge.sandbox-admin.interface :as portal]
+   [ai.miniforge.sandbox-admin.request :as request]
    [ai.miniforge.sandbox-admin.rules :as rules]
    [ai.miniforge.sandbox-admin.samples :as samples]
    [ai.miniforge.sandbox-admin.service :as service]
@@ -105,6 +106,12 @@
                                :authenticate (constantly {:csrf-token "token-1" :request! (service/port (rules/store))})})
           fields (browser/hidden-fields (browser/send! app "/plans" (browser/hidden-fields (browser/visit app "/catalog"))))]
       (is (= status (:status (browser/send! app "/environments" (assoc fields :pad (apply str (repeat 2000 "x"))))))))))
+
+(deftest ^{:stratum 0} a-form-is-measured-in-bytes
+  (let [read-as #(request/form {:body %} 1024)
+        text (str "a=" (apply str (repeat 600 "é")))]
+    (is (= [nil nil] (map read-as [text (java.io.ByteArrayInputStream. (.getBytes text "UTF-8"))])))
+    (is (= {:a "é"} (read-as "a=é")))))
 
 (deftest ^{:stratum 0} a-deployment-tunes-its-own-timing
   (let [options {:origin browser/origin :clock #(Instant/parse samples/now)

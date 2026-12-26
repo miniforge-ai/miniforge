@@ -30,17 +30,22 @@
 
 (defn- ^{:stratum 0} follow [{:keys [operationId]}] {:status 303 :headers {"Location" (str "/operations/" operationId)}})
 
-(def ^{:private true :stratum 0} unanswered
-  "Problems that leave it unknown whether a request, or an earlier send of it,
-   was accepted. A new sign-in must not lose that request and its key."
-  #{:problem/offline :problem/unavailable :problem/incompatible :problem/signed-out :problem/session-changed})
+(defn- ^{:stratum 0} repeatable
+  "`retry`, marked as sent before, when it is unknown whether its request was
+   accepted; a new sign-in must not lose that request and its key. A denial
+   settles a first send only: the service may refuse before it looks the key up."
+  [kind {:keys [fields] :as retry}]
+  (let [unanswered #{:problem/offline :problem/unavailable :problem/incompatible :problem/signed-out :problem/session-changed}
+        denied #{:problem/forbidden :problem/not-found}]
+    (when (and retry (or (unanswered kind) (and (:repeated fields) (denied kind))))
+      (assoc-in retry [:fields :repeated] "1"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} problem
   ([context kind] (problem context kind nil))
   ([context kind retry]
-   {:status (get problem->status kind 503) :body (view/problem context kind (when (unanswered kind) retry))}))
+   {:status (get problem->status kind 503) :body (view/problem context kind (repeatable kind retry))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

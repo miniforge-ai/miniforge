@@ -25,7 +25,7 @@ A lost reply must never create two environments.
 - Refuse a plan whose isolation, network, access or kind of data the page cannot name.
 - Keep one request key per form. Offer to send the same request again when its reply is lost.
 - Choose the create key before the plan is reviewed, so reviewing it again cannot create a second environment.
-- Keep an unconfirmed request when the sign-in ends. After a new sign-in, offer it again with its original key.
+- Keep an unconfirmed request when the sign-in ends or access is refused. Offer it again with its original key.
 - Link the operation the service recorded for a failed request.
 - Accept a change only from the portal's own Origin with the session's form token.
 - Limit a form's size with `:form/max-bytes` in `portal.edn`.
