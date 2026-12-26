@@ -17,6 +17,18 @@
   :implement/unverified-already-implemented
   "Implement returned :already-implemented after prior review or verify failures without producing a repair artifact"
 
+  ;; A governed run's capsule checkout
+  :capsule/unreadable-files
+  "Could not read {paths} from the capsule's checkout, so the phase stops instead of working on part of the change"
+  :capsule/file-over-cap
+  "A file in the capsule's checkout is larger than {max-bytes} bytes, the most a phase reads of one file: {paths}. The phase stops instead of working on part of a file"
+  :capsule/change-over-total
+  "Reading {paths} from the capsule's checkout would take the change past {max-bytes} bytes, the most a phase reads of one change. The phase stops instead of working on part of the change"
+  :capsule/too-many-files
+  "Implement recorded {file-count} files, more than {max-files}, the most a phase reads from the capsule's checkout for one change. The phase stops before reading any"
+  :capsule/no-recorded-files
+  "Implement recorded no files, and a governed review does not read the host worktree, so there is no change to review"
+
   ;; Review phase — run admission
   :review/scope-missing
   "Run refused before it started: its workflow reviews the work, and the spec declares no review scope. Add the paths the work may change as :scope under :spec/intent."
