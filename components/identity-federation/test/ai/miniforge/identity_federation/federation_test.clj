@@ -70,7 +70,9 @@
                    (assoc facts :issued 111) (assoc facts :issued 90)
                    (assoc facts :resource project) (assoc facts :groups #{"unmapped"})
                    (assoc facts :elevated-until 109)]]
-    (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [(assertion custody invalid)]))))
+    (let [proof (assertion custody invalid)
+          seen (confirmed observation proof)]
+      (is (anomaly/anomaly? (federation/qualify evaluation enrollment seen [proof])) (pr-str invalid))))
   (doseq [config [(assoc enrollment :profile :server)
                   (assoc enrollment :profile :local)]]
     (is (anomaly/anomaly? (federation/qualify evaluation config observation [(assertion custody facts)])))))
@@ -136,7 +138,8 @@
                     (assoc-in enrollment [:sources [issuer subject] :verification-keys] {"invalid" (byte-array 32)})]]
       (is (anomaly/anomaly? (federation/qualify evaluation config observation [asserted]))))
     (doseq [claims [(assoc facts :entitlement :admin) (assoc facts :groups #{"developers" "admin"})]]
-      (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [(assertion custody claims)]))))))
+      (let [proof (assertion custody claims)]
+        (is (anomaly/anomaly? (federation/qualify evaluation enrollment (confirmed observation proof) [proof])))))))
 
 (deftest ^{:stratum 2} unavailable-or-untrusted-signatures
   (let [asserted (assertion custody facts)
