@@ -71,10 +71,18 @@
                            {:ctx-keys (vec (keys ctx))})))
 
 (defn ^{:stratum 0} resolve-files-in-scope
-  "Resolve files-in-scope from input, checking context and intent."
+  "The files whose contents implement shows for INPUT: the first of its
+   `:context :files-in-scope`, where the CLI runner puts a spec run's
+   reference files, its own `:files-in-scope`, where
+   `dag-sub-workflow/task-sub-input` puts a DAG task's files, and its
+   intent's `:scope`. A DAG task's files count only as a non-empty
+   collection, as `build-implement-task` reads them; a hand-written plan's
+   scalar is not a list of paths."
   [input]
-  (or (get-in input [:context :files-in-scope])
-      (get-in input [:intent :scope])))
+  (let [task-paths (:files-in-scope input)]
+    (or (get-in input [:context :files-in-scope])
+        (when (and (coll? task-paths) (seq task-paths)) task-paths)
+        (get-in input [:intent :scope]))))
 
 (defn ^{:stratum 0} resolve-review-feedback
   "Extract review feedback from phase results."

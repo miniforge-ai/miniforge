@@ -176,48 +176,42 @@
           (shared/exit! 1))
 
       :else
-      (let [{:keys [number]} (pr-lifecycle/parse-pr-url url)
+      (let [{:keys [number] :as pr} (pr-lifecycle/parse-pr-url url)
             cwd (working-dir)]
         (when-not number
           (display/print-error (messages/t :pr/respond-bad-url))
           (shared/exit! 1))
-        (let [cross-repository (pr-checkout/gh-pr-cross-repository cwd number)]
-          (when-not (false? cross-repository)
-            (display/print-error (messages/t (if (nil? cross-repository)
+        (let [{:keys [fork?] :as head} (pr-checkout/gh-pr-head cwd pr)]
+          (when-not (false? fork?)
+            (display/print-error (messages/t (if (nil? fork?)
                                                :pr/respond-fork-unknown
                                                :pr/respond-fork-refused)
                                              {:number number}))
-            (shared/exit! 1)))
-        (display/print-info (messages/t :pr/respond-checkout {:number number}))
-        (let [gh-head-ref-name-fn (fn [n]
-                                    (let [r (sh! "gh" "pr" "view" (str n)
-                                                 "--json" "headRefName"
-                                                 "--jq" ".headRefName")]
-                                      (when (zero? (:exit r))
-                                        (not-empty (str/trim (:out r))))))
-              branch (pr-checkout/checkout-pr! cwd number gh-head-ref-name-fn)]
-          (when-not branch
-            (display/print-error (messages/t :pr/respond-checkout-failed))
             (shared/exit! 1))
-          (display/print-info (messages/t :pr/respond-on-branch {:branch branch}))
-          (let [result (pr-lifecycle/respond-to-comments!
-                        url cwd
-                        (fn [spec run-opts]
-                          (workflow-runner/run-workflow-from-spec! spec (merge {:quiet true} run-opts)))
-                        #(pr-checkout/push! cwd)
-                        opts)]
-            (if (anomaly/anomaly? result)
-              (do
-                (display/print-error (:anomaly/message result))
-                (shared/exit! 1))
-              (display/print-info
-               (messages/t :pr/respond-done
-                           {:comments (:comments-found result)
-                            :files    (:files-processed result)
-                            :fixed    (count (filter :succeeded? (:fixes result)))
-                            :pushed   (if (:pushed? result)
-                                        (messages/t :pr/respond-pushed)
-                                        "")})))))))))
+          (display/print-info (messages/t :pr/respond-checkout {:number number}))
+          (let [branch (pr-checkout/checkout-pr! cwd pr head)]
+            (when-not branch
+              (display/print-error (messages/t :pr/respond-checkout-failed))
+              (shared/exit! 1))
+            (display/print-info (messages/t :pr/respond-on-branch {:branch branch}))
+            (let [result (pr-lifecycle/respond-to-comments!
+                          url cwd
+                          (fn [spec run-opts]
+                            (workflow-runner/run-workflow-from-spec! spec (merge {:quiet true} run-opts)))
+                          #(pr-checkout/push! cwd pr branch)
+                          opts)]
+              (if (anomaly/anomaly? result)
+                (do
+                  (display/print-error (:anomaly/message result))
+                  (shared/exit! 1))
+                (display/print-info
+                 (messages/t :pr/respond-done
+                             {:comments (:comments-found result)
+                              :files    (:files-processed result)
+                              :fixed    (count (filter :succeeded? (:fixes result)))
+                              :pushed   (if (:pushed? result)
+                                          (messages/t :pr/respond-pushed)
+                                          "")}))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

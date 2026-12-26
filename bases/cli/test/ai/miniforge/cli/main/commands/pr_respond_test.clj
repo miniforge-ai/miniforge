@@ -26,47 +26,63 @@
    [ai.miniforge.cli.main.commands.pr-checkout :as pr-checkout]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
-   [ai.miniforge.config.interface :as config-interface]))
+   [ai.miniforge.config.interface :as config-interface]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private here
+  "The directory the command runs in."
+  (System/getProperty "user.dir"))
+
+(defn- ^{:stratum 0} head
+  "The PR's head as gh gives it, in a fork or not."
+  [fork?]
+  {:branch "feature" :commit "abc" :fork? fork?})
+
 (defn- ^{:stratum 0} respond
-  "Run `pr respond` on PR 7 with `cross-repository` as the boolean/nil
-   value returned by `pr-checkout/gh-pr-cross-repository` for the PR
-   (true = fork, false = same-repo, nil = gh could not tell). Returns
-   {:checked-out? bool :errors [text ...] :exits [code ...]}; the first
-   exit ends the run."
-  [cross-repository]
-  (let [checked-out (atom false)
-        errors      (atom [])
-        exits       (atom [])]
-    (with-redefs [pr-checkout/gh-pr-cross-repository (fn [_dir _n] cross-repository)
-                  pr-checkout/checkout-pr!            (fn [_dir _n _fn]
-                                                        (reset! checked-out true)
-                                                        nil)
-                  shared/exit!           (fn [code] (swap! exits conj code) (throw (ex-info "exit" {::exit code})))
-                  display/print-error    #(swap! errors conj %)
+  "Run `pr respond` on PR 7 when gh gives its `head`, and the checkout
+   works or not (`checked-out?`). Answering its comments does nothing but
+   push. Returns the arguments of each checkout and push, the errors
+   printed and the exit codes. The first exit ends the run."
+  [head checked-out?]
+  (let [seen  (atom {:checkouts [] :pushes [] :errors [] :exits []})
+        note! (fn [k v] (swap! seen update k conj v))]
+    (with-redefs [pr-checkout/gh-pr-head             (fn [_dir _pr] head)
+                  pr-checkout/checkout-pr!           (fn [& call] (note! :checkouts call) (when checked-out? "feature"))
+                  pr-checkout/push!                  (fn [& call] (note! :pushes call) true)
+                  pr-lifecycle/respond-to-comments!  (fn [_url _dir _run-fix push _opts]
+                                                       {:comments-found 1 :files-processed 1
+                                                        :fixes [{:succeeded? true}] :pushed? (push)})
+                  shared/exit!           (fn [code] (note! :exits code) (throw (ex-info "exit" {::exit code})))
+                  display/print-error    #(note! :errors %)
                   display/print-info     (constantly nil)
                   config-interface/user-config-requires-governed? (constantly false)]
       (try (pr/pr-respond-cmd {:url "https://github.com/o/r/pull/7" :execution-mode :local})
            (catch clojure.lang.ExceptionInfo e
              (when-not (::exit (ex-data e)) (throw e)))))
-    {:checked-out? @checked-out :errors @errors :exits @exits}))
+    @seen))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-fork-pr-is-refused-before-checkout-test
-  (testing "a PR whose branch is in a fork is refused and nothing is checked out"
-    (let [{:keys [checked-out? errors exits]} (respond true)]
-      (is (not checked-out?))
+  (testing "given a PR whose branch is in a fork → it is refused and nothing is checked out"
+    (let [{:keys [checkouts errors exits]} (respond (head true) true)]
+      (is (= [] checkouts))
       (is (= [1] exits))
       (is (str/includes? (first errors) "comes from a fork"))))
-  (testing "when gh cannot tell, the PR is refused and nothing is checked out"
-    (let [{:keys [checked-out? errors exits]} (respond nil)]
-      (is (not checked-out?))
+  (testing "given gh fails → the PR is refused and nothing is checked out"
+    (let [{:keys [checkouts errors exits]} (respond nil true)]
+      (is (= [] checkouts))
       (is (= [1] exits))
-      (is (str/includes? (first errors) "could not tell"))))
-  (testing "a PR from this repository goes on to the checkout"
-    (let [{:keys [checked-out? errors]} (respond false)]
-      (is checked-out?)
-      (is (not-any? #(str/includes? % "fork") errors)))))
+      (is (str/includes? (first errors) "could not tell")))))
+
+(deftest ^{:stratum 1} a-pr-of-this-repository-is-checked-out-and-pushed-with-hooks-off-test
+  (let [pr       {:owner "o" :repo "r" :number 7}
+        checkout [here pr (head false)]]
+    (testing "given a PR of this repository → pr-checkout checks out its branch, and pushes it"
+      (is (= {:checkouts [checkout] :pushes [[here pr "feature"]] :errors [] :exits []}
+             (respond (head false) true))))
+    (testing "given a checkout that fails → exit 1, and nothing is pushed"
+      (is (= {:checkouts [checkout] :pushes [] :errors ["Failed to checkout PR branch"] :exits [1]}
+             (respond (head false) false))))))

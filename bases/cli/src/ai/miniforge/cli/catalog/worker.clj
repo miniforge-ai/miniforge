@@ -70,7 +70,9 @@
 
 (defn ^{:stratum 2} execute! [{:keys [opts]}]
   (let [config (state/configuration)
-        request (state/checked [:map [:schema_version [:= 1]] [:record :map] [:candidate :map]]
+        request (state/checked [:map [:schema_version [:= 1]]
+                                [:record [:map [:baseline_commit [:re #"^[a-f0-9]{40}\z"]]]]
+                                [:candidate :map]]
                                (state/json-file (:request opts) nil))
         output (str (fs/absolutize (:output opts)))
         _ (fs/create-dirs output)
