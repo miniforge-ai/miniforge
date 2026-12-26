@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! repo! sha256-format]]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -75,12 +76,10 @@
                                  result))]
       (f))))
 
-(defn- ^{:stratum 0} after-push
-  "The answer of `f`, with `change` made of the result of each push."
-  [change f]
-  (let [push! release/push-commit!]
-    (with-redefs [release/push-commit! (comp change push!)]
-      (f))))
+(defn- ^{:stratum 0} after
+  "The answer of `f`, with `change` made of each result of the var `called`."
+  [called change f]
+  (with-redefs-fn {called (comp change @called)} f))
 
 (defn- ^{:stratum 0} behind
   "An error's code, and the commit it says origin has or may have."
@@ -197,7 +196,7 @@
     (testing (str "given " given " once origin has the push → the error names the commit, and says when origin's answer is not known")
       (with-stale-repo "b.txt"
         (fn [{:keys [worktree] :as repo}]
-          (let [result (after-push (partial change worktree) #(rebase! repo))]
+          (let [result (after #'release/push-commit! (partial change worktree) #(rebase! repo))]
             (is (= [[code (on-origin repo branch)] unknown?]
                    [(behind result) (get-in result [:error :data :outcome-unknown?])]))))))))
 
@@ -291,22 +290,27 @@
           (is (dag/ok? (rebase! repo))))))))
 
 (deftest ^{:stratum 2} no-other-branch-moves-test
-  (doseq [[given arrange!] {"a config that has a rebase move the branches in its range" #(git! % "config" "rebase.updateRefs" "true")
-                            "a process that makes the branch a symbolic ref to the other during the replay"
-                            #(git! % "symbolic-ref" (str "refs/heads/" branch) "refs/heads/stacked")}]
+  (doseq [[given before! during!]
+          [["a config that has a rebase move the branches in its range" #(git! % "config" "rebase.updateRefs" "true") identity]
+           ["a config that has a fetch of the base move it"
+            #(git! % "config" "--add" "remote.origin.fetch" (str "+refs/heads/" base-branch ":refs/heads/stacked")) identity]
+           ["a process that makes the branch a symbolic ref to the other during the replay" identity
+            #(git! % "symbolic-ref" (str "refs/heads/" branch) "refs/heads/stacked")]]]
     (testing (str "given another branch at the same commit, and " given " → that branch stays")
       (with-stale-repo "b.txt"
         (fn [{:keys [worktree] :as repo}]
           (git! worktree "branch" "stacked")
+          (before! worktree)
           (let [before (git! worktree "rev-parse" "stacked")]
-            (is (dag/ok? (around-replay (fn [_] (arrange! worktree)) (constantly nil) #(rebase! repo))))
+            (is (dag/ok? (around-replay (fn [_] (during! worktree)) (constantly nil) #(rebase! repo))))
             (is (= before (git! worktree "rev-parse" "stacked")))))))))
 
 (deftest ^{:stratum 2} a-hook-in-the-config-is-refused-before-it-runs-test
   (doseq [[given event around code pushed?]
           [["before the rebase" "post-index-change" (fn [hook! f] (hook!) (f)) :push-failed false]
+           ["while origin is asked for the tips" "reference-transaction" #(after #'fix-head/remote-tip (fn [tip] (%1) tip) %2) :push-failed false]
            ["during the replay" "post-index-change" #(around-replay (constantly nil) (fn [_] (%1)) %2) :rebase-failed false]
-           ["after the push" "reference-transaction" #(after-push (fn [answer] (%1) answer) %2) :worktree-behind true]]]
+           ["after the push" "reference-transaction" #(after #'release/push-commit! (fn [answer] (%1) answer) %2) :worktree-behind true]]]
     (testing (str "given a hook that the checkout's config defines " given " → the rebase stops, and none of its git commands ran the hook")
       (with-stale-repo "b.txt"
         (fn [{:keys [base worktree] :as repo}]
@@ -344,13 +348,9 @@
       (fn [{:keys [worktree] :as repo}]
         (git! worktree "checkout" "-q" "--detach")
         (let [unread (add-file! worktree "unread.txt")
-              run    release/run-bounded]
+              write! #(do (spit (str (fs/path worktree ".git" "FETCH_HEAD")) (str unread "\t\tunread\n")) %)]
           (git! worktree "checkout" "-q" branch)
-          (with-redefs [release/run-bounded (fn [& args]
-                                              (let [result (apply run args)]
-                                                (spit (str (fs/path worktree ".git" "FETCH_HEAD")) (str unread "\t\tunread\n"))
-                                                result))]
-            (is (dag/ok? (rebase! repo))))
+          (is (dag/ok? (after #'release/run-bounded write! #(rebase! repo))))
           (is (= ["a.txt" "b.txt"] (files-on-origin repo))))))))
 
 (deftest ^{:stratum 2} an-interrupted-rebase-leaves-nothing-behind-test

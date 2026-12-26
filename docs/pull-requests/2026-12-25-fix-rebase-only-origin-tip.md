@@ -32,7 +32,8 @@ Three more faults were in the same function:
       read again right before each later command in the checkout that can run a hook.
    2. It asks origin for the tips of the branch and of its base. The worktree must have
       the branch checked out at origin's tip. If not, the result is the error
-      `:branch-not-at-origin`.
+      `:branch-not-at-origin`. Fetching the base moves no ref, whatever branch the
+      config maps it to.
    3. It replays the tip on the base, both by id, in a repository of its own (item 2).
    4. It checks that the worktree's files can move to the result. A local change or an
       untracked file in the way is an error before anything is pushed.
@@ -80,14 +81,15 @@ Three more faults were in the same function:
    10. The checkout's committer and signing settings hold in the replay, an empty one too.
        When signing fails, or git cannot list the settings, nothing is pushed.
 2. `merge_test.clj`: the base is read from GitHub's answer, and the merge path passes it on.
-3. Twenty-two changes to the code each made a test fail: the base read from FETCH_HEAD, no
+3. Twenty-three changes to the code each made a test fail: the base read from FETCH_HEAD, no
    check of the config for hooks, no check that the files fit, no index refresh, a failed
    branch move ignored, the branch moved from any commit, the files not moved, no shallow
    file, the default object format, no committer, the temporary repository left behind, the
    files moved whatever is checked out, an exception after the push passed on, a stopped
    push without its commit, `:outcome-unknown?` always false or always true, a symbolic
    ref followed, settings that git could not list ignored, no signing setting, an empty
-   setting taken as true, no `committer.name`, and no check for hooks after the first.
+   setting taken as true, no `committer.name`, a check for hooks left out before the fetch
+   or later, and a fetch that moves the refs the config maps.
 4. The suite passes with a global git config that has no identity and a signing program
    that fails.
 
@@ -107,7 +109,10 @@ Merge to main. No configuration changes.
 4. A signing program that the checkout's config names is not used, and a relative path to
    an SSH key is not found. If signing then fails, the rebase stops with nothing pushed.
    The next PR for this path fixes both. This one is at the size limit.
-5. The other pushes that #2944 lists are not changed here.
+5. The push moves the ref that the config maps the PR's branch to, as any push does. That
+   is `refs/remotes/origin/<branch>` unless the config says otherwise. Every push through
+   `release/push-commit!` does the same.
+6. The other pushes that #2944 lists are not changed here.
 
 ## Related Issues/PRs
 

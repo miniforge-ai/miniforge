@@ -37,12 +37,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} fetch!
-  "Fetch `ref` from origin, under the deadline of a network call rather
-   than a local one."
+  "Fetch `ref` from origin under a network call's deadline. No ref moves."
   [worktree-path ref]
   (let [{:keys [exit err]} (release/run-bounded
                             (into ["git"] (concat fix-stage/fix-git-args
-                                                  ["fetch" "--no-tags" "--no-recurse-submodules" "origin" ref]))
+                                                  ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
                             {:dir (str worktree-path)
                              :env (fix-stage/git-env (release/local-git-env) nil)})]
     (if (zero? exit)
@@ -100,6 +99,7 @@
    not read from FETCH_HEAD, which any process in the worktree can write."
   [worktree-path base-branch]
   (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
+                    _no-hooks (fix-stage/check-hooks worktree-path)
                     _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
     (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
 
