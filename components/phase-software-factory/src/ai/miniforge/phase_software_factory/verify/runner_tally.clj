@@ -97,9 +97,9 @@
    ;; the warning that no test ran comes right before it. Text that a test's
    ;; setup prints can start the warning's line. A subtest's line is indented
    ;; and counts with its parent.
-   {:summary  #"(?m)^(?:--- (?:PASS|FAIL|SKIP): \S+ \(\d+\.\d+s\)|(?:ok  |FAIL|\?   )\t.*)$|testing: warning: no tests to run$"
+   {:summary  #"(?m)^(?:--- (?:PASS|FAIL|SKIP): \S+ \(\d+\.\d+s\)|(?:ok  |FAIL|\?   )\t.*)$|testing: warning: no (?:tests to run|fuzz tests to fuzz)$"
     :passed   #"(?m)^--- PASS: "
-    :packages #"(?m)(?<!(?:s\)|to run)\n)^ok  \t\S+\t(?:\d+\.\d+s|\(cached\))(?:\tcoverage: .*| ?\[.*\])?(?<!\[no tests to run\])$"
+    :packages #"(?m)(?<!(?:s\)|to run|to fuzz)\n)^ok  \t\S+\t(?:\d+\.\d+s|\(cached\))(?:\tcoverage: .*| ?\[.*\])?(?<!\[no (?:tests to run|fuzz tests to fuzz)\])$"
     :failures #"(?m)^--- FAIL: "
     :broken   #"(?m)^FAIL\t\S+(?:\t\d+\.\d+s| \[.*\])$"}
    ;; Maven Surefire and Failsafe print one totals line per module. A class's

@@ -62,14 +62,17 @@ the `:tests-pass` gate fails a run that counted no tests.
 6. When both Cargo and clojure.test ran, their tests are added up. Before, only
    Cargo's were counted.
 7. A skipped pytest test whose reason says "nothing to test" no longer passes a
-   run. Those words count only at the start of a line, after at most a mark or
-   a tag such as `[info]`.
+   run. Those words count only at the start of a line, after at most a symbol
+   such as `✓` or a tag such as `[info]`. After a quote or a bracket they do
+   not count.
 8. A Cargo or clojure.test summary counts only at the start of a line, or
    behind a workspace's name. Before, Cargo's line and clojure.test's
-   `Ran N tests` counted anywhere in a line.
+   `Ran N tests` counted anywhere in a line. Cargo's line must also be
+   complete, so prose that starts like one does not count.
 9. The `:pass-count` metric of a failing run leaves out the failures. Before,
-   it held every test that ran. clojure.test counts failed assertions, not
-   tests, so for it the metric is the fewest tests that passed.
+   it held every test that ran. It is worked out for each runner on its own.
+   clojure.test counts failed assertions, not tests, so for it the metric is
+   the fewest tests that passed.
 10. A run that says "No changed bricks" fails if a workspace in it printed
     something else and no summary.
 
@@ -78,7 +81,10 @@ the `:tests-pass` gate fails a run that counted no tests.
 1. The command verify runs is not changed. A pytest, Go or Maven repository
    still sets `:spec/test-command`.
 2. `go test` without `-v` prints the same line for a package whose tests were
-   all skipped, and `go test -list` prints it without running any. Both pass.
+   all skipped. `go test -list` prints it without running any, and so can
+   `go test -bench`. All three pass. A package whose `-fuzz` matched no target
+   does not count, even if its other tests ran, because without `-v` nothing
+   says that they did.
 3. In `a; b`, a failure of `a` can be lost, because the exit code is that of
    `b`. Verify may not read `a`'s output, or may take it for text that a test
    of `b` printed. The user guide says to use `&&`.

@@ -538,12 +538,11 @@
         ;; :metrics carries pass/fail counts and test-output for the evidence bundle.
         env-id     (get ctx :execution/environment-id)
         passed?    (:passed? test-results)
+        pass-count (get test-results :pass-count 0)
         raw-fails  (get test-results :fail-count 0)
         raw-errors (get test-results :error-count 0)
         ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
         fail-count (if (:uncounted-error? test-results) 0 (+ raw-fails raw-errors))
-        ;; clojure.test counts failed assertions, so this is the fewest that passed.
-        pass-count (max 0 (- (get test-results :test-count 0) fail-count))
         metrics    (cond-> (phase/test-metrics pass-count
                                                 fail-count
                                                 (get test-results :output ""))

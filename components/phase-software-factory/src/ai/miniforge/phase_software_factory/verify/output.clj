@@ -127,7 +127,7 @@
         counted (remove :uncounted-error? failed)
         add-up  (fn [ks rs] (apply merge-with + (map #(select-keys % ks) rs)))]
     (merge (first (concat counted failed results))
-           (add-up [:test-count :assertion-count :package-count] results)
+           (add-up [:test-count :pass-count :assertion-count :package-count] results)
            (add-up [:fail-count :error-count] counted))))
 
 (defn ^{:stratum 0} verify-passed-message

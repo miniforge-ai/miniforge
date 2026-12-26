@@ -75,7 +75,7 @@ one test passed and none failed. The exception is a change-aware runner, such as
 2. pytest, except under `-qq`, which prints no summary.
 3. Jest and Vitest.
 4. `go test`. Without `-v` verify counts packages, not tests. It cannot tell
-   when every test in one was skipped, or when `-list` only listed them.
+   when every test in one was skipped, or when `-list` or `-bench` ran none.
 5. Maven Surefire and Failsafe, except under `mvn -q`.
 
 For any other runner, have the test command also print the counts in Cargo's

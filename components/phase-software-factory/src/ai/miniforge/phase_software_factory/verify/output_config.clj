@@ -29,15 +29,16 @@
   #"(?m)^(\d+) failures?,\s*(\d+) errors?")
 
 (def ^{:stratum 0} cargo-summary-pattern
-  "Cargo's summary of one test binary."
-  #"(?m)^test result: \w+\. \d+ passed; \d+ failed")
+  "Cargo's summary of one test binary, matched whole, so that a line quoting
+   one does not count. Only the first two counts are required."
+  #"(?m)^test result: \w+\. \d+ passed; \d+ failed(?:; \d+ [a-z]+(?: [a-z]+)?){0,6}(?:; finished in [\d.]+s)?[ \t]*$")
 
 (def ^{:stratum 0} no-work-pattern
   "A change-aware runner's claim that the change has nothing to test, at the
-   start of a line, after at most color codes, marks such as `✓` and a tag such
-   as `[info]`. A skipped test's reason can hold the same words, further into
+   start of a line, after at most color codes, symbols such as `✓` and a tag
+   such as `[info]`. A skipped test's reason can hold the same words, further into
    its line."
-  #"(?im)^(?:\u001b\[[\d;]*m|[^\w\n]){0,20}(?:\[\w+\] *)?(?:No changed bricks|No changed or affected projects|nothing to test)")
+  #"(?im)^(?:\u001b\[[\d;]*m|[\h\p{So}ℹ\uFE0F]){0,20}(?:\[\w+\] *)?(?:No changed bricks|No changed or affected projects|nothing to test)")
 
 (def ^{:stratum 0} failure-header-pattern
   "One clojure.test failure header: `FAIL in (test-name) (file:line)` or
