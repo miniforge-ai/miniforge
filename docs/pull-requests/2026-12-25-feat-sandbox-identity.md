@@ -32,7 +32,10 @@ meaning only within their enrolled source and the customer's reviewed policy.
   Stop the service before external edits. The lock cannot exclude other
   processes. Another process running as the same OS user can use the credential.
 - Authenticate through caller-identity. No Jobs run permissions accompany the key.
-  The service still has to authorize the actual object and prevent request replay.
+  Timestamp skew alone allows a repeated request inside the window. Bind the
+  observed method, target, identity, key and body digest. Authorize every read.
+  Use durable idempotency and recovery for mutations, including after restart.
+  Never dispatch again on a matching retry or reuse a browser bootstrap proof.
 - For isolated qualification, pin issuer and subject, tenant, audience, key custody
   and allowed groups. Require a complete signed assertion per enrolled source,
   including sources that could supply a denial. Retain verified tenant and
@@ -51,6 +54,11 @@ meaning only within their enrolled source and the customer's reviewed policy.
 - Pin every accepted verification key by its custody ID. Reject unnamed
   signatures and any ID shared by different issuers, including retained keys.
   Retirement removes the ID from trusted enrollment.
+- In isolated qualification, cap each assertion at 1,024 external group IDs
+  and each label or signature field at 2,048 UTF-16 code units. Reject larger
+  inputs before key lookup. These are local harness limits. The harness must
+  bound bytes and nesting before decoding and bound trusted enrollment size.
+  Keep remote assignment traffic disabled.
 
 ## Testing Plan
 

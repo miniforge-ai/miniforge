@@ -177,7 +177,10 @@
                      (update asserted :signature :signature/value)
                      (assoc asserted :signature (signing/sign custody facts))]]
       (is (anomaly/anomaly? (federation/qualify evaluation enrollment (confirmed observation invalid) [invalid]))))
-    (is (anomaly/anomaly? (federation/qualify evaluation offline observation [asserted asserted])))
+    (doseq [batch [[asserted asserted]
+                   [(assoc-in asserted [:claims :groups] (set (map str (range 1025))))]
+                   [(assoc-in asserted [:signature :signature/value] (apply str (repeat 2049 "a")))]]]
+      (is (anomaly/anomaly? (federation/qualify evaluation offline observation batch))))
     (is (zero? @calls))
     (is (anomaly/anomaly? (federation/qualify evaluation offline observation [asserted])))
     (is (pos? @calls))

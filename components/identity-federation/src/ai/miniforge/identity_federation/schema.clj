@@ -18,16 +18,16 @@
 (ns ai.miniforge.identity-federation.schema
   "Separate trusted enrollment and observations from signed source assertions."
   (:require
-   [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+;; Only proof, signature and claim maps. Check size before walking keys.
 (defn- ^{:stratum 0} plain? [value]
-  (and (map? value) (not (record? value)) (not (sorted? value)) (every? keyword? (keys value))))
+  (and (map? value) (<= (count value) 10) (not (record? value)) (not (sorted? value)) (every? keyword? (keys value))))
 
-(def ^{:stratum 0} Label [:and :string [:fn (complement str/blank?)]])
+(def ^{:stratum 0} Label [:and [:string {:max 2048}] [:fn (complement str/blank?)]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -41,19 +41,17 @@
 
 (def ^{:stratum 1} Assertion
   [:map {:closed true}
-   [:signature [:and [:fn plain?] signing/Signature]]
+   [:signature [:and [:fn plain?] [:map {:closed true} [:signature/key-id Label] [:signature/value Label]]]]
    [:claims [:and [:fn plain?]
              [:map {:closed true}
               [:issuer Label] [:subject Label] [:tenant :uuid] [:audience Label]
-              [:revision pos-int?] [:issued nat-int?] [:expires pos-int?]
-              [:elevated-until {:optional true} pos-int?]
-              [:groups [:set Label]] [:complete? [:= true]]]]]])
+              [:revision pos-int?] [:issued nat-int?] [:expires pos-int?] [:elevated-until {:optional true} pos-int?]
+              [:groups [:set {:max 1024} Label]] [:complete? [:= true]]]]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} Input
-  [:tuple
-   :uuid
+  [:tuple :uuid
    [:map {:closed true}
     [:profile [:= :isolated-qualification]] [:identity :map] [:person :uuid]
     [:mapping-revision pos-int?] [:sources [:map-of {:min 1} Source Trust]]]
