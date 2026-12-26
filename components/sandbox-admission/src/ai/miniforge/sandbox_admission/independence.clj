@@ -17,47 +17,15 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.independence
   "Conflict check for a trusted approval decision. This never authorizes the action."
-  (:require
-   [malli.core :as m])
   (:import (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} plain? [v]
-  (and (map? v) (not (record? v)) (not (sorted? v))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(def ^{:private true :stratum 1} valid?
-  (let [actor [:and [:fn plain?]
-               [:map {:closed true}
-                [:tenant :uuid] [:principal :uuid] [:session :uuid] [:controller :uuid]
-                [:kind [:enum :agent-instance :human :service]]]]
-        basis [:and [:fn plain?]
-               [:map {:closed true}
-                [:operation :uuid] [:task :uuid] [:attempt pos-int?]
-                [:transaction [:and :string [:re #"\A[a-f0-9]{64}\z"]]]
-                [:revision pos-int?] [:mapping-revision pos-int?]]]
-        instant [:fn #(instance? Instant %)]]
-    (m/validator
-     [:tuple
-      [:and [:fn plain?]
-       [:map [:tenant :uuid] [:revision pos-int?] [:mapping-revision pos-int?]
-        [:controllers [:and [:fn (complement record?)] [:map-of :uuid :uuid]]]]]
-      basis actor actor
-      [:and [:fn plain?]
-       [:map {:closed true} [:basis basis] [:worker actor] [:reviewer actor]
-        [:decision [:= :approve]] [:issued instant] [:expires instant]]]
-      instant])))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} independent?
+(defn ^{:stratum 0} independent?
   "Use authenticated actors and trusted, already verified approval records.
    Recompute the exact transaction and both control identities at commit."
   [snapshot basis worker reviewer approval now]
-  (and (valid? [snapshot basis worker reviewer approval now])
-       (= (:tenant snapshot) (:tenant worker))
+  (and (= (:tenant snapshot) (:tenant worker))
        (= (:revision snapshot) (:revision basis))
        (= (:mapping-revision snapshot) (:mapping-revision basis))
        ;; A sorted map can equate different UUIDs. Check exact entries.

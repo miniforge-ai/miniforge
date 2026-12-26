@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.fixtures :as fx]
+   [ai.miniforge.sandbox-admission.independence :as conflict]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-admission.interface.approval :as review]
    [clojure.test :refer [deftest is]])
@@ -130,3 +131,16 @@
     (is (false? (check aliased)))
     (is (false? (check (assoc ordered other "unknown"))))
     (is (false? (check (sorted-map "key" (random-uuid)))))))
+
+(deftest ^{:stratum 2} malformed-input-never-reaches-conflict-checks
+  (let [snapshot (snapshot-for worker reviewer)
+        ack {:basis basis :worker worker :reviewer reviewer :decision :approve
+             :issued epoch :expires (.plusSeconds epoch 60)}
+        args [snapshot basis worker reviewer ack epoch]
+        calls (atom 0)]
+    (with-redefs [conflict/independent? (fn [& _] (swap! calls inc) true)]
+      (doseq [i (range (count args))]
+        (is (false? (apply review/independent? (assoc args i nil)))))
+      (is (zero? @calls))
+      (is (true? (apply review/independent? args)))
+      (is (= 1 @calls)))))
