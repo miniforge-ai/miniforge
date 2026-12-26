@@ -207,7 +207,7 @@
   :fix/commit-tree-failed
   "git commit-tree failed: {error}"
   :fix/head-reflog
-  "commit: fix loop"
+  "commit: pr-lifecycle"
   :fix/head-not-recorded
   "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"
 
@@ -215,4 +215,8 @@
   :checked-push/unexpected-parents
   "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"
   :checked-push/left-in-place
-  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"}}
+  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"
+
+  ;; first-push — a PR not opened from a HEAD that origin does not hold
+  :first-push/unpublished-commits
+  "PR not opened: HEAD in {path} has commits that {base} on origin does not, and the PR would carry them unchecked: [{commits}]"}}

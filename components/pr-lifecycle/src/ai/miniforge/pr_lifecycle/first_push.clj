@@ -1,0 +1,78 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.first-push
+  "The commit a PR opens with, and its push to a new branch. An agent
+   wrote the files, so the commit is checked and pushed as a fix is."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.checked-push :as checked-push]
+   [ai.miniforge.pr-lifecycle.fix-commit :as fix-commit]
+   [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} no-commit
+  "The all-zero id, as long as commit id `sha`. A push whose lease expects
+   it takes effect only while origin has no such branch."
+  [sha]
+  (str/replace sha #"." "0"))
+
+(defn- ^{:stratum 0} branch-point
+  "dag/ok of the commit HEAD names, once origin's `base-branch` holds it;
+   else dag/err :unpublished-commits, naming those it lacks: a PR from
+   HEAD would carry them, and the gates do not read them."
+  [worktree-path git-env base-branch]
+  (let [git (partial fix-stage/git-result worktree-path git-env nil)]
+    (dag/when-let-ok [{head :data}  (git "rev-parse" "--verify" "HEAD^{commit}")
+                      {extra :data} (git "rev-list" head "--not" (str "refs/remotes/origin/" base-branch))]
+      (if (str/blank? extra)
+        (dag/ok head)
+        (dag/err :unpublished-commits
+                 (messages/system-t :first-push/unpublished-commits
+                                    {:path    worktree-path
+                                     :base    base-branch
+                                     :commits (str/join ", " (str/split-lines extra))}))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} commit-and-push!
+  "Write `artifact`'s files into `worktree-path`, commit them, and only
+   them, on HEAD with `message`, and push that commit as origin's new
+   branch `branch`, once the fix gates pass it (`checked-push/push!`).
+   HEAD must be a commit origin's `base-branch` holds, and origin must not
+   have `branch` yet. A commit that is refused, or whose push fails, stays
+   in the worktree. Nothing is written while the checkout's config defines
+   a hook.
+   Returns dag/ok {:commit-sha :branch}, or the dag/err of the step that
+   failed."
+  [{:keys [worktree-path branch base-branch artifact message logger]}]
+  (dag/when-let-ok [_              (fix-stage/check-hooks worktree-path)
+                    {base :data}   (branch-point worktree-path (release/local-git-env) base-branch)
+                    _              (fix-loop/apply-fix-to-worktree worktree-path artifact logger)
+                    {commit :data} (fix-commit/commit! worktree-path message (:code/files artifact))]
+    (checked-push/push! {:worktree-path worktree-path
+                         :sha           (:commit-sha commit)
+                         :parents       [base]
+                         :base          base
+                         :branch        branch
+                         :expected      (no-commit base)
+                         :logger        logger})))
