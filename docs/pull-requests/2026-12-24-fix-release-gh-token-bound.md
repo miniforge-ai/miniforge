@@ -9,26 +9,32 @@
 ## Overview
 
 Miniforge sets the release's resolved GitHub token for gh and the push
-only when origin's host is github.com. The release executor's scope
-step, `step-scope-github-token`, runs first after the input check in
-each release entry point. It reads origin's URL and drops the token for
-any other host, or for an origin whose host it cannot read; gh then
-authenticates as it does on its own. `gh auth status` checks origin's
-host alone (`--hostname`) when the host is known, on the host and in
-the sandbox. This applies to a token from any source, the profile's
-`:tokens :github` and `MINIFORGE_GIT_TOKEN` included.
+only when origin's host is github.com, and so is every URL of every
+remote of the checkout, as `git remote -v` lists them. The release
+executor's scope step, `step-scope-github-token`, runs first after the
+input check in each release entry point. It reads origin's URL, then,
+for a github.com origin with a token, the listing, and drops the token
+for any other host, or for an origin whose host it cannot read; gh then
+authenticates as it does on its own. Every command that carries the
+token runs with `GH_REPO` set empty, which gh reads as unset, so gh
+picks the PR's repository among the checkout's remotes, all on
+github.com. `gh auth status` checks origin's host alone (`--hostname`)
+when the host is known, on the host and in the sandbox. This applies to
+a token from any source, the profile's `:tokens :github` and
+`MINIFORGE_GIT_TOKEN` included.
 
 The scope step reads origin's URL when the release has a token or opens
-a PR, and skips the read for a release with neither. On the host that
-read is bounded by `git/config-list-timeout-ms`, and a read stopped at
-it, or interrupted, fails the release.
+a PR, and skips the read for a release with neither. Each read is
+bounded by `git/config-list-timeout-ms`, on the host and in the
+sandbox, and a read stopped at it, or interrupted, fails the release.
 
 The release phase resolves the token
 (`release-publish/resolve-github-token`) from the run's options, then
 its context, then `config/resolve-token :github`, the chain the
 capsule's git credentials already use. That chain's `gh auth token`
-lookup gives up after 10 s, kills gh's process tree, and counts a
-timeout or an interrupt as no token. The fallback it replaces ran
+lookup asks for github.com's token
+(`gh auth token --hostname github.com`), gives up after 10 s, kills
+gh's process tree, and counts a timeout or an interrupt as no token. The fallback it replaces ran
 `gh auth token` through `clojure.java.shell/sh`, with no timeout.
 
 The release uses only a non-blank string token. The first source that
@@ -63,8 +69,8 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 |------|--------|
 | `release_publish.clj` | `resolve-github-token` takes the execution context's token first, as before, then `config/resolve-token :github`, using the first value other than nil. It returns a string, nil, or an anomaly: the one `resolve-token` returned, or a `:release/invalid-token` one naming the source of a token that is not a non-blank string. `build-publish-context` resolves it only when the release opens a PR, and passes an anomaly to the executor as the token. The `clojure.java.shell` and `clojure.string` requires go. |
 | `config/phase/messages/en-US.edn` | `:release/invalid-token`. |
-| `config/profile.clj` | `resolve-token` checks `MINIFORGE_GIT_TOKEN` before it reads the profile, so a release with the override set reads no file, as before this PR. It reads the environment through `env-value`, which a test can stand in for. |
-| `profile_test.clj` | New `resolve-token-reads-no-profile-when-the-override-is-set-test`. |
+| `config/profile.clj` | `resolve-token` checks `MINIFORGE_GIT_TOKEN` before it reads the profile, so a release with the override set reads no file, as before this PR. It reads the environment through `env-value`, which a test can stand in for. New `gh-token-argv`: the gh fallback runs `gh auth token --hostname github.com`. |
+| `profile_test.clj` | New `resolve-token-reads-no-profile-when-the-override-is-set-test` and `test-the-gh-fallback-asks-for-github-com-s-token`. |
 | `docs/user-guide/configuration.md`, `docs/configuration.md` | The release's token order now includes the profile's `:tokens :github`, before `GH_TOKEN`. |
 | `phase-software-factory/deps.edn` | Adds `ai.miniforge/config`, which the component now calls. |
 | `release_publish_test.clj` | New `test-the-github-token-comes-from-the-run-else-the-config-chain`, `test-a-release-without-a-pr-resolves-no-token` and `test-a-release-hands-the-executor-a-string-token-or-its-refusal`. |
@@ -74,12 +80,15 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `development/test/test_runner_test.clj` | `integration-classpath-roots`, the `:integration` paths the commit hook's test expects, adds the same path. |
 | `release_test_support.clj` | New `with-no-host-token` fixture: `config/resolve-token` returns nil, so a test does not read this host's token chain. |
 | `release_checking_commits_test.clj`, `release_committed_work_test.clj`, `release_file_scan_test.clj`, `release_resume_base_test.clj` | Use `with-no-host-token` for each test. |
-| `release_executor/push_auth.clj` | New `url-host`: the lowercased host of a URL `https-url` reads, or nil, also for a host with characters a DNS name does not have. |
-| `release_executor/core.clj` | New `step-scope-github-token`, first after `step-validate-inputs` in `prepare-release`: given a token, it reads origin's URL (on the host through `git/bounded-exec!`, under `git/config-list-timeout-ms`), sets `:pr-host`, and drops `:github-token` unless the host is github.com. For github.com an anomaly token fails the release with its type and text. A read stopped at its deadline or interrupted fails the release as `:origin-read-stopped`. `step-check-gh-auth` passes `:pr-host` on. |
+| `release_executor/push_auth.clj` | New `url-host`: the lowercased host of a URL `https-url` reads, or of an scp-like `host:path` with no user, or nil, also for a host with characters a DNS name does not have and for a one-letter host (a Windows drive). New `login-host`: github.com for `ssh.github.com`. New `remote-urls`: the URLs of `git remote -v` output. New `token-env`: `GH_TOKEN`, and `GH_REPO` set empty. |
+| `release_executor/core.clj` | New `step-scope-github-token`, first after `step-validate-inputs` in `prepare-release`: given a token, it reads origin's URL and, for a github.com origin, `git remote -v` (through `read-origin`, under `git/config-list-timeout-ms`, on the host and in the sandbox), sets `:pr-host` (`login-host` of origin's host), and drops `:github-token` unless origin's host and every listed URL are github.com. For a kept token an anomaly fails the release with its type and text. A read stopped at its deadline or interrupted fails the release as `:origin-read-stopped`. `gh-exec-opts` builds its env with `token-env`. `step-check-gh-auth` passes `:pr-host` on; for a host other than github.com its failure's hint is `:gh/auth-login-host-hint`. |
+| `release-executor/messages/en-US.edn` | `:gh/auth-login-host-hint`: `gh auth login --hostname <host>`, and `GH_HOST` for a login from `GH_ENTERPRISE_TOKEN` alone. |
 | `release_executor/pipeline.clj` | `execute-release-phase` and `publish-release` run `core/step-scope-github-token` after `core/step-validate-inputs`. PR #3401 moved them here from `core.clj`. |
 | `release_executor/publication.clj` | `publish-committed-release` runs `step-scope-github-token` too. |
-| `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. |
-| `github_token_scope_test.clj` | New: github.com, `*.ghe.com`, GitHub Enterprise Server and hostless origins, on the host and in the sandbox; a refused token, by origin; a release with no token; a stopped read; and the scope step's place in each release entry point. |
+| `release_executor/git.clj`, `sandbox/commands.clj` | `check-gh-auth!` takes an optional host and adds `--hostname <host>`. `git/gh-shell-opts` builds its env with `token-env`. |
+| `github_token_scope_test.clj` | New: github.com, `*.ghe.com`, GitHub Enterprise Server and hostless origins, on the host and in the sandbox; a refused token, by origin; a release with no token; a stopped read; and the scope step's place in each release entry point. The remote listing: a fork, a remote or pushurl on another host, a stopped listing; the cleared `GH_REPO`; an `ssh.github.com` origin; the hint for another host. |
+| `core_sandbox_test.clj`, `step_update_pr_body_test.clj` | The token env they check includes `GH_REPO` set empty; the two tests are renamed to `test-gh-exec-opts-carry-the-token-with-gh-repo-cleared` and `test-the-pr-body-update-carries-the-token-env`. |
+| `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, the cleared `GH_REPO`, and `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`. |
 
 ### Behaviour change
 
@@ -92,6 +101,11 @@ mirrored the capsule's git credentials, which use `config/resolve-token`
 and so already read the profile. A user with a profile token now opens
 the release's PR with the same token its push uses. A user without one
 sees no change, except that a stalled gh no longer blocks the phase.
+
+With a token, a release whose checkout has any remote URL off
+github.com, a remote at a local path included, now runs gh and the push
+without the token, on gh's own login. gh run with the token no longer
+reads an inherited `GH_REPO`.
 
 ### Known limits
 
@@ -106,6 +120,13 @@ No CLI flag or config key sets the run's `:github-token` or
 The token a user sets is the profile's `:tokens :github` or
 `MINIFORGE_GIT_TOKEN`, through `config/resolve-token`, and it now
 applies only to github.com origins. The two configuration docs say so.
+
+gh resolves remote hosts through ssh config `Host` aliases; this check
+reads remote URLs as `git remote -v` lists them.
+
+`gh api` takes its host from gh's default host (`GH_HOST`, else its
+saved logins), not from the repository. The release runs no `gh api`;
+one added later needs its own `--hostname`.
 
 ### Review fixes
 
@@ -186,10 +207,42 @@ Copilot's review of 50d28a1ed9:
    token only for a github.com origin. No step uses the token without a
    PR (thread 5055810954 above), and the release phase resolves none
    then, but a caller of the executor can pass one.
-3. Threads 5057301099, 5057301121 and 5057301133: `gh auth token`'s
-   host, a push URL on another host, and the repository gh picks are
-   the stacked PR's, `fix/release-token-destination`. Each is on main
-   already; this PR does not widen them.
+3. Thread 5057301099: without `--hostname`, `gh auth token` gives the
+   token of gh's default host, which can be an Enterprise host. The
+   fallback now runs `gh auth token --hostname github.com`.
+4. Thread 5057301121: the scope step read only origin's fetch URL, and
+   a pushurl could send the push, with the token in its env, elsewhere.
+   Thread 5057301133: gh can open the PR on a repository other than
+   origin's, through an inherited `GH_REPO` or a remote it picks, such
+   as an `upstream` on a `*.ghe.com` tenant, which gh sends `GH_TOKEN`
+   to. The token is now kept only when every URL `git remote -v` lists
+   (each remote's fetch and push URLs, after insteadOf and
+   pushInsteadOf; the fetch URL for push when there is no pushurl) is
+   on github.com, and every command carrying it runs with `GH_REPO` set
+   empty. A fork checkout, origin and upstream both on github.com,
+   keeps the token, and gh still picks upstream as the PR's base, as
+   `pr-lookup/head-ref` expects. Pinning `GH_REPO` to origin's
+   repository would have opened a fork's PR inside the fork.
+
+Copilot's review of e5dee03706:
+
+1. Thread 5058717376: the sandbox read of origin's URL had no
+   `:timeout-ms`, so a `WorktreeExecutor` could wait on it with no
+   bound. Both reads now pass `git/config-list-timeout-ms` in the
+   sandbox too, and a stopped one fails the release before the gh
+   check.
+2. Thread 5058717397: an origin on `ssh.github.com`, GitHub's SSH
+   endpoint on port 443, had its login checked as `ssh.github.com`,
+   where gh keeps none. `login-host` maps it to github.com for the
+   check alone; the token still needs an origin on github.com itself.
+3. Thread 5058717417: with only `GH_ENTERPRISE_TOKEN`, gh knows no
+   Enterprise host, so `gh auth status --hostname <host>` fails. The
+   failure's hint for a host other than github.com names the host and
+   `GH_HOST`, and the two configuration docs say a runner with only
+   that token sets `GH_HOST`.
+4. Thread 5058717442: an scp-like origin with no user,
+   `github.com:o/r.git`, had no host, so it lost the token. `url-host`
+   reads that form; the push retry's `https-url` does not change.
 
 ## Testing Plan
 
@@ -301,6 +354,43 @@ Run with a temporary `MINIFORGE_HOME`:
 21. Item 10's test on the project's own `:integration` classpath, as
     CI runs it, and a source mutant: `enter-release` calling
     `prepare-release` without the token. It must be caught.
+22. For the reviews of 50d28a1ed9 and e5dee03706, in
+    `github-token-scope-test`, each on the host and in the sandbox:
+    `test-a-fork-checkout-on-github-com-keeps-the-token` (new): origin
+    and upstream both on github.com keep the token, and `git remote -v`
+    is read with `git/config-list-timeout-ms`.
+    `test-a-remote-on-another-host-drops-the-token` (new): a github.com
+    origin with another remote on a `*.ghe.com` tenant, on a GitHub
+    Enterprise Server host or at a local path gets no token, and
+    github.com's login is checked without it.
+    `test-a-pushurl-on-another-host-drops-the-token` (new): an origin
+    that fetches from github.com and pushes to a tenant gets no token.
+    `test-each-origin-read-is-bounded-and-a-stopped-one-fails-the-release`
+    (new): the sandbox read of origin's URL has the bound, and a stopped
+    read of the URL or of the listing fails the release before the gh
+    check. `test-an-ssh-github-com-origin-checks-github-com-s-login-without-the-token`
+    (new). `test-a-failed-login-check-for-another-host-names-the-host-and-gh-host`
+    (new): the hint is `:gh/auth-login-host-hint` for that host, and the
+    plain login hint for github.com. `test-a-command-carrying-the-token-clears-gh-repo`
+    (new): the sandbox opts carry `GH_REPO` set empty, and a host command
+    run with an ambient `GH_REPO` on a tenant sees it empty. The fixture
+    lists gain `github.com:o/r.git`, which keeps the token, and
+    `C:/srv/repo.git`, which has no host.
+23. `test-the-gh-fallback-asks-for-github-com-s-token` (new, in
+    `config.profile-test`): the gh fallback runs
+    `gh auth token --hostname github.com`. Three tests whose expected env
+    gains `GH_REPO` set empty take names in the testing standard's form:
+    `test-gh-exec-opts-carry-the-token-with-gh-repo-cleared`,
+    `test-the-pr-body-update-carries-the-token-env` and
+    `test-a-failed-push-with-a-token-retries-once-over-https`, formerly
+    `push-https-fallback-test`.
+24. Source mutants for item 22 and 23, loaded into one JVM and reverted
+    after each: the listing ignored, so origin alone decides; push URLs
+    skipped; `GH_REPO` not cleared; the sandbox reads given no bound;
+    `ssh.github.com` not mapped to github.com; the host hint never
+    chosen; the gh fallback without `--hostname`; the scp form with no
+    user not read; a one-letter scp host read as a host, which would
+    read a Windows drive path as one. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -393,13 +483,13 @@ None.
    pipelines out of `core.clj`, so the file passes stratum lint and can
    take this PR's edits. This PR is based on it and merges after it.
 5. `fix/release-token-destination`, stacked on this PR: the inherited
-   environment of host gh calls and pushes, `gh auth token`'s host,
-   push URLs, and one explicit repository (`GH_REPO`) for PR commands.
+   environment of host gh calls and pushes.
 
 ## Checklist
 
 - [x] Apache 2.0 header on the PR doc
-- [x] User-facing text in the message catalog (`:release/invalid-token`)
+- [x] User-facing text in the message catalog (`:release/invalid-token`,
+      `:gh/auth-login-host-hint`)
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
 - [x] New component tests take under 100 ms; the 261 ms release phase

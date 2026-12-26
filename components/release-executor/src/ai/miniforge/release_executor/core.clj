@@ -66,12 +66,13 @@
              hint (assoc :hint hint)))))
 
 (defn ^{:stratum 0} gh-exec-opts
-  "Build executor opts with GH_TOKEN env var when github-token is present.
+  "Build executor opts with the token's env (`push-auth/token-env`:
+   GH_TOKEN, with GH_REPO cleared) when github-token is present.
    The token is required for gh CLI commands (gh pr create, gh auth status)
    inside the capsule where the host's gh auth context is not available."
   [state]
-  (if-let [token (:github-token state)]
-    {:env {"GH_TOKEN" token}}
+  (if-let [env (push-auth/token-env (:github-token state))]
+    {:env env}
     {}))
 
 (defn- ^{:stratum 0} read-origin
@@ -465,7 +466,9 @@
    repository among the checkout's remotes, so the token is kept only
    when origin's host and every URL `git remote -v` lists (each remote's
    fetch and push URLs, after insteadOf and pushInsteadOf) are on
-   github.com. Any other host uses gh's own per-host login. An origin
+   github.com. Every command carrying the token runs with GH_REPO cleared
+   (`push-auth/token-env`), so an ambient GH_REPO cannot pick another
+   host either. Any other host uses gh's own per-host login. An origin
    that cannot be read, or a URL with no host `url-host` reads, gives no
    :pr-host and no token.
 

@@ -31,7 +31,8 @@
    GIT_CONFIG_VALUE_n (git 2.31+): nothing is written to .git/config and
    the token never appears in argv.
 
-   It also reads the hosts of a checkout's remote URLs."
+   It also reads the hosts of a checkout's remote URLs, and builds the
+   environment every command carrying the token runs with (`token-env`)."
   (:require
    [clojure.string :as str]))
 
@@ -77,6 +78,13 @@
   (str "Authorization: Basic "
        (.encodeToString (java.util.Base64/getEncoder)
                         (.getBytes (str "x-access-token:" token) "UTF-8"))))
+
+(defn ^{:stratum 0} token-env
+  "Environment for a command carrying TOKEN, or nil with none: GH_TOKEN,
+   and GH_REPO set empty, which gh reads as unset, so an ambient GH_REPO
+   cannot point gh, and the token, at another repository or host."
+  [token]
+  (when token {"GH_TOKEN" token "GH_REPO" ""}))
 
 (defn ^{:stratum 0} remote-urls
   "The URLs in OUTPUT, `git remote -v` output: a line per URL, the

@@ -206,11 +206,11 @@
       (finally (fs/delete-tree dir)))))
 
 ;;-------------------------------------------- push SSH→HTTPS token fallback
-(deftest ^{:stratum 0} push-https-fallback-test
+(deftest ^{:stratum 0} test-a-failed-push-with-a-token-retries-once-over-https
   (doseq [[label push!] [["push-branch!" #(git/push-branch! "/tmp/wt" "b" "tok")]
                          ["force-push!" #(git/force-push! "/tmp/wt" "b" "tok")]]]
-    (testing (str label ": a failed push with a token retries once over HTTPS, with
-                  the token only in the retry's environment")
+    (testing (str label ": given a failed push with a token → one retry over HTTPS,
+                  with the token, and GH_REPO cleared, only in the retry's environment")
       (let [pushes (atom [])
             shells (atom [])
             r      (with-redefs [shell/parent-env (constantly {})
@@ -234,6 +234,7 @@
         (is (= 2 (count @pushes)))
         (is (nil? (get-in first-push [:opts :extra-env "GIT_CONFIG_COUNT"])))
         (is (= "tok" (get env "GH_TOKEN")))
+        (is (= "" (get env "GH_REPO")))
         (is (= {"GIT_CONFIG_COUNT"   "3"
                 "GIT_CONFIG_KEY_0"   (str "http." h ".extraHeader")
                 "GIT_CONFIG_VALUE_0" ""
@@ -243,7 +244,7 @@
                                                            (.getBytes "x-access-token:tok" "UTF-8")))
                 "GIT_CONFIG_KEY_2"   (str "url." h ".pushInsteadOf")
                 "GIT_CONFIG_VALUE_2" "git@github.com:o/r.git"}
-               (dissoc env "GH_TOKEN")))
+               (dissoc env "GH_TOKEN" "GH_REPO")))
         (is (not-any? #(some #{"set-url"} %) @shells) "origin is read, never rewritten")
         (is (every? #(some #{"origin"} (:args %)) @pushes)
             "both pushes name origin, so pushRemote/pushDefault cannot redirect them")

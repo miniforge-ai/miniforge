@@ -78,10 +78,10 @@
 ;; ============================================================================
 ;; gh-exec-opts and governed-mode token injection
 ;; ============================================================================
-(deftest ^{:stratum 0} gh-exec-opts-with-token-test
-  (testing "gh-exec-opts injects GH_TOKEN env var when github-token present"
+(deftest ^{:stratum 0} test-gh-exec-opts-carry-the-token-with-gh-repo-cleared
+  (testing "given a github-token → GH_TOKEN, and GH_REPO set empty"
     (let [gh-exec-opts (var-get (ns-resolve 'ai.miniforge.release-executor.core 'gh-exec-opts))]
-      (is (= {:env {"GH_TOKEN" "my-secret-token"}}
+      (is (= {:env {"GH_TOKEN" "my-secret-token" "GH_REPO" ""}}
              (gh-exec-opts {:github-token "my-secret-token"}))))))
 
 (deftest ^{:stratum 0} gh-exec-opts-without-token-test

@@ -89,7 +89,8 @@
 
 (defn- ^{:stratum 0} gh-shell-opts
   "shell/run-bounded option map for a remote git or gh call, injecting the
-   caller's `github-token` as GH_TOKEN so host-mode uses the same credential
+   caller's `github-token` as GH_TOKEN, with GH_REPO cleared
+   (`push-auth/token-env`), so host-mode uses the same credential
    the pipeline resolved — parity with sandbox's gh-exec-opts :env injection.
    `worktree-path` may be nil (e.g. `gh auth status` needs no cwd). When no
    token is supplied the call inherits the ambient environment. `extra-env`
@@ -98,7 +99,7 @@
    (`shell/trace-env-var?`), so a trace cannot log the credential."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
   ([worktree-path github-token extra-env]
-   (let [env (merge (when github-token {"GH_TOKEN" github-token}) extra-env)]
+   (let [env (merge (push-auth/token-env github-token) extra-env)]
      (cond-> {}
        worktree-path (assoc :dir (str worktree-path))
        (seq env)     (assoc :extra-env env)

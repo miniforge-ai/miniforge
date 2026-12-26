@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.github-token-scope-test
   "A release sets its GitHub token for gh and the push only when origin's
-   host and every remote URL of the checkout are on github.com, and
-   checks gh's login for origin's host alone
+   host and every remote URL of the checkout are on github.com, runs gh
+   with GH_REPO cleared, and checks gh's login for origin's host alone
    (`core/step-scope-github-token`, `core/step-check-gh-auth`)."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -177,12 +177,23 @@
              [#'publication/publish-committed-release #(publication/publish-committed-release {} {}) :verify]]]
       (is (= [:validate :scope next-step] (step-order run-release)) (pr-str entry)))))
 
+(deftest ^{:stratum 1} test-a-command-carrying-the-token-clears-gh-repo
+  (testing "given a token → the sandbox's opts carry it with GH_REPO set empty"
+    (is (= {:env {"GH_TOKEN" token "GH_REPO" ""}} (core/gh-exec-opts {:github-token token}))))
+  (testing "given an ambient GH_REPO naming another host → a host command run
+            with the token sees GH_REPO empty, which gh reads as unset"
+    (with-redefs [shell/parent-env (constantly {"PATH" (System/getenv "PATH")
+                                                "GH_REPO" "tenant.ghe.com/o/r"})]
+      (is (= "[]" (:out (shell/run-bounded ["sh" "-c" "printf '[%s]' \"$GH_REPO\""]
+                                           (#'git/gh-shell-opts nil token))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-github-com-origin-keeps-the-token
   (testing "given an scp-like origin on github.com, with or without a user, or an
             https or ssh one, and no pushurl, so git lists the fetch URL for
-            push → the token, and gh's login checked for github.com with it"
+            push → the token, and gh's login checked for github.com with it and
+            GH_REPO cleared"
     (doseq [url ["git@github.com:o/r.git" "github.com:o/r.git" "https://github.com/o/r.git"
                  "ssh://git@GitHub.com/o/r.git"]]
       (let [[state calls] (sandbox-release url)
@@ -190,11 +201,11 @@
         (is (= token (:github-token state)) url)
         (is (= "github.com" (:pr-host state)) url)
         (is (= "gh auth status --hostname github.com" command) url)
-        (is (= {"GH_TOKEN" token} (:env opts)) url))
+        (is (= {"GH_TOKEN" token "GH_REPO" ""} (:env opts)) url))
       (let [[state [argv opts]] (host-release url)]
         (is (= token (:github-token state)) url)
         (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv) url)
-        (is (= token (get-in opts [:extra-env "GH_TOKEN"])) url)))))
+        (is (= {"GH_TOKEN" token "GH_REPO" ""} (:extra-env opts)) url)))))
 
 (deftest ^{:stratum 2} test-a-ghe-com-origin-gets-no-token
   (testing "given an origin on a *.ghe.com tenant → no token, and gh's own login
