@@ -166,9 +166,11 @@ RUN git config --global user.email "miniforge@miniforge.ai" && \
     git config --global user.name "Miniforge Task Runner" && \
     git config --global init.defaultBranch main
 
-# Pre-download Clojure dependencies cache location
-ENV CLJ_CONFIG=/root/.clojure
-ENV CLJ_CACHE=/root/.clojure/.cpcache
+# A capsule runs as uid 1000 on a read-only root, with HOME a tmpfs at
+# /home/agent. Java and bb take the home directory from /etc/passwd, not
+# HOME, and tools.deps keeps its Maven cache there, so uid 1000's entry
+# (the base image's `ubuntu`) must name it too.
+RUN usermod --home /home/agent "$(id -nu 1000)"
 
 # Create workspace directory
 RUN mkdir -p /workspace
