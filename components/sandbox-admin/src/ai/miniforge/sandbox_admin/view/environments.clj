@@ -20,7 +20,9 @@
   (:require
    [ai.miniforge.sandbox-admin.text :as text :refer [t]]
    [ai.miniforge.sandbox-admin.view.parts :as parts]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   [java.net URI URISyntaxException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,8 +30,18 @@
 
 (defn- ^{:stratum 0} column [k] [:th {:scope "col"} (t k)])
 
-(defn- ^{:stratum 0} web-url [url]
-  (when (re-find #"\Ahttps?://" (str url)) url))
+(defn- ^{:stratum 0} web-url
+  "`url` when a browser could open it as a web page, else nil."
+  [url]
+  (let [uri (try (URI. (str url)) (catch URISyntaxException _ nil))]
+    (when (and uri (re-matches #"(?i)https?" (str (.getScheme uri))) (.getHost uri) (< (.getPort uri) 65536)) url)))
+
+(defn- ^{:stratum 0} pending?
+  "True while the service is still working on the environment."
+  [{:keys [state cleanup operations]}]
+  (or (contains? #{"admitted" "provisioning" "seeding" "verifying" "releasing"} state)
+      (= "pending" cleanup)
+      (not-every? (comp parts/settled? :state) operations)))
 
 (defn- ^{:stratum 0} isolation-value [{:keys [requested observed]}]
   (list (t :isolation/requested {:level (text/label :isolation requested)}) [:br]
@@ -105,8 +117,8 @@
   [{:keys [now scope refresh]} {:keys [state access expiresAt project owner definition isolation data cost cleanup observedAt] :as env}]
   (parts/page
    {:scope scope :title (:name env) :current :environments
-    :refresh (when (#{"admitted" "provisioning" "seeding" "verifying" "releasing"} state) refresh)}
-   [:p.cluster (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))
+    :refresh (when (pending? env) refresh)}
+   [:p.cluster [:span#status (parts/tag :state state (text/stale? now observedAt)) " " (parts/tag :access access (text/stale? now observedAt))]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :data/partial)))

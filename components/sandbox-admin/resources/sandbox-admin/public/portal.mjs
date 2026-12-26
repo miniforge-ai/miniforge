@@ -3,17 +3,23 @@
 const main = () => document.querySelector('#main')
 const connection = document.querySelector('#connection')
 const announcement = document.querySelector('#announcement')
-const stateText = () => document.querySelector('#operation-state')?.textContent ?? ''
+const patience = 10000
+const header = (page) => page.querySelector('header')
+const stateText = () => document.querySelector('#status')?.textContent ?? ''
 const identity = (el) => [el.id, el.getAttribute('href'), el.textContent].join('|')
 
 async function reread() {
-  const response = await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })
+  const response = await fetch(location.href, {
+    headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(patience)
+  })
   if (response.status >= 500) throw new Error('unavailable')
   // Signed out or no longer allowed: show that whole page, header included.
   if (!response.ok) return location.reload()
   const fresh = new DOMParser().parseFromString(await response.text(), 'text/html')
   const next = fresh.querySelector('#main')
   if (!next) throw new Error('incomplete')
+  // Another session, tenant or target now answers: its header must match its page.
+  if (!header(fresh)?.isEqualNode(header(document))) return location.reload()
   if (next.isEqualNode(main())) return
   const focused = main().contains(document.activeElement) ? identity(document.activeElement) : null
   const before = stateText()

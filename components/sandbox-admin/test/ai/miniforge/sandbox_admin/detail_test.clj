@@ -51,7 +51,10 @@
     (doseq [text ["Ready" "Access active" "2 h left" "Requested: Dedicated kernel" "Observed: Dedicated kernel" "Healthy" "Passed"
                   "Synthetic dataset · small · seed 42" "$1.50 estimated" "No cleanup due" "https://pv-1.preview.test/"]]
       (is (browser/shows? page text) text))
-    (is (not (browser/shows? page "data-refresh")) "a settled page is not reread")))
+    (is (browser/shows? page "id=\"status\"") "the refresh module announces a change of this")
+    (is (browser/shows? page ">Ready</span> <span") "announced as two words")
+    (is (not (browser/shows? page "data-refresh")) "a settled page is not reread")
+    (is (not (browser/shows? (detail-of (assoc samples/environment :operations [(assoc samples/operation :state "failed")])) "data-refresh")))))
 
 (deftest ^{:stratum 1} what-was-not-observed-is-not-claimed
   (doseq [[changes text] [[{:isolation {:requested "dedicated-kernel"}} "Observed: not verified yet"]
@@ -62,13 +65,16 @@
                           [{:state "seed-failed" :verification "unrun"} "dataset is incomplete"]
                           [{:state "admitted"} "data-refresh=\"3\""]
                           [{:state "provisioning"} "data-refresh=\"3\""]
+                          [{:state "expired" :cleanup "pending"} "data-refresh=\"3\""]
+                          [{:operations [samples/operation]} "data-refresh=\"3\""]
                           [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]
                           [{:observedAt "2026-01-15T11:00:00Z" :access "expired"} "data-tone=\"neutral\">Access expired<"]
                           [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]]]
     (is (browser/shows? (detail-of (merge samples/environment changes)) text) text)))
 
 (deftest ^{:stratum 1} only-an-active-web-preview-is-linked
-  (doseq [changes [{:status "withdrawn"} {:status "expired"} {:url "javascript:alert(1)"} {:url nil}]]
+  (doseq [changes [{:status "withdrawn"} {:status "expired"} {:url "javascript:alert(1)"} {:url "https://"} {:url "https://:bad"}
+                   {:url "https://pv.test:70000/"} {:url nil}]]
     (let [preview (into {} (remove (comp nil? val)) (merge (first (:previews samples/environment)) changes))
           page (detail-of (assoc samples/environment :previews [preview]))]
       (is (= 200 (:status page)))

@@ -40,6 +40,11 @@
   [& pairs]
   [:dl.facts (for [[k v] (partition 2 pairs) :when (some? v)] [:div [:dt (t k)] [:dd v]])])
 
+(defn ^{:stratum 0} settled?
+  "True when an operation in `state` will not change again."
+  [state]
+  (contains? #{"applied" "failed" "refused" "cancelled"} state))
+
 (defn ^{:stratum 0} panel [title & body]
   [:section.panel [:h2 title] body])
 
