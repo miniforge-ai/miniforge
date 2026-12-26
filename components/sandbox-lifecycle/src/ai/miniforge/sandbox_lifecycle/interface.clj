@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.mutation :as mutation]
    [ai.miniforge.sandbox-lifecycle.observation :as observation]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,6 +29,14 @@
   (messages/create-translator "config/sandbox-lifecycle/messages/system.edn" :sandbox-lifecycle/messages))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} decode-mutation
+  "Decode the exact raw POST path, vector of Idempotency-Key field values,
+   byte limit and UTF-8 JSON bytes. Check method, media type, authentication,
+   supported capabilities, catalog, permissions and lease outside this reader."
+  [path headers limit data]
+  (or (mutation/decode path headers limit data)
+      (anomaly/anomaly :invalid-input (translate :invalid-mutation) {})))
 
 (defn ^{:stratum 1} decode-event
   "Decode one UTF-8 observation under the selected Sandbox-Event-Version.
