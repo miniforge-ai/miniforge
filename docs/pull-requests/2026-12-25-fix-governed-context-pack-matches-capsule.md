@@ -8,23 +8,26 @@
 
 ## Overview
 
-A governed run's implement phase built its context pack, and the file contents it shows the agent, from the host
-worktree. In governed mode that worktree is a placeholder cut on the host, and the agent's work happens in the
-capsule. When the two are at different commits, the agent was shown files the capsule does not hold. Implement now
-builds its context pack from the host worktree only when the host worktree is at the commit the capsule's clean
-workspace is at, and uses it only when the bytes of the files it holds are the capsule's. Otherwise it uses no pack
-and reads the files in scope from the capsule. It records which one it used, and says so at warn level when it has
-no repository index.
+A governed run's implement phase builds its context pack (repository map, index, search results) from the host
+worktree. Since #3394 its files in scope come from the capsule's checkout, but the pack still came from the host. In
+governed mode that worktree is a placeholder cut on the host, and the agent's work happens in the capsule. When the
+two are at different commits, the agent was shown a map, index and search results of files the capsule does not
+hold. Implement now builds its context pack from the host worktree only when the host worktree is at the commit the
+capsule's clean checkout is at, and uses it only when the bytes of the files it holds are the capsule's. Otherwise
+it uses no pack. It records which one it used, and says so at warn level when it has no repository index.
 
 ## Motivation
 
 Governed acquisition builds a host worktree first, then the capsule (`governed_environment/acquire!`). Implement's
-`build-context-pack` indexes `:execution/worktree-path`, the host worktree, and `resolve-existing-files` takes the
-pack's `:existing-files` before it reads anything from the capsule.
+`build-context-pack` indexes `:execution/worktree-path`, the host worktree. Since #3394, `resolve-existing-files`
+reads a governed run's files in scope from the capsule's checkout and never takes the pack's `:existing-files`. The
+pack's repository map, index and search results still reach the implementer as `:task/repo-map`, `:task/repo-index`
+and `:task/context-pack`.
 
 The two differ in a governed DAG chain A → B. B's base branch is `task/A`, which exists only on the remote. The host
 cannot cut B's placeholder from it, and `create-empty-worktree` falls back to the host's HEAD. B's capsule clones
-`task/A`. B's agent was shown the files from before A's work, while its capsule held A's work. #3351 makes DAG tasks
+`task/A`. B's agent was shown a map and index of the files from before A's work, while its capsule held A's work. #3351
+makes DAG tasks
 governed in a governed run, which makes this case reachable. A standalone governed run on a host behind the remote
 had the same mismatch.
 
@@ -38,8 +41,8 @@ checked against the capsule file by file before it is used.
 ## Changes in Detail
 
 1. `implement_context.clj`:
-   1. `capsule-git` (layer 0): a git command line run in the capsule's workspace through `:execution/execute-fn`,
-      giving its trimmed output, or nil when it exits non-zero or throws.
+   1. `capsule-git` (layer 0): a git command line run in a capsule's checkout (`capsule-checkout/capsule-target`,
+      from #3394) through its execute-fn, giving its trimmed output, or nil when it exits non-zero or throws.
    2. `host-git` (layer 0): git with the given arguments in the host worktree, the same way. It runs with
       `release-executor/local-git-env`, as release's host git does: a git hook exports `GIT_DIR` and
       `GIT_WORK_TREE`, and a git that inherits them reads the hook's repository instead.
@@ -56,15 +59,18 @@ checked against the capsule file by file before it is used.
       the capsule, and compares the output. `--no-filters` gives the ids of the bytes on disk on each side, whatever
       either side's checkout filters did. A pack with no files matches. A failure on either side, a missing file
       included, does not.
-   8. `context-source` (layer 2): `:worktree` for a run with no `:execution/execute-fn` (a local run, whose worktree
-      is its workspace), without running git. In governed mode, `:worktree` when both heads are known and equal,
+   8. `context-source` (layer 2): `:worktree` for a run `capsule-checkout/capsule-target` gives no capsule for (a
+      local run, whose worktree is its workspace), without running git. In governed mode, `:worktree` when both heads
+      are known and equal,
       else `:capsule`. A commit either side cannot read counts as not equal.
 2. `implement.clj`:
    1. `build-implement-task` decides the source once, when there is no cached pack, and builds the host pack only
-      when `context-source` gives `:worktree`. A governed run uses that pack only when `pack-matches-capsule?`.
-      A governed run with no pack, because it was not allowed, could not be built or did not match, records
-      `:capsule`, and `resolve-existing-files` reads the files in scope from the capsule (`load-files-from-capsule`,
-      unchanged). It returns the source as `:context-source`.
+      when `context-source` gives `:worktree`. A run is governed when `capsule-checkout/capsule-target` gives a
+      capsule, the test `resolve-existing-files` uses, so the record matches where the files came from. A governed
+      run uses that pack only when `pack-matches-capsule?`. A governed run with no pack, because it was not allowed,
+      could not be built or did not match, records `:capsule` and has no `:task/repo-map`, `:task/repo-index` or
+      `:task/context-pack`. Its files in scope come from the capsule's checkout either way
+      (`capsule-checkout/load-files-in-scope`, from #3394, unchanged). It returns the source as `:context-source`.
    2. `enter-implement` carries the source as `:execution/context-source`, so later attempts reuse it as they reuse
       the cached files and pack. On first use of `:capsule` it logs `:implement/context-from-capsule` at warn level,
       with its text from the catalog. The result's output carries `:code/context-source`, which travels with the

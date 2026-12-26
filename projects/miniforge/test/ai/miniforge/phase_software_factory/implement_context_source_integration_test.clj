@@ -16,9 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.implement-context-source-integration-test
-  "Where a governed implement takes its context from, with a real host git
-   repository as the placeholder worktree and a fake capsule exec. The
-   component test stubs the host's commit; this one reads it."
+  "Where a governed implement takes its context pack from, with a real
+   host git repository as the placeholder worktree and a fake capsule exec
+   that answers git and runs every other command, the capsule reader's
+   script included, with `sh -c` in a temporary capsule checkout. The
+   component test stubs the host's commit and the reader; this one reads
+   them."
   (:require
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
@@ -54,24 +57,28 @@
 
 (defn- ^{:stratum 0} capsule
   "A fake capsule exec at commit `head` with a clean workspace, whose files
-   hash to `blobs`, the ids a checkout of `head` with no filters gives."
+   hash to `blobs`, the ids a checkout of `head` with no filters gives.
+   Any other command runs with `sh -c` in the opts' workdir, as the OCI and
+   Kubernetes executors run it in a capsule."
   [head blobs]
-  (fn [_executor _env-id command _opts]
+  (fn [_executor _env-id command {:keys [workdir]}]
     (cond
       (= command "git rev-parse HEAD")   {:data {:exit-code 0 :stdout (str head "\n")}}
       (= command "git status --porcelain") {:data {:exit-code 0 :stdout ""}}
       (str/starts-with? command "git hash-object --no-filters -- ")
       {:data {:exit-code 0 :stdout (str blobs "\n")}}
-      (str/starts-with? command "cat ")  {:data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
-      :else                              {:data {:exit-code 1 :stdout ""}})))
+      :else
+      (let [{:keys [exit out]} (shell/sh "sh" "-c" command :dir workdir)]
+        {:data {:exit-code exit :stdout out}}))))
 
 (defn- ^{:stratum 0} governed-ctx
-  [worktree-path execute-fn]
+  [worktree-path capsule-workdir execute-fn]
   {:execution/id (random-uuid)
+   :execution/mode :governed
    :execution/environment-id "capsule-env"
    :execution/executor ::capsule
    :execution/execute-fn execute-fn
-   :execution/capsule-workdir "/workspace"
+   :execution/capsule-workdir capsule-workdir
    :execution/worktree-path worktree-path
    :execution/input {:description "Change a" :title "Change a" :intent "testing"
                      :context {:files-in-scope ["src/a.clj"]}}
@@ -86,22 +93,35 @@
     (with-redefs [impl-context/build-context-pack (fn [& args] (reset! built? true) (apply build! args))]
       (assoc (implement/build-implement-task ctx) :host-pack-built? @built?))))
 
+(defn- ^{:stratum 0} pack-fields
+  "The host pack's fields in `task`: its context pack, repository map and
+   index, each nil when absent."
+  [task]
+  ((juxt :task/context-pack :task/repo-map :task/repo-index) task))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-host-worktree
-  "Call `f` with {:path :sha :blob} of a git repository holding one commit
-   of src/a.clj, `blob` being that file's committed id, and delete it
+  "Call `f` with {:path :sha :blob :capsule-dir} of a git repository
+   holding one commit of src/a.clj, `blob` being that file's committed id,
+   and a capsule checkout holding the agent's src/a.clj, and delete both
    after."
   [f]
-  (let [dir (temp-dir)]
+  (let [dir         (temp-dir)
+        capsule-dir (temp-dir)]
     (try
       (io/make-parents (io/file dir "src" "a.clj"))
       (spit (io/file dir "src" "a.clj") "(ns a) ;; host")
+      (io/make-parents (io/file capsule-dir "src" "a.clj"))
+      (spit (io/file capsule-dir "src" "a.clj") "(ns a) ;; capsule")
       (git! dir "init" "-q")
       (git! dir "add" ".")
       (git! dir "commit" "-q" "-m" "host")
-      (f {:path dir :sha (git! dir "rev-parse" "HEAD") :blob (git! dir "rev-parse" "HEAD:src/a.clj")})
-      (finally (delete-tree! dir)))))
+      (f {:path dir :sha (git! dir "rev-parse" "HEAD") :blob (git! dir "rev-parse" "HEAD:src/a.clj")
+          :capsule-dir capsule-dir})
+      (finally
+        (delete-tree! dir)
+        (delete-tree! capsule-dir)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -121,23 +141,26 @@
                (is (nil? (impl-context/host-head dir)))
                (finally (delete-tree! dir))))))))
 
-(deftest ^{:stratum 2} test-a-governed-chain-reads-the-capsule-s-files
+(deftest ^{:stratum 2} test-a-governed-chain-gets-the-host-pack-only-at-the-capsule-s-bytes
   (with-host-worktree
-    (fn [{:keys [path sha blob]}]
-      (testing "given task B's placeholder at the host's commit and its capsule
-                at task A's → no host pack, and the capsule's file"
-        (let [{:keys [task context-source host-pack-built?]} (build-task (governed-ctx path (capsule task-a-sha blob)))]
-          (is (= :capsule context-source))
-          (is (not host-pack-built?))
-          (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))))
-      (testing "given a placeholder at the capsule's commit → the host pack"
-        (let [{:keys [context-source host-pack-built?]} (build-task (governed-ctx path (capsule sha blob)))]
-          (is (= :worktree context-source))
-          (is host-pack-built?)))
-      (testing "given a placeholder at the capsule's commit whose file was changed
-                after checkout → the pack is not used, and the capsule's file"
-        (spit (io/file path "src" "a.clj") "(ns a) ;; changed on the host")
-        (let [{:keys [task context-source host-pack-built?]} (build-task (governed-ctx path (capsule sha blob)))]
-          (is host-pack-built?)
-          (is (= :capsule context-source))
-          (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task)))))))))
+    (fn [{:keys [path sha blob capsule-dir]}]
+      (let [ctx #(governed-ctx path capsule-dir (capsule % blob))]
+        (testing "given task B's placeholder at the host's commit and its capsule
+                  at task A's → no host pack, and its files read from the capsule's checkout"
+          (let [{:keys [task context-source host-pack-built?]} (build-task (ctx task-a-sha))]
+            (is (= :capsule context-source))
+            (is (not host-pack-built?))
+            (is (= [nil nil nil] (pack-fields task)))
+            (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))))
+        (testing "given a placeholder at the capsule's commit → the host pack's map, index and context"
+          (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
+            (is (= :worktree context-source))
+            (is host-pack-built?)
+            (is (every? some? (pack-fields task)))))
+        (testing "given a placeholder at the capsule's commit whose file was changed
+                  after checkout → the pack is built and not used"
+          (spit (io/file path "src" "a.clj") "(ns a) ;; changed on the host")
+          (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
+            (is host-pack-built?)
+            (is (= :capsule context-source))
+            (is (= [nil nil nil] (pack-fields task)))))))))

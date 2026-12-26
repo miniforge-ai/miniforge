@@ -194,9 +194,10 @@
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
 (defn ^{:stratum 0} capsule-git
-  "The trimmed output of COMMAND, a git command line, run in the capsule's
-   workspace at WORKDIR, or nil when it exits non-zero or throws."
-  [execute-fn executor env-id workdir command]
+  "The trimmed output of COMMAND, a git command line, run in CAPSULE's
+   checkout (`capsule-checkout/capsule-target`), or nil when it exits
+   non-zero or throws."
+  [{:keys [execute-fn executor env-id workdir]} command]
   (try+
     (let [result (execute-fn executor env-id command {:workdir workdir})]
       (when (zero? (get-in result [:data :exit-code] 1))
@@ -247,11 +248,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} capsule-head
-  "The commit the capsule's workspace at `workdir` is checked out at, or
-   nil when it holds uncommitted changes or git fails there."
-  [execute-fn executor env-id workdir]
-  (let [head   (capsule-git execute-fn executor env-id workdir "git rev-parse HEAD")
-        status (capsule-git execute-fn executor env-id workdir "git status --porcelain")]
+  "The commit `capsule`'s checkout is at, or nil when it holds uncommitted
+   changes or git fails there."
+  [capsule]
+  (let [head   (capsule-git capsule "git rev-parse HEAD")
+        status (capsule-git capsule "git status --porcelain")]
     (when (= "" status)
       (not-empty head))))
 
@@ -271,9 +272,7 @@
   [ctx worktree-path pack-ctx]
   (let [paths (pack-paths pack-ctx)]
     (or (empty? paths)
-        (let [capsule (capsule-git (get ctx :execution/execute-fn) (get ctx :execution/executor)
-                                   (get ctx :execution/environment-id)
-                                   (or (get ctx :execution/capsule-workdir) worktree-path)
+        (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path)
                                    (str/join " " (into ["git" "hash-object" "--no-filters" "--"]
                                                        (map agent/shell-quote paths))))
               host    (apply host-git worktree-path "hash-object" "--no-filters" "--" paths)]
@@ -338,20 +337,20 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} context-source
-  "Where implement takes its context pack and files from: `:worktree`, a
-   context pack built from the host worktree at `worktree-path`, or
-   `:capsule`, no pack and the files in scope read from the capsule.
-   A local run's worktree is its workspace. A governed run's host
-   worktree is a placeholder, cut on the host from a branch the host may
-   not have, so it is used only when it is at the commit the capsule's
-   clean workspace is at; a commit either side cannot read counts as not
-   equal."
+  "Where implement takes its context pack from: `:worktree`, a context
+   pack built from the host worktree at `worktree-path`, or `:capsule`, no
+   pack. A local run's worktree is its workspace. A governed run
+   (`capsule-checkout/capsule-target`) reads its files from the capsule
+   either way (`resolve-existing-files`); the pack gives it the repository
+   map, index and search. Its host worktree is a placeholder, cut on the
+   host from a branch the host may not have, so the pack is built there
+   only when it is at the commit the capsule's clean checkout is at; a
+   commit either side cannot read counts as not equal."
   [ctx worktree-path]
-  (if-let [execute-fn (get ctx :execution/execute-fn)]
-    (let [capsule (capsule-head execute-fn (get ctx :execution/executor) (get ctx :execution/environment-id)
-                                (or (get ctx :execution/capsule-workdir) worktree-path))
-          host    (host-head worktree-path)]
-      (if (and capsule (= capsule host)) :worktree :capsule))
+  (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
+    (let [capsule-commit (capsule-head capsule)
+          host-commit    (host-head worktree-path)]
+      (if (and capsule-commit (= capsule-commit host-commit)) :worktree :capsule))
     :worktree))
 
 (defn ^{:stratum 2} task-base-refs

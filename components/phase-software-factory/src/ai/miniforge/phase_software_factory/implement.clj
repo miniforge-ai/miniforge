@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
@@ -66,7 +67,7 @@
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
         cached-pack (get-in ctx [:execution/pack-context])
-        governed? (some? (get ctx :execution/execute-fn))
+        governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
         ;; Decided once, when the pack is first built, and carried with it.
         eligible (or (get ctx :execution/context-source)
                      (when-not cached-pack (impl-context/context-source ctx worktree-path)))
@@ -78,7 +79,8 @@
                      (when (and built (or (not governed?)
                                           (impl-context/pack-matches-capsule? ctx worktree-path built)))
                        built))
-        ;; With no pack, a governed run's files come from the capsule.
+        ;; A governed run reads its files from the capsule either way; with
+        ;; no pack it has no repository map, index or search.
         context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
         existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the

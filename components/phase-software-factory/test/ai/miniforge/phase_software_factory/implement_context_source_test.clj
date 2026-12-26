@@ -16,14 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.implement-context-source-test
-  "Where implement takes its context pack and files from. A governed run's
-   host worktree is a placeholder cut on the host; implement builds its
-   context pack there only when it is at the commit the capsule's clean
-   workspace is at, and otherwise reads the files in scope from the
-   capsule. A governed run uses the pack only when its files' bytes are
-   the capsule's. The capsule is a fake `:execution/execute-fn` and the
+  "Where implement takes its context pack from. A governed run reads its
+   files from the capsule either way; the pack gives it the repository
+   map, index and search. Its host worktree is a placeholder cut on the
+   host, so implement builds the pack there only when it is at the commit
+   the capsule's clean checkout is at, and uses it only when its files'
+   bytes are the capsule's. The capsule is a fake `:execution/execute-fn`
+   that answers git and the capsule reader's `head -c` script, and the
    host worktree's git a stub of `host-git`; the integration test in
-   projects/miniforge reads a real host repository."
+   projects/miniforge reads a real host repository and runs the reader's
+   script."
   (:require
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -88,7 +90,9 @@
         {:data {:exit-code 0 :stdout (str blobs "\n")}}
         {:data {:exit-code 128 :stdout ""}})
 
-      (str/starts-with? command "cat ")
+      ;; The capsule reader: `gate/capsule-file-head`'s `sh -c` script,
+      ;; which reads the file with `head -c`.
+      (and (str/starts-with? command "sh -c ") (str/includes? command "head -c"))
       {:data {:exit-code 0 :stdout "(ns a) ;; capsule"}}
 
       :else {:data {:exit-code 1 :stdout ""}})))
@@ -96,6 +100,7 @@
 (defn- ^{:stratum 0} governed-ctx
   [worktree-path execute-fn]
   {:execution/id (random-uuid)
+   :execution/mode :governed
    :execution/environment-id "capsule-env"
    :execution/executor ::capsule
    :execution/execute-fn execute-fn
@@ -109,8 +114,16 @@
   "A context pack of src/a.clj, in the shape `context-pack/->pack-context`
    gives it."
   (let [file {:path "src/a.clj" :content "(ns a) ;; host"}]
-    {:context-pack {:files [file] :search-results []}
+    {:repo-index    {:files [{:path "src/a.clj"}]}
+     :repo-map-text "src/a.clj"
+     :context-pack  {:files [file] :search-results [] :repo-map "src/a.clj"}
      :existing-files [file]}))
+
+(defn- ^{:stratum 0} pack-fields
+  "The host pack's fields in `task`: its context pack, repository map and
+   index, each nil when absent."
+  [task]
+  ((juxt :task/context-pack :task/repo-map :task/repo-index) task))
 
 (deftest ^{:stratum 0} test-a-local-run-uses-its-worktree
   (testing "given no capsule → the worktree, which is the workspace, and no git runs"
@@ -190,8 +203,8 @@
           {:keys [task context-source host-pack-built?]} (build-task ctx host-sha)]
       (is (= :capsule context-source))
       (is (not host-pack-built?))
-      (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))
-      (is (some #(str/starts-with? % "cat ") @calls)))))
+      (is (= [nil nil nil] (pack-fields task)))
+      (is (some #(str/includes? % "head -c") @calls)))))
 
 (deftest ^{:stratum 2} test-a-placeholder-at-the-capsule-s-commit-gives-the-host-pack
   (let [ctx (governed-ctx "/host/worktree" (capsule (atom []) host-sha ""))]
@@ -202,7 +215,7 @@
       (let [{:keys [task context-source host-pack-built?]} (build-task ctx host-sha)]
         (is (= :worktree context-source))
         (is host-pack-built?)
-        (is (= ["(ns a) ;; host"] (map :content (:task/existing-files task))))))))
+        (is (every? some? (pack-fields task)))))))
 
 (deftest ^{:stratum 2} test-a-commit-either-side-cannot-read-is-not-equal
   (testing "given a host worktree git cannot read, as a placeholder with no base commit → the capsule"
@@ -223,7 +236,7 @@
       (let [{:keys [task context-source host-pack-built?]} (build-task ctx host-sha :host-blobs blob-changed)]
         (is host-pack-built?)
         (is (= :capsule context-source))
-        (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))
+        (is (= [nil nil nil] (pack-fields task)))
         (is (some #{"git hash-object --no-filters -- 'src/a.clj'"} @calls))))
     (testing "given a hash-object that fails on the host, in the capsule, or on
               both → no match, so the pack is not used"
@@ -236,7 +249,19 @@
     (testing "given a pack that could not be built → the capsule, recorded as such"
       (let [{:keys [task context-source]} (build-task ctx host-sha :pack nil)]
         (is (= :capsule context-source))
-        (is (= ["(ns a) ;; capsule"] (map :content (:task/existing-files task))))))))
+        (is (= [nil nil nil] (pack-fields task)))))))
+
+(deftest ^{:stratum 2} test-a-run-the-capsule-reader-reads-as-local-uses-its-worktree
+  (testing "given an execute-fn but no governed mode, a run whose files
+            `capsule-checkout/capsule-target` reads from the host → the
+            worktree, its pack used, and no git in the capsule"
+    (let [calls (atom [])
+          ctx   (dissoc (governed-ctx "/host/worktree" (capsule calls host-sha "")) :execution/mode)
+          {:keys [task context-source host-pack-built?]} (build-task ctx host-sha :host-blobs blob-changed)]
+      (is (= :worktree context-source))
+      (is host-pack-built?)
+      (is (every? some? (pack-fields task)))
+      (is (empty? @calls)))))
 
 (deftest ^{:stratum 2} test-an-interrupt-or-an-error-from-git-propagates
   (let [interrupt  #(throw (ex-info "exec stopped" {} (InterruptedException. "run cancelled")))
