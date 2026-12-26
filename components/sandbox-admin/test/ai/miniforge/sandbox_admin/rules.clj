@@ -33,7 +33,7 @@
   (atom {:environments (into {"env-hidden" (assoc samples/environment :environmentId "env-hidden" :name "secret-name" :project samples/hidden-project)}
                              (map (juxt :environmentId identity)) environments)
          :operations {} :seen {} :calls [] :projects #{"p-apollo"} :plan samples/plan
-         :capabilities {:target {:name "test-target" :mode "local"} :tenant {:id "t-1" :name "Test tenant"} :operator {:name "Ada"}}}))
+         :capabilities {:target {:name "test-target" :mode "local"} :tenant {:id "t-1" :name "Test tenant"} :operator {:id "u-ada" :name "Ada"}}}))
 
 (defn ^{:stratum 0} visible [{:keys [environments projects]} id]
   (let [env (get environments id)]

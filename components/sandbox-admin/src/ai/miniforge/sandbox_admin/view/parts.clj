@@ -60,10 +60,11 @@
   [:div.notice {:data-tone (name tone) :role (if (= :bad tone) "alert" "status")} body])
 
 (defn ^{:stratum 0} form
-  "A POST form. `hidden` holds what the person reviewed, sent back unchanged."
-  [{:keys [action csrf hidden]} & body]
+  "A POST form. `hidden` holds what the person reviewed, sent back unchanged,
+   and `caller` whom it was made for, unless `hidden` already says."
+  [{:keys [action csrf caller hidden]} & body]
   [:form.stack {:method "post" :action action}
-   (for [[k v] (assoc hidden :csrf csrf) :when (some? v)]
+   (for [[k v] (assoc (merge {:caller caller} hidden) :csrf csrf) :when (some? v)]
      [:input {:type "hidden" :name (name k) :value (str v)}])
    body])
 
