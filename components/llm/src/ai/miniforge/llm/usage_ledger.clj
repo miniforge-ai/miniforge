@@ -33,7 +33,10 @@
 (defn ^{:stratum 0} record
   "Fold one LLM `response` into the ledger `totals`.
 
-   - Every response counts as a call.
+   - A response marked `:not-started?` (a capsule call refused before its
+     CLI started) is no call: it spent nothing, and the totals are
+     unchanged.
+   - Every other response counts as a call.
    - `:tokens` and `:cost-usd` add when they are numbers.
    - A response whose usage is unknown makes the totals' tokens a lower
      bound (`:tokens-unavailable?`), and its cost too (`:cost-unavailable?`)
@@ -57,14 +60,16 @@
         unknown? (or (true? (:usage-unavailable? response))
                      (and (false? (:success response))
                           (not (and (number? input-tokens) (number? output-tokens)))))]
-    (cond-> (update totals :calls inc)
-      (number? tokens) (update :tokens + tokens)
-      (number? cost) (update :cost-usd + cost)
-      unknown? (assoc :tokens-unavailable? true)
-      (and unknown? (not (number? cost)))
-      (assoc :cost-unavailable? true)
-      (and spent? (not (number? cost))) (assoc :cost-unavailable? true)
-      (true? (:cost-unavailable? response)) (assoc :cost-unavailable? true))))
+    (if (true? (:not-started? response))
+      totals
+      (cond-> (update totals :calls inc)
+        (number? tokens) (update :tokens + tokens)
+        (number? cost) (update :cost-usd + cost)
+        unknown? (assoc :tokens-unavailable? true)
+        (and unknown? (not (number? cost)))
+        (assoc :cost-unavailable? true)
+        (and spent? (not (number? cost))) (assoc :cost-unavailable? true)
+        (true? (:cost-unavailable? response)) (assoc :cost-unavailable? true)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -24,12 +24,19 @@
    writes to HOME (`~/.codex/config.toml`, `~/.claude.json`,
    `~/.cursor/cli-config.json`) is not the next CLI's. A prompt on stdin
    goes in as a file: the in-capsule supervisor gives the command an empty
-   stdin. The executor comes in a `capsule` map, so this
-   component does not depend on the executor's:
+   stdin. The opts' `:capsule-session` ({:id :files}, the system prompt
+   file) is written as the capsule's session files, read-only to the agent,
+   before the call, and removed after it. A call refused or failed before
+   its CLI could start is marked `:not-started?`, so the usage ledger does
+   not count it. The executor comes in a `capsule`
+   map, so this component does not depend on the executor's:
    {:executor e :env-id id :workdir path
     :execute!  (fn [executor env-id command opts]) -> result
     :copy-to!  (fn [executor env-id local-path remote-path]) -> result
-    :exec-argv (fn [executor env-id command opts]) -> result with {:argv}}
+    :exec-argv (fn [executor env-id command opts]) -> result with {:argv}
+    :write-session-files!  (fn [executor env-id session-id files]) -> result with {:dir}
+    :remove-session-files! (fn [executor env-id session-id]) -> result
+    :session-dir (fn [session-id]) -> the session's directory in the capsule}
    Results are {:ok? true :data ...} or {:ok? false :error {:message ...}}."
   (:require
    [ai.miniforge.llm.messages :as msg]
@@ -63,14 +70,23 @@
        "if ( { rm -f \"$p\"; HOME=$h exec \"$@\"; } < \"$p\" ); then s=0; else s=$?; fi; "
        "rm -rf \"$p\" \"$h\"; exit $s"))
 
-(def ^{:stratum 0} capsule-meta
-  "The metadata `completion/capsule-exec?` reads."
-  {::completion/capsule-exec? true})
+(defn ^{:stratum 0} capsule-meta
+  "The metadata `completion/capsule-exec?` and `completion/capsule-session-dir`
+   read for `capsule`'s exec functions."
+  [capsule]
+  {::completion/capsule-exec? true ::completion/session-dir (:session-dir capsule)})
 
 (defn ^{:stratum 0} failure
-  "A failed exec result with catalog message `message-key`: nothing ran."
+  "A failed exec result with catalog message `message-key`, for a call
+   whose CLI may have run: the executor's run failed or gave no exit code."
   [message-key params]
   {:out "" :err (msg/t message-key params) :exit 1})
+
+(defn ^{:stratum 0} not-started
+  "A failed exec result with catalog message `message-key`, for a call
+   whose CLI never started, marked `:not-started?`: it spent nothing."
+  [message-key params]
+  {:out "" :err (msg/t message-key params) :exit 1 :not-started? true})
 
 (defn ^{:stratum 0} prompt-path
   "A capsule path for the prompt `stdin`, or nil when there is none."
@@ -86,6 +102,23 @@
   [progress-monitor]
   (let [ms (some-> progress-monitor deref :max-total-ms)]
     (if (pos-int? ms) ms (stream-exec/default-max-total-ms))))
+
+(defn ^{:stratum 0} remove-session!
+  "Remove `session`'s files from the capsule. A failed removal is ignored:
+   the capsule's release removes its session files. An interrupt is passed
+   on (the thread's flag set again), and an Error is rethrown."
+  [{:keys [executor env-id remove-session-files!]} session]
+  (when session
+    (try+
+      (remove-session-files! executor env-id (:id session))
+      (catch InterruptedException _
+        (.interrupt (Thread/currentThread))
+        nil)
+      (catch Error e
+        (throw e))
+      ;; Object, not Exception: try+ hands a thrown ex-info's data map to
+      ;; the selectors, which an Exception selector does not match.
+      (catch Object _ nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -110,11 +143,36 @@
           (spit (.toFile local) stdin)
           (let [copied (copy-to! executor env-id (str local) path)]
             (when-not (:ok? copied)
-              (failure :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
+              (not-started :capsule/prompt-copy-failed {:reason (get-in copied [:error :message] (pr-str copied))})))
           (finally
             (Files/deleteIfExists local))))
       (catch java.io.IOException e
-        (failure :capsule/prompt-copy-failed {:reason (str e)})))))
+        (not-started :capsule/prompt-copy-failed {:reason (str e)})))))
+
+(defn ^{:stratum 1} session-refusal
+  "The failed result for a call with a `session` its `capsule` cannot write
+   as read-only session files (no writer, remover or session directory), or
+   nil. The call does not run: its system prompt has nowhere the agent
+   cannot change it."
+  [capsule session]
+  (when (and session (not-every? capsule [:write-session-files! :remove-session-files! :session-dir]))
+    (not-started :capsule/session-files-unavailable {})))
+
+(defn ^{:stratum 1} write-session!
+  "Write `session`'s files ({:id :files}) as the capsule's session files.
+   nil when written in the session's directory (`:session-dir`), where the
+   call's argv names them, or when there is no session; else the failed
+   exec result."
+  [{:keys [executor env-id write-session-files! session-dir]} {:keys [id files] :as session}]
+  (when session
+    (let [written (write-session-files! executor env-id id files)
+          dir     (get-in written [:data :dir])]
+      (cond
+        (not (:ok? written))
+        (not-started :capsule/session-files-failed {:reason (get-in written [:error :message] (pr-str written))})
+
+        (not= (session-dir id) dir)
+        (not-started :capsule/session-files-misplaced {:dir dir :expected (session-dir id)})))))
 
 (defn ^{:stratum 1} env-refusal
   "The failed result for a call whose opts carry `env` entries, or nil. An
@@ -122,7 +180,7 @@
    keys; no executor passes it safely, and dropping it drops the permissions."
   [env]
   (when (seq env)
-    (failure :capsule/env-refused {:names (vec (sort (keys env)))})))
+    (not-started :capsule/env-refused {:names (vec (sort (keys env)))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -138,23 +196,28 @@
   (with-meta
    (fn capsule-exec
      ([cmd] (capsule-exec cmd {}))
-     ([cmd {:keys [env stdin]}]
+     ([cmd {:keys [env stdin capsule-session]}]
       (let [path (prompt-path stdin)]
         (or (env-refusal env)
-            (copy-prompt! capsule stdin path)
-            (let [result (execute! executor env-id (capsule-command workdir path cmd)
-                                   {:timeout-ms (completion/default-exec-timeout-ms)})
-                  exit (get-in result [:data :exit-code])]
-              (cond
-                (not (:ok? result))
-                (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
+            (session-refusal capsule capsule-session)
+            (try+
+              (or (write-session! capsule capsule-session)
+                  (copy-prompt! capsule stdin path)
+                  (let [result (execute! executor env-id (capsule-command workdir path cmd)
+                                         {:timeout-ms (completion/default-exec-timeout-ms)})
+                        exit (get-in result [:data :exit-code])]
+                    (cond
+                      (not (:ok? result))
+                      (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
 
-                (not (int? exit))
-                (failure :capsule/exec-result-malformed {:result (pr-str result)})
+                      (not (int? exit))
+                      (failure :capsule/exec-result-malformed {:result (pr-str result)})
 
-                :else
-                {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit}))))))
-   capsule-meta))
+                      :else
+                      {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit})))
+              (finally
+                (remove-session! capsule capsule-session)))))))
+   (capsule-meta capsule)))
 
 (defn ^{:stratum 2} capsule-stream-exec-fn
   "A stream exec function that runs each streaming CLI call in the
@@ -170,24 +233,29 @@
   (with-meta
    (fn capsule-stream
      ([cmd on-line] (capsule-stream cmd on-line {}))
-     ([cmd on-line {:keys [env stdin progress-monitor] :as opts}]
+     ([cmd on-line {:keys [env stdin progress-monitor capsule-session] :as opts}]
       (let [path     (prompt-path stdin)
-            deadline (stream-deadline-ms progress-monitor)
-            argv     (when-not (seq env)
-                       (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline}))]
+            deadline (stream-deadline-ms progress-monitor)]
         (or (env-refusal env)
-            (when-not (:ok? argv)
-              (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
-            (copy-prompt! capsule stdin path)
-            (let [argv (get-in argv [:data :argv])]
-              ;; Only a missing or non-positive limit changes; the start
-              ;; time and progress stay.
-              (some-> progress-monitor (swap! assoc :max-total-ms deadline))
-              (stream-exec/stream-exec-fn argv on-line
-                                          (-> opts
-                                              (dissoc :workdir :stdin :env :backend-key :network-monitor-opts)
-                                              (assoc :runtime-exec (first argv)))))))))
-   capsule-meta))
+            (session-refusal capsule capsule-session)
+            (let [argv (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline})]
+              (if-not (:ok? argv)
+                (not-started :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))})
+                (try+
+                  (or (write-session! capsule capsule-session)
+                      (copy-prompt! capsule stdin path)
+                      (let [argv (get-in argv [:data :argv])]
+                        ;; Only a missing or non-positive limit changes; the start
+                        ;; time and progress stay.
+                        (some-> progress-monitor (swap! assoc :max-total-ms deadline))
+                        (stream-exec/stream-exec-fn argv on-line
+                                                    (-> opts
+                                                        (dissoc :workdir :stdin :env :backend-key
+                                                                :network-monitor-opts)
+                                                        (assoc :runtime-exec (first argv))))))
+                  (finally
+                    (remove-session! capsule capsule-session)))))))))
+   (capsule-meta capsule)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -87,6 +87,15 @@
   :capsule/prompt-copy-failed
   "Could not copy the prompt into the task capsule: {reason}"
 
+  :capsule/session-files-unavailable
+  "The task capsule cannot hold this call's system prompt as a read-only session file (the capsule lacks the session file functions or directory), so the agent CLI was not started"
+
+  :capsule/session-files-failed
+  "Could not write this call's system prompt as the task capsule's session file, so the agent CLI was not started: {reason}"
+
+  :capsule/session-files-misplaced
+  "The task capsule's session files went to {dir}, not {expected} where the agent CLI reads them, so it was not started"
+
   :capsule/exec-failed
   "The task capsule did not run the agent CLI: {reason}"
 
