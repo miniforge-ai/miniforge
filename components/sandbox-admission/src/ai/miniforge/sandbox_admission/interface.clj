@@ -18,9 +18,10 @@
 (ns ai.miniforge.sandbox-admission.interface
   "Standalone intent registration. No provision grant or workflow authority."
   (:require
-   [ai.miniforge.sandbox-admission.core :as core]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.sandbox-admission.core :as core]
    [ai.miniforge.sandbox-admission.intent :as intent]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
@@ -30,19 +31,16 @@
 
 (def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
 
-(defn ^{:stratum 0} reserve!
-  "Trusted accounting only. Supply the immutable root budget and one exact, authenticated
-   child allocation. Retry conflicts with identical inputs. No result authorizes dispatch."
-  [db basis request]
-  (reservation/change! db basis request false))
-
-(defn ^{:stratum 0} settle!
-  "Release concurrency only after independent confirmation of termination. Do not settle
-   uncertain outcomes. The original count and spend remain charged."
-  [db basis request]
-  (reservation/change! db basis request true))
+(defn- ^{:stratum 0} supported? [db]
+  (and (satisfies? store/LedgerStore db) (ledger/durable? db) (satisfies? store/ConfirmEntry db)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} change-reservation! [db basis request finish?]
+  (if (and (supported? db) (account/valid? [basis request])
+           (account/matches-pool? basis request) (not= (:grant request) (:root basis)))
+    (reservation/change! db basis request finish?)
+    (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} record-create!
   "Persist one standalone human create intent in a durable store with exact row confirmation.
@@ -51,10 +49,24 @@
    trusted plan, never from the wire. Replays require current read access.
    The operation reference grants no dispatch or delegated authority."
   [db context request]
-  (if (and (ledger/durable? db) (satisfies? store/ConfirmEntry db) (valid? [context request])
+  (if (and (supported? db) (valid? [context request])
            (= :human (get-in context [:principal :principal/kind])))
     (core/record-create! db context request)
     (registry/refusal :invalid-input :invalid)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} reserve!
+  "Trusted accounting only. Supply the immutable root budget and one exact, authenticated
+   child allocation. Retry conflicts with identical inputs. No result authorizes dispatch."
+  [db basis request]
+  (change-reservation! db basis request false))
+
+(defn ^{:stratum 2} settle!
+  "Release concurrency only after independent confirmation of termination. Do not settle
+   uncertain outcomes. The original count and spend remain charged."
+  [db basis request]
+  (change-reservation! db basis request true))
 
 (comment
   (record-create! nil {} {}))

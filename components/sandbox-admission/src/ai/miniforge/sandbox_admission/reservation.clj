@@ -19,7 +19,6 @@
   "Account for one level of siblings against a trusted root. No grant issuance or dispatch."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
    [ai.miniforge.sandbox-admission.registry :as registry]))
@@ -47,18 +46,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} change! [db basis request finish?]
-  (if (and (ledger/durable? db) (satisfies? store/ConfirmEntry db)
-           (account/valid? [basis request]) (account/matches-pool? basis request) (not= (:grant request) (:root basis)))
-    (let [key [:sandbox/reservations (:root basis)]]
-      (anomaly/let-ok [row (registry/confirmed-read! db key)
-                       current (if (= store/absent row)
-                                 {:pool basis :claims {} :settled #{}}
-                                 (:ledger/entry row))
-                       result (if (consistent? current basis)
-                                (transition current request finish?)
-                                (registry/refusal :fault :unavailable))]
-        (if (keyword? result)
-          result
-          (anomaly/let-ok [_ (store/write-entry! db key (:ledger/revision row) result)]
-            (if finish? :settled :reserved)))))
-    (registry/refusal :invalid-input :invalid)))
+  (let [key [:sandbox/reservations (:root basis)]]
+    (anomaly/let-ok [row (registry/confirmed-read! db key)
+                     current (if (= store/absent row)
+                               {:pool basis :claims {} :settled #{}}
+                               (:ledger/entry row))
+                     result (if (consistent? current basis)
+                              (transition current request finish?)
+                              (registry/refusal :fault :unavailable))]
+      (if (keyword? result)
+        result
+        (anomaly/let-ok [_ (store/write-entry! db key (:ledger/revision row) result)]
+          (if finish? :settled :reserved))))))

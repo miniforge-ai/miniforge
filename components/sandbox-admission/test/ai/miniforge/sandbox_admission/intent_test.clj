@@ -119,3 +119,11 @@
         (is (= 1 conflicts))
         (is (= 1 (count (filter #(uuid? (:operation-id %)) results))))
         (is (= [:unavailable] (keep :anomaly/type results)))))))
+
+(deftest ^{:stratum 0} confirmation-alone-is-not-a-ledger
+  (let [partial-store (reify
+                        store/DurableLedger
+                        (durable? [_] true)
+                        store/ConfirmEntry
+                        (confirm-entry! [_ _ row] row))]
+    (is (= :invalid-input (:anomaly/type (admission/record-create! partial-store context request))))))
