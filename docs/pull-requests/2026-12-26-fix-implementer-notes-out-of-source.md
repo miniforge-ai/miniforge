@@ -53,7 +53,8 @@ runs will show that.
 
 ## Deployment Plan
 
-None. Runs started after the merge use the new prompt.
+None. A run uses the new prompt once the checkout or installed build it starts from
+has this change. A process that has already loaded the old prompt keeps it.
 
 ## Related Issues/PRs
 
