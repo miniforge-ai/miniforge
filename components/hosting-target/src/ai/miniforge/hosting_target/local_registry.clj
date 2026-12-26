@@ -79,3 +79,6 @@
         options (cond-> {:registry/url (str/replace (str url) #"/+$" "")}
                   login (assoc :registry/authorization (http/authorization login)))]
     {:make-target (partial target (atom []) options login)}))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (image-registry {:registry/url "http://127.0.0.1:5000"} nil))

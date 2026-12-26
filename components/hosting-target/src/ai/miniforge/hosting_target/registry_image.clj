@@ -56,3 +56,6 @@
    got."
   [credential repository]
   (push-at! credential (http/uri-of repository)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (push! nil "127.0.0.1:5000/team/app"))
