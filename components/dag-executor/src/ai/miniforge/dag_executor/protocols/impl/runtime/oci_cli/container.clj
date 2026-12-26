@@ -148,7 +148,7 @@
 ;; ============================================================================
 ;; Container command execution helper
 ;; ============================================================================
-(defn- ^{:stratum 0} sanitize-token
+(defn ^{:stratum 0} sanitize-token
   "Remove token credentials from a string for safe logging.
    Handles both GitHub (x-access-token) and GitLab (oauth2) auth formats."
   [s]

@@ -24,7 +24,8 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [clojure.string]
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.release-executor.core :as core]))
+   [ai.miniforge.release-executor.core :as core]
+   [ai.miniforge.release-executor.pipeline :as pipeline]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -182,12 +183,12 @@
 
 (deftest ^{:stratum 0} with-provenance-prepends-and-is-idempotent
   (testing "prepends frontmatter to a plain body"
-    (let [out (core/with-provenance "## Summary\nbody" {:provenance {:workflow "r1"} :commit-sha "c1"})]
+    (let [out (pipeline/with-provenance "## Summary\nbody" {:provenance {:workflow "r1"} :commit-sha "c1"})]
       (is (clojure.string/starts-with? out "---\n"))
       (is (clojure.string/includes? out "## Summary"))))
   (testing "does not double-prepend when the body already opens with frontmatter"
     (let [already "---\nminiforge-workflow: x\n---\n\nbody"]
-      (is (= already (core/with-provenance already {:provenance {:workflow "r1"}}))))))
+      (is (= already (pipeline/with-provenance already {:provenance {:workflow "r1"}}))))))
 
 (def ^{:stratum 0} ^:private publishable-responses
   "Executor responses for a release that commits, pushes and opens a PR."
@@ -205,7 +206,7 @@
 ;; ============================================================================
 (deftest ^{:stratum 1} executor-required-for-release
   (testing "execute-release-phase fails without :executor in context"
-    (let [result (core/execute-release-phase
+    (let [result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:worktree-path "/tmp/wt" :environment-id "env-1" :create-pr? false}
                   {:release-meta test-release-meta})]
@@ -215,7 +216,7 @@
 (deftest ^{:stratum 1} environment-id-required-for-release
   (testing "execute-release-phase fails without :environment-id in context"
     (let [[exec _] (create-mock-executor)
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:worktree-path "/tmp/wt" :executor exec :create-pr? false}
                   {:release-meta test-release-meta})]
@@ -225,7 +226,7 @@
 (deftest ^{:stratum 1} worktree-path-required-for-release
   (testing "execute-release-phase fails without :worktree-path in context"
     (let [[exec _] (create-mock-executor)
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec :environment-id "env-1" :create-pr? false}
                   {:release-meta test-release-meta})]
@@ -246,7 +247,7 @@
                                    "git diff"        {:exit-code 0 :stdout "src/a.clj\n" :stderr ""}
                                    "git commit"      {:exit-code 0 :stdout "" :stderr ""}
                                    "git rev-parse"   {:exit-code 0 :stdout "abc123\n" :stderr ""}})
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec
                    :environment-id "mock-env"
@@ -268,7 +269,7 @@
                                 "git add"          {:exit-code 0 :stdout "" :stderr ""}
                                 "git diff"         {:exit-code 0 :stdout "" :stderr ""} ;; empty — nothing staged
                                 "git rev-list"     {:exit-code 0 :stdout "0\n" :stderr ""}}) ;; no commits ahead
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec
                    :environment-id "mock-env"
@@ -295,7 +296,7 @@
                                    "git diff"         {:exit-code 0 :stdout "" :stderr ""} ;; nothing dirty
                                    "git rev-list"     {:exit-code 0 :stdout "4\n" :stderr ""} ;; 4 boundary commits ahead
                                    "git rev-parse"    {:exit-code 0 :stdout "deadbeef\n" :stderr ""}})
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec
                    :environment-id "mock-env"
@@ -337,7 +338,7 @@
                                 "git diff origin/main...HEAD -U0"       {:exit-code 0 :stdout destructive-diff    :stderr ""}
                                 "git rev-list"     {:exit-code 0 :stdout "1\n" :stderr ""}
                                 "git rev-parse"    {:exit-code 0 :stdout "deadbeef\n" :stderr ""}})
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec
                    :environment-id "mock-env"
@@ -361,7 +362,7 @@
                                 "git push"         {:exit-code 0 :stdout "" :stderr ""}
                                 "gh pr create"     {:exit-code 0 :stdout "https://github.com/o/r/pull/1" :stderr ""}
                                 "git rev-parse"    {:exit-code 0 :stdout "abc123\n" :stderr ""}})
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec
                    :environment-id "mock-env"
@@ -391,7 +392,7 @@
                                        "M src/a.clj"
                                        :else "abc123")
                              :stderr ""})))
-          result (core/execute-release-phase
+          result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec :environment-id "mock-env" :worktree-path "/tmp/wt"
                    :create-pr? true :github-token "governed-token"}
@@ -421,7 +422,7 @@
       (is (not-any? effect? @cmds) "no push or PR before publish-release")
       (is (= "feature/test-change" (get-in prepared [:prepared :branch])))
       (reset! cmds [])
-      (let [published (core/publish-release (:prepared prepared) context)]
+      (let [published (pipeline/publish-release (:prepared prepared) context)]
         (is (:success? published))
         (is (some #(clojure.string/includes? % "git push -u origin feature/test-change") @cmds))
         (is (some #(clojure.string/includes? % "gh pr create") @cmds))
@@ -437,7 +438,7 @@
                        :worktree-path "/tmp/wt" :create-pr? true}
           prepared    (core/prepare-release (make-workflow-state) context
                                             {:release-meta test-release-meta})
-          published   (core/publish-release (assoc-in (:prepared prepared) [:commit-sha] "other")
+          published   (pipeline/publish-release (assoc-in (:prepared prepared) [:commit-sha] "other")
                                             context)]
       (is (not (:success? published)))
       (is (= :worktree-moved (-> published :errors first :type)))
@@ -457,7 +458,7 @@
                        :worktree-path "/tmp/wt" :create-pr? true}
           prepared    (core/prepare-release (make-workflow-state) context
                                             {:release-meta test-release-meta})
-          published   (core/publish-release (:prepared prepared) context)]
+          published   (pipeline/publish-release (:prepared prepared) context)]
       (is (:success? prepared))
       (is (= :worktree-moved (-> published :errors first :type)))
       (is (not-any? #(clojure.string/includes? % "git push") @cmds)))))

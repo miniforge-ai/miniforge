@@ -87,11 +87,13 @@
 
 (defn ^{:stratum 2} check-load
   "Require the namespaces ARTIFACT's :code/files wrote, where CTX's checkout
-   is. Passes without a run when the change kept no .clj/.cljc file, and
+   is, within the spec's :spec/load-timeout-ms, else the settings' bound.
+   Passes without a run when the change kept no .clj/.cljc file, and
    with a warning when a host run finds no `sh` or its sh no `clojure`."
   [artifact ctx]
   (let [targets  (into [] (keep program/load-target) (get artifact :code/files []))
-        {:gate.load/keys [aliases timeout-ms]} settings
+        {:gate.load/keys [aliases] default-ms :gate.load/timeout-ms} settings
+        timeout-ms (get-in ctx [:execution/input :spec/load-timeout-ms] default-ms)
         capsule? (some? (get ctx :execution/execute-fn))
         missing  (when (and (seq targets) (not capsule?)) (missing-host-command fs/which))
         run-fn   (if capsule? run/run-in-capsule run/run-on-host)]

@@ -25,6 +25,7 @@
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]))
 
@@ -59,7 +60,7 @@
                             {:worktree-path \"/path/to/repo\"
                              :create-pr? false}
                             {:releaser my-releaser-agent})"
-  core/execute-release-phase)
+  pipeline/execute-release-phase)
 
 (def ^{:stratum 0} prepare-release
   "First half of the release: metadata, branch and commit, nothing pushed.
@@ -71,7 +72,7 @@
   "Second half of the release: push the prepared branch and open the PR.
    Args: [prepared context], `prepared` a prepare-release result's
    :prepared. Returns a result as execute-release-phase."
-  core/publish-release)
+  pipeline/publish-release)
 
 ;; Git operations (for testing and advanced use)
 (def ^{:stratum 0} check-gh-auth!
