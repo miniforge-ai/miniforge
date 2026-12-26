@@ -109,3 +109,18 @@
             (is (= :missing (read! other)))
             (is (= "admitted" (:state (read! ports))))
             (is (= Integer/MAX_VALUE (.availablePermits gate)))))))))
+
+(deftest ^{:stratum 1} preserve-the-full-event-timestamp-in-the-operation
+  (doseq [[earlier instant] [["2026-01-01T00:00:00.9999999990Z" "2026-01-01T00:00:00.9999999991Z"]
+                             ["2016-12-31t23:59:60.9999999990Z" "2016-12-31t23:59:60.9999999991Z"]]]
+    (with-store
+      (fn [ports]
+        (let [value (assoc initial :requestedAt instant :changedAt instant)
+              data (encode (assoc (event/sample "sandbox.requested") "occurredAt" instant "recordedAt" instant))
+              save! #(op/append! ports expected 8192 data %)
+              read! #(op/read! ports context % fixture/allow)]
+          (is (anomaly/anomaly? (save! (assoc value :changedAt earlier))))
+          (is (= {:ledger/revision 1} (save! value)))
+          (let [snapshot (read! :snapshot)]
+            (is (and (map? snapshot) (= value (select-keys snapshot (keys value))))))
+          (is (= instant (get-in (read! {:cursor nil}) [:events 0 "occurredAt"]))))))))

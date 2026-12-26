@@ -20,17 +20,11 @@
    fields. Keep the original action and request time through all updates."
   (:require
    [ai.miniforge.sandbox-lifecycle.timestamp :as timestamp]
-   [malli.core :as m])
-  (:import (java.time Instant)
-           (java.time.format DateTimeParseException)))
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} Ref [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]])
-
-(defn- ^{:stratum 0} time? [x]
-  (and (timestamp/utc x)
-       (try (some? (Instant/parse x)) (catch DateTimeParseException _ false))))
 
 (defn ^{:stratum 0} follows? [prior value event]
   (if prior
@@ -54,7 +48,7 @@
      [:state [:and :string [:re #"\A[a-z][a-z0-9-]{0,63}\z"]]]
      [:environmentId {:optional true} Ref]
      [:action {:optional true} Ref] [:reasonCode {:optional true} Ref]
-     [:requestedAt {:optional true} [:fn time?]] [:changedAt {:optional true} [:fn time?]]]]))
+     [:requestedAt {:optional true} [:fn timestamp/utc]] [:changedAt {:optional true} [:fn timestamp/utc]]]]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
