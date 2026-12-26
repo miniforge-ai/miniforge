@@ -1,0 +1,66 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admission.lookup
+  "A durable reverse reference into immutable local create admissions."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.access :as access]
+   [ai.miniforge.sandbox-admission.intent :as intent]
+   [ai.miniforge.sandbox-admission.registry :as registry]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} pointer?
+  (m/validator [:map {:closed true} [:caller intent/Reference]
+                [:key [:and :string [:re #"\A[a-zA-Z0-9_-]{1,128}\z"]]]]))
+
+(defn- ^{:stratum 0} address [context id]
+  [:sandbox/create-lookup (get-in context [:principal :principal/tenant-id]) id])
+
+(defn- ^{:stratum 0} located? [db k pointer]
+  (let [before (store/read-entry db k)
+        saved {:ledger/revision 1 :ledger/entry pointer}
+        exact? #(and (= % saved) (= saved (store/confirm-entry! db k saved)))]
+    (if (= store/absent before)
+      (let [write (store/write-entry! db k nil pointer)]
+        (or (= {:ledger/revision 1} write)
+            (and (= :anomalies.agent-environment/ledger-conflict (anomaly/subtype write))
+                 (exact? (store/read-entry db k)))))
+      (exact? before))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
+  (if (and (uuid? operation-id)
+           (located? db (address context operation-id) {:caller (:caller context) :key (:key request)}))
+    result
+    (registry/refusal :unavailable :unavailable)))
+
+(defn ^{:stratum 1} visible? [db context id]
+  (let [index (registry/confirmed-read! db (address context id))
+        pointer (:ledger/entry index)]
+    (when (and (= 1 (:ledger/revision index)) (pointer? pointer))
+      (let [author (assoc context :caller (:caller pointer))
+            row (registry/confirmed-read! db (intent/key-for author pointer))
+            record (:ledger/entry row)]
+        (and (= 1 (:ledger/revision row))
+             (= (:caller pointer) (get-in record [:actor :caller]))
+             (= (:key pointer) (get-in record [:request :key]))
+             (access/inspectable? context id record))))))

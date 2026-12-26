@@ -1,0 +1,130 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admission.lookup-test
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.fixtures :as fx :refer [context request with-store]]
+   [ai.miniforge.sandbox-admission.interface :as admission]
+   [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} read-after-restart
+  (with-store
+    (fn [open]
+      (let [accept #(admission/accept-create! (open) context %)
+            result (accept request)
+            id (:operation-id result)
+            reader (-> context (dissoc :targets) (assoc :session (random-uuid) :snapshot (fx/snapshot ["status"])))
+            visible? #(true? (admission/readable-create? (open) %1 %2))
+            other (random-uuid)
+            different (-> reader (assoc-in [:principal :principal/id] other)
+                          (assoc-in [:snapshot :controllers] {other (random-uuid)}))]
+        (is (uuid? id))
+        (is (= result (admission/record-create! (open) context request)))
+        (is (= result (admission/accept-create! (open) reader request)))
+        (is (= :conflict (:anomaly/type (accept (assoc request :plan-ref "changed")))))
+        (is (visible? reader id))
+        (is (not (visible? reader (random-uuid))))
+        (is (not (visible? reader (str id))))
+        (is (not (visible? (assoc reader :snapshot (fx/snapshot [])) id)))
+        (is (not (visible? different id)))
+        (let [seen (atom nil)
+              inspect (assoc different :checker (fn [& inputs] (reset! seen inputs) :allow))]
+          (is (visible? inspect id))
+          (is (= [(:snapshot different) (:principal different) :sandbox/read
+                  {:tenant fx/tenant :project fx/project :kind :sandbox/operation
+                   :id id :creator [:tenant fx/person]}] @seen))
+          (is (not (visible? (assoc-in inspect [:principal :principal/tenant-id] (random-uuid)) id))))
+        (is (= 2 (count (store/entries (:ledger (open))))))))))
+
+(deftest ^{:stratum 0} lost-index-acknowledgement
+  (with-store
+    (fn [open]
+      (let [original (admission/record-create! (open) context request)
+            id (:operation-id original)
+            write (fn [& args]
+                    (apply store/write-entry! args)
+                    (anomaly/anomaly :unavailable "private" {}))
+            db (fx/instrument (open) write store/confirm-entry!)
+            accept #(admission/accept-create! % context request)]
+        (is (not (true? (admission/readable-create? (open) context id))))
+        (is (= :unavailable (:anomaly/type (accept db))))
+        (is (anomaly/anomaly? (accept (fx/unconfirmed (open)))))
+        (is (not (true? (admission/readable-create? (fx/unconfirmed (open)) context id))))
+        (is (= original (accept (open))))
+        (is (true? (admission/readable-create? (open) context id)))
+        (is (= 2 (count (store/entries (:ledger (open))))))))))
+
+(deftest ^{:stratum 0} never-retarget-an-index
+  (with-store
+    (fn [open]
+      (let [accept #(admission/accept-create! % context request)
+            id (:operation-id (accept (open)))
+            other (assoc request :key "orders_2")
+            second-id (:operation-id (admission/accept-create! (open) context other))
+            k [:sandbox/create-lookup fx/tenant id]
+            pointer {:caller (:caller context) :key (:key other)}
+            redirect (fn [db key]
+                       (if (= key k)
+                         {:ledger/entry pointer :ledger/revision 1}
+                         (store/read-entry db key)))
+            injected (fx/instrument (assoc (open) :read! redirect) store/write-entry! (fn [_ _ row] row))]
+        (is (not= id second-id))
+        (is (false? (admission/readable-create? injected context id)))
+        (is (= :unavailable (:anomaly/type (accept injected))))
+        (is (= {:ledger/revision 2} (store/write-entry! (:ledger (open)) k 1 pointer)))
+        (is (false? (admission/readable-create? (open) context id)))
+        (is (true? (admission/readable-create? (open) context second-id)))
+        (is (= :unavailable (:anomaly/type (accept (open)))))
+        (is (= 4 (count (store/entries (:ledger (open))))))))))
+
+(deftest ^{:stratum 0} competing-publishers
+  (with-store
+    (fn [open]
+      (let [original (admission/record-create! (open) context request)
+            {:keys [results conflicts]} (fx/race open #(admission/accept-create! %1 context %2) [request request])]
+        (is (= 1 conflicts))
+        (is (= [original original] results))
+        (is (= 2 (count (store/entries (:ledger (open))))))))))
+
+(deftest ^{:stratum 0} confirmation-at-both-keys
+  (fx/with-replacement
+    (fn [db replacement]
+      (let [result (admission/accept-create! db context request)
+            id (:operation-id result)
+            visible? #(admission/readable-create? % context id)]
+        (is (true? (visible? db)))
+        (is (false? (visible? replacement)))
+        (doseq [domain [:sandbox/standalone :sandbox/create-lookup]]
+          (let [confirm (fn [backing k row]
+                          (if (= domain (first k))
+                            (anomaly/anomaly :fault "private" {})
+                            (store/confirm-entry! backing k row)))
+                broken (fx/instrument db store/write-entry! confirm)]
+            (is (false? (visible? broken)))
+            (is (= :unavailable (:anomaly/type (admission/accept-create! broken context request))))))
+        (is (= result (admission/accept-create! db context request)))))))
+
+(deftest ^{:stratum 0} malformed-map-keys
+  (let [bad (sorted-map "foreign" 1)]
+    (doseq [ctx [bad (assoc context :principal bad) (assoc context :snapshot bad)]]
+      (is (false? (admission/readable-create? {} ctx (random-uuid))))
+      (is (anomaly/anomaly? (admission/accept-create! {} ctx request))))
+    (is (anomaly/anomaly? (admission/accept-create! {} context bad)))))
