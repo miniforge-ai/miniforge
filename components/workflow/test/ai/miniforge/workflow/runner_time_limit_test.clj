@@ -173,7 +173,10 @@
                                                          :deadline-ms    (+ start-ms configured-limit-ms)}))
       (is (= (+ start-ms configured-limit-ms) (:deadline-ms @seen)))
       (is (= (+ start-ms configured-limit-ms) (get-in @registry [:docker :deadline-ms])))))
-  (testing "given a local run's registry → unchanged: it has no :docker slot to give it"
+  (testing "given a registry with a Kubernetes slot → that slot gets the deadline too"
+    (is (= {:kubernetes {:namespace "n" :deadline-ms 5} :docker {:image "i" :deadline-ms 5}}
+           (environment/with-probe-deadline {:kubernetes {:namespace "n"} :docker {:image "i"}} 5))))
+  (testing "given a local run's registry → unchanged: it has no capsule slot to give it"
     (is (= {:worktree {}} (environment/with-probe-deadline {:worktree {}} 5))))
   (testing "given no deadline → the config is unchanged"
     (is (= {:docker {:image "i"}} (environment/with-probe-deadline {:docker {:image "i"}} nil)))))
@@ -340,7 +343,18 @@
     (let [[acquired opts' checked?] (acquire-returning-at configured-workflow (inc start-ms))]
       (is (= acquired-env acquired))
       (is (not (contains? opts' :execution/timed-out-before-start)))
-      (is (true? checked?)))))
+      (is (true? checked?))))
+  (testing "given a run that acquires nothing, past its deadline → opts' carry the run's timeout"
+    (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))]
+      (let [[acquired opts'] (preparation/acquire-environment configured-workflow {}
+                                                              {:skip-environment? true :run-time-limit run-limit})]
+        (is (nil? acquired))
+        (is (= :pipeline-timeout (get-in opts' [:execution/timed-out-before-start :execution/error-type]))))))
+  (testing "given a run that acquires nothing, before its deadline → no timeout"
+    (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
+      (is (not (contains? (second (preparation/acquire-environment configured-workflow {}
+                                                                   {:skip-environment? true :run-time-limit run-limit}))
+                          :execution/timed-out-before-start))))))
 
 (deftest ^{:stratum 2} test-a-governed-runs-host-worktree-gets-the-deadline-too
   (testing "given a governed acquisition, which provisions the host worktree first → its

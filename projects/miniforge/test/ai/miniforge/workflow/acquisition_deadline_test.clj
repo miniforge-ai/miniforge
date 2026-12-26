@@ -14,6 +14,7 @@
    registered below, and its checkpoint root comes from this project's
    `checkpoint-root-support`."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
@@ -24,6 +25,7 @@
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner :as runner]
+   [ai.miniforge.workflow.runner-cleanup :as cleanup]
    [ai.miniforge.workflow.runner-environment :as environment]
    [ai.miniforge.workflow.runner-phase-step :as phase-step]
    [clojure.test :refer [deftest is testing use-fixtures]]
@@ -33,20 +35,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; :acquisition-deadline-done, the phase every workflow here runs,
-;; completes at once.
-(defmethod ^{:stratum 0} phase/get-phase-interceptor-method :acquisition-deadline-done
-  [config]
-  {:name   ::done
-   :config (phase/merge-with-defaults config)
-   :enter  (fn [ctx]
-             (phase/enter-context ctx :acquisition-deadline-done :deadline-tester [] {:tokens 1 :iterations 1 :time-seconds 1}
-                                  (System/currentTimeMillis) nil))
-   :leave  (fn [ctx]
-             (-> ctx
-                 (assoc-in [:phase :status] :completed)
-                 (assoc-in [:phase :result] (phase/success nil "done" {:tokens 0 :duration-ms 0}))))
-   :error  (fn [ctx _] ctx)})
+(def ^{:stratum 0} ^:private refusal-message
+  "What :acquisition-deadline-refusing says of every input."
+  "this phase takes no input")
 
 (def ^{:stratum 0} ^:private start-ms
   "The epoch millisecond the test clock reads when the run starts."
@@ -64,6 +55,31 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;; :acquisition-deadline-done, the phase every workflow here runs,
+;; completes at once.
+(defmethod ^{:stratum 1} phase/get-phase-interceptor-method :acquisition-deadline-done
+  [config]
+  {:name   ::done
+   :config (phase/merge-with-defaults config)
+   :enter  (fn [ctx]
+             (phase/enter-context ctx :acquisition-deadline-done :deadline-tester [] {:tokens 1 :iterations 1 :time-seconds 1}
+                                  (System/currentTimeMillis) nil))
+   :leave  (fn [ctx]
+             (-> ctx
+                 (assoc-in [:phase :status] :completed)
+                 (assoc-in [:phase :result] (phase/success nil "done" {:tokens 0 :duration-ms 0}))))
+   :error  (fn [ctx _] ctx)})
+
+;; :acquisition-deadline-refusing refuses every input before any phase runs.
+(defmethod ^{:stratum 1} phase/get-phase-interceptor-method :acquisition-deadline-refusing
+  [config]
+  {:name         ::refusing
+   :config       (phase/merge-with-defaults config)
+   :refuse-input (constantly (anomaly/anomaly :invalid-input refusal-message {}))
+   :enter        identity
+   :leave        identity
+   :error        (fn [ctx _] ctx)})
+
 (defn- ^{:stratum 1} run-past-the-deadline
   "Run `workflow` governed as RUN-ID, with an acquisition that fails once
    the deadline has passed. PHASE-RAN is set when a phase starts."
@@ -79,6 +95,46 @@
                            {:execution-mode        :governed
                             :workflow-id           run-id
                             :skip-lifecycle-events true}))))
+
+(defn- ^{:stratum 1} stopped-in-acquisition
+  "Run `workflow` governed, with an acquisition that stops the run, moves
+   the clock past the deadline and returns ACQUIRED, an environment or
+   nil. Returns [result phase-ran? released], RELEASED being the
+   environment the run's cleanup was given."
+  [acquired]
+  (let [now      (atom start-ms)
+        control  (atom {:paused false :stopped false :adjustments {}})
+        ran      (atom false)
+        released (atom ::none)]
+    (with-redefs [clock/now-ms (fn [] @now)
+                  environment/acquire-execution-environment!
+                  (fn [_ _]
+                    (swap! control assoc :stopped true)
+                    (reset! now (+ start-ms (* 1000 (get-in workflow [:workflow/config :max-total-time-seconds]))))
+                    acquired)
+                  phase-step/execute-phase (fn [_ context _ _] (reset! ran true) context)
+                  cleanup/post-workflow-cleanup! (fn [_ _ _ _ env] (reset! released env))]
+      [(runner/run-pipeline workflow {:task "x"}
+                            {:execution-mode        :governed
+                             :workflow-id           (random-uuid)
+                             :skip-lifecycle-events true
+                             :control-state         control})
+       @ran
+       @released])))
+
+(deftest ^{:stratum 1} test-a-run-without-an-environment-times-out-before-its-input-is-checked
+  (testing "given a run that acquires nothing, whose deadline passed, on input a phase
+            refuses → it fails with its timeout, not the refusal"
+    (let [result (runner/run-pipeline {:workflow/id :refusing-deadline
+                                       :workflow/version "1.0.0"
+                                       :workflow/pipeline [{:phase :acquisition-deadline-refusing}]}
+                                      {:task "x"}
+                                      {:skip-environment?     true
+                                       :skip-lifecycle-events true
+                                       :run-time-limit        {:time-limit-ms 1000 :deadline-ms 1}})]
+      (is (= :failed (:execution/status result)))
+      (is (some? (timeout-error result)))
+      (is (not-any? #(= refusal-message (:message %)) (:execution/errors result))))))
 
 (deftest ^{:stratum 1} test-a-resume-timed-out-before-start-keeps-its-checkpoint
   (testing "given a resume whose deadline passed before acquisition → it fails with its
@@ -130,6 +186,24 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-a-stop-during-acquisition-wins-over-the-deadline
+  (testing "given a run stopped while its acquisition returned after the deadline → it ends
+            :cancelled with the stop recorded, no timeout and no phase, and its
+            environment is released"
+    (let [env                      {:environment-id "env-1"}
+          [result ran? released]   (stopped-in-acquisition env)]
+      (is (= :cancelled (:execution/status result)))
+      (is (some #(= :dashboard-stop (:type %)) (:execution/errors result)))
+      (is (nil? (timeout-error result)))
+      (is (false? ran?))
+      (is (= env released))))
+  (testing "given a run stopped while its acquisition returned nothing after the deadline →
+            it still ends :cancelled"
+    (let [[result ran?] (stopped-in-acquisition nil)]
+      (is (= :cancelled (:execution/status result)))
+      (is (nil? (timeout-error result)))
+      (is (false? ran?)))))
+
 (deftest ^{:stratum 2} test-a-deadline-passed-in-acquisition-fails-the-run
   (testing "given a deadline passed in acquisition → run-pipeline returns the run failed with
             its timeout, no phase started, and its owner lock free for another run of the id"
@@ -146,6 +220,10 @@
       (is (= {:time-limit-ms 90000 :deadline-ms (+ start-ms 90000)} (:execution/time-limit result)))
       (is (= :failed (:execution/status (run-past-the-deadline run-id ran)))
           "a second run of the id took the lock"))))
+
+(phase/register-phase-defaults! :acquisition-deadline-refusing
+                                {:phase :acquisition-deadline-refusing :agent :deadline-tester :gates []
+                                 :budget {:tokens 1 :iterations 1 :time-seconds 1}})
 
 (phase/register-phase-defaults! :acquisition-deadline-done
                                 {:phase :acquisition-deadline-done :agent :deadline-tester :gates []
