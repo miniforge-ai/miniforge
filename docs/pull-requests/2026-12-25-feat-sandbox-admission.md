@@ -17,10 +17,13 @@ Retries must preserve the operation ID and the remaining parent budget across re
 ## Changes in Detail
 
 - Bind the authenticated tenant, caller, principal and original session to a pinned
-  plan and resolved targets. Verify authoritative creators, creation rights and
+  plan and resolved targets. On first use, supply the trusted resolver's plan
+  reference and digest in `[:targets :plan]`. Check both against the request.
+  Verify authoritative creators, creation rights and
   operation visibility before inserting independent task and environment IDs.
 - Require the same human and fresh read rights before confirming a retry or
-  exposing conflicts. A new login cannot change the session or repeat the effect.
+  exposing conflicts. Replay without resolving the plan again. A new login
+  cannot change the session or repeat the effect.
 - Use conditional writes for spend, count and concurrency. Bind each claim to
   its root, tenant and project. Limit each root to 64 claims including settlements.
   Release only slots after independent confirmation. Reread after a conflict.

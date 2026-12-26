@@ -54,7 +54,7 @@
    [:principal tenancy/Principal] [:caller Caller]
    [:session :uuid] [:checker fn?]
    [:snapshot [:map [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:map-of :uuid :uuid]]]]
-   [:targets {:optional true} [:map {:closed true} [:project :map] [:definition :map] [:dataset :map]]]])
+   [:targets {:optional true} [:map {:closed true} [:plan :map] [:project :map] [:definition :map] [:dataset :map]]]])
 
 (def ^{:stratum 1} Record
   [:map {:closed true}

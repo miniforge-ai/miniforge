@@ -33,6 +33,7 @@
       (let [db (open)]
         (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
                      (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :dataset)
+                     (assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))
                      (assoc request :project (random-uuid))]]
           (is (anomaly/anomaly? (admission/record-create! db context bad))))
         (doseq [names [["status"] ["plan" "use" "status"] ["create" "use" "status"]
@@ -84,14 +85,17 @@
         (is (= 1 revision (:ledger/revision (first (store/entries (:ledger (open)))))))))))
 
 (deftest ^{:stratum 0} concurrent-same-key
-  (with-store
-    (fn [open]
-      (let [{:keys [results conflicts]} (race open #(admission/record-create! %1 context %2) [request request])
-            [a b] results]
-        (is (= 1 conflicts))
-        (is (uuid? (:operation-id a)))
-        (is (= a b))
-        (is (= 1 (count (store/entries (:ledger (open))))))))))
+  (doseq [confirm? [true false]]
+    (with-store
+      (fn [open]
+        (let [connect (if confirm? open #(unconfirmed (open)))
+              {:keys [results conflicts]} (race connect #(admission/record-create! %1 context %2) [request request])]
+          (is (= 1 conflicts))
+          (is (= 1 (count (store/entries (:ledger (open))))))
+          (is (= (if confirm? 2 1) (count (filter #(uuid? (:operation-id %)) results))))
+          (if confirm?
+            (is (apply = results))
+            (is (= [:unavailable] (keep :anomaly/type results)))))))))
 
 (deftest ^{:stratum 0} lost-write-acknowledgment
   (with-store
@@ -115,15 +119,6 @@
 (deftest ^{:stratum 0} refuse-ephemeral-or-missing-storage
   (doseq [store [nil (ledger/memory-ledger)]]
     (is (anomaly/anomaly? (admission/record-create! store context request)))))
-
-(deftest ^{:stratum 0} losing-insert-cannot-acknowledge-unconfirmed-winner
-  (with-store
-    (fn [open]
-      (let [{:keys [results conflicts]} (race #(unconfirmed (open)) #(admission/record-create! %1 context %2)
-                                               [request request])]
-        (is (= 1 conflicts))
-        (is (= 1 (count (filter #(uuid? (:operation-id %)) results))))
-        (is (= [:unavailable] (keep :anomaly/type results)))))))
 
 (deftest ^{:stratum 0} confirmation-alone-is-not-a-ledger
   (let [partial-store (reify

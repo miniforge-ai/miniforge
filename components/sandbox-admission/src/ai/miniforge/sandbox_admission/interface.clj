@@ -49,7 +49,7 @@
 
 (defn ^{:stratum 1} record-create!
   "Record a standalone create for an authenticated human. Supply the original session,
-   current policy and assignments, and resolved objects with creators in :targets.
+   current policy, authoritative objects and the resolver pin at [:targets :plan].
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
   (if (and (valid? [context request])
