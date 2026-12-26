@@ -63,6 +63,10 @@
   [code message-key params]
   (result/err code (messages/t message-key params) params))
 
+(defn- ^{:stratum 0} system-now-ns [] (System/nanoTime))
+
+(defn- ^{:stratum 0} system-pause! [ms] (Thread/sleep (long ms)))
+
 (defn ^{:stratum 0} sidecar-out
   "The stdout so far of `container` (a name or an id), read within
    `timeout-ms`, or nil when the runtime cannot read it in that time."
@@ -156,6 +160,22 @@
         (assoc-in [:error :data :release-record] record)
         (update-in [:error :message] str " " (get-in released [:error :message])))))
 
+(defn ^{:stratum 0} remove-program-dir!
+  "Deletes the program directory `dir`: ok, else
+   `:egress/gateway-release-failed` with what failed, returned and not
+   thrown, unless it is an Error or an interrupt (`cleanup/fatal-cause`)."
+  [dir]
+  (try+
+    (session-files/delete-tree! dir)
+    (result/ok {})
+    (catch Object _
+      (let [t (:throwable &throw-context)]
+        (if (cleanup/fatal-cause t)
+          (cleanup/propagate! t)
+          (let [params {:dir dir :err (or (ex-message t) (.getName (class t)))}]
+            (result/err :egress/gateway-release-failed
+                        (messages/t :gateway/program-dir-remove-failed params) params)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} stage-program!
@@ -197,15 +217,20 @@
       (result/ok {})
       (failed :egress/gateway-start-failed message-key (assoc params :err (str/trim (str (:err r))))))))
 
+(def ^{:stratum 1} system-clock
+  "The JVM's nanosecond clock and a sleep, the time `await-ready!` reads."
+  {:clock/now-ns system-now-ns
+   :clock/pause! system-pause!})
+
 (defn ^{:stratum 1} await-ready!
   "Ok once the sidecar's stdout holds the gateway's ready line, else
    `:egress/gateway-start-failed` at once when the sidecar has exited, or
-   once `timeout-ms` has passed. Each read of the logs or the state is
-   bounded by the time left, so the wait ends within `timeout-ms` and
-   counts no ready line read after it."
-  [descriptor sidecar timeout-ms]
-  (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))
-        left     #(quot (- deadline (System/nanoTime)) 1000000)]
+   once `timeout-ms` has passed on `clock` (`system-clock`'s keys). Each
+   read of the logs or the state is bounded by the time left, so the wait
+   ends within `timeout-ms` and counts no ready line read after it."
+  [descriptor sidecar timeout-ms {:clock/keys [now-ns pause!]}]
+  (let [deadline (+ (now-ns) (* timeout-ms 1000000))
+        left     #(quot (- deadline (now-ns)) 1000000)]
     (loop []
       (let [ms  (left)
             out (when (pos? ms) (sidecar-out descriptor sidecar ms))]
@@ -219,7 +244,7 @@
           (failed :egress/gateway-start-failed :gateway/exited {:sidecar sidecar})
 
           :else
-          (do (Thread/sleep (max 1 (min ready-poll-ms (left)))) (recur)))))))
+          (do (pause! (max 1 (min ready-poll-ms (left)))) (recur)))))))
 
 (defn ^{:stratum 1} release!
   "Releases what `record` (`start!`'s) names, in §2.3's order after the
@@ -249,22 +274,14 @@
                          (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
                                  (:ids owned)))
            nets     (mapv #(network/remove-network! descriptor % attempt) (reverse networks))
-           dir-err  (when (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
-                      (try+
-                        (session-files/delete-tree! program-dir)
-                        nil
-                        (catch Object _
-                          (let [t (:throwable &throw-context)]
-                            (if (cleanup/fatal-cause t)
-                              (cleanup/propagate! t)
-                              (or (ex-message t) (.getName (class t))))))))]
+           dir      (if (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
+                      (remove-program-dir! program-dir)
+                      (result/ok {}))]
        (if-let [failure (cond
                           (some (complement result/ok?) nets) (first (remove result/ok? nets))
                           (not removed)
                           (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
-                          dir-err
-                          (failed :egress/gateway-release-failed :gateway/program-dir-remove-failed
-                                  {:dir program-dir :err dir-err}))]
+                          (not (result/ok? dir)) dir)]
          (result/map-err failure #(update % :data merge evidence))
          (result/ok (assoc evidence :released? true)))))))
 
@@ -310,7 +327,7 @@
                                                  (partial session-files/delete-tree! dir))))
             argv (get-in gate [:data :argv])]
         (if-not (result/ok? gate)
-          (do (session-files/delete-tree! dir) gate)
+          (with-cleanup gate (remove-program-dir! dir) record)
           (let [steps   (concat
                          (for [{:keys [name bridge create]} (:networks topology)]
                            #(network/create-network! descriptor name bridge attempt create))
@@ -318,7 +335,7 @@
                           #(run-step descriptor :gateway/delivery-failed {:sidecar sidecar}
                                      (gateway/deliver-args sidecar)
                                      :stdin-bytes (gateway/secret-bytes resolved token))
-                          #(await-ready! descriptor sidecar ready-timeout-ms)])
+                          #(await-ready! descriptor sidecar ready-timeout-ms system-clock)])
                 started (try+
                           (reduce (fn [_ step] (let [r (step)] (if (result/ok? r) r (reduced r)))) nil steps)
                           (catch Object _

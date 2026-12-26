@@ -17,7 +17,7 @@ networks and the program directory, each only when it carries the acquisition's 
 
 ### Size
 
-This PR is 700 reportable lines against #3342, 100 over the 600-line budget. About 380 of them are tests. The
+This PR is 736 reportable lines against #3342, 136 over the 600-line budget. About 390 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
@@ -25,6 +25,7 @@ excess comes from review fixes to `start!` and `release!` and from their record:
    release.
 3. Annex A and this doc's record of `start!` and `release!`, and the fifth argument that main's network
    integration test now passes to `create-network!`.
+4. A gate refusal whose program directory cannot be deleted, and the ready wait's clock.
 
 `start!`'s rollback is `release!`, so the two cannot land in separate PRs.
 
@@ -43,7 +44,9 @@ same name from another acquisition stays.
       program's classpath files and the longest wait for the image build. In order:
       1. `gateway-image/ensure-image!`.
       2. `stage-program!`.
-      3. `gateway-gate/check-sidecar` on the argv `gateway/sidecar-run-args` builds.
+      3. `gateway-gate/check-sidecar` on the argv `gateway/sidecar-run-args` builds. A refusal deletes the program
+         directory and runs no runtime command; a deletion that fails goes under the refusal's `:cleanup` and into its
+         message, with the record under `:release-record`.
       4. Then, and only then, each network with the topology's option keys and the ownership label, the sidecar's
          `run`, the delivery of `gateway/secret-bytes` on the stdin of `gateway/deliver-args`, and a wait of at
          most 30 s for the ready line on the sidecar's stdout.
@@ -79,8 +82,9 @@ same name from another acquisition stays.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
       argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
       sidecar stopped; its output is not put in the message, which must hold no part of the credential. Each read
-      of the logs or the state in the wait is bounded by the time left, and a ready line read after the deadline
-      does not count.
+      of the logs or the state in the wait is bounded by the time left, and a ready line read after the deadline does
+      not count. The wait reads the time and pauses through the clock it is given; `start!` gives it `system-clock`,
+      the JVM's.
 2. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network. Main's `network_in_use_integration_test.clj` (#3316) passes `[:isolated-network-create]`, the
@@ -107,7 +111,9 @@ same name from another acquisition stays.
       is set, and the flag is set again afterwards. A removal that fails after a failed start is reported under
       `:cleanup` and in the message, with the record under `:release-record` and no secret in the failure. A throw
       while the program directory is filled removes it.
-   5. A refused image, or a token the gate finds in the argv, runs no runtime command.
+   5. A refused image, or a token the gate finds in the argv, runs no runtime command. A gate refusal whose program
+      directory cannot be deleted returns the refusal, not a throw, with the failed removal under `:cleanup` and in
+      its message and the record under `:release-record`, and still runs no runtime command.
    6. A record with another ownership id, or with one that starts this one's, removes nothing, keeps the
       directory and reads no logs. A network that cannot be removed fails release, and the sidecar and the
       directory still go.
@@ -116,22 +122,24 @@ same name from another acquisition stays.
       the directory, and copies none of the runtime's stderr. A record with no owned sidecar gives
       `:no-sidecar`. Readable logs give the lines as before. When a network removal then fails too, the failure
       holds the same reason, and a release whose network removal fails after readable logs holds the lines.
-   8. A ready wait of 20 ms whose reads each take 30 ms fails as not ready, though the read returned the ready
-      line, and passes no read a bound above 20 ms.
+   8. On a clock the test advances, a ready wait of 20 ms whose read of the logs takes 30 ms fails as not ready,
+      though the read returned the ready line, and gives that one read a bound of 20 ms.
    9. A release with an interrupt pending before it, and one interrupted while it reads the logs, both return
       the evidence lines and remove everything, with the flag set again afterwards. A program directory whose
       deletion throws is a release failure, not a throw, and after a failed start the start's own failure is
       kept with it under `:cleanup`. A delivery that throws, followed by a network that cannot be removed,
       propagates with the failed release suppressed on it, holding the cleanup code and the record and no
       secret.
-2. `network-test`: the options follow the keys, in order. 23 tests, 210 assertions with `gateway-sidecar-test`,
+2. `network-test`: the options follow the keys, in order. 24 tests, 237 assertions with `gateway-sidecar-test`,
    on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within reach of an
    interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed release
    without the evidence,
    the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
    without the owner, the directory deleted without the owner or matched by prefix, the configuration printed
    with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty
-   evidence list for unreadable logs or for no sidecar, and the runtime's stderr copied into the reason.
+   evidence list for unreadable logs or for no sidecar, the runtime's stderr copied into the reason, a gate refusal's
+   deletion unguarded, its failed removal dropped or a release in its place, a release dropping a directory failure,
+   and the ready wait on the JVM's clock.
 3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
