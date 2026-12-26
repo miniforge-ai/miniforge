@@ -77,7 +77,7 @@ On the tree merged with main a39c488609:
 3. Warm timing, second run: the new component test 0.1 ms; the integration tests
    156.9 ms (governed) and 209.1 ms (local).
 4. Mutants, against the 66 tests: task files not read, 5 failures; read before `:context`, 1
-   failures; empty task files counted, 1 failures.
+   failure; empty task files counted, 1 failure.
 5. `poly check`: no error.
 6. stratum-lint clean on the changed files. clj-kondo clean.
 
