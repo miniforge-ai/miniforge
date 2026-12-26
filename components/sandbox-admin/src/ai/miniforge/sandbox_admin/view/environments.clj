@@ -49,6 +49,11 @@
           (t :isolation-level/observed {:level (text/label :isolation observed)})
           (t :isolation-level/unobserved))))
 
+(defn- ^{:stratum 0} access-tag
+  "Access as last observed; its expiry outdates it, however new the observation."
+  [now access expiresAt observedAt]
+  (parts/tag :access access (or (text/stale? now observedAt) (text/past? now expiresAt))))
+
 (defn- ^{:stratum 0} services [now {:keys [environmentId services verification observedAt]}]
   (parts/panel (t :services/title)
                [:p.muted (text/age now observedAt)]
@@ -96,11 +101,11 @@
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
                       [:li (parts/announced (str "preview/" previewId) previewId (text/label :access status))
-                       [:span (if (and (= "active" status) (web-url url))
+                       [:span (if (and (= "active" status) (not (text/past? now expiresAt)) (web-url url))
                                 [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
                                 previewId)
                         [:small (text/until now expiresAt)]]
-                       (parts/tag :access status (text/stale? now observedAt))])]
+                       (access-tag now status expiresAt observedAt)])]
                    [:p.muted (t :preview/none)]))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -124,7 +129,7 @@
    {:scope scope :title (:name env) :current :environments
     :refresh (if (pending? env) refresh idle-refresh)}
    [:p.cluster [:span (parts/announced (:environmentId env) (text/label :state state) (text/label :access access))
-                 (parts/tag :state state (text/stale? now observedAt)) (parts/tag :access access (text/stale? now observedAt))]
+                 (parts/tag :state state (text/stale? now observedAt)) (access-tag now access expiresAt observedAt)]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :dataset/partial)))

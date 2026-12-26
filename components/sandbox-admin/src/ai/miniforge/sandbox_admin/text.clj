@@ -37,6 +37,9 @@
 (defn- ^{:stratum 0} seconds-between [^Instant start ^Instant end]
   (max 0 (.getSeconds (Duration/between start end))))
 
+(defn- ^{:stratum 0} seconds-left [^Instant at time]
+  (.getSeconds (Duration/between at (Instant/parse time))))
+
 (defn- ^{:stratum 0} later?
   "True when `end` is more than `limit` past `start`."
   [^Duration limit ^Instant start ^Instant end]
@@ -56,6 +59,11 @@
                        (< seconds 172800) [(quot seconds 3600) :time/hours]
                        :else [(quot seconds 86400) :time/days])]
     (messages/t catalog unit {:n n})))
+
+(defn ^{:stratum 1} past?
+  "True when no whole second is left until `time`."
+  [{:keys [at]} time]
+  (not (pos? (seconds-left at time))))
 
 (defn ^{:stratum 1} stale?
   "True when `time` cannot describe the present: too old, ahead of the clock,
@@ -85,9 +93,10 @@
 
 (defn ^{:stratum 2} until
   "How long until `time`, or that it has passed."
-  [{:keys [at]} time]
-  (let [left (.getSeconds (Duration/between ^Instant at (Instant/parse time)))]
-    (if (pos? left) (t :time/left {:span (span left)}) (t :time/expired))))
+  [{:keys [at] :as now} time]
+  (if (past? now time)
+    (t :time/expired)
+    (t :time/left {:span (span (seconds-left at time))})))
 
 (defn ^{:stratum 2} cost [{:keys [status amountUsd]}]
   (if (and (contains? #{"reported" "estimated"} status) amountUsd)

@@ -87,12 +87,15 @@
                           [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]
                           [{:observedAt "2026-01-15T11:00:00Z" :access "expired"} "data-tone=\"neutral\">Access expired<"]
                           ;; With no access of its own, the only "Access active" is the preview's tag.
-                          [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]]]
+                          [{:observedAt "2026-01-15T11:00:00Z" :access "none"} "data-tone=\"neutral\">Access active<"]
+                          [{:expiresAt samples/now :previews []} "data-tone=\"neutral\">Access active<"]
+                          [{:access "none" :previews [(assoc (first (:previews samples/environment)) :expiresAt samples/now)]}
+                           "data-tone=\"neutral\">Access active<"]]]
     (is (browser/shows? (detail-of (merge samples/environment changes)) text) text)))
 
 (deftest ^{:stratum 1} only-an-active-web-preview-is-linked
   (doseq [changes [{:status "withdrawn"} {:status "expired"} {:url "javascript:alert(1)"} {:url "https://"} {:url "https://:bad"}
-                   {:url "https://pv.test:70000/"} {:url nil}]]
+                   {:url "https://pv.test:70000/"} {:url nil} {:expiresAt samples/now}]]
     (let [preview (into {} (remove (comp nil? val)) (merge (first (:previews samples/environment)) changes))
           page (detail-of (assoc samples/environment :previews [preview]))]
       (is (= 200 (:status page)))
