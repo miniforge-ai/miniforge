@@ -113,6 +113,17 @@
     (is (= [nil nil] (map read-as [text (java.io.ByteArrayInputStream. (.getBytes text "UTF-8"))])))
     (is (= {:a "é"} (read-as "a=é")))))
 
+(deftest ^{:stratum 0} a-deployment-tunes-its-own-preview-lengths
+  (let [store (rules/store samples/environment)
+        app (portal/handler {:origin browser/origin :settings {:preview/default-minutes 10 :preview/max-minutes 60}
+                             :authenticate (constantly {:csrf-token "token-1" :request! (service/port store)})})
+        page (browser/visit app "/environments/env-1/preview")
+        ask #(browser/send! app "/environments/env-1/preview" (assoc (browser/hidden-fields page) :lifetimeMinutes %))]
+    (is (every? (partial browser/shows? page) ["max=\"60\"" "value=\"10\""]))
+    (is (browser/shows? (ask 61) "from 1 to 60"))
+    (is (empty? (browser/changes store)))
+    (is (= 303 (:status (ask 60))))))
+
 (deftest ^{:stratum 0} a-deployment-tunes-its-own-timing
   (let [options {:origin browser/origin :clock #(Instant/parse samples/now)
                  :authenticate (constantly {:request! (service/port (rules/store samples/environment))})}
@@ -120,7 +131,7 @@
     (is (every? (partial browser/shows? (listed {})) ["data-refresh=\"60\"" "data-timeout=\"10000\"" "Observed 30 s ago"]))
     (is (every? (partial browser/shows? (listed {:settings {:refresh/settled-seconds 300 :refresh/timeout-ms 30000 :observation/stale-after-seconds 20}}))
                 ["data-refresh=\"300\"" "data-timeout=\"30000\"" "Stale: last observed 30 s ago"]))
-    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} {:form/max-bytes 10} 7]]
+    (doseq [wrong [{:refresh/timeout-ms 0} {:refresh/pending-seconds "3"} {:refresh/settled-seconds 3000000} {:refresh/unknown 1} {:form/max-bytes 10} {:preview/max-minutes 10} 7]]
       (is (anomaly/anomaly? (portal/handler (assoc options :settings wrong))) wrong))))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -7,12 +7,17 @@ const header = (page) => page.querySelector('header')
 const statuses = () => new Map([...document.querySelectorAll('[data-status]')].map((el) => [el.dataset.status, el.dataset.words]))
 const identity = (el) => [el.id, el.getAttribute('href'), el.form?.getAttribute('action'), el.textContent].join('|')
 
+// Set from a form's submission until its answer replaces the page.
+let sending = false
+
 async function reread() {
   const response = await fetch(location.href, {
     headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(Number(main().dataset.timeout))
   })
   const fresh = new DOMParser().parseFromString(await response.text(), 'text/html')
   const next = fresh.querySelector('#main')
+  // A fresh form has a new key, so a second click would be a second request.
+  if (sending) return
   // An answer the portal cannot read is no lost connection: waiting will not mend it.
   const lasting = next?.dataset.problem === 'incompatible'
   if (response.status >= 500 && !lasting) throw new Error('unavailable')
@@ -69,10 +74,12 @@ document.addEventListener('visibilitychange', () => {
 
 // A second click while a request is in flight would only repeat it.
 document.addEventListener('submit', (event) => {
+  sending = true
   const button = event.submitter
   if (button) setTimeout(() => { button.disabled = true })
 })
 addEventListener('pageshow', () => {
+  sending = false
   for (const button of document.querySelectorAll('button:disabled')) button.disabled = false
 })
 schedule()

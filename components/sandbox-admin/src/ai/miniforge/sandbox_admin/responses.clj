@@ -29,8 +29,8 @@
 (def ^{:stratum 0} Operation
   "GET /v1/operations/{id}"
   [:map
-   [:operationId :uuid] [:action :string] [:state :string]
-   [:requestedAt schema/Time] [:changedAt schema/Time]
+   [:operationId :uuid] [:operationRevision nat-int?] [:action :string] [:state :string]
+   [:requestedAt schema/Time] [:changedAt schema/Time] [:cancellable :boolean]
    [:environmentId {:optional true} schema/Reference] [:reasonCode {:optional true} schema/Reference]])
 
 (def ^{:stratum 0} Capabilities
@@ -82,9 +82,14 @@
   (mu/merge
    EnvironmentSummary
    [:map
+    [:revision nat-int?]
+    [:cloneDestinations {:optional true} [:vector schema/Named]]
+    [:leaseId {:optional true} schema/Reference] [:leaseGeneration {:optional true} pos-int?]
     [:isolation [:map [:requested :string] [:observed {:optional true} :string]]]
     [:services [:vector [:map [:name :string] [:status :string]]]]
     [:verification :string]
+    [:checks {:optional true}
+     [:vector [:map [:scope schema/Text] [:check schema/Text] [:status :string] [:evidenceRef {:optional true} schema/Text] [:missingReason {:optional true} schema/Text]]]]
     [:data schema/Data]
     [:previews [:vector [:map [:previewId schema/Reference] [:status :string] [:expiresAt schema/Time]
                          [:url {:optional true} :string]]]]

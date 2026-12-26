@@ -33,15 +33,27 @@
     ["definitions" false] (rules/answer 200 {:definitions (:definitions state [samples/definition])})
     ["environments" false] (rules/answer 200 {:environments (filterv #(rules/visible state (:environmentId %)) (vals (:environments state)))})
     ["environments" true] (if-let [env (rules/visible state id)] (rules/answer 200 env) (rules/answer 404 {}))
-    ["operations" true] (if-let [op (get-in state [:operations id])] (rules/answer 200 op) (rules/answer 404 {}))
+    ["operations" true] (if-let [op (rules/operation state id)] (rules/answer 200 op) (rules/answer 404 {}))
     (rules/answer 404 {})))
 
-(defn- ^{:stratum 0} change [state [kind :as path] {:keys [arguments]}]
+(defn- ^{:stratum 0} change [state [kind id _ verb :as path] {:keys [arguments] :as body}]
   (case [kind (count path)]
     ["plans" 1] [state (rules/answer 200 (:plan state))]
-    ["environments" 1] (if (= (select-keys (:plan state) [:planRef :planDigest]) arguments)
-                         (rules/admit state "create" nil)
-                         [state (rules/answer 409 {})])
+    ["environments" 1] (let [project (get-in state [:plan :project :id])]
+                         (cond
+                           (not (contains? (:projects state) project)) [state (rules/answer 404 {})]
+                           (= (select-keys (:plan state) [:planRef :planDigest]) arguments) (rules/admit state "create" project nil)
+                           :else [state (rules/answer 409 {})]))
+    ["environments" 4] (if-let [refused (rules/change-problem (rules/visible state id) verb body)]
+                         [state refused]
+                         (rules/admit (rules/verb-applied state id verb arguments) verb
+                                      (get arguments :destinationProject (get-in state [:environments id :project :id]))
+                                      (when (not= "clone" verb) id)))
+    ["operations" 3] (let [{:keys [operationRevision cancellable] :as op} (rules/operation state id)]
+                       (cond
+                         (nil? op) [state (rules/answer 404 {})]
+                         (and cancellable (= (:operationRevision arguments) operationRevision)) (rules/admit state "cancel" (get-in state [:owners id]) nil)
+                         :else [state (rules/answer 409 {})]))
     [state (rules/answer 404 {})]))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -63,8 +75,10 @@
         (:refuse @store) (:refuse @store)
         :else
         (let [[earlier-request earlier] (get-in @store [:seen key])
+              recorded (get-in earlier [:body :operationId])
               [state reply] (cond
                               (nil? earlier) (change @store parts body)
+                              (and recorded (nil? (rules/operation @store recorded))) [@store (rules/answer 404 {})]
                               (= earlier-request [path body]) [@store earlier]
                               :else [@store (rules/answer 409 {})])]
           (reset! store (cond-> state (nil? earlier) (assoc-in [:seen key] [[path body] reply])))
