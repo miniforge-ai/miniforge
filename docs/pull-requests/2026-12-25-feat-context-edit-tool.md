@@ -43,7 +43,7 @@ found the parenthesis, retyped the file, and left out a closing one elsewhere.
 | File | Change |
 |------|--------|
 | `mcp_context_server/context_cache.clj` | `handle-context-edit`. `with-write-target` holds the path check and the error response that `handle-context-write` had, and both use it. |
-| `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, and `utf-8-content`. |
+| `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, `hard-linked?` and `utf-8-content`. |
 | `context_cache/state.clj` | Two docstrings name the new tool. |
 | `context_cache/search.clj` | A search of one file that was not cached names that file (`rg -H`). |
 | `context_cache/text.clj` | `count-occurrences`. |
@@ -61,6 +61,9 @@ The edit writes nothing, and says why, when:
    would change parts of the file nobody edited.
 3. The path leads out of the worktree.
 4. The new text is the same as the old.
+5. The file has other hard links. A write changes the file under those names too,
+   and one of them can lie outside the worktree. `context_write` had this gap on
+   main, and refuses such a file now as well (found by Copilot).
 
 The cache keeps a file's text under each path it was read by. A change made as
 `./a.clj`, by absolute path or through a symlink left the text cached for `a.clj`
@@ -85,11 +88,10 @@ paths found this.
 4. On main, a Claude or Cursor session on the host starts a server that reads
    the source root and writes the worktree. There, a changed file shows its old
    text when it is read by a name the session has not used before, as after
-   `context_write` on main. The branch `fix/claude-context-reads-worktree`
-   starts the server on the worktree for every backend, and this PR merges after
-   it. An earlier version of this PR handled links that exist in only one of the
-   two checkouts. That code is removed: with one checkout those cases do not
-   arise.
+   `context_write` on main. #3433 starts the server on the worktree for every
+   backend, and this PR merges after it. An earlier version of this PR handled
+   links that exist in only one of the two checkouts. That code is removed: with
+   one checkout those cases do not arise.
 
 ## Testing Plan
 
@@ -102,14 +104,14 @@ paths found this.
 2. `tool_policy_test`, `artifact_session_test`, `claude_hook_settings_test`,
    `hook_eval_test` and `codex_session_integration_test`: the reviewer and
    Codex sessions do not get the tool, and the hook refuses a protected path.
-3. Under Babashka the context server's tests pass (69 tests, 297 assertions), and
+3. Under Babashka the context server's tests pass (70 tests, 310 assertions), and
    so do the agent's session, policy and implementer tests with `hook_eval_test`
    (262 tests, 1452 assertions), except one. It is in
    `artifact_session_error_test`, which this PR does not change, and it fails
    there on main's code too. CI runs all of them on the JVM.
-4. Twenty-two breakages: 21 fail a test. Ten are in `write-through!` and the
-   search, and twelve in the edit's checks, its registration and the roles that
-   get it. One, accepting an empty `old_string`, makes the test run loop without
+4. Twenty-three breakages: 22 fail a test. Ten are in `write-through!` and the
+   search, and thirteen in the write checks, the edit's registration and the
+   roles that get it. One, accepting an empty `old_string`, makes the test run loop without
    end.
 5. Not yet checked: whether an implementer picks the tool in a real run. The
    next dogfood run shows it.
@@ -122,6 +124,7 @@ None. A session that starts after the merge has the tool.
 
 1. #1150 added `context_write`.
 2. #2936 is the open issue about Cursor and protected paths.
+3. #3433 has every host session's server read the worktree.
 
 ## Checklist
 

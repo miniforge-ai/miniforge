@@ -138,6 +138,22 @@
           (is (str/includes? (response-text response) "Refusing to write") path))))
     (is (= "secret" (slurp outside)))))
 
+(deftest ^{:stratum 1} a-file-with-other-hard-links-is-not-changed-test
+  (let [outside (io/file (.getParentFile ^java.io.File *worktree*) "outside.txt")
+        inside  (io/file *worktree* "a.txt")
+        named!  #(Files/createLink (.toPath (io/file *worktree* %1)) (.toPath ^java.io.File %2))]
+    (run! #(spit % "secret") [outside inside])
+    (named! "out.txt" outside)
+    (named! "b.txt" inside)
+    (Files/createSymbolicLink (.toPath (io/file *worktree* "link.txt")) (.toPath (io/file *worktree* "out.txt")) no-attributes)
+    (testing "given a file that is also another file's name, outside the worktree or in it → an edit and a write are refused"
+      (doseq [path     ["out.txt" "b.txt" "link.txt"]
+              response [(edit path "secret" "changed")
+                        (cache/handle-context-write {"path" path "content" "changed"})]]
+        (is (:isError response) path)
+        (is (str/includes? (response-text response) "other hard links") path)))
+    (is (= ["secret" "secret"] (map slurp [outside inside])))))
+
 (deftest ^{:stratum 1} the-server-offers-the-edit-tool-test
   (#'server/register-context-handlers!)
   (testing "given a tools/call for context_edit → the file is edited, an empty new_string included"

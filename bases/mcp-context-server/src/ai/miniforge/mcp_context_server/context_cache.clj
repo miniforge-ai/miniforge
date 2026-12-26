@@ -163,13 +163,15 @@
 
 (defn- ^{:stratum 1} with-write-target
   "Call `f` with the file `path` names in the worktree (write-root) and return
-   its response. A path that leads out of the worktree is refused, and an
-   exception from `f` becomes an error response."
+   its response. A path that leads out of the worktree is refused, and so is a
+   file with other hard links. An exception from `f` becomes an error response."
   [path f]
   (let [target (read-write/resolve-write-path path)]
     (if (read-write/within-write-root? target)
       (try
-        (f (io/file target))
+        (if (read-write/hard-linked? target)
+          (error-response (msg/t :context/write-hard-linked {:path path}))
+          (f (io/file target)))
         (catch Exception e
           (error-response (msg/t :context/write-failed
                                  {:path path :error (ex-message e)}))))

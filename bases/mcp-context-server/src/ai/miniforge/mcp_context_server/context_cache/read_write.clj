@@ -52,6 +52,16 @@
   ;; write-root a second time.
   (some? (state/confined-path (state/write-root) (.getAbsolutePath (io/file target)))))
 
+(defn ^{:stratum 0} hard-linked?
+  "True when the file `target` has other hard links. A write changes the file
+   under those names too: one can lie outside the worktree, and one inside keeps
+   its old text in the cache. False where the file system does not count links."
+  [target]
+  (let [path (.toPath (io/file target))]
+    (and (.isFile (io/file target))
+         (contains? (set (.supportedFileAttributeViews (.getFileSystem path))) "unix")
+         (< 1 (java.nio.file.Files/getAttribute path "unix:nlink" (make-array java.nio.file.LinkOption 0))))))
+
 (defn ^{:stratum 0} utf-8-content
   "The text of file `f`, or nil when its bytes are not UTF-8. Decoding those
    loses them, so text written back would change parts of the file nobody
