@@ -50,9 +50,11 @@
   "MESSAGE without the position Babashka's reader gives for the opening
    delimiter an unclosed or unmatched one was to match, as in `to match (
    at [2,1]` or `to match [ at [2 8]`. An edit above it moves that
-   position, and the message names the same cause without it."
+   position, and the message names the same cause without it. The
+   reader's opening delimiter is one of `\"`, `(`, `[` and `{`, so a
+   position after any other text stays."
   [message]
-  (str/replace message #"(to match \S+) at \[\d+[, ]\d+\]" "$1"))
+  (str/replace message #"(to match [\"(\[{]) at \[\d+[, ]\d+\]" "$1"))
 
 ;------------------------------------------------------------------------------ Layer 1
 

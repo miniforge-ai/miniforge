@@ -37,6 +37,11 @@
   {:before "Unmatched delimiter: ), expected: ] to match [ at [2 8]"
    :after  "Unmatched delimiter: ), expected: ] to match [ at [4 8]"})
 
+(def ^{:stratum 0} positioned-message
+  "A message that names a position after `to match` and no delimiter,
+   before and after the position changes."
+  {:before "Failed to match input at [1,2]" :after "Failed to match input at [3,4]"})
+
 (def ^{:stratum 0} source-file
   "The file parse-message's data names, from the checkout's root."
   "src/a/broken.clj")
@@ -125,6 +130,8 @@
       (is (= [(pr-str [message-start])] (sut/cause-lines root [{:message message-start :file sut/no-source-file}]))))
     (testing "no line holds the position of an opening delimiter, which an edit above it moves"
       (is (= (message-causes root (:before unmatched-message)) (message-causes root (:after unmatched-message)))))
+    (testing "a position after other text than an opening delimiter stays in the message"
+      (is (changes? [(:before positioned-message)] [(:after positioned-message)])))
     (testing "a message that spans lines is one line, which a change to any line, or to where they break, changes"
       (is (= [(str "[\"" message-start escaped-newline (:before message-rest) "\"]")]
              (message-causes root message-start (:before message-rest))))
