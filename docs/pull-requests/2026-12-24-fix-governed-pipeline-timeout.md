@@ -188,8 +188,8 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 811 reportable lines against PR #3332, over the 600-line
-budget. Since the split, four sets of commits added to it:
+This PR is 810 reportable lines against PR #3332, over the 600-line
+budget. Since the split, these commits added to it or changed it:
 
 1. The fourth review, 100 lines: the crash path in
    `runner-execution-boundary`, with its `runner-time-limit-test` cases,
@@ -201,8 +201,13 @@ budget. Since the split, four sets of commits added to it:
    namespace.
 4. The fifth review, 26 lines: a run completed with warnings stays
    completed, with its `runner-time-limit-test` cases.
+5. The 6-hour default, 20 lines in its commit.
+6. The rename of this PR's tests to the testing standard's names
+   (`test-<behavior>`, and "given … → …" strings), 95 lines in its
+   commit. It adds no behavior, and no lines against PR #3332, since
+   the tests are new here.
 
-474 of the 811 are tests, 341 of them in `runner-time-limit-test`.
+472 of the 810 are tests, 340 of them in `runner-time-limit-test`.
 
 The parts that stand alone are already split out: the worktree
 executor as PR #3352, and the runtime probes as PR #3364. The rest
@@ -217,7 +222,7 @@ Only `with-probe-deadline`, about 35 lines, could go to a new stacked
 PR, which would leave this one about 35 lines smaller and add a PR and a
 re-merge of PRs #3338 and #3339.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: seven review fixes and their tests, each kept with the code it fixes
+MINIFORGE_PR_BUDGET_OVERRIDE: seven review fixes, each kept with its tests and code; the rename adds no behavior
 
 ## Changes in Detail
 
@@ -264,7 +269,7 @@ see the deadline, and the runner starts no phase after it.
    Its checkpoint records the original limit and deadline, but a resume
    takes `:execution/time-limit` from its own opts. A local resume has
    none unless a parent run passes one. This is the current behaviour,
-   pinned by `a-checkpoint-records-the-runs-limit-test`. Whether a
+   pinned by `test-a-checkpoint-records-the-runs-limit`. Whether a
    resume should keep the original deadline is an open design question
    for the operator.
 7. `:max-total-time-seconds` applies only to governed runs. Local runs

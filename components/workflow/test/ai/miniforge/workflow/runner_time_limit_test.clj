@@ -136,15 +136,15 @@
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
     (is (= {} (time-limit/with-run-time-limit configured-workflow {} start-ms)))))
 
-(deftest ^{:stratum 2} expired-test
+(deftest ^{:stratum 2} test-a-run-limit-expires-at-its-deadline
   (is (false? (time-limit/expired? nil start-ms)) "no limit never expires")
   (is (false? (time-limit/expired? run-limit (dec (:deadline-ms run-limit)))))
   (is (true? (time-limit/expired? run-limit (:deadline-ms run-limit))))
   (is (= limit-seconds (time-limit/limit-seconds run-limit))))
 
-(deftest ^{:stratum 2} governed-env-config-carries-the-limit-test
-  (testing "the env-config the capsule executor receives has the deadline,
-            and so does the registry config its runtime probes read"
+(deftest ^{:stratum 2} test-a-governed-capsule-and-its-registry-get-the-runs-deadline
+  (testing "given a governed acquisition with a deadline → the env-config the capsule
+            executor receives and the registry config its runtime probes read both carry it"
     (let [seen     (atom nil)
           registry (atom nil)
           fns      {:create-registry (fn [config] (reset! registry config) :registry)
@@ -156,12 +156,12 @@
                                                          :deadline-ms    (+ start-ms configured-limit-ms)}))
       (is (= (+ start-ms configured-limit-ms) (:deadline-ms @seen)))
       (is (= (+ start-ms configured-limit-ms) (get-in @registry [:docker :deadline-ms])))))
-  (testing "a local run's registry has no :docker slot to give it"
+  (testing "given a local run's registry → unchanged: it has no :docker slot to give it"
     (is (= {:worktree {}} (environment/with-probe-deadline {:worktree {}} 5))))
-  (testing "no deadline leaves the config as it is"
+  (testing "given no deadline → the config is unchanged"
     (is (= {:docker {:image "i"}} (environment/with-probe-deadline {:docker {:image "i"}} nil)))))
 
-(deftest ^{:stratum 2} the-context-carries-the-run-limit-test
+(deftest ^{:stratum 2} test-the-initial-context-carries-the-run-limit
   (let [built (preparation/build-initial-context
                {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
                {:task "x"}
@@ -171,7 +171,7 @@
                (constantly nil))]
     (is (= run-limit (:execution/time-limit built)))))
 
-(deftest ^{:stratum 2} a-passed-deadline-starts-no-phase-test
+(deftest ^{:stratum 2} test-a-passed-deadline-starts-no-phase
   (let [ran (atom false)]
     (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))
                   phase-step/execute-phase (fn [_ context _ _] (reset! ran true) context)]
@@ -183,8 +183,8 @@
         (is (= :timeout (get-in error [:anomaly :anomaly/type])))
         (is (= (:time-limit-ms run-limit) (get-in error [:anomaly :anomaly/data :time-limit-ms])))))))
 
-(deftest ^{:stratum 2} a-deadline-passed-during-the-phase-fails-the-run-test
-  (testing "the phase's LLM calls see the deadline, and the run fails after the phase"
+(deftest ^{:stratum 2} test-a-deadline-passed-during-the-phase-fails-the-run
+  (testing "given the deadline passes during a phase → its LLM calls see it, and the run fails after the phase"
     (let [now  (atom start-ms)
           seen (atom [])]
       (with-redefs [clock/now-ms (fn [] @now)
@@ -201,9 +201,9 @@
           (is (= :failed (:execution/status result)))
           (is (some? (timeout-error result))))))))
 
-(deftest ^{:stratum 2} a-run-completed-at-the-deadline-stays-completed-test
+(deftest ^{:stratum 2} test-a-run-completed-at-the-deadline-stays-completed
   (doseq [status [:completed :completed-with-warnings]]
-    (testing (str "a run whose last phase ends " status " as the deadline passes")
+    (testing (str "given a run whose last phase ends " status " as the deadline passes → it stays " status)
       (let [now (atom start-ms)]
         (with-redefs [clock/now-ms (fn [] @now)
                       phase-step/execute-phase (fn [_ context _ _]
@@ -213,7 +213,7 @@
             (is (= status (:execution/status result)))
             (is (nil? (timeout-error result)))))))))
 
-(deftest ^{:stratum 2} a-stop-in-a-phase-that-completes-the-run-with-warnings-is-not-recorded-test
+(deftest ^{:stratum 2} test-a-stop-in-a-phase-that-completes-the-run-with-warnings-is-not-recorded
   (let [now           (atom start-ms)
         control-state (live-control-state)]
     (with-redefs [clock/now-ms (fn [] @now)
@@ -227,15 +227,15 @@
             "the phase completed the run, so neither the stop nor the timeout is recorded")
         (is (nil? (timeout-error result)))))))
 
-(deftest ^{:stratum 2} a-stop-wins-over-a-passed-deadline-test
+(deftest ^{:stratum 2} test-a-stop-wins-over-a-passed-deadline
   (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))]
     (let [result (iterate-once (test-context run-limit)
                                (atom {:paused false :stopped true :adjustments {}}))]
       (is (= :cancelled (:execution/status result)))
       (is (nil? (timeout-error result))))))
 
-(deftest ^{:stratum 2} a-paused-run-times-out-without-a-phase-test
-  (testing "the deadline passes while the run is paused: it leaves the wait
+(deftest ^{:stratum 2} test-a-paused-run-times-out-without-a-phase
+  (testing "given the deadline passes while the run is paused → it leaves the wait
             and fails with its timeout, and no phase starts"
     (let [now (atom start-ms)
           ran (atom false)]
@@ -248,17 +248,17 @@
           (is (= :failed (:execution/status result)))
           (is (some? (timeout-error result))))))))
 
-(deftest ^{:stratum 2} a-capsule-gets-the-runs-deadline-test
+(deftest ^{:stratum 2} test-a-capsule-gets-the-runs-deadline
   (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
     (is (= (:deadline-ms run-limit) (outcome/capsule-deadline-ms run-limit))))
   (is (nil? (outcome/capsule-deadline-ms nil)) "no limit, no deadline")
-  (testing "with the deadline passed nothing launches: the run's timeout is thrown"
+  (testing "given the deadline passed → nothing launches: the run's timeout is thrown"
     (with-redefs [clock/now-ms (constantly (:deadline-ms run-limit))]
       (let [thrown (try+ (outcome/capsule-deadline-ms run-limit) (catch map? t t))]
         (is (= :anomalies.executor/timeout (:anomaly/category thrown)))
         (is (= :pipeline-timeout (:execution/error-type thrown)))))))
 
-(deftest ^{:stratum 2} a-worktree-gets-no-deadline-test
+(deftest ^{:stratum 2} test-a-worktree-gets-no-deadline
   (let [seen (atom nil)
         fns  {:create-registry (constantly :registry)
               :select-exec     (constantly ::worktree)
@@ -270,49 +270,49 @@
     (is (some? @seen))
     (is (not (contains? @seen :deadline-ms)))))
 
-(deftest ^{:stratum 2} a-local-run-has-no-deadline-test
+(deftest ^{:stratum 2} test-a-local-run-has-no-deadline
   (with-redefs [clock/now-ms (constantly Long/MAX_VALUE)
                 phase-step/execute-phase (fn [_ context _ _] context)]
     (let [result (iterate-once (test-context nil))]
       (is (nil? (timeout-error result)))
       (is (not= :failed (:execution/status result))))))
 
-(deftest ^{:stratum 2} preparation-gives-the-capsule-the-limit-test
-  (testing "a governed acquisition passes the run's deadline, and opts' carry
+(deftest ^{:stratum 2} test-preparation-gives-the-capsule-the-limit
+  (testing "given a governed acquisition → it passes the run's deadline, and opts' carry
             the limit computed before it"
     (let [[env-opts opts'] (capture-acquisition configured-workflow {:execution-mode :governed})]
       (is (= (+ start-ms configured-limit-ms) (:deadline-ms env-opts)))
       (is (= {:time-limit-ms configured-limit-ms :deadline-ms (+ start-ms configured-limit-ms)}
              (:run-time-limit opts')))))
-  (testing "a pre-acquired governed capsule still bounds the run"
+  (testing "given a pre-acquired governed capsule → the run is still bounded"
     (let [capsule (reify dag-exec/TaskExecutor (executor-type [_] :docker))
           [env-opts opts'] (capture-acquisition configured-workflow
                                                 {:execution-mode :governed
                                                  :executor capsule :environment-id "env-1"})]
       (is (nil? env-opts) "nothing is acquired")
       (is (= configured-limit-ms (get-in opts' [:run-time-limit :time-limit-ms])))))
-  (testing "a local acquisition asks for no limit"
+  (testing "given a local acquisition → no limit is asked for"
     (let [[env-opts opts'] (capture-acquisition configured-workflow {:execution-mode :local})]
       (is (some? env-opts))
       (is (nil? (:deadline-ms env-opts)))
       (is (not (contains? opts' :run-time-limit))))))
 
-(deftest ^{:stratum 2} expiry-during-acquisition-is-the-runs-timeout-test
-  (testing "a failure after the deadline acquires nothing and gives the run's
-            timeout as data"
+(deftest ^{:stratum 2} test-expiry-during-acquisition-is-the-runs-timeout
+  (testing "given a failure after the deadline → nothing is acquired, and the run's
+            timeout is given as data"
     (let [[acquired opts'] (acquire-failing-at configured-workflow (+ start-ms configured-limit-ms))
           timeout          (:execution/timed-out-before-start opts')]
       (is (nil? acquired))
       (is (= :anomalies.executor/timeout (:anomaly/category timeout)))
       (is (= :pipeline-timeout (:execution/error-type timeout)))
       (is (= :anomalies.executor/acquisition-failed (:timeout/cause timeout)))))
-  (testing "a failure before it stays the acquisition failure"
+  (testing "given a failure before the deadline → the acquisition failure"
     (is (= :anomalies.executor/acquisition-failed
            (:anomaly/category (acquire-failing-at configured-workflow (inc start-ms)))))))
 
-(deftest ^{:stratum 2} a-governed-runs-host-worktree-gets-the-deadline-too-test
-  (testing "governed acquisition provisions the host worktree first; its
-            executor is given the same deadline as the capsule's"
+(deftest ^{:stratum 2} test-a-governed-runs-host-worktree-gets-the-deadline-too
+  (testing "given a governed acquisition, which provisions the host worktree first → its
+            executor gets the same deadline as the capsule's"
     (let [built (atom [])]
       (with-redefs [records/build (fn [executor _ _ config _]
                                     (swap! built conj [executor (:deadline-ms config)])
@@ -322,7 +322,7 @@
                            {:create-registry (constantly :registry) :select-exec (constantly ::worktree)}))
       (is (= [[::worktree (:deadline-ms run-limit)] [::capsule (:deadline-ms run-limit)]] @built)))))
 
-(deftest ^{:stratum 2} a-retry-backoff-ends-at-the-deadline-test
+(deftest ^{:stratum 2} test-a-retry-backoff-ends-at-the-deadline
   (let [retry  (assoc (test-context run-limit)
                       :execution/current-phase :implement
                       :execution/phase-results {:implement {:status :retrying}}
@@ -338,7 +338,7 @@
     (is (= 0 (waited retry (:deadline-ms run-limit))) "none once the deadline has passed")
     (is (= 4000 (waited (dissoc retry :execution/time-limit) start-ms)) "a run with no limit waits it all")))
 
-(deftest ^{:stratum 2} a-checkpoint-records-the-runs-limit-test
+(deftest ^{:stratum 2} test-a-checkpoint-records-the-runs-limit
   (let [workflow (:execution/workflow (test-context nil))
         snapshot (checkpoint-records/build-machine-snapshot
                   (assoc (test-context run-limit) :execution/mode :local))
@@ -347,7 +347,7 @@
                              (merge {:resume-machine-snapshot snapshot :resume-phase-results {}} opts)
                              (constantly nil)))]
     (is (= run-limit (:execution/time-limit snapshot)))
-    (testing "a resume runs under the limit its own opts give it, not the checkpoint's"
+    (testing "given a resume → it runs under the limit its own opts give it, not the checkpoint's"
       (let [unlimited (resumed {})
             inherited (resumed {:run-time-limit {:time-limit-ms configured-limit-ms :deadline-ms 5000000}})]
         (is (= (:execution/id snapshot) (:execution/id unlimited) (:execution/id inherited))
@@ -355,7 +355,7 @@
         (is (nil? (:execution/time-limit unlimited)) "a local resume with no limit has none")
         (is (= configured-limit-ms (get-in inherited [:execution/time-limit :time-limit-ms])))))))
 
-(deftest ^{:stratum 2} a-throw-after-the-deadline-is-the-runs-timeout-test
+(deftest ^{:stratum 2} test-a-throw-after-the-deadline-is-the-runs-timeout
   (let [crash (fn [now control-state throwable]
                 (with-redefs [clock/now-ms (constantly now)
                               pipeline-loop/execute-pipeline-loop (fn [& _] (throw throwable))]
@@ -363,19 +363,19 @@
                    [] (test-context run-limit) {} control-state 10 (volatile! nil))))
         past   (inc (:deadline-ms run-limit))
         thrown (ex-info "on-phase-complete failed" {})]
-    (testing "past the deadline: the run's timeout, the exception kept as its cause"
+    (testing "given a throw past the deadline → the run's timeout, the exception kept as its cause"
       (let [r (crash past (live-control-state) thrown)]
         (is (= :failed (:execution/status r)))
         (is (= [:pipeline-exception :pipeline-timeout] (mapv :type (:execution/errors r))))
         (is (= :pipeline-exception (get-in (timeout-error r) [:data :timeout/cause])))
         (is (= :anomalies.executor/timeout (response/last-anomaly (:execution/response-chain r))))))
-    (testing "before the deadline: the exception, as before"
+    (testing "given a throw before the deadline → the exception, as before"
       (is (= [:pipeline-exception]
              (mapv :type (:execution/errors (crash start-ms (live-control-state) thrown))))))
-    (testing "a stopped run is not turned into a timeout"
+    (testing "given a stopped run → not turned into a timeout"
       (is (= [:pipeline-exception]
              (mapv :type (:execution/errors (crash past (atom {:stopped true}) thrown))))))
-    (testing "a fatal error past the deadline still propagates"
+    (testing "given a fatal error past the deadline → it still propagates"
       (is (thrown? OutOfMemoryError (crash past (live-control-state) (OutOfMemoryError. "test")))))))
 
 (comment

@@ -80,8 +80,8 @@
                             :workflow-id           run-id
                             :skip-lifecycle-events true}))))
 
-(deftest ^{:stratum 1} a-resume-timed-out-before-start-keeps-its-checkpoint-test
-  (testing "a resume whose deadline passed before acquisition fails with its
+(deftest ^{:stratum 1} test-a-resume-timed-out-before-start-keeps-its-checkpoint
+  (testing "given a resume whose deadline passed before acquisition → it fails with its
             timeout on its checkpoint's context: the run id, saved
             artifacts, acting identity and phase results stay"
     (checkpoint-root-support/call-with-temp-checkpoint-root
@@ -107,10 +107,9 @@
          (is (= [artifact] (get-in stored [:machine-snapshot :execution/artifacts])))
          (is (= acting (get-in stored [:machine-snapshot :execution/acting]))))))))
 
-(deftest ^{:stratum 1} a-callback-throwing-after-the-deadline-gives-the-timeout-test
-  (testing "an :on-phase-complete that throws once the deadline has passed
-            fails the run with its timeout, the exception kept as its
-            cause"
+(deftest ^{:stratum 1} test-a-callback-throwing-after-the-deadline-gives-the-timeout
+  (testing "given an :on-phase-complete that throws once the deadline has passed → the
+            run fails with its timeout, the exception kept as its cause"
     (let [now    (atom start-ms)
           limit  {:time-limit-ms 1000 :deadline-ms (+ start-ms 1000)}
           result (with-redefs [clock/now-ms (fn [] @now)]
@@ -131,9 +130,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} a-deadline-passed-in-acquisition-fails-the-run-test
-  (testing "run-pipeline returns the run failed with its timeout, no phase
-            started, and its owner lock free for another run of the id"
+(deftest ^{:stratum 2} test-a-deadline-passed-in-acquisition-fails-the-run
+  (testing "given a deadline passed in acquisition → run-pipeline returns the run failed with
+            its timeout, no phase started, and its owner lock free for another run of the id"
     (let [run-id (random-uuid)
           ran    (atom false)
           result (run-past-the-deadline run-id ran)
