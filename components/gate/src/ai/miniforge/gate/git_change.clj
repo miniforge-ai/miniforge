@@ -40,7 +40,8 @@
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [slingshot.slingshot :refer [try+]]))
+            [slingshot.slingshot :refer [try+]])
+  (:import (java.util Base64)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -64,6 +65,16 @@
   [read]
   (str "root=$(realpath .) && f=$(realpath \"./$1\" && printf x) && f=${f%?x} && "
        "case \"$f\" in *\"\n\"*) exit 4 ;; \"$root\"/*) test -f \"$f\" && exec " read " \"$f\" ;; *) exit 3 ;; esac"))
+
+(def ^{:stratum 0} base64-head
+  "A read for `checkout-file-script`: at most $2 bytes of the file, written
+   in base64. The executors hand stdout back decoded as UTF-8, where a
+   malformed byte becomes U+FFFD; base64 keeps the bytes as read. It exits
+   0 only when head and base64 both do: POSIX sh has no pipefail, so
+   head's status comes back as `s`, and a head that failed partway never
+   reads as a whole, shorter file."
+  (str "sh -c 'exec 4>&1; s=$( { { head -c \"$0\" \"$1\"; echo $? >&3; } | base64 >&4; } 3>&1 )"
+       " && [ \"$s\" = 0 ]' \"$2\""))
 
 (def ^{:stratum 0} capsule-read-timeout-ms
   "How long `capsule-file-head` lets one read run in the capsule, from
@@ -276,6 +287,23 @@
       (completed-stdout
        (capsule-exec ctx (shell-quote/command-line ["sh" "-c" script "sh" path (str (inc max-bytes))])
                      capsule-read-timeout-ms)))))
+
+(defn ^{:stratum 1} capsule-file-bytes
+  "`capsule-file-head`'s read of PATH as the bytes it holds: at most
+   MAX-BYTES plus one, sent as `base64-head` writes them, so a caller
+   counts the bytes read, not their decoded text. Nil when
+   `capsule-file-head` would be, or when the output does not decode (the
+   MIME decoder, which skips the line breaks base64 wraps it in). Base64
+   is a third longer, so a read past the exec's capture limit fails too."
+  [ctx path max-bytes]
+  (when (checkout-relative-path? path)
+    (when-let [out (completed-stdout
+                    (capsule-exec ctx (shell-quote/command-line ["sh" "-c" (checkout-file-script base64-head)
+                                                                 "sh" path (str (inc max-bytes))])
+                                  capsule-read-timeout-ms))]
+      (try+
+        (.decode (Base64/getMimeDecoder) ^String out)
+        (catch IllegalArgumentException _ nil)))))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git

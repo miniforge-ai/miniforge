@@ -54,14 +54,16 @@ being cut: neither phase works on part of a change.
    set in code. This follows `gate/timeouts-config` from #3394. The component's `deps.edn` adds
    `ai.miniforge/config`.
 3. `capsule_checkout.clj`: `rehydrate-files` is `agent/rehydrate-files` for a governed run. Each recorded path, with
-   its action, is read from the capsule's checkout with `read-file-head` (#3394's `gate/capsule-file-head`, which
-   reads only a regular file that resolves inside the checkout, under a deadline). A deletion is not read.
+   its action, is read from the capsule's checkout with `read-file-bytes` (`gate/capsule-file-bytes`, Changes 10),
+   which reads only a regular file that resolves inside the checkout, under a deadline, and returns the bytes read.
+   A deletion is not read.
    1. More paths than `:capsule/max-files`: an `:exhausted` anomaly with `:limit :capsule/max-files`, before any
       read.
    2. The paths are read in order, each at the smaller of `:capsule/max-file-bytes` and what is left of
-      `:capsule/max-total-bytes`, counted in UTF-8 bytes. The first file past either stops the reading: an
+      `:capsule/max-total-bytes`, counted in the bytes read. The first file past that cap stops the reading: an
       `:exhausted` anomaly naming the file under `:paths`, the limit under `:limit` and its value under
-      `:max-bytes`. The files after it are not read.
+      `:max-bytes`. The limit named is the one that set the cap: a cap under `:capsule/max-file-bytes` is what was
+      left of the total. The files after it are not read. A file's content is its bytes decoded as UTF-8.
    3. Any path read before that point that cannot be read gives an `:unavailable` anomaly naming the paths, ahead of
       2: a missing file, one that is not a regular file inside the checkout, and a read that fails, times out or
       throws alike, so a failed read is never taken for an absent file.
@@ -83,9 +85,20 @@ being cut: neither phase works on part of a change.
    `catch Exception`, moved unchanged under the new `if`. A `try+` there would hand an ex-info's data map to the
    selector, and a `catch Exception` would no longer catch it.
 9. `release_committed_work_test.clj`: `recorded-files-carry-the-release-when-the-scan-fails-test` is a governed
-   release, which now reads its recorded file from the capsule. The test stubs `capsule-checkout/read-file-head`
+   release, which now reads its recorded file from the capsule. The test stubs `capsule-checkout/read-file-bytes`
    with a read of its checkout, so it spawns no shell and stays a component test; the projects shell test runs the
    real reader.
+10. `gate/git_change.clj`: `capsule-file-bytes`, exposed in gate's interface, is #3394's `capsule-file-head` read
+    with `base64-head` in place of `head -c`. The executors return stdout decoded as UTF-8, where each malformed
+    byte becomes U+FFFD (3 bytes), so the decoded text's length is not the bytes read: a file that is not UTF-8
+    would count up to three times its size, and a read cut inside a character would name the file limit when the
+    total set the cap. `base64-head` writes the bytes `head -c` reads in base64, and the host decodes them, so each
+    limit counts the bytes read. POSIX `sh` has no `pipefail`, so the script passes head's exit status out of the
+    pipe and exits 0 only when head and base64 both did: a head that fails partway is a failed read, not a shorter
+    file. Output that does not decode as base64 is a failed read too. Base64 is a third longer than the bytes, so a
+    16 MiB file is under the 64 MiB capture limit; past that limit the exec fails and the read is refused. `base64`
+    comes with coreutils, which every task image's Dockerfile installs. In an image without it the read fails, and
+    the phase refuses the change.
 
 The review and release parts come from #3275 (feat/governed-phases-capsule-checkout). #3275's whole-file reader
 (`gate/capsule-file-text`, an unbounded `cat`) is replaced by #3394's bounded reader. #3275 drops its copies when it
@@ -100,7 +113,7 @@ merges main.
       the action defaults to `:modify`.
    3. "abcde" is over the cap: an `:exhausted` anomaly with
       `{:limit :capsule/max-file-bytes :paths ["src/big.clj"] :max-bytes 4}` and the catalog message. "ééé" is 3
-      characters and 6 bytes, so it is over the cap too.
+      characters and 6 bytes, so it is over the cap too, though its first 5 bytes decode to 3 characters.
    4. A path the read cannot serve: an `:unavailable` anomaly naming it, checked before the cap.
    5. `test-a-read-that-fails-is-refused-not-taken-for-a-missing-file`, with the real capped read: a capsule exec
       that fails or times out (`{:ok? false}`), exits nonzero for the file, or throws gives an `:unavailable`
@@ -117,6 +130,12 @@ merges main.
       answers its `head -c N` from a map: after 4 and 2 bytes use up a 6-byte total, an empty file is taken, and the
       reads asked for 5, 3 and 1 bytes, so a read at 0 bytes is `head -c 1`. A one-byte file in its place is refused
       with `:limit :capsule/max-total-bytes`.
+   9. `test-a-limit-counts-the-bytes-read-not-their-decoded-text`: with a 6-byte file cap and a 6-byte total, "ab"
+      then "ééé" stop at "ééé" with `:limit :capsule/max-total-bytes`. The second read asked for 4 bytes, so its 5
+      bytes end inside a character and decode to 7 bytes, more than the file cap. With a 4-byte file cap and a
+      6-byte total, two files of three 0xFF bytes are taken: each decodes to 9 bytes, but counts 3.
+   10. `gate/git_change_test`, `test-a-capsule-byte-read-gives-the-bytes-base64-carried`, with a stubbed exec:
+       base64 wrapped over two lines gives the bytes it encodes, and output that is not base64 gives nil.
 2. `capsule_reads_config_test`: the shipped file has all three keys, each a positive whole number, and they are the
    ones loaded. For each key: missing, 0, -1, 1.5, a string and nil are refused, the other two keys set; a value of
    `Integer/MAX_VALUE` is taken, and one more and `Long/MAX_VALUE` are refused.
@@ -128,7 +147,8 @@ merges main.
       and the file the agent created, with their actions, and a deletion is empty. Names the shell would split or
       read as an option, and a link inside the checkout, are read whole. A link out of the checkout and a missing
       file are refused as `:unavailable`, naming them. Under a 6-byte cap a 7-byte file is refused as `:exhausted`
-      and a 6-byte one is read whole.
+      and a 6-byte one is read whole. Four bytes that are not UTF-8 (`ff fe 00 61`) under a 4-byte cap are read
+      whole: the real script's base64 output decodes to the bytes on disk.
    2. `test-a-governed-review-reads-the-implement-artifact-from-the-capsule`: a paths-only artifact gives the
       capsule's files, with or without a host worktree path. With no recorded paths and no files, or an empty
       carried `:code/files` in each of the four places, the answer is `:not-found`, and the host git-status reads
@@ -141,6 +161,8 @@ merges main.
       capsule's files, a host run's the host worktree's. A file over the cap throws
       `{:limit :capsule/max-file-bytes :paths ["src/new.clj"] :max-bytes 6}`, and a recorded file the capsule no
       longer holds `{:paths ["src/new.clj"]}`, so no release is built.
+   5. `test-a-read-whose-head-fails-is-refused-not-taken-as-a-shorter-file`: a `head` first on the PATH writes two
+      bytes, then exits 1. The read is refused as `:unavailable`, naming the file.
 5. Mutants, each applied in memory and run against the tests in items 1 to 4:
    1. M1, review reads the host in a governed run.
    2. M2, review keeps the host git-status fallbacks.
@@ -150,27 +172,33 @@ merges main.
    6. M6, unread paths are not refused (a partial change).
    7. M7a, the cap check is inclusive.
    8. M7b, the cap is not checked.
-   9. M7c, the cap is counted in characters, not bytes.
+   9. M7c, the cap is counted in the decoded text's characters, not the bytes read.
    10. M8, release reads the host in a governed run.
    11. M9, the limits have no upper bound.
    12. M10, the file count is not checked.
    13. M11, the total is not checked: each file is read at the file cap.
    14. M12, reading goes on past the file that stops the change.
-   15. M13, a file past the file cap is named as past the total.
+   15. M13, every file past its cap is named as past the file cap.
    16. M14, a read asks for at least one byte when the total is used up.
+   17. M15, the limit named is chosen by the decoded text's UTF-8 length, as before Changes 10.
+   18. M16, the bytes read are counted as their decoded text's UTF-8 length.
+   19. M17, head's exit status is not checked: only base64's counts.
+   20. M18, output that is not base64 is taken as an empty file.
 6. With the release, review, task-base and implement suites listed in the results.
 7. stratum-lint on the changed files (`bb lint:stratum-files`), whose autofix runs in place. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (15 namespaces): 184 tests, 821 assertions, 0 failures, 0 errors.
-2. Each test's fastest of three runs in one JVM: the new component tests take 0.1–2.5 ms. The four new
-   shell tests take 187–397 ms, so they sit in `projects/miniforge/test`. The changed release test,
-   `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 296.9 ms in this run, 79–92 ms in
-   earlier ones on a less loaded host; `governed-success-release-scans-the-capsule-checkout-test` beside it, which
-   this PR does not change, takes 107.2 ms. The change adds no shell to it: its capsule read is stubbed.
-3. Mutants: all 16 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
-   M4 4, M5 6, M6 12, M7a 19, M7b 12, M7c 1, M8 3, M9 6, M10 4, M11 7, M12 1, M13 4, M14 3.
+1. The listed suites with the new tests (16 namespaces): 202 tests, 869 assertions, 0 failures, 0 errors.
+2. Each test's fastest of three runs in one JVM: the new component tests take 0.0–1.8 ms. The five new
+   shell tests take 193–588 ms. Each spawns a shell per read, so they sit in `projects/miniforge/test`.
+   The changed release test, `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 84.5 ms in
+   this run, 79–92 ms in earlier ones on a less loaded host; `governed-success-release-scans-the-capsule-checkout-test`
+   beside it, which this PR does not change, takes 82.9 ms. The change adds no shell to it: its capsule read
+   is stubbed.
+3. Mutants: all 20 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
+   M4 4, M5 6, M6 13, M7a 21, M7b 13, M7c 2, M8 3, M9 6, M10 4, M11 9, M12 1, M13 4, M14 3, M15 1, M16 2, M17 1,
+   M18 1.
 4. stratum-lint: no finding. Its autofix put `past-limit` in Layer 1 and `rehydrate-files` in Layer 2 of
    `capsule_checkout.clj`, both new in this PR. clj-kondo: no error or warning.
 
@@ -189,6 +217,14 @@ Known limits:
    change past them stops at review instead of being cut.
 2. Implement's collection of the capsule's files (`file-artifacts/read-file-via-executor`) still reads each file with
    `cat`, bounded only by the 64 MiB `subprocess/max-captured-bytes` capture. That read is outside this PR.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix a Copilot review finding on this PR's own change.
+
+The PR was at 502 reportable lines before thread 5059102675. That thread found that the limits counted the decoded
+text, not the bytes read. Changes 10 and the tests in Testing Plan 1.9, 1.10, 4.1 and 4.5 fix it, which takes the PR
+past 600. They change this PR's own reader, so they stay in it.
 
 ## Related Issues/PRs
 

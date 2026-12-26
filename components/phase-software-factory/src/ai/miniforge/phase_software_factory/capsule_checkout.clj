@@ -72,10 +72,17 @@
                            :execution/capsule-workdir workdir}
                           path max-bytes))
 
-(defn- ^{:stratum 0} byte-count
-  "The number of bytes `text` takes in UTF-8."
-  [^String text]
-  (alength (.getBytes text StandardCharsets/UTF_8)))
+(defn ^{:stratum 0} read-file-bytes
+  "`read-file-head`'s read as the bytes `path` holds
+   (`gate/capsule-file-bytes`), so a limit counts the bytes read, not the
+   UTF-8 of their decoded text: a malformed byte decodes to U+FFFD, three
+   bytes."
+  [{:keys [execute-fn executor env-id workdir]} path max-bytes]
+  (gate/capsule-file-bytes {:execution/execute-fn      execute-fn
+                            :execution/executor        executor
+                            :execution/environment-id  env-id
+                            :execution/capsule-workdir workdir}
+                           path max-bytes))
 
 (defn- ^{:stratum 0} quoted-paths
   "`paths` as a message names them: each printed, comma-separated."
@@ -112,7 +119,7 @@
 
 (defn ^{:stratum 2} rehydrate-files
   "`agent/rehydrate-files` for a governed run: the `:code/files` entries for
-   `paths`, read from the `capsule` checkout with `read-file-head`, each
+   `paths`, read from the `capsule` checkout with `read-file-bytes`, each
    with its action from `actions` (parallel to `paths`, default :modify). A
    deletion carries empty content and is not read. The change is read
    whole or refused, within capsule-reads.edn's limits, which keep files
@@ -120,11 +127,12 @@
    1. More paths than :capsule/max-files: an :exhausted anomaly naming the
       limit under :limit, before any file is read.
    2. Each file is read at the smaller of :capsule/max-file-bytes and what
-      is left of :capsule/max-total-bytes, counted in UTF-8 bytes. The
-      first file past either stops the reading with an :exhausted anomaly
-      naming the limit under :limit, its value under :max-bytes and the
-      file under :paths. The files after it are not read.
-   3. A path `read-file-head` cannot read, before that point: an
+      is left of :capsule/max-total-bytes, counted in the bytes read. The
+      first file past that cap stops the reading with an :exhausted
+      anomaly naming the limit that set the cap under :limit, its value
+      under :max-bytes and the file under :paths. The files after it are
+      not read.
+   3. A path `read-file-bytes` cannot read, before that point: an
       :unavailable anomaly naming the paths under :paths, ahead of 2.
    A phase that judged or released the rest, or part of a file, would pass
    a change it has not seen whole."
@@ -134,17 +142,20 @@
         read-entry     (fn [{:keys [left] :as acc} path]
                          (let [action (get action-by-path path :modify)
                                cap    (min max-file-bytes left)
-                               text   (when-not (= :delete action) (read-file-head capsule path cap))
-                               n      (some-> text byte-count)]
+                               bytes  (when-not (= :delete action) (read-file-bytes capsule path cap))
+                               n      (when bytes (alength ^bytes bytes))]
                            (cond
                              (= :delete action) (update acc :entries conj {:path path :content "" :action action})
-                             (nil? text)        (update acc :unread conj path)
+                             (nil? bytes)       (update acc :unread conj path)
+                             ;; A cap under the file cap is what was left of the total.
                              (< cap n)          (reduced (assoc acc :refusal
-                                                                (if (< max-file-bytes n)
-                                                                  (past-limit :capsule/max-file-bytes path max-file-bytes)
-                                                                  (past-limit :capsule/max-total-bytes path max-total-bytes))))
+                                                                (if (< cap max-file-bytes)
+                                                                  (past-limit :capsule/max-total-bytes path max-total-bytes)
+                                                                  (past-limit :capsule/max-file-bytes path max-file-bytes))))
                              :else              (-> acc
-                                                    (update :entries conj {:path path :content text :action action})
+                                                    (update :entries conj
+                                                            {:path path :action action
+                                                             :content (String. ^bytes bytes StandardCharsets/UTF_8)})
                                                     (update :left - n)))))]
     (if (< max-files (count paths))
       (anomaly/anomaly :exhausted

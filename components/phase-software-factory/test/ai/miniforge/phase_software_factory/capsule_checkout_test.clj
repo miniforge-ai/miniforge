@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.capsule-checkout-test
   "A governed run reads implement's files from the capsule's checkout, each
-   cut to a byte cap. The capsule's capped read (`gate/capsule-file-head`)
-   is stubbed with one that reads a map, as `head -c` would; its shell is
-   covered by the gate's tests and `capsule_checkout_shell_integration_test`."
+   cut to a byte cap. The capsule's capped reads (`gate/capsule-file-head`
+   and `gate/capsule-file-bytes`) are stubbed with ones that read a map, as
+   `head -c` would; their shell is covered by the gate's tests and
+   `capsule_checkout_shell_integration_test`."
   (:require
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.gate.interface :as gate]
@@ -28,7 +29,10 @@
    [ai.miniforge.phase-software-factory.capsule-reads-config :as capsule-reads]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.messages :as messages]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.nio.charset StandardCharsets)
+   (java.util Arrays Base64)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,16 +47,30 @@
    :execution/capsule-workdir "/workspace"})
 
 (defn- ^{:stratum 0} with-capsule-files
-  "Call `f` with `gate/capsule-file-head` reading `files` ({path content})
-   as `head -c` of the cap and one byte would, and an atom of the caps it
-   was called with."
+  "Call `f` with `gate/capsule-file-head` and `gate/capsule-file-bytes`
+   reading `files` ({path content}, a string or bytes) as `head -c` of the
+   cap and one byte would, and an atom of the caps they were called with."
   [files f]
   (let [caps (atom [])]
-    (with-redefs [gate/capsule-file-head (fn [_ctx path max-bytes]
-                                           (swap! caps conj max-bytes)
-                                           (when-let [text (get files path)]
-                                             (subs text 0 (min (count text) (inc max-bytes)))))]
+    (with-redefs [gate/capsule-file-head  (fn [_ctx path max-bytes]
+                                            (swap! caps conj max-bytes)
+                                            (when-let [text (get files path)]
+                                              (subs text 0 (min (count text) (inc max-bytes)))))
+                  gate/capsule-file-bytes (fn [_ctx path max-bytes]
+                                            (swap! caps conj max-bytes)
+                                            (when-let [content (get files path)]
+                                              (let [^bytes b (if (string? content)
+                                                               (.getBytes ^String content StandardCharsets/UTF_8)
+                                                               content)]
+                                                (Arrays/copyOf b (int (min (alength b) (inc max-bytes)))))))]
       (f caps))))
+
+(defn- ^{:stratum 0} b64
+  "The first `n` bytes of `text`'s UTF-8 in base64, as `gate/capsule-file-bytes`
+   gets them from the capsule."
+  [^String text n]
+  (let [b (.getBytes text StandardCharsets/UTF_8)]
+    (.encodeToString (Base64/getEncoder) (Arrays/copyOf b (int (min (alength b) n))))))
 
 (defn- ^{:stratum 0} repeated
   "`n` copies of the character `c`, as a string."
@@ -149,11 +167,11 @@
               (name outcome)))))
     (testing "given the same read answered → the file, so the refusals above are the exec's"
       (is (= [{:path "src/a.clj" :content "abc" :action :modify}]
-             (rehydrate (fn [& _] {:ok? true :data {:exit-code 0 :stdout "abc"}})))))))
+             (rehydrate (fn [& _] {:ok? true :data {:exit-code 0 :stdout (b64 "abc" 3)}})))))))
 
 (deftest ^{:stratum 1} test-a-change-past-the-file-count-is-refused-before-any-read
   (let [calls  (atom 0)
-        exec   (fn [& _] (swap! calls inc) {:ok? true :data {:exit-code 0 :stdout "ab"}})
+        exec   (fn [& _] (swap! calls inc) {:ok? true :data {:exit-code 0 :stdout (b64 "ab" 2)}})
         target (sut/capsule-target (assoc stubbed-ctx :execution/execute-fn exec) "/host/worktree")]
     (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-files 2)]
       (testing "given one path more than :capsule/max-files → refused, naming the limit; the capsule not run"
@@ -191,10 +209,9 @@
         ;; The real capped read runs; this exec answers its `head -c N` as
         ;; the shell would, from `files`, and records each N.
         exec   (fn [_executor _env-id command _opts]
-                 (let [[_ path n] (re-find #"'([^']*)' '(\d+)'$" command)
-                       text       (get files path)]
+                 (let [[_ path n] (re-find #"'([^']*)' '(\d+)'$" command)]
                    (swap! asked conj n)
-                   {:ok? true :data {:exit-code 0 :stdout (subs text 0 (min (count text) (parse-long n)))}}))
+                   {:ok? true :data {:exit-code 0 :stdout (b64 (get files path) (parse-long n))}}))
         target (sut/capsule-target (assoc stubbed-ctx :execution/execute-fn exec) "/host/worktree")
         limits (assoc capsule-reads/reads :capsule/max-file-bytes 4 :capsule/max-total-bytes 6)]
     (with-redefs [capsule-reads/reads limits]
@@ -207,3 +224,22 @@
           (is (= [:exhausted {:limit :capsule/max-total-bytes :paths ["one.clj"] :max-bytes 6}]
                  [(:anomaly/type refusal) (:anomaly/data refusal)]))
           (is (= ["5" "3" "1"] @asked)))))))
+
+(deftest ^{:stratum 1} test-a-limit-counts-the-bytes-read-not-their-decoded-text
+  (let [target (sut/capsule-target stubbed-ctx "/host/worktree")
+        ff     (byte-array 3 (byte -1))
+        limits #(assoc capsule-reads/reads :capsule/max-file-bytes %1 :capsule/max-total-bytes %2)]
+    (testing "given a read cut inside a character by what is left of the total → refused past the total"
+      (with-redefs [capsule-reads/reads (limits 6 6)]
+        (with-capsule-files {"a.clj" "ab" "w.clj" "\u00e9\u00e9\u00e9"}
+          (fn [caps]
+            (let [refusal (sut/rehydrate-files target ["a.clj" "w.clj"] nil)]
+              (is (= [:exhausted {:limit :capsule/max-total-bytes :paths ["w.clj"] :max-bytes 6}]
+                     [(:anomaly/type refusal) (:anomaly/data refusal)]))
+              (is (= [6 4] @caps)))))))
+    (testing "given files of bytes that are not UTF-8, within both limits → taken, each counted at its length"
+      (with-redefs [capsule-reads/reads (limits 4 6)]
+        (with-capsule-files {"x.bin" ff "y.bin" ff}
+          (fn [_]
+            (is (= ["\ufffd\ufffd\ufffd" "\ufffd\ufffd\ufffd"]
+                   (mapv :content (sut/rehydrate-files target ["x.bin" "y.bin"] nil))))))))))

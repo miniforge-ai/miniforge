@@ -132,7 +132,29 @@
           (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-file-bytes 6)]
             (is (= [:exhausted ["src/new.clj"]]
                    ((juxt :anomaly/type (comp :paths :anomaly/data)) (sut/rehydrate-files target ["src/new.clj"] nil))))
-            (is (= ["edited"] (mapv :content (sut/rehydrate-files target ["src/a.clj"] nil))))))))))
+            (is (= ["edited"] (mapv :content (sut/rehydrate-files target ["src/a.clj"] nil))))))
+        (testing "given bytes that are not UTF-8, at the cap → read whole, counted at their length"
+          (let [raw (byte-array [-1 -2 0 97])]
+            (fs/write-bytes (fs/path capsule "src/bin.dat") raw)
+            (with-redefs [capsule-reads/reads (assoc capsule-reads/reads :capsule/max-file-bytes 4)]
+              (is (= [(String. raw "UTF-8")] (mapv :content (sut/rehydrate-files target ["src/bin.dat"] nil)))))))))))
+
+(deftest ^{:stratum 2} test-a-read-whose-head-fails-is-refused-not-taken-as-a-shorter-file
+  (with-checkouts
+    (fn [host capsule]
+      (let [bin (str (fs/create-temp-dir {:prefix "failing-head-"}))]
+        (try+
+          (spit (str bin "/head") "#!/bin/sh\nprintf ed\nexit 1\n")
+          (fs/set-posix-file-permissions (str bin "/head") "rwx------")
+          (let [run    (local-sh (atom []))
+                ;; `bin`'s head comes first on the PATH the capsule's script runs with.
+                exec   (fn [executor env-id command opts]
+                         (run executor env-id (str "PATH='" bin "':\"$PATH\"; " command) opts))
+                target (sut/capsule-target (assoc (governed-ctx host capsule (atom [])) :execution/execute-fn exec) host)]
+            (testing "given a head that writes part of the file, then fails → refused, naming the file"
+              (is (= [:unavailable ["src/a.clj"]]
+                     ((juxt :anomaly/type (comp :paths :anomaly/data)) (sut/rehydrate-files target ["src/a.clj"] nil))))))
+          (finally (fs/delete-tree bin)))))))
 
 (deftest ^{:stratum 2} test-a-governed-review-reads-the-implement-artifact-from-the-capsule
   (with-checkouts

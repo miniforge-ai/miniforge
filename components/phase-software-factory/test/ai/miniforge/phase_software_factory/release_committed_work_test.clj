@@ -322,8 +322,8 @@
         (spit (io/file dir "a.clj") "(ns a)")
         ;; The capsule's read of the recorded file is a slurp of the checkout
         ;; here; the projects shell test runs the real reader.
-        (with-redefs [capsule-checkout/read-file-head (fn [{:keys [workdir]} path _max-bytes]
-                                                        (slurp (io/file workdir path)))]
+        (with-redefs [capsule-checkout/read-file-bytes (fn [{:keys [workdir]} path _max-bytes]
+                                                         (fs/read-all-bytes (io/file workdir path)))]
           (let [{:keys [prepared]} (enter-release
                                     (assoc-in (capsule-ctx dir some-sha failing-diff)
                                               [:execution/phase-results :implement :artifact]
