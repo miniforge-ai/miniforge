@@ -54,6 +54,12 @@
   [workflow opts]
   (time-limit/with-run-time-limit workflow opts (clock/now-ms)))
 
+(defn ^{:stratum 0} longest-limit-seconds
+  "The longest time limit, in seconds, a run starting now can have: its
+   deadline in epoch milliseconds must fit in a long."
+  []
+  (time-limit/longest-limit-seconds (clock/now-ms)))
+
 (def ^{:stratum 0} capsule-deadline-ms
   "The :deadline-ms for a capsule acquired now for a run with this
    :run-time-limit; nil without one. Throws the run's
@@ -62,9 +68,10 @@
 
 (def ^{:stratum 0} call-before-deadline
   "[(f) nil] for F, a capsule acquisition run before the run has a
-   context, or [nil timeout] when the run's deadline passed before or
-   during it: F threw the run's timeout, or threw another anomaly after
-   the deadline. Args: [run-limit f]."
+   context, or [result timeout] when the run's deadline passed before or
+   during it: result is what F returned after the deadline, for the
+   caller to release, or nil when F threw the run's timeout or another
+   anomaly after the deadline. Args: [run-limit f]."
   outcome/call-before-deadline)
 
 (def ^{:stratum 0} acquisition-timeout
