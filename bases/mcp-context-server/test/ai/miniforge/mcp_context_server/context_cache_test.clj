@@ -262,8 +262,8 @@
           (swap! cache/cache-state assoc :source-root dir)
           (let [result (cache/handle-context-read {"path" file-path})]
             (is (= "filesystem content" (get-in result [:content 0 :text])))
-            ;; Verify it was cached, under its path from the source root
-            (is (= {"uncached.txt" "filesystem content"} (:files @cache/cache-state)))
+            ;; Verify it was cached
+            (is (= "filesystem content" (get-in @cache/cache-state [:files file-path])))
             ;; Verify miss was recorded
             (is (= 1 (count (:misses @cache/cache-state))))
             (is (= "context_read" (:tool (first (:misses @cache/cache-state)))))))))))

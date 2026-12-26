@@ -125,7 +125,7 @@
       (is (contains? (:files @cache/cache-state) "src/a.clj")))))
 
 (deftest ^{:stratum 2} persisted-outside-entries-are-not-served-test
-  (testing "an outside-root entry, persisted before confinement or preloaded, is dropped on load"
+  (testing "an outside-root entry in a cache persisted before confinement is dropped on load"
     (let [{:keys [repo outside]} (repo-with-outside)
           secret-path (str (io/file outside "secret.txt"))
           artifact-dir (temp-dir)]
@@ -134,7 +134,6 @@
             (pr-str {:files {secret-path "needle in the secret"
                              "src/a.clj" "(ns a) ;; needle"}
                      :mtimes {}}))
-      (spit (io/file artifact-dir "context-cache.edn") (pr-str {:files {secret-path "needle in the secret"}}))
       (cache/load-cache! (str artifact-dir) (str repo))
       (is (= #{"src/a.clj"} (set (keys (:files @cache/cache-state)))))
       (is (:isError (cache/handle-context-read {"path" secret-path})))

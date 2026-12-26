@@ -43,11 +43,11 @@ found the parenthesis, retyped the file, and left out a closing one elsewhere.
 | File | Change |
 |------|--------|
 | `mcp_context_server/context_cache.clj` | `handle-context-edit`. `with-write-target` holds the path check and the error response that `handle-context-write` had, and both use it. |
-| `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, and `utf-8-content`. `cached-key` follows the worktree's symlinks before the source root's. `record-names!` keeps the names a path has from both. `named-files` lists the cached files under every name, for a glob. `still-current` says which saved entries a new phase keeps. |
-| `context_cache/state.clj` | `cache-key`: the one name the cache has for a file, whatever spelling of its path a call uses. Reads, writes, searches and the loaded cache go through it. `record-name!` keeps the symlinks a file was reached by, and the saved cache holds them for the next phase. |
-| `context_cache/search.clj` | A search of one file that was not cached names that file (`rg -H`). A search or listing by glob matches a cached file by its symlinks too. |
+| `context_cache/read_write.clj` | `write-through!`, the write and cache update both handlers share, and `utf-8-content`. |
+| `context_cache/state.clj` | Two docstrings name the new tool. |
+| `context_cache/search.clj` | A search of one file that was not cached names that file (`rg -H`). |
 | `context_cache/text.clj` | `count-occurrences`. |
-| `tool-registry.edn`, `messages/en-US.edn`, `server.clj` | The tool's definition, its answers and its registration. The server learns the worktree before it loads the cache, so that the worktree's links count then too. |
+| `tool-registry.edn`, `messages/en-US.edn`, `server.clj` | The tool's definition, its answers and its registration. |
 | `agent/tool-policy.edn` | Each role that has `context_write` has `context_edit`. The hook checks its path the same way, and OpenCode maps it to the same permission. |
 | `agent/tool_policy.clj` | Codex sessions do not get it, for the reason they do not get `context_write`. |
 | `artifact_session/cli_config.clj` | Sessions are offered it. |
@@ -62,26 +62,15 @@ The edit writes nothing, and says why, when:
 3. The path leads out of the worktree.
 4. The new text is the same as the old.
 
-The cache kept text under the path as the caller wrote it. When the server reads
-one checkout and writes another, a change made as `./a.clj`, or by absolute
-path, left the text cached for `a.clj` as it was, and the next edit would copy
-from it (found by Copilot).
-
-One name per file must not hide a symlink. With `link.clj -> real.txt`, a read of
-`link.clj` is cached as `real.txt`, and a search limited to `*.clj` has to find
-it. A symlink that only the worktree has does not resolve in the source root, so
-a read of it after an edit looks where the worktree's link leads. Every link a
-file was read, searched or changed through is a name a glob can match, whichever
-checkout has the link (found by Copilot).
-
-The next phase drops a saved entry whose path has become a symlink. Its old text
-would otherwise pass for the text of the file the symlink leads to. It also drops
-one that a preloaded path reaches in the worktree, because the preloaded text is
-newer. A dropped file is read again when needed (found by Copilot).
+The cache keeps a file's text under each path it was read by. A change made as
+`./a.clj`, by absolute path or through a symlink left the text cached for `a.clj`
+as it was, and the next edit would copy from it (found by Copilot).
+`write-through!` therefore updates every cached path that leads to the changed
+file.
 
 A search of one file printed its line number as the path and dropped the text,
-because ripgrep names no file when it is given only one. The test for the cache
-name found this.
+because ripgrep names no file when it is given only one. A test for the cached
+paths found this.
 
 ## Known limits
 
@@ -93,32 +82,35 @@ name found this.
 3. Under Cursor, which has no per-call hook, `context_write` can already change
    the session's own config files (#2936). `context_edit` reaches the same
    files and no others.
-4. A search runs ripgrep on the source root when the cached files hold no match.
-   When the worktree is another checkout, a search for text a change removed
-   finds it there. `context_write` has this on main too. Claude and Cursor
-   sessions on the host still start the server that way. The branch
-   `fix/claude-context-reads-worktree` starts it on the worktree for them too,
-   and the search then reads the changed files.
+4. On main, a Claude or Cursor session on the host starts a server that reads
+   the source root and writes the worktree. There, a changed file shows its old
+   text when it is read by a name the session has not used before, as after
+   `context_write` on main. The branch `fix/claude-context-reads-worktree`
+   starts the server on the worktree for every backend, and this PR merges after
+   it. An earlier version of this PR handled links that exist in only one of the
+   two checkouts. That code is removed: with one checkout those cases do not
+   arise.
 
 ## Testing Plan
 
 1. `context_edit_test`: an edit changes only its place, in a file with CRLF
-   lines, text outside ASCII and no final newline. A read or a search after it
-   returns the new text, for five spellings of the path and through symlinks. A
-   glob that matches only a symlink finds its file, in the next phase as well.
-   Each refusal above leaves the file as it was. A file replaced by a symlink
-   between phases, and text preloaded through one, read as the current text.
+   lines, text outside ASCII and no final newline. After an edit made by any of
+   five names of a file, one of them a symlink, a read and a search by each name
+   return the new text. So does a read when the source root is another checkout.
+   A file that another program changes after the edit is read again. Each
+   refusal above leaves the file as it was.
 2. `tool_policy_test`, `artifact_session_test`, `claude_hook_settings_test`,
    `hook_eval_test` and `codex_session_integration_test`: the reviewer and
    Codex sessions do not get the tool, and the hook refuses a protected path.
-3. These, the implementer's tests and the context server's other tests pass
-   under Babashka: 228 tests, 1300 assertions in the last run. CI runs them on
-   the JVM.
-4. Forty-four breakages: 42 fail a test. One, accepting an empty
-   `old_string`, makes the test run loop without end. One, removing the
-   OpenCode mapping, changes nothing, because `context_write` grants the same
-   permission. Seven more for link names, and seven for loading the cache, each
-   fail a test.
+3. Under Babashka the context server's tests pass (69 tests, 297 assertions), and
+   so do the agent's session, policy and implementer tests with `hook_eval_test`
+   (262 tests, 1452 assertions), except one. It is in
+   `artifact_session_error_test`, which this PR does not change, and it fails
+   there on main's code too. CI runs all of them on the JVM.
+4. Twenty-two breakages: 21 fail a test. Ten are in `write-through!` and the
+   search, and twelve in the edit's checks, its registration and the roles that
+   get it. One, accepting an empty `old_string`, makes the test run loop without
+   end.
 5. Not yet checked: whether an implementer picks the tool in a real run. The
    next dogfood run shows it.
 
