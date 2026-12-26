@@ -39,6 +39,9 @@ Now:
    bound. An interrupted caller gets an `:unavailable` anomaly, with its
    interrupt flag set again. Each names the path, from a catalog text,
    and `resolve-token` returns it as it does an invalid profile's.
+   Lookups of a path while its read runs wait on that read and start no
+   other (`shared-read`). `config/config/profile.edn` is checked
+   against a Malli schema, `profile-settings/Settings`, when first read.
 
 ## Motivation
 
@@ -56,12 +59,15 @@ is read, so a set override still wins first.
 
 | File | Change |
 |------|--------|
-| `config/profile.clj` | `validate-profile` checks each token; its errors come from the catalog. New `invalid-profile` builds the anomaly. `load-profile` and `resolve-token` return it. New `token-env` passes over a blank variable. New `read-profile-file` refuses a path that is not a regular file; `load-profile` runs it on a future and waits at most `:read-timeout-ms` (`settings`). |
+| `config/profile.clj` | `validate-profile` checks each token; its errors come from the catalog. New `invalid-profile` builds the anomaly. `load-profile` and `resolve-token` return it. New `token-env` passes over a blank variable. New `read-profile-file` refuses a path that is not a regular file; `load-profile` runs it on a future, shared by the lookups made while it runs (`shared-read`), and waits at most `:read-timeout-ms`. `validate-profile` checks `:identity` and its fields with `some?`. |
+| `config/profile_settings.clj` (new) | `path`, the Malli schema `Settings`, `checked`, and the `settings` delay that reads and checks `profile.edn`. A separate namespace so `profile.clj` stays within three layers. |
 | `config/config/profile.edn` (new) | `{:read-timeout-ms 5000}`. |
 | `config/messages.clj` (new) | The component's system-locale translator, `t`. A separate namespace so `profile.clj` stays within three layers. |
-| `config/config/messages/system.edn` | Nine `:profile/...` texts. |
+| `config/config/messages/system.edn` | Ten `:profile/...` texts. |
+| `config/deps.edn` | `metosin/malli` 0.16.4, the version anomaly already brings. |
 | `config/interface.clj` | The `load-profile` and `resolve-token` docstrings name the three anomaly types. |
-| `profile_test.clj` | Seven new tests. |
+| `profile_test.clj` | Ten new tests. |
+| `profile_settings_test.clj` (new) | The schema's checks. |
 
 ### Behaviour changes
 
@@ -79,7 +85,10 @@ is read, so a set override still wins first.
 5. A profile read still stalled at the bound fails the lookup. The read
    goes on holding its thread until the file system returns, since a
    blocked file read does not end on interrupt; the caller does not
-   wait for it.
+   wait for it. A later lookup of the path waits on that read, up to its
+   own bound, and starts no other, so a stall holds one thread per path.
+6. `{:identity false}`, and `false` for its `:email` or `:name`, fail
+   the profile. A nil or absent value stays optional.
 
 ## Testing Plan
 
@@ -170,6 +179,67 @@ variable passed to gh, 1; gh's variables left as inherited, 1.
 clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes; its
 autofix moved the stand-in and the gh test up one layer, a label and
 position change only.
+
+Copilot's review of 3ae5aced93:
+
+1. Thread 5058330654: each lookup started a new read even while an
+   earlier read of the path was stuck, and a read can ignore
+   `future-cancel`, so lookups during one stall each held a thread.
+   `shared-read` now keeps each read, by path, until its thread ends; a
+   lookup made meanwhile waits on it and starts no other. The timed-out
+   lookup no longer cancels the read, since other lookups may be
+   waiting on it. A lookup after the read ends reads again.
+2. Thread 5058330668: the `:identity`, `:email` and `:name` guards
+   tested truthiness, so `false` passed. They use `some?` now, as
+   `:tokens` does.
+3. Thread 5058330682: `:read-timeout-ms` was checked only for presence,
+   so a nil or text bound reached the timed wait and threw there.
+   `profile-settings/checked` validates `profile.edn` against the Malli
+   schema `Settings` (a whole number of at least 1) when it is first
+   read, and throws an ex-info whose catalog text names the file and
+   the key's error, as `resource/load-config-resource` does for a
+   missing key (config-as-data, dewey 007).
+
+Tests:
+
+1. `test-lookups-during-a-stalled-read-share-it` (new): with a read that
+   goes on waiting when interrupted and a 20 ms bound, two lookups of
+   one path both give `:timeout`, and one read ran.
+2. `test-a-lookup-after-a-read-ends-reads-again` (new): two lookups one
+   after the other read twice.
+3. `test-a-false-identity-or-identity-field-fails-the-profile` (new):
+   `false` for `:identity`, `:email` or `:name` gives that field's
+   error; nil passes.
+4. `profile-settings-test` (new): settings with a positive whole bound
+   are returned. A missing bound, text, zero, a negative number and a
+   fraction each throw, naming the file and `:read-timeout-ms`, with the
+   catalog text.
+5. `test-a-profile-read-that-outlasts-its-bound-gives-a-timeout` and
+   `test-an-interrupted-profile-read-gives-an-anomaly-and-keeps-the-flag`
+   keep their names. Their stand-in read now waits on a promise the test
+   delivers at its end, so its thread ends without a cancel, and the
+   second uses its own path. `test-the-shipped-profile-read-bound-is-positive`,
+   `test-a-profile-path-that-is-not-a-regular-file-is-refused` and the
+   bound test read the bound from `profile-settings/settings`. These are
+   fixture changes only.
+6. Mutants, each must be caught: every lookup starting its own read;
+   a read never removed when its thread ends; the truthiness guards
+   back; `checked` returning any settings.
+
+`profile-test`, `profile-settings-test`, `resource-test` and
+`release-publish-test` ran 44 tests with 176 assertions, 0 failures and
+0 errors. The shared-read test then took 111 ms with a 50 ms bound, so
+its bound went to 20 ms. `profile-test` and `profile-settings-test`
+then ran 30 tests with 100 assertions, 0 failures, and that test took
+56 ms. Each mutant was caught. Every lookup starting its own read: 1
+failure, in `test-lookups-during-a-stalled-read-share-it`. A read never
+removed: 1, in `test-a-lookup-after-a-read-ends-reads-again`. Each of
+the three truthiness guards back: 1 each, in
+`test-a-false-identity-or-identity-field-fails-the-profile`. `checked`
+returning any settings: 24, in
+`test-a-bound-that-is-not-a-positive-whole-number-is-refused`.
+clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+changes no file.
 
 ## Deployment Plan
 

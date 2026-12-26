@@ -77,6 +77,30 @@
     {:valid? (empty? errors)
      :errors errors}))
 
+(def ^{:stratum 0} ^:private profile-reads
+  "Profile reads whose thread has not ended, by path (`shared-read`)."
+  (atom {}))
+
+(defn- ^{:stratum 0} shared-read
+  "The future of the read of KEY that READ! does, shared with every
+   lookup made while its thread runs. READS, an atom of KEY to
+   {:token :read}, holds each read until its thread ends, which removes
+   it. A read stalled in the filesystem, even one that ignores
+   interruption, so holds one thread per KEY however many lookups wait
+   on it, and a lookup after it ends reads again."
+  [reads key read!]
+  (locking reads
+    (if-let [running (get-in @reads [key :read])]
+      @running
+      (let [token (Object.)
+            read  (delay (future
+                           (try (read!)
+                                (finally
+                                  (swap! reads #(cond-> %
+                                                  (identical? token (get-in % [key :token])) (dissoc key)))))))]
+        (swap! reads assoc key {:token token :read read})
+        @read))))
+
 (defn- ^{:stratum 0} read-profile-file
   "Read the profile at PATH: ::absent when nothing is there, ::not-a-file
    when it is not a regular file (a directory, a FIFO, a device), which
@@ -189,19 +213,21 @@
    anomaly when the calling thread is interrupted, with its interrupt
    flag set again.
 
-   The read runs on another thread, so a read stalled in the filesystem
-   holds that thread, not the caller, until the filesystem returns."
+   The read runs on another thread (`shared-read`), so a read stalled in
+   the filesystem holds that thread, not the caller, until the
+   filesystem returns. A lookup of the same path while it runs waits on
+   that read and starts no other; a lookup that gives up leaves it
+   running."
   ([] (load-profile profile-path))
   ([path]
    (let [timeout-ms (:read-timeout-ms @profile-settings/settings)
-         read       (future (read-profile-file path))
+         read       (shared-read profile-reads path #(read-profile-file path))
          profile    (try
                       (deref read timeout-ms ::timeout)
                       (catch InterruptedException _
                         (.interrupt (Thread/currentThread))
                         ::interrupted))
          data       {:profile/path path}]
-     (when (#{::timeout ::interrupted} profile) (future-cancel read))
      (cond
        (= ::absent profile)      nil
        (nil? profile)            nil

@@ -131,6 +131,11 @@
   "A read bound short enough for a test to wait it out."
   50)
 
+(def ^{:stratum 0} ^:private shared-read-ms
+  "A read bound short enough that two lookups waiting it out in turn
+   take well under 100 ms."
+  20)
+
 (def ^{:stratum 0} ^:private fifo-read-ms
   "The read bound for the FIFO case: long enough that the refusal, not
    the bound, answers it, and short enough that a read of the FIFO ends."
@@ -139,10 +144,27 @@
 (def ^{:stratum 0} ^:private profile-name "profile.edn")
 
 (defn- ^{:stratum 0} blocked-read
-  "A stand-in for the profile read that does not return until its thread
-   is interrupted."
-  [_path]
-  @(promise))
+  "A stand-in for the profile read that does not return until RELEASE, a
+   promise, is delivered. A test delivers it when it ends, so the read's
+   thread ends too."
+  [release]
+  (fn [_path] @release))
+
+(def ^{:stratum 0} ^:private read-start-ms
+  "How long a test waits for a stand-in read's thread to start."
+  5000)
+
+(defn- ^{:stratum 0} deaf-read
+  "A stand-in for the profile read, counted in READS and delivering
+   STARTED, that waits for RELEASE and goes on waiting when interrupted,
+   as a read stalled in the filesystem can."
+  [reads started release]
+  (fn [_path]
+    (swap! reads inc)
+    (deliver started true)
+    (loop []
+      (when (= ::interrupted (try @release (catch InterruptedException _ ::interrupted)))
+        (recur)))))
 
 (defn- ^{:stratum 0} bound-to
   "load-profile's settings with a read bound of MS."
@@ -301,28 +323,59 @@
 (deftest ^{:stratum 1} test-a-profile-read-that-outlasts-its-bound-gives-a-timeout
   (testing "given a read that does not return → a :timeout anomaly naming the
             path and the bound, returned near the bound"
-    (with-redefs [profile/read-profile-file blocked-read
-                  profile-settings/settings (bound-to short-read-ms)]
-      (let [path    (str "/stalled/" profile-name)
-            started (System/nanoTime)
-            r       (profile/load-profile path)
-            elapsed (quot (- (System/nanoTime) started) 1000000)]
-        (is (= :timeout (:anomaly/type r)))
-        (is (= {:profile/path path :timeout-ms short-read-ms} (:anomaly/data r)))
-        (is (str/includes? (:anomaly/message r) path))
-        (is (< elapsed (* 20 short-read-ms)) (str elapsed " ms"))))))
+    (let [release (promise)]
+      (with-redefs [profile/read-profile-file (blocked-read release)
+                    profile-settings/settings (bound-to short-read-ms)]
+        (try
+          (let [path    (str "/stalled/" profile-name)
+                started (System/nanoTime)
+                r       (profile/load-profile path)
+                elapsed (quot (- (System/nanoTime) started) 1000000)]
+            (is (= :timeout (:anomaly/type r)))
+            (is (= {:profile/path path :timeout-ms short-read-ms} (:anomaly/data r)))
+            (is (str/includes? (:anomaly/message r) path))
+            (is (< elapsed (* 20 short-read-ms)) (str elapsed " ms")))
+          (finally (deliver release nil)))))))
 
 (deftest ^{:stratum 1} test-an-interrupted-profile-read-gives-an-anomaly-and-keeps-the-flag
   (testing "given an interrupted caller → an :unavailable anomaly naming the
             path, and the thread's interrupt flag set again"
-    (with-redefs [profile/read-profile-file blocked-read]
-      (let [path (str "/stalled/" profile-name)
-            r    (do (.interrupt (Thread/currentThread))
-                     (profile/load-profile path))
-            flag (Thread/interrupted)]
-        (is (true? flag))
-        (is (= :unavailable (:anomaly/type r)))
-        (is (= {:profile/path path} (:anomaly/data r)))))))
+    (let [release (promise)]
+      (with-redefs [profile/read-profile-file (blocked-read release)]
+        (try
+          (let [path (str "/interrupted/" profile-name)
+                r    (do (.interrupt (Thread/currentThread))
+                         (profile/load-profile path))
+                flag (Thread/interrupted)]
+            (is (true? flag))
+            (is (= :unavailable (:anomaly/type r)))
+            (is (= {:profile/path path} (:anomaly/data r))))
+          (finally (deliver release nil)))))))
+
+(deftest ^{:stratum 1} test-lookups-during-a-stalled-read-share-it
+  (testing "given a read that ignores interruption and has not returned → a
+            second lookup of the path waits on that read and starts no
+            other, and both give the timeout"
+    (let [reads   (atom 0)
+          started (promise)
+          release (promise)
+          path    (str "/deaf/" profile-name)]
+      (with-redefs [profile/read-profile-file (deaf-read reads started release)
+                    profile-settings/settings (bound-to shared-read-ms)]
+        (try
+          (is (= [:timeout :timeout] (mapv #(:anomaly/type (profile/load-profile %)) [path path])))
+          (is (deref started read-start-ms false) "the read started")
+          (is (= 1 @reads))
+          (finally (deliver release nil)))))))
+
+(deftest ^{:stratum 1} test-a-lookup-after-a-read-ends-reads-again
+  (testing "given two lookups of a profile, one after the other → two reads,
+            so a lookup never gets an earlier lookup's profile"
+    (let [reads (atom 0)
+          path  (str "/readable/" profile-name)]
+      (with-redefs [profile/read-profile-file (fn [_path] (swap! reads inc) {:tokens {:github "tok"}})]
+        (is (= ["tok" "tok"] (mapv #(get-in (profile/load-profile %) [:tokens :github]) [path path])))
+        (is (= 2 @reads))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
