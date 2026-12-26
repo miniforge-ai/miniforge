@@ -90,7 +90,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} pin-preserves-confirmation-support
+(deftest ^{:stratum 2} test-pin-preserves-confirmation-support
   (doseq [[kind open] (durable-stores)]
     (testing (name kind)
       (let [db (open)
