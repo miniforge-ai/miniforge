@@ -130,6 +130,15 @@
                     (check key data))]
         (with-redefs [caller/request-signature probe]
           (is (= (:material/signature proof) (sign material)))))
+      (let [refusal (anomaly/anomaly :fault "private" {})]
+        (with-redefs [caller/signed-reference-adapter (constantly refusal)
+                      caller/request-signature (fn [& _] (is false "signing after adapter refusal"))]
+          (is (rejected? (sign material))))
+        (with-redefs [caller/request-signature (constantly refusal)
+                      caller/authenticate (fn [& _] (is false "verification after signing refusal"))]
+          (is (rejected? (sign material))))
+        (with-redefs [caller/authenticate (constantly refusal)]
+          (is (rejected? (sign material)))))
       (with-redefs [caller/request-signature (fn [_ _] (is false "invalid request reached signer"))]
         (doseq [bad [(assoc-in material [:material/request :request/target] "/x\n")
                      (assoc material :material/extra 1)
