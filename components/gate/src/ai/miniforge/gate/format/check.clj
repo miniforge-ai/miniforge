@@ -45,7 +45,8 @@
                 :overflowed  :format/overflowed
                 :timed-out   :format/timed-out
                 :interrupted :format/interrupted
-                :not-started :format/not-started}
+                :not-started :format/not-started
+                :killed      :format/killed}
    :unfinished #{:timed-out :interrupted :not-started :overflowed}})
 
 (def ^{:stratum 0} in-place-files-script

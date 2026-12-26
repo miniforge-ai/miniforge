@@ -97,6 +97,59 @@
   [result]
   [(:passed? result) (-> result :errors first :type) (-> result :warnings first :type)])
 
+(def ^{:stratum 0} unrelated-edit
+  "A change to a file the repository-wide stand-in is given and ignores."
+  {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
+
+(def ^{:stratum 0} broken-marker
+  "The file whose presence fails the repository-wide stand-in, which
+   prints the namespace it holds as one a task cannot load."
+  "BROKEN")
+
+(def ^{:stratum 0} missing-namespace
+  "The namespace `broken-marker` holds at a base that fails the check."
+  "version1/interface")
+
+(def ^{:stratum 0} other-missing-namespace
+  "A namespace that differs from `missing-namespace` only in a digit."
+  "version2/interface")
+
+(def ^{:stratum 0} broken-prefix
+  "How the repository-wide stand-in starts the line it prints for
+   `broken-marker`, before the namespace that file holds."
+  "task cli: cannot load ")
+
+(def ^{:stratum 0} worse-marker
+  "A second file whose presence fails the repository-wide stand-in."
+  "WORSE")
+
+(def ^{:stratum 0} worse-line
+  "The line the repository-wide stand-in prints for `worse-marker`."
+  "task lint: WORSE")
+
+(def ^{:stratum 0} killed-marker
+  "A file whose presence makes the repository-wide stand-in SIGKILL
+   itself once it has printed its other lines."
+  "KILLED")
+
+(def ^{:stratum 0} required-file
+  "A namespace file a task the repository-wide stand-in checks requires."
+  "src/narrow.clj")
+
+(def ^{:stratum 0} renamed-file
+  "Where a change moves `required-file`: a path whose extension no
+   declared linter covers."
+  "src/narrow.txt")
+
+(def ^{:stratum 0} killed-exit
+  "The exit code a linter SIGKILL ended reports: 128 plus 9."
+  137)
+
+(def ^{:stratum 0} required-missing-line
+  "The line the repository-wide stand-in prints once `required-file` is
+   gone."
+  "task cli: cannot load narrow")
+
 (defn ^{:stratum 0} host-executor
   "An :execution/execute-fn that runs each command line with sh in its
    :workdir (else DIR), recording [command opts] into CALLS."
@@ -112,6 +165,10 @@
     (is (= :lint-skipped (-> result :warnings first :type)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} broken-line
+  "The line the repository-wide stand-in prints for `missing-namespace`."
+  (str broken-prefix missing-namespace))
 
 (defn ^{:stratum 1} executor-failing
   "`host-executor`, except that every git SUBCOMMAND exits 128."
@@ -206,6 +263,22 @@
                                "exit $status\n")
    "src/narrow.clj"        "(ns narrow)\n"})
 
+(def ^{:stratum 1} repository-base
+  "Base-commit files of a repo that declares a stand-in for a linter of the
+   whole repository, repo.sh, as :scope :repository: it ignores the paths
+   it is given and, like such a linter, prints only what fails: a line of
+   its own while `broken-marker`, or `worse-marker`, is in the tree, and
+   once `required-file` is not. While `killed-marker` is in the tree, it
+   then SIGKILLs itself."
+  {".miniforge/config.edn" (declaration-edn ["sh" "repo.sh"] :scope :repository)
+   "repo.sh"               (str "status=0\n"
+                               "if [ -e " broken-marker " ]; then echo \"" broken-prefix "$(cat " broken-marker ")\"; status=1; fi\n"
+                               "if [ -e " worse-marker " ]; then echo \"" worse-line "\"; status=1; fi\n"
+                               "if [ ! -e " required-file " ]; then echo \"" required-missing-line "\"; status=1; fi\n"
+                               "if [ -e " killed-marker " ]; then kill -9 $$; fi\n"
+                               "exit $status\n")
+   required-file           "(ns narrow)\n"})
+
 (deftest ^{:stratum 1} test-a-capsule-without-the-linter-denies-as-unfinished
   (let [dir   (git-fixture/temp-git-repo
                {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
@@ -253,7 +326,10 @@
         base (git-fixture/head-of dir)]
     (testing "given an over-budget file at the base that the change leaves alone → passes"
       (write! dir {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
-      (is (true? (:passed? (check dir base)))))))
+      (is (true? (:passed? (check dir base)))))
+    (testing "given a change that also deletes that file → passes with no warning: a deleted file is not linted"
+      (.delete (File. ^String dir "src/wide.clj"))
+      (is (= [true nil nil] (outcome (check dir base)))))))
 
 (deftest ^{:stratum 2} test-an-artifact-naming-a-file-is-linted-alone
   (let [dir  (git-fixture/temp-git-repo declared-base)
@@ -352,6 +428,8 @@
     (testing "given a change that moves a finding the base has → passes with a warning"
       (is (= [true nil :lint-base-findings] (outcome result)))
       (is (str/includes? (-> result :warnings first :message) (str "src/debt.clj:3:1: " debt-finding))))
+    (testing "the warning holds what else the linter printed, which can say how to clear the finding"
+      (is (re-find #"linted in \d+ms" (-> result :warnings first :message))))
     (testing "the base export is removed once the check ends"
       (is (empty? (.list (File. ^String tmp)))))))
 
@@ -391,9 +469,10 @@
         base   (git-fixture/head-of dir)
         _      (write! dir {"src/debt.clj" "(ns debt)\n;; killed\nbad\n"})
         result (check dir base)]
-    (testing "given a linter killed after printing only a finding the base has → denied"
+    (testing "given a linter killed after printing only a finding the base has → denied as unfinished"
       (is (= [false :lint-failed nil] (outcome result)))
-      (is (= 137 (-> result :errors first :exit))))))
+      (is (= killed-exit (-> result :errors first :exit)))
+      (is (some? (-> result :errors first :check/unfinished))))))
 
 (deftest ^{:stratum 2} test-a-finding-the-base-reads-through-a-symlink-excuses-nothing
   (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" "(ns debt)\n;; scan\nbad\n"))
@@ -434,3 +513,67 @@
     (testing "given an executor → the base's linter runs through it, in the exported tree"
       (is (= [true nil :lint-base-findings] (outcome result)))
       (is (some (fn [[_ opts]] (str/ends-with? (str (:workdir opts)) "/tree")) @calls)))))
+
+(deftest ^{:stratum 2} test-a-repository-linter-compares-its-whole-report-with-the-base
+  (testing "given a base that already fails the check, and an unrelated edit → passes with a warning"
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace))
+          base   (git-fixture/head-of dir)
+          _      (write! dir unrelated-edit)
+          result (check dir base)]
+      (is (= [true nil :lint-base-findings] (outcome result)))
+      (is (str/includes? (-> result :warnings first :message) broken-line))))
+  (testing "given a base that fails the check two ways, and a change that fixes one → passes with a warning"
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace worse-marker ""))
+          base   (git-fixture/head-of dir)
+          _      (write! dir unrelated-edit)
+          _      (.delete (File. ^String dir ^String worse-marker))
+          result (check dir base)]
+      (is (= [true nil :lint-base-findings] (outcome result)))
+      (is (str/includes? (-> result :warnings first :message) broken-line))
+      (is (not (str/includes? (-> result :warnings first :message) worse-line)))))
+  (testing "given a base that passes the check, and a change that fails it → denied"
+    (let [dir  (git-fixture/temp-git-repo repository-base)
+          base (git-fixture/head-of dir)
+          _    (write! dir (assoc unrelated-edit broken-marker missing-namespace))]
+      (is (= [false :lint-failed nil] (outcome (check dir base))))))
+  (testing "given a base that fails the check, and a change whose failure differs only in a digit → denied"
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace))
+          base   (git-fixture/head-of dir)
+          _      (write! dir (assoc unrelated-edit broken-marker other-missing-namespace))
+          result (check dir base)]
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) other-missing-namespace))))
+  (testing "given a base that fails the check, and a change that fails it one more way → denied for that line only"
+    (let [dir           (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace))
+          base          (git-fixture/head-of dir)
+          _             (write! dir (assoc unrelated-edit worse-marker ""))
+          message       (-> (check dir base) :errors first :message)
+          [shown noted] (str/split message #"The task's base commit fails this check too")]
+      (is (str/includes? shown worse-line))
+      (is (not (str/includes? shown broken-line)))
+      (is (str/includes? noted broken-line)))))
+
+(deftest ^{:stratum 2} test-a-repository-linter-runs-on-deletions-and-a-kill-denies
+  (testing "given a base that passes the check, and a change that only deletes a file a task requires → denied"
+    (let [dir    (git-fixture/temp-git-repo repository-base)
+          base   (git-fixture/head-of dir)
+          _      (.delete (File. ^String dir ^String required-file))
+          result (check dir base)]
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) required-missing-line))))
+  (testing "given a base that passes the check, and a committed rename of a file a task requires to an extension no linter covers → denied"
+    (let [dir    (git-fixture/temp-git-repo repository-base)
+          base   (git-fixture/head-of dir)
+          _      (.delete (File. ^String dir ^String required-file))
+          _      (git-fixture/persist-attempt! dir {renamed-file (get repository-base required-file)})
+          result (check dir base)]
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (str/includes? (-> result :errors first :message) required-missing-line))))
+  (testing "given a check a signal ends in both trees, after the same lines → denied as unfinished"
+    (let [dir    (git-fixture/temp-git-repo (assoc repository-base broken-marker missing-namespace killed-marker ""))
+          base   (git-fixture/head-of dir)
+          _      (write! dir unrelated-edit)
+          result (check dir base)]
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (= killed-exit (-> result :errors first :exit)))
+      (is (some? (-> result :errors first :check/unfinished))))))

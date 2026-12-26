@@ -1,0 +1,13 @@
+;; Opt-in Sandbox service contracts. No executable entry point yet.
+{:paths []
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+        ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
+        ai.miniforge/messages {:local/root "../../components/messages"}
+        ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
+        ai.miniforge/content-hash {:local/root "../../components/content-hash"}
+        ai.miniforge/file-durability {:local/root "../../components/file-durability"}
+        ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
+        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
+        ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}}

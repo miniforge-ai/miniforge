@@ -166,9 +166,11 @@ RUN git config --global user.email "miniforge@miniforge.ai" && \
     git config --global user.name "Miniforge Task Runner" && \
     git config --global init.defaultBranch main
 
-# Pre-download Clojure dependencies cache location
-ENV CLJ_CONFIG=/root/.clojure
-ENV CLJ_CACHE=/root/.clojure/.cpcache
+# A capsule runs as uid 1000 on a read-only root, with HOME a tmpfs at
+# /home/agent. Java and bb take the home directory from /etc/passwd, not
+# HOME, and tools.deps keeps its Maven cache there, so uid 1000's entry
+# (the base image's `ubuntu`) must name it too.
+RUN usermod --home /home/agent "$(id -nu 1000)"
 
 # Create workspace directory
 RUN mkdir -p /workspace
@@ -177,9 +179,11 @@ WORKDIR /workspace
 # Default command: keep container alive for exec
 CMD ["sh", "-c", "trap 'exit 0' TERM; sleep infinity & wait"]
 
-# Health check
+# Health check: the keep-alive is PID 1. miniforge starts it as `sleep`,
+# `sleep infinity` or, under a time limit, `sleep <seconds>`; this image's
+# own CMD starts it as `sh`, which exits when its sleep does.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD pgrep -f "sleep infinity" > /dev/null || exit 1
+    CMD grep -qx -e sleep -e sh /proc/1/comm || exit 1
 
 # Labels
 LABEL maintainer="miniforge@miniforge.ai"

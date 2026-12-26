@@ -50,10 +50,13 @@ found outside the change without opening the review artifact.
 
 - The committed PR doc, whenever the release opens a PR or reuses an unmerged one: `step-generate-pr-doc` renders
   `format-review-decision`.
-- The PR body, when the releaser agent produces no usable body (the fallback metadata or `step-update-pr-body`).
+- The PR body, on both release paths. The fallback metadata's body renders `format-review-summary`. The releaser
+  agent's prompt and schema do not ask for `:release/pr-body`, so its output normally has none and `step-update-pr-body`
+  posts `render-pr-body-fallback`: the agent's description, then a review section from `format-review-decision`.
 
-A PR body written by the releaser agent has no review section, and that is unchanged. On those PRs the findings
-appear only in the PR doc, the same way known issues do today.
+Correction (2026-12-26): this section first said a body written by the releaser agent has no review section. That
+was wrong; the follow-up PR `2026-12-26-claude-gracious-einstein-xk1nba-agent-body-findings.md` traces the path and
+pins it with a test.
 
 ### Behavior change
 
@@ -93,8 +96,7 @@ file should show it in that PR's doc.
 
 - #2719: reviewer judges every file a task changes (option (a)).
 - #1037, #1039: the scope-bound verdict, unchanged here.
-- Follow-up candidates: add the review findings to the releaser agent's PR body. Separately, a reviewer reply of
-  `:approved` that lists a `:blocking` issue still approves.
+- Follow-up candidate: a reviewer reply of `:approved` that lists a `:blocking` issue still approves.
 
 ## Checklist
 

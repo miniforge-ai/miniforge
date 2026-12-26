@@ -61,3 +61,9 @@
     "Read the durable physical store identity, initializing it only when requested.")
   (probe-pinned! [store]
     "Force a bounded write in the store root without adding a ledger entry."))
+
+(defprotocol ^{:stratum 0} ReplaceEntry
+  (replace-entry! [store key expected entry]
+    "Replace an existing record only if both its value and revision still
+     match the entire read-entry result under the write lock. Return the
+     new revision as for write-entry!, or a conflict on any mismatch."))
