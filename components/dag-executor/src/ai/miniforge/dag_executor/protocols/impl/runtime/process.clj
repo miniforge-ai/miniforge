@@ -52,6 +52,10 @@
 
 (def ^{:stratum 0} cancel-drain! subprocess/cancel-drain!)
 
+(def ^{:stratum 0} drain-until-exit subprocess/drain-until-exit)
+
+(def ^{:stratum 0} cancel-poll! subprocess/cancel-poll!)
+
 (def ^{:stratum 0} output-limit-exit-code subprocess/output-limit-exit-code)
 
 (def ^{:stratum 0} capture-limit subprocess/capture-limit)
@@ -76,14 +80,15 @@
    that keeps the child's stdout or stderr open after the child exits
    therefore cannot hold the caller past its deadline. FLOOR-MS, when
    given, replaces `graceful-shutdown-ms` as that least wait; 0 ends the
-   reads at the deadline."
-  ([drains deadline-ns] (settle-drains! drains deadline-ns graceful-shutdown-ms))
-  ([drains deadline-ns floor-ms]
+   reads at the deadline. CANCEL!, `cancel-drain!` when not given, stops
+   each drain; `cancel-poll!` for `drain-until-exit` drains."
+  ([drains deadline-ns] (settle-drains! drains deadline-ns graceful-shutdown-ms subprocess/cancel-drain!))
+  ([drains deadline-ns floor-ms cancel!]
    (let [until (max deadline-ns (+ (System/nanoTime) (* floor-ms 1000000)))
          done? (every? (fn [{f :future}]
                          (not= ::open (deref f (max 0 (quot (- until (System/nanoTime)) 1000000)) ::open)))
                        drains)]
-     (run! subprocess/cancel-drain! drains)
+     (run! cancel! drains)
      done?)))
 
 (defn ^{:stratum 1} destroy-process-tree!
