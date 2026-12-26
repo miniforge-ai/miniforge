@@ -42,6 +42,7 @@
 
 (defn ^{:stratum 1} qualify
   "Derive one private snapshot for a trusted isolated test target. The harness
+   uses ordinary unsorted maps for assertions, claims and signatures. It
    generates a fresh evaluation UUID before querying sources. Only a live
    source response for that evaluation may carry its :confirmed-for UUID.
    If any assertion carries elevation, all enrolled sources must confirm

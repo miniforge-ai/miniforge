@@ -23,7 +23,8 @@
    [ai.miniforge.caller-identity.interface.protocol :as protocol]
    [ai.miniforge.identity-federation.evidence :as evidence]
    [ai.miniforge.identity-federation.local :as local]
-   [ai.miniforge.messages.interface :as messages]))
+   [ai.miniforge.messages.interface :as messages]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,4 +64,6 @@
       (refused))))
 
 (defn ^{:stratum 2} qualify [enrollment observation assertions]
-  (or (authenticated enrollment observation assertions) (refused)))
+  (try+
+    (or (authenticated enrollment observation assertions) (refused))
+    (catch java.io.IOException _ (refused))))

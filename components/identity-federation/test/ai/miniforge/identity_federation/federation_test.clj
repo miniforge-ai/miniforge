@@ -250,6 +250,22 @@
     (doseq [bad [invalid (assoc proof :claims invalid) (assoc proof :signature invalid)]]
       (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation [bad])))))))
 
+(deftest ^{:stratum 2} reject-unsafe-lookup-and-verifier-outages
+  (let [proof (assertion custody facts)
+        ;; Closed comparator throws on lookup of the absent optional elevation.
+        ordering (fn [a b] (compare (key (find facts a)) (key (find facts b))))
+        offline (fn [result]
+                  (reify protocol/KeyCustody
+                    (key-id [_] (protocol/key-id custody))
+                    (sign [_ _] nil)
+                    (verify [_ _ _] (result))))]
+    (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation
+                                                          [(update proof :claims #(into (sorted-map-by ordering) %))]))))
+    (doseq [result [#(anomaly/anomaly :unavailable "offline" {}) #(throw (java.io.IOException. "offline"))]]
+      (let [config (assoc-in enrollment [:sources [issuer subject] :verification-keys (protocol/key-id custody)]
+                             (offline result))]
+        (is (= :unauthorized (:anomaly/type (federation/qualify evaluation config observation [proof]))))))))
+
 (deftest ^{:stratum 2} elevation-refreshes-every-potential-denial
   (let [other (signing/memory-custody)
         source [secondary subject]
