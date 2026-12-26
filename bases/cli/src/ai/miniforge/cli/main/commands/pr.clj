@@ -196,7 +196,7 @@
             (display/print-info (messages/t :pr/respond-on-branch {:branch branch}))
             (let [run-fix (fn [spec run-opts]
                             (workflow-runner/run-workflow-from-spec! spec (merge {:quiet true} run-opts)))
-                  push    #(pr-checkout/push! cwd pr branch)
+                  push    #(pr-checkout/push! cwd pr head)
                   result  (pr-checkout/in-repository-of
                            pr #(pr-lifecycle/respond-to-comments! url cwd run-fix push opts))]
               (if (anomaly/anomaly? result)

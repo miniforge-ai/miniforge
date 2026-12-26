@@ -44,9 +44,10 @@
 (defn- ^{:stratum 0} respond
   "Run `pr respond` on PR 7 when gh gives its `head`, and the checkout
    works or not (`checked-out?`), with GH_HOST, GH_REPO and git's variables
-   naming another repository. Answering its comments does nothing but push. Returns the
-   arguments of each checkout and push, what those variables hold while the
-   comments are answered, the errors printed and the exit codes. The first exit ends the run."
+   naming another repository. Answering its comments does nothing but push.
+   Returns the arguments of each checkout and push, what those variables hold
+   while the comments are answered, the errors printed and the exit codes. The
+   first exit ends the run."
   [head checked-out?]
   (let [seen  (atom {:checkouts [] :pushes [] :asked [] :errors [] :exits []})
         note! (fn [k v] (swap! seen update k conj v))
@@ -88,7 +89,7 @@
   (let [pr       {:owner "o" :repo "r" :number 7}
         checkout [here pr (head false)]]
     (testing "given a PR of this repository → pr-checkout checks out its branch and pushes it, and gh asks about this repository"
-      (is (= {:checkouts [checkout] :pushes [[here pr "feature"]] :asked ["github.com/o/r "] :errors [] :exits []}
+      (is (= {:checkouts [checkout] :pushes [checkout] :asked ["github.com/o/r "] :errors [] :exits []}
              (respond (head false) true))))
     (testing "given a checkout that fails → exit 1, and nothing is pushed"
       (is (= {:checkouts [checkout] :pushes [] :asked [] :errors ["Failed to checkout PR branch"] :exits [1]}
