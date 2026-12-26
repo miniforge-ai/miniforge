@@ -100,8 +100,9 @@
   (assoc run :out (str/join "\n" kept) :err ""))
 
 (defn- ^{:stratum 0} base-warning
-  "The warning that LINTER's failed run over FILES printed only LINES the
-   base run prints too, worded by MESSAGE-KEY."
+  "The warning, worded by MESSAGE-KEY, for LINTER's run over FILES when
+   the base reports all of it. LINES are the whole run's: a linter says
+   beside its findings how to clear them."
   [message-key linter files lines]
   (let [id      (get linter :id)
         output  (finding/cut finding/max-output-chars (str/join "\n" lines))
@@ -194,7 +195,7 @@
         printed?   (set (remove vector? (map base-key base-lines)))
         {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
     (cond
-      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning :lint/base-findings linter files excused)
+      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning :lint/base-findings linter files lines)
       (seq base-found) (base-noted :lint/base-had (finding/run-error linter files (kept-run run kept)) base-found)
       :else (finding/run-error linter files run))))
 
@@ -213,7 +214,7 @@
         base-lines (when (and base-ran (not (finding/passed? base-ran))) (output-lines base-ran))
         {:keys [kept excused]} (split-by-base identity (frequencies base-lines) lines)]
     (cond
-      (and (seq excused) (empty? kept)) (base-warning :lint/repository-base-failed linter files excused)
+      (and (seq excused) (empty? kept)) (base-warning :lint/repository-base-failed linter files lines)
       (seq excused) (base-noted :lint/repository-base-shared (finding/run-error linter files (kept-run run kept)) excused)
       :else (finding/run-error linter files run))))
 

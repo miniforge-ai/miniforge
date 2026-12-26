@@ -5,6 +5,7 @@
         ai.miniforge/ledger-store {:local/root "../ledger-store"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/qualification {:local/root "../qualification"}
+        ai.miniforge/registry-scope {:local/root "../registry-scope"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         babashka/fs {:mvn/version "0.5.34"}
         metosin/malli {:mvn/version "0.16.4"}}
