@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admission.interface
-  "Pass {:ledger file-store :expected original-identity} to every call.
-   Retain the enrollment identity separately. Never initialize a replacement on retry."
+  "Single service owner. Share one Semaphore(Integer/MAX_VALUE) per protected directory.
+   Stop admissions and acquire all permits permanently before any maintenance or move."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
@@ -32,10 +32,14 @@
 
 (def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
 
-(defn- ^{:stratum 0} reopen [{:keys [ledger expected]}]
+(defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
   (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
-           (satisfies? store/ConfirmEntry ledger) (= :file (:ledger/kind expected)))
-    (ledger/pin-store ledger expected)
+           (satisfies? store/ConfirmEntry ledger) (= :file (:ledger/kind expected))
+           (instance? java.util.concurrent.Semaphore gate))
+    (if (.tryAcquire gate)
+      (try (anomaly/let-ok [db (ledger/pin-store ledger expected)] (run! db))
+           (finally (.release gate)))
+      (registry/refusal :unavailable :unavailable))
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -43,32 +47,28 @@
 (defn- ^{:stratum 1} change-reservation! [db basis request finish?]
   (if (and (account/valid? [basis request])
            (account/matches-pool? basis request) (not= (:grant request) (:root basis)))
-    (anomaly/let-ok [pinned (reopen db)] (reservation/change! pinned basis request finish?))
+    (with-store! db #(reservation/change! % basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} record-create!
-  "Pass the idempotency key, version, plan reference and digest. Supply the session,
-   current policy, authoritative objects and the resolver pin at [:targets :plan].
+  "Create with the session, policy, authoritative objects and [:targets :plan] pin.
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
   (if (and (valid? [context request])
            (= :human (get-in context [:principal :principal/kind])))
-    (anomaly/let-ok [pinned (reopen db)] (registry/record-create! pinned context request))
+    (with-store! db #(registry/record-create! % context request))
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} reserve!
-  "Trusted accounting only. Supply the immutable root budget and one exact, authenticated
-   child allocation. Retry conflicts with identical inputs. No result authorizes dispatch."
+  "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."
   [db basis request]
   (change-reservation! db basis request false))
 
 (defn ^{:stratum 2} settle!
-  "Release concurrency only after independent confirmation of termination. Do not settle
-   uncertain outcomes. The original count and spend remain charged."
+  "Release only slots after independently confirmed termination. Keep count and spend charged."
   [db basis request]
   (change-reservation! db basis request true))
 
-(comment
-  (record-create! nil {} {}))
+(comment (record-create! nil {} {}))

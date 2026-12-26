@@ -70,9 +70,7 @@
 (deftest ^{:stratum 2} reservation-cannot-move-or-be-refunded-twice
   (fixtures/with-store
     (fn [open]
-      (let [a (child)
-            b (child)
-            c (child)
+      (let [[a b c] (repeatedly 3 child)
             reserve #(admission/reserve! (open) pool %)]
         (is (anomaly/anomaly? (admission/settle! (open) pool a)))
         (is (= :reserved (reserve a)))
@@ -96,6 +94,9 @@
         (is (anomaly/anomaly? (reserve c)))
         (is (anomaly/anomaly? (reserve (assoc c :units {:slots 2 :count 1 :microusd 2}))))
         (is (= :reserved (reserve (assoc-in c [:units :microusd] 2))))
+        (is (.tryAcquire (:gate (open)) Integer/MAX_VALUE))
+        (doseq [call [admission/reserve! admission/settle!]]
+          (is (= :unavailable (:anomaly/type (call (open) pool b)))))
         (is (= [4] (mapv :ledger/revision (store/entries (:ledger (open))))))))))
 
 (deftest ^{:stratum 2} cannot-restart-with-an-empty-budget

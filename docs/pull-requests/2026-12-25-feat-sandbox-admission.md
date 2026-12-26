@@ -37,10 +37,23 @@ acknowledgments and overflow. Run focused, integration and full tests.
 ## Deployment Plan
 
 Enroll dedicated service-owned file ledgers once with `store/store-identity!`.
-Keep the original identity in separate trusted storage. Pass
-`{:ledger file-store :expected saved-pin}` on every call. Refuse missing or
+Keep the original identity in separate trusted storage. Refuse missing or
 replaced stores. Never accept pins, limits, policy or settlement evidence from
-clients. Disable callers and preserve ledgers on rollback.
+clients. Retry conflicts with identical inputs.
+
+Use a single service process with exclusive control over the protected ledger
+directory and its ancestors. Exclude external writers and administrative moves.
+Create one `(java.util.concurrent.Semaphore. Integer/MAX_VALUE)` per directory.
+Share it across all handles. Every call takes
+`{:ledger file-store :expected saved-pin :gate semaphore}` and holds a permit
+from before the generation check through completion, including failed calls.
+
+Before maintenance or rollback, stop accepting requests and acquire all
+`Integer/MAX_VALUE` permits. If interrupted or unsuccessful, leave the directory
+untouched. Never return these permits. This drains active operations and blocks
+old handles. Preserve ledgers. Reopen only after verifying the original pin.
+This process-local gate cannot exclude a privileged external rename. Refuse
+deployments that cannot guarantee exclusive ownership.
 
 ## Related Issues/PRs
 

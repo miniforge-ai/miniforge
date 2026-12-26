@@ -44,8 +44,9 @@
   (let [dir (.toFile (Files/createTempDirectory "sandbox-create-" (make-array FileAttribute 0)))]
     (try
       (let [open #(ledger/file-ledger (str dir))
-            expected (store/store-identity! (open) true)]
-        (check #(hash-map :ledger (open) :expected expected)))
+            expected (store/store-identity! (open) true)
+            gate (java.util.concurrent.Semaphore. Integer/MAX_VALUE)]
+        (check #(hash-map :ledger (open) :expected expected :gate gate)))
       (finally (doseq [f (reverse (file-seq dir))] (Files/delete (.toPath f)))))))
 
 (defn ^{:stratum 0} instrument [db write confirm]

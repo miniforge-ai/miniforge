@@ -52,11 +52,9 @@
                  (dissoc (retry revoked (assoc request :key "unused")) :anomaly/at))))
         (let [reconnected (assoc reader :session (random-uuid))
               impostor (random-uuid)
-              actor (get-in context [:principal :principal/id])
-              person (get-in context [:snapshot :controllers actor])
               changed (-> reconnected
                           (assoc-in [:principal :principal/id] impostor)
-                          (assoc-in [:snapshot :controllers] {impostor person}))]
+                          (assoc-in [:snapshot :controllers] {impostor fx/person}))]
           (is (= result (retry reconnected request)))
           (is (anomaly/anomaly? (retry changed request)))
           (is (anomaly/anomaly? (retry (assoc reconnected :snapshot (snapshot [])) request)))
@@ -96,9 +94,10 @@
 (deftest ^{:stratum 0} lost-write-acknowledgment
   (with-store
     (fn [open]
-      (let [backing (open)
+      (let [{:keys [gate] :as backing} (open)
             lost (instrument backing
                              (fn [& args]
+                               (is (false? (.tryAcquire gate Integer/MAX_VALUE)))
                                (anomaly/let-ok [_ (apply store/write-entry! args)]
                                  (anomaly/anomaly :timeout "No reply" {})))
                              store/confirm-entry!)
@@ -110,7 +109,9 @@
         (is (uuid? (:operation-id after)))
         (is (= 1 (count records)))
         (is (= (:operation-id after) (get-in records [0 :ledger/entry :operation-id])))
-        (is (= 1 (get-in records [0 :ledger/revision])))))))
+        (is (= 1 (get-in records [0 :ledger/revision])))
+        (is (.tryAcquire gate Integer/MAX_VALUE))
+        (is (= :unavailable (:anomaly/type (admission/record-create! (open) context request))))))))
 
 (deftest ^{:stratum 0} refuse-missing-ephemeral-or-partial-storage
   (let [partial-store (reify
@@ -119,7 +120,7 @@
                         store/ConfirmEntry
                         (confirm-entry! [_ _ row] row))]
     (doseq [backend [nil (ledger/memory-ledger) partial-store]
-            :let [db {:ledger backend :expected {:ledger/kind :file}}]]
+            :let [db {:ledger backend :expected {:ledger/kind :file} :gate (java.util.concurrent.Semaphore. 1)}]]
       (is (= :invalid-input (:anomaly/type (admission/record-create! db context request)))))))
 
 (deftest ^{:stratum 0} authoritative-creators
@@ -157,7 +158,7 @@
   (fx/with-replacement
     (fn [original swapped]
       (is (uuid? (:operation-id (admission/record-create! original context request))))
-      (doseq [invalid [(:ledger original) (dissoc original :expected)]]
+      (doseq [invalid [(:ledger original) (dissoc original :expected) (dissoc original :gate)]]
         (is (anomaly/anomaly? (admission/record-create! invalid context request))))
       (is (= :anomalies.agent-environment/ledger-unavailable
              (anomaly/subtype (admission/record-create! swapped context request))))
@@ -170,13 +171,12 @@
     (fn [open]
       (let [db (open)]
         (doseq [bad [(map->WireRequest request) (update request :plan-ref #(StringBuilder. ^String %))
-                     (update request :key #(StringBuilder. ^String %))]]
+                     (update request :key #(StringBuilder. ^String %)) (assoc request :key "") (assoc request :attempt 1)
+                     (assoc request :version "2.0") (assoc request :workflow {}) (assoc request :plan-digest "malformed")
+                     (dissoc request :plan-ref) (assoc request :project (random-uuid))]]
           (is (= :invalid-input (:anomaly/type (admission/record-create! db context bad)))))
-        (doseq [bad [(assoc request :key "") (assoc request :attempt 1) (assoc request :version "2.0")
-                     (assoc request :workflow {}) (assoc request :plan-digest "malformed") (dissoc request :plan-ref)
-                     (assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))
-                     (assoc request :project (random-uuid))]]
-          (is (anomaly/anomaly? (admission/record-create! db context bad))))
+        (doseq [bad [(assoc request :plan-ref "other") (assoc request :key "second" :plan-digest (apply str (repeat 64 "b")))]]
+          (is (= :not-found (:anomaly/type (admission/record-create! db context bad)))))
         (is (anomaly/anomaly? (admission/record-create! db (update-in context [:targets :plan] dissoc :project) request)))
         (doseq [k [:project :definition :dataset]]
           (is (anomaly/anomaly? (admission/record-create! db (assoc-in context [:targets :plan k] (random-uuid)) request))))

@@ -34,9 +34,8 @@
                (merge-with +' total (if (contains? settled id) (dissoc units :slots) units)))
              {:slots 0 :microusd 0 :count 0} claims))
 
-(def ^{:stratum 0} claim-limit
-  "Maximum retained claims in one local account snapshot, including settled allocations."
-  64)
+;; Maximum retained claims per account, including settled allocations.
+(def ^{:stratum 0} claim-limit 64)
 
 (defn ^{:stratum 0} matches-pool? [pool child]
   (= (dissoc pool :units) (select-keys child [:root :tenant :project])))
