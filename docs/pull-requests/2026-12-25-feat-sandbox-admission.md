@@ -1,0 +1,58 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(sandbox): Record standalone creates and account for sibling reservations
+
+## Overview
+
+Persist one immutable human create intent and account for reservations under
+one trusted parent in the opt-in Sandbox component. These are inputs to later
+admission checks. Neither entry point issues a grant or dispatches work.
+
+## Motivation
+
+A lost response must not allocate another operation. Siblings and retries must
+not spend the same capacity twice, even after the service restarts.
+
+## Changes in Detail
+
+- Bind the create to the trusted tenant, caller and principal, the original session,
+  the pinned plan and the resolved project, definition and dataset. Persist task and
+  environment UUIDs under a standalone domain. No workflow identity is synthesized.
+- Use a conditional ledger insert. Require creation rights and operation visibility
+  on first write. On retry, check the same human and current read rights before
+  exposing an operation reference or intent conflict. A fresh login cannot change
+  the original session or initiate another effect through replay.
+- Account for a single level of child claims under an immutable parent budget.
+  Conditional writes protect spend, concurrency and counts. A losing writer must
+  reread before retrying. Release only slots after independent confirmation.
+  Never reuse a settled claim for new work.
+
+## Testing Plan
+
+Exercise denial, revocation, new logins, changed requests, journal restart,
+lost acknowledgments, concurrent writers, damaged accounts and overflow. Run
+the opt-in and ledger integration checks, Polylith checks and full tests.
+
+## Deployment Plan
+
+Use dedicated durable ledgers controlled by the service. The service must supply
+verified context, plan inputs, parent limits and settlement evidence. Never accept
+these from a client. Keep provisioning disabled pending trusted grant issuance,
+current authority checks, provider fencing and reconciliation. Preserve journals
+on rollback and disable callers before reverting the component.
+
+## Related Issues/PRs
+
+- [Admission](https://github.com/miniforge-ai/miniforge/issues/3165) remains open.
+- [Checker](https://github.com/miniforge-ai/miniforge/pull/3426)
+- [Sandbox](https://github.com/miniforge-ai/miniforge/issues/3162)
+
+## Checklist
+
+- [x] Persist the original operation before returning its ID.
+- [x] Check active reader access on retry.
+- [x] Keep reservation accounting independent of grants and dispatch.

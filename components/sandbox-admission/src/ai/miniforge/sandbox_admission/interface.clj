@@ -23,11 +23,24 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.intent :as intent]
    [ai.miniforge.sandbox-admission.registry :as registry]
+   [ai.miniforge.sandbox-admission.reservation :as reservation]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
+
+(defn ^{:stratum 0} reserve!
+  "Trusted accounting only. Supply the immutable root budget and one exact, authenticated
+   child allocation. Retry conflicts with identical inputs. No result authorizes dispatch."
+  [db basis request]
+  (reservation/change! db basis request false))
+
+(defn ^{:stratum 0} settle!
+  "Release concurrency only after independent confirmation of termination. Do not settle
+   uncertain outcomes. The original count and spend remain charged."
+  [db basis request]
+  (reservation/change! db basis request true))
 
 ;------------------------------------------------------------------------------ Layer 1
 
