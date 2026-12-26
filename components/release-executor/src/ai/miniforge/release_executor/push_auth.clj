@@ -78,12 +78,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} login-host
+  "The host gh keeps HOST's login under: github.com for ssh.github.com,
+   GitHub's SSH endpoint on port 443, as gh's own remote parsing maps it;
+   else HOST. For gh's login check only: the token's host stays HOST."
+  [host]
+  (get {"ssh.github.com" trusted-host} host host))
+
 (defn ^{:stratum 1} url-host
-  "The lowercased host of URL in a form `https-url` reads, or nil: for any
-   other form, and for a host with characters a DNS name does not have,
-   since gh is given it as an argument."
+  "The lowercased host of URL, for a form `https-url` reads and for an
+   scp-like `host:path` with no user and a host of two or more characters
+   (one letter is a Windows drive), or nil: for any other form, and for a
+   host with characters a DNS name does not have, since gh is given it as
+   an argument."
   [url]
-  (let [[host] (https-url url)]
+  (let [host (or (first (https-url url))
+                 (when-let [[_ scp-host] (re-matches #"([^@/:\\]{2,}):(?!//).+" (str url))]
+                   (.toLowerCase ^String scp-host java.util.Locale/ROOT)))]
     (when (and host (re-matches #"[a-z0-9][a-z0-9.-]*" host)) host)))
 
 (defn ^{:stratum 1} retry-plan

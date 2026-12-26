@@ -107,6 +107,15 @@
     ;; With empty profile and no matching env var, should return nil for :custom
     (is (nil? (profile/resolve-token :custom {:profile {}})))))
 
+(deftest ^{:stratum 0} test-the-gh-fallback-asks-for-github-com-s-token
+  (testing "given no other token → gh is asked for github.com's token by
+            --hostname, not for its default host's"
+    (let [gh-cli-token @#'profile/gh-cli-token
+          asked        (atom nil)]
+      (with-redefs [profile/gh-cli-token (fn [cmd _timeout-ms] (reset! asked cmd) nil)]
+        (gh-cli-token))
+      (is (= ["gh" "auth" "token" "--hostname" "github.com"] @asked)))))
+
 (deftest ^{:stratum 0} gh-cli-token-gives-up-after-its-timeout-test
   (testing "a gh that stalls is killed at the timeout and yields no token,
             rather than blocking the lookup"

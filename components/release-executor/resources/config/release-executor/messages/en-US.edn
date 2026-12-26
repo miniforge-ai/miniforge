@@ -15,6 +15,7 @@
 
   ;; gh auth
   :gh/auth-login-hint "Run: gh auth login"
+  :gh/auth-login-host-hint "Run: gh auth login --hostname {host}. With only an enterprise token (GH_ENTERPRISE_TOKEN), set GH_HOST to {host} where gh runs."
   :gh/install-hint "Install: brew install gh"
 
   ;; pr creation

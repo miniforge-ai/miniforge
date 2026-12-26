@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]
@@ -47,6 +48,24 @@
 (def ^{:stratum 0} ^:private ghes-origin
   "An origin on `ghes-host`."
   "https://ghes.example.com/o/r.git")
+
+(def ^{:stratum 0} ^:private github-origin
+  "An origin on github.com."
+  "https://github.com/o/r.git")
+
+(def ^{:stratum 0} ^:private stop-exits
+  "Exit codes `sandbox/exec!` reads as a command stopped at its deadline
+   (coreutils timeout(1)'s) and as an interrupted one."
+  [124 130])
+
+(def ^{:stratum 0} ^:private no-login-exit
+  "gh auth status's exit code when the host has no login."
+  1)
+
+(defn- ^{:stratum 0} call-opts
+  "The opts of the first command among CALLS that is COMMAND."
+  [calls command]
+  (some (fn [[c opts]] (when (= command c) opts)) calls))
 
 (defn- ^{:stratum 0} step-order
   "The steps RUN-RELEASE reaches before its first failure, in order: the
@@ -77,17 +96,19 @@
 (defn- ^{:stratum 0} sandbox-release
   "Scope and check a sandbox release whose origin is ORIGIN-URL (nil: no
    origin), with GITHUB-TOKEN, `token` when not given, opening a PR
-   unless CREATE-PR? is false. Returns the state and each [command opts]
-   the executor ran."
-  [origin-url & {:keys [github-token create-pr?] :or {github-token token create-pr? true}}]
-  (let [calls (atom [])
-        exec  (reify dag/TaskExecutor
-                (executor-type [_] :mock)
-                (execute! [_ _env-id command opts]
-                  (swap! calls conj [(str command) opts])
-                  (dag/ok (if (str/includes? (str command) "get-url")
-                            {:exit-code (if origin-url 0 2) :stdout (str origin-url "\n") :stderr ""}
-                            {:exit-code 0 :stdout "Logged in" :stderr ""}))))
+   unless CREATE-PR? is false. URL-EXIT, when given, is the exit code of
+   the origin read; AUTH-EXIT that of gh's login check. Returns the state
+   and each [command opts] the executor ran."
+  [origin-url & {:keys [github-token create-pr? url-exit auth-exit]
+                 :or {github-token token create-pr? true auth-exit 0}}]
+  (let [calls   (atom [])
+        replies {"git remote get-url origin" {:exit-code (or url-exit (if origin-url 0 2))
+                                              :stdout (str origin-url "\n") :stderr ""}}
+        exec    (reify dag/TaskExecutor
+                  (executor-type [_] :mock)
+                  (execute! [_ _env-id command opts]
+                    (swap! calls conj [(str command) opts])
+                    (dag/ok (get replies (str command) {:exit-code auth-exit :stdout "Logged in" :stderr ""}))))
         state (-> {:executor exec :environment-id "env" :worktree-path "/tmp/wt"
                    :create-pr? create-pr? :github-token github-token}
                   core/step-validate-inputs
@@ -99,9 +120,11 @@
   "Scope and check a host release whose origin is ORIGIN-URL (nil: no
    origin), with GITHUB-TOKEN, `token` when not given, opening a PR
    unless CREATE-PR? is false, and URL-READ, when given, as the result of
-   reading origin's URL. Returns the state, the [argv opts] `gh auth
-   status` ran with, and the timeout of each read of origin's URL."
-  [origin-url & {:keys [github-token url-read create-pr?] :or {github-token token create-pr? true}}]
+   reading origin's URL; AUTH-EXIT gh's login check's exit code. Returns
+   the state, the [argv opts] `gh auth status` ran with, and the timeout
+   of each read of origin's URL."
+  [origin-url & {:keys [github-token url-read create-pr? auth-exit]
+                 :or {github-token token create-pr? true auth-exit 0}}]
   (let [seen  (atom nil)
         reads (atom [])]
     (with-redefs [git/bounded-exec! (fn [_ _ timeout-ms]
@@ -111,7 +134,9 @@
                                             {:success? true :output origin-url}
                                             {:success? false :output "" :error "No such remote"})))
                   fs/which          (constantly "/usr/bin/gh")
-                  shell/run-bounded (fn [argv opts] (reset! seen [argv opts]) {:exit 0 :out "Logged in" :err ""})]
+                  shell/run-bounded (fn [argv opts]
+                                      (reset! seen [argv opts])
+                                      {:exit auth-exit :out "Logged in" :err ""})]
       (let [state (-> {:worktree-path "/tmp/wt" :create-pr? create-pr? :github-token github-token}
                       core/step-validate-inputs
                       core/step-scope-github-token
@@ -131,9 +156,11 @@
       (is (= [:validate :scope next-step] (step-order run-release)) (pr-str entry)))))
 
 (deftest ^{:stratum 1} test-a-github-com-origin-keeps-the-token
-  (testing "given an scp-like, https or ssh origin on github.com → the token, and
-            gh's login checked for github.com with it"
-    (doseq [url ["git@github.com:o/r.git" "https://github.com/o/r.git" "ssh://git@GitHub.com/o/r.git"]]
+  (testing "given an scp-like origin on github.com, with or without a user, or an
+            https or ssh one → the token, and gh's login checked for
+            github.com with it"
+    (doseq [url ["git@github.com:o/r.git" "github.com:o/r.git" "https://github.com/o/r.git"
+                 "ssh://git@GitHub.com/o/r.git"]]
       (let [[state calls] (sandbox-release url)
             [command opts] (auth-call calls)]
         (is (= token (:github-token state)) url)
@@ -173,11 +200,11 @@
       (is (= {} (select-keys (:env opts) ["GH_TOKEN" "GH_ENTERPRISE_TOKEN"]))))))
 
 (deftest ^{:stratum 1} test-an-origin-with-no-host-gets-no-token
-  (testing "given no origin, a local path, file://, https on another port, or a
-            host a DNS name cannot be → no token, no :pr-host, and gh's
-            login checked unscoped with no token"
-    (doseq [url [nil "/srv/repo.git" "file:///srv/repo.git" "https://github.com:8443/o/r.git"
-                 "git@github.com;x:o/r.git"]]
+  (testing "given no origin, a local path, a Windows drive path, file://, https
+            on another port, or a host a DNS name cannot be → no token, no
+            :pr-host, and gh's login checked unscoped with no token"
+    (doseq [url [nil "/srv/repo.git" "C:/srv/repo.git" "file:///srv/repo.git"
+                 "https://github.com:8443/o/r.git" "git@github.com;x:o/r.git"]]
       (let [[state calls] (sandbox-release url)
             [command opts] (auth-call calls)]
         (is (nil? (:github-token state)) (pr-str url))
@@ -254,5 +281,41 @@
         (is (= [git/config-list-timeout-ms] reads) (pr-str stop))
         (is (= {:type :origin-read-stopped :message (name stop)} (:failure state)) (pr-str stop))
         (is (nil? argv) (pr-str stop))))))
+
+(deftest ^{:stratum 1} test-each-origin-read-is-bounded-and-a-stopped-one-fails-the-release
+  (testing "given a sandbox release → origin's URL is read with the bound"
+    (let [[_ calls] (sandbox-release github-origin)]
+      (is (= git/config-list-timeout-ms (:timeout-ms (call-opts calls "git remote get-url origin"))))))
+  (testing "given a sandbox read of origin's URL stopped at its deadline or
+            interrupted → the release fails, and gh is not checked"
+    (doseq [exit stop-exits]
+      (let [[state calls] (sandbox-release github-origin :url-exit exit)]
+        (is (= :origin-read-stopped (get-in state [:failure :type])) (pr-str exit))
+        (is (nil? (auth-call calls)) (pr-str exit))))))
+
+(deftest ^{:stratum 1} test-an-ssh-github-com-origin-checks-github-com-s-login-without-the-token
+  (testing "given an origin on ssh.github.com, GitHub's SSH endpoint on port 443 →
+            no token, and gh's github.com login checked, where gh keeps it"
+    (let [url "ssh://git@ssh.github.com:443/o/r.git"
+          [state calls] (sandbox-release url)
+          [command opts] (auth-call calls)
+          [state-h [argv opts-h]] (host-release url)]
+      (is (nil? (:github-token state)))
+      (is (= "github.com" (:pr-host state)))
+      (is (= "gh auth status --hostname github.com" command))
+      (is (nil? (get-in opts [:env "GH_TOKEN"])))
+      (is (nil? (:github-token state-h)))
+      (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv))
+      (is (nil? (:extra-env opts-h))))))
+
+(deftest ^{:stratum 1} test-a-failed-login-check-for-another-host-names-the-host-and-gh-host
+  (testing "given gh's login check failing for a GitHub Enterprise Server origin →
+            the hint names that host and GH_HOST"
+    (let [hint (msg/t :gh/auth-login-host-hint {:host ghes-host})]
+      (is (= hint (get-in (first (sandbox-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))
+      (is (= hint (get-in (first (host-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))))
+  (testing "given it failing for a github.com origin → the plain login hint"
+    (is (= (msg/t :gh/auth-login-hint)
+           (get-in (first (sandbox-release github-origin :auth-exit no-login-exit)) [:failure :hint])))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.release-executor.github-token-scope-test))
