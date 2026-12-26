@@ -121,6 +121,7 @@ Copilot's review of this PR left four threads, on three gaps:
 | `workflow/interface/pipeline.clj`, `workflow/interface.clj` | Export `longest-limit-seconds`. |
 | `config/cli/messages/en-US.edn`, `config/workflow/messages/en-US.edn` | The help line, the five refusals, and `:status/pipeline-timeout` naming `--max-time`. |
 | `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | The default's docstring and comment name `mf run --max-time`. |
+| `docs/configuration.md` | "Timeouts and budgets" lists a governed run's time limit and the two ways to set it. |
 | `cli/workflow_runner/sandbox_test.clj` | The deadline reaches the capsule's env-config; with a deadline no image is built first; a deadline passed before setup, or an acquisition failing after it, gives the timeout; a failure before it is a sandbox error; a governed spec run gives its capsule and `run-pipeline` the same deadline. |
 | `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing. |
 
