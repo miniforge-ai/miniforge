@@ -22,7 +22,6 @@
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-definition.definition :as definition]
-   [ai.miniforge.sandbox-definition.input :as input]
    [ai.miniforge.sandbox-definition.plan :as plan]
    [slingshot.slingshot :refer [try+]])
   (:import
@@ -42,23 +41,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} read-definition
-  [limits text]
-  (or (when-let [result (definition/prepare limits (input/parse limits text))]
-        (when-let [sha (digest (:definition result))]
-          (assoc result :digest sha)))
-      (anomaly/anomaly :invalid-input (translate :invalid) {})))
+(defn ^{:stratum 1} refusal [reason]
+  (anomaly/anomaly :invalid-input (translate reason) {}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} resolve-plan
-  ([limits text catalog target]
-   (anomaly/let-ok [parsed (read-definition limits text)]
-     (or (when-let [resolved (plan/resolve-inputs parsed catalog target)]
-           (when-let [sha (digest resolved)] {:plan resolved :digest sha}))
-         (anomaly/anomaly :invalid-input (translate :unsupported) {}))))
-  ([limits text catalog target approved-digest]
-   (anomaly/let-ok [result (resolve-plan limits text catalog target)]
-     (if (= approved-digest (:digest result))
-       result
-       (anomaly/anomaly :invalid-input (translate :stale) {})))))
+(defn ^{:stratum 2} read-definition [limits form]
+  (or (when-let [result (definition/prepare limits form)]
+        (when-let [sha (digest (:definition result))]
+          (assoc result :digest sha)))
+      (refusal :invalid)))
+
+(defn ^{:stratum 2} resolve-plan [parsed catalog target]
+  (or (when-let [resolved (plan/resolve-inputs parsed catalog target)]
+        (when-let [sha (digest resolved)] {:plan resolved :digest sha}))
+      (refusal :unsupported)))
+
+(defn ^{:stratum 2} approved [result approved-digest]
+  (if (= approved-digest (:digest result))
+    result
+    (refusal :stale)))

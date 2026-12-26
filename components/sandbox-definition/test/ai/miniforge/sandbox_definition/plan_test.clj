@@ -143,3 +143,19 @@
         (if (= :restricted requested)
           (is (anomaly/anomaly? replay))
           (is (= approved replay)))))))
+
+(deftest ^{:stratum 2} repeated-references-preserve-each-requirement
+  (let [artifact :example/orders-db-v1
+        shared (-> (edn/read-string fixture/sample)
+                   (assoc-in [:services 1 :artifact] artifact)
+                   (update :readiness #(vec (repeat 8 (first %)))))
+        text (pr-str shared)
+        {:keys [plan digest] :as result} (resolve-sample text catalog target)
+        changed (assoc-in catalog [artifact :content] (.getBytes "different" "UTF-8"))
+        conflicting (assoc-in shared [:readiness 0 :check] artifact)]
+    (is (string? digest))
+    (is (= 5 (count (:pins plan))))
+    (is (= 8 (count (:readiness plan))))
+    (is (= result (definition/resolve-plan fixture/limits text catalog target digest)))
+    (is (anomaly/anomaly? (definition/resolve-plan fixture/limits text changed target digest)))
+    (is (anomaly/anomaly? (resolve-sample (pr-str conflicting) catalog target)))))

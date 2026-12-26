@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-definition.schema
   "Closed N16 v1 data shapes."
   (:require
+   [ai.miniforge.agent-environment.interface :as environment]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
@@ -25,6 +26,15 @@
    (java.time.format DateTimeParseException)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Target
+   [:map {:closed true}
+    [:capabilities environment/Capabilities]
+    [:policy-revision pos-int?]
+    [:verified-isolation [:set (into [:enum] environment/isolation-levels)]]
+    [:egress [:enum :none :restricted]]
+    [:service-graph? [:= true]]
+    [:preview? :boolean] [:access [:= :private]]])
 
 (defn- ^{:stratum 0} utc? [value]
   (try+

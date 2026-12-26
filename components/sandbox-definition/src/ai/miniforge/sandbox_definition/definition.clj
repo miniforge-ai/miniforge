@@ -16,14 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-definition.definition
-  "Check service references and normalize the definition before hashing."
-  (:require
-   [ai.miniforge.sandbox-definition.schema :as schema]
-   [malli.core :as m]))
+  "Check service references and normalize the definition before hashing.")
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:private true :stratum 0} valid? (m/validator schema/Definition))
 
 (defn- ^{:stratum 0} service-order [services]
   (let [names (mapv :name services)
@@ -49,7 +44,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} prepare [limits form]
-  (when (and (valid? form) (pos-int? (:lifetime-seconds limits))
+  (when (and (pos-int? (:lifetime-seconds limits))
              (<= (:lifetime-seconds form) (:lifetime-seconds limits)))
     (let [definition (normalize form)]
       (when (endpoints? definition)

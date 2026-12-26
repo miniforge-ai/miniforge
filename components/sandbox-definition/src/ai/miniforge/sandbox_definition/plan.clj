@@ -18,21 +18,9 @@
 (ns ai.miniforge.sandbox-definition.plan
   "Resolve logical requirements. Live preflight remains mandatory at admission."
   (:require
-   [ai.miniforge.agent-environment.interface :as environment]
-   [ai.miniforge.sandbox-definition.catalog :as catalog]
-   [malli.core :as m]))
+   [ai.miniforge.sandbox-definition.catalog :as catalog]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:private true :stratum 0} supported?
-  (m/validator
-   [:map {:closed true}
-    [:capabilities environment/Capabilities]
-    [:policy-revision pos-int?]
-    [:verified-isolation [:set (into [:enum] environment/isolation-levels)]]
-    [:egress [:enum :none :restricted]]
-    [:service-graph? [:= true]]
-    [:preview? :boolean] [:access [:= :private]]]))
 
 (defn- ^{:stratum 0} translate-limits [{:keys [cpu-millicores memory-mib storage-mib]}]
   {:limits/cpu-millicores cpu-millicores
@@ -45,8 +33,7 @@
   (let [{:keys [isolation limits egress preview]} definition
         requested (translate-limits limits)
         {:keys [capabilities verified-isolation policy-revision]} target]
-    (when (and (supported? target)
-               (contains? verified-isolation isolation)
+    (when (and (contains? verified-isolation isolation)
                (contains? (:capabilities/isolation capabilities) isolation)
                (every? (fn [[k n]] (<= n (get-in capabilities [:capabilities/max-limits k]))) requested)
                (or (= :disabled preview) (:preview? target)))
