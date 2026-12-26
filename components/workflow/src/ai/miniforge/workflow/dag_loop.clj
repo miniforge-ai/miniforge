@@ -31,6 +31,7 @@
    [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
+   [ai.miniforge.workflow.runner-time-limit :as time-limit]
    [ai.miniforge.workflow.stop-signal :as stop-signal]
    [clojure.set :as set])
   (:import (java.util.concurrent Semaphore)))
@@ -170,28 +171,36 @@
   "Block while the run is paused, then answer whether it is stopped.
    :stopped is re-read on every poll, so a cancel issued during a pause
    ends the wait instead of waiting for a resume that may never come.
-   nil when there is no control state."
-  [control-state logger]
+   The deadline of CONTEXT's run ends it too, answering false, so the
+   loop takes its timeout path: each poll's sleep is cut to the time
+   left (`bound-wait-ms`). nil when there is no control state."
+  [control-state logger context]
   (when control-state
     (loop [logged? false]
       (let [{:keys [paused stopped]} @control-state]
         (cond
           stopped true
+          (time-limit/deadline-passed? context) false
           paused  (do (when-not logged?
                         (log/info logger :dag-orchestrator :dag/paused
                                   {:message (messages/t :status/paused)}))
                       ;; A cancel ends the wait; the loop then returns the cancelled result.
-                      (stop-signal/sleep! control-state (runner-defaults/pause-poll-interval-ms))
+                      (stop-signal/sleep! control-state
+                                          (time-limit/bound-wait-ms
+                                           context (runner-defaults/pause-poll-interval-ms)))
                       (recur true))
           :else   false)))))
 
 (defn- ^{:stratum 0} with-stop-aware-wait
-  "`(f)` with the rate-limit wait (`resilience/*sleep!*`) ending on a stop.
-   A wait a caller already bound (a test's fake clock) is left as it is."
-  [control-state f]
-  (if (thread-bound? #'resilience/*sleep!*)
-    (f)
-    (binding [resilience/*sleep!* (partial stop-signal/sleep! control-state)]
+  "`(f)` with the rate-limit wait (`resilience/*sleep!*`) ending on a stop
+   and cut to the time CONTEXT's run has left (`bound-wait-ms`), so a
+   cooldown never runs past the deadline (N11 §2.2). A wait a caller
+   already bound (a test's fake clock) is kept, with the same cut."
+  [control-state context f]
+  (let [sleep! (if (thread-bound? #'resilience/*sleep!*)
+                 resilience/*sleep!*
+                 (partial stop-signal/sleep! control-state))]
+    (binding [resilience/*sleep!* (fn [wait-ms] (sleep! (time-limit/bound-wait-ms context wait-ms)))]
       (f))))
 
 (defn- ^{:stratum 0} cancelled-dag-result
@@ -214,6 +223,23 @@
                                        :anomalies.dashboard/stop
                                        (messages/t :status/stopped-control)
                                        {:reason :dashboard-stop}))))
+
+(defn- ^{:stratum 0} timed-out-dag-result
+  "Terminal result for a run whose deadline passed between batches (N11
+   §2.2): `finalize-dag`'s report, with every task not yet launched in
+   :tasks-unreached, and a :timeout anomaly as :error. The run itself then
+   fails with its timeout after this phase."
+  [run-limit tasks-map completed-ids all-failed all-results sub-workflow-ids iteration logger]
+  (let [result  (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
+                                           sub-workflow-ids iteration logger)
+        message (messages/t :status/pipeline-timeout {:seconds (time-limit/limit-seconds run-limit)})]
+    (log/warn logger :dag-orchestrator :dag/deadline-passed
+              {:message message
+               :data {:tasks-unreached (:tasks-unreached result)}})
+    (assoc result
+           :success? false
+           :error (anomaly/sub-anomaly :timeout :anomalies.executor/timeout message
+                                       (select-keys run-limit [:time-limit-ms :deadline-ms])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -243,10 +269,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} execute-dag-loop
-  "Run `tasks-map` batch by batch until it finishes, is cancelled, pauses
-   for a rate limit, or hits the iteration cap. `execute-fn` runs one task:
-   the caller passes `#'dag-orchestrator/execute-single-task`, so tests
-   that `with-redefs` that var still intercept every task launch."
+  "Run `tasks-map` batch by batch until it finishes, is cancelled, passes
+   the run's deadline, pauses for a rate limit, or hits the iteration
+   cap. `execute-fn` runs one task: the caller passes
+   `#'dag-orchestrator/execute-single-task`, so tests that `with-redefs`
+   that var still intercept every task launch."
   [tasks-map context logger execute-fn]
   (let [{:keys [on-task-start on-task-complete]} context
         max-parallel (get context :max-parallel 4)
@@ -287,7 +314,7 @@
             ;; an in-flight sub-workflow stopped on it and its failure took
             ;; every remaining task down with it (nothing left ready).
             stopped? (if (seq ready-tasks)
-                       (await-launch-clearance! control-state logger)
+                       (await-launch-clearance! control-state logger context)
                        (some-> control-state deref :stopped))
             cut-short? (and stopped? (not-every? completed-ids (keys tasks-map)))]
         (cond
@@ -295,6 +322,14 @@
           cut-short?
           (cancelled-dag-result tasks-map completed-ids all-failed all-results
                                 sub-workflow-ids iteration logger)
+
+          ;; Past the run's deadline with tasks undone — start no new
+          ;; batch. A task that failed at the deadline takes its
+          ;; dependents down with it, so none may be ready; the run still
+          ;; timed out.
+          (and (not-every? completed-ids (keys tasks-map)) (time-limit/deadline-passed? context))
+          (timed-out-dag-result (:execution/time-limit context) tasks-map completed-ids
+                                all-failed all-results sub-workflow-ids iteration logger)
 
           ;; No more work — finalize, with what the tasks built together
           (empty? ready-tasks)
@@ -334,12 +369,16 @@
             (emit-failed-checkpoints! other-failed-ids results event-stream workflow-id)
 
             (cond
-              ;; Cancelled while this batch ran: rate-limit recovery would
-              ;; only delay the cancel (a cooldown sleep) or mask it (a
-              ;; :paused? checkpoint that invites auto-resume). Leave the
-              ;; rate-limited tasks undone, keep their spend, and let the
-              ;; next iteration return the cancelled result.
-              (and (seq rate-limited-ids) (some-> control-state deref :stopped))
+              ;; Cancelled, or past the deadline, while this batch ran:
+              ;; rate-limit recovery would only delay the end (a cooldown
+              ;; sleep) or mask it (a :paused? checkpoint that invites
+              ;; auto-resume, with its pause and resume-hint events).
+              ;; Leave the rate-limited tasks undone, keep their spend,
+              ;; and let the next iteration return the cancelled or
+              ;; timed-out result.
+              (and (seq rate-limited-ids)
+                   (or (some-> control-state deref :stopped)
+                       (time-limit/deadline-passed? context)))
               (recur new-completed
                      new-failed
                      (merge all-results results)
@@ -350,12 +389,16 @@
               (seq rate-limited-ids)
               (let [decision (with-stop-aware-wait
                                control-state
+                               context
                                #(dag-rate-limit/handle-rate-limit-in-batch
                                  context rate-limited-ids new-completed new-failed
                                  all-results results event-stream workflow-id logger))]
                 (cond
-                  ;; A cancel during the wait or the decision wins over the decision.
-                  (stop-signal/stopped? control-state)
+                  ;; A cancel, or the deadline, during the wait or the
+                  ;; decision wins over the decision. The cooldown ends by
+                  ;; the deadline (`with-stop-aware-wait`).
+                  (or (stop-signal/stopped? control-state)
+                      (time-limit/deadline-passed? context))
                   (recur new-completed
                          new-failed
                          (merge all-results results)

@@ -22,7 +22,10 @@
    stratification depth to a file that merely requires it, versus
    nonzero depth if it were defined alongside its callers."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.subprocess.interface :as subprocess]
+   [ai.miniforge.workflow.messages :as messages]
    [clojure.java.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -31,18 +34,34 @@
   "The mode git records for a submodule's revision, in a tree or a diff."
   "160000")
 
-(defn ^{:stratum 0} run-git
-  "Invoke git in `cwd` with `args`, the hooks directory's hooks off
-   (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
-   agents wrote, and when core.hooksPath is a path in the checkout, a hook
-   they wrote would run here. Returns `{:exit :out :err}` matching
-   `clojure.java.shell/sh`. Defensive against shell exceptions so callers
-   can branch on `:exit` rather than wrapping in try/catch."
-  [cwd & args]
-  (try
-    (apply shell/sh "git" "-C" cwd (concat pr-lifecycle/hooks-disabled-git-args args))
-    (catch Exception e
-      {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))
+(def ^{:stratum 0 :dynamic true} *deadline-ms*
+  "The epoch millisecond a merge's git commands must end by: the run's
+   deadline, which `dag-sub-workflow/merge-parents` binds for a run that
+   has one (N11 §2.2). Nil runs git with no bound."
+  nil)
+
+(defn- ^{:stratum 0} run-git-by
+  "Git in `cwd` with `args`, stopped at DEADLINE-MS. Not started once it
+   has passed. Returns `{:exit :out :err}`, exit -1 when git did not exit
+   on its own."
+  [deadline-ms cwd args]
+  (let [left (- deadline-ms (clock/now-ms))]
+    (if (<= left 0)
+      {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
+      (let [{:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
+                                                                   {:timeout-ms left})]
+        (case outcome
+          :exited    {:exit exit :out out :err err}
+          :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}
+          {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-stopped {:outcome (name outcome)})})))))
+
+(defn ^{:stratum 0} cleanup-deadline-ms
+  "The deadline a merge's cleanup git steps run by, for a merge under
+   DEADLINE-MS: that deadline, or GRACE-MS from now when that is later,
+   so a cleanup past the deadline still runs, for a bounded time. Nil
+   without a deadline."
+  [deadline-ms grace-ms]
+  (some-> deadline-ms (max (+ (clock/now-ms) grace-ms))))
 
 (defn ^{:stratum 0} host-repo-path
   "Resolve the host repository path for orchestrator-level git operations.
@@ -52,3 +71,22 @@
       (get-in context [:execution/environment-metadata :repo-path])
       (get context :execution/worktree-path)
       (System/getProperty "user.dir")))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} run-git
+  "Invoke git in `cwd` with `args`, the hooks directory's hooks off
+   (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
+   agents wrote, and when core.hooksPath is a path in the checkout, a hook
+   they wrote would run here. Returns `{:exit :out :err}` matching
+   `clojure.java.shell/sh`. Defensive against shell exceptions so callers
+   can branch on `:exit` rather than wrapping in try/catch. With
+   `*deadline-ms*` bound, git is stopped at that deadline."
+  [cwd & args]
+  (let [args (concat pr-lifecycle/hooks-disabled-git-args args)]
+    (try
+      (if-let [deadline-ms *deadline-ms*]
+        (run-git-by deadline-ms cwd args)
+        (apply shell/sh "git" "-C" cwd args))
+      (catch Exception e
+        {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))}))))

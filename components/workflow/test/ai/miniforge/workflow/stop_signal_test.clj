@@ -126,5 +126,5 @@
         logger  (log/create-logger {:min-level :error :output :human})
         started (System/currentTimeMillis)]
     (with-redefs-fn {#'runner-defaults/pause-poll-interval-ms (constantly long-wait-ms)}
-      #(is (true? (#'dag-loop/await-launch-clearance! cs logger))))
+      #(is (true? (#'dag-loop/await-launch-clearance! cs logger (constantly false)))))
     (is (< (elapsed-ms started) prompt-ms) "a 10 s pause poll ended on the cancel")))

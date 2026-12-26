@@ -18,7 +18,8 @@
 (ns ai.miniforge.phase-software-factory.verify-test-run-slot-test
   "A DAG run's tasks share one set of test-run slots, and each task's
    verify runs its test command holding one, so with one slot two tasks'
-   test commands run one after the other."
+   test commands run one after the other. The run's deadline ends the
+   wait for a slot and bounds the test command (N11 §2.2)."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.phase-software-factory.messages :as messages]
@@ -55,7 +56,7 @@
 (defn- ^{:stratum 0} slot-outcome
   "`with-test-run-slot`'s result, and the thread's interrupt flag after it."
   [slots run-tests]
-  (let [result (verify/with-test-run-slot slots run-tests)]
+  (let [result (verify/with-test-run-slot slots nil run-tests)]
     {:result result
      :interrupted? (.isInterrupted (Thread/currentThread))}))
 
@@ -64,7 +65,7 @@
             caller and the slot is free again"
     (let [slots (Semaphore. 1 true)]
       (is (thrown? clojure.lang.ExceptionInfo
-                   (verify/with-test-run-slot slots #(throw (ex-info "boom" {})))))
+                   (verify/with-test-run-slot slots nil #(throw (ex-info "boom" {})))))
       (is (= 1 (.availablePermits slots))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -109,7 +110,37 @@
 (deftest ^{:stratum 1} without-slots-the-tests-run-directly-test
   (testing "given no slots (a run with no DAG) → the test command runs and
             its result is returned"
-    (is (= passing-run (verify/with-test-run-slot nil (constantly passing-run))))))
+    (is (= passing-run (verify/with-test-run-slot nil nil (constantly passing-run))))))
+
+(deftest ^{:stratum 1} test-the-test-timeout-is-cut-to-the-time-left
+  (testing "given a minute left before the run's deadline → the test
+            command's timeout is at most that minute, not the 30-minute
+            default; with no deadline it is the default"
+    (let [seen    (atom [])
+          timeout (fn [ctx]
+                    (with-redefs [verify/run-tests! (fn [_ & {:keys [timeout-ms]}]
+                                                      (swap! seen conj timeout-ms)
+                                                      passing-run)]
+                      (verify/enter-verify ctx))
+                    (last @seen))]
+      (is (< 50000 (timeout (assoc (verify-ctx nil)
+                                   :execution/time-limit {:deadline-ms (+ (System/currentTimeMillis) 60000)}))
+             60001))
+      (is (= verify/default-test-timeout-ms (timeout (verify-ctx nil)))))))
+
+(deftest ^{:stratum 1} test-the-test-command-gets-the-runs-deadline
+  (testing "given a run with a deadline → the test command gets it, so its waits after
+            the process exits end by then; with no deadline it gets none"
+    (let [deadline (fn [ctx]
+                     (let [seen (atom ::none)]
+                       (with-redefs [verify/run-tests! (fn [_ & {:keys [deadline-ms]}]
+                                                         (reset! seen deadline-ms)
+                                                         passing-run)]
+                         (verify/enter-verify ctx))
+                       @seen))
+          deadline-ms (+ (System/currentTimeMillis) 60000)]
+      (is (= deadline-ms (deadline (assoc (verify-ctx nil) :execution/time-limit {:deadline-ms deadline-ms}))))
+      (is (nil? (deadline (verify-ctx nil)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -149,9 +180,9 @@
           first-started (promise)
           finish-first (promise)
           second-started (promise)
-          first-task (start-thread #(verify/with-test-run-slot slots (blocking-run first-started finish-first)))
+          first-task (start-thread #(verify/with-test-run-slot slots nil (blocking-run first-started finish-first)))
           _ (deref first-started wait-ms nil)
-          second-task (start-thread #(verify/with-test-run-slot slots (recording-run second-started)))]
+          second-task (start-thread #(verify/with-test-run-slot slots nil (recording-run second-started)))]
       (is (await-queued slots) "the second task waits for the slot")
       (is (not (realized? second-started)) "its tests have not started")
       (deliver finish-first true)
@@ -175,6 +206,31 @@
         (is (true? interrupted?)))
       (is (not (realized? ran)))
       (is (= 0 (.availablePermits slots))))))
+
+(deftest ^{:stratum 2} test-the-deadline-ends-a-wait-for-a-slot
+  (testing "given no free slot and 30 ms left before the run's deadline →
+            the wait ends, no tests run, and no permit is added"
+    (let [slots  (Semaphore. 0 true)
+          ran    (promise)
+          task   (start-thread #(verify/with-test-run-slot slots 30 (recording-run ran)))
+          result (deref (:value task) wait-ms ::still-waiting)]
+      (is (true? (:deadline-passed? result)))
+      (is (= (messages/t :verify/deadline-passed-waiting) (:output result)))
+      (is (not (realized? ran)))
+      (is (= 0 (.availablePermits slots))))))
+
+(deftest ^{:stratum 2} test-verify-after-the-deadline-runs-no-tests
+  (testing "given a run whose deadline has passed → verify takes the free
+            slot, runs no tests, reports the deadline and frees the slot"
+    (let [slots (Semaphore. 1 true)
+          ran   (atom false)]
+      (with-redefs [verify/run-tests! (flag-setting-run ran)]
+        (let [result (get-in (verify/enter-verify (assoc (verify-ctx slots)
+                                                         :execution/time-limit {:deadline-ms 1}))
+                             [:phase :result])]
+          (is (= (messages/t :verify/deadline-passed) (get-in result [:metrics :test-output])))))
+      (is (false? @ran))
+      (is (= 1 (.availablePermits slots))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

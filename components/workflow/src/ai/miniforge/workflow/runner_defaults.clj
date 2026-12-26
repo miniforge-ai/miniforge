@@ -58,6 +58,12 @@
 
 (defn ^{:stratum 1} max-backoff-ms       [] (get @defaults :max-backoff-ms 30000))
 
+(defn ^{:stratum 1} merge-cleanup-grace-ms
+  "How long a DAG merge's worktree cleanup may run its git steps past the
+   run's deadline (`dag-merge-git/cleanup-deadline-ms`), so a merge
+   stopped at the deadline still removes its worktree's registration."
+  [] (get @defaults :merge-cleanup-grace-ms 10000))
+
 (defn ^{:stratum 1} backoff-base-ms      [] (get @defaults :backoff-base-ms 1000))
 
 (defn ^{:stratum 1} pause-poll-interval-ms [] (get @defaults :pause-poll-interval-ms 1000))
