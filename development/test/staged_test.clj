@@ -53,13 +53,23 @@
 
 (defn ^{:stratum 0} ^:private stub-markdownlint!
   "An executable `markdownlint` in DIR that appends each call's arguments,
-   a line a call, to LOG. A `--fix` call exits 0. A `--stdin` call exits 1
-   when its input holds the line BAD, else 0."
+   a line a call, to LOG. A `--fix` call exits 0. Any other call lints the
+   paths after its `--` in the directory it runs in: it exits 2 when that
+   directory has no .markdownlint.jsonc, skips a path that starts with a
+   line of its .markdownlintignore, and exits 1 for a file that holds the
+   line BAD."
   [dir log]
   (let [f (io/file dir "markdownlint")]
     (spit f (str "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" log "'\n"
-                 "[ \"$1\" = --stdin ] || exit 0\n"
-                 "! grep -qx BAD\n"))
+                 "[ \"$1\" = --fix ] && exit 0\n"
+                 "[ -f .markdownlint.jsonc ] || exit 2\n"
+                 "shift\n"
+                 "for f in \"$@\"; do\n"
+                 "  skip=\n"
+                 "  while IFS= read -r p; do [ -n \"$p\" ] && case \"$f\" in \"$p\"*) skip=1;; esac; done < .markdownlintignore\n"
+                 "  [ -n \"$skip\" ] && continue\n"
+                 "  ! grep -qx BAD \"$f\" || exit 1\n"
+                 "done\n"))
     (.setExecutable f true)))
 
 (defn ^{:stratum 0} ^:private probe
@@ -153,6 +163,8 @@
         (stub-markdownlint! bin log)
         (.mkdirs repo)
         (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo ".markdownlint.jsonc") "{}\n")
+        (spit (io/file repo ".markdownlintignore") "archive/\n")
         (spit (io/file repo "part.md") "# Part\n\nfirst\n")
         (spit (io/file repo "whole.md") "# Whole\n\nfirst\n")
         (git! repo cfg "add" "-A")
@@ -165,7 +177,7 @@
           (is (zero? exit) err))
         (is (= "# Part\n\nstaged\n" (:out (git! repo cfg "show" ":part.md"))))
         (is (= #{"part.md"} (listed-at repo cfg "(staged/unstaged)")))
-        (is (= #{"--stdin" "--fix whole.md"} (set (str/split-lines (slurp log)))))
+        (is (= #{"-- part.md" "--fix whole.md"} (set (str/split-lines (slurp log)))))
         (testing "and a finding in its staged content that the unstaged edit removes → the commit fails, and nothing more is staged"
           (spit (io/file repo "part.md") "# Part\n\nBAD\n")
           (git! repo cfg "add" "part.md")
@@ -173,6 +185,45 @@
           (let [{:keys [exit]} (md-staged-at repo cfg bin)]
             (is (= 1 exit)))
           (is (= "# Part\n\nBAD\n" (:out (git! repo cfg "show" ":part.md")))))
+        (testing "and the finding only in a file the ignore list names → the commit passes"
+          (spit (io/file repo "part.md") "# Part\n\nfixed\n")
+          (git! repo cfg "add" "part.md")
+          (.mkdirs (io/file repo "archive"))
+          (spit (io/file repo "archive" "old.md") "# Old\n\nfirst\n")
+          (git! repo cfg "add" "archive/old.md")
+          (git! repo cfg "commit" "-qm" "archive")
+          (spit (io/file repo "archive" "old.md") "# Old\n\nBAD\n")
+          (git! repo cfg "add" "archive/old.md")
+          (spit (io/file repo "archive" "old.md") "# Old\n\nfixed\n")
+          (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
+            (is (zero? exit) err)))
+        (finally (delete-tree! tmp))))))
+
+(deftest ^{:stratum 2} test-a-fixed-file-is-restaged-by-its-literal-path
+  (testing "given a fully staged Markdown file whose name is a glob, and another file it matches with unstaged changes → only the first is restaged"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-md-glob" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          bin  (io/file tmp "bin")
+          log  (io/file tmp "markdownlint.log")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs bin)
+        (stub-markdownlint! bin log)
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "draft*.md") "# Draft\n\nfirst\n")
+        (spit (io/file repo "draft-notes.md") "# Notes\n\nfirst\n")
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (spit (io/file repo "draft*.md") "# Draft\n\nstaged\n")
+        (git! repo cfg "add" "--" ":(literal)draft*.md")
+        (spit (io/file repo "draft-notes.md") "# Notes\n\nunstaged\n")
+        (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
+          (is (zero? exit) err))
+        (is (= #{"draft*.md"} (listed-at repo cfg "(staged/files)")))
+        (is (= #{"draft-notes.md"} (listed-at repo cfg "(staged/unstaged)")))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

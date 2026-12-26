@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns fmt
   (:require
+   [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
    [fmt-wrap]
@@ -41,32 +42,53 @@
     (when-not (zero? exit)
       (System/exit exit)))
   (doseq [f files]
-    (p/sh "git" "add" f)))
+    (p/sh "git" "add" "--" (str ":(literal)" f))))
 
-(defn ^{:stratum 0} check-md-only!
+(defn ^{:stratum 0} staged-copy!
+  "Write the staged content of FILES, `git show :<path>`, under DIR at
+   their own paths, beside copies of the files markdownlint reads from the
+   directory it runs in: its ignore list, and its project config under
+   each name it looks for. Returns the files git could not read."
+  [dir files]
+  (doseq [n [".markdownlintignore" ".markdownlint.jsonc" ".markdownlint.json" ".markdownlint.yaml" ".markdownlint.yml"]
+          :when (fs/regular-file? n)]
+    (fs/copy n (fs/path dir n)))
+  (filterv (fn [f]
+             (let [target (fs/file dir f)]
+               (fs/create-dirs (fs/parent target))
+               (not (zero? (:exit (p/shell {:out target :continue true} "git" "show" (str ":" f)))))))
+           files))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-md-only!
   "Plain `markdownlint` over the staged content of FILES, which have
    changes left unstaged: fixing and staging them would stage that work
-   too. Each file's index version (`git show :<path>`) is linted from
-   stdin, with the repository's lint config, so what is checked is what
-   the commit holds. Fails the commit on any finding."
+   too. The staged content is copied out (`staged-copy!`) with the
+   repository's lint config and ignore list, and markdownlint runs on it
+   there under each file's own path, so it checks what the commit holds
+   with the rules and ignores it applies in the repository. Fails the
+   commit on any finding."
   [files]
   (println (msg/t :severity/warning)
            (msg/t :fmt/partially-staged-check-only)
            (str/join (msg/t :list/separator) files))
-  (let [failed (filterv (fn [f]
-                          (println f)
-                          (let [{:keys [exit out]} (p/sh "git" "show" (str ":" f))]
-                            (or (not (zero? exit))
-                                (not (zero? (:exit (p/shell {:in out :continue true} "markdownlint" "--stdin")))))))
-                        files)]
+  (let [dir    (fs/create-temp-dir {:prefix "md-staged-"})
+        failed (try
+                 (let [unread (set (staged-copy! dir files))]
+                   (filterv (fn [f]
+                              (or (contains? unread f)
+                                  (not (zero? (:exit (p/shell {:dir (str dir) :continue true} "markdownlint" "--" f))))))
+                            files))
+                 (finally (fs/delete-tree dir)))]
     (when (seq failed)
       (println (msg/t :severity/error)
                (msg/t :fmt/check-only-failed {:files (str/join (msg/t :list/separator) failed)}))
       (System/exit 1))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} md-staged
+(defn ^{:stratum 2} md-staged
   "Format the staged Markdown: fix and restage each fully staged file
    (`fix-md!`), and only check one with changes left unstaged
    (`check-md-only!`)."
