@@ -77,8 +77,8 @@
 (defn- ^{:stratum 0} pre-existing?
   "True when judge FINDING has a positive line, the file holds the code it
    quotes, and its line and every place the file holds that code
-   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone,
-   with nothing removed beside them. The places of a quote the judge cut
+   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone
+   (`git-change/touched-lines`). The places of a quote the judge cut
    short or left code out of take in the code it left out
    (`placement/quote-spans`), so a change there keeps the finding. A line
    past the file's last says nothing of where the finding is, so there the

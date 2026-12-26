@@ -956,23 +956,23 @@
             "the adjacent-file blocker is preserved as an advisory observation")
         (is (= "adjacent-file blocker" (:description (first out))))))))
 
-(deftest ^{:stratum 1} assemble-review-within-budget-test
-  (testing "uncatalogued model (nil window) → never sheds, full bodies inlined"
+(deftest ^{:stratum 1} test-the-review-prompt-keeps-sheds-or-overflows-the-window
+  (testing "given a model with no known window → nothing sheds and the full bodies stay inlined"
     (let [r (assemble-review-within-budget (review-input (code-artifact 1 100))
                                            "system" "no-such-model" 0)]
       (is (false? (:shed? r)))
       (is (false? (:over-after-shed? r)))
       (is (str/includes? (:user-prompt r) (apply str (repeat 100 \x))))))
 
-  (testing "a small artifact under the window is not shed"
+  (testing "given a small artifact under the window → it is not shed"
     (let [r (assemble-review-within-budget (review-input (code-artifact 1 100))
                                            "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
       (is (str/includes? (:user-prompt r) (apply str (repeat 100 \x))))))
 
-  (testing "an artifact that blows the window sheds bodies to a manifest: the
-            path + the context_read hint stay, the inlined body drops, the
-            prompt now fits, and the file-count is reported"
+  (testing "given an artifact that overflows the window → its bodies shed to a
+            manifest that keeps the path and the context_read hint, the prompt
+            fits, and the file count is reported"
     (let [r (assemble-review-within-budget (review-input (code-artifact 1 300000))
                                            "system" "codellama-34b" 0)]
       (is (true? (:shed? r)))
@@ -983,8 +983,8 @@
       (is (str/includes? (:user-prompt r) "context_read"))
       (is (not (str/includes? (:user-prompt r) (apply str (repeat 5000 \x)))))))
 
-  (testing "the full prompt carries the change's diff against its base; the
-            shed prompt leaves it out with the bodies"
+  (testing "given a change with a diff against its base → the full prompt carries
+            the diff and the shed prompt leaves it out with the bodies"
     (let [with-diff (fn [artifact]
                       (assoc (review-input artifact) :task/base-diff "+(def diff-marker 1)"))
           full      (assemble-review-within-budget (with-diff (code-artifact 1 100))
@@ -996,8 +996,8 @@
       (is (true? (:shed? shed)))
       (is (not (str/includes? (:user-prompt shed) "diff-marker")))))
 
-  (testing "the reserve fires the shed earlier — a prompt that fits the full
-            window sheds once the reserve drops the effective window below it"
+  (testing "given a reserve that drops the effective window below the estimate →
+            a prompt that fits the full window sheds"
     (let [input      (review-input (code-artifact 1 50000))
           no-reserve (assemble-review-within-budget input "system" "codellama-34b" 0)
           window     (:window no-reserve)
@@ -1026,8 +1026,8 @@
         (is (false? (:over-after-shed? capped)))
         (is (= 100 (:inline-cap capped))))))
 
-  (testing "no inlined file bodies (empty :code/files) + a huge description →
-            irreducible overflow, no shed"
+  (testing "given no inlined file bodies and a huge description → over after the
+            shed, with nothing shed"
     (let [r (assemble-review-within-budget
              {:task/title "T" :task/scope ["src"]
               :task/description (apply str (repeat 300000 \y))

@@ -448,12 +448,70 @@
                   ["Feature is implemented" "Tests pass"])]
       (is (:valid? result))))
 
+  (testing "given a criterion written as a map → a function it names is required too"
+    (is (not (:valid? (planner-plan/validate-already-satisfied
+                       {:plan/status :already-satisfied
+                        :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
+                       [{:criterion "`missing-fn` exists"}])))))
+
+  (testing "given a criterion that names a function → only that whole name in
+            the evidence counts, with or without a namespace"
+    (doseq [[criterion proof valid?]
+            [["`wanted-fn` exists"      "unwanted-fn"               false]
+             ["`wanted-fn` exists"      "wanted-fn-test"            false]
+             ["`wanted-fn` exists"      "wanted-fn!"                false]
+             ["`wanted-fn` exists"      "wanted-fn.clj"             false]
+             ["`wanted-fn` exists"      "wanted-fn/other-fn"        false]
+             ["`wanted-fn` exists"      "src/wanted-fn/core.clj"    false]
+             ["`wanted-fn` exists"      "all of src/wanted-fn/"     false]
+             ["`wanted-fn` exists"      "(defn wanted-fn [x])"      true]
+             ["`wanted-fn` exists"      "a.b/other-fn my.ns/wanted-fn" true]
+             ["`wanted-fn` exists"      "Calls `sut/wanted-fn`."    true]
+             ["`wanted-fn` exists"      "wanted-fn's finally block" true]
+             ["`my.ns/register!` runs"  "yes"                       false]
+             ["`my.ns/register!` runs"  "register! in my/ns.clj"    true]
+             ["`ready?` is public"      "ready"                     false]
+             ["`ready?` is public"      "ns/ready? at line 3"       true]
+             ["`spec->text` is public"  "spec and text"             false]
+             ["It writes `plan.edn`"    "write-plan!"               true]]]
+      (is (= valid? (:valid? (planner-plan/validate-already-satisfied
+                              {:plan/status :already-satisfied
+                               :plan/evidence [{:satisfied-by "a.clj:12" :proof proof}]}
+                              [criterion])))
+          (str criterion " / " proof))))
+
   (testing "accepts with nil acceptance criteria"
     (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
                   nil)]
       (is (:valid? result)))))
+
+(deftest ^{:stratum 0} the-planner-is-shown-and-held-to-the-acceptance-criteria-test
+  (testing "given a task with criteria → the prompt has them, and a claim that
+            the work is done is refused when its evidence does not name the
+            function a criterion names; a criterion written as a map is
+            shown as the string a plan's criteria must be"
+    (let [prompt (atom nil)
+          claim {:plan/status :already-satisfied
+                 :plan/evidence [{:requirement "r" :satisfied-by "a.clj" :proof "other-fn"}]}]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role provided] provided)
+                    planner-session/invoke-planner-session
+                    (fn [_session _client user-prompt & _]
+                      (reset! prompt user-prompt)
+                      {:success true :content (pr-str claim)})
+                    artifact-session/with-session
+                    (fn [_context body-fn]
+                      {:llm-result (body-fn {}) :artifact claim :worktree-artifacts {}})]
+        (let [result (core/invoke (planner/create-planner {})
+                                  {:llm-backend {:type :fake}}
+                                  {:task/type :plan
+                                   :task/description "d"
+                                   :task/acceptance-criteria ["`wanted-fn` exists"
+                                                              {:criterion "It runs"}]})]
+          (is (str/includes? @prompt (pr-str ["`wanted-fn` exists"
+                                              (pr-str {:criterion "It runs"})])))
+          (is (str/includes? (str (:error result)) "claim rejected")))))))
 
 (deftest ^{:stratum 0} task-dependency-order-test
   (testing "returns tasks in dependency order"
@@ -877,22 +935,23 @@
     (is (false? (boolean (submission-retry?
                           {:success false :error {:stdout "x" :type "other"}} nil nil ""))))))
 
-(deftest ^{:stratum 1} assemble-within-budget-test
-  (testing "uncatalogued model (nil window) → never sheds, files stay inlined"
+(deftest ^{:stratum 1} test-the-plan-prompt-keeps-sheds-or-overflows-the-window
+  (testing "given a model with no known window → nothing sheds and the files stay inlined"
     (let [r (assemble-within-budget "do the thing" [(big-file 100)]
                                     "system" "no-such-model" 0)]
       (is (false? (:shed? r)))
       (is (false? (:over-after-shed? r)))
       (is (str/includes? (:user-prompt r) "big.clj"))))
 
-  (testing "a small prompt under the window is not shed (reserve 0)"
+  (testing "given a small prompt and no reserve → it is not shed"
     ;; codellama-34b → 16384-token window; a tiny prompt fits
     (let [r (assemble-within-budget "do the thing" [(big-file 100)]
                                     "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
       (is (str/includes? (:user-prompt r) "big.clj"))))
 
-  (testing "an older prompt resource without an inline cap preserves window-fit behavior"
+  (testing "given a prompt resource without an inline cap → the cap is the whole
+            effective window, so a prompt that fits it is not shed"
     (let [prompt-data @(var-get #'planner-prompt/planner-prompt-data)]
       (with-redefs-fn
         {#'planner-prompt/planner-window
@@ -903,8 +962,8 @@
            (is (= (:effective-window r) (:inline-cap r)))
            (is (false? (:shed? r)))))))
 
-  (testing "files that blow the window shed to a manifest: bodies drop, the
-            path + context_read hint stay, and the prompt now fits"
+  (testing "given files that overflow the window → the bodies shed to a manifest
+            that keeps the path and the context_read hint, and the prompt fits"
     ;; ~300k chars of file content >> 16384 tokens; spec+system alone fits
     (let [r (assemble-within-budget "do the thing" [(big-file 300000)]
                                     "system" "codellama-34b" 0)]
@@ -920,9 +979,8 @@
       ;; ...and keeps the already-satisfied evidence-bundle instructions
       (is (str/includes? (:user-prompt r) ":already-satisfied"))))
 
-  (testing "the reserve fires the shed earlier: a prompt under the inline cap
-            sheds once the reserve shrinks the effective window (and with it
-            the cap) below the estimate"
+  (testing "given a reserve that shrinks the effective window, and with it the
+            inline cap, below the estimate → a prompt under the old cap sheds"
     ;; 2026-06-07 fix — reserve headroom for the unmeasured CLI baseline.
     ;; Sizes derive from the returned window/estimate so the test doesn't
     ;; hard-code template sizes. The planner's 0.5 inline cap applies, so
@@ -940,8 +998,8 @@
       (is (false? (:reserve-clamped? reserved)))
       (is (= (- window reserve) (:effective-window reserved)))))
 
-  (testing "a reserve >= window is clamped so it can't make every prompt
-            over-budget (the misconfig footgun)"
+  (testing "given a reserve at or above the window → it is clamped, so not every
+            prompt is over budget"
     (let [r (assemble-within-budget "do it" [(big-file 100)]
                                     "system" "codellama-34b" 999999)]
       (is (true? (:reserve-clamped? r)))
@@ -949,8 +1007,8 @@
       (is (false? (:shed? r)) "a trivial prompt still fits")
       (is (false? (:over-after-shed? r)) "not forced over-budget")))
 
-  (testing "on the shed path a :keep-inline? file (the codex pin) keeps its
-            body while the other files drop to the manifest"
+  (testing "given a :keep-inline? file (the codex pin) on the shed path → it keeps
+            its body while the other files drop to the manifest"
     (let [pin (codex-pin-file "PIN-BODY-WORRIES")
           r (assemble-within-budget "do the thing" [pin (big-file 300000)]
                                     "system" "codellama-34b" 0)]
@@ -961,8 +1019,8 @@
       (is (str/includes? (:user-prompt r) "big.clj"))
       (is (not (str/includes? (:user-prompt r) (apply str (repeat 5000 \x)))))))
 
-  (testing "a kept body that alone overflows the window drops to the manifest
-            rather than failing the plan"
+  (testing "given a kept body that alone overflows the window → it drops to the
+            manifest instead of failing the plan"
     (let [body (apply str (repeat 300000 \z))
           pin  (codex-pin-file body)
           r    (assemble-within-budget "do the thing" [pin (big-file 100)]
@@ -972,7 +1030,7 @@
       (is (str/includes? (:user-prompt r) "codex-consider.md"))
       (is (not (str/includes? (:user-prompt r) (apply str (repeat 5000 \z)))))))
 
-  (testing "irreducible overflow (huge spec, no files) → over-after-shed?, no shed"
+  (testing "given a huge spec and no files → over after the shed, with nothing shed"
     (let [r (assemble-within-budget (apply str (repeat 300000 \y)) []
                                     "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
