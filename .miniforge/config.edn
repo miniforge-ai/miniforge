@@ -30,8 +30,18 @@
 ;; does: without GitHub access or a cached copy (~/.gitlibs) where the
 ;; checkout is, it cannot start, and the gate denies.
 ;;
-;; Both start through tasks/lint/bb.edn, which declares no dependencies, so a
-;; fresh checkout lints without starting Java to resolve the workspace's.
+;; bb-classpaths (`bb check:bb-classpaths`) requires the entry namespaces of
+;; every bb.edn task that declares :extra-paths, on that list alone; it
+;; ignores which files the change touched. A require the list does not
+;; cover, such as a new component the CLI loads, breaks that task under
+;; Babashka while the JVM tests pass, and CI was the only other place this
+;; check ran. Its report names the :extra-paths entries that hold a missing
+;; namespace. It loads bb.edn's own :deps, so like stratum-lint it needs
+;; GitHub access or a cached copy where the checkout is.
+;;
+;; All three start through tasks/lint/bb.edn, which declares no
+;; dependencies, so a fresh checkout lints without starting Java to resolve
+;; the workspace's.
 ;; Where another process decides when Java may start, that wait would count
 ;; against :timeout-ms.
 ;;
@@ -47,4 +57,8 @@
   {:id         :clj-kondo
    :extensions ["clj" "cljc" "cljs" "bb" "edn"]
    :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:kondo-files"]
+   :timeout-ms 120000}
+  {:id         :bb-classpaths
+   :extensions ["clj" "cljc" "bb" "edn"]
+   :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:bb-classpaths"]
    :timeout-ms 120000}]}

@@ -317,7 +317,8 @@
                        "components/bb-etl-runner/src"
                        "components/bb-qualify/src"
                        "components/bb-qualify/resources"
-                       "components/bb-task-classpath/src"]
+                       "components/bb-task-classpath/src"
+                       "components/bb-task-classpath/resources"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}

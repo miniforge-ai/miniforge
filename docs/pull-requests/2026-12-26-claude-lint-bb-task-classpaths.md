@@ -1,0 +1,102 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(lint): the lint gate checks bb task classpaths and names the entries to add
+
+## Overview
+
+`bb check:bb-classpaths` loads the entry namespaces of every `bb.edn` task that
+declares `:extra-paths`. Until now only CI ran it, so a miniforge run never saw
+it, and a run started with `--no-pr` opens no pull request for CI to check. The
+`:lint` gate now runs it. When a namespace is missing, the report names the
+`:extra-paths` entries that would put it on the task's classpath.
+
+## Motivation
+
+In a dogfood run that ended on 2026-12-26, the first task added a new component
+and listed it in `deps.edn`. Later tasks wired code that requires the
+component's interface into the CLI's doctor command. JVM tests passed, but the
+`miniforge` task in `bb.edn` does not list the component under `:extra-paths`,
+and the spec's scope did not include `bb.edn`.
+
+Two dependent tasks then failed an end-to-end hook test that runs `bb`. Each saw
+only `Could not locate ai/miniforge/tech_version_predicates/interface.bb ... on
+classpath`. Each replaced the require with `requiring-resolve` and a catch for
+the missing file, which rule 212 forbids. Policy review flagged the workaround,
+the fixes that followed used up the remaining redirects, and both tasks failed
+at the redirect limit.
+
+On the round where the doctor command still required the component directly,
+`bb check:bb-classpaths` fails with the same error.
+
+## Changes in Detail
+
+1. **A `:bb-classpaths` linter** in `.miniforge/config.edn`. It runs
+   `bb --config tasks/lint/bb.edn lint:bb-classpaths` when a change touches a
+   `.clj`, `.cljc`, `.bb` or `.edn` file. The task ignores the file arguments and
+   checks every task, because a new require anywhere in a task's load chain can
+   break it. The time limit is 120 s.
+2. **`tasks/lint/bb.edn`** gets the `lint:bb-classpaths` task and puts the
+   component's `src` and `resources` on its `:paths`.
+3. **The report names the entries to add.** A new `remedy` namespace reads the
+   classpath path Babashka could not locate and finds the brick under
+   `components/` or `bases/` whose `src` holds it. `failure-lines` then adds
+   `Add to the :extra-paths of task <task> in bb.edn: "<brick>/src"
+   "<brick>/resources"`, without entries the task already lists, and without
+   `resources` for a brick that has none.
+4. **Paths in the report are relative to the checkout.** Babashka prints
+   absolute file paths. The gate excuses a lint line that the base tree's run
+   prints too, and the base tree is a different directory, so the checkout's
+   path is taken out of the captured output.
+5. **The report's lines come from a system-locale catalog.** The component gets
+   `messages.clj` and `resources/config/bb-task-classpath/messages/system.edn`.
+   Its `deps.edn` adds the `messages` component and `resources`, and the root
+   `deps.edn` adds the `resources` path.
+
+CI still runs `bb check:bb-classpaths` as before; its failures now carry the
+same remedy line.
+
+## Testing Plan
+
+- Component tests under Babashka
+  (`bb -cp <component src, resources, test; messages src, resources>`):
+  5 tests, 18 assertions, 0 failures. New tests cover the missing-namespace
+  pattern, the brick search (component with and without `resources`, a base, an
+  absent namespace), the remedy line, entries the task already lists, and
+  relative paths.
+- The failing round's tree with this change applied: `lint:bb-classpaths` exits
+  1 and prints
+  `Add to the :extra-paths of task miniforge in bb.edn:
+  "components/tech-version-predicates/src"
+  "components/tech-version-predicates/resources"`, with no absolute paths in the
+  output. With those two entries added to that tree's `bb.edn`, it exits 0.
+- A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 4.9 s.
+- `bb check:bb-classpaths` in the workspace exits 0.
+- stratum-lint and clj-kondo report nothing on the changed files.
+- The pre-commit hook's test run.
+
+## Deployment Plan
+
+The gate reads `:lint/linters` at a task's base commit, so the linter applies to
+runs whose base includes this change. Nothing else to deploy.
+
+The check resolves `bb.edn`'s own `:deps`. Like stratum-lint, it needs GitHub
+access or a cached copy of the git dependency where the checkout is. When the
+base tree fails the same way (main itself broken), the gate excuses those lines.
+
+## Related Issues/PRs
+
+- The `:lint` gate's base comparison, which excuses findings the base tree also
+  reports, is what keeps an already-broken main from blocking every task.
+
+## Checklist
+
+- [x] Linter entry and lint task
+- [x] Remedy line, with entries already listed left out
+- [x] Paths relative to the checkout
+- [x] Report lines from the system catalog
+- [x] Tests for each new function
+- [x] Reproduction against the failing round

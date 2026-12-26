@@ -25,11 +25,16 @@
    (third occurrence: PR #1640, after #1626 and the mcp-context-server
    additions). This check reconstructs each such task's classpath in a
    fresh Babashka process and requires its entry namespaces — load
-   only, no task execution.
+   only, no task execution. A failure names the :extra-paths entries
+   that hold a namespace the classpath lacks (see the remedy namespace).
 
-   Layer 0: pure spec extraction + child-program generation
-   Layer 1: subprocess execution and reporting"
-  (:require [clojure.edn :as edn]
+   Layer 0: spec extraction, child-program generation, and the lines a
+            failed check prints
+   Layer 1: one task's check
+   Layer 2: checking every task"
+  (:require [ai.miniforge.bb-task-classpath.messages :as msg]
+            [ai.miniforge.bb-task-classpath.remedy :as remedy]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]))
@@ -69,6 +74,23 @@
        (map pr-str)
        (str/join " ")))
 
+(defn ^{:stratum 0} failure-lines
+  "The lines check-all! prints for a task whose entry namespaces did not
+   load: a header, the captured output with paths relative to REPO-ROOT,
+   and, when that output names a namespace a brick under REPO-ROOT holds,
+   the :extra-paths entries the task lacks that would put it on the
+   task's classpath."
+  [repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
+  (let [paths     (some->> (remedy/missing-resource (str out "\n" err))
+                           (remedy/extra-paths-for repo-root)
+                           (remove (set listed)))
+        path-list (str/join " " (map pr-str paths))]
+    (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
+                  (comp (remove str/blank?) (map #(remedy/without-root repo-root %)))
+                  [out err])
+      (seq paths) (conj (msg/system :log/extra-paths-remedy
+                                    {:task task :file bb-edn-path :paths path-list})))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-task!
@@ -82,17 +104,16 @@
 (defn ^{:stratum 2} check-all!
   "Load-check every bb.edn task declaring both :extra-paths and
    :requires (a task relying solely on root :requires has no entry
-   namespaces of its own to check). Prints one line per task (plus
-   captured output on failure) and returns a process exit code: 0 when
+   namespaces of its own to check). Prints one line per task (plus,
+   on failure, the captured output and any :extra-paths entries to add)
+   and returns a process exit code: 0 when
    every entry namespace loads, 1 otherwise."
   [{:keys [repo-root bb-edn-path]
     :or   {repo-root "." bb-edn-path "bb.edn"}}]
   (let [bb-edn  (edn/read-string (slurp (io/file repo-root bb-edn-path)))
         results (mapv (partial check-task! repo-root) (check-specs bb-edn))]
-    (doseq [{:keys [task exit out err]} results]
+    (doseq [{:keys [task exit] :as result} results]
       (if (zero? exit)
         (println "✓" task)
-        (do (println "✗" task "— entry namespaces failed to load (exit" (str exit ")"))
-            (doseq [s [out err] :when (not (str/blank? s))]
-              (println s)))))
+        (run! println (failure-lines repo-root bb-edn-path result))))
     (if (every? (comp zero? :exit) results) 0 1)))
