@@ -130,7 +130,8 @@
                              :column/isolation (isolation-value isolation)
                              :column/data (parts/data-summary data)
                              :column/cost (text/cost cost)
-                             :column/cleanup (text/label :cleanup cleanup)
+                             :column/cleanup [:span (parts/announced (str (:environmentId env) "/cleanup") (text/label :cleanup cleanup))
+                                              (text/label :cleanup cleanup)]
                              :column/expires [:time {:datetime expiresAt} expiresAt]
                              :column/id [:code (:environmentId env)]))
    (previews now env)

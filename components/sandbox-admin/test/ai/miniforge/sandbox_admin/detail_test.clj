@@ -65,6 +65,7 @@
                           [{:state "admitted"} "data-refresh=\"3\""]
                           [{:state "provisioning"} "data-refresh=\"3\""]
                           [{:state "expired" :cleanup "pending"} "data-refresh=\"3\""]
+                          [{:state "expired" :cleanup "confirmed"} "data-status=\"env-1/cleanup\" data-words=\"Removal confirmed\""]
                           [{:operations [samples/operation]} "data-refresh=\"3\""]
                           [{:operations [samples/operation]} "data-words=\"Reset data, Accepted\""]
                           [{:observedAt "2026-01-15T11:00:00Z"} "data-tone=\"neutral\">Healthy<"]
