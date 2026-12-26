@@ -26,8 +26,12 @@
    Whatever git cannot say counts as no."
   (:require
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
-   [ai.miniforge.workflow.dag-merge-git :as merge-git]
-   [clojure.string :as str]))
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.workflow.dag-one-task-config :as probes-config]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,10 +78,32 @@
   (boolean (re-find #"(?m)^[a-zS] " index)))
 
 (defn ^{:stratum 0} git-output
-  "What git printed for ARGS in WORKTREE, or nil when it failed."
+  "What git printed for ARGS in WORKTREE, or nil when it exits non-zero,
+   runs past :dag/one-task-git-timeout-ms or cannot start. An interrupt is
+   rethrown. git runs with `release-executor/run-bounded`, the hooks
+   directory's hooks off (`pr-lifecycle/hooks-disabled-git-args`), and
+   `release-executor/local-git-env`: a git hook exports GIT_DIR and
+   GIT_WORK_TREE, and a git that inherits them reads the hook's repository
+   instead. GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed
+   index, which would run a post-index-change hook."
   [worktree args]
-  (let [{:keys [exit out]} (apply merge-git/run-git worktree args)]
-    (when (zero? exit) out)))
+  (try+
+    (let [{:keys [exit out]}
+          (release-executor/run-bounded (into ["git" "-C" (str worktree)]
+                                              (concat pr-lifecycle/hooks-disabled-git-args args))
+                                        {:env        (release-executor/local-git-env)
+                                         :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                         :timeout-ms (:dag/one-task-git-timeout-ms probes-config/probes)})]
+      ;; run-bounded sets the thread's flag for an interrupt, and an
+      ;; interrupt during its cleanup after the deadline sets it on the
+      ;; timed-out result too.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (zero? exit) out))
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
