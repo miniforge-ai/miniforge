@@ -60,6 +60,7 @@
   :oci/merge-git-too-old     "The task image's git ({version}) is older than {floor}, which merging the task's parent branches needs"
   :oci/merge-parent-check-failed "A check before merging the task's parent branches failed: {command} exited {exit}"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"
+  :oci/git-token-invalid     "The git token resolved for host kind {host-kind} is not a string, so the git command is refused and does not run"
   :oci/image-env-unreadable  "Cannot read the ENV of image {image}, so an untrusted capsule cannot clear the secrets it sets"
   :oci/image-not-local       "Image {image} is given by tag and has no local digest: it is not present locally, or the runtime could not inspect it. An image given by tag is never pulled. Pull it yourself first, or give it by digest (<repo>@sha256:<digest>), which is pulled when it is missing."
   :oci/task-image-not-local  "Task image {image} has no local digest: it is not present locally, or the runtime could not inspect it. Task images are built locally from their bundled Dockerfiles and never pulled. Rebuild it from its Dockerfile, and check that the runtime can inspect it."
