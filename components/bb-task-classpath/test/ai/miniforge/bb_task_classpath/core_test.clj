@@ -121,6 +121,18 @@
   "spanning-message-rest after a change to it."
   "Required version2/interface")
 
+(def ^{:stratum 0} field-like-message-line
+  "A line of a message that starts the way the report's Phase field does."
+  "Phase: resolving version1")
+
+(def ^{:stratum 0} rule-like-message-line
+  "A line of a message that starts the way a section rule does."
+  "-----")
+
+(def ^{:stratum 0} stack-trace-rule
+  "The rule that starts the stack section of Babashka's report."
+  "----- Stack trace -----")
+
 (def ^{:stratum 0} escaped-newline
   "How a cause line shows a line break inside a message."
   "\\n")
@@ -209,6 +221,8 @@
    moves."
   (str missing-namespace-error
        location-prefix cli-main-file require-position "\n"
+       "\n"
+       stack-trace-rule "\n"
        "ai.miniforge.cli.main - " cli-main-file require-position "\n"))
 
 (deftest ^{:stratum 1} check-specs-test
@@ -318,6 +332,15 @@
                 (findings-of (str/replace spanning-message-error
                                           (str spanning-message-start "\n" spanning-message-rest)
                                           (str spanning-message-start escaped-newline spanning-message-rest))))))
+    (testing "under :findings, a message line that starts like a report field or rule stays in the message"
+      (doseq [inner [field-like-message-line rule-like-message-line]]
+        (let [with-inner #(str/replace spanning-message-error spanning-message-rest (str inner "\n" %))]
+          (is (= [failed-header
+                  (task-cause (str spanning-message-start escaped-newline inner escaped-newline spanning-message-rest))
+                  location-line]
+                 (findings-of (with-inner spanning-message-rest))))
+          (is (not= (findings-of (with-inner spanning-message-rest))
+                    (findings-of (with-inner changed-message-rest)))))))
     (testing "while the task lacks the src directory, the base's line, whether the task or the brick has a resources directory"
       (is (= (findings-of missing-namespace-report)
              (findings-for missing-namespace-report [holding-resources])))

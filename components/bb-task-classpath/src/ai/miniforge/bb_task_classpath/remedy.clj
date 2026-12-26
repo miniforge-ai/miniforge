@@ -20,8 +20,9 @@
    Babashka names a namespace it cannot locate by its classpath path;
    the brick whose src directory holds that path is the entry to add.
 
-   Layer 0: the names Babashka and the workspace use, and taking a
-            checkout's path out of a report
+   Layer 0: the names Babashka and the workspace use, taking a
+            checkout's path out of a report, and taking a report field
+            off the end of a message
    Layer 1: a failure's message, the file its location names, the
             missing namespace, and the bricks that hold it
    Layer 2: the lines that name a failure's cause"
@@ -43,11 +44,18 @@
    in those files changes."
   #"^Message:\s")
 
-(def ^{:stratum 0} message-end-pattern
-  "How Babashka's error report starts the line after a failure's message:
-   the report's next field, or the rule of its next section. A message
-   that spans lines prints its other lines, unlabelled, before it."
-  #"^(?:Data|Location|Phase):\s|^-----")
+(def ^{:stratum 0} section-rule-pattern
+  "The rule that starts each section of Babashka's error report
+   (`----- Context ---...`). A failure's message and the fields after it
+   end at the next one."
+  #"^----- \S.* -+$")
+
+(def ^{:stratum 0} report-field-patterns
+  "How the fields Babashka's error report prints after a failure's
+   message start, last first. Each takes one line and is printed only when
+   it has a value. They are taken off the end, so a line of the message
+   that starts the way a field does stays in the message."
+  [#"^Phase:\s" #"^Location:\s" #"^Data:\s"])
 
 (def ^{:stratum 0} location-line-pattern
   "How Babashka's error report starts the line that says where a failure
@@ -87,23 +95,30 @@
                (str (.getCanonicalPath (io/file repo-root)) java.io.File/separator)
                ""))
 
+(defn ^{:stratum 0} without-last-field
+  "LINES without their last line when FIELD-PATTERN matches it, and
+   without the blank lines at their end before and after it."
+  [lines field-pattern]
+  (let [trim  #(->> % reverse (drop-while str/blank?) reverse vec)
+        lines (trim lines)]
+    (trim (cond-> lines
+            (some->> (peek lines) (re-find field-pattern)) pop))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} message-line
   "The message LINES start with, as one line: its first line, then the
-   lines before the report's next field, each escaped by
-   `message-escapes` and joined by `line-break`, so a change to any of
-   them, or to where they break, changes the line. Blank lines at its end
-   are the report's, not the message's."
+   lines before the report's next section, less the fields the report
+   prints after a message (`report-field-patterns`) and the blank lines
+   around them, each escaped by `message-escapes` and joined by
+   `line-break`, so a change to any of them, or to where they break,
+   changes the line."
   [lines]
-  (->> (rest lines)
-       (take-while #(not (re-find message-end-pattern %)))
-       (cons (first lines))
-       reverse
-       (drop-while str/blank?)
-       reverse
-       (map #(str/escape % message-escapes))
-       (str/join line-break)))
+  (let [section (take-while #(not (re-find section-rule-pattern %)) (rest lines))]
+    (->> (reduce without-last-field section report-field-patterns)
+         (cons (first lines))
+         (map #(str/escape % message-escapes))
+         (str/join line-break))))
 
 (defn ^{:stratum 1} location-file
   "The location LINE without its position (`position-pattern`): the file

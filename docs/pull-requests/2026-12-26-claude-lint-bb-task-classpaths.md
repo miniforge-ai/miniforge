@@ -72,7 +72,10 @@ On the round where the doctor command still required the component directly,
    report, and the file each `Location:` line names. A message that spans
    lines is joined into one line, with `\n` between its lines and each
    backslash of its own doubled, so a change to any of them, or to where
-   they break, changes the line. The file is kept without its line and
+   they break, changes the line. It runs to the report's next section, less
+   the `Data:`, `Location:` and `Phase:` fields Babashka prints after it,
+   which are taken off its end, so a line of the message that starts like a
+   field stays in it. The file is kept without its line and
    column, so the same message from another file is another failure. The
    source positions and stack trace are left out, because an edit to any
    file in the require chain moves them, and a failure already on main would
@@ -105,7 +108,7 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  7 tests, 37 assertions, 0 failures. New tests cover the missing-namespace
+  7 tests, 41 assertions, 0 failures. New tests cover the missing-namespace
   pattern, the brick search (a component's `src` without its `resources`, any
   extension, a base, an absent namespace), the remedy line, a task that lists
   `resources` or `src`, a brick without `resources`, relative paths, a message
@@ -113,14 +116,15 @@ same remedy line.
   `:findings` report's lines for a failed task, two tasks with the same cause,
   the same message from another file, a moved position, output with no
   message, a message that spans lines or spells out a `\n` on one line, a
-  task that loads, which only the full report names, and the exit code of a
-  check a signal ended. With the task name taken off the cause line, the
-  killed exit turned back into 1, the location lines left out, the position
-  kept, a multi-line message cut to its first line, a message's own
-  backslashes left as they are, the checkout's path taken out after the
-  lines are picked, the brick's `resources` named again, the fallback to the
-  whole output removed, or the remedy kept once the task lists `src`, a new
-  test fails.
+  message line that starts like a report field or section rule, a task that
+  loads, which only the full report names, and the exit code of a check a
+  signal ended. With the task name taken off the cause line, the killed exit
+  turned back into 1, the location lines left out, the position kept, a
+  multi-line message cut to its first line, a message cut at its first line
+  that starts like a field, a message's own backslashes left as they are, the
+  checkout's path taken out after the lines are picked, the brick's
+  `resources` named again, the fallback to the whole output removed, or the
+  remedy kept once the task lists `src`, a new test fails.
 - The failing round's tree with this change applied: `lint:bb-classpaths` exits
   1 and prints
   `Task miniforge in bb.edn needs these in its :extra-paths, each with its
