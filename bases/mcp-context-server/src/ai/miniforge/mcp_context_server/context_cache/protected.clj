@@ -72,9 +72,11 @@
   3)
 
 (def ^{:stratum 0} ^:private git-dir-marks
-  "The entries by which git knows a git dir, its own or a linked worktree's.
-   It reads the config and hooks of no directory without them."
-  [["HEAD" "objects" "refs"] ["HEAD" "commondir"]])
+  "Sets of entries that mark a git dir. Git reads config and hooks from no
+   directory without HEAD, objects and refs, except a common dir, which can
+   lack HEAD, so there config or hooks beside the other two is enough. HEAD
+   and commondir are a linked worktree's."
+  [["HEAD" "objects" "refs"] ["config" "objects" "refs"] ["hooks" "objects" "refs"] ["HEAD" "commondir"]])
 
 (def ^{:stratum 0} ^:private repository-env-vars
   "The variables that would make git answer for another repository."
@@ -149,14 +151,17 @@
 (defn- ^{:stratum 1} in-a-git-dir?
   "True when `reached`, a canonical path in `root`, is where the `.git` of a
    directory above it leads, or below there, or is in a directory that has
-   the `git-dir-marks`, or would once `reached` is written. Git answers for
-   the worktree alone, so this finds the metadata of a repository nested in
-   it. And since no write completes a git dir, one that a `.git` elsewhere
-   links to and that does not exist yet cannot be made here."
+   one of the `git-dir-marks`, or would once `reached` is written. Git
+   answers for the worktree alone, so this finds the metadata of a
+   repository nested in it. And no config or hook written here comes into
+   effect as a new git dir's: a mark that is a link to nothing counts, so
+   the write is refused before the marks are complete."
   [^Path root reached]
   (some (fn [dir]
           (let [entry (first (str/split (below dir reached) #"/"))
-                has?  #(or (.equalsIgnoreCase ^String % entry) (.exists (io/file (str dir) %)))]
+                has?  #(or (.equalsIgnoreCase ^String % entry)
+                           (.exists (io/file (str dir) %))
+                           (Files/isSymbolicLink (.resolve ^Path dir ^String %)))]
             (or (below (landing (io/file (str dir) ".git")) reached)
                 (some #(every? has? %) git-dir-marks))))
         (take-while #(below root %) (iterate #(.getParent ^Path %) reached))))

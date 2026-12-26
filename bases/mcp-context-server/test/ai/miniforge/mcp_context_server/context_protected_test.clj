@@ -238,10 +238,24 @@
   (testing "given one that leads elsewhere, or none → the write that would complete a git dir is refused"
     (link! "outer/.git" "../metadata")
     (doseq [[dir parts completing] [["metadata" ["config" "HEAD" "objects/a"] "refs/a"]
-                                    ["bare" ["hooks/pre-commit" "refs/a" "objects/a"] "HEAD"]
+                                    ["bare" ["refs/a" "objects/a"] "HEAD"]
+                                    ["hooked" ["hooks/pre-commit" "refs/a"] "objects/a"]
                                     ["linked-meta" ["HEAD"] "commondir"]]]
       (is (not-any? #(:isError (context-write (str dir "/" %))) parts) dir)
       (is (refused? (context-write (str dir "/" completing))) dir)))
+  (testing "given git dir entries that are links to nothing → they count, so config beside them is refused"
+    (link! "waiting/refs" "objects")
+    (is (not (:isError (context-write "waiting/HEAD"))))
+    (is (refused? (context-write "waiting/objects/a")))
+    (link! "apart/objects" "../object-data")
+    (is (not-any? #(:isError (context-write (str "apart/" %))) ["HEAD" "notes.md"]))
+    (is (refused? (context-write "apart/refs/a")))
+    (link! "apart/refs" "../ref-data")
+    (is (refused? (context-write "apart/config"))))
+  (testing "given a nested repository whose common dir has no HEAD → its config and hooks are refused"
+    (run! #(.mkdirs (file "repo" "common" %)) ["objects" "refs"])
+    (doseq [path ["common/config" "common/hooks/pre-commit"]]
+      (is (refused? (context-write path)) path)))
   (testing "given a linked worktree → its files are written, its .git is not"
     (git! (file "repo") "commit" "-q" "--allow-empty" "-m" "seed")
     (git! (file "repo") "worktree" "add" "-q" (str (file "linked")))
