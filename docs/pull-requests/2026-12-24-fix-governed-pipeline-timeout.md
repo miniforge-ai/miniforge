@@ -234,8 +234,8 @@ fixes moved to #3338 and the CLI fix, in another component, to #3339.
 
 ### Size
 
-This PR is 1155 reportable lines against PR #3332, over the 600-line
-budget. Since the split, these commits added to it or changed it:
+This PR is 1155 reportable lines against main, where PR #3332 has
+merged, over the 600-line budget. Since the split, these commits added to it or changed it:
 
 1. The fourth review, 100 lines: the crash path in
    `runner-execution-boundary`, with its `runner-time-limit-test` cases,
@@ -250,8 +250,8 @@ budget. Since the split, these commits added to it or changed it:
 5. The 6-hour default, 20 lines in its commit.
 6. The rename of this PR's tests to the testing standard's names
    (`test-<behavior>`, and "given … → …" strings), 95 lines in its
-   commit. It adds no behavior, and no lines against PR #3332, since
-   the tests are new here.
+   commit. It adds no behavior, and no lines against main, since the
+   tests are new here.
 7. The merge of PR #3332's branch, 4 lines: main's changes to lines this PR
    edits in `runner-preparation`.
 8. The full-loop test of a run completed with warnings at its deadline,
