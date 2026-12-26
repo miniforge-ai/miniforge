@@ -257,6 +257,12 @@ was not read; other files Codex reads from HOME now start empty too.
     registers (`get-phase-interceptor-method`, `get-gate`) is on the allow-list or the test's reviewed-refused
     list, the lists are disjoint, and each entry is registered; each is refused in a governed run unless
     allowed; each allowed phase's registry interceptor, with its default gates, is allowed.
+11. `dag-delivered-run-test/test-the-guard-refuses-a-governed-run-before-a-phase-it-would-skip`: a governed run whose
+    DAG tasks opened pull requests, at a phase each task did (`:skip-after-dag? true`, which skips in any mode), has
+    the phase refused before it starts, not skipped. With a one-task landing, a governed run's verify is refused the
+    same way, and at the lifecycle it is entered, not skipped (#3400's point, since a governed run's tasks do not get
+    its mode). The guard skipped for a phase the lifecycle would skip fails the first test; the governed clause
+    dropped from the one-task skip fails the lifecycle block.
 
 ### Updated tests
 

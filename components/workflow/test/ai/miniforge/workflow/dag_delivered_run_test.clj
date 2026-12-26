@@ -49,6 +49,14 @@
    {:phase :release :agent :releaser :skip-after-dag? true}
    {:phase :done}])
 
+(def ^{:stratum 0} every-task-did-review
+  "A pipeline whose first phase after the DAG is one each task did, which
+   any run whose tasks opened pull requests skips, governed or not."
+  [{:phase :plan}
+   {:phase :implement}
+   {:phase :review :agent :reviewer :skip-after-dag? true}
+   {:phase :done}])
+
 (def ^{:stratum 0} merge-conflict
   "A DAG result's :combined-output when the tasks' branches did not merge."
   (anomaly/anomaly :conflict "task-a and task-b changed the same lines" {}))
@@ -86,14 +94,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} after-dag
-  "A context for ENTRIES whose plan phase just ran a successful DAG with
-   DAG-PR-INFOS, at the phase after :implement. CTX-EXTRA is merged into the
-   planned context and DAG-EXTRA into the DAG's result."
+  "A context for PIPELINE (default `entries`) whose plan phase just ran a
+   successful DAG with DAG-PR-INFOS, at the phase after :implement.
+   CTX-EXTRA is merged into the planned context and DAG-EXTRA into the
+   DAG's result."
   ([dag-pr-infos] (after-dag dag-pr-infos {} {}))
-  ([dag-pr-infos ctx-extra dag-extra]
+  ([dag-pr-infos ctx-extra dag-extra] (after-dag entries dag-pr-infos ctx-extra dag-extra))
+  ([pipeline dag-pr-infos ctx-extra dag-extra]
    (let [workflow {:workflow/id :dag-delivered-run
                    :workflow/version "1.0.0"
-                   :workflow/pipeline entries}
+                   :workflow/pipeline pipeline}
          planned (merge (assoc (context/create-context workflow {:task "Test"} {})
                                :execution/attempt-phase :plan)
                         ctx-extra)]
@@ -106,13 +116,14 @@
                             context/transition-to-failed))))
 
 (defn ^{:stratum 1} run-phases
-  "Step CTX through ENTRIES' interceptors until it leaves :running or STEPS
-   run out, with the runner's phase CALLBACKS (default none). Returns
-   [ctx phases-entered]."
+  "Step CTX through the interceptors of PIPELINE (default `entries`) until
+   it leaves :running or STEPS run out, with the runner's phase CALLBACKS
+   (default none). Returns [ctx phases-entered]."
   ([ctx statuses steps] (run-phases ctx statuses steps {}))
-  ([ctx statuses steps callbacks]
+  ([ctx statuses steps callbacks] (run-phases entries ctx statuses steps callbacks))
+  ([pipeline-entries ctx statuses steps callbacks]
    (let [ran (atom [])
-         pipeline (mapv (partial interceptor ran statuses) entries)]
+         pipeline (mapv (partial interceptor ran statuses) pipeline-entries)]
      (loop [ctx ctx n steps]
        (if (or (zero? n) (not= :running (:execution/status ctx)))
          [ctx @ran]
@@ -273,5 +284,15 @@
       (is (= [:format :verify] (run-in-order {:phase :format}))))
     (testing "given a phase that was itself skipped → verify is still skipped"
       (is (= [] (run-in-order {:phase :format :skip-after-dag? true}))))))
+
+(deftest ^{:stratum 2} test-the-guard-refuses-a-governed-run-before-a-phase-it-would-skip
+  (testing "given a governed run at a phase each DAG task did → the phase is refused before it starts, not skipped"
+    (let [[result ran] (run-phases every-task-did-review
+                                   (after-dag every-task-did-review pr-infos {:execution/mode :governed} {})
+                                   {} 10 {})]
+      (is (= [] ran))
+      (is (= :failed (:execution/status result)))
+      (is (= :review (get-in result [:execution/governed-refusal :phase])))
+      (is (not (get-in result [:execution/phase-results :review :result :output :skipped]))))))
 
 (use-fixtures :once isolation/with-isolated-host)
