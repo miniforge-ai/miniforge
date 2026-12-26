@@ -18,11 +18,15 @@
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
   "Git inside the capsule for the OCI-CLI executor: the credential env for
    one command, numbered after the container's own git config, the workspace
-   bootstrap clone, and the exec-fn persist and restore run git through."
+   bootstrap clone, the workspace git config check every command with a
+   credential passes first (`config-checked-exec`), and the exec-fn
+   persist and restore run git through."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
+    :refer [listing-argv listing-opts locked-env workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-    :refer [chain-container-command container-exec-fn container-git-count]]
+    :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
     :refer [combine-git-env credential-git-check git-auth git-config-entries git-credential-env
@@ -31,6 +35,20 @@
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} config-checked-exec
+  "Run COMMAND, whose OPTS carry a credential, through EXEC!, a
+   (fn [cmd opts]) giving an execute! result, once the workspace's git
+   config passes. `listing-argv` runs first with `listing-opts` (OPTS'
+   workdir and deadline, not its env), and a refusal
+   (`workspace-config-failure` for CLONE-URL) is returned in place of the
+   command. The command runs with `locked-env`, after GIT-COUNT (a delay
+   of the container's own entry count) when OPTS' env has no count.
+   execute!'s credentialed commands and persist and restore's network
+   commands (`workspace-exec-fn`) both run through it."
+  [exec! command opts clone-url git-count]
+  (or (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
+      (exec! command (update opts :env locked-env clone-url git-count))))
 
 (defn ^{:stratum 0} workspace-opts
   "persist/restore opts. With a recorded remote, push and fetch target its
@@ -120,7 +138,10 @@
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
    delay whose env only ls-remote, push and fetch get, so add, status and
    commit, which run hooks and fsmonitor the untrusted workspace defines,
-   never see the credential. Persist and restore force it before their
+   never see the credential. A network command given a credential runs
+   once the workspace's git config passes, with the locks
+   (`config-checked-exec`), as execute!'s credentialed commands do; its
+   refusal is that step's result. Persist and restore force it before their
    first command only when the call reaches a remote
    (`refused-credential`), so a persist with :push? false resolves no
    token. The credential env itself turns
@@ -131,11 +152,16 @@
    image's key stays on SSH, and a repository cloned over HTTPS stays
    there, anonymously (`network-command-for`)."
   [descriptor container-id workdir cred-env remote]
-  (let [exec! (container-exec-fn descriptor container-id workdir)]
+  (let [exec!      (container-exec-fn descriptor container-id workdir)
+        exec-opts! (fn [cmd opts] (exec-in-container descriptor container-id cmd opts (System/nanoTime)))
+        git-count  (delay (container-git-count descriptor container-id nil))]
     (fn [cmd]
       (if (git-network-command? cmd)
-        (let [env @cred-env]
-          (exec! (network-command-for cmd env remote) env))
+        (let [env @cred-env
+              cmd (network-command-for cmd env remote)]
+          (if (seq env)
+            (config-checked-exec exec-opts! cmd {:workdir workdir :env env} (:clone-url remote) git-count)
+            (exec! cmd env)))
         (exec! cmd nil)))))
 
 (defn ^{:stratum 1} remote-credential-env
