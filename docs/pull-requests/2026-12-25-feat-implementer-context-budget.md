@@ -103,7 +103,9 @@ truncated bodies, so `context_read` reads such a file whole.
    `load-cache!` stamps a seeded entry with the file's current mtime, and
    `read-through` serves it as the current file. A `context_read` of a
    truncated file now reads it whole from disk, on both the shed and the
-   full path.
+   full path. On a local Claude run the server reads the run's worktree
+   only with #3433, so this PR merges after it; without it, the
+   whole file would come from the user's checkout.
 6. The agent catalog gets the three bail messages,
    `:implementer/context-overflow-after-shed`,
    `:implementer/context-overflow-unshed` and
@@ -115,12 +117,19 @@ truncated bodies, so `context_read` reads such a file whole.
       (`--mcp-config`, and `-c mcp_servers.context.*` from
       `codex-context-server-args`). A backend without the key has none.
    2. `llm/client-context-tools?` reads the key through `client-backend`.
-      It is false for any other backend and for anything that is not an
-      LLMClient. No code branches on the backend's kind.
+      It is false for any other backend, for a client created
+      `:isolated? true`, whose calls run outside the session's grants
+      (`cli-args/codex-grant-args` then drops the context server), and for
+      anything that is not an LLMClient. No code branches on the backend's
+      kind.
    3. #3384 validates backends.edn against a schema whose backend maps are
       open except `:gateway`, so it accepts the key. If that map is closed
       later, whichever of the two lands second adds
       `[:context-tools? {:optional true} boolean?]`.
+8. `context-budget/assemble-within-budget`: a manifest can outweigh tiny
+   bodies, so a shed prompt can be past the window when the full one fits
+   it. The full prompt then goes, unshed and not over, instead of the
+   overflow bail. The planner and the reviewer use the same function.
 
 What the implement phase does with the bail, unchanged here:
 
@@ -174,9 +183,17 @@ What the implement phase does with the bail, unchanged here:
       returns the unshed overflow error without a model call when it is
       past the window.
    10. Of every backend in backends.edn, only `:claude` and `:codex`
-       clients have context tools, and a value that is not a client has
-       none.
-2. Two new tests in projects/miniforge, since each took over 100 ms:
+       clients have context tools. An isolated `:claude` or `:codex`
+       client has none, nor does a value that is not a client.
+   11. An invoke on an isolated `:codex` client whose prompt is over the
+       cap but fits the window sends the full prompt, with no manifest.
+   12. A prompt over the cap that fits the window, whose shed is past it,
+       gives the full prompt, not shed and not over.
+2. `context_budget_test.clj`: a full prompt over the 0.5 cap that fits
+   the window, with a larger shed past it, gives the full prompt, not
+   shed and not over; a full prompt past the window too gives the shed,
+   over.
+3. Two new tests in projects/miniforge, since each took over 100 ms:
    1. `implementer_window_load_integration_test.clj`, since reloading the
       namespace is slow: a negative reserve in implementer.edn stops
       `implementer.prompt` loading, a new cap is read at load, and a
@@ -185,17 +202,21 @@ What the implement phase does with the bail, unchanged here:
       session took 334 ms: `invoke-implementer-session` with a whole file
       and a truncated one writes a context cache that holds only the
       whole one, and with only truncated files writes no cache file.
-3. Run through the shared JVM lock: the three new namespaces with the
+4. Run through the shared JVM lock: the three new namespaces with the
    artifact-session link test, llm's interface, backend-for-model and
    governed-client tests, the implementer, implementer task-sections,
    session-check, extended, gate-evidence, rejection-spend and
    cursor-refusal tests, context-budget-roles, and
    phase-software-factory's implement, implement-retry and implement-spend
    tests. 283 tests, 1622 assertions, 0 failures. The new
-   brick tests take under 1 ms each.
-4. Mutants, each written to disk, run, and restored. All 23 were killed.
+   brick tests take under 1 ms each. After review, with main and part 1
+   merged in, the same set plus context-budget, planner, the planner
+   window-load test, reviewer and reviewer prompts: 371 tests, 2189
+   assertions, 0 failures. The new context-budget test takes 19.7 ms.
+5. Mutants, each written to disk, run, and restored. All 26 were killed.
    The session test was moved to projects/miniforge after that run,
-   unchanged, and mutant 23 was run again against it there:
+   unchanged, and mutant 23 was run again against it there. Mutants 24
+   to 26 ran in the later run:
    1. `implementer-window` ignoring implementer.edn.
    2. The budget given an inline cap of 1.0.
    3. The budget given a reserve of 0.
@@ -219,10 +240,13 @@ What the implement phase does with the bail, unchanged here:
    21. `client-context-tools?` true for every client.
    22. The whole-map fallback keeping the file bodies.
    23. The cache seeded with truncated bodies.
-5. After the mutants were restored, the same run had 0 failures. No test
+   24. No full-prompt fallback when the shed is past the window.
+   25. The fallback taken even when the full prompt is past the window.
+   26. `client-context-tools?` ignoring isolation.
+6. After the mutants were restored, each run had 0 failures. No test
    ran `gh`.
-6. `bb test:graalvm` passes.
-7. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
+7. `bb test:graalvm` passes.
+8. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.
 
 ## Deployment Plan
@@ -232,8 +256,9 @@ before. On the Claude and Codex CLIs, one between half and the full
 window now reaches the model with the files listed instead of inlined,
 and the agent reads them through `context_read`. On other backends it is
 sent whole, as before. One over the window ends the turn before the
-call. A `context_read` of a file cut at 500 lines returns the whole
-file. A
+call, unless only its shed form is over: a full prompt that fits the
+window then goes whole. A `context_read` of a file cut at 500 lines
+returns the whole file. A
 deployment with a bad window value in its own implementer.edn now fails
 at startup.
 
@@ -251,6 +276,8 @@ at startup.
 4. #3384 adds a schema for backends.edn (Changes in Detail, item 7.3).
 5. A later PR makes the overflow bail end the phase at once, with its
    own verdict.
+6. #3433 makes a host Claude session's context server read the
+   run's worktree. This PR merges after it (Changes in Detail, item 5).
 
 ## Checklist
 

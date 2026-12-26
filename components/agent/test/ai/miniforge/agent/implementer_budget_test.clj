@@ -76,31 +76,35 @@
 
 (defn- ^{:stratum 0} invoke!
   "Invoke the implementer on `task-input` with a `backend` client that
-   sends \"a-model\", the one model with a window (200 tokens), with
-   `estimate-fn` as the size estimate. Returns [result calls events]: the
-   prompts `invoke-with-llm` was given and the roles of the prompt-size
-   events published."
-  [backend task-input estimate-fn]
-  (let [calls (atom [])
-        events (atom [])]
-    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                  llm/context-window-for-model-id (fn [model-id] (when (= "a-model" model-id) 200))
-                  llm/prompt-size-telemetry estimate-fn
-                  context-budget/emit-prompt-size! (fn [_ctx role _budget] (swap! events conj role))
-                  implementer/invoke-with-llm (fn [_client user-prompt & _]
-                                                (swap! calls conj user-prompt)
-                                                (response/success {:code/files []} {}))]
-      [(core/invoke (implementer/create-implementer
-                     {:llm-backend (llm/create-client {:backend backend :model "a-model"})})
-                    {} task-input)
-       @calls
-       @events])))
+   sends \"a-model\", the one model with a window (200 tokens), and the
+   extra `client-opts`, with `estimate-fn` as the size estimate. Returns
+   [result calls events]: the prompts `invoke-with-llm` was given and the
+   roles of the prompt-size events published."
+  ([backend task-input estimate-fn] (invoke! backend task-input estimate-fn {}))
+  ([backend task-input estimate-fn client-opts]
+   (let [calls (atom [])
+         events (atom [])]
+     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                   llm/context-window-for-model-id (fn [model-id] (when (= "a-model" model-id) 200))
+                   llm/prompt-size-telemetry estimate-fn
+                   context-budget/emit-prompt-size! (fn [_ctx role _budget] (swap! events conj role))
+                   implementer/invoke-with-llm (fn [_client user-prompt & _]
+                                                 (swap! calls conj user-prompt)
+                                                 (response/success {:code/files []} {}))]
+       [(core/invoke (implementer/create-implementer
+                      {:llm-backend (llm/create-client (merge {:backend backend :model "a-model"} client-opts))})
+                     {} task-input)
+        @calls
+        @events]))))
 
 (deftest ^{:stratum 0} test-only-the-claude-and-codex-backends-have-context-tools
   (testing "given backends.edn → :claude and :codex clients have context tools, the others do not"
     (is (= #{:claude :codex}
            (set (filter #(llm/client-context-tools? (llm/create-client {:backend %}))
                         (keys llm/backends))))))
+  (testing "given an isolated :claude or :codex client → no context tools"
+    (doseq [backend [:claude :codex]]
+      (is (false? (llm/client-context-tools? (llm/create-client {:backend backend :isolated? true}))))))
   (testing "given something that is not a client → no context tools"
     (is (false? (llm/client-context-tools? ::client)))))
 
@@ -207,6 +211,11 @@
 (deftest ^{:stratum 2} test-an-http-backend-gets-the-full-prompt-or-the-overflow-error
   (testing "given :anthropic-api and a prompt over the inline cap that fits the window → the full prompt, no manifest"
     (let [[_ calls] (invoke! :anthropic-api input (estimate 80 30))]
+      (is (= 1 (count calls)))
+      (is (str/includes? (first calls) body))
+      (is (not (str/includes? (first calls) context-budget/manifest-header)))))
+  (testing "given an isolated :codex client and a prompt over the inline cap that fits the window → the full prompt, no manifest"
+    (let [[_ calls] (invoke! :codex input (estimate 80 30) {:isolated? true})]
       (is (= 1 (count calls)))
       (is (str/includes? (first calls) body))
       (is (not (str/includes? (first calls) context-budget/manifest-header)))))
