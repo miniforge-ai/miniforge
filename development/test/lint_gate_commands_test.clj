@@ -26,7 +26,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} refusing-java
-  "A `java` that records that it was started, and fails."
+  "A `java` that records that it was started, and fails. Babashka takes
+   Java from JAVA_CMD before PATH, so the test sets both."
   "#!/bin/sh\ntouch \"$(dirname \"$0\")/started\"\nexit 1\n")
 
 (defn ^{:stratum 0} declared-linters []
@@ -38,6 +39,7 @@
   (fs/with-temp-dir [dir {:prefix "lint-gate-commands-"}]
     (let [java (fs/file dir "java")
           env  {"PATH"      (str dir fs/path-separator (System/getenv "PATH"))
+                "JAVA_CMD"  (str java)
                 "CLJ_CACHE" (str (fs/path dir "empty-cache"))}]
       (spit java refusing-java)
       (.setExecutable java true)
