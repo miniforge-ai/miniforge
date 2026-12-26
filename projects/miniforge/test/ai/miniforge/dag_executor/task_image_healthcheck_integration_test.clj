@@ -30,6 +30,20 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} proc-1-comm
+  "The file a task image's HEALTHCHECK reads PID 1's name from."
+  "/proc/1/comm")
+
+(def ^{:stratum 0 :private true} healthy-pid-1-names
+  "PID 1 names a task image is healthy with: miniforge's keep-alive, with
+   or without a time limit, and the image's own CMD, which waits on its
+   sleep."
+  ["sleep" "sh"])
+
+(def ^{:stratum 0 :private true} other-pid-1-name
+  "A PID 1 that is neither."
+  "bash")
+
 (defn- ^{:stratum 0} healthcheck-command
   "The shell command of DOCKERFILE's HEALTHCHECK, its continuation lines
    joined."
@@ -39,23 +53,26 @@
            second
            str/trim))
 
-(defn- ^{:stratum 0} healthy?
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} healthy?
   "Whether COMMAND exits 0 when /proc/1/comm reads COMM, read from a
    stand-in file."
   [command comm]
   (let [stand-in (java.io.File/createTempFile "comm" "")]
     (try
       (spit stand-in (str comm "\n"))
-      (zero? (:exit (shell/sh "sh" "-c" (str/replace command "/proc/1/comm" (str stand-in)))))
+      (zero? (:exit (shell/sh "sh" "-c" (str/replace command proc-1-comm (str stand-in)))))
       (finally (.delete stand-in)))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 1} a-task-image-is-healthy-while-its-keep-alive-is-pid-1-test
+(deftest ^{:stratum 2} test-a-task-image-is-healthy-while-its-keep-alive-is-pid-1
   (doseq [[image-key {:keys [dockerfile]}] (images/task-runner-images)
           :let [command (healthcheck-command (slurp (io/resource dockerfile)))]]
-    (testing (str image-key)
-      (is (str/includes? (str command) "/proc/1/comm") "it reads PID 1's name")
-      (is (healthy? command "sleep") "miniforge's keep-alive, with or without a time limit")
-      (is (healthy? command "sh") "the image's own CMD, which waits on its sleep")
-      (is (not (healthy? command "bash")) "anything else as PID 1"))))
+    (testing (str "given " image-key "'s HEALTHCHECK → it reads PID 1's name, and is
+                  healthy for miniforge's keep-alive or the image's own CMD alone")
+      (is (str/includes? (str command) proc-1-comm))
+      (doseq [comm healthy-pid-1-names]
+        (is (healthy? command comm) comm))
+      (is (not (healthy? command other-pid-1-name))))))

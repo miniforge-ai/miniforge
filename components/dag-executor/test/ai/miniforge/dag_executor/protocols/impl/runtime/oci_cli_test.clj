@@ -1152,20 +1152,19 @@
       (let [args (capture-create-container-args {:runtime/kind kind})]
         (is (= ["run" "-d" "--pull=never"] (take 3 args)) (str kind))))))
 
-(deftest ^{:stratum 1} create-container-time-limit-test
+(deftest ^{:stratum 1} test-a-plans-time-limit-reaches-the-container-as-its-entrypoint
   (doseq [kind supported-kinds-under-test]
     (testing (str "runtime " kind)
-      (testing "  a plan's time limit reaches the container as its keep-alive
-                command, run as the entrypoint so an image ENTRYPOINT that
-                ignores its arguments cannot replace it"
+      (testing "  given a plan with a time limit → its keep-alive command is the
+                container's entrypoint, so an image ENTRYPOINT that ignores
+                its arguments cannot replace it"
         (let [args (capture-create-container-args
                     (descriptor-for-kind kind)
                     :execution-plan time-limited-plan)]
           (is (= ["--entrypoint" "sleep" "alpine" "120"] (take-last 4 args)))
-          (is (not-any? #{"--stop-timeout"} args)
-              "the limit is not the SIGTERM-to-SIGKILL wait of a stop")))
+          (is (not-any? #{"--stop-timeout"} args))))
 
-      (testing "  without a plan the container keeps running until released"
+      (testing "  given no plan → the container keeps running until released"
         (let [args (capture-create-container-args (descriptor-for-kind kind))]
           (is (= ["alpine" "sleep" "infinity"] (take-last 3 args)))
           (is (not-any? #{"--stop-timeout" "--entrypoint"} args)))))))
