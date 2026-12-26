@@ -44,6 +44,18 @@
   "How many times `warned-phase` ran."
   (atom 0))
 
+(def ^{:stratum 0} ^:private phase-budget
+  "The budget `warned-phase` declares."
+  {:tokens 1 :iterations 1 :time-seconds 1})
+
+(def ^{:stratum 0} ^:private no-usage
+  "The metrics of a phase that used nothing."
+  {:tokens 0 :duration-ms 0})
+
+(def ^{:stratum 0} ^:private max-phases
+  "The loop's runaway bound, as the workflow default sets it."
+  50)
+
 (defn- ^{:stratum 0} no-environment [f]
   (with-redefs [runner-environment/acquire-execution-environment! (fn [& _] nil)]
     (f)))
@@ -57,34 +69,36 @@
    :enter  (fn [context]
              (swap! entered inc)
              (phase/enter-context context warned-phase :workflow-tester []
-                                  {:tokens 1 :iterations 1 :time-seconds 1}
+                                  phase-budget
                                   (System/currentTimeMillis) nil))
    :leave  (fn [context]
              (-> context
                  (execution-dag/record-combined-unavailable {:combined/missing [:task-a]})
                  (assoc-in [:phase :name] warned-phase)
                  (assoc-in [:phase :status] :completed)
-                 (assoc-in [:phase :metrics] {:tokens 0 :duration-ms 0})
+                 (assoc-in [:phase :metrics] no-usage)
                  (assoc-in [:phase :result]
-                           (phase/success nil "completed with warnings" {:tokens 0 :duration-ms 0}))))
+                           (phase/success nil "completed with warnings" no-usage))))
    :error  (fn [context _ex] context)})
 
-(deftest ^{:stratum 1} a-run-completed-with-warnings-ends-the-loop-test
+(deftest ^{:stratum 1} test-a-run-completed-with-warnings-ends-the-loop
   (reset! entered 0)
   (let [workflow {:workflow/id :test :workflow/version "1.0.0"
                   :workflow/pipeline [{:phase warned-phase}]}
         result   (runner-loop/execute-pipeline-loop (runner/build-pipeline workflow)
                                                     (ctx/create-context workflow {:task "Test"} {})
-                                                    {} (atom {}) 50)]
-    (testing "the run is completed with warnings, not failed"
+                                                    {} (atom {}) max-phases)]
+    (testing "given a last phase that completes the run with warnings → the run
+              is completed with warnings, not failed"
       (is (= :completed-with-warnings (:execution/status result))))
-    (testing "the phase ran once: the loop stopped when the run completed"
+    (testing "given that run → its phase ran once: the loop stopped when the run
+              completed"
       (is (= 1 @entered)))
-    (testing "the only error is the warning, not a runaway's"
+    (testing "given that run → its only error is the warning, not a runaway's"
       (is (= [:dag-combined-output-unavailable] (mapv :type (:execution/errors result)))))))
 
 (phase/register-phase-defaults! warned-phase {:phase warned-phase :agent :workflow-tester :gates []
-                                              :budget {:tokens 1 :iterations 1 :time-seconds 1}})
+                                              :budget phase-budget})
 
 (use-fixtures :each
   no-environment

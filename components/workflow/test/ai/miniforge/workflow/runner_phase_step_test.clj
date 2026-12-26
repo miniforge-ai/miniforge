@@ -42,9 +42,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} ran-phase-rate-limit-message-test
-  (testing "a run that goes on reads the phase's text"
+(deftest ^{:stratum 2} test-the-phases-rate-limit-text-is-read-only-while-the-run-goes-on
+  (testing "given a run that goes on → the phase's rate-limit text"
     (is (= rate-limit-text (rate-limit-message :running))))
   (doseq [status [:completed :completed-with-warnings :failed]]
-    (testing (str "a run the step ended " status " reads none")
+    (testing (str "given a run the step ended " status " → no rate-limit text")
       (is (nil? (rate-limit-message status))))))
