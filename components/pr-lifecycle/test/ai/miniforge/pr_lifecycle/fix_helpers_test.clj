@@ -18,10 +18,10 @@
 (ns ai.miniforge.pr-lifecycle.fix-helpers-test
   "Which helper commands the fix loop refuses: shell syntax, a program
    that does not resolve outside the worktree and its git dirs, a path
-   inside them as written, a word naming one, an unsafe PATH or exec
-   path, an ext:: transport, a PATH file the shell or git skips that
-   hides the one they run. Files in a temp layout stand in for PATH,
-   git's exec path and the home directory."
+   inside them as written, a word naming one, git given a config option,
+   an unsafe PATH or exec path, an ext:: transport, a PATH file the shell
+   or git skips that hides the one they run. Files in a temp layout stand
+   in for PATH, git's exec path and the home directory."
   (:require
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
@@ -37,7 +37,7 @@
    (git dir repo/.git, scripts/x, scripts/key, x.js, and links bin/x to
    opt/gh and d to opt/tools, both outside), a git dir outside it
    (gitdir/hooks/x), PATH programs bin/{git-lfs,sh,ssh,node,python3,perl,
-   env,stdbuf,xargs} and bin/py, a link to bin/python3, an exec path
+   env,stdbuf,xargs,git} and bin/py, a link to bin/python3, an exec path
    exec/git-credential-osxkeychain, opt/gh, opt/tools/helper.py,
    .ssh/id_ed25519, a sibling repo-other/x, and link, a symbolic link to
    repo/scripts/x. Every file is executable by its owner, as programs on
@@ -46,7 +46,7 @@
   (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-"}))]
     (doseq [rel ["repo/.git/HEAD" "repo/scripts/x" "repo/scripts/key" "repo/x.js" "gitdir/hooks/x"
                  "bin/git-lfs" "bin/sh" "bin/ssh" "bin/node" "bin/python3" "bin/perl" "bin/env"
-                 "bin/stdbuf" "bin/xargs"
+                 "bin/stdbuf" "bin/xargs" "bin/git"
                  "exec/git-credential-osxkeychain" "opt/gh" "opt/tools/helper.py" ".ssh/id_ed25519"
                  "repo-other/x"]
             :let [f (io/file base rel)]]
@@ -136,12 +136,14 @@
                        ["remote.origin.receivepack" "scripts/x"]
                        ["remote.origin.uploadpack" "scripts/x"]
                        ["remote.origin.pushurl" "ext::sh -c x"]
-                       ["url.ext::sh -c x.pushinsteadof" "https://example.invalid/"]]]
+                       ["url.ext::sh -c x.pushinsteadof" "https://example.invalid/"]
+                       ["alias.l" "!git -c core.pager=less log"]
+                       ["filter.x.clean" (str base "/opt/gh git -c a=b")]]]
           (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-each-listed-rule-refuses-a-helper
-  (testing "given each shell character alone; each code option and interpreter, with a script outside; each project runner, whatever its arguments → each refused"
+  (testing "given each shell character alone; each code option and interpreter, with a script outside; each project runner, whatever its arguments; git with each config option → each refused"
     (let [base (layout!)
           c (ctx base (str base "/bin"))
           gh (str base "/opt/gh ")
@@ -154,11 +156,16 @@
                           (map #(str gh % " mod") ["sh" "bash" "dash" "zsh" "ksh" "python3.12" "node" "perl5" "ruby3"
                                                    "php8" "lua5.4" "Rscript" "pwsh" "tclsh8.6" "env" "nice" "nohup"
                                                    "timeout" "xargs" "awk" "gawk" "mawk" "nawk" "sed" "gsed" "make"
-                                                   "gmake" "expect" "osascript" "java" "go" "deno" "bun"])
+                                                   "gmake" "expect" "osascript" "java" "go" "deno" "bun"
+                                                   "ksh93" "mksh" "oksh" "ash" "yash" "posh" "csh" "tcsh" "fish"
+                                                   "busybox" "pypy3" "micropython" "jython" "nodejs" "jruby"
+                                                   "luajit" "wish8.6"])
                           (map #(str gh % script) ["bb" "clojure" "clj" "lein" "npm" "npx" "yarn" "pnpm" "corepack"
                                                    "deno" "bun" "cargo" "mvn" "gradlew" "ant" "sbt" "rake" "bundle"
                                                    "composer" "mix" "dotnet" "just" "task" "poetry" "pipenv" "uvx"
-                                                   "tox" "nox"]))]
+                                                   "tox" "nox"])
+                          (map #(str "git " % " log") ["-c" "--config-env" "--config-env=core.pager=PAGER"
+                                                       "--exec-path" "--exec-path=/usr/lib"]))]
           (is (sut/refused? c "filter.x.clean" v) (pr-str v)))
         (finally (fs/delete-tree base))))))
 
@@ -186,7 +193,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-programs-outside-the-checkout-are-accepted
-  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program, also one whose .. stays outside; arguments outside, also joined to an option; git booleans; keys that run nothing → each accepted"
+  (testing "given a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program, also one whose .. stays outside; arguments outside, also joined to an option; git with no config option; git booleans; keys that run nothing → each accepted"
     (let [base (layout!)
           c (ctx base (str base "/bin"))]
       (try
@@ -205,6 +212,7 @@
                        ["alias.co" "checkout"]
                        ["alias.x" (str "!" base "/opt/gh pr status")]
                        ["filter.x.clean" (str base "/bin/stdbuf -o0 " base "/bin/python3 " base "/opt/tools/helper.py")]
+                       ["alias.l" "!git log --oneline"]
                        ["filter.x.clean" (str base "/opt/tools/../gh")]
                        ["core.sshcommand" "ssh -oIdentityFile=~/.ssh/id_ed25519"]
                        ["core.sshcommand" (str "ssh -i" base "/.ssh/id_ed25519")]]]

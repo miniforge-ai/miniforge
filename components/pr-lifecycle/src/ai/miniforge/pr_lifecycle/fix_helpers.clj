@@ -22,7 +22,8 @@
    (`shell-syntax?`), when its program does not resolve to a file
    outside the worktree and its git dirs (`helper-paths/program-path`),
    when the program is an interpreter that could load worktree code
-   (`interpreter-refused?`), when a word is a project runner, which reads
+   (`interpreter-refused?`) or git given a config option
+   (`git-option-refused?`), when a word is a project runner, which reads
    its project from the directory it runs in, or when another word names
    a path inside them (`inside-word?`). A remote or insteadOf base on the
    ext:: transport is refused too (`ext-transport?`), and so is an alias
@@ -137,6 +138,11 @@
   (boolean (or (and (re-matches #"-[^-].*" arg) (some #(str/includes? (subs arg 1) (str %)) short))
                (some #(re-matches (re-pattern (str "--\\Q" % "\\E(=.*)?")) arg) long))))
 
+(defn ^{:stratum 0} option-of?
+  "True when `arg` is one of `options`, alone or joined to a value by `=`."
+  [options arg]
+  (boolean (some #(or (= % arg) (str/starts-with? arg (str % "="))) options)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} context
@@ -144,8 +150,8 @@
    path (its absolute path when it does not exist), the real paths of it
    and its git dirs `git-dirs` (`roots`), the home directory and the PATH
    entries of `git-env`, git's exec path `exec-path` (nil when unknown),
-   the interpreters, code options, stdin roots and project runners of
-   `helper-rules`, and :unsafe-path? and :unsafe-exec-path?,
+   the interpreters, code options, stdin roots, project runners and git
+   options of `helper-rules`, and :unsafe-path? and :unsafe-exec-path?,
    true when a PATH entry or the exec path is empty or relative, which git
    and its helpers resolve in the worktree they run in, or is inside the
    worktree or a git dir (`helper-paths/inside?`), whether or not it
@@ -161,6 +167,8 @@
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
      :project-runners (mapv re-pattern (:fix-helpers/project-runners @helper-rules))
+     :git-programs (mapv re-pattern (:fix-helpers/git-programs @helper-rules))
+     :git-options  (:fix-helpers/git-options @helper-rules)
      :worktree     worktree
      :roots        roots
      :home         home
@@ -226,6 +234,18 @@
            (distinct (mapcat (juxt identity #(str/replace-first % #"^!" ""))
                              (remove str/blank? [word stripped (second (str/split stripped #"=" 2))])))))))
 
+(defn ^{:stratum 1} git-option-refused?
+  "True when a word of helper command `words` is git, by its name or its
+   resolved path in `paths` (`context`'s :git-programs), and a later word
+   is one of :git-options (`option-of?`): `-c` and `--config-env` set a
+   config key, so a program key, for that git, and `--exec-path` the
+   directory it runs its own programs from. It is refused as an
+   interpreter given a code option is."
+  [{:keys [git-programs git-options]} words paths]
+  (boolean (some (fn [[i w p]] (and (interpreter? git-programs w p)
+                                    (some (partial option-of? git-options) (drop (inc i) words))))
+                 (map vector (range) words paths))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} refused?
@@ -238,9 +258,10 @@
    by a path that is inside them as written (`helper-paths/inside?`), so
    every relative path; runs an interpreter that could load worktree code
    (`interpreter-refused?`, given every word with the program it resolves
-   to); has a word that is a project runner; or has a word naming a path
-   inside them (`inside-word?`). A blank value runs nothing; a git boolean
-   where git takes one is not a command."
+   to) or git given a config option (`git-option-refused?`); has a word
+   that is a project runner; or has a word naming a path inside them
+   (`inside-word?`). A blank value runs nothing; a git boolean where git
+   takes one is not a command."
   [ctx k value]
   (let [k (str k)
         bang? (str/starts-with? (str/trim (str value)) "!")
@@ -259,6 +280,7 @@
             (helper-paths/under? (:roots ctx) resolved)
             (and (path-word? program) (helper-paths/inside? ctx program))
             (interpreter-refused? ctx (cons program args) paths)
+            (git-option-refused? ctx (cons program args) paths)
             (boolean (some (fn [[w p]] (interpreter? (:project-runners ctx) w p))
                            (map vector (cons program args) paths)))
             (boolean (some (partial inside-word? ctx) args)))))))

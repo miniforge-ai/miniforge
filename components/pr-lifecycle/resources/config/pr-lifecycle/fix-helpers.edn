@@ -27,12 +27,19 @@
 ;; :project-runners are matched as :interpreters are, against every word,
 ;; and refused whatever their arguments: they read their project's code or
 ;; config from the directory they run in (bb.edn, deps.edn, package.json,
-;; Cargo.toml, a justfile), and git runs helpers in the worktree. Neither
-;; list can name every such program.
+;; Cargo.toml, a justfile), and git runs helpers in the worktree.
+;;
+;; :git-programs are matched as :interpreters are, against every word.
+;; After one, a word of :git-options, alone or joined to its value by `=`,
+;; refuses the helper: -c and --config-env set a config key, and so a
+;; program key, for that git, and --exec-path sets the directory it runs
+;; its own programs from.
 {:fix-helpers/interpreters
- ["sh" "bash" "dash" "zsh" "ksh" "python[0-9.]*" "node" "deno" "bun"
-  "perl[0-9.]*" "ruby[0-9.]*" "php[0-9.]*" "lua[0-9.]*" "Rscript" "pwsh"
-  "tclsh[0-9.]*" "env" "nice" "nohup" "timeout" "xargs" "awk" "gawk" "mawk"
+ ["sh" "bash" "dash" "zsh" "ksh" "ksh93" "mksh" "oksh" "ash" "yash" "posh"
+  "csh" "tcsh" "fish" "busybox" "python[0-9.]*" "pypy[0-9.]*" "micropython"
+  "jython" "node" "nodejs" "deno" "bun" "perl[0-9.]*" "ruby[0-9.]*" "jruby"
+  "php[0-9.]*" "lua[0-9.]*" "luajit" "Rscript" "pwsh" "tclsh[0-9.]*"
+  "wish[0-9.]*" "env" "nice" "nohup" "timeout" "xargs" "awk" "gawk" "mawk"
   "nawk" "sed" "gsed" "make" "gmake" "expect" "osascript" "java" "go"]
 
  :fix-helpers/project-runners
@@ -45,4 +52,7 @@
   :long  ["eval" "require" "import" "loader" "experimental-loader" "print"
           "rcfile" "init-file" "interactive"]}
 
- :fix-helpers/stdin-roots ["/dev" "/proc"]}
+ :fix-helpers/stdin-roots ["/dev" "/proc"]
+
+ :fix-helpers/git-programs ["git"]
+ :fix-helpers/git-options ["-c" "--config-env" "--exec-path"]}
