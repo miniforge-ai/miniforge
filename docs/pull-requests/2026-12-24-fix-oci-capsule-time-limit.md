@@ -412,6 +412,24 @@ below covers that change.
 
 No test starts a real capsule.
 
+### Main merges
+
+1. f2657c76c3 merges main a8306f365c. Its one conflict is in
+   `runtime/messages/en-US.edn`: the merge keeps this PR's
+   `:oci/deadline-passed` and `:oci/invalid-timeout` and main's
+   `:oci/git-token-invalid` (PR #3379).
+2. 30ff56ba41 merges main 39416775af, with no conflict. It brings in
+   PR #3388 (a run completed with warnings ends the pipeline loop) and
+   PR #3370 (a Kubernetes capsule's deadline).
+
+Results, the same on each merge: the eight namespaces of the fifth
+review ran 154 tests and 656 assertions, 0 failures, 0 errors. On the
+second merge the keep-alive test took 1027 ms and the healthcheck test
+168 ms. The keep-alive-by-name mutant was caught with 2 failures and no
+error, both in the shadowing test, which now reads the exit value only
+once the process has ended. The commit hook's suites ran 415 tests with
+1709 assertions and 36 tests with 1748 assertions, 0 failures.
+
 ## Deployment Plan
 
 None. Nothing passes a limit or a deadline until #3328 merges.
