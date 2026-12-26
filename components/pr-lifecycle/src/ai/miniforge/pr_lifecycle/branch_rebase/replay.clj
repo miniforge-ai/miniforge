@@ -40,7 +40,8 @@
   "Global git options for the replay's repository. Its sparse checkout
    names no file, so none is written but one that a conflict is in. It
    does no upkeep: the objects it reads are not its own."
-  ["-c" "core.sparseCheckout=true" "-c" "core.sparseCheckoutCone=false" "-c" "maintenance.auto=false" "-c" "gc.auto=0"])
+  ;; With a promisor named, git accepts that a file it does not write is missing. Lazy fetching is off, so it asks none.
+  ["-c" "core.sparseCheckout=true" "-c" "core.sparseCheckoutCone=false" "-c" "remote.none.promisor=true" "-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
 (defn ^{:stratum 0} git
   "`fix-stage/git-result` of `args` in `dir`, which reads only the objects

@@ -543,11 +543,11 @@
             (fn [w]
               (git! w "bundle" "create" "-q" "../bundle" branch)
               (doseq [[k v] {"remote.origin.promisor" "true" "fetch.bundleURI" (str (fs/path (fs/parent w) "bundle"))}] (git! w "config" k v))
-              (lose-object! w (git! w "rev-parse" (str "origin/" base-branch ":base/b.txt")))) identity]
+              (lose-object! w (git! w "rev-parse" (str "origin/" base-branch ":b.txt")))) identity]
            ["a process that makes the branch a symbolic ref to the other during the replay" identity
             #(git! % "symbolic-ref" (str "refs/heads/" branch) "refs/heads/stacked")]]]
     (testing (str "given another branch at the same commit, and " given " → that branch stays, and no ref is made")
-      (with-stale-repo "base/b.txt"
+      (with-stale-repo "b.txt"
         (fn [{:keys [worktree] :as repo}]
           (git! worktree "branch" "stacked")
           (before! worktree)

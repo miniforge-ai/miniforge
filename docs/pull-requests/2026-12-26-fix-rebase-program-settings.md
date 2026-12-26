@@ -69,6 +69,10 @@ Application: the `pr-lifecycle` component.
 14. The rebase is refused before its push when the config, in any scope, sets
     `remotes.origin`. From 2.55 on, git pushes to a group of remotes before a remote of
     the same name.
+15. The replay's repository names a promisor, a remote that is not there. Git then
+    accepts that a file it does not write is missing, as in a partial clone. Without
+    that, git 2.56 stopped the replay when any file of the base was missing. Lazy
+    fetching is off there, so nothing is fetched.
 
 ### Decisions
 
@@ -93,9 +97,9 @@ Application: the `pr-lifecycle` component.
 1. With `submodule.recurse` on, a rebase used to move the submodules' files too. They
    now stay at their commit until `git submodule update`, as they do without that
    setting.
-2. In a partial clone, a rebase fails when git lacks a file of the base in a folder that
-   the pull request changes. Nothing has moved by then. This was so before: the replay
-   has a repository of its own, which fetches nothing.
+2. In a partial clone, a rebase fails when git lacks a version of a file that both sides
+   changed. Nothing has moved by then. This was so before: the replay has a repository
+   of its own, which fetches nothing.
 
 ## Testing Plan
 
@@ -118,8 +122,9 @@ Application: the `pr-lifecycle` component.
    asked of a promisor.
 7. A replay larger than the operator's limit for one pack still reaches the checkout.
 8. A config that names a bundle to fetch leaves no ref of it, in a partial clone that
-   lacks a file of the base. A config that has a push fetch first, and rewrites origin's
-   address twice, runs no transport helper.
+   lacks a file of the base. That file is in a folder that the pull request changes, where
+   git 2.54 needs the promisor too. A config that has a push fetch first, and rewrites
+   origin's address twice, runs no transport helper.
 9. Weakened versions of the checks each failed a test. Git LFS's own use of the arguments
    was read in its documentation, not run.
 
