@@ -67,8 +67,8 @@ executor and runtime config, rather than the run's. With a config that requires 
    5. The input's URL not passed: 1 fails, the input-only case.
 3. With `dag_orchestrator_test`, `dag_resilience_execution_test`, `runner_preparation_test`,
    `runner_environment_governed_required_test` and `runner_environment_runtime_config_test`, on the tree merged
-   with main 353dfdf042: 69 tests, 216 assertions, no failure. The new tests take under 2 ms each warm, and 3.9 to
-   23.7 ms each on the first run.
+   with main f1f06d68fb: 70 tests, 222 assertions, no failure. The new tests take 1.2 to 22.9 ms each on the first
+   run. `poly check` on that tree: no error.
 4. stratum-lint check, then `--fix` on a copy: no finding, and `--fix` changes nothing. clj-kondo: no error or
    warning.
 
@@ -81,8 +81,8 @@ set, the tasks of a governed run now run instead of being refused.
 
 On main, a governed task still stops at implement. No workflow sets `:execution/write-session-files-fn`, so a
 governed agent session is refused before its CLI starts (`session-files-refused`, #3211). The governed client wiring
-(#3265) sets it. Until fix/governed-review-reads-capsule merges, a governed review and release would read
-implement's recorded files from the host worktree, which holds the base; that PR merges before #3265 does.
+(#3265) sets it. Until #3438 merges, a governed review and release would read implement's recorded files from the
+host worktree, which holds the base; #3438 merges before #3265 does.
 
 Known limit: a task with more than one parent in a governed run stops with `branch-unresolvable`. Its parents'
 branches are merged on the host (`dag-merge/merge-parent-branches!`), and a governed task's branch is pushed from
@@ -98,8 +98,8 @@ branch into its capsule.
    of a governed run now goes through. A test that each task's environment warns follows this PR.
 3. #3365 builds a governed implement's context pack only from a host worktree at the capsule's commit, a mismatch
    this PR makes reachable in a governed DAG chain. It merges before this PR.
-4. fix/governed-review-reads-capsule: a governed review and release read implement's files from the capsule's
-   checkout. It merges before #3265.
+4. #3438: a governed review and release read implement's files from the capsule's checkout. It merges before
+   #3265.
 5. #3265: the governed client wiring that lets a governed task's agent sessions run.
 
 ## Checklist
