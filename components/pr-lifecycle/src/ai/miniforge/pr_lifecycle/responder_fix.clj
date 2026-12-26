@@ -21,18 +21,49 @@
    `ai.miniforge.pr-lifecycle.responder` (rule 210)."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-spec-config :as fix-spec-config]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
-   [babashka.process :as process]))
+   [babashka.process :as process]
+   [clojure.string :as str])
+  (:import (java.nio.charset StandardCharsets)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Context gathering
 (defn- ^{:stratum 0} fetch-pr-diff
-  "Fetch the PR diff once for all comment groups."
+  "Fetch the PR diff once for all comment groups, running `gh pr diff` in
+   the PR's worktree. Nil when `gh` fails. babashka.process takes its
+   options as a leading map; options after the command become arguments."
   [worktree-path pr-number]
-  (let [r (process/sh "gh" "pr" "diff" (str pr-number) :dir worktree-path)]
+  (let [r (process/sh {:dir worktree-path} "gh" "pr" "diff" (str pr-number))]
     (when (zero? (:exit r)) (:out r))))
+
+(defn ^{:stratum 0} bound-diff
+  "`diff` unchanged when its UTF-8 encoding is at most `max-bytes` long.
+   A longer diff is cut at the last line end within `max-bytes` (or at a
+   character boundary when no line ends there), and a line naming the bytes
+   kept and the diff's total follows the cut, so the agent sees that the
+   diff is incomplete."
+  [^String diff max-bytes]
+  (let [encoded (.getBytes diff StandardCharsets/UTF_8)
+        total   (alength encoded)]
+    (if (<= total max-bytes)
+      diff
+      (let [;; Back off to the first byte of the character that byte
+            ;; `max-bytes` falls in: UTF-8 continuation bytes are 10xxxxxx.
+            char-start (loop [i max-bytes]
+                         (if (and (pos? i) (= 0x80 (bit-and (aget encoded i) 0xC0)))
+                           (recur (dec i))
+                           i))
+            prefix     (String. encoded 0 (int char-start) StandardCharsets/UTF_8)
+            line-end   (str/last-index-of prefix "\n")
+            kept       (if line-end (subs prefix 0 (inc line-end)) prefix)
+            kept-bytes (alength (.getBytes ^String kept StandardCharsets/UTF_8))]
+        (str kept
+             (when-not (str/ends-with? kept "\n") "\n")
+             (msg/system-t :responder/diff-cut {:kept kept-bytes :total total}))))))
 
 (defn- ^{:stratum 0} read-file-content
   "Read a file's content from the worktree. Returns nil if missing, and when
@@ -113,9 +144,11 @@
 
 (defn ^{:stratum 1} gather-context
   "Gather PR diff and file contents for all comment groups upfront.
-   Returns {:diff string :files [{:path :content}]}."
+   Returns {:diff string :files [{:path :content}]}; the diff is cut to
+   `fix-spec-config/max-diff-bytes` by `bound-diff`."
   [worktree-path pr-number groups]
-  (let [diff (fetch-pr-diff worktree-path pr-number)
+  (let [diff (some-> (fetch-pr-diff worktree-path pr-number)
+                     (bound-diff fix-spec-config/max-diff-bytes))
         paths (distinct (map :path groups))
         files (->> paths
                    (map (fn [p] {:path p :content (read-file-content worktree-path p)}))
