@@ -44,7 +44,7 @@
         end (min expires (or elevated-until expires) (+' issued max-age))]
     (when (and (= tenant (:tenant claims)) (= audience (:audience claims))
                (= watermark revision) (<= issued confirmed-at now) (< now end)
-               (or (= now confirmed-at) (not (or require-current? require-elevation?)))
+               (or (= now confirmed-at) (and (not require-current?) (nil? elevated-until)))
                (or (not require-elevation?) (some? elevated-until))
                (set/subset? groups allowed)
                custody (signing/signed? custody [:sandbox/assignment-v1 claims] signature))

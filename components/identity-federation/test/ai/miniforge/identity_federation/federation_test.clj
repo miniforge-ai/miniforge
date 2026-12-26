@@ -132,6 +132,8 @@
     (is (anomaly/anomaly? (checked enrollment 111 facts)))
     (is (anomaly/anomaly? (checked privileged 110 facts)))
     (is (anomaly/anomaly? (checked isolated 111 temporary)))
+    (is (anomaly/anomaly? (checked isolated 111 (assoc facts :elevated-until 112))))
+    (is (= 111 (get-in (checked isolated 110 temporary) [:basis source :expires])))
     (is (anomaly/anomaly? (checked isolated 120 facts)))
     (is (anomaly/anomaly? (checked isolated 109 facts)))
     (is (= 111 (get-in (checked privileged 110 temporary) [:basis source :expires])))

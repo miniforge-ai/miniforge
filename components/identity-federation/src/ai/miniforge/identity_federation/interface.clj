@@ -18,61 +18,33 @@
 (ns ai.miniforge.identity-federation.interface
   "Local operator authentication and isolated Sandbox assignment qualification."
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.caller-identity.interface :as caller]
-   [ai.miniforge.caller-identity.interface.protocol :as protocol]
-   [ai.miniforge.identity-federation.evidence :as evidence]
-   [ai.miniforge.identity-federation.local :as local]
+   [ai.miniforge.identity-federation.core :as core]
    [ai.miniforge.identity-federation.schema :as schema]
-   [ai.miniforge.messages.interface :as messages]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} translate
-  (messages/create-translator "config/identity-federation/messages/system.edn" :identity-federation/messages))
-
 (def ^{:private true :stratum 0} valid? (m/validator schema/Input))
 
-(defn- ^{:stratum 0} snapshot [config observation basis]
-  (let [{:keys [identity person mapping-revision]} config
-        principal (:identity/principal identity)
-        assignments (for [[[issuer _] {:keys [groups]}] basis group groups] [issuer group])]
-    {:tenant (:principal/tenant-id principal) :revision (:revision observation)
-     :mapping-revision mapping-revision :controllers {(:principal/id principal) person}
-     :assignments {[:tenant person] (set assignments)}}))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} authenticate-local
+(defn ^{:stratum 0} authenticate-local
   "Authenticate a local signed request using a dedicated key under a
    trusted service-owned directory. Protect the path and its ancestors
    against replacement and inherited ACLs. The server supplies owner,
    path and observed request fields. No relationship grant is implied."
   [owner path material]
-  (let [result (local/authenticate owner path material)]
-    (if (and (some? result) (not (anomaly/anomaly? result)) (= owner result))
-      result
-      (anomaly/anomaly :unauthorized (translate :refused) {}))))
+  (core/authenticate-local owner path material))
 
-(defn- ^{:stratum 1} authenticated [config observation assertions]
-  (let [enrollment (:identity config)
-        principal (:identity/principal enrollment)]
-    (when (= :human (:principal/kind principal))
-      (when-let [basis (evidence/verify-all config observation assertions)]
-        (let [adapter (reify protocol/Authenticator (authenticate [_ _] enrollment))
-              identity (caller/authenticate adapter {:material/principal-id (:principal/id principal)})]
-          (when-not (anomaly/anomaly? identity)
-            {:identity identity :snapshot (snapshot config observation basis) :basis basis}))))))
+;------------------------------------------------------------------------------ Layer 1
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} qualify
+(defn ^{:stratum 1} qualify
   "Derive one private snapshot for a trusted isolated test target. The harness
    owns config, epoch-second clock and source watermarks. Rebuild from all
    sources at each check. Never publish the returned evidence or accept an
    enrollment or observation from the requester."
   [config observation assertions]
-  (or (when (valid? [config observation assertions])
-        (authenticated config observation assertions))
-      (anomaly/anomaly :unauthorized (translate :refused) {})))
+  (if (valid? [config observation assertions])
+    (core/qualify config observation assertions)
+    (core/refused)))
+
+(comment
+  (qualify {} {} []))
