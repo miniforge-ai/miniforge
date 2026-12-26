@@ -474,6 +474,7 @@
            :resume          {:alias :r}
            :backend         {:coerce :keyword :alias :b}
            :execution-mode  {:coerce :keyword :alias :m}
+           :max-time        {:coerce :string}
            :no-pr           {:coerce :boolean}
            :quiet           {:coerce :boolean :alias :q}
            :run-id          {}

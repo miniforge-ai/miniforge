@@ -48,6 +48,7 @@
     {:worktree       {:alias :w}
      :backend        {:coerce :keyword :alias :b}
      :execution-mode {:coerce :keyword :alias :m}
+     :max-time       {:coerce :string}
      :quiet          {:coerce :boolean :alias :q}}))
 
 (def ^{:stratum 0} workflow-status-flag-spec

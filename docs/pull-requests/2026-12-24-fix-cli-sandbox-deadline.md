@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(cli): give the `mf run --sandbox` capsule the run's deadline
+# fix(cli): give the `mf run --sandbox` capsule the run's deadline, and add `mf run --max-time`
 
 ## Overview
 
@@ -38,6 +38,31 @@ stacked on #3338, closes that gap:
 
 A local run, with or without `--sandbox`, gets no limit, as before.
 
+It also adds `mf run --max-time`, which sets the time limit of one
+governed run. The default stays 6 hours (`:governed-time-limit-seconds`
+in the runner's defaults.edn, from #3328):
+
+1. The value is a positive whole number of seconds, or a number with an
+   `m` or `h` suffix, such as `90m` or `12h`. Anything else is refused
+   with `:run/max-time-invalid`, before anything starts.
+2. The flag wins over the workflow's
+   `[:workflow/config :max-total-time-seconds]`, which wins over the
+   default (`runner-time-limit/with-run-time-limit`).
+3. It applies where a run has a deadline: a governed run, the DAG task
+   runs it starts, and its `--sandbox` capsule. A child run inherits its
+   parent's deadline exactly (#3338), so it ends when the parent does.
+4. A local run, with or without `--sandbox`, has no time limit, so the
+   flag is refused there (`:run/max-time-governed-only`). So are
+   `mf run --resume` (`:run/max-time-resume`) and a plan or DAG file
+   (`:run/max-time-plan`), which runs locally. No default limit is added
+   for local runs.
+5. A limit too long for its deadline, in epoch milliseconds, to fit in a
+   long is refused, naming both values (`:run/max-time-too-large`). The
+   CLI does not set a Kubernetes executor config, so no capsule resource
+   cap applies on this path.
+6. `:status/pipeline-timeout`, the timed-out run's message, now names
+   `mf run --max-time` as well as the workflow key.
+
 ## Motivation
 
 A security review of #3328's first version found that a pre-acquired
@@ -49,6 +74,17 @@ pre-acquired path too, but its capsule was not, against N11 §2.2.
 The fix was part of #3328's review cycle. It is in another component,
 the CLI base, and moved here so each PR stays under the 600-line
 budget.
+
+### After #3328's later reviews
+
+PR #3328's `call-before-deadline` now returns `[result timeout]` when
+the call returns after the deadline. With that, a sandbox capsule returned
+late got the run's timeout but no cleanup, so it was never released.
+`setup-sandbox-context` now puts a capsule returned by then in the
+context, for the run's evidence, and returns its release as the cleanup.
+`acquire-environment` keeps the CLI's timeout, with its cause, instead
+of replacing it with its own, and gives no egress warning for a run that
+timed out before it starts.
 
 ### Review fixes
 
@@ -76,7 +112,15 @@ Copilot's review of this PR left four threads, on three gaps:
 | `cli/workflow_runner/sandbox.clj` | `prepare-sandbox` reads the deadline first, skips the eager image build with one, and puts the deadline in the selection config and the capsule's env-config. `setup-sandbox-context` runs it through `workflow/call-before-deadline` and `workflow/acquisition-timeout`, and puts a timeout in the context as `:execution/timed-out-before-start`. |
 | `workflow/runner_outcome.clj` | `acquisition-timeout`: the run's timeout for an acquisition that returned an error after the deadline. |
 | `workflow/interface/pipeline.clj`, `workflow/interface.clj` | Export `call-before-deadline` and `acquisition-timeout`. |
-| `workflow/runner_preparation.clj` | `acquire-environment` acquires nothing when opts carry `:execution/timed-out-before-start`. |
+| `workflow/runner_preparation.clj` | `acquire-environment` acquires nothing when opts carry `:execution/timed-out-before-start`, keeps that timeout, and gives no egress warning then. |
+| `cli/workflow_runner/max_time.clj` (new) | `parse-seconds`, `max-time-seconds` (refused for a run that is not governed) and `refuse-for!`, with catalog text for each refusal. |
+| `cli/main.clj`, `cli/workflow_runner/help/flag_specs.clj` | `--max-time` for `mf run` and `mf workflow execute`. |
+| `cli/main/commands/run.clj` | Passes `--max-time` to the workflow runner; refuses it with `--resume` and for a plan or DAG file. |
+| `cli/workflow_runner.clj` | `run-workflow-from-spec!` turns `--max-time` into `:max-time-seconds`, kept in the context so the runner's own computation of the limit keeps it. |
+| `workflow/runner_time_limit.clj` | `with-run-time-limit` takes `:max-time-seconds` first, and bounds the deadline to a long; `longest-limit-seconds`. |
+| `workflow/interface/pipeline.clj`, `workflow/interface.clj` | Export `longest-limit-seconds`. |
+| `config/cli/messages/en-US.edn`, `config/workflow/messages/en-US.edn` | The help line, the five refusals, and `:status/pipeline-timeout` naming `--max-time`. |
+| `workflow/runner_defaults.clj`, `config/workflow/runner/defaults.edn` | The default's docstring and comment name `mf run --max-time`. |
 | `cli/workflow_runner/sandbox_test.clj` | The deadline reaches the capsule's env-config; with a deadline no image is built first; a deadline passed before setup, or an acquisition failing after it, gives the timeout; a failure before it is a sandbox error; a governed spec run gives its capsule and `run-pipeline` the same deadline. |
 | `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing. |
 
@@ -145,6 +189,47 @@ Results:
 3. After the move, `sandbox-test` and
    `sandbox-run-deadline-integration-test` gave 3 tests, 17 assertions, 0 failures, 0 errors.
 
+After `--max-time` and the late-capsule fix:
+
+1. `max-time-test` (new): `90m`, `2h`, `3600` and `1` parse; `0`, `0m`,
+   `-1`, `1.5h`, `06h`, `6d`, `6 h`, `h` and the empty string are
+   refused as invalid; a limit over the longest, or with more digits
+   than a long holds, is refused as too large, naming both values; a
+   run that is not governed is refused; `refuse-for!` refuses only with
+   a flag.
+2. `max-time-run-integration-test` (new, under `projects/miniforge/test`
+   because the run takes 240 ms): a governed spec run with
+   `--max-time 90m` gives its pipeline `:max-time-seconds` 5400 and a
+   5,400,000 ms limit; a local one is refused before any pipeline runs.
+3. `run-test`: `--max-time` reaches the workflow runner as given, and
+   `mf run --resume` with it exits 1 without resuming.
+   `host-only-paths-test`: a plan file run with it exits 1 and the plan
+   never runs.
+4. `runner-time-limit-test`: the flag wins over the workflow's limit, a
+   12-hour flag computed again a second later keeps its deadline, a
+   local run gets no limit from it, and the longest limit's deadline
+   fits in a long, computed again 5 s later without overflow.
+5. `sandbox-test`: a capsule returned after the deadline gives the
+   run's timeout, stays in the context and is released by the cleanup.
+   `runner-preparation-test`: a caller's timeout with its cause is kept
+   past the deadline, with no egress warning.
+
+Results: the 15 namespaces of the mutant run pass, 3 runs of 3. They
+are the CLI run, sandbox, host-only, run-identity, thrown-run-spec,
+execution and mode tests, `runner-preparation-test`,
+`runner-time-limit-test`, and three project tests:
+`max-time-run-integration-test`, `sandbox-run-deadline-integration-test`
+and `governed-egress-warning-integration-test`.
+Warm, best of three, every new brick test takes under 85 ms. 14 source
+mutants, each caught: the flag ignored by `with-run-time-limit` (4
+failed assertions), the deadline not bounded to a long (1), the longest
+limit a second too long (1), the unit ignored (7), the longest bound
+skipped (2), any mode allowed (3), `:max-time-seconds` dropped from the
+spec run's context (2), the flag not passed to the runner (1), a resume
+or a plan file taking the flag (1 and 2), the late capsule not released
+or left out of the context (1 each), the caller's timeout replaced (1),
+and the egress warning given for a timed-out run (1).
+
 ## Deployment Plan
 
 None. Merge in order, back to back: #3332, #3328, #3338, then this
@@ -163,5 +248,6 @@ PR.
       `:anomalies.executor/timeout`, catalog text
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
-- [x] The test of 100 ms or more is under `projects/miniforge/test`;
+- [x] The tests of 100 ms or more are under `projects/miniforge/test`;
       the other new tests take under 100 ms
+- [x] Each `--max-time` refusal has catalog text; nothing starts before it

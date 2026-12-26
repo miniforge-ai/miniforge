@@ -28,6 +28,7 @@
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.execution :as execution]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
+   [ai.miniforge.cli.workflow-runner.max-time :as max-time]
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
@@ -261,6 +262,8 @@
     (let [;; Explicit --execution-mode, else the config's; refused before
           ;; any setup when the config requires governed execution.
           mode (execution-mode/allowed-mode! opts)
+          ;; --max-time in seconds, refused for a run without a limit.
+          max-time-seconds (max-time/max-time-seconds opts mode (workflow/longest-limit-seconds))
           {:keys [load-workflow run-pipeline]} (setup/resolve-workflow-interface)
           ;; Create initial LLM client for workflow selection
           backend-override (:backend opts)
@@ -332,14 +335,17 @@
                         ;; A governed run's time limit is set here, before
                         ;; `setup-sandbox-context` can acquire its capsule,
                         ;; so that capsule stops at the limit too (N11 §2.2).
+                        ;; :max-time-seconds stays in the context, so the
+                        ;; runner's own computation of the limit keeps it.
                         (workflow/with-run-time-limit
                          workflow
-                         (assoc ctx
-                                :repo-url repo-url
-                                :branch branch
-                                :repo-path (:source-root ctx)
-                                :execution-mode mode
-                                :runtime-config (runtime-env/selection-config))))
+                         (cond-> (assoc ctx
+                                        :repo-url repo-url
+                                        :branch branch
+                                        :repo-path (:source-root ctx)
+                                        :execution-mode mode
+                                        :runtime-config (runtime-env/selection-config))
+                           max-time-seconds (assoc :max-time-seconds max-time-seconds))))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try

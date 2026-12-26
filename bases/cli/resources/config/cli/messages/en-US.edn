@@ -10,6 +10,7 @@
    "    --interactive     Interactive mode (chat-based)"
    "    --worktree <path> Custom worktree path"
    "    --no-pr           Commit each task's work locally: push no branch, open no PR"
+   "    --max-time <t>    A governed run's time limit: seconds, or minutes or hours (90m, 12h)"
    "    --resume <id>     Resume a workflow from its last checkpoint (legacy — prefer `resume`)"
    ""
    "  operator serve      Consume operator interventions while no run is active"
@@ -328,6 +329,11 @@
   :run/detected-format "Detected {format} format: {path}"
   :run/unrecognized-format "Unrecognized file format in: {path}\nExpected :spec/title (spec), :dag-id (DAG), or :plan/id (plan)"
   :run/failed "Failed to run workflow: {error}"
+  :run/max-time-invalid "Refused: --max-time {value} is not a time limit. Give a positive whole number of seconds, or of minutes or hours with m or h, such as 90m or 12h. Nothing was started."
+  :run/max-time-too-large "Refused: --max-time {value} is {seconds} seconds, longer than the longest limit a run can have, {longest} seconds. Nothing was started."
+  :run/max-time-governed-only "Refused: --max-time {value} sets a governed run's time limit (--execution-mode governed), and this run is {mode}, which has none. Nothing was started."
+  :run/max-time-resume "Refused: --max-time {value} sets the time limit of a new run, not of one resumed with --resume. Nothing was resumed."
+  :run/max-time-plan "Refused: --max-time {value} sets a governed run's time limit, and a plan or DAG file runs on this host with none. Nothing was started."
 
   ;; ── Worktree ──────────────────────────────────────────────────────────
   :worktree/root-not-found "No git worktree found from: {path}"

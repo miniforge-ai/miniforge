@@ -27,6 +27,7 @@
    [ai.miniforge.cli.spec-parser :as spec-parser]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
+   [ai.miniforge.cli.workflow-runner.max-time :as max-time]
    [ai.miniforge.cli.main.commands.plan-executor :as plan-executor]
    [ai.miniforge.cli.main.commands.resume :as resume]
    [ai.miniforge.cli.main.commands.shared :as shared]
@@ -93,6 +94,7 @@
         runner-opts (cond-> {:output :pretty :quiet false}
                       (:backend opts)         (assoc :backend (:backend opts))
                       (:execution-mode opts)  (assoc :execution-mode (keyword (:execution-mode opts)))
+                      (:max-time opts)        (assoc :max-time (:max-time opts))
                       (seq execution-opts)    (assoc :execution-opts execution-opts))]
     (if-not (:valid? validation)
       (do
@@ -114,9 +116,11 @@
    (see `resume/print-resume-failure`), exits 1 and returns nil, instead
    of ending in a stack trace; an interrupt or a JVM error still
    propagates. resume-workflow itself returns nil only after reporting
-   the run already complete, a no-op success."
+   the run already complete, a no-op success. --max-time sets the limit
+   of a new run only, so `mf run --resume` with it is refused."
   [workflow-id opts]
   (try+
+    (max-time/refuse-for! opts :run/max-time-resume)
     (resume/resume-workflow workflow-id opts)
     (catch InterruptedException interrupted
       (.interrupt (Thread/currentThread))
@@ -220,6 +224,7 @@
            (case input-type
              :spec      (run-spec-workflow spec opts)
              (:dag :plan) (do (execution-mode/allowed-mode! opts :workflow-runner/governed-plan-unsupported)
+                              (max-time/refuse-for! opts :run/max-time-plan)
                               (display/print-info (messages/t :run/detected-format {:format (name input-type) :path spec}))
                               (plan-executor/execute-plan parsed opts))
              (do (display/print-error (messages/t :run/unrecognized-format {:path spec}))
