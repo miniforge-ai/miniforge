@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/ledger-store {:local/root "../ledger-store"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         cheshire/cheshire {:mvn/version "5.13.0"}

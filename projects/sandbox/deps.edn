@@ -2,6 +2,7 @@
 {:paths []
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/conformance {:local/root "../../components/conformance"}
