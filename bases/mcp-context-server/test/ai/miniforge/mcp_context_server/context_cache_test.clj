@@ -241,7 +241,8 @@
 (defn- ^{:stratum 1} persist-entry!
   "Under `dir`, write `disk` to `path` (no file when nil) and the
    cross-phase cache holding `cached` for it, in the shape `save-cache!`
-   writes, with `(mtime-of file)` as its stored mtime (none when nil)."
+   writes. A non-nil `(mtime-of file)` adds a stored mtime, as caches
+   written before the check at load carry."
   [dir path disk cached mtime-of]
   (let [f      (io/file dir path)
         stored (io/file dir ".miniforge" cache-file-name)]
@@ -512,12 +513,15 @@
   (doseq [[given cached mtime-of]
           [["a body that differs from the file, at the file's mtime" "head" disk-mtime]
            ["an entry with no stored mtime" "forged" (constantly nil)]
+           ["an entry with no content and no stored mtime" nil (constantly nil)]
            ["an entry with other content and a later mtime than the file" "forged" a-day-ahead]]]
-    (testing (str "given a persisted " given " → the file")
+    (testing (str "given a persisted " given " → dropped at load, and the file is read")
       (with-temp-dir
         (fn [dir]
           (persist-entry! dir "src/a.clj" "head\ntail" cached mtime-of)
-          (is (= "head\ntail" (read-text (read-after-load dir "src/a.clj")))))))))
+          (cache/load-cache! (str dir "/no-prepop") dir)
+          (is (not (contains? (:files @cache/cache-state) "src/a.clj")))
+          (is (= "head\ntail" (read-text (cache/handle-context-read {"path" "src/a.clj"})))))))))
 
 (deftest ^{:stratum 2} test-a-persisted-entry-like-the-file-is-served-until-the-file-changes
   (testing "given a persisted entry equal to the file → served from the cache"

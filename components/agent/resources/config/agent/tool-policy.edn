@@ -84,9 +84,12 @@
  ;; Worktree files no agent tool may touch, as regexes over the path
  ;; relative to the worktree: the agent CLI and MCP config files a later
  ;; session in the same worktree would load (settings, hooks, MCP servers),
- ;; and the session directory miniforge writes inside a capsule. miniforge
+ ;; the session directory miniforge writes inside a capsule, and the
+ ;; context cache the context server saves for the next phase. miniforge
  ;; writes these itself. The rest of .claude/ and .cursor/ (skills,
  ;; commands, rules) stays editable: repositories track them as content.
+ ;; The context server checks each cache entry against its file when it
+ ;; loads the cache; refusing the file here is defense in depth.
  :tool/protected-paths
  ["(?i)^\\.claude/settings(\\.local)?\\.json$"
   "(?i)^\\.mcp\\.json$"
@@ -94,7 +97,8 @@
   "(?i)^\\.cursor/(mcp|cli)\\.json"
   "(?i)^\\.opencode/opencode\\.jsonc?$"
   "(?i)^opencode\\.jsonc?$"
-  "(?i)^\\.miniforge-session(/|$)"]
+  "(?i)^\\.miniforge-session(/|$)"
+  "(?i)^\\.miniforge/context-cache\\.edn$"]
 
  ;; The config paths above, as concrete paths. Each path a tool names is
  ;; also checked under each of these once they are resolved: when `.claude`
@@ -104,7 +108,8 @@
  [".claude" ".claude/settings.json" ".claude/settings.local.json" ".mcp.json"
   ".codex" ".codex/config.toml" ".cursor" ".cursor/mcp.json" ".cursor/cli.json"
   ".opencode" ".opencode/opencode.json" ".opencode/opencode.jsonc"
-  "opencode.json" "opencode.jsonc" ".miniforge-session"]
+  "opencode.json" "opencode.jsonc" ".miniforge-session"
+  ".miniforge" ".miniforge/context-cache.edn"]
 
  ;; Bash commands longer than this are refused before any pattern runs, so
  ;; a padded command cannot make the checks below slow enough to time the
@@ -228,7 +233,8 @@
  [".git" ".git/*" "*/.git" "*/.git/*" ".GIT" ".GIT/*" ".Git" ".Git/*"
   ".claude/settings.json" ".claude/settings.local.json" ".mcp.json"
   ".codex/config.toml" ".cursor/mcp.json" ".cursor/cli.json*" ".opencode/*"
-  "opencode.json" "opencode.jsonc" ".miniforge-session/*"]
+  "opencode.json" "opencode.jsonc" ".miniforge-session/*"
+  ".miniforge/context-cache.edn"]
 
  :opencode/bash-deny
  ["curl *" "wget *" "ssh *" "scp *" "sftp *" "rsync *" "nc *" "ncat *" "socat *"

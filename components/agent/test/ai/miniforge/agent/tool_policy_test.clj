@@ -347,6 +347,16 @@
         "whitespace the handler trims cannot turn an absolute path relative")
     (is (= "allow" (decision :implementer "mcp__context__consider_situation" {:situation "x"})))))
 
+(deftest ^{:stratum 2} test-a-session-edit-of-the-context-cache-is-refused
+  (testing "given a Write, an Edit or a context_write of .miniforge/context-cache.edn → refused by the hook"
+    (doseq [[tool input] [["Write" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
+                          ["Edit" {:file_path (str worktree "/.miniforge/context-cache.edn")}]
+                          ["mcp__context__context_write" {:path ".miniforge/context-cache.edn" :content "{}"}]]]
+      (is (= "deny" (decision :implementer tool input)) tool)))
+  (testing "given OpenCode's edit rules → the context cache is denied"
+    (is (= "deny" (get-in (policy/opencode-permission @sut/tool-policy :implementer)
+                          ["edit" ".miniforge/context-cache.edn"])))))
+
 (deftest ^{:stratum 2} raw-path-forms-are-checked-test
   (testing "a .. component is refused before normalization"
     (is (= "deny" (decision :implementer "mcp__context__context_write" {:path "src/../a.clj" :content "x"}))))

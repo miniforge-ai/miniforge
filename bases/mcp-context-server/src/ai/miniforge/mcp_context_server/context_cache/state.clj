@@ -80,7 +80,7 @@
       (finally (io/delete-file tmp true)))))
 
 (defn ^{:stratum 0} read-cache-edn
-  "Read {:files .. :mtimes ..} from an EDN cache file, or nil on missing/bad."
+  "Read {:files ..} from an EDN cache file, or nil on missing/bad."
   [path]
   (let [f (and path (io/file path))]
     (when (and f (.exists f))
@@ -207,15 +207,16 @@
 
 (defn ^{:stratum 2} save-cache!
   "Persist the accumulated in-memory cache (pre-populated + read-through
-   additions, with mtimes) to the worktree-resident cross-phase cache file so
-   the NEXT phase's server loads it. No-ops without a source-root, through
+   additions) to the worktree-resident cross-phase cache file so the NEXT
+   phase's server loads it; `load-cache!` keeps an entry only when it
+   matches its file. No-ops without a source-root, through
    a link (`persistent-cache-path`) or when nothing is cached. Best-effort:
    a write failure is logged, not thrown."
   []
-  (let [{:keys [source-root files mtimes]} @cache-state]
+  (let [{:keys [source-root files]} @cache-state]
     (when-let [path (and (seq files) (persistent-cache-path source-root))]
       (try
-        (write-edn-atomically! path {:files files :mtimes mtimes})
+        (write-edn-atomically! path {:files files})
         (binding [*out* *err*]
           (println (msg/t :cache/saved {:count (count files) :path path})))
         (catch Exception e

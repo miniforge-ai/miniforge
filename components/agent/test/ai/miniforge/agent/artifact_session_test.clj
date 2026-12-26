@@ -309,11 +309,12 @@
                      (:tool/managed-config-paths @tool-supervisor/tool-policy)))]
       (doseq [p [".git" ".claude/settings.json" ".claude/settings.local.json" ".mcp.json" ".codex/config.toml"
                  ".cursor/mcp.json" ".cursor/cli.json" ".opencode/opencode.json" ".opencode/opencode.jsonc"
-                 "opencode.json" "opencode.jsonc" ".miniforge-session"]]
+                 "opencode.json" "opencode.jsonc" ".miniforge-session" ".miniforge/context-cache.edn"]]
         (is (contains? deny (str "Write(**/" p ")")) p)
         (is (contains? deny (str "Write(**/" p "/**)")) p))
-      (is (= 156 (count deny)) "12 paths in all their spellings, 78, each as **/P and **/P/**")
-      (is (not-any? deny ["Write(**/.cursor)" "Write(**/.cursor/**)" "Write(**/.claude/**)" "Write(**/.codex/**)"]))))
+      (is (= 174 (count deny)) "13 paths in all their spellings, 87, each as **/P and **/P/**")
+      (is (not-any? deny ["Write(**/.cursor)" "Write(**/.cursor/**)" "Write(**/.claude/**)" "Write(**/.codex/**)"
+                          "Write(**/.miniforge/**)"]))))
   (testing "every session gets them, before the secret-file denies"
     (is (= (into (cli-config/cursor-protected-path-deny
                   (:tool/managed-config-paths @tool-supervisor/tool-policy))

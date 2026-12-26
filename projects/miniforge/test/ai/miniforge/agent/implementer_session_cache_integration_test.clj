@@ -46,16 +46,15 @@
 
 (defn- ^{:stratum 0} persist-cut-body!
   "Write `whole` to `path` under `root`, and the cross-phase cache holding
-   only `cut` for it at the file's own mtime, in the shape
-   `context-cache/save-cache!` writes: what a phase that cached a
-   truncated body leaves, not stale while the file is unchanged."
+   only `cut` for it, in the shape `context-cache/save-cache!` writes:
+   what a phase that cached a truncated body leaves."
   [root path whole cut]
   (let [f      (fs/file root path)
         stored (fs/file root ".miniforge" "context-cache.edn")]
     (fs/create-dirs (fs/parent f))
     (spit f whole)
     (fs/create-dirs (fs/parent stored))
-    (spit stored (pr-str {:files {path cut} :mtimes {path (.lastModified f)}}))))
+    (spit stored (pr-str {:files {path cut}}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

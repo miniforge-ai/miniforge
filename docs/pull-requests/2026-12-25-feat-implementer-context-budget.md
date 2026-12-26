@@ -122,7 +122,8 @@ read the others whole before changing them.
       (`matches-disk?`): the path resolves under the source root, the file
       exists, and its content, read as `read-through` reads it, equals the
       cached body. Every other persisted entry is dropped, and a kept one
-      gets the file's current mtime; the stored mtimes are no longer read.
+      gets the file's current mtime. `save-cache!` no longer writes
+      mtimes, and `load-cache!` no longer reads them.
       So a body an earlier phase cut is read whole, a file changed since is
       read again, and a path with no file is not served. Seeded entries
       load as before.
@@ -130,6 +131,14 @@ read the others whole before changing them.
       on both the shed and the full path. On a local Claude run the server
       reads the run's worktree since #3433, merged into this branch;
       before it, the whole file would have come from the user's checkout.
+   4. tool-policy.edn adds `.miniforge/context-cache.edn` to
+      `:tool/protected-paths` and `:opencode/edit-deny`, and `.miniforge`
+      with `.miniforge/context-cache.edn` to `:tool/managed-config-paths`,
+      as `.claude` and its files are listed. A session's file tools then
+      refuse the cache file, and Cursor's deny rules cover it. This is
+      defense in depth: the check at load (item 5.2) is what keeps an
+      entry from being served unless it matches its file. The rest of
+      `.miniforge/` stays editable.
 6. The agent catalog gets the three bail messages,
    `:implementer/context-overflow-after-shed`,
    `:implementer/context-overflow-unshed` and
@@ -233,10 +242,9 @@ What the implement phase does with the bail, unchanged here:
       session took 334 ms: `invoke-implementer-session` with a whole file
       and a truncated one writes a context cache that holds only the whole
       one, and with only truncated files writes none. A second test
-      persists a cut body at the file's mtime in the cross-phase cache,
-      runs the session with the file truncated, loads the context server's
-      cache from that session, and reads the whole file through
-      `context_read`.
+      persists a cut body in the cross-phase cache, runs the session with
+      the file truncated, loads the context server's cache from that
+      session, and reads the whole file through `context_read`.
 4. Run through the shared JVM lock: the three new namespaces with the
    artifact-session link test, llm's interface, backend-for-model and
    governed-client tests, the implementer, implementer task-sections,
@@ -283,8 +291,9 @@ What the implement phase does with the bail, unchanged here:
 7. For the two later review threads (Changes in Detail, items 5 and 9):
    1. mcp-context-server's `context_cache_test.clj`: a persisted body
       that differs from the file, at the file's mtime, is read from the
-      file, as are one with no stored mtime and one with other content at
-      a later mtime than the file. One equal to the file is served from
+      file, as are one with no stored mtime, one with no content, and one
+      with other content at a later mtime than the file, as a cache
+      written before this change can hold. One equal to the file is served from
       the cache; stored at a later mtime, it is read again once the file
       changes after load. A persisted path with no file is not cached, and
       its read fails. The three tests take 67.2, 20.1 and 6.1 ms.
