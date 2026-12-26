@@ -76,9 +76,15 @@
                                  result))]
       (f))))
 
+(defn- ^{:stratum 0} after-push
+  "The answer of `f`, with `change` made of the result of each push."
+  [change f]
+  (let [push! release/push-commit!]
+    (with-redefs [release/push-commit! (comp change push!)]
+      (f))))
+
 (defn- ^{:stratum 0} behind
-  "What an error says of a worktree that could not follow: its code, and
-   the commit that origin has."
+  "An error's code, and the commit it says origin has or may have."
   [{:keys [error]}]
   [(:code error) (get-in error [:data :new-sha])])
 
@@ -189,6 +195,31 @@
           (is (= (dissoc before :origin) (dissoc (standing repo) :origin)))
           (is (= "" (git! worktree "status" "--porcelain"))))))))
 
+(deftest ^{:stratum 2} a-worktree-switched-meanwhile-is-left-alone-test
+  (doseq [[given options] {"another branch checked out" ["-b" "other"] "HEAD detached" ["--detach"]}]
+    (testing (str "given " given " during the replay → HEAD and the files stay, and the error names the commit origin has")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [worktree] :as repo}]
+          (let [tip    (on-origin repo branch)
+                result (around-replay (constantly nil) (fn [_] (apply git! worktree "checkout" "-q" options)) #(rebase! repo))]
+            (is (= [:worktree-behind (on-origin repo branch)] (behind result)))
+            (is (= [tip ""] [(git! worktree "rev-parse" "HEAD") (git! worktree "status" "--porcelain")]))))))))
+
+(deftest ^{:stratum 2} a-worktree-gone-after-the-push-is-reported-test
+  (testing "given a worktree deleted once origin has the push → the error names the commit origin has"
+    (with-stale-repo "b.txt"
+      (fn [{:keys [worktree] :as repo}]
+        (let [result (after-push (fn [answer] (fs/delete-tree worktree) answer) #(rebase! repo))]
+          (is (= [:worktree-behind (on-origin repo branch)] (behind result))))))))
+
+(deftest ^{:stratum 2} a-push-with-no-answer-is-reported-test
+  (testing "given a push stopped at its deadline once origin had it → the error names the commit, and says that origin may have it"
+    (with-stale-repo "b.txt"
+      (fn [repo]
+        (let [result (after-push (constantly {:success? false :error "stopped" :timed-out? true}) #(rebase! repo))]
+          (is (= [[:push-failed (on-origin repo branch)] true]
+                 [(behind result) (get-in result [:error :data :outcome-unknown?])])))))))
+
 (deftest ^{:stratum 2} what-is-not-committed-is-kept-test
   (testing "given an untracked file where the base adds one → an error before the push, and the file stays"
     (with-stale-repo "b.txt"
@@ -226,6 +257,8 @@
       (fn [{:keys [base remote] :as repo}]
         (let [shallow (str (fs/path base "shallow"))]
           (git! base "clone" "-q" "--depth" "2" "--no-single-branch" "--branch" branch (str "file://" remote) shallow)
+          (doseq [[k v] {"user.email" "t@example.com" "user.name" "t" "commit.gpgsign" "false"}]
+            (git! shallow "config" k v))
           (is (fs/exists? (fs/path shallow ".git" "shallow")))
           (is (dag/ok? (rebase! {:worktree shallow})))
           (is (= ["a.txt" "b.txt"] (files-on-origin repo))))))))
@@ -244,7 +277,7 @@
       (fn [{:keys [remote] :as repo}]
         (let [before (standing repo)]
           (git! remote "config" "receive.denyNonFastForwards" "true")
-          (is (= :push-failed (get-in (rebase! repo) [:error :code])))
+          (is (= [:push-failed false] ((juxt :code (comp :outcome-unknown? :data)) (:error (rebase! repo)))))
           (is (= before (standing repo)))
           (git! remote "config" "receive.denyNonFastForwards" "false")
           (is (dag/ok? (rebase! repo))))))))

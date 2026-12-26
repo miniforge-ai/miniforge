@@ -36,11 +36,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} branch-ref
-  "The full name of `branch`, which git reads as no option and no path."
-  [branch]
-  (str "refs/heads/" branch))
-
 (defn- ^{:stratum 0} fetch!
   "Fetch `ref` from origin, under the deadline of a network call rather
    than a local one."
@@ -63,6 +58,18 @@
       (dag/err :remote-tip-unavailable
                (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error})))))
 
+(defn- ^{:stratum 0} at-origin
+  "dag/ok while the worktree has `branch` checked out at commit `sha`,
+   which origin has there, else a dag/err. A worktree on another branch is
+   refused too: it is not the pull request's."
+  [worktree-path branch sha]
+  (let [{:keys [head ref]} (fix-head/state worktree-path (release/local-git-env) branch)]
+    (if (= [sha (replay/branch-ref branch)] [head ref])
+      (dag/ok sha)
+      (dag/err :branch-not-at-origin
+               (messages/system-t :rebase/not-at-origin
+                                  {:branch branch :path worktree-path :tip sha :ref (str ref) :head (str head)})))))
+
 (defn- ^{:stratum 0} move-files!
   "Move the worktree's index and files from commit `tip` to commit `sha`,
    with git's own `options`: dag/ok, or dag/err with nothing moved when a
@@ -83,29 +90,17 @@
                                     {:objects objects} tip)]
      (if (schema/succeeded? push)
        (dag/ok sha)
-       (dag/err :push-failed (:error push))))))
+       (dag/err :push-failed (:error push)
+                {:new-sha sha :outcome-unknown? (boolean (some push [:timed-out? :interrupted?]))})))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} origin-tip
-  "dag/ok of the commit `branch` names on origin, while the worktree has
-   the branch checked out at that commit, else a dag/err. A worktree on
-   another branch is refused too: it is not the pull request's."
-  [worktree-path branch]
-  (dag/when-let-ok [{sha :data} (remote-tip worktree-path branch)]
-    (let [{:keys [head ref]} (fix-head/state worktree-path (release/local-git-env) branch)]
-      (if (= [sha (branch-ref branch)] [head ref])
-        (dag/ok sha)
-        (dag/err :branch-not-at-origin
-                 (messages/system-t :rebase/not-at-origin
-                                    {:branch branch :path worktree-path :tip sha :ref (str ref) :head (str head)}))))))
 
 (defn- ^{:stratum 1} base-tip
   "dag/ok of the commit origin says `base-branch` names, fetched. It is
    not read from FETCH_HEAD, which any process in the worktree can write."
   [worktree-path base-branch]
   (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
-                    _fetched (fetch! worktree-path (branch-ref base-branch))]
+                    _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
     (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
 
 (defn- ^{:stratum 1} replayed
@@ -122,10 +117,14 @@
 
 (defn- ^{:stratum 1} caught-up
   "Move the worktree's `branch`, then its files, from `tip` to `sha`,
-   which origin has now. The branch moves only while it names `tip`."
+   which origin has now. The branch moves only while it names `tip`, and
+   the files only while the worktree still has the branch checked out."
   [worktree-path branch tip sha]
-  (let [moved (dag/when-let-ok [_branch (replay/git worktree-path "update-ref" (branch-ref branch) sha tip)]
-                (move-files! worktree-path tip sha))]
+  (let [moved (try+
+               (dag/when-let-ok [_branch (replay/git worktree-path "update-ref" (replay/branch-ref branch) sha tip)
+                                 _still (at-origin worktree-path branch sha)]
+                 (move-files! worktree-path tip sha))
+               (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
     (if (dag/ok? moved)
       (dag/ok {:rebased? true :new-sha sha})
       (dag/err :worktree-behind
@@ -141,13 +140,15 @@
    origin's tip of it: other commits there were read by no gate. The
    worktree moves only once the push succeeded, so a rebase or a push that
    failed can be tried again.
-   Returns dag/ok {:rebased? true :new-sha sha}, or a dag/err. Its code is
-   :worktree-behind when origin has the rebased branch, commit :new-sha of
-   the error's data, and the worktree could not follow."
+   Returns dag/ok {:rebased? true :new-sha sha}, or a dag/err. The data of
+   :worktree-behind has as :new-sha the commit that origin has now, and
+   the worktree could not follow. The data of :push-failed has the commit
+   too when :outcome-unknown? is true: origin may have it."
   [worktree-path branch base-branch]
   (try+
    (dag/when-let-ok [_no-hooks (fix-stage/check-hooks worktree-path)
-                     {tip :data} (origin-tip worktree-path branch)
+                     {tip :data} (remote-tip worktree-path branch)
+                     _checked-out (at-origin worktree-path branch tip)
                      {base :data} (base-tip worktree-path base-branch)
                      {sha :data} (replayed worktree-path base tip)
                      _pushed (pushed worktree-path branch sha tip)]

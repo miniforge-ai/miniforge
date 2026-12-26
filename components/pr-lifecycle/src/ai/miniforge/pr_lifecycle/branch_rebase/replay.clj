@@ -55,6 +55,11 @@
   [sha]
   (str sha "^{commit}"))
 
+(defn ^{:stratum 0} branch-ref
+  "The full name of `branch`, which git reads as no option and no path."
+  [branch]
+  (str "refs/heads/" branch))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} signature-args

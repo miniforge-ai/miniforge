@@ -36,9 +36,12 @@ Three more faults were in the same function:
    4. It checks that the worktree's files can move to the result. A local change or an
       untracked file in the way is an error before anything is pushed.
    5. It pushes the result by its id through `release/push-commit!`, which the fix loop
-      uses too. Origin takes it only while its branch is still at that tip.
-   6. The worktree's branch and files move after the push succeeds. If they cannot, the
-      result is the error `:worktree-behind`, with the commit origin has.
+      uses too. Origin takes it only while its branch is still at that tip. A push that
+      was stopped before origin answered is a `:push-failed` with the commit, and
+      `:outcome-unknown?` true.
+   6. The worktree's branch moves after the push succeeds. Its files move too, if the
+      worktree still has the branch checked out. If either cannot, or git cannot start,
+      the result is the error `:worktree-behind`, with the commit origin has.
 2. `branch_rebase/replay.clj` is new. It makes a temporary repository that reads the
    checkout's objects, and rebases there.
    1. It takes only the committer and the signing settings from the checkout's config. No
@@ -50,7 +53,7 @@ Three more faults were in the same function:
 
 ## Testing Plan
 
-1. `branch_rebase_integration_test.clj`, new, in `projects/miniforge/test`: 17 tests on
+1. `branch_rebase_integration_test.clj`, new, in `projects/miniforge/test`: 20 tests on
    real repositories.
    1. A stale branch is replayed on a base that is not `main`, and pushed. A second call
       changes nothing.
@@ -59,19 +62,25 @@ Three more faults were in the same function:
    3. A local branch named like the tip's id, and a replace ref for the tip, do not get an
       unread commit pushed.
    4. After a conflict, no rebase is under way. After a refused push, the same call can
-      succeed.
+      succeed. After a push with no answer, the error names the commit.
    5. No hook or merge driver of the checkout runs, and no other local branch moves. A
       hook that its git config defines is refused before it can run.
    6. A commit made in the worktree during the replay is not pushed, and neither is one
       written to FETCH_HEAD.
    7. After an interrupt, the worktree is as it was and the temporary repository is gone.
-   8. A branch that cannot move after the push is reported. Uncommitted work is kept.
+   8. A branch that cannot move after the push is reported, and so is a deleted worktree.
+      One that switched to another branch or a detached HEAD meanwhile keeps its files.
+      Uncommitted work is kept.
    9. A shallow checkout can be rebased, and a repository with SHA-256 ids can be replayed.
 2. `merge_test.clj`: the base is read from GitHub's answer, and the merge path passes it on.
-3. Eleven changes to the code each made a test fail: the base read from FETCH_HEAD, no
+3. Sixteen changes to the code each made a test fail: the base read from FETCH_HEAD, no
    check of the config for hooks, no check that the files fit, no index refresh, a failed
    branch move ignored, the branch moved from any commit, the files not moved, no shallow
-   file, the default object format, no committer, and the temporary repository left behind.
+   file, the default object format, no committer, the temporary repository left behind, the
+   files moved whatever is checked out, an exception after the push passed on, a stopped
+   push without its commit, and `:outcome-unknown?` always false or always true.
+4. The suite passes with a global git config that has no identity and a signing program
+   that fails.
 
 ## Deployment Plan
 
@@ -83,7 +92,9 @@ Merge to main. No configuration changes.
    reaches yet (#2750). The improvement catalog merges with automatic rebase off.
 2. The replay reads objects from the checkout's own store. It does not check each one
    against its id, as the fix loop's push does.
-3. The other pushes that #2944 lists are not changed here.
+3. The worktree is checked for its branch just before its files move. A process that
+   switches it between the two git commands can still get the rebased files.
+4. The other pushes that #2944 lists are not changed here.
 
 ## Related Issues/PRs
 
