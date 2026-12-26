@@ -11,10 +11,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} draft [clock id context]
+(defn ^{:stratum 0} draft [clock id context selection]
   (merge (select-keys context [:from-state :from-phase :skipping])
          {:workflow/id id :event/id (random-uuid) :event/type :workflow/resumed
-          :event/version "1.1.0" :event/timestamp (Date/from (clock))
+          :checkpoint/reference (:reference selection)
+          :event/version "1.2.0" :event/timestamp (Date/from (clock))
           :scope/type :workflow :message (messages/t :workflow-continuation/resumed)}))
 
 (defn- ^{:stratum 0} ordered? [history]

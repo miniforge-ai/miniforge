@@ -20,12 +20,16 @@ which data was restored or whether the journal recorded the change.
 Require a qualified controller, a pinned subject, matching active ownership and a selected generation.
 Check the protected history, policy and reconstructed state before consuming the authorization.
 Fence the old owner and recheck the selection under dispatch exclusion. Append and retain the next
-resume receipt before the host can hand off work.
+resume receipt before the host can hand off work. The controller includes the exact selected
+generation and digest in the signed `:checkpoint/reference`. This optional field uses the N3
+minor payload version 1.2.0. Readers retain the 1.0.0 and 1.1.0 forms.
+Keep storage locks through preparation and handoff even when the caller is interrupted or times out.
 
 ## Testing Plan
 
 Use local test custody, native authority and a durable journal. Exercise tampering, old attempts,
 conflicting modes, revoked policy, lost acknowledgment and stop. Reopen the journal across attempts.
+Mutate the generation and digest while preserving the phase fields. Race withdrawal against a writer.
 
 ## Deployment Plan
 

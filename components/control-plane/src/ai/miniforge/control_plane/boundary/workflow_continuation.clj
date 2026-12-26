@@ -28,7 +28,7 @@
 (defn- ^{:stratum 0} preflight! [{:keys [clock authorize-resume?] :as host} request actor]
   (when-let [{:keys [owner claims selection context] :as paused} (continuation/load-paused host request actor)]
     (let [id (:workflow/id owner)
-          event (history/draft clock id context)]
+          event (history/draft clock id context selection)]
       (when (and (journal/portable-draft? (:controller host) event)
                  (true? (authorize-resume? actor claims owner selection))
                  (continuation/unchanged? host request selection))

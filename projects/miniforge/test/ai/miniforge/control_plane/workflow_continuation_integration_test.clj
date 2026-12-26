@@ -40,9 +40,21 @@
      :execution/machine-context {} :execution/phase-results {:plan {:status :done}}
      :from-state (:workflow/machine-state manifest) :from-phase :build :skipping [:plan]}))
 
-(defn- ^{:stratum 0} verify-restart [directory controller prior stream]
+(defn- ^{:stratum 0} verify-restart [directory controller prior stream current]
   (let [[owner receipt] (second stream)
+        {:keys [selection manifest files]} current
+        draft (merge (dissoc manifest :checkpoint/generation :checkpoint/digests :record/binding) owner)
+        next-head (generations/commit! controller owner selection draft files
+                                       (fn [value data] {:manifest value :files data}))
         reopened (journal/open! directory controller (:workflow/id prior) 2 #(first (get stream %)))]
+    (is (some? next-head))
+    (is (not= (:reference next-head) (:reference selection)))
+    (is (not (journal/verified? controller owner (assoc receipt :checkpoint/reference (:reference next-head)))))
+    (is (= "1.2.0" (:event/version receipt)))
+    (is (= (:reference selection) (:checkpoint/reference receipt)))
+    (is (journal/verified? controller owner receipt))
+    (doseq [change [{:checkpoint/generation (random-uuid)} {:checkpoint/digest (apply str (repeat 64 "0"))}]]
+      (is (not (journal/verified? controller owner (update receipt :checkpoint/reference merge change)))))
     (is (= (mapv second stream) (:attested/history reopened)))
     (when (:journal reopened) (journal/close! reopened))
     (is (= (:workflow/id prior) (:workflow/id owner)))
@@ -122,10 +134,12 @@
         (is (= ::handed-off (resume! subject actor)))
         (is (= (first (second @stream)) (ffirst @launched)))
         (is (= @stream (last (first @launched))))
-        (verify-restart directory (:controller target) prior @stream)
         (is (anomaly/any-anomaly? (grant/with-run-attempt! root prior stopped? (fn [] (constantly :stale)))))
         (is (anomaly/any-anomaly? (resume! subject actor)))
-        (is (= 1 (count @launched)))))))
+        (is (= 1 (count @launched)))
+        (let [current (generations/load-current (:controller target) (:workflow/id prior) (:read-checkpoint! target))]
+          (is (some? (:selection current)))
+          (verify-restart directory (:controller target) prior @stream current))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

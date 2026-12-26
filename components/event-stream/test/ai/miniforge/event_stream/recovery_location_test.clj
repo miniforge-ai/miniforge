@@ -66,7 +66,13 @@
                   :workflow/spec-hash-mismatch]]
       (is (anomaly/any-anomaly?
            (events/publish! stream (assoc (recovery/draft id kind) :event/version "1.1.0")))))
-    (let [resume (recovery/draft id :workflow/resumed)]
+    (let [resume (recovery/draft id :workflow/resumed)
+          reference {:checkpoint/generation (random-uuid) :checkpoint/digest (apply str (repeat 64 "a"))}]
+      (doseq [[version value] [["1.0.0" reference] ["1.1.0" reference]
+                               ["1.2.0" (dissoc reference :checkpoint/generation)]
+                               ["1.2.0" (assoc reference :checkpoint/digest "wrong")]]]
+        (is (anomaly/any-anomaly?
+              (events/publish! stream (assoc resume :event/version version :checkpoint/reference value)))))
       (is (anomaly/any-anomaly? (events/publish! stream (assoc resume :event/version "2.0.0"))))
       (is (= 0 (:event/sequence-number (events/publish! stream draft))))
       (is (= 1 (:event/sequence-number (events/publish! stream (assoc resume :event/version "1.1.0"))))))))
