@@ -21,7 +21,11 @@
    export of the base tree. Findings compare without line and column,
    which an edit above them moves, and one the base reports N times
    excuses at most N. Every other line must be one the base run printed
-   too, numbers aside, so a tool failure the base lacks still denies."
+   too, numbers aside, so a tool failure the base lacks still denies.
+   A linter declared `:scope :repository` checks the whole repository, so
+   its report names no changed file: the base run must fail too, and print
+   every line the change's run does, as often and unchanged. Such a linter
+   prints only what fails, without source positions or timings."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.finding :as finding]
@@ -58,11 +62,10 @@
   (remove str/blank? (str/split-lines (str (get run :out) "\n" (get run :err)))))
 
 (defn- ^{:stratum 0} finished?
-  "True when RUN ended on its own: it exited with a code below 128. A
-   process a signal ended, such as an out-of-memory kill, exits 128 plus
-   the signal, after printing only part of what it would have."
+  "True when RUN ended on its own: it exited, and no signal ended it
+   (`finding/ended-by-signal?`)."
   [run]
-  (and (= :exited (get run :outcome)) (< (get run :exit) 128)))
+  (and (= :exited (get run :outcome)) (not (finding/ended-by-signal? run))))
 
 (defn- ^{:stratum 0} base-has?
   "True when BASE holds PATH as a regular file. A symlink there is not the
@@ -96,25 +99,25 @@
   (assoc run :out (str/join "\n" kept) :err ""))
 
 (defn- ^{:stratum 0} base-warning
-  "The warning for LINTER's run over FILES when the base reports all of it.
-   LINES are the whole run's: a linter says beside its findings how to
-   clear them."
-  [linter files lines]
+  "The warning, worded by MESSAGE-KEY, for LINTER's run over FILES when
+   the base reports all of it. LINES are the whole run's: a linter says
+   beside its findings how to clear them."
+  [message-key linter files lines]
   (let [id      (get linter :id)
         output  (finding/cut finding/max-output-chars (str/join "\n" lines))
-        message (messages/t :lint/base-findings {:linter (name id) :output output})]
+        message (messages/t message-key {:linter (name id) :output output})]
     {:type    :lint-base-findings
      :linter  id
      :files   files
      :message message}))
 
 (defn- ^{:stratum 0} base-noted
-  "ERROR with the base's own finding LINES after its output, cut to what
-   the per-denial limit leaves after ERROR's message."
-  [error lines]
+  "ERROR with the base's own LINES after its output, worded by MESSAGE-KEY
+   and cut to what the per-denial limit leaves after ERROR's message."
+  [message-key error lines]
   (let [room   (max 0 (- finding/max-output-chars (count (get error :message))))
         output (finding/cut room (str/join "\n" lines))]
-    (update error :message str "\n\n" (messages/t :lint/base-had {:output output}))))
+    (update error :message str "\n\n" (messages/t message-key {:output output}))))
 
 (defn ^{:stratum 0} base-finding?
   "True when ENTRY is the warning for findings the base already reports."
@@ -148,15 +151,15 @@
     (when (str/starts-with? dir "/")
       {:dir dir :tree (str dir "/tree")})))
 
-(defn- ^{:stratum 1} base-output
-  "The lines LINTER prints over BASE-FILES in the base tree that EXPORT
-   (a delay) holds, or nil when there is none or that run did not end on
-   its own."
+(defn- ^{:stratum 1} base-run
+  "LINTER's run over BASE-FILES in the base tree that EXPORT (a delay)
+   holds, or nil when there is no export or that run did not end on its
+   own."
   [ctx export linter base-files]
-  (when-let [tree (and (seq base-files) (get @export :tree))]
+  (when-let [tree (get @export :tree)]
     (let [run (command/run-linter (tree-ctx ctx tree) linter base-files)]
       (when (finished? run)
-        (vec (output-lines run))))))
+        run))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -186,13 +189,32 @@
         findings?  (and (finished? run) (some (comp vector? head-key) lines))
         base-files (when findings? (filterv (partial base-has? ctx base) files))
         base-key   (partial line-key (printed-paths base-files))
-        base-lines (base-output ctx export linter base-files)
+        base-lines (when (seq base-files) (some-> (base-run ctx export linter base-files) output-lines vec))
         base-found (filterv (comp vector? base-key) base-lines)
         printed?   (set (remove vector? (map base-key base-lines)))
         {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)]
     (cond
-      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning linter files lines)
-      (seq base-found) (base-noted (finding/run-error linter files (kept-run run kept)) base-found)
+      (and (seq excused) (every? (comp printed? head-key) kept)) (base-warning :lint/base-findings linter files lines)
+      (seq base-found) (base-noted :lint/base-had (finding/run-error linter files (kept-run run kept)) base-found)
+      :else (finding/run-error linter files run))))
+
+(defn ^{:stratum 2} repository-outcome
+  "The gate entry for the failed RUN of a LINTER declared `:scope
+   :repository`: FILES only decided that it ran. It runs again in the base
+   tree (EXPORT, a delay), given the FILES that BASE holds as regular
+   files. A warning when that run failed too and printed each of RUN's
+   lines, unchanged, at least as often; else an error showing the lines
+   the base run lacks, then the ones it shares. A run that did not end on
+   its own keeps every line, and so does one whose base run passed."
+  [ctx base export linter files run]
+  (let [lines      (output-lines run)
+        base-files (when (finished? run) (filterv (partial base-has? ctx base) files))
+        base-ran   (when base-files (base-run ctx export linter base-files))
+        base-lines (when (and base-ran (not (finding/passed? base-ran))) (output-lines base-ran))
+        {:keys [kept excused]} (split-by-base identity (frequencies base-lines) lines)]
+    (cond
+      (and (seq excused) (empty? kept)) (base-warning :lint/repository-base-failed linter files lines)
+      (seq excused) (base-noted :lint/repository-base-shared (finding/run-error linter files (kept-run run kept)) excused)
       :else (finding/run-error linter files run))))
 
 ;------------------------------------------------------------------------------ Rich Comment
