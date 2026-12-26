@@ -14,6 +14,7 @@
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/artifact {:local/root "../../components/artifact"}
         ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
+        ai.miniforge/identity-federation {:local/root "../../components/identity-federation"}
         ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
         ai.miniforge/job-contract {:local/root "../../components/job-contract"}
         ai.miniforge/job-runner {:local/root "../../components/job-runner"}
