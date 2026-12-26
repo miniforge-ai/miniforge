@@ -23,6 +23,7 @@
    or git skips that hides the one they run. Files in a temp layout stand
    in for PATH, git's exec path and the home directory."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
@@ -78,6 +79,30 @@
       (is (thrown? Exception (rules/checked-rules (pr-str bad))) (pr-str (keys bad))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-each-key-the-guard-watches-is-a-program-key
+  (testing "given a key of each kind the host git guard watches (`dag/command-config-keys`), set to a worktree program → each a program key, and refused"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))
+          ks ["core.hookspath" "core.fsmonitor" "core.sshcommand" "core.askpass" "core.gitproxy" "core.pager"
+              "core.editor" "core.alternaterefscommand" "gc.recentobjectshook" "uploadpack.packobjectshook"
+              "hook.lint.command" "hook.command" "include.path" "includeif.gitdir:/work/.path" "sequence.editor"
+              "pager.log" "alias.st" "interactive.difffilter" "credential.helper"
+              "credential.https://example.invalid.helper" "gpg.program" "gpg.ssh.program"
+              "gpg.ssh.defaultkeycommand" "filter.lfs.clean" "filter.lfs.smudge" "filter.lfs.process"
+              "diff.external" "diff.pdf.textconv" "diff.pdf.command" "merge.ours.driver" "difftool.vim.cmd"
+              "mergetool.vim.path" "tar.tar.xz.command" "remote.origin.uploadpack" "remote.origin.receivepack"
+              "remote.origin.vcs" "man.viewer" "man.custom.cmd" "browser.firefox.path" "web.browser"
+              "help.browser" "instaweb.browser" "instaweb.httpd" "guitool.lint.cmd" "trailer.sign.command"
+              "trailer.sign.cmd" "imap.tunnel" "sendemail.tocmd" "sendemail.work.cccmd" "sendemail.headercmd"
+              "sendemail.sendmailcmd" "sendemail.smtpserver"]]
+      (try
+        (is (every? (fn [p] (some #(re-matches (re-pattern p) %) ks)) dag/command-config-keys)
+            "a key here for each of the guard's patterns")
+        (doseq [k ks]
+          (is (sut/program-key? k) k)
+          (is (sut/refused? c k "!scripts/x") k))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-each-way-around-the-helper-check-is-refused
   (testing "given shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin, also behind a launcher, a hook command, a key with a line separator → each refused"
@@ -154,8 +179,9 @@
                        ["hook.command" "scripts/x"]
                        ["filter.a\u2028b.clean" "scripts/x"]
                        ["remote.a\u2028b.url" "ext::sh -c x"]
-                       ["url.ext::a\u2028b.insteadof" "https://example.invalid/"]]]
-          (is (sut/refused? c k v) (pr-str [k v])))
+                       ["url.ext::a\u2028b.insteadof" "https://example.invalid/"]
+                       ["remote.origin.vcs" "git-lfs"]]]
+                                 (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-each-listed-rule-refuses-a-helper

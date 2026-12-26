@@ -36,6 +36,7 @@
    program is and what its words name, not what the program does once it
    runs."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [clojure.java.io :as io]
@@ -47,27 +48,14 @@
 
 (defn ^{:stratum 0} program-key?
   "True when config key `k`, as `git config --list` gives it (section
-   and name lower-cased), names a program git runs: a filter driver; the
-   ssh, askpass, fsmonitor and git proxy commands; an editor or pager; an
-   interactive diff filter; a gpg program or ssh signing key command; a
-   credential helper; an external diff, diff textconv or diff command; a
-   merge driver; a remote's receive-pack or upload-pack, and upload-pack's
-   pack-objects hook, which a push or fetch over a local path runs here;
-   a configured hook's command; an alias, which git runs for a credential
-   helper it finds no program for. A subsection may hold any character,
-   a line separator included."
+   and name lower-cased), makes git run a program or load config that
+   can: it matches whole one of `dag/command-config-keys`, the keys the
+   host git guard watches, such as a filter driver, the ssh command, an
+   editor, a credential helper, a hook, `include.path` or an alias, which
+   git runs for a credential helper it finds no program for. A subsection
+   may hold any character, a line separator included."
   [k]
-  (boolean (re-matches (re-pattern (str "(?s)" (str/join "|" ["filter\\..+\\.(clean|smudge|process)"
-                                                  "core\\.(sshcommand|askpass|fsmonitor|gitproxy|editor|pager)"
-                                                  "sequence\\.editor" "pager\\..+" "interactive\\.difffilter"
-                                                  "gpg\\.(.+\\.)?program" "gpg\\.ssh\\.defaultkeycommand"
-                                                  "credential\\.(.+\\.)?helper"
-                                                  "diff\\.external" "diff\\..+\\.(textconv|command)"
-                                                  "merge\\..+\\.driver"
-                                                  "remote\\..+\\.(receivepack|uploadpack)"
-                                                  "uploadpack\\.packobjectshook" "hook\\.(.+\\.)?command"
-                                                  "alias\\..+"])))
-                       (str k))))
+  (boolean (re-matches (re-pattern (str "(?s)(?:" (str/join "|" dag/command-config-keys) ")")) (str k))))
 
 (defn ^{:stratum 0} ext-transport?
   "True when config key `k` with `value` reaches the ext:: transport,
@@ -265,6 +253,7 @@
         [program & args] (words value)]
     (cond
       (ext-transport? k value)                    true
+      (re-matches #"(?s)remote\..*\.vcs" k)       true
       (str/starts-with? k "alias.credential-")    true
       (not (program-key? k))                      false
       (and (str/starts-with? k "alias.") (not bang?)) false
