@@ -169,6 +169,21 @@
         (is (nil? (:env (opts-of needle))) needle))
       (is (= opts (select-keys (opts-of "gh pr create") [:workdir :env]))))))
 
+(deftest ^{:stratum 1} test-a-command-given-an-env-is-marked-as-carrying-a-credential
+  (testing "given an :env → the executor gets it with :credential-env? true; given none → no
+            :credential-env?"
+    (let [calls    (atom [])
+          executor (push-recording-executor "https://github.com/o/r.git" calls)
+          token    {"GH_TOKEN" "fake-token"}]
+      (commands/exec! executor "env-1" "gh auth status" {:env token})
+      (commands/exec! executor "env-1" "git status")
+      (commands/exec! executor "env-1" "git status" {:env {}})
+      (let [[with-env without empty-env] (map second @calls)]
+        (is (= token (:env with-env)))
+        (is (true? (:credential-env? with-env)))
+        (is (not (contains? without :credential-env?)))
+        (is (not (contains? empty-env :credential-env?)))))))
+
 (deftest ^{:stratum 1} push-branch-token-retry-test
   (testing "a failed push is retried once with the token in that push's
             environment; origin is never rewritten and no command line

@@ -22,6 +22,7 @@
   :kubernetes/merge-parents-unsupported "The Kubernetes executor cannot merge a DAG task's parent branches into its workspace, so it does not run a task that has more than one parent."
   :kubernetes/pod-token-unconfirmed "Cannot verify that service account token mounting is disabled. Inspect the task Pod before retrying."
   :kubernetes/repo-url-unsupported "The Kubernetes executor does not clone a repository into its workspace, so it does not run a task that has a :repo-url: the task's work would be lost."
+  :kubernetes/credential-unsupported "The Kubernetes executor does not run a command with a credential (:git-credentials? or :credential-env?): it cannot check the pod's workspace git config first."
 
   ;; Isolated per-capsule network (N11-delta-2 §5.8.2)
   :network/capability-missing "Runtime {kind} cannot create an isolated network ({capability}), which a governed launch with a model gateway needs."

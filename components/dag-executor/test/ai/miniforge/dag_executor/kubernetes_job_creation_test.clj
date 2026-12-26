@@ -6,6 +6,7 @@
             [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
             [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
+            [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
             [ai.miniforge.dag-executor.result :as result]
             [ai.miniforge.dag-executor.kubernetes-creation-fixtures :as fixtures]
             [ai.miniforge.dag-executor.kubernetes-pod-fixtures :as pods]
@@ -164,6 +165,16 @@
       (is (= :unavailable (executor/executor-type instance)))
       (is (false? (get-in availability [:data :available?])))
       (is (= :invalid-kubernetes-settings (get-in executed [:error :code]))))))
+
+(deftest ^{:stratum 1} test-a-command-with-a-credential-is-refused-before-any-kubectl-call
+  (testing "given :git-credentials? or :credential-env? → :credential-unsupported with the
+            catalog text, and no kubectl call"
+    (with-redefs [shell/sh reject-io! command/run! reject-io! client/get-pod-for-job reject-io!]
+      (let [instance (kubernetes/create-kubernetes-executor {:namespace "capsules"})]
+        (doseq [opts [{:git-credentials? true} {:credential-env? true :env {"GH_TOKEN" "fake"}}]]
+          (let [executed (executor/execute! instance "job" ["git" "push"] opts)]
+            (is (= :credential-unsupported (get-in executed [:error :code])) (pr-str opts))
+            (is (= (messages/t :kubernetes/credential-unsupported) (get-in executed [:error :message])))))))))
 
 (deftest ^{:stratum 1} test-acquire-creates-once-and-retains-the-exact-job-receipt
   (let [instance (kubernetes/create-kubernetes-executor {:namespace "capsules"})
