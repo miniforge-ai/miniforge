@@ -50,13 +50,13 @@
       "branch": "mf/implement-one-bounded-oss-inspired-impro-1acf9cd6"
     },
     {
-      "run_url": "https://github.com/miniforge-ai/miniforge/actions/runs/51846696378",
+      "run_url": "https://github.com/miniforge-ai/miniforge/actions/runs/51873023806",
       "source_commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
       "started_at": "2026-12-25T18:28:56.516003998Z",
       "source_repo": "josedab/agenttrace",
       "title": "Bounded threshold-or-timer event batching",
       "card_key": "b4b02d247360cfd6272b494e",
-      "updated_at": "2026-12-25T21:44:12.619874422Z",
+      "updated_at": "2026-12-26T01:23:17.289669285Z",
       "reason": "implementation_job_failed",
       "target_repo": "miniforge-ai/miniforge",
       "status": "failed",
