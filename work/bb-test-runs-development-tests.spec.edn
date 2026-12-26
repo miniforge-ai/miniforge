@@ -20,9 +20,11 @@
   tests when a file changed since the stable tag is one they cover. Changed
   files are the committed, staged, unstaged and untracked ones, as
   Polylith's own change detection counts them. The covered paths are the
-  directories `development/` and `tasks/` and the files `build.clj`,
-  `compile_bricks.clj`, `bb.edn` and `deps.edn`. Without a stable tag the
-  development tests run, as the full Polylith run already does.
+  directories `development/`, `tasks/` and `.github/workflows/`, and the files
+  `build.clj`, `compile_bricks.clj`, `bb.edn`, `deps.edn`, `workspace.edn`
+  and `.miniforge/config.edn`: the code those tests load and the repository
+  files they read. Without a stable tag the development tests run, as the full
+  Polylith run already does.
 
   The decision is a pure function in the bb-test-runner component, from the
   changed paths to true or false. `tasks/test_runner.clj` reads the paths
@@ -45,6 +47,10 @@
  ;; bb test does not run test_runner_test.clj until this change is in.
  :spec/test-command "bb test && bb test:dev"
 
+ ;; Two hours: verify's own limit is 30 minutes, and on a shared host that
+ ;; includes waiting for a turn to run the test suite.
+ :spec/test-timeout-ms 7200000
+
  :spec/constraints
  ["The covered paths are one named definition, not literals in the function body"
   "The decision function takes the changed paths as an argument and reads neither git nor the disk"
@@ -53,7 +59,7 @@
   "Git commands run without the repository-binding variables a git hook exports (sanitize-git-worktree-env)"]
 
  :spec/acceptance-criteria
- ["The decision is true for a changed path under development/ or tasks/, and for build.clj, compile_bricks.clj, bb.edn and deps.edn at the root"
+ ["The decision is true for a changed path under development/, tasks/ or .github/workflows/, for .miniforge/config.edn, and for build.clj, compile_bricks.clj, bb.edn, deps.edn and workspace.edn at the root"
   "The decision is false for no changed paths, for paths only under components/, bases/, projects/, docs/ or work/, and for a path that only contains a covered name, such as components/x/tasks/a.clj or components/x/deps.edn"
   "bb test runs the development tests after the stable-derived ones when the decision is true, and prints that it skipped them when it is false"
   "bb test exits non-zero when either suite fails, and the second suite still runs after the first fails"
