@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.result :as result])
   (:import
    (java.util.concurrent TimeUnit)
@@ -46,13 +47,28 @@
   ([] (result/err :timeout (messages/t :worktree/deadline-passed)))
   ([cause] (result/err :timeout (messages/t :worktree/deadline-passed) {:cause cause})))
 
+(defn ^{:stratum 0} git-options
+  "`worktree/run-git`'s leading options for a provisioning git bounded by
+   TIMEOUT-MS. Under a DEADLINE-MS the call is :strict?, so its reads and
+   the stop of a process still running end at that bound, not up to a
+   second or two past it (`run-runtime-timed`): provisioning holds the
+   worktree lock. A git still running then gets :term-grace-ms after
+   SIGTERM (`settings/git-term-grace-ms`) to remove its lock files before
+   SIGKILL. Every strict provisioning git takes its options from here.
+   Without a deadline, only the timeout."
+  [timeout-ms deadline-ms]
+  (cond-> {:timeout-ms timeout-ms}
+    deadline-ms (assoc :strict? true :term-grace-ms (settings/git-term-grace-ms))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} timeout-ms
-  "The time left before DEADLINE-MS, at least 1 ms, as a process timeout
-   (the process runner reads 0 as no bound); nil without a deadline."
+(defn ^{:stratum 1} git-bound
+  "`git-options` for a provisioning call that ends by DEADLINE-MS, with
+   the time left as its timeout, at least 1 ms: the process runner reads
+   0 as no bound. nil without a deadline."
   [deadline-ms]
-  (some-> deadline-ms ms-left (max 1)))
+  (when deadline-ms
+    (git-options (max 1 (ms-left deadline-ms)) deadline-ms)))
 
 (defn ^{:stratum 1} submodule-timeout-ms
   "CONFIGURED, the submodule timeout from config, cut to the time left
@@ -81,14 +97,14 @@
 
 (defn ^{:stratum 2} add-git
   "`worktree/run-git` for a `git worktree add`, which ends by DEADLINE-MS
-   when given; past it the command does not run and exits 124, as a
-   timed-out one does. The timeout is at least 1 ms: the process runner
-   reads 0 as no bound. Cleanup commands are not bounded: they run even
-   past the deadline."
+   when given (`git-bound`); past it the command does not run and exits
+   124, as a timed-out one does. The timeout is at least 1 ms: the process
+   runner reads 0 as no bound. Cleanup commands are not bounded: they run
+   even past the deadline."
   [deadline-ms & args]
   (cond
     (nil? deadline-ms)  (apply worktree/run-git args)
     (past? deadline-ms) {:exit 124 :out "" :err (messages/t :worktree/deadline-passed)}
-    :else               (apply worktree/run-git {:timeout-ms (timeout-ms deadline-ms)} args)))
+    :else               (apply worktree/run-git (git-bound deadline-ms) args)))
 
 (comment ::worktree-deadline)

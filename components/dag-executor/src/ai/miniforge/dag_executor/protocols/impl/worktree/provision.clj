@@ -117,7 +117,7 @@
   (paths/check-legacy-tmp-worktrees!)
   (let [worktree-path (str base-path "/" worktree-name)
         base-sha      (when-not (deadline/past? deadline-ms)
-                        (worktree/resolve-branch-sha repo-path branch (deadline/timeout-ms deadline-ms)))]
+                        (worktree/resolve-branch-sha repo-path branch (deadline/git-bound deadline-ms)))]
     (paths/ensure-directory base-path)
     (loop [[attempt & more] (add-attempts worktree-name worktree-path (or base-sha branch))
            tried            0

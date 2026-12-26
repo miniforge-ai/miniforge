@@ -74,14 +74,17 @@
    (`subprocess/cancel-drain!`). True when every drain finished; false
    when one was stopped, so its output may be incomplete. A grandchild
    that keeps the child's stdout or stderr open after the child exits
-   therefore cannot hold the caller past its deadline."
-  [drains deadline-ns]
-  (let [until (max deadline-ns (+ (System/nanoTime) (* graceful-shutdown-ms 1000000)))
-        done? (every? (fn [{f :future}]
-                        (not= ::open (deref f (max 0 (quot (- until (System/nanoTime)) 1000000)) ::open)))
-                      drains)]
-    (run! subprocess/cancel-drain! drains)
-    done?))
+   therefore cannot hold the caller past its deadline. FLOOR-MS, when
+   given, replaces `graceful-shutdown-ms` as that least wait; 0 ends the
+   reads at the deadline."
+  ([drains deadline-ns] (settle-drains! drains deadline-ns graceful-shutdown-ms))
+  ([drains deadline-ns floor-ms]
+   (let [until (max deadline-ns (+ (System/nanoTime) (* floor-ms 1000000)))
+         done? (every? (fn [{f :future}]
+                         (not= ::open (deref f (max 0 (quot (- until (System/nanoTime)) 1000000)) ::open)))
+                       drains)]
+     (run! subprocess/cancel-drain! drains)
+     done?)))
 
 (defn ^{:stratum 1} destroy-process-tree!
   "Signal snapshotted descendants and the owned direct child, leaf first.
@@ -89,6 +92,22 @@
    then restore the interrupt flag."
   [^Process process]
   (shutdown/stop! process graceful-shutdown-ms))
+
+(defn ^{:stratum 1} destroy-process-tree-by!
+  "`destroy-process-tree!` for a call that must end at DEADLINE-NS (a
+   System/nanoTime value): the wait after SIGTERM is what is left before
+   the deadline, at most `graceful-shutdown-ms` and at least FLOOR-MS, so
+   a call stopped at its deadline sends SIGKILL after FLOOR-MS. git
+   removes its lock files on SIGTERM and cannot on SIGKILL, so a floor
+   long enough for that keeps a stopped git from leaving them. Both waits
+   are for every snapshotted descendant, not only the direct child, so a
+   wrapper that exits at once does not cut short a descendant git's
+   cleanup. The wait after SIGKILL stays `graceful-shutdown-ms`: a killed
+   process normally exits at once, and the caller's cleanup does not run
+   beside one that has not."
+  [deadline-ns floor-ms ^Process process]
+  (let [left-ms (max 0 (quot (- deadline-ns (System/nanoTime)) 1000000))]
+    (shutdown/stop! process (max floor-ms (min graceful-shutdown-ms left-ms)) graceful-shutdown-ms :tree)))
 
 (comment
   (let [capture (drain-stream (java.io.ByteArrayInputStream. (byte-array 0)) {})]

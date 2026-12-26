@@ -32,11 +32,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} run-git
-  "Execute Git. An optional leading {:timeout-ms n} bounds the owned process tree."
+  "Execute Git. An optional leading {:timeout-ms n} bounds the owned process
+   tree; with :strict? true as well, the call ends at that bound
+   (`run-runtime-timed`)."
   [& args]
   (try
     (if (map? (first args))
-      (apply timed-process/run-runtime-timed (:timeout-ms (first args))
+      (apply timed-process/run-runtime-timed (first args)
              {:runtime/executable "git"} (rest args))
       (apply shell/sh "git" args))
     (catch Exception e
@@ -104,12 +106,12 @@
    empty string as truthy in Clojure and would pass an empty base-ref to
    `git worktree add`, producing a confusing git error.
 
-   TIMEOUT-MS, when given, bounds the rev-parse; one that times out
-   resolves nothing."
-  [repo-path branch timeout-ms]
+   BOUND, `run-git`'s leading options, bounds the rev-parse when given;
+   one that times out resolves nothing."
+  [repo-path branch bound]
   (let [args ["-C" repo-path "rev-parse" branch]
-        r    (if timeout-ms
-               (apply run-git {:timeout-ms timeout-ms} args)
+        r    (if bound
+               (apply run-git bound args)
                (apply run-git args))]
     (when (zero? (:exit r))
       (let [sha (str/trim (command-output r))]

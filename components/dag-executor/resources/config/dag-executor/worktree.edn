@@ -1,1 +1,10 @@
-{:submodule-timeout-ms 120000}
+;; Provisioning limits for linked task worktrees.
+;;
+;; :git-term-grace-ms is how long a provisioning git stopped at a governed
+;; run's deadline gets after SIGTERM before SIGKILL. git removes its lock
+;; files (a branch's ref lock, the worktree's index.lock and HEAD.lock,
+;; the shared .git/config's config.lock) on SIGTERM and cannot on SIGKILL,
+;; and a lock left in the repository blocks the next provisioning until
+;; someone removes it.
+{:submodule-timeout-ms 120000
+ :git-term-grace-ms    200}
