@@ -32,8 +32,7 @@
    {:effective-system    effective-system
     :model               model
     :reserve             reserve
-    :max-inline-fraction (get @planner-prompt/planner-prompt-data
-                              :prompt/max-inline-window-fraction 1.0)
+    :max-inline-fraction (:max-inline-fraction planner-prompt/planner-window)
     :build-full          (partial planner-prompt/build-user-prompt spec-text existing-files)
     :build-shed          (partial planner-prompt/build-user-prompt spec-text existing-files shed-fn)
     :shed-count          shed-count}))
@@ -77,5 +76,5 @@
         r        (assemble planner-prompt/format-existing-files-shed (- total kept))]
     ;; A pin too big on its own must not fail a plan the plain manifest fits.
     (if (and (pos? kept) (:over-after-shed? r))
-      (assemble planner-prompt/format-existing-files-manifest total)
+      (assemble context-budget/format-manifest total)
       (assoc r :file-count total))))

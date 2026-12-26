@@ -38,14 +38,7 @@ jobs:
           bb: latest
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Check PR size budget
         env:
