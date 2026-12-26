@@ -65,12 +65,20 @@
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
         cached-pack (get-in ctx [:execution/pack-context])
+        governed? (some? (get ctx :execution/execute-fn))
         ;; Decided once, when the pack is first built, and carried with it.
-        context-source (or (get ctx :execution/context-source)
-                           (when-not cached-pack (impl-context/context-source ctx worktree-path)))
+        eligible (or (get ctx :execution/context-source)
+                     (when-not cached-pack (impl-context/context-source ctx worktree-path)))
+        built (when (and (not cached-pack) (= :worktree eligible))
+                (impl-context/build-context-pack worktree-path files-in-scope))
+        ;; A governed run's host pack is used only when its files' bytes are
+        ;; the capsule's.
         pack-ctx (or cached-pack
-                     (when (= :worktree context-source)
-                       (impl-context/build-context-pack worktree-path files-in-scope)))
+                     (when (and built (or (not governed?)
+                                          (impl-context/pack-matches-capsule? ctx worktree-path built)))
+                       built))
+        ;; With no pack, a governed run's files come from the capsule.
+        context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
         existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to. Retry iterations

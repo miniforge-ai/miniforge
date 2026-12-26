@@ -33,6 +33,7 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
    [ai.miniforge.context-pack.interface :as context-pack]
+   [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.repo-index.interface :as repo-index]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.java.shell :as shell]
@@ -205,54 +206,78 @@
                      (seq failures) (assoc :failing-tests (mapv :test failures)))
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
-(defn ^{:stratum 0} capsule-head
-  "The commit the capsule's workspace at `workdir` is checked out at, or
-   nil when it holds uncommitted changes or git fails there."
-  [execute-fn executor env-id workdir]
+(defn ^{:stratum 0} capsule-git
+  "The trimmed output of COMMAND, a git command line, run in the capsule's
+   workspace at WORKDIR, or nil when it exits non-zero or throws."
+  [execute-fn executor env-id workdir command]
   (try+
-    (let [run    #(execute-fn executor env-id % {:workdir workdir})
-          ok?    #(zero? (get-in % [:data :exit-code] 1))
-          head   (run "git rev-parse HEAD")
-          status (run "git status --porcelain")]
-      (when (and (ok? head) (ok? status) (str/blank? (get-in status [:data :stdout])))
-        (not-empty (str/trim (get-in head [:data :stdout] "")))))
+    (let [result (execute-fn executor env-id command {:workdir workdir})]
+      (when (zero? (get-in result [:data :exit-code] 1))
+        (str/trim (get-in result [:data :stdout] ""))))
     ;; An Error, or a cancelled run's interrupt, even as the cause of the
-    ;; exec's own exception, is not a commit git cannot read.
+    ;; exec's own exception, is not a git that failed.
     (catch Object _
       (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
         (cleanup/propagate! fatal))
       nil)))
 
-(defn ^{:stratum 0} host-head
-  "The commit the host worktree at `worktree-path` is checked out at, or
-   nil when git cannot say."
-  [worktree-path]
+(defn ^{:stratum 0} host-git
+  "The trimmed output of git with ARGS in the host worktree at
+   WORKTREE-PATH, or nil when it exits non-zero or throws. git runs with
+   `release-executor/local-git-env`: a git hook exports GIT_DIR and
+   GIT_WORK_TREE, and a git that inherits them reads the hook's
+   repository instead."
+  [worktree-path & args]
   (try+
-    (let [{:keys [exit out]} (shell/sh "git" "-C" (str worktree-path) "rev-parse" "HEAD")]
-      (when (zero? exit) (not-empty (str/trim out))))
+    (let [{:keys [exit out]} (apply shell/sh "git" "-C" (str worktree-path)
+                                    (concat args [:env (release-executor/local-git-env)]))]
+      (when (zero? exit) (str/trim out)))
     (catch Object _
       (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
         (cleanup/propagate! fatal))
       nil)))
+
+(defn ^{:stratum 0} pack-paths
+  "The files whose contents PACK-CTX's context pack holds: its files and
+   its search results' files."
+  [pack-ctx]
+  (let [pack (:context-pack pack-ctx)]
+    (into [] (comp (keep :path) (distinct)) (concat (:files pack) (:search-results pack)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} context-source
-  "Where implement takes its context pack and files from: `:worktree`, a
-   context pack built from the host worktree at `worktree-path`, or
-   `:capsule`, no pack and the files in scope read from the capsule.
-   A local run's worktree is its workspace. A governed run's host
-   worktree is a placeholder, cut on the host from a branch the host may
-   not have, so it is used only when it is at the commit the capsule's
-   clean workspace is at; a commit either side cannot read counts as not
-   equal."
-  [ctx worktree-path]
-  (if-let [execute-fn (get ctx :execution/execute-fn)]
-    (let [capsule (capsule-head execute-fn (get ctx :execution/executor) (get ctx :execution/environment-id)
-                                (or (get ctx :execution/capsule-workdir) worktree-path))
-          host    (host-head worktree-path)]
-      (if (and capsule (= capsule host)) :worktree :capsule))
-    :worktree))
+(defn ^{:stratum 1} capsule-head
+  "The commit the capsule's workspace at `workdir` is checked out at, or
+   nil when it holds uncommitted changes or git fails there."
+  [execute-fn executor env-id workdir]
+  (let [head   (capsule-git execute-fn executor env-id workdir "git rev-parse HEAD")
+        status (capsule-git execute-fn executor env-id workdir "git status --porcelain")]
+    (when (= "" status)
+      (not-empty head))))
+
+(defn ^{:stratum 1} host-head
+  "The commit the host worktree at `worktree-path` is checked out at, or
+   nil when git cannot say."
+  [worktree-path]
+  (not-empty (host-git worktree-path "rev-parse" "HEAD")))
+
+(defn ^{:stratum 1} pack-matches-capsule?
+  "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
+   same bytes in the host worktree at `worktree-path` as in the capsule
+   the governed CTX runs in. Both sides run `git hash-object
+   --no-filters`, so the ids are of the bytes on disk, whatever either
+   side's checkout filters did. A pack with no files matches; a git that
+   fails on either side, for a missing file too, does not."
+  [ctx worktree-path pack-ctx]
+  (let [paths (pack-paths pack-ctx)]
+    (or (empty? paths)
+        (let [capsule (capsule-git (get ctx :execution/execute-fn) (get ctx :execution/executor)
+                                   (get ctx :execution/environment-id)
+                                   (or (get ctx :execution/capsule-workdir) worktree-path)
+                                   (str/join " " (into ["git" "hash-object" "--no-filters" "--"]
+                                                       (map agent/shell-quote paths))))
+              host    (apply host-git worktree-path "hash-object" "--no-filters" "--" paths)]
+          (boolean (and capsule (= capsule host)))))))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest
@@ -324,6 +349,23 @@
       (phase/load-files-in-scope worktree-path files-in-scope)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} context-source
+  "Where implement takes its context pack and files from: `:worktree`, a
+   context pack built from the host worktree at `worktree-path`, or
+   `:capsule`, no pack and the files in scope read from the capsule.
+   A local run's worktree is its workspace. A governed run's host
+   worktree is a placeholder, cut on the host from a branch the host may
+   not have, so it is used only when it is at the commit the capsule's
+   clean workspace is at; a commit either side cannot read counts as not
+   equal."
+  [ctx worktree-path]
+  (if-let [execute-fn (get ctx :execution/execute-fn)]
+    (let [capsule (capsule-head execute-fn (get ctx :execution/executor) (get ctx :execution/environment-id)
+                                (or (get ctx :execution/capsule-workdir) worktree-path))
+          host    (host-head worktree-path)]
+      (if (and capsule (= capsule host)) :worktree :capsule))
+    :worktree))
 
 (defn ^{:stratum 2} task-base-refs
   "The task base refs to carry: the ones a previous implement attempt
