@@ -73,3 +73,11 @@
     (is (= :forbidden (replay/page custody context state token #(not= 101 (get % "position")))))
     (is (= [(peek events)] (:events last-page)))
     (is (= 101 (cursor/verify custody context (:nextCursor last-page))))))
+
+(deftest ^{:stratum 0} authorize-derived-fields
+  (let [custody (signing/memory-custody)
+        state (reduce window/append fixture/stream fixture/history)
+        hide (fn [field] #(not (contains? % field)))]
+    (doseq [field [:operationId :operationRevision :eventsUrl :position :cursor :state]]
+      (is (= :forbidden (replay/snapshot custody context state {:state "failed"} (hide field)))))
+    (is (= :forbidden (replay/page custody context state nil (hide :nextCursor))))))

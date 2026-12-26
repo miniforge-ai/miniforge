@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.replay
   "Build a complete result from one authorized operation read. The source
-   holds its read boundary through the final permission check."
+   holds its read boundary through the final permission check. Check scope,
+   each item or projection, and the complete response including derived fields."
   (:require
    [ai.miniforge.sandbox-lifecycle.cursor :as cursor]
    [ai.miniforge.sandbox-lifecycle.window :as window]))
@@ -40,17 +41,22 @@
   (if (visible? context state allowed?)
     (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
       (let [response (result custody context (window/page state position 100 allowed?))]
-        (if (visible? context state allowed?) response :forbidden))
+        (if (and (or (not (map? response)) (true? (allowed? response)))
+                 (visible? context state allowed?))
+          response
+          :forbidden))
       :invalid)
     :forbidden))
 
 (defn ^{:stratum 1} snapshot [custody context state projection allowed?]
   (if (and (visible? context state allowed?) (true? (allowed? projection)))
     (if-let [token (cursor/issue custody context (:high state))]
-      (if (visible? context state allowed?)
-        (assoc projection :position (:high state) :cursor token
-               :operationRevision (:revision state) :operationId (get-in context [:stream "operationId"])
-               :eventsUrl (str "/v1/operations/" (get-in context [:stream "operationId"]) "/events"))
-        :forbidden)
+      (let [id (get-in context [:stream "operationId"])
+            response (assoc projection :position (:high state) :cursor token
+                            :operationRevision (:revision state) :operationId id
+                            :eventsUrl (str "/v1/operations/" id "/events"))]
+        (if (and (true? (allowed? response)) (visible? context state allowed?))
+          response
+          :forbidden))
       :unavailable)
     :forbidden))

@@ -171,3 +171,21 @@
                         (confirm-entry! [_ _ row] row))]
           (is (= 1 (:ledger/revision (store/read-entry db key))))
           (is (anomaly/anomaly? (audit/load! wrapper custody scope))))))))
+
+(deftest ^{:stratum 1} retry-before-allocation-after-target-binding
+  (with-log
+    (fn [open custody]
+      (let [scope fixture/scope
+            read! #(audit/load! (open) custody scope)
+            write! #(audit/save! (open) custody scope (read!) %1 %2)
+            request (obs/sample "sandbox.requested")
+            admitted {:state "admitted"}
+            target {:state "failed" :environmentId "target"}
+            allocated (assoc (fixture/next-event 2) "environmentId" "target")]
+        (is (= {:ledger/revision 1} (write! request admitted)))
+        (is (= {:ledger/revision 2} (write! allocated target)))
+        (let [current (read!)]
+          (is (= {:ledger/revision 2} (write! request target)))
+          (is (anomaly/anomaly? (write! request admitted)))
+          (is (anomaly/anomaly? (write! (assoc request "producer" "other") target)))
+          (is (= current (read!))))))))

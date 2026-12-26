@@ -89,14 +89,16 @@
             changed? (not= projection prior)]
         (cond
           (nil? after) (refuse)
+          (= before after)
+          (if changed?
+            (refuse)
+            (anomaly/let-ok [confirmed (confirm! db scope row)]
+              (select-keys confirmed [:ledger/revision])))
           (not= (:environmentId projection) (get event "environmentId")) (refuse)
           (and (:environmentId prior) (not= (:environmentId prior) (:environmentId projection))) (refuse)
-          (not= before after)
+          :else
           (write! db custody scope row {:state (cond-> after changed? (update :revision inc))
-                                        :projection projection})
-          changed? (refuse)
-          :else (anomaly/let-ok [confirmed (confirm! db scope row)]
-                  (select-keys confirmed [:ledger/revision]))))
+                                        :projection projection})))
       (refuse))))
 
 (defn ^{:stratum 2} expire! [db custody scope row now controls]
