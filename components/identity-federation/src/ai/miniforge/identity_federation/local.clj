@@ -72,3 +72,21 @@
         (when-let [key (private-key path)]
           (anomaly/let-ok [adapter (caller/signed-reference-adapter (directory owner key))]
             (caller/authenticate adapter (assoc fields :material/request request))))))))
+
+(defn- ^{:stratum 1} checked-signature [owner key material]
+  (let [adapter (caller/signed-reference-adapter (directory owner key))]
+    (when-not (anomaly/anomaly? adapter)
+      (let [signature (caller/request-signature key material)]
+        (when (string? signature)
+          (let [verified (caller/authenticate adapter (assoc material :material/signature signature))]
+            (when (and (not (anomaly/anomaly? verified)) (= owner verified))
+              signature)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} sign [owner path material]
+  (when (and (instance? Path path)
+             (= :operator (get-in owner [:identity/tenant :tenant/kind]))
+             (= :human (get-in owner [:identity/principal :principal/kind])))
+    (when-let [key (private-key path)]
+      (checked-signature owner key material))))

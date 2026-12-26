@@ -112,3 +112,49 @@
         (is (anomaly/anomaly? (authenticate proof))))
       (is (= owner (authenticate (signed (apply str (repeat 8 "a11ce225"))))))
       (finally (Files/deleteIfExists path) (Files/deleteIfExists dir)))))
+
+(deftest ^{:stratum 2} sign-for-the-enrolled-owner-alone
+  (let [dir (Files/createTempDirectory "local-sign-" (credentials "rwx------"))
+        path (.resolve dir "credential")
+        proof (signed key-text)
+        material (dissoc proof :material/signature)
+        sign #(federation/sign-local owner path %)
+        rejected? #(and (anomaly/anomaly? %) (= {} (:anomaly/data %)))]
+    (try
+      (is (rejected? (sign material)))
+      (Files/createFile path (credentials "rw-------"))
+      (spit (.toFile path) key-text)
+      (let [check caller/request-signature
+            probe (fn [key data]
+                    (is (Thread/holdsLock federation/local-credential-lock))
+                    (check key data))]
+        (with-redefs [caller/request-signature probe]
+          (is (= (:material/signature proof) (sign material)))))
+      (with-redefs [caller/request-signature (fn [_ _] (is false "invalid request reached signer"))]
+        (doseq [bad [(assoc-in material [:material/request :request/target] "/x\n")
+                     (assoc material :material/extra 1)
+                     (assoc material :material/timestamp "unknown")
+                     (assoc-in material [:material/request :request/method] 42)]]
+          (is (rejected? (sign bad)))))
+      (doseq [bad [proof nil (sorted-map "user" 1) (assoc material :material/timestamp "1")
+                   (assoc material :material/caller-id "other")
+                   (assoc material :material/principal-id (random-uuid))
+                   (assoc material :material/request (sorted-map "method" "POST"))
+                   (assoc-in material [:material/request :request/unknown] "extra")
+                   (assoc-in material [:material/request :request/target] "/x\n")]]
+        (is (rejected? (sign bad))))
+      (doseq [bad [nil (assoc owner :grants [:read]) (assoc-in owner [:identity/principal :principal/kind] :agent)
+                   (assoc-in owner [:identity/tenant :tenant/kind] :customer-org)]]
+        (is (rejected? (federation/sign-local bad path material))))
+      (with-redefs [signing/process-owner (constantly nil)]
+        (is (rejected? (sign material))))
+      (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
+      (is (rejected? (sign material)))
+      (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))
+      (locking federation/local-credential-lock (spit (.toFile path) (apply str (repeat 8 "a11ce225"))))
+      (let [signature (sign material)]
+        (is (string? signature))
+        (is (not= (:material/signature proof) signature))
+        (is (= owner (federation/authenticate-local owner path (assoc material :material/signature signature))))
+        (is (anomaly/anomaly? (federation/authenticate-local owner path proof))))
+      (finally (Files/deleteIfExists path) (Files/deleteIfExists dir)))))
