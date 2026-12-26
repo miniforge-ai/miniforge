@@ -70,23 +70,27 @@
    as one EDN map under failure/failure-key, each as its message and, as
    text, the file its data names, and exits 1. A file the data holds as
    an object, such as a java.io.File, would print as a tagged literal
-   EDN cannot read."
+   EDN cannot read. The catch is marked :sci/error, so Babashka wraps the
+   exception in one whose data names the file of the form that threw,
+   even when the exception's own data names none. Line and column are
+   left out: an edit elsewhere in that file moves them."
   [{:keys [paths deps namespaces]}]
-  (pr-str
-   `(try
-      (babashka.deps/add-deps '{:deps ~deps})
-      (babashka.classpath/add-classpath
-       (str/join (System/getProperty "path.separator") ~paths))
-      (require ~@(map (fn [n] (list 'quote n)) namespaces))
-      (catch Throwable failure#
-        (letfn [(file-text# [cause#] (some-> (:file (ex-data cause#)) str))
-                (cause-data# [cause#] {:message (ex-message cause#)
-                                       :file    (file-text# cause#)})
-                (chain-data# [e#] (mapv cause-data# (take-while some? (iterate ex-cause e#))))]
-          (binding [*out*                  *err*
-                    *print-namespace-maps* false]
-            (prn {~failure/failure-key (chain-data# failure#)}))
-          (System/exit 1))))))
+  (binding [*print-meta* true]
+    (pr-str
+     `(try
+        (babashka.deps/add-deps '{:deps ~deps})
+        (babashka.classpath/add-classpath
+         (str/join (System/getProperty "path.separator") ~paths))
+        (require ~@(map (fn [n] (list 'quote n)) namespaces))
+        (catch ^:sci/error Throwable failure#
+          (letfn [(file-text# [cause#] (some-> (:file (ex-data cause#)) str))
+                  (cause-data# [cause#] {:message (ex-message cause#)
+                                         :file    (file-text# cause#)})
+                  (chain-data# [e#] (mapv cause-data# (take-while some? (iterate ex-cause e#))))]
+            (binding [*out*                  *err*
+                      *print-namespace-maps* false]
+              (prn {~failure/failure-key (chain-data# failure#)}))
+            (System/exit 1)))))))
 
 (def ^{:stratum 0} first-signal-exit
   "The lowest exit code of a process a signal ended: 128 plus the signal."

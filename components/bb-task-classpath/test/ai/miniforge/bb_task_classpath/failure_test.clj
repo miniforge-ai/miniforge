@@ -27,9 +27,23 @@
   "The message of a read error, whose data names the file it is in."
   "EOF while reading, expected ) to match ( at [2,1]")
 
+(def ^{:stratum 0} parse-cause
+  "parse-message as a cause line holds it, without the reader's position."
+  "EOF while reading, expected ) to match (")
+
+(def ^{:stratum 0} unmatched-message
+  "The reader's message for an unmatched delimiter, before and after an
+   edit above the opening one moves it."
+  {:before "Unmatched delimiter: ), expected: ] to match [ at [2 8]"
+   :after  "Unmatched delimiter: ), expected: ] to match [ at [4 8]"})
+
 (def ^{:stratum 0} source-file
   "The file parse-message's data names, from the checkout's root."
   "src/a/broken.clj")
+
+(def ^{:stratum 0} other-file
+  "A second file a chain's data names."
+  "src/a/other.clj")
 
 (def ^{:stratum 0} message-start
   "The first line of a message that spans lines."
@@ -99,13 +113,20 @@
                            "bb-task-classpath"
                            (make-array java.nio.file.attribute.FileAttribute 0)))
         checkout (doto (io/file root checkout-dir) .mkdirs)
-        changes? #(not= (apply message-causes root %1) (apply message-causes root %2))]
-    (testing "each message once, then each file the data names, from the checkout's root"
-      (is (= [parse-message source-file]
+        changes? #(not= (apply message-causes root %1) (apply message-causes root %2))
+        paired   #(frequencies (sut/cause-lines root [{:message parse-message :file %1} {:message message-start :file %2}]))]
+    (testing "each exception once, its message beside its file, from the checkout's root"
+      (is (= [(pr-str [parse-cause source-file]) (pr-str [parse-cause])]
              (sut/cause-lines checkout [{:message parse-message :file (absolute checkout source-file)}
                                         {:message parse-message :file nil}]))))
+    (testing "files swapped between two messages change the lines, counted as the gate counts them"
+      (is (not= (paired source-file other-file) (paired other-file source-file))))
+    (testing "the file Babashka names for a form read from no file is left out"
+      (is (= [(pr-str [message-start])] (sut/cause-lines root [{:message message-start :file sut/no-source-file}]))))
+    (testing "no line holds the position of an opening delimiter, which an edit above it moves"
+      (is (= (message-causes root (:before unmatched-message)) (message-causes root (:after unmatched-message)))))
     (testing "a message that spans lines is one line, which a change to any line, or to where they break, changes"
-      (is (= [(str message-start escaped-newline (:before message-rest))]
+      (is (= [(str "[\"" message-start escaped-newline (:before message-rest) "\"]")]
              (message-causes root message-start (:before message-rest))))
       (is (changes? [message-start (:before message-rest)] [message-start (:after message-rest)]))
       (is (changes? [message-start (:before message-rest)]
@@ -115,6 +136,6 @@
         (is (changes? [message-start inner]
                       [message-start (str/replace inner (:before message-version) (:after message-version))]))))
     (testing "a message names a file from the checkout's root, whatever backslashes the root's path holds"
-      (is (= [(str unreadable-file-message source-file)]
+      (is (= [(pr-str [(str unreadable-file-message source-file)])]
              (message-causes checkout (str unreadable-file-message (absolute checkout source-file))))))
     (run! io/delete-file (reverse (file-seq root)))))

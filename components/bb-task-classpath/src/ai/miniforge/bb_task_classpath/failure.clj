@@ -23,10 +23,10 @@
    whose message can hold lines that read like its fields and section
    rules, so no reading of it can tell where a message ends.
 
-   Layer 0: the key a failure is printed under, and the characters a
-            cause line escapes
+   Layer 0: the key a failure is printed under, the file name of no file,
+            and taking the reader's position out of a message
    Layer 1: telling the line that holds a failure from the child's other
-            output, and putting a text on one line
+            output, and one cause as one line
    Layer 2: the failure a check printed, and the lines that name its
             cause"
   (:require [ai.miniforge.bb-task-classpath.remedy :as remedy]
@@ -41,11 +41,18 @@
    the file its data names, or nil."
   :bb-task-classpath/failure)
 
-(def ^{:stratum 0} line-escapes
-  "How a cause shows the characters that would break it across lines,
-   with backslashes doubled, so a text holding a backslash and `n` never
-   reads as one that spans two lines."
-  {\\ "\\\\" \newline "\\n" \return "\\r"})
+(def ^{:stratum 0} no-source-file
+  "The file Babashka names for a form read from no file, such as the
+   check's own program: not a file of the checkout."
+  "NO_SOURCE_PATH")
+
+(defn ^{:stratum 0} without-position
+  "MESSAGE without the position Babashka's reader gives for the opening
+   delimiter an unclosed or unmatched one was to match, as in `to match (
+   at [2,1]` or `to match [ at [2 8]`. An edit above it moves that
+   position, and the message names the same cause without it."
+  [message]
+  (str/replace message #"(to match \S+) at \[\d+[, ]\d+\]" "$1"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -56,11 +63,19 @@
   [line]
   (str/starts-with? line (str "{" failure-key " ")))
 
-(defn ^{:stratum 1} one-line
-  "TEXT on one line, escaped by `line-escapes`, so a change to any of its
-   lines, or to where they break, changes it."
-  [text]
-  (str/escape text line-escapes))
+(defn ^{:stratum 1} cause-line
+  "One exception of a failure chain as one line: the EDN vector of its
+   message and, when its data names one other than `no-source-file`, its
+   file, with REPO-ROOT's path taken out of both and the message
+   `without-position`; nil when it has neither. EDN escapes a line break,
+   and the file stays beside its own message, so moving a file from one
+   exception to another changes the lines."
+  [repo-root {:keys [message file]}]
+  (let [text  (some->> message (remedy/without-root repo-root) without-position)
+        place (when-not (= no-source-file file)
+                (some->> file (remedy/without-root repo-root)))]
+    (when (or text place)
+      (pr-str (cond-> [text] place (conj place))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -78,16 +93,11 @@
            failure-key))
 
 (defn ^{:stratum 2} cause-lines
-  "The lines that name the cause of the failure CHAIN: each message, and
-   each file the chain's data names, with REPO-ROOT's path taken out and
-   each on one line (`one-line`), once each in chain order. Source
-   positions are left out: they sit in other fields of the data, which an
-   edit elsewhere in those files changes."
+  "The lines that name the cause of the failure CHAIN: the `cause-line` of
+   each exception in it, once each, in chain order."
   [repo-root chain]
   (->> chain
-       (mapcat (juxt :message :file))
-       (remove nil?)
-       (map (comp one-line (partial remedy/without-root repo-root)))
+       (keep (partial cause-line repo-root))
        distinct
        vec))
 

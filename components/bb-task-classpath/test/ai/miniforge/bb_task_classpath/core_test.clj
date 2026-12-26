@@ -149,6 +149,12 @@
      :file-name file-name
      :source    source}))
 
+(def ^{:stratum 0} divided-file
+  "A source file whose load throws an exception with no data, so the
+   exception names no file of its own: its namespace, its path under
+   check-src, the exception's message, and its content."
+  {:ns 'a.divided :path "a/divided.clj" :message "Divide by zero" :source "(ns a.divided)\n(/ 1 0)\n"})
+
 (defn ^{:stratum 0} failure-output
   "What a check's child prints to stderr for a failure whose exception
    chain is CHAIN, each link a message and the file its data names."
@@ -218,10 +224,11 @@
   (let [spec                  (second (sut/check-specs sample-bb-edn))
         [head & steps]        (read-string (sut/load-program spec))
         [deps paths requires] steps
-        [catch-head]          (last steps)]
-    (testing "runs every step inside one try, whose catch prints the failure"
+        [catch-head class]    (last steps)]
+    (testing "runs every step inside one try, whose catch, marked :sci/error, prints the failure"
       (is (= 'try head))
-      (is (= 'catch catch-head)))
+      (is (= 'catch catch-head))
+      (is (:sci/error (meta class))))
     (testing "adds the merged deps first"
       (is (= (list 'babashka.deps/add-deps (list 'quote {:deps (:deps spec)}))
              deps)))
@@ -282,17 +289,18 @@
                                          {:task failed-task :exit 1 :out "" :err %1 :paths %2})
         findings-of  #(findings-for % nil)
         changes?     #(not= (findings-of %1) (findings-of %2))
-        after-other  (str unnamed-failure "\n" missing-namespace-error)]
+        after-other  (str unnamed-failure "\n" missing-namespace-error)
+        cause-line   (pr-str [missing-namespace-message])]
     (testing "names the :extra-paths entry that holds the missing namespace"
-      (is (= [failed-header missing-namespace-message remedy-line]
+      (is (= [failed-header cause-line remedy-line]
              (sut/failure-lines :full root bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error}))))
     (testing "under :findings, the message the child printed, after the task's name"
-      (is (= [failed-header (task-cause missing-namespace-message) remedy-line]
+      (is (= [failed-header (task-cause cause-line) remedy-line]
              (findings-of missing-namespace-error)
              (findings-of after-other))))
     (testing "the full report keeps the child's other output, with the failure line shown as its cause lines"
-      (is (= [failed-header unnamed-failure missing-namespace-message remedy-line]
+      (is (= [failed-header unnamed-failure cause-line remedy-line]
              (sut/failure-lines :full root bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err after-other}))))
     (testing "under :findings, no line of a task's failure matches one of another task's with the same cause"
@@ -338,15 +346,21 @@
   (let [findings-of #(with-out-str (sut/check-all! {:repo-root % :report :findings}))
         missing     (check-repo! (:ns absent-namespace) {})
         unreadable  (check-repo! (:ns broken-file) {(:path broken-file) (:source broken-file)})
-        object-data (check-repo! (:ns object-file) {(:path object-file) (:source object-file)})]
-    (testing "a fresh bb child prints the message of a namespace it cannot locate"
-      (is (str/includes? (findings-of missing) (task-cause (:message-start absent-namespace)))))
+        object-data (check-repo! (:ns object-file) {(:path object-file) (:source object-file)})
+        no-data     (check-repo! (:ns divided-file) {(:path divided-file) (:source divided-file)})]
+    (testing "a fresh bb child prints the message of a namespace it cannot locate, naming no file for its own program"
+      (let [findings (findings-of missing)]
+        (is (str/includes? findings (task-cause (str "[\"" (:message-start absent-namespace)))))
+        (is (not (str/includes? findings failure/no-source-file)))))
     (testing "and of a file it cannot read, naming the file from the checkout's root"
-      (is (str/includes? (findings-of unreadable) (task-cause (str check-src "/" (:path broken-file))))))
-    (testing "and of an exception whose data holds its file as an object, printed as text"
+      (is (str/includes? (findings-of unreadable) (str " " (pr-str (str check-src "/" (:path broken-file))) "]"))))
+    (testing "and of an exception whose data holds its file as an object, printed as text, and the file that threw it"
       (let [findings (findings-of object-data)]
-        (is (str/includes? findings (task-cause (:message object-file))))
-        (is (str/includes? findings (task-cause (:file-name object-file))))))
+        (is (str/includes? findings (task-cause (pr-str [(:message object-file) (:file-name object-file)]))))
+        (is (str/includes? findings (task-cause (pr-str [(:message object-file) (str check-src "/" (:path object-file))]))))))
     (delete-tree! missing)
     (delete-tree! unreadable)
-    (delete-tree! object-data)))
+    (testing "and of an exception with no data, naming the file that threw it, so the error moved to another file changes the line"
+      (is (str/includes? (findings-of no-data) (task-cause (pr-str [(:message divided-file) (str check-src "/" (:path divided-file))])))))
+    (delete-tree! object-data)
+    (delete-tree! no-data)))
