@@ -70,3 +70,6 @@
       (nil? settings) (failed-for :settings-invalid)
       (nil? runner) (failed-for :server-unconfirmed)
       :else (mapv (partial combined (runs settings runner cluster)) cluster-checks/checks))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (run {:cluster-fixture/cluster {}}))
