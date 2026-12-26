@@ -31,7 +31,8 @@ Retries must preserve the operation ID and the remaining parent budget across re
   its root, tenant and project. Limit each root to 64 claims including settlements.
   Release only slots after independent confirmation. Reread after a conflict.
 - Checksum the immutable intent and each account including all charges and
-  settlements. Refuse damaged records before returning IDs or granting capacity.
+  settlements. A damaged operation cannot establish read authority. Return the
+  same refusal as an invisible operation. Never grant capacity from a damaged account.
 
 ## Testing Plan
 

@@ -156,10 +156,13 @@
     (fn [open]
       (let [db (open)
             created (admission/record-create! db context request)
+            response #(dissoc (admission/record-create! (open) %1 %2) :anomaly/at)
+            revoked (assoc context :snapshot (snapshot []))
             {:ledger/keys [key revision entry]} (first (store/entries (:ledger db)))]
         (is (uuid? (:operation-id created)))
         (is (= 2 (:ledger/revision (store/write-entry! (:ledger db) key revision (assoc entry :operation-id (random-uuid))))))
-        (is (= :fault (:anomaly/type (admission/record-create! (open) context request))))))))
+        (is (= :not-found (:anomaly/type (response context request))))
+        (is (= (response revoked request) (response revoked (assoc request :key "unused"))))))))
 
 (deftest ^{:stratum 0} never-adopt-a-replacement-store
   (fx/with-replacement

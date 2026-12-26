@@ -48,15 +48,11 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} existing! [db k context request row]
-  (let [record (:ledger/entry row)]
-    (cond
-      (not (intact? record)) (refusal :fault :unavailable)
-      (not (access/readable? context record)) (refusal :not-found :refused)
-      :else (anomaly/let-ok [_ (store/confirm-entry! db k row)]
-              (if (= request (:request record))
-                (select-keys record [:operation-id])
-                (refusal :conflict :conflict))))))
+(defn ^{:stratum 2} existing! [db k context request {:ledger/keys [entry] :as row}]
+  (if (and (intact? entry) (access/readable? context entry))
+    (anomaly/let-ok [_ (store/confirm-entry! db k row)]
+      (if (= request (:request entry)) (select-keys entry [:operation-id]) (refusal :conflict :conflict)))
+    (refusal :not-found :refused)))
 
 (defn ^{:stratum 2} insert! [db k context request]
   (let [record (intent/queued context request)]
