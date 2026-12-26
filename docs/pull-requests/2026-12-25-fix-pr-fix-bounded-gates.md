@@ -140,7 +140,8 @@ linter's `:timeout-ms`.
       removal never counted.
 6. `pr-lifecycle`'s `github/run-gh-command` runs `release/run-bounded` with `:dir` set to the worktree and
    `:no-trace? true`:
-   1. The deadline is run-bounded's default, release-executor's `default-timeout-ms` (5 minutes).
+   1. The deadline is run-bounded's default, release-executor's `default-timeout-ms`, which reads
+      `:release-executor/default-timeout-ms` from `config/release-executor/timeouts.edn` (5 minutes).
    2. The environment is this process's, without the repository-binding variables (`release/repository-env-vars`:
       `GIT_DIR`, `GIT_WORK_TREE` and the rest), plus `GIT_TERMINAL_PROMPT=0` and `GH_PROMPT_DISABLED=1`. git's trace
       variables are dropped, because gh carries a credential. A `git` that gh or this call runs reads the worktree's
@@ -371,10 +372,11 @@ Exception` stops catching an ex-info, and the `catch Object` form also catches E
 No migration. `config/gate/git-change.edn` ships the gates' 60-second deadline; a value there that is not a whole number
 of milliseconds from 1 to `Integer/MAX_VALUE` stops startup. In a governed run that deadline replaces the executor's
 5-minute default for the gates' git, so a repository whose `git add -A` takes longer needs a larger
-`:gate/git-timeout-ms`. A gh call that runs past 5 minutes now fails with `:timed-out?` instead of waiting. Lint and
-:stale-references now deny when a git read ends without exiting; when every error of every failed gate is such a one,
-implement ends with `:implement/check-unfinished` and verify gets its one infrastructure retry (PR #3356), so a
-repository that keeps hitting the deadline needs a larger `:gate/git-timeout-ms` (Known Limits 13).
+`:gate/git-timeout-ms`. A gh call that runs past `:release-executor/default-timeout-ms` (5 minutes, set in
+`config/release-executor/timeouts.edn`) now fails with `:timed-out?` instead of waiting. Lint and :stale-references now
+deny when a git read ends without exiting; when every error of every failed gate is such a one, implement ends with
+`:implement/check-unfinished` and verify gets its one infrastructure retry (PR #3356), so a repository that keeps
+hitting the deadline needs a larger `:gate/git-timeout-ms` (Known Limits 13).
 
 The same file ships `:gate/cleanup-timeout-ms`, 60 seconds, the bound on the lint gate's removal of its base export. A
 removal that does not succeed is logged at warn as `:gate/cleanup-failed` and leaves the verdict as it is.
@@ -417,8 +419,9 @@ boundary is PR 4c's, as in PR 4i.
    `kubernetes/marked-lookup` (Changes 8).
 5. On the host, `lint.command/run-linter` already ran linters through `run-bounded`, which starts a command even on an
    interrupted thread and then stops it at once. That is unchanged.
-6. The gh deadline is release-executor's `default-timeout-ms`, a source constant, not config. Moving it and
-   `config-list-timeout-ms` into config is separate work.
+6. The gh deadline is release-executor's `:release-executor/default-timeout-ms` in
+   `config/release-executor/timeouts.edn` (300000, from #3383), shared with release-executor's other remote-facing git
+   and gh calls. It is not a gh-only setting, so a longer gh deadline lengthens those calls too.
 7. The other gh and git runners in pr-lifecycle still have no deadline, and an interrupt there is still lost. Through
    `process/shell`: `github/run-gh-with-stdin` (`post-review!`), `github/git-head-sha`, `ci-checks/run-gh-command`
    (used by `pr-reviews`), `merge/run-gh-command`, `review-scheduler`'s `run-gh` and `git-sh`, `pr-poller`'s `run-gh`,
