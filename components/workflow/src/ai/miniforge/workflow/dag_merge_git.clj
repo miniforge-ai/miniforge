@@ -54,6 +54,14 @@
           :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}
           {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-stopped {:outcome (name outcome)})})))))
 
+(defn ^{:stratum 0} cleanup-deadline-ms
+  "The deadline a merge's cleanup git steps run by, for a merge under
+   DEADLINE-MS: that deadline, or GRACE-MS from now when that is later,
+   so a cleanup past the deadline still runs, for a bounded time. Nil
+   without a deadline."
+  [deadline-ms grace-ms]
+  (some-> deadline-ms (max (+ (clock/now-ms) grace-ms))))
+
 (defn ^{:stratum 0} host-repo-path
   "Resolve the host repository path for orchestrator-level git operations.
    Falls back through the standard context keys orchestrators populate."

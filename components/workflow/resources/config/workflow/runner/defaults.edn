@@ -24,6 +24,7 @@
 ;;    [:max-infra-retries              {:optional true} :int]
 ;;    [:max-consecutive-phase-retries  {:optional true} :int]
 ;;    [:max-backoff-ms                 {:optional true} :int]
+;;    [:merge-cleanup-grace-ms         {:optional true} :int]
 ;;    [:backoff-base-ms                {:optional true} :int]
 ;;    [:pause-poll-interval-ms         {:optional true} :int]
 ;;    [:governed-time-limit-seconds    {:optional true} :int]
@@ -43,6 +44,10 @@
   :max-infra-retries      1
   :max-consecutive-phase-retries 3
   :max-backoff-ms         30000
+  ;; How long a DAG merge's worktree cleanup (`git worktree remove`, then
+  ;; `prune`) may run past the run's deadline, so a merge stopped at the
+  ;; deadline does not leave its worktree registered.
+  :merge-cleanup-grace-ms 10000
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
   ;; Wall-clock limit of a governed run whose workflow sets no

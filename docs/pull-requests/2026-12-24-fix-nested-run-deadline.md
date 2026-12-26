@@ -75,6 +75,26 @@ Copilot's review of this PR found three gaps in the DAG loop:
    the deadline, as it is for a stop, and a deadline that passes during
    the cooldown or the decision wins over the decision.
 
+Copilot's review of c273d40ab3 found two gaps this PR made, fixed here:
+
+1. A deadline that passed during the rate-limit decision ended the run
+   as a timeout, but `handle-rate-limit-in-batch` had already published
+   `:dag/paused` and `:dag/resume-hint` for it (thread 5056761103). The
+   handler now publishes neither once the deadline has passed, as for a
+   stop, and returns the decision for the loop to end the run.
+2. A merge stopped at the deadline skipped its cleanup's
+   `git worktree remove --force` and `git worktree prune`, since
+   `run-git` starts no git past the deadline. Its directory was deleted
+   and its registration under `.git/worktrees` stayed (thread
+   5056761125). The cleanup's git steps now run until the later of the
+   run's deadline and `:merge-cleanup-grace-ms` from now.
+
+It found two more gaps that are on main, where nothing in a DAG run has
+a bound. `fix/nested-run-deadline-bounds`, stacked on this PR, fixes
+them: the final `dag-combined-output/combine!` and `land!` run outside
+the merge's deadline (thread 5056761050), and a local child's
+acquisition gets no `:deadline-ms` (thread 5056761081).
+
 ### The deadline sweep
 
 A sweep of every blocking call between a run's start and its last
@@ -131,6 +151,17 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    `subprocess` in its deps.
 9. `workflow/merge_resolution.clj`: its private `run-git` copy is gone;
    it calls `dag-merge-git/run-git`.
+10. `workflow/dag_rate_limit.clj`: `handle-rate-limit-in-batch` returns
+    the decision without publishing `:dag/paused` or `:dag/resume-hint`
+    once the run's deadline has passed (`time-limit/deadline-passed?`).
+11. `workflow/dag_merge_git.clj`: new `cleanup-deadline-ms`, the later of
+    the merge's deadline and the grace from now; nil without a deadline.
+    `workflow/dag_merge_attempt.clj`: `cleanup-worktree!` binds
+    `*deadline-ms*` to it for its git steps.
+12. `config/workflow/runner/defaults.edn`: `:merge-cleanup-grace-ms`,
+    10000, in the file's documented shape too.
+    `runner-defaults/merge-cleanup-grace-ms` reads it. Like the file's
+    other keys, it is documented, not validated at load.
 
 A DAG task's run still runs in a local worktree, not a capsule, because
 `task-sub-opts` passes no `:execution-mode`. That is unchanged here: the
@@ -191,6 +222,17 @@ Run with a temporary `MINIFORGE_HOME`:
    after the deadline, and `merge-parents` not binding it.
 10. clj-kondo reports nothing on the changed files, and
     `bb lint:stratum-files` passes on them.
+11. `dag-rate-limit-test`,
+    `test-a-pause-decided-past-the-deadline-publishes-no-pause-events`:
+    the real decision, with a reset time added, publishes both pause
+    events when it ends before the deadline, and neither when it moves
+    the fake clock past the deadline.
+12. `dag-merge-deadline-integration-test`,
+    `test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration`:
+    with a real worktree and a passed deadline, `cleanup-worktree!`
+    removes the directory and its `.git/worktrees` entry.
+13. Mutants for items 11 and 12: the handler without the deadline
+    clause, `cleanup-worktree!` without its binding, and a grace of 0.
 
 Results, before the test renames:
 
@@ -208,9 +250,29 @@ The new tests were then renamed to `test-<behavior>`, with their
 `testing` strings in the "given … → …" form (dewey 400). After the
 rename, the four namespaces that hold them gave 22 tests, 71 assertions, 0 failures, 0 errors.
 
+After the review of c273d40ab3: the 12 namespaces these fixes reach
+(items 11 to 13 and the DAG, merge, deadline and runner tests around
+them) gave 90 tests, 320 assertions, 0 failures, 0 errors. The pause
+test takes 0 ms. The cleanup test, a project test, takes 164 ms. The
+three mutants were each caught with 1 failure: the handler without the
+deadline clause and the pause test; the cleanup unbound, and the grace
+at 0, each with the cleanup test. clj-kondo: 0 errors, 0 warnings.
+`bb lint:stratum-files` passes and changes no file.
+
+### Size
+
+This PR is 676 reportable lines against #3328, over the 600-line
+budget. It was 554 before the review of c273d40ab3. The two fixes and
+their tests add the rest. They fix gaps this PR's own deadline checks
+made, so they stay with the code they fix. The two gaps that are on
+main went to `fix/nested-run-deadline-bounds`.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: two review fixes of gaps this PR made, with their tests; main's gaps are in a stacked PR
+
 ## Deployment Plan
 
-None. Merge in order, back to back: #3332, #3328, this PR, then #3339.
+None. Merge in order, back to back: #3332, #3328, this PR, then #3339
+and `fix/nested-run-deadline-bounds`.
 
 ## Related Issues/PRs
 
@@ -218,7 +280,10 @@ None. Merge in order, back to back: #3332, #3328, this PR, then #3339.
 2. #3332, #3328's base: the OCI capsule stops itself by its deadline.
 3. #3339 (`fix/cli-sandbox-deadline`), stacked on this PR: the
    `mf run --sandbox` capsule gets the run's deadline.
-4. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
+4. `fix/nested-run-deadline-bounds`, stacked on this PR: the final
+   combine and landing, and a local child's acquisition, end by the
+   deadline (threads 5056761050 and 5056761081).
+5. N11 §2.2; N11 §12 N11.CP.2 (time bounds).
 
 ## Checklist
 

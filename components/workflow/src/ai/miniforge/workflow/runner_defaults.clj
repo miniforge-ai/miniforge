@@ -27,6 +27,7 @@
       [:max-infra-retries              {:optional true} :int]
       [:max-consecutive-phase-retries  {:optional true} :int]
       [:max-backoff-ms                 {:optional true} :int]
+      [:merge-cleanup-grace-ms         {:optional true} :int]
       [:backoff-base-ms                {:optional true} :int]
       [:pause-poll-interval-ms         {:optional true} :int]
       [:governed-time-limit-seconds    {:optional true} :int]
@@ -68,6 +69,12 @@
   [] (get @defaults :max-consecutive-phase-retries 3))
 
 (defn ^{:stratum 1} max-backoff-ms       [] (get @defaults :max-backoff-ms 30000))
+
+(defn ^{:stratum 1} merge-cleanup-grace-ms
+  "How long a DAG merge's worktree cleanup may run its git steps past the
+   run's deadline (`dag-merge-git/cleanup-deadline-ms`), so a merge
+   stopped at the deadline still removes its worktree's registration."
+  [] (get @defaults :merge-cleanup-grace-ms 10000))
 
 (defn ^{:stratum 1} backoff-base-ms      [] (get @defaults :backoff-base-ms 1000))
 

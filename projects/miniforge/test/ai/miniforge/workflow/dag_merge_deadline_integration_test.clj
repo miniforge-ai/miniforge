@@ -18,13 +18,17 @@
 (ns ai.miniforge.workflow.dag-merge-deadline-integration-test
   "A multi-parent task's merge runs its host git under the run's deadline
    (N11 §2.2): `merge-parents` binds it, and `merge-git/run-git` stops git
-   there. Here, not in the workflow component: it starts git processes
-   and waits for a deadline."
+   there, and a merge's cleanup past the deadline still removes its
+   worktree. Here, not in the workflow component: it starts git
+   processes and waits for a deadline."
   (:require
    [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-merge-attempt :as dag-merge-attempt]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
    [ai.miniforge.workflow.messages :as messages]
+   [babashka.fs :as fs]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,6 +44,22 @@
         result  (binding [merge-git/*deadline-ms* deadline-ms]
                   (apply merge-git/run-git "." args))]
     [result (- (System/currentTimeMillis) started)]))
+
+(defn- ^{:stratum 0} git!
+  "Git ARGS in DIR for the test's setup, with a test identity and no
+   signing. Returns its stdout; a failure fails the setup."
+  [dir & args]
+  (let [{:keys [exit out err]} (apply shell/sh "git" "-C" (str dir)
+                                      "-c" "user.name=Merge Test" "-c" "user.email=merge-test@example.invalid"
+                                      "-c" "commit.gpgsign=false" args)]
+    (when-not (zero? exit) (throw (ex-info err {:args args})))
+    out))
+
+(defn- ^{:stratum 0} registered-worktrees
+  "The worktrees REPO's git still records under .git/worktrees."
+  [repo]
+  (let [admin (fs/path repo ".git" "worktrees")]
+    (if (fs/exists? admin) (mapv str (fs/list-dir admin)) [])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -68,6 +88,22 @@
         (is (= -1 exit))
         (is (= (messages/t :dag.merge/git-deadline-passed) err))
         (is (< took 5000) "stopped at the deadline, not after the 30 s sleep")))))
+
+(deftest ^{:stratum 1} test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration
+  (testing "given a merge worktree and a run deadline already passed → cleanup
+            removes its directory and git's record of it"
+    (let [repo     (fs/create-temp-dir {:prefix "merge-cleanup-"})
+          worktree (str (fs/path repo "merge-worktree"))]
+      (try
+        (git! repo "init" "-q")
+        (git! repo "commit" "-q" "--allow-empty" "-m" "base")
+        (git! repo "worktree" "add" "-q" "--detach" worktree "HEAD")
+        (is (= 1 (count (registered-worktrees repo))))
+        (binding [merge-git/*deadline-ms* (dec (System/currentTimeMillis))]
+          (dag-merge-attempt/cleanup-worktree! (str repo) worktree))
+        (is (not (fs/exists? worktree)))
+        (is (empty? (registered-worktrees repo)))
+        (finally (fs/delete-tree repo))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
