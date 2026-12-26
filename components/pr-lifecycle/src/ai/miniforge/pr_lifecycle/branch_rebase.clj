@@ -47,7 +47,7 @@
   (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
     (let [{:keys [exit err]} (release/run-bounded
                               (into ["git"] (concat fix-stage/fix-git-args
-                                                    ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
+                                                    ["-c" "fetch.bundleURI=" "fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
                               {:dir (str worktree-path)
                                :env (fix-stage/git-env (release/local-git-env) nil)})]
       (if (zero? exit)

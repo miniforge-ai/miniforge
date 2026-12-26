@@ -18,10 +18,10 @@
 (ns ai.miniforge.pr-lifecycle.branch-rebase.replay
   "Replay a branch's commits on another commit, in a repository made for
    it that reads the checkout's objects, and of its config only what says
-   who commits and how a commit is signed (`checkout-config`). No merge
-   driver or filter that the checkout names runs there, and no process at
-   work in the checkout moves its HEAD. A replay that stops, or is
-   interrupted, leaves nothing in the checkout to take back."
+   who commits and how a commit is signed. No merge driver or filter that
+   the checkout names runs there, and no process at work in the checkout
+   moves its HEAD. A replay that stops, or is interrupted, leaves nothing
+   in the checkout to take back."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]

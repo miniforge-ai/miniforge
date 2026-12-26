@@ -38,10 +38,10 @@
 
 (defn ^{:stratum 1} helper
   "The <name> of the installed program git-remote-<name> that git runs to
-   reach an `address` like <name>::x or <name>://x, or nil when it uses
-   its own."
+   reach an `address` like <name>::x, where the name can be empty, or
+   <name>://x, or nil when it uses its own."
   [address]
-  (let [[_ transport separator] (re-find #"^([A-Za-z0-9][A-Za-z0-9+.-]*):(:|//)" address)]
+  (let [[_ transport separator] (re-find #"^((?:[A-Za-z0-9][A-Za-z0-9+.-]*)?):(:|//)" address)]
     (when-not (and (= "//" separator) (git-transports transport))
       transport)))
 

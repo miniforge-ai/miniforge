@@ -40,8 +40,9 @@
   "Matches the keys, as `git config --list` gives them, that name a program
    which a rebase's git commands could run: to reach origin, to ask for a
    credential, to list or keep objects, to filter a file, or to sign. Git
-   LFS, as the operator's filter, runs those of its own keys here, and
-   reads them in any case. The name in the middle of a key can be empty."
+   LFS, as the operator's filter, runs those of its own keys here, a
+   transfer's arguments in a shell, and reads them in any case. The name
+   in the middle of a key can be empty."
   (re-pattern
    (str "(?is)"
         (str/join "|" ["core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)"
@@ -50,7 +51,7 @@
                        "gc\\.recentobjectshook"
                        "filter\\..*\\.(clean|smudge|process)"
                        "lfs\\.extension\\..*\\.(clean|smudge)"
-                       "lfs\\.customtransfer\\..*\\.path"
+                       "lfs\\.customtransfer\\..*\\.(path|args)"
                        "gpg\\.(.*\\.)?program"
                        "gpg\\.ssh\\.defaultkeycommand"]))))
 
@@ -101,10 +102,11 @@
   (and (repository-scopes scope) (re-matches program-key k) (not (and (= "" v) (str/starts-with? k "credential.")))))
 
 (defn ^{:stratum 1} operator-value
-  "What the operator's config sets key `k` to, by its last setting, or
-   nil."
+  "The value of key `k`, when the operator's config sets it and the
+   repository's own, which git reads last, does not. Else nil."
   [found k]
-  (:v (last (filter #(and (= k (:k %)) (not (repository-scopes (:scope %)))) found))))
+  (let [{:keys [scope v]} (last (filter (comp #{k} :k) found))]
+    (when-not (repository-scopes scope) v)))
 
 (defn ^{:stratum 1} signature-args
   "The global git options that give a replay the settings of `checked` that
