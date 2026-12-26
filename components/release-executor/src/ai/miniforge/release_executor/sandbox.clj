@@ -37,6 +37,7 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
 
@@ -231,9 +232,13 @@
 (defn- ^{:stratum 0} look-up-head
   "pr-lookup/head-from-lookups for `head-branch`, else for the branch
    checked out in the sandbox. The git reads take `exec-opts` without its
-   :env, so they run where gh will run and without the token."
+   :env, so they run where gh will run and without the token. Each reads
+   config, which a FIFO can hold with no end, so it stops at the deadline
+   for a config listing, or at a shorter :timeout-ms the caller sets."
   [executor env-id head-branch exec-opts]
-  (let [opts (dissoc exec-opts :env)]
+  (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
+        opts  (-> (dissoc exec-opts :env)
+                  (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))]
     (pr-lookup/head-from-lookups (if head-branch
                                    (result/shell-success {:output head-branch})
                                    (commands/exec! executor env-id pr-lookup/branch-argv opts))

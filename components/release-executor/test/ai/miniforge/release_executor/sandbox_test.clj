@@ -27,7 +27,8 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.shell :as shell]
-   [ai.miniforge.release-executor.sandbox.commands :as commands]))
+   [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -549,6 +550,21 @@
         (is (not (:success? r)))
         (is (:timed-out? r))
         (is (not-any? gh? cmds))))))
+
+(deftest ^{:stratum 2} find-pr-bounds-its-read-of-origin-test
+  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
+        run   (fn [exec-opts]
+                (let [calls (atom {})]
+                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
+                                                 (swap! calls assoc command opts)
+                                                 {:success? true :output ""})]
+                    (sandbox/find-pr! nil "env-1" "mf/x" exec-opts))
+                  (get @calls pr-lookup/push-url-argv)))]
+    (testing "the read of origin has the config deadline, and no token"
+      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
+        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
+    (testing "a shorter deadline of the caller's stands"
+      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
 
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
   (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))
