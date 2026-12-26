@@ -145,15 +145,16 @@ What happens next depends on the failure:
    back to the failed one.
 5. A rate limit ends the run at once, unless it hits a task in the task DAG.
    A plan phase that succeeds with at least one task runs its tasks as a DAG.
-   There a rate-limited task waits up to 30 minutes and runs again, moves to
-   another allowed backend, or pauses the run with a checkpoint to resume later.
+   There a rate-limited task waits up to 30 minutes and runs again, or moves to
+   another allowed backend. Otherwise it pauses the run with a checkpoint to
+   resume later.
 
 Two limits cover every phase, including phases you add yourself:
 
 1. A run fails after three tries of the same phase in a row.
 2. A run allows five redirects that can lead back to the failed phase, then
-   fails. A redirect that cannot lead back is not limited, so end an undo phase
-   with `:on-success :done` to make sure it always runs.
+   fails. A redirect that cannot lead back is not limited. To make sure an undo
+   phase always runs, end it with `:on-success :done`.
 
 `mf events show <workflow-id>` lists what happened.
 
@@ -163,37 +164,37 @@ gates pass or the limit is reached.
 ## Plans Split into Tasks
 
 When the plan splits a spec into a DAG of tasks, each task runs the
-pipeline's implement through release phases on its own branch, and can open
-its own pull request. After the DAG, the run goes on from the phase after
+pipeline's implement through release phases on its own branch. Each task can
+also open its own pull request. After the DAG, the run goes on from the phase after
 implement:
 
-- First, the run merges the branches of the tasks no other task depends on
-  and copies the combined changes, uncommitted, into its own checkout, so the
-  phases after it check the plan's work as a whole. If those branches
-  conflict, the changes do not apply to the checkout, or they move a
-  submodule's revision, which uncommitted changes cannot carry, the run
-  fails. A conflict is not resolved: the resolution would be in no task's
-  pull request.
+- First, the run merges the branches of the tasks no other task depends on.
+  It copies the combined changes, uncommitted, into its own checkout, so the
+  phases after it check the plan's work as a whole. The run fails if those
+  branches conflict or the changes do not apply to the checkout. It also fails
+  if they move a submodule's revision, which uncommitted changes cannot carry.
+  A conflict is not resolved: the resolution would be in no task's pull
+  request.
   A task that finished in an earlier attempt of a resumed run has no branch in
-  this one, and the tasks after it started without its work, so the checkout
-  lacks it and a run that otherwise passes completes with warnings. A task
-  that ran without a worktree has no branch either, so it is left out of the
-  merge.
+  this one. The tasks after it started without its work, so the checkout lacks
+  it, and a run that otherwise passes completes with warnings. A task that ran
+  without a worktree has no branch either, so it is left out of the merge.
 - Once the tasks have opened pull requests, a pipeline entry with
   `:skip-after-dag? true` is skipped, because each task already did that
   phase's work. canonical-sdlc marks review and release this way. When the
   tasks opened none, those phases run for the run itself.
 - canonical-sdlc marks verify `:skip-after-dag? :one-task`. It is skipped
   when the tasks opened pull requests and one task's branch holds all of
-  their work: the plan had one task, or its tasks form a chain that ends in
-  one. That task's verify already ran on the tree the run's verify would
-  check. In every other case verify runs on the combined changes:
+  their work. That is so when the plan had one task, or its tasks form a
+  chain that ends in one. That task's verify already ran on the tree the
+  run's verify would check. In every other case verify runs on the combined
+  changes:
   1. Two or more of the tasks' branches had to be merged.
   2. A task's phase after implement changed files, so the task's verify may
      not have seen them.
-  3. The run's checkout has uncommitted changes, a file git is told not to
-     report changes of (`assume-unchanged` or `skip-worktree`), or a commit
-     that the task's branch lacks.
+  3. The run's checkout has uncommitted changes, or a commit that the task's
+     branch lacks. A file git is told not to report changes of
+     (`assume-unchanged` or `skip-worktree`) counts too.
   4. The run is governed, or another phase ran between the tasks and verify.
 - Once the tasks have opened pull requests, a failed phase ends the run
   instead of taking its `:on-fail` redirect. Nothing the run does later
