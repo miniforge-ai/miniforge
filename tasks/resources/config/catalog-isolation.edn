@@ -1,5 +1,6 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
-{:catalog/image "docker.io/library/node@sha256:43ec2f95b8038531965a53e6f0ac513eaf732ca2e94684e3f68f8720884201a7"
+;; Node 24 on Debian trixie includes Git with checked-object push support.
+{:catalog/image "docker.io/library/node@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5"
  :catalog/artifact-limit-bytes 10485760
  ;; Cover the full hosted job. The agent dies with the disposable worker.
  :catalog/signing-lifetime-seconds 3600
@@ -19,6 +20,12 @@
  :catalog/root-account ["root" "!" "0" "0" "root" "/root" "/usr/sbin/nologin"]
  :catalog/worker-shell "/bin/sh"
  :catalog/worker-path ["/usr/bin" "/bin"]
- :catalog/worker-env {"MINIFORGE_LLM_BACKEND" "opencode"}
+ ;; The hosted worker runs Debian on x86-64. Keep search independent of host libraries.
+ :catalog/ripgrep {:url "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz"
+                   :member "ripgrep-16.0.0-x86_64-unknown-linux-musl/rg"
+                   :sha256 "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+                   :max-bytes 4194304}
+ :catalog/worker-env {"MINIFORGE_LLM_BACKEND" "opencode"
+                      "LC_ALL" "C.UTF-8"}
  :catalog/prepare ["catalog:setup-factory" "test:stratum-lint-files" "poly:check"]
  :catalog/worker "catalog:worker"}

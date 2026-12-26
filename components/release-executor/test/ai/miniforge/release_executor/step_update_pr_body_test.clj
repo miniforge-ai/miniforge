@@ -17,11 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.step-update-pr-body-test
   "Tests for pipeline/step-update-pr-body. Moved from pr-body-test
-   unchanged, so neither file is over the stratum layer budget; the mock
-   executor is core-sandbox-test's, the same as pr-body-test's."
+   unchanged, so neither file is over the stratum layer budget, with the
+   out-of-scope findings test main added there since; the mock executor
+   is core-sandbox-test's, the same as pr-body-test's."
   (:require
    [ai.miniforge.release-executor.core-sandbox-test :refer [create-mock-executor]]
    [ai.miniforge.release-executor.pipeline :as pipeline]
+   [ai.miniforge.release-executor.review-fixtures :as fixtures]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string]
    [clojure.test :refer [deftest is testing]]))
@@ -105,6 +107,27 @@
           ;; step-update-pr-body returns state (not the edit result)
           (is (= (:pr-number state) (:pr-number result)))
           (is (not (contains? result :failure))))))))
+
+(deftest ^{:stratum 2} step-update-pr-body-records-out-of-scope-findings-test
+  (testing "given a degraded agent body and a review with a known issue and a
+            blocking finding on an unchanged file → the posted body lists both"
+    (let [seen-body (atom nil)]
+      (with-redefs [sandbox/edit-pr-body!
+                    (fn [_exec _env-id _pr-number body _opts]
+                      (reset! seen-body body)
+                      {:success? true})]
+        (pipeline/step-update-pr-body
+         (degraded-body-state
+          {:workflow-data
+           {:review-artifacts
+            [{:review/decision :approved
+              :review/warnings ["prefer a named constant"]
+              :review/out-of-scope-observations
+              [(fixtures/blocking-finding "src/caller.clj" 3 "calls the old arity")]}]}}))
+        (is (clojure.string/includes? @seen-body "## Review"))
+        (is (clojure.string/includes? @seen-body "- prefer a named constant"))
+        (is (clojure.string/includes? @seen-body "### Blocking findings in unchanged files"))
+        (is (clojure.string/includes? @seen-body "- `src/caller.clj:3` — calls the old arity"))))))
 
 (deftest ^{:stratum 2} step-update-pr-body-survives-exception-test
   (testing "step-update-pr-body catches exceptions and returns state (non-fatal)"

@@ -7,7 +7,7 @@
 # N11 Delta 2 — Capsule Egress Control
 
 **Version:** 0.2.0-draft
-**Date:** 2026-12-24
+**Date:** 2026-12-25
 **Status:** Draft
 **Conformance:** MUST
 
@@ -447,6 +447,7 @@ gateway program and the executor contain no backend-specific code.
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
+| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10) |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
@@ -615,7 +616,9 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    and the value, and under `:restricted` the address the gateway binds (§5.8.2).
 3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
-   Its non-secret configuration (upstream, routes, headers, port) reaches it as a read-only mounted EDN file.
+   Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
+   EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
+   start without a positive one.
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3).
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
@@ -705,17 +708,22 @@ events and reads every other response to its end before sending any of it.
    IANA name: the library writes `429 Client Error (429)`, for example. Interim `1xx` responses are not
    forwarded.
 2. **Headers.** The gateway removes the hop-by-hop headers, `Content-Length`, `Content-Encoding`, `Set-Cookie`,
-   and §5.4's digest fields. It redacts every other header name and value (§5.8.8).
+   and §5.4's digest fields. It redacts every other header name and value (§5.8.8). A header whose name, once
+   redacted, is not a field-name (RFC 9110 §5.1) is removed: the server library answers a response that carries one
+   with its own `500`.
 3. **Buffered responses.** A response that is not `text/event-stream`, or that carries a content coding, is read
    to its end, up to 32 MiB, whatever its framing. A `gzip` or `deflate` body is then decoded, up to the same
    limit. The body is redacted and sent with the gateway's own `Content-Length`. A body that ends early or
    cannot be read gets `502` with `upstream-interrupted`, a larger one `502` with `response-too-large`, and one
    that fails to decode or uses another coding `502` with `response-undecodable`. No part of such a body is
-   sent. Error bodies are forwarded unchanged apart from redaction.
+   sent. Error bodies are forwarded unchanged apart from redaction. A response whose Content-Type holds a comma is
+   buffered too, since a repeated field or a list in one names more than one media type.
 4. **Streamed responses.** A `text/event-stream` response with no content coding is framed with chunked transfer
    coding, and forwarded in whole events only. The gateway holds the bytes of the current event until the blank
-   line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event that grows past
-   1 MiB is an interruption. Holding to the event boundary also covers §5.4's hold-back, since an event is
+   line that ends it, up to 1 MiB, then redacts the event and writes it as one chunk. An event's size is its bytes
+   without line terminators (CR, LF or CRLF), the blank line's included, so the bound does not depend on the
+   terminator the upstream uses or on where it splits its reads. An event that grows past 1 MiB is an
+   interruption. Holding to the event boundary also covers §5.4's hold-back, since an event is
    redacted whole. When the upstream connection fails before the body ends, an event passes the bound, or the
    body ends cleanly before the blank line that ends its last event, the gateway drops the partial event, sends
    the backend's `:stream-interrupted` event, and closes the response. The event uses the backend's own
@@ -755,6 +763,12 @@ ASCII case: the gateway's client speaks HTTP/2 to the upstream, and HTTP/2 lower
 lower and upper, share one name match. Bodies and header values keep exact matching: HTTP/2 does not change
 their case.
 
+Each base64 form of the value is replaced by the same form of the longest prefix of the token whose length in bytes
+is congruent to the value's modulo 3, so a replacement ends in a partial group of the size of the form it replaces
+and an echo inside a longer base64 string still decodes. An echo embedded in a longer base64 string keeps up to 2
+bytes of the value at each end, a property of base64 alignment: the 4-character groups at its ends also encode the
+bytes beside it.
+
 A `Basic` envelope is never built, because the gateway sends the value in its own header.
 
 #### 5.8.9 Lifecycle
@@ -775,6 +789,12 @@ The ownership id is the acquisition's attempt UUID, which the executor already s
 when its label holds this id, a network without detaching or removing a container. A network still in use
 fails release with `:egress/network-in-use`.
 
+Release removes the capsule before it stops the sidecar. No request can start after that, and a request in
+flight ends as soon as the gateway sees its client close (§5.8.10), so the sidecar's grace can be short. Release
+then stops the sidecar with the runtime's `stop` and a grace longer than the declaration's `:drain-ms`, so the
+gateway's own wait ends before the runtime kills it, and the stop command's timeout is derived from that grace.
+It reads the stopped sidecar's stdout (§5.8.10) and then removes it.
+
 Release learns the ownership id only from the executor's record of the acquisition. It never derives the id
 from a resource found by name, the capsule's label included: a capsule of a later acquisition can reuse the
 name, and its label would then authorize removing that acquisition's sidecar and networks. With no record,
@@ -788,10 +808,25 @@ The gateway writes one line to stdout per request: the route, the status, the re
 duration. The route is the matched declared route's method and path, or a fixed placeholder: `unmatched-method`
 for a method no route declares, `unmatched-route` for a declared method on an undeclared path. The client's own
 method, path and header names never reach a log line, so a token or value a capsule puts in them is not
-recorded. The gateway never writes a header, body, query, token or value. Release reads these lines before it
-removes the sidecar and records them under `:evidence/model-gateway` (§9). When the capsule closes the connection
+recorded. The gateway never writes a header, body, query, token or value. Release reads these lines after it
+stops the sidecar and before it removes it (§5.8.9), and records them under `:evidence/model-gateway` (§9).
+When release cannot read them whole, it still removes the sidecar and records
+`:evidence/model-gateway-unavailable` with the reason in place of `:evidence/model-gateway`, never an empty
+list. That happens when no sidecar holds the ownership id, or when the read fails, times out or passes the
+runner's capture limit. The reason holds none of the runtime's stderr. When the capsule closes the connection
 before the gateway does, the gateway stops waiting on the upstream, closes the upstream response, and records
 `client-closed`, one line for the request as always.
+
+On the runtime's stop signal (SIGTERM) the gateway stops its server, which accepts no more connections and
+closes those of requests in flight. Each such request's relay then ends and writes its line, with reason
+`client-closed`. The gateway waits up to `:drain-ms` for every request in flight to write its line. When none
+remains, it writes a last line,
+`{:model-gateway/drained true :model-gateway/requests N}`, where N counts the requests that ended, each of which
+it gave a line, a line whose write failed included, and exits. When `:drain-ms` passes with a request still in
+flight, it exits without that line. The lines are whole only when that line ends the output and exactly N request
+lines precede it. Without it, release records the marker with reason `:not-drained`; with a count that differs
+from the request lines read, with `:count-mismatch`. A gateway the runtime kills at the end of the grace writes no
+last line either, so its evidence is marked missing, never cut short.
 
 The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
 included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
@@ -1061,7 +1096,8 @@ emitting them (SPEC_INDEX: wire contracts stay in N3 and N6), as for N11 §9.1.
 - Event `capsule/egress-refused`: run, task, host, port, reason. Throttled per N3 §4.2.
 - Evidence keys: `:evidence/network-profile`, `:evidence/egress-allowlist` (hosts and their source per §3.1),
   `:evidence/egress-refused-hosts`, `:evidence/in-capsule-credentials` (names only, §5.5),
-  `:evidence/model-gateway` (the gateway's request lines, §5.8.10).
+  `:evidence/model-gateway` (the gateway's request lines, §5.8.10), `:evidence/model-gateway-unavailable` (why
+  the lines are missing, §5.8.10).
 
 Credential values and tokens MUST NOT appear in either (N3 §8).
 
@@ -1364,6 +1400,8 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
 | N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
 | N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
+| N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
+| N11D2.EG.50 | MUST | Remove the capsule before stopping the sidecar; stop it with a grace longer than `:drain-ms` and read its lines only once it has stopped; end the gateway's output with the drained line and its request count, and count the lines whole only when exactly that many precede it, else record `:not-drained` or `:count-mismatch` (§5.8.9, §5.8.10). |
 
 ### Test Obligations
 
@@ -1590,13 +1628,31 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     root, the read-only program directory and the secret tmpfs with `noexec`, `nosuid`, `nodev`, mode `0700`
     and a 1 MiB cap; writing to `/tmp`, `/var/tmp` and `/dev/shm` fails. A sidecar argv with another mount, a
     writable bind, or without the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
+47. At release, a sidecar whose logs cannot be read, because `logs` fails, times out or passes the runner's
+    capture limit, is removed with its networks, and the evidence is `:evidence/model-gateway-unavailable` with
+    the reason and no `:evidence/model-gateway`. So is the evidence of a release for which no sidecar holds the
+    record's ownership id. The reason holds none of the runtime's stderr. Readable logs give the request lines
+    only when they are whole (§5.8.10): readable logs without the drained line, or whose drained line's count
+    differs from the request lines read, give the marker, as Test Obligation 49 checks.
+48. One server-sent event of exactly 1 MiB without its line terminators, and one a byte larger, each sent in
+    reads split at points across it, every point among its line terminators included, with LF and with CRLF
+    terminators, give one outcome per event: the first reaches the client whole and the second ends the stream
+    with `:stream-interrupted`.
+49. A request in flight when release begins, held by a stub upstream until after the capsule is removed, has
+    its line in the evidence, followed by the drained line whose count includes it. So does a request the stub
+    holds past `:drain-ms`, with reason `client-closed`, while the capsule is still connected. A gateway killed
+    before it drains gives `:not-drained`. A drained line whose count is above the request lines read, and one
+    whose count is below them, each give `:count-mismatch`. Each still removes the sidecar and its networks. In
+    the gateway's own tests, a request whose line is not written within `:drain-ms` leaves no drained line.
+50. In a release traced through the runtime CLI, the capsule's removal precedes the sidecar's `stop`, and the
+    sidecar's `stop` precedes its `logs` and its removal.
 
 ---
 
 ## Annex A — Current Implementation (informative)
 
-This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
-`components/dag-executor/src/ai/miniforge/dag_executor/` unless stated. `oci_cli/` stands for
+This annex records the code on main. A PR that changes a behavior recorded here updates its bullet in the same
+PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unless stated. `oci_cli/` stands for
 `protocols/impl/runtime/oci_cli/`.
 
 - **Profiles.** `build-security-args` (`oci_cli/container.clj`) adds `--network=none` for `:none` and
@@ -1608,8 +1664,12 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `:repo-url`, `:branch`, and `:repo-path`. The CLI's `--sandbox` path (`prepare-sandbox`,
   `bases/cli/src/ai/miniforge/cli/workflow_runner/sandbox.clj`) passes only `:repo-url` and `:branch`. With no
   `:network-profile`, these capsules run on the runtime's default network with unrestricted egress.
-- **Destination guard.** `rg '169\.254|ssrf' components bases` finds nothing. No code blocks loopback, private,
-  CGNAT, or link-local destinations.
+- **Destination guard.** No code refuses loopback, private, CGNAT, or link-local destinations by address class
+  (§4). The Kubernetes NetworkPolicies below allow listed destinations only, which is not the same check.
+  `rg '169\.254|ssrf' components bases` finds only checks and tests: the `agent-environment` egress conformance
+  check probes `169.254.169.254` as a receiver a sandbox must not reach
+  (`components/agent-environment/src/ai/miniforge/agent_environment/conformance/egress.clj`), and a Kubernetes
+  settings test refuses it as a hosted worker's gateway address.
 - **Agent placement.** `assemble-initial-context`
   (`components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`) sets `:execution/exec-fn` to
   `capsule-exec-fn` in governed mode, but no production code reads that key. The governed agent CLI therefore
@@ -1620,20 +1680,36 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to
   the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
   can read it. The governed workflow path above passes no `:env`.
-- **Open-egress warning.** No code emits a warning for a governed capsule with unrestricted egress.
-- **Model gateway.** No code creates a gateway, an isolated network or a gateway token. `backends.edn`
-  declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads it yet.
-  `images.edn` declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin
-  21 JDK base and babashka 1.13.231, both pinned. Like the task images, it is never pulled. No code runs it as a
-  sidecar yet.
+- **Open-egress warning.** The OCI-CLI executor records `:egress/open?` on the capsule's metadata from the
+  launch plan's security args (`open-egress?`, `oci_cli/container.clj`): true with no profile and for `:standard`
+  and `:full`. Governed mode warns for each such capsule a run uses, whether the run acquired it
+  (`warn-acquired-egress!`, `runner_environment.clj`) or its caller did, as `mf run --sandbox` does
+  (`warn-pre-acquired-egress!`). `warn-open-egress!`
+  (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
+  a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
+  does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
+- **Model gateway.** No code creates a gateway or a gateway token, and no acquisition creates an isolated
+  network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
+  isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
+  them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
+  (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
+  reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
+  declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
+  and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
+  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
+  implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
+  drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
+  its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
   remote credential only on git commands that contact the remote: the bootstrap clone, fetch, push and
-  `ls-remote` (`git-network-command?`, `oci_cli/capsule_git.clj`). It arrives as `GIT_CONFIG_*` env that sets an
+  `ls-remote` (`git-network-command?`, `oci_cli/git_credentials.clj`). It arrives as `GIT_CONFIG_*` env that sets an
   `http.<origin>.extraheader`. `bootstrap-workspace!` clones over HTTPS only when a credential resolves; an SSH
-  `:repo-url` otherwise stays on SSH. The Kubernetes executor's `exec-in-pod` ignores exec options, so neither
-  credential reaches a Kubernetes pod.
+  `:repo-url` otherwise stays on SSH. The Kubernetes executor's `exec-in-pod`
+  (`protocols/impl/kubernetes_exec.clj`) reads only `:timeout-ms` from its options, so neither credential reaches
+  a Kubernetes pod.
 - **Proxy variables.** For an untrusted plan, `untrusted-env-blanks` gives every proxy variable an empty value,
   under any env-config value, which survives with its userinfo stripped. A trusted plan gets no blanks.
   `create-container` passes an untrusted plan's proxy variables with `-e`. §2.1's routing replaces them.
@@ -1642,20 +1718,33 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `:base-url-env` names the base-URL override. No backend declares §5.2's credential hosts. Only the `:claude`
   backend's `:gateway` map declares auth header names and an upstream, for the model gateway (§5.8.1).
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
-  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Neither capability of §8.1 is
-  declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
-  used only for the `:rootless` finding in `plan_security.clj`.
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, only
+  `:network-modes/isolated` is declared, for Podman, with its `:isolated-network-create` options and its
+  `:isolated-network-qualified` facts: rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44,
+  kernel 7.0.9-205.fc44.aarch64. `:network-modes/internal` and `:network-attach` are not declared. No acquisition
+  checks required capabilities before `acquire-environment!` yet: `check-isolated` (`oci_cli/network.clj`) checks
+  the capability and the facts, and nothing but its tests calls it. `descriptor/capable?` is used for the
+  `:rootless` finding in `plan_security.clj` and in `check-isolated`.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
-  `oci_cli/container.clj`). The container carries no label. `release-environment!`
-  (`protocols/impl/runtime/oci_cli.clj`) stops and removes it by that name. No code creates a network or a
-  sidecar.
+  `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
+  UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
+  (`remove-attempt-containers`). The environment record keeps `:container-id` and `:container-name`, not the
+  launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule
+  by its name. No acquisition creates a network and no release removes one: `create-network!` and
+  `remove-network!` (`oci_cli/network.clj`) have no caller yet. No code creates a sidecar.
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
-  (`protocols/impl/kubernetes.clj`) carries no network restriction and does not set
-  `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
-  `components/agent-environment-kubernetes` builds one Namespace and one Pod per environment. Its pod sets
-  `automountServiceAccountToken: false`, which meets §10 item 5. It creates no NetworkPolicy, proxy pod or node
-  isolation. Only `projects/agent-environments` uses it.
+  (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
+  environment the executor checks that the Job template the API server returns and the running Pod both still set
+  it and project no service-account token (`mount-disabled?`, `protocols/impl/kubernetes_task_token.clj`), which
+  meets §10 item 5. The Job spec carries no network restriction, and the executor creates no NetworkPolicy. The separate
+  `components/agent-environment-kubernetes`, which `projects/agent-environments` and `projects/job-service` use,
+  builds one Namespace and one Pod per environment, and its pod sets `automountServiceAccountToken: false`. A
+  keyed namespace (`room.clj`) gets a NetworkPolicy that allows traffic only within the namespace plus DNS to
+  `kube-dns`, and one that lets the keyed workload reach the configured API endpoints. A hosted placement gets one
+  NetworkPolicy, `miniforge-worker` (`worker_policy.clj`), that allows egress only to the configured gateway and
+  DNS addresses; `worker_guard.clj` creates it and checks that it is the namespace's only policy. Neither
+  component creates a proxy pod (§10 item 1) or a node-isolation control (§10 item 4).
 
 N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and not implemented.
 

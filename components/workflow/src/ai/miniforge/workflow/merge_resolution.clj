@@ -46,10 +46,10 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.response.interface :as response]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.merge-resolution.config :as config]
    [ai.miniforge.workflow.merge-resolution.prompt :as prompt]
    [ai.miniforge.workflow.messages :as messages]
-   [clojure.java.shell :as shell]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -158,14 +158,6 @@
            :iterations iterations
            :resolved? true}))
 
-;; Git helpers ---------------------------------------------------------
-;; Defensive against shell exceptions so the loop branches on `:exit`
-;; rather than wrapping in try/catch at every call site.
-(defn- ^{:stratum 0} run-git
-  [cwd & args]
-  (try (apply shell/sh "git" "-C" cwd args)
-       (catch Exception e {:exit -1 :out "" :err (.getMessage e)})))
-
 ;; Loop helpers --------------------------------------------------------
 (defn- ^{:stratum 0} run-curator-check
   "Spec §6.1.2: invoke the merge-resolution curator on the current
@@ -193,9 +185,7 @@
   [curator-result]
   (get-in curator-result [:error :data :conflicted-paths]))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} commit-resolution!
+(defn- ^{:stratum 0} commit-resolution!
   "Stage the agent's edits and commit them in `worktree-path`. Returns
    `(response/success {:commit-sha <sha>})` on success, or
    `(response/error <message> {:data {:git-result ...}})` on failure.
@@ -207,7 +197,7 @@
                         (response/error
                          (messages/t :dag.merge.resolution/commit-failed)
                          {:data {:git-result git-result}}))
-        add (run-git worktree-path "add" "-A")]
+        add (merge-git/run-git worktree-path "add" "-A")]
     (if-not (zero? (:exit add))
       (commit-failed add)
       (let [header (messages/t :dag.merge.resolution/commit-message-header
@@ -217,15 +207,17 @@
                                 :iterations   iterations
                                 :s            (if (= 1 iterations) "" "s")})
             message (str header "\n\n" body)
-            commit (run-git worktree-path "commit"
-                            "--no-edit" "--no-gpg-sign" "--no-verify"
-                            "-m" message)]
+            commit (merge-git/run-git worktree-path "commit"
+                                      "--no-edit" "--no-gpg-sign" "--no-verify"
+                                      "-m" message)]
         (if-not (zero? (:exit commit))
           (commit-failed commit)
-          (let [head (run-git worktree-path "rev-parse" "HEAD")]
+          (let [head (merge-git/run-git worktree-path "rev-parse" "HEAD")]
             (if (zero? (:exit head))
               (response/success {:commit-sha (str/trim (:out head))} nil)
               (commit-failed head))))))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} terminal-result
   "Build the terminal anomaly when the loop can't make progress.

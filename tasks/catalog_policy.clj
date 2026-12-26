@@ -27,9 +27,23 @@
   "The host reads only the checked-out policy, never a copy written by a worker."
   "tasks/resources/config/catalog-isolation.edn")
 
+(defn ^{:stratum 0} require!
+  "Fail a host or worker preparation step without exposing its inputs."
+  [ok stage]
+  (when-not ok
+    (throw (ex-info (msg/t :catalog/isolation-failed {:stage stage}) {:stage stage}))))
+
 (def ^{:stratum 0} ContainerPath
   "Absolute container paths without traversal or bind-option delimiters."
   [:re #"^/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)?\z"])
+
+(def ^{:stratum 0} SearchTool
+  "Only the static Linux binary from the upstream release archive is eligible."
+  [:map {:closed true}
+   [:url [:re #"^https://github\.com/BurntSushi/ripgrep/releases/download/([0-9]+(?:\.[0-9]+){2})/ripgrep-\1-x86_64-unknown-linux-musl\.tar\.gz\z"]]
+   [:member [:re #"^ripgrep-[0-9]+(?:\.[0-9]+){2}-x86_64-unknown-linux-musl/rg\z"]]
+   [:sha256 [:re #"^[a-f0-9]{64}\z"]]
+   [:max-bytes pos-int?]])
 
 (def ^{:stratum 0} Inspector
   "The offline tool must have explicit, positive limits."
@@ -60,7 +74,9 @@
    [:catalog/root-account [:tuple [:= "root"] [:= "!"] [:= "0"] [:= "0"] [:re #"^[a-z]+\z"] ContainerPath ContainerPath]]
    [:catalog/worker-shell ContainerPath]
    [:catalog/worker-path [:vector {:min 1} ContainerPath]]
-   [:catalog/worker-env [:map {:closed true} ["MINIFORGE_LLM_BACKEND" :string]]]
+   [:catalog/ripgrep SearchTool]
+   [:catalog/worker-env [:map {:closed true} ["MINIFORGE_LLM_BACKEND" :string]
+                         ["LC_ALL" [:re #"^[a-zA-Z_]+\.UTF-8\z"]]]]
    [:catalog/prepare [:vector {:min 1} [:re #"^[a-z-]+:[a-z-]+\z"]]]
    [:catalog/worker [:re #"^catalog:[a-z-]+\z"]]])
 

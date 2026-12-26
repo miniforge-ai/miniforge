@@ -29,8 +29,11 @@
  :verification ["bb" "catalog:verify-worker" "../implementation/result.json"
                 "../implementation/change.bundle" "/scratch/trusted-signers"]
  :setup ["--source" "/scratch/job/source" "--worker"]
+ :retry-id "3db6a4a9-9a2b-4668-8c80-06bdb6d4b955"
+ :proposal "ab1c9f759817f7cb80d6975549e406b36b27945a"
  :execution ["bb" "miniforge" "catalog" "execute" "--source" "/scratch/job/source"
              "--request" "/scratch/job/request.json" "--output" "/scratch/job"]
+ :locale "LC_ALL=C.UTF-8"
  :tls "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/trust/cacerts"
  :lint-env ["MINIFORGE_STRATUM_SOCKET=/ipc/lint.sock"
             "MINIFORGE_AGENT_ENV_ALLOW=MINIFORGE_STRATUM_SOCKET"]}

@@ -30,6 +30,11 @@
 ;; does: without GitHub access or a cached copy (~/.gitlibs) where the
 ;; checkout is, it cannot start, and the gate denies.
 ;;
+;; Both start through tasks/lint/bb.edn, which declares no dependencies, so a
+;; fresh checkout lints without starting Java to resolve the workspace's.
+;; Where another process decides when Java may start, that wait would count
+;; against :timeout-ms.
+;;
 ;; :timeout-ms stops a linter that takes longer. The gate then runs it
 ;; again, :max-runs times in all (3 when unset). One that never finishes,
 ;; or cannot start, ends the run instead of going back to the implementer:
@@ -37,9 +42,9 @@
 {:lint/linters
  [{:id         :stratum-lint
    :extensions ["clj" "cljc"]
-   :command    ["bb" "lint:stratum-files"]
+   :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:stratum-files"]
    :timeout-ms 180000}
   {:id         :clj-kondo
    :extensions ["clj" "cljc" "cljs" "bb" "edn"]
-   :command    ["bb" "lint:kondo-files"]
+   :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:kondo-files"]
    :timeout-ms 120000}]}

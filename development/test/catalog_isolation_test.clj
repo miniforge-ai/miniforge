@@ -22,6 +22,7 @@
             [catalog-host :as host]
             [catalog-isolation :as isolation]
             [catalog-policy :as policy]
+            [catalog-search :as search]
             [clojure.edn :as edn]
             [oss-operations :as operations]
             [clojure.string :as str]
@@ -61,6 +62,12 @@
           changed (load-settings! path (assoc policy :catalog/image alternate))]
       (doseq [bad [(dissoc policy :catalog/image) (assoc policy :catalog/image "docker.io/library/node:latest")
                    (assoc policy :catalog/socket "/root.sock") (assoc-in policy [:catalog/root-account description-field] "root\n")
+                   (dissoc policy :catalog/ripgrep)
+                   (assoc-in policy [:catalog/ripgrep :sha256] "")
+                   (assoc-in policy [:catalog/ripgrep :member] "../rg")
+                   (assoc-in policy [:catalog/ripgrep :url] "http://invalid.example/rg")
+                   (assoc-in policy [:catalog/ripgrep :max-bytes] 0)
+                   (assoc-in policy [:catalog/worker-env "LC_ALL"] "C")
                    (assoc policy :catalog/extra true) (assoc policy :catalog/startup-attempts 0)
                    (assoc-in policy [:catalog/inspector :cpus] -1) (assoc policy :catalog/job "/x,src=/")]]
         (is (thrown? Exception (load-settings! path bad))))
@@ -68,6 +75,53 @@
         (let [updated (assoc settings :policy changed)]
           (is (some #{alternate} (container/inspector updated)))
           (is (some #{alternate} (container/worker updated (:catalog/worker changed) []))))))))
+
+(deftest ^{:stratum 1 :integration true} test-worker-search-preflight
+  (let [tool (get-in (runner @fixture) [:policy :catalog/ripgrep])
+        calls (atom [])
+        charset (atom "UTF-8")
+        checksum (atom (:sha256 tool))]
+    (letfn [(process! [& args]
+              (let [[program & argv] (if (map? (first args)) (rest args) args)]
+                (swap! calls conj program)
+                (case program
+                  "curl" (spit (second (drop-while #(not= "--output" %) argv)) :archive)
+                  "sha256sum" {:out (str @checksum "  archive")}
+                  "locale" {:out @charset}
+                  "tar" (is (= (:member tool) (last argv)))
+                  "rg" (is (= (last (butlast argv)) (slurp (last argv)))))))]
+      (fs/with-temp-dir [prefix {}]
+        (let [binary (fs/path prefix "bin" search/executable)
+              prepare! #(search/prepare! % (str prefix))]
+          (with-redefs [p/shell process! fs/which (constantly binary)]
+            (prepare! tool)
+            (is (= ["curl" "sha256sum" "tar" "locale" "rg"] @calls))
+            (reset! calls [])
+            (is (thrown? Exception (prepare! (assoc tool :max-bytes 1))))
+            (is (= ["curl"] @calls))
+            (reset! calls [])
+            (reset! checksum "")
+            (is (thrown? Exception (prepare! tool)))
+            (is (= ["curl" "sha256sum"] @calls))
+            (reset! charset "ANSI_X3.4-1968")
+            (is (thrown? Exception (search/verify! prefix binary)))
+            (reset! charset "UTF-8")
+            (is (thrown? Exception (search/verify! prefix nil)))))))))
+
+(deftest ^{:stratum 1 :integration true} test-factory-setup-stops-before-model-refresh
+  (let [tool (get-in (runner @fixture) [:policy :catalog/ripgrep])
+        calls (atom [])]
+    (letfn [(stop! [settings _] (swap! calls conj settings) (fail-worker!))
+            (git! [_ & argv] (swap! calls conj argv) (fail-worker!))]
+      (with-redefs [operations/command! git!]
+        (is (thrown-with-msg? Exception #"worker" (operations/setup-factory!)))
+        (is (= [["git" "--no-lazy-fetch" "rev-parse" "--verify" "HEAD"]] @calls)))
+      (reset! calls [])
+      (with-redefs [operations/command! (fn [_ program & _] (swap! calls conj program))
+                    search/prepare! stop!
+                    p/shell (fn [& args] (swap! calls conj args))]
+        (is (thrown? Exception (operations/setup-factory!)))
+        (is (= ["git" "npm" tool] @calls))))))
 
 (deftest ^{:stratum 1 :integration true} test-inspector-can-write-only-the-socket-directory
   (with-redefs [fs/which stub-binary fs/canonicalize identity]
@@ -96,6 +150,7 @@
         (is (= (:worker expected) (options "--mount" command)))
         (is (some #(str/starts-with? % (str "PATH=" (:catalog/binaries policy) ":")) command))
         (is (some #{(:tls expected)} command))
+        (is (some #{(:locale expected)} (options "--env" command)))
         (is (every? (set (options "--env" command)) (:lint-env expected)))
         (is (= (if execute? (:model-env expected) #{}) (set inherited)))))))
 
@@ -111,18 +166,29 @@
     (is (= (conj (mapv #(vector % nil) (:catalog/prepare policy))
                  [(:catalog/worker policy) true] (:verification @fixture)) @observed))))
 
-(deftest ^{:stratum 1 :integration true} test-factory-uses-the-issued-signing-socket
-  (let [issued "fixture.sock"
-        settings (runner @fixture)
+(deftest ^{:stratum 1 :integration true} test-retry-inputs-end-at-the-factory-invocation
+  (let [{:keys [retry-id proposal execution setup runner]} @fixture
+        issued "fixture.sock"
+        env {"RUNNER_TEMP" (:job runner) "PATH" "/bin" "GH_TOKEN" "fixture"}
+        child (assoc env "SSH_AUTH_SOCK" issued)
+        retry (assoc env "OSS_RETRY_ID" retry-id)
+        proposed (assoc retry "OSS_RETRY_PROPOSAL" proposal)
         calls (atom [])]
     (letfn [(configure! [args] (swap! calls conj args) issued)
-            (launch! [opts & args] (swap! calls conj [(:extra-env opts) args]))]
+            (launch! [opts & args] (swap! calls conj [(:env opts) args]))]
       (with-redefs [operations/configure! configure! p/shell launch!]
-        (isolation/execute-worker! (:job settings))))
-    (let [[setup [env args]] @calls]
-      (is (= (:setup @fixture) setup))
-      (is (= {"SSH_AUTH_SOCK" issued} env))
-      (is (= (:execution @fixture) args)))))
+        (doseq [input [env retry (assoc retry "OSS_RETRY_PROPOSAL" "") proposed]]
+          (reset! calls [])
+          (isolation/execute-worker! input)
+          (let [expected (cond-> execution
+                           (= input proposed) (conj "--retry-id" retry-id "--proposal-sha" proposal))]
+            (is (= [setup [child expected]] @calls))))
+        (reset! calls [])
+        (doseq [bad [(dissoc proposed "OSS_RETRY_ID")
+                     (assoc proposed "OSS_RETRY_ID" "--output")
+                     (assoc proposed "OSS_RETRY_PROPOSAL" "--source")]]
+          (is (thrown? Exception (isolation/execute-worker! bad))))
+        (is (empty? @calls))))))
 
 (deftest ^{:stratum 1 :integration true} test-inspector-removed-on-startup-and-worker-failure
   (fs/with-temp-dir [root {}]
