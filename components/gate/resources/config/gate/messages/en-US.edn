@@ -363,6 +363,10 @@
   :format/no-worktree
   "No worktree path or executor on the execution context — format gate skipped"
 
+  ;; Format gate — a command it runs ended without exiting
+  :format/git-unfinished
+  "A command the format check runs did not finish ({reasons}), so whether this change passes the repository's declared formatters is unknown."
+
   ;; Format gate — the declaration is read only at the base commit
   :format/no-base
   "The task's base commit cannot be resolved, and the format declaration is read only from it — format gate skipped"

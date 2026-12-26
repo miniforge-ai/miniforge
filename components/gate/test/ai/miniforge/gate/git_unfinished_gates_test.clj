@@ -16,11 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-unfinished-gates-test
-  "The :lint and :stale-references gates as registered, with
+  "The :lint, :stale-references and :format gates as registered, with
    `subprocess/run-bounded` stubbed: a git read that ends without exiting
    denies with an error marked :check/unfinished, where a git that exits
    nonzero still gives the gate's skip."
-  (:require [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx]]
+  (:require [ai.miniforge.gate.format]
+            [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx]]
             [ai.miniforge.gate.lint]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check]
@@ -38,6 +39,19 @@
     (if (some #{arg} argv)
       (ended :timed-out)
       (exited 0 out))))
+
+(defn- ^{:stratum 0} declaring
+  "A stand-in for `subprocess/run-bounded` under which a command whose argv
+   holds ARG is stopped at its deadline, the base tree lists a config
+   declaring one formatter, and every other command exits 0 printing a
+   commit."
+  [arg]
+  (fn [argv _opts]
+    (cond
+      (some #{arg} argv)        (ended :timed-out)
+      (some #{"ls-tree"} argv)  (exited 0 ".miniforge/config.edn\n")
+      (some #{"cat-file"} argv) (exited 0 (pr-str {:format/formatters [{:id :fmt :command ["fmt"] :extensions ["clj"]}]}))
+      :else                     (exited 0 "0123abcd\n"))))
 
 (defn- ^{:stratum 0} unfinished-errors
   "[type marked?] for each error of RESULT when it denies, where marked?
@@ -82,6 +96,19 @@
     (with-redefs [subprocess/run-bounded (answering "sh" "")]
       (is (= [[:stale-references-git-unfinished true]]
              (unfinished-errors (gate-check :stale-references {:code/file-paths ["src/a.clj"]})))))))
+
+(deftest ^{:stratum 1} test-format-denies-when-a-git-read-does-not-finish
+  (testing "given git exits nonzero → the gate's skip, as before"
+    (with-redefs [subprocess/run-bounded (constantly git-failed)]
+      (is (true? (:passed? (gate-check :format {:code/base-refs ["base"]}))))))
+  (testing "given the task base's read times out while an older base resolves → denied, the unfinished error alone"
+    (with-redefs [subprocess/run-bounded (declaring "task-base^{commit}")]
+      (is (= [[:format-git-unfinished true]]
+             (unfinished-errors (gate-check :format {:code/base-refs ["task-base" "older-base"]}))))))
+  (testing "given the declaration's read or the changed files' listing times out → denied, the unfinished error alone"
+    (doseq [arg ["cat-file" "diff"]]
+      (with-redefs [subprocess/run-bounded (declaring arg)]
+        (is (= [[:format-git-unfinished true]] (unfinished-errors (gate-check :format {:code/base-refs ["base"]}))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

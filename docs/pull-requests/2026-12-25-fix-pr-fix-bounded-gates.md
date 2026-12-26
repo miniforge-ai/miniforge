@@ -13,18 +13,18 @@ PR's base is main.
 
 1. `gate.git-change/run` runs every command the :no-secrets, :syntax, lint and policy-pack gates use to read the change,
    and the :stale-references gate's `repo/git` now runs through it too. On the host it runs them through
-   `subprocess/run-bounded`, under a deadline of 60 seconds as shipped in `config/gate/timeouts.edn`. In a governed
-   run it passes the same deadline to the executor. A call that does not exit in time reads as nil, as a failed call did
+   `subprocess/run-bounded`, under a deadline of 60 seconds as shipped in `config/gate/timeouts.edn`. In a governed run
+   it passes the same deadline to the executor. A call that does not exit in time reads as nil, as a failed call did
    before; so does a call stopped by an interrupt or the capture limit. The gate then does what it did when git failed:
-   :no-secrets and :syntax fail, and the policy-pack gates judge the whole file. Lint and :stale-references used to skip
-   with a warning; when a read ended without exiting they now deny instead, with an error marked `:check/unfinished`
-   (Changes 4). The other readers of `git-change/run` read such a call as nil: `gate/change-diff`, the review phase's
-   base diff, and `gate/outgoing-secrets`, the persist scan (Known Limits 3). On an interrupted thread it starts
-   nothing, and the thread's interrupt flag stays set. Two scratch files are still removed after an interrupt: the copy
-   of the index that the no-secrets gate makes in the git dir, and the base tree that the lint gate exports. Both
-   removals run under `resource-cleanup/holding-interrupt`, from PR 4f0 (#3349). The base tree's removal has a bound
-   of its own, 60 seconds as shipped, and one that fails or does not finish is logged and leaves the verdict as it is.
-   subprocess's `run-bounded` gets an `:env` option, for `:execution/git-env`.
+   :no-secrets and :syntax fail, and the policy-pack gates judge the whole file. Lint, :stale-references and :format
+   used to skip with a warning; when a read ended without exiting they now deny instead, with an error marked
+   `:check/unfinished` (Changes 4). The other readers of `git-change/run` read such a call as nil: `gate/change-diff`,
+   the review phase's base diff, and `gate/outgoing-secrets`, the persist scan (Known Limits 3). On an interrupted
+   thread it starts nothing, and the thread's interrupt flag stays set. Two scratch files are still removed after an
+   interrupt: the copy of the index that the no-secrets gate makes in the git dir, and the base tree that the lint gate
+   exports. Both removals run under `resource-cleanup/holding-interrupt`, from PR 4f0 (#3349). The base tree's removal
+   has a bound of its own, 60 seconds as shipped, and one that fails or does not finish is logged and leaves the verdict
+   as it is. subprocess's `run-bounded` gets an `:env` option, for `:execution/git-env`.
 2. `github/run-gh-command` runs gh through `release/run-bounded`, under its default deadline of 5 minutes. That covers
    the fix path's gh calls after the push and `github-review-threads/repository-coordinates`'
    `git config --get remote.origin.url`. A deadline or an interrupt comes back as `:gh-command-failed`, the interrupt
@@ -111,19 +111,18 @@ linter's `:timeout-ms`.
       4) as its context, so in this process's directory and environment, as `clojure.java.shell/sh` ran it, now under
       the deadline. Its own catch is gone; `git-change/run` reads a git that cannot start as nil, as that catch did.
       That catch was a plain `try`, so it also caught an ex-info, which nothing on this path throws.
-4. Lint and :stale-references fail closed when a git read did not finish. Both are registered through
-   `git-change/failing-closed`, which runs the gate's check with an empty set in its context (`watched`, in the new
-   namespace `git-change-watch`). `git-change/run` adds to that set the ending of each call that did not exit:
-   `:timed-out`, `:overflowed` or `:interrupted` (`noted`). Lint's removal of its base export does not count: it runs
-   through `git-change/cleanup!`, outside the watch (Changes 5). When the set is not empty after the check, the gate
-   denies with an error, `:lint-git-unfinished` or `:stale-references-git-unfinished`, and the check's errors that a
-   completed read found (4.4). Its
-   message is the catalog's `:lint/git-unfinished` or `:stale-references/git-unfinished`, with the reasons from
-   `:git-change/*`; it tells the operator that the gate's verdict is unknown and how the command ended, so the denial is
-   not read as a finding. The same text is its `:check/unfinished`. That is PR #3356's marker: the implement and verify
-   phases end with a check-unfinished verdict when every error of every failed gate has it, and do not ask the
-   implementer to fix it. A policy pack's `:lint` capability runs the registered gate's check
-   (`capabilities.gates/check-lint`), so it fails closed the same way.
+4. Lint and :stale-references fail closed when a git read did not finish, and :format does too (4.6). Both are
+   registered through `git-change/failing-closed`, which runs the gate's check with an empty set in its context
+   (`watched`, in the new namespace `git-change-watch`). `git-change/run` adds to that set the ending of each call that
+   did not exit: `:timed-out`, `:overflowed` or `:interrupted` (`noted`). Lint's removal of its base export does not
+   count: it runs through `git-change/cleanup!`, outside the watch (Changes 5). When the set is not empty after the
+   check, the gate denies with an error, `:lint-git-unfinished` or `:stale-references-git-unfinished`, and the check's
+   errors that a completed read found (4.4). Its message is the catalog's `:lint/git-unfinished` or
+   `:stale-references/git-unfinished`, with the reasons from `:git-change/*`; it tells the operator that the gate's
+   verdict is unknown and how the command ended, so the denial is not read as a finding. The same text is its
+   `:check/unfinished`. That is PR #3356's marker: the implement and verify phases end with a check-unfinished verdict
+   when every error of every failed gate has it, and do not ask the implementer to fix it. A policy pack's `:lint`
+   capability runs the registered gate's check (`capabilities.gates/check-lint`), so it fails closed the same way.
    1. Before, such a read was nil, and the gates skipped as when git cannot read the repository: lint with
       `:lint/no-base` or `:lint/no-listing`, stale-references with `:stale-references/git-unavailable`, and
       stale-references also read a `git show` as a new file and a `git grep` as no references. The deadline made
@@ -149,9 +148,21 @@ linter's `:timeout-ms`.
       out and an older base resolved, lint measured the change from the older base, and a finding on a file only the
       older base lacks was an unmarked error, kept beside the unfinished one. Now lint skips with `:lint/no-base` inside
       the unfinished denial, which then holds the unfinished error alone. The other readers of the base do what they
-      do when no candidate resolves: :no-secrets and :syntax fail, the policy-pack gates judge the whole file,
-      `:format` skips with `:format/no-base`, stale-references' `change-base` measures from HEAD with its errors marked
-      per run, and the review phase's base diff (`git-change/base-diff`) is nil.
+      do when no candidate resolves: :no-secrets and :syntax deny with `:worktree-uninspectable` (syntax's
+      `checkout-sources` is nil; no-secrets reads no snapshot or outgoing commits), the policy-pack gates judge the
+      whole file, `:format` denies (4.6), stale-references' `change-base` measures from HEAD with its errors marked per
+      run, and the review phase's base diff (`git-change/base-diff`) is nil.
+   6. `:format` is registered through `git-change/failing-closed` too, with `:format-git-unfinished` and the catalog's
+      `:format/git-unfinished`. Before, a read that did not finish made it skip, which passes: with no base,
+      `:format/no-base`, and with no listing of the base tree, `:format/no-listing`. After 4.5 a task base whose read
+      timed out gives no base, so a gate set without :lint would have passed the change. `format.check` marks its
+      denials for a declaration git cannot read (`:format-declaration` from `:unreadable`) and for changed files it
+      cannot list (`:format-unlisted-changes`) `:check/from-failed-read`, as lint marks its own, so when a read did not
+      finish the gate holds the unfinished error alone. That error carries `:check/unfinished`: implement's
+      `prior-gate-failures` and its denial history leave it out (`phase-gate/code-failures`), and when it is the only
+      error, implement ends `:implement/check-unfinished` (`phase-gate/unfinished-reason`), as for lint. The gate has
+      no `:repair`. A formatter's own run is not a git read and is not watched; one that does not finish already
+      denies marked `:check/unfinished` (`formatter-kind`).
 5. `no-secrets`' `snapshot-tree` removes its index copy and the `<copy>.lock` that a `git add` killed there can leave,
    and `lint.base/remove!` deletes the export. Each runs under `resource-cleanup/holding-interrupt`, so the removal
    still runs after an interrupt and the flag is set again afterwards. `gate` now depends on `resource-cleanup`.
@@ -188,7 +199,7 @@ linter's `:timeout-ms`.
    `:timed-out? true` at the top level (`marked-lookup`), as the OCI and worktree executors mark a call that ran out
    of time. Before, only Kubernetes left it unmarked. The lookup runs only for an environment this executor instance
    did not acquire: `acquire`'s `admission/retain!` caches the pod otherwise. Three callers read the mark:
-   1. The gates' `in-capsule`: the call reads as `:timed-out`, so lint and :stale-references deny, marked
+   1. The gates' `in-capsule`: the call reads as `:timed-out`, so lint, :stale-references and :format deny, marked
       unfinished (Changes 4). Before, it read as a nonzero exit, so the gates skipped as when git cannot read the
       repository (Known Limits 9).
    2. The capsule linter run (`lint.capsule/outcome`, #3362): `:timed-out` in place of `:not-started`. Both are
@@ -231,7 +242,8 @@ linter's `:timeout-ms`.
       `:exec-interrupted` error, as the OCI and worktree executors do; on an interrupted thread; and when the executor
       threw an `InterruptedException`. The flag stays set in the interrupt cases. A timeout's message names the
       configured deadline.
-3. `git-unfinished-gates-test` (brick), the :lint and :stale-references gates as registered, with run-bounded stubbed:
+3. `git-unfinished-gates-test` (brick), the :lint and :stale-references gates as registered, with run-bounded stubbed
+   (:format's cases are Testing Plan 22):
    1. A git that exits 128 gives each gate's old skip, a pass.
    2. Lint denies with `:lint-git-unfinished`, marked unfinished, when the base resolution times out, and when the
       base resolves and the declaration's listing times out.
@@ -479,10 +491,23 @@ linter's `:timeout-ms`.
        `test-a-formatter-is-given-no-path-text-cannot-name`, 20.4's 0xff case. `git-failed-read-test` over 6 passes took
        35 ms at most on the first and 2 ms at most after, so it stays in the brick. The miniforge project's gate
        namespaces, as `bb test:integration` runs them: 68 tests, 265 assertions, 0 failures, 0 errors.
+22. The format gate failing closed (Changes 4.6):
+    1. `git-unfinished-gates-test` (brick), `test-format-denies-when-a-git-read-does-not-finish`: git that exits
+       nonzero still gives the skip. A task base whose read times out while an older base resolves, the declaration's
+       read timing out, and the changed files' listing timing out each deny with `:format-git-unfinished` alone,
+       marked `:check/unfinished`.
+    2. Under babashka, 3 mutants, all killed: the gate registered without `failing-closed` (FW1), and the
+       unreadable-declaration (FW2) or unlisted-changes (FW3) denial left unmarked. The gate brick's 43 namespaces:
+       438 tests, 1996 assertions passing, and the same 2 failures and 1 error as 21.2.
+    3. On the JVM: the gate brick's 43 test namespaces, 438 tests, 1997 assertions passing, 2 failures, 0 errors, with
+       no reflection warning in `gate.format`, `gate.format.check` or the test. The 2 failures and 0 errors are all in
+       `test-a-formatter-is-given-no-path-text-cannot-name`, 20.4's 0xff case. `git-unfinished-gates-test` over 6 passes
+       took 20 ms at most on the first and 1 ms at most after, so it stays in the brick. The miniforge project's gate
+       namespaces, as `bb test:integration` runs them: 68 tests, 265 assertions, 0 failures, 0 errors.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1522/600 reportable lines, 583 source and 939 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1567/600 reportable lines, 603 source and 964 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
 1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
@@ -517,6 +542,8 @@ defect this PR's deadline opens, so landing the deadline without it would put th
 12. The base search's stop, 56: 31 source and 25 test (Testing Plan 21). When the task base's read did not finish,
     an older base took its place, and lint kept a finding on a file only the older base lacks and asked for its
     repair.
+13. The format gate failing closed, 45: 20 source and 25 test (Changes 4.6, Testing Plan 22). With 12, a task base
+    whose read did not finish gives no base, and `:format` skipped on that, which passes.
 
 ## Standards Review
 
@@ -530,13 +557,13 @@ No migration. `config/gate/timeouts.edn` now also ships the gates' 60-second dea
 without it, or with a value that is not a whole number of milliseconds from 1 to `Integer/MAX_VALUE`, stops startup. A
 consuming application that puts its own `config/gate/timeouts.edn` ahead of the gate's on the classpath must add this
 key and `:gate/cleanup-timeout-ms` to it. `:gate/capsule-read-timeout-ms` past `Integer/MAX_VALUE` now stops startup
-too. In a governed run that deadline replaces the executor's
-5-minute default for the gates' git, so a repository whose `git add -A` takes longer needs a larger
-`:gate/git-timeout-ms`. A gh call that runs past `:release-executor/default-timeout-ms` (5 minutes, set in
-`config/release-executor/timeouts.edn`) now fails with `:timed-out?` instead of waiting. Lint and :stale-references now
-deny when a git read ends without exiting; when every error of every failed gate is such a one, implement ends with
-`:implement/check-unfinished` and verify gets its one infrastructure retry (PR #3356), so a repository that keeps
-hitting the deadline needs a larger `:gate/git-timeout-ms` (Known Limits 13).
+too. In a governed run that deadline replaces the executor's 5-minute default for the gates' git, so a repository whose
+`git add -A` takes longer needs a larger `:gate/git-timeout-ms`. A gh call that runs past
+`:release-executor/default-timeout-ms` (5 minutes, set in `config/release-executor/timeouts.edn`) now fails with
+`:timed-out?` instead of waiting. Lint, :stale-references and :format now deny when a git read ends without exiting;
+when every error of every failed gate is such a one, implement ends with `:implement/check-unfinished` and verify gets
+its one infrastructure retry (PR #3356), so a repository that keeps hitting the deadline needs a larger
+`:gate/git-timeout-ms` (Known Limits 13).
 
 The same file ships `:gate/cleanup-timeout-ms`, 60 seconds, the bound on the lint gate's removal of its base export. A
 removal that does not succeed is logged at warn as `:gate/cleanup-failed` and leaves the verdict as it is.
@@ -553,12 +580,12 @@ times its `:timeout-ms` (15 minutes by default). A capsule test run in verify th
 A FIFO as the repository's config, index or an object file can no longer hold a gate that reads git through
 `git-change/run` or stale-references' `repo/git`: each call ends at its deadline, and the process and the descendants it
 has then are killed (Known Limits 2). :no-secrets and :syntax then fail and the policy-pack gates judge the whole file,
-as when git could not read the repository. Lint and :stale-references deny (Changes 4): a repository that makes git
-slow, or output past the capture limit, does not get a change past them. Before, the FIFO held the gate with no end. The
-skip they still give when git exits nonzero predates this PR (Known Limits 9). The guard keeps a stop from signalling
-pid 1 or this JVM whatever a later caller or listing gives it. gh no longer inherits `GIT_DIR` or similar variables that
-would point its git at another repository, nor git's trace variables, which can write a credential to a log. The threat
-boundary is PR 4c's, as in PR 4i.
+as when git could not read the repository. Lint, :stale-references and :format deny (Changes 4): a repository that makes
+git slow, or output past the capture limit, does not get a change past them. Before, the FIFO held the gate with no end.
+The skip they still give when git exits nonzero predates this PR (Known Limits 9). The guard keeps a stop from
+signalling pid 1 or this JVM whatever a later caller or listing gives it. gh no longer inherits `GIT_DIR` or similar
+variables that would point its git at another repository, nor git's trace variables, which can write a credential to a
+log. The threat boundary is PR 4c's, as in PR 4i.
 
 ## Known Limits
 
@@ -569,10 +596,10 @@ boundary is PR 4c's, as in PR 4i.
    its directory only at the end, so an export killed part way leaves its temp directory behind. A removal of the
    export stopped at `:gate/cleanup-timeout-ms` leaves it behind too, logged as `:gate/cleanup-failed`.
 3. Output past the capture limit (64 MiB as shipped) reads as nil, so a file or blob that large is one the gates cannot
-   read. Lint and :stale-references deny (Changes 4). :no-secrets gives `:worktree-uninspectable`, and so does the
-   persist scan (`gate/outgoing-secrets`), which then commits the work but does not push it. The deadline and an
-   interrupted thread give the persist scan the same result. The worktree executor cuts its output short without
-   marking it, but governed runs refuse that executor (Changes 3.3), so the gates never get one.
+   read. Lint, :stale-references and :format deny (Changes 4). :no-secrets gives `:worktree-uninspectable`, and so does
+   the persist scan (`gate/outgoing-secrets`), which then commits the work but does not push it. The deadline and an
+   interrupted thread give the persist scan the same result. The worktree executor cuts its output short without marking
+   it, but governed runs refuse that executor (Changes 3.3), so the gates never get one.
 4. In a governed run, the executor enforces the gates' deadline; this PR passes it and reads the executor's
    `:timed-out?` mark. The OCI and Kubernetes executors set it through `environment-deadline/mark-timed-out`, the
    worktree executor through `drain/timed-out-result`, and the Kubernetes pod lookup through
