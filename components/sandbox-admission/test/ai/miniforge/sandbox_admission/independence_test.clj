@@ -113,3 +113,20 @@
         (is (= result (admission/record-create! (open) (assoc fx/context :session (:session next-login)) fx/request)))
         (is (false? (check next-login)))
         (is (true? (check other)))))))
+
+(deftest ^{:stratum 2} use-exact-controller-entries-from-a-sorted-snapshot
+  (let [snapshot (snapshot-for worker reviewer)
+        ack {:basis basis :worker worker :reviewer reviewer :decision :approve
+             :issued epoch :expires (.plusSeconds epoch 60)}
+        check #(review/independent? (assoc snapshot :controllers %) basis worker reviewer ack epoch)
+        ordered (into (sorted-map) (:controllers snapshot))
+        ;; Simulate an ordering which aliases an unlisted reviewer to a listed principal.
+        other (random-uuid)
+        rank #(if (= % (:principal worker)) 0 1)
+        aliased (sorted-map-by #(compare (rank %1) (rank %2))
+                               (:principal worker) (:controller worker) other (:controller reviewer))]
+    (is (true? (check ordered)))
+    (is (= (:controller reviewer) (get aliased (:principal reviewer))))
+    (is (false? (check aliased)))
+    (is (false? (check (assoc ordered other "unknown"))))
+    (is (false? (check (sorted-map "key" (random-uuid)))))))

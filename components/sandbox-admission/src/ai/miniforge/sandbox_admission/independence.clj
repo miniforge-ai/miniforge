@@ -42,7 +42,8 @@
     (m/validator
      [:tuple
       [:and [:fn plain?]
-       [:map [:tenant :uuid] [:revision pos-int?] [:mapping-revision pos-int?] [:controllers [:fn plain?]]]]
+       [:map [:tenant :uuid] [:revision pos-int?] [:mapping-revision pos-int?]
+        [:controllers [:and [:fn (complement record?)] [:map-of :uuid :uuid]]]]]
       basis actor actor
       [:and [:fn plain?]
        [:map {:closed true} [:basis basis] [:worker actor] [:reviewer actor]
@@ -59,8 +60,12 @@
        (= (:tenant snapshot) (:tenant worker))
        (= (:revision snapshot) (:revision basis))
        (= (:mapping-revision snapshot) (:mapping-revision basis))
-       (= (:controller worker) (get-in snapshot [:controllers (:principal worker)]))
-       (= (:controller reviewer) (get-in snapshot [:controllers (:principal reviewer)]))
+       ;; A sorted map can equate different UUIDs. Check exact entries.
+       (let [source (:controllers snapshot)
+             people (if (sorted? source) (into {} source) source)]
+         (and (= (count source) (count people))
+              (= (:controller worker) (get people (:principal worker)))
+              (= (:controller reviewer) (get people (:principal reviewer)))))
        (= :human (:kind reviewer))
        (= (:tenant reviewer) (:tenant worker))
        (not= (:principal worker) (:principal reviewer))
