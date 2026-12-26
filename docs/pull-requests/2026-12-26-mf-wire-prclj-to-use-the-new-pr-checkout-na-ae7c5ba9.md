@@ -46,7 +46,8 @@ The review changed these things in what Miniforge wrote:
    went by `GH_REPO`, `GH_HOST` and the remotes. With those naming another
    repository, the command could have answered that one's PR of the same number. gh
    now gets the repository from the URL too, and an inherited `GIT_DIR` is left out,
-   as the catalog commands do it.
+   as the catalog commands do it. The checkout, with its check for configured hooks,
+   runs under the same settings.
 
 ## Known limits
 
