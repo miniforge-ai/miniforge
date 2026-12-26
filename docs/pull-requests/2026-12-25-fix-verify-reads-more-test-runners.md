@@ -78,21 +78,22 @@ package passed fails, unless its runner reported nothing to test.
 8. A Cargo or clojure.test summary counts only at the start of a line, or
    behind a workspace's name. Before, Cargo's line and clojure.test's
    `Ran N tests` counted anywhere in a line. Cargo's line must also be
-   complete, and so must both of clojure.test's, one right after the other. So
-   prose that starts like a summary does not count. In a run with a whole
+   complete, and so must both of clojure.test's, with nothing but other such
+   lines between them. So prose that starts like a summary does not count. In a run with a whole
    clojure.test summary, a line that starts with a count of failures still
    fails the run, whatever follows it.
 9. The `:pass-count` metric of a failing run leaves out the failures. Before,
    it held every test that ran. It is worked out for each summary on its own, so
    an error in one run does not take a pass from another.
-   For clojure.test and pytest it is the fewest tests that passed.
+   For clojure.test and pytest it is the fewest tests that passed. It is an
+   estimate when clojure.test namespaces print their summaries at once.
    clojure.test counts failed assertions, and one test can have several. pytest
    counts a failed teardown apart from the test, which may have passed, failed
    or been skipped.
 10. A run that says "No changed bricks" fails if a workspace in it printed
     something else and no summary. It fails if only workspaces say so, and a
-    runner outside them skipped every test. It also fails if a runner in it reported an
-    error, even when no test ran, as when a skipped test's teardown fails.
+    runner outside them skipped every test. It also fails if any runner reported
+    an error, even when no test ran, as when a skipped test's teardown fails.
 11. A run whose summaries count 0 tests now fails in verify. Before, verify said
     "All 0 test(s) passed", and only the `:tests-pass` gate failed the run. A
     workflow that left that gate out went on.

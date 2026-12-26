@@ -107,19 +107,17 @@
    five shows the pattern without flooding the implementer prompt."
   5)
 
+(def ^{:stratum 0} clojure-summary-pattern
+  "The whole summary of a clojure.test namespace, or of several printed at once."
+  #"(?m)^(?:Ran \d+ tests? containing \d+ assertions?\.\s+){1,51}(?:\d+ failures?, \d+ errors?\.\s+){0,50}\d+ failures?, \d+ errors?\.[ \t]*$")
+
 (def ^{:stratum 0} split-clojure-summary-pattern
   "A clojure.test summary with other threads' lines, at most 500, between its two."
   #"(?m)^(Ran \d+ tests? containing \d+ assertions?\.)[ \t]*\R((?>(?!Ran \d+ tests? |\d+ failures?,).*\R){1,500}?)(\d+ failures?, \d+ errors?\.)[ \t]*$")
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} clojure-summary-pattern
-  "A namespace's whole clojure.test summary: tests, assertions, failures, errors."
-  (re-pattern (str ran-tests-pattern namespace-summary-pattern)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(def ^{:stratum 2} own-summary-pattern
+(def ^{:stratum 1} own-summary-pattern
   "A whole clojure.test or Cargo summary that counts a test."
   (re-pattern (str "(?m)^(?!Ran 0 tests|test result: \\w+\\. 0 passed; 0 failed)(?:" clojure-summary-pattern "|" cargo-summary-pattern ")")))
 

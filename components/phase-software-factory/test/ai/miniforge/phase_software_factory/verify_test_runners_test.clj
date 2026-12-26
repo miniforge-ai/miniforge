@@ -118,7 +118,8 @@
    ["Jest in two workspaces" "a:test: Tests:       1 failed, 1 total\nb:test: Tests:       2 failed, 1 passed, 3 total\n" 1 1 3 0]
    ["Cargo in a workspace, before clojure.test" (str "a:test: test result: FAILED. 1 passed; 1 failed\n" clojure-run) 1 6 1 0]
    ["clojure.test, two namespaces, one with a split summary" (str failed-clojure-run (str/replace clojure-run "\n0" "\nlog\n1")) 1 4 3 0]
-   ["clojure.test, with a log line after its count" (str clojure-run "Ran 1 tests containing 1 assertions.\n1 failures, 0 errors.INFO up\n") 0 5 1 0]
+   ["clojure.test, two summaries at once, then a log line after a count"
+    (str "Ran 2 tests containing 2 assertions.\n" clojure-run "1 failures, 1 errors.\nRan 1 tests containing 1 assertions.\n1 failures, 0 errors.INFO up\n") 0 5 2 1]
    ["Jest in a workspace, inside clojure.test's summary" (str/replace clojure-run "\n0" "\na:test: Tests:       1 failed, 1 total\n0") 1 5 1 0]
    ["clojure.test, Cargo's form, then a Cargo test that prints a failure" (str failed-clojure-run "test result: ok. 7 passed; 0 failed\nrunning 1 test\n1 failed in 0.02s\ntest result: FAILED. 0 passed; 1 failed\n") 1 7 3 0]
    ["Maven" "[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0\n[INFO] BUILD FAILURE\n" 1 1 1 1]])
@@ -164,7 +165,7 @@
     (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run "test result: ok. 1 passed; 0 failed\n1 passed in 0.01s\n" empty-cargo-run) 14]
    ["clojure.test, then pytest" (str clojure-run (str/replace clojure-run "." ". before") "=== 2 passed in 0.01s ===\n" (str/replace clojure-run #"5|10" "0")) 7]
    ["clojure.test with a split summary, whose test prints a failure" (str "=== 1 failed in 0.02s ===\n" (str/replace clojure-run "\n0" (str (str/join (repeat 100 "\n\tat a.b")) "\n0"))) 5]
-   ["clojure.test whose test prints Cargo's error, then three summaries at once" (str cargo-crash "Ran 2 tests containing 2 assertions.\nRan 1 tests containing 1 assertions.\n" clojure-run "0 failures, 0 errors.\n0 failures, 0 errors.\n") 8]
+   ["clojure.test whose test prints Cargo's error, then three summaries at once" (str cargo-crash printed-failure "Ran 2 tests containing 2 assertions.\nRan 0 tests containing 0 assertions.\n" (str/replace clojure-run #"5|10" "0") "0 failures, 0 errors.\n0 failures, 0 errors.\n") 2]
    ["Cargo whose tests print other failures" (str "running 7 tests\n" cargo-crash failed-clojure-run "now running 1 test\n" cargo-run) 7]
    ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
    ["pytest whose test prints many prefixes" (str (str/join (repeat 50000 "a:test: ")) "\n=== 2 passed in 0.01s ===\n") 2]

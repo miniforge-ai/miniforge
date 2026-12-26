@@ -111,14 +111,6 @@
   (and (some? (re-find config/ran-tests-pattern output))
        (some? (re-find config/namespace-summary-pattern output))))
 
-(defn- ^{:stratum 0} clojure-passes
-  "The fewest tests that passed in a clojure.test run with failures. It counts
-   failed assertions, several of which can be in one test of a namespace."
-  [output]
-  (reduce + 0 (for [[_ & counts] (re-seq config/clojure-summary-pattern output)
-                    :let [[tests _ failures errors] (map parse-long counts)]]
-                (max 0 (- tests failures errors)))))
-
 (defn- ^{:stratum 0} after-last-summary
   "The part of the plain `text` after its last Cargo or clojure.test summary that
    counts a test, or all of it. A test prints before its runner's summary, so what
@@ -186,7 +178,12 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
-      (not clean?) (assoc :pass-count (clojure-passes output))
+      ;; It counts failed assertions, and one test can have several, so each
+      ;; summary gives the fewest that passed. For mixed ones it is an estimate.
+      (not clean?) (assoc :pass-count (reduce + 0 (for [summary (re-seq config/clojure-summary-pattern output)]
+                                                    (max 0 (- (sum-groups config/ran-tests-pattern 1 summary)
+                                                              (sum-groups config/namespace-summary-pattern 1 summary)
+                                                              (sum-groups config/namespace-summary-pattern 2 summary))))))
       (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized
