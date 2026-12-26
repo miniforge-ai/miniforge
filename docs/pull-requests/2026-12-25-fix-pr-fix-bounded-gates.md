@@ -140,6 +140,8 @@ linter's `:timeout-ms`.
       base was not compared (`lint-base/outcome`; `base-has?` now returns nil for a listing git cannot read). A linter's
       findings on files whose base listing showed the base lacks them are an error of their own, unmarked, since no base
       run could excuse them; `lint-base/outcome` returns the entries for one linter, and `lint.check` concatenates them.
+      A linter declared `:scope :repository` (`lint-base/repository-outcome`, from main) marks its error the same way
+      when the export or a `base-has?` listing returned nil.
       stale-references marks its errors per run, not per read: when any of its watched calls ended without exiting,
       `git-change/marked-per-run` marks every error (`git-change-watch/unfinished?`), so the gate denies as before.
 5. `no-secrets`' `snapshot-tree` removes its index copy and the `<copy>.lock` that a `git add` killed there can leave,
@@ -432,10 +434,31 @@ linter's `:timeout-ms`.
     3. On the JVM: the gate brick's 43 test namespaces, 425 tests, 1936 assertions passing, 0 failures, 0 errors, with
        no reflection warning in `gate.lint` or the test. `git-failed-read-test` over 6 passes took 34 ms at most on the
        first and 1 ms at most after (the new case 3 ms, then 0 ms at best), so it stays in the brick.
+20. The merge of main at 6910c7c586 (#3459, #3473, #3482), which conflicted in `lint/base.clj` and `lint/check.clj`:
+    1. The resolution keeps this PR's `outcome`, which returns a vector of entries that `lint.check` concatenates.
+       It takes main's `finding/run-error` with `finding/lint-kind`, `base-warning` with a message key and the whole
+       run's lines, `base-noted` with a message key, `base-run`, the deleted paths, and the `:repository` branch,
+       whose one entry `linter-entries` wraps in a vector.
+    2. `git-failed-read-test`, `test-a-repository-linter-error-is-marked-when-the-base-was-not-compared`: through the
+       `:lint` gate, a repository linter's error while one of two base listings timed out, or while the base export
+       timed out, gives the unfinished error alone; with every listing and the export done, its error, unmarked.
+       `test-lint-marks-the-errors-a-failed-read-made` now stubs `declaration/deleted-paths`, so no git runs.
+    3. Under babashka, 7 mutants, all killed: a failed listing (RM1) or a failed export (RM2) not marking the
+       repository error, the error always marked (RM3), the warning holding only the excused lines (MM1, by main's
+       `test-findings-the-base-already-has-warn`), the base's findings not noted (MM2), the repository entry not
+       wrapped (MM3) and deleted paths not given to a repository linter (MM4). The earlier mutants of 17 to 19, with
+       M5, M8 and N2 rewritten to the merged text, are all killed again.
+    4. On the JVM: the gate brick's 43 test namespaces, 436 tests, 1988 assertions passing, 2 failures, 0 errors, with
+       no reflection warning in `gate.lint` or the test. The 2 failures and 0 errors are all in
+       `test-a-formatter-is-given-no-path-text-cannot-name`, which writes a file named with byte 0xff; this host's file
+       system refuses that name ("Illegal byte sequence"), and that test and the `:format` sources are main's,
+       unchanged here. `git-failed-read-test` over 6 passes took 30 ms at most on the first and 1 ms at most after, so
+       it stays in the brick. The miniforge project's gate namespaces, as `bb
+       test:integration` runs them: 68 tests, 265 assertions, 0 failures, 0 errors.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1418/600 reportable lines, 528 source and 890 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1466/600 reportable lines, 552 source and 914 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
 1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
@@ -464,6 +487,9 @@ defect this PR's deadline opens, so landing the deadline without it would put th
    excuse.
 10. The held-file case, 21 test lines (Testing Plan 19): a finding on a file the base holds stays marked while another
     file's base listing fails.
+11. The merge of main, 48: 24 source and 24 test (Testing Plan 20). Main's new `repository-outcome` did not mark an
+    error made while a listing or the export failed, so under this PR's unfinished denial `checked` kept it and asked
+    for a repair the base may share. The rest is the resolution against main's changed signatures.
 
 ## Standards Review
 

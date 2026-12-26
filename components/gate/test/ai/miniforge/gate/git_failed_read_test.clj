@@ -53,6 +53,8 @@
 
 (def ^{:stratum 0} kondo {:id :kondo :command ["clj-kondo"] :extensions ["clj"]})
 
+(def ^{:stratum 0} repository-linter {:id :repo-check :command ["repo-check"] :extensions ["clj"] :scope :repository})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-lint-marks-the-errors-a-failed-read-made
@@ -125,6 +127,29 @@
                                                    (some #(str/includes? % "checkout-index") argv) (exited 0 "/x")
                                                    :else (exited 0 (or (listing argv) ""))))]
         (is (= [:lint-git-unfinished] (types ((:check (registry/get-gate :lint)) {} host-ctx))))))))
+
+(deftest ^{:stratum 1} test-a-repository-linter-error-is-marked-when-the-base-was-not-compared
+  (let [export?  (fn [argv] (some #(str/includes? % "checkout-index") argv))
+        listing  (fn [argv] (some #{"src/a.clj" "src/b.clj"} argv))
+        done     (fn [argv] (cond (export? argv) (exited 0 "/x")
+                                  (listing argv) (exited 0 (str "100644 blob 0123\t" (listing argv)))
+                                  :else (exited 0 "")))
+        lint     (fn [git]
+                   (with-redefs [git-change/resolve-base (constantly "base")
+                                 declaration/declaration (constantly {:status :declared :linters [repository-linter]})
+                                 declaration/changed-paths (constantly ["src/a.clj" "src/b.clj"])
+                                 declaration/deleted-paths (constantly [])
+                                 command/run-linter (fn [ctx _ _] (if (= "/x/tree" (:execution/worktree-path ctx))
+                                                                    (exited 0 "")
+                                                                    (exited 1 "repository check failed")))
+                                 subprocess/run-bounded (fn [argv _] (git argv))]
+                     (:errors ((:check (registry/get-gate :lint)) {} host-ctx))))]
+    (testing "given a repository linter's error while one base listing times out → the unfinished error alone at the :lint gate"
+      (is (= [:lint-git-unfinished] (mapv :type (lint #(if (= "src/b.clj" (listing %)) (ended :timed-out) (done %)))))))
+    (testing "given its base export timed out → the unfinished error alone"
+      (is (= [:lint-git-unfinished] (mapv :type (lint #(if (export? %) (ended :timed-out) (done %)))))))
+    (testing "given every listing and the export done → its error, unmarked"
+      (is (= [[:lint-failed nil]] (mapv (juxt :type :check/from-failed-read) (lint done)))))))
 
 (deftest ^{:stratum 1} test-an-unfinished-check-keeps-only-what-completed-reads-found
   (let [slow (fn [argv _] (if (some #{"slow"} argv) (ended :timed-out) (exited 0 "")))

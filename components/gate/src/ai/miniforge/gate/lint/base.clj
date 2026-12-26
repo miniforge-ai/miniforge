@@ -235,17 +235,23 @@
    files. A warning when that run failed too and printed each of RUN's
    lines, unchanged, at least as often; else an error showing the lines
    the base run lacks, then the ones it shares. A run that did not end on
-   its own keeps every line, and so does one whose base run passed."
+   its own keeps every line, and so does one whose base run passed. When
+   the export or a `base-has?` read returned nil, so the base was not
+   compared, the error is marked :check/from-failed-read."
   [ctx base export linter files run]
   (let [lines      (output-lines run)
-        base-files (when (finished? run) (filterv (partial base-has? ctx base) files))
+        has        (when (finished? run) (mapv (partial base-has? ctx base) files))
+        base-files (when has (filterv some? (map #(when %2 %1) files has)))
         base-ran   (when base-files (base-run ctx export linter base-files))
         base-lines (when (and base-ran (not (finding/passed? base-ran))) (output-lines base-ran))
+        failed?    (or (some nil? has) (and has (nil? (get @export :tree))))
         {:keys [kept excused]} (split-by-base identity (frequencies base-lines) lines)]
-    (cond
-      (and (seq excused) (empty? kept)) (base-warning :lint/repository-base-failed linter files lines)
-      (seq excused) (base-noted :lint/repository-base-shared (finding/run-error finding/lint-kind linter files (kept-run run kept)) excused)
-      :else (finding/run-error finding/lint-kind linter files run))))
+    (if (and (seq excused) (empty? kept))
+      (base-warning :lint/repository-base-failed linter files lines)
+      (cond-> (if (seq excused)
+                (base-noted :lint/repository-base-shared (finding/run-error finding/lint-kind linter files (kept-run run kept)) excused)
+                (finding/run-error finding/lint-kind linter files run))
+        failed? (assoc :check/from-failed-read true)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
