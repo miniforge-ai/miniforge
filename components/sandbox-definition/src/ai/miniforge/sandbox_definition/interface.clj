@@ -18,54 +18,26 @@
 (ns ai.miniforge.sandbox-definition.interface
   "Data-only Sandbox definitions for the opt-in environment project."
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.runtime-signing.interface :as signing]
-   [ai.miniforge.sandbox-definition.definition :as definition]
-   [ai.miniforge.sandbox-definition.input :as input]
-   [ai.miniforge.sandbox-definition.plan :as plan]
-   [slingshot.slingshot :refer [try+]])
-  (:import
-   (java.nio.charset CharacterCodingException)
-   (java.security MessageDigest)))
+   [ai.miniforge.sandbox-definition.core :as core]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} translate
-  (messages/create-translator "config/sandbox-definition/messages/system.edn" :sandbox-definition/messages))
-
-(defn- ^{:stratum 0} digest [value]
-  (try+
-    (let [bytes (signing/canonical-bytes value)]
-      (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes))))
-    (catch CharacterCodingException _ nil)))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} read-definition
+(defn ^{:stratum 0} read-definition
   "Read a single v1 EDN string within deployment limits for UTF-8 bytes,
    collection depth and lifetime in seconds. Return the normalized definition,
    canonical digest and service order or an invalid-input anomaly."
   [limits text]
-  (or (when-let [result (definition/prepare limits (input/parse limits text))]
-        (when-let [sha (digest (:definition result))]
-          (assoc result :digest sha)))
-      (anomaly/anomaly :invalid-input (translate :invalid) {})))
+  (core/read-definition limits text))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} resolve-plan
+(defn ^{:stratum 0} resolve-plan
   "Pin trusted catalog content and verified requirements for a definition string.
    The caller supplies current policy and provider observations. Never accept
    target or catalog data from the definition author. Supply the approved
    digest for a mandatory match on replay. Live preflight is still required."
   ([limits text catalog target]
-   (anomaly/let-ok [parsed (read-definition limits text)]
-     (or (when-let [resolved (plan/resolve-inputs parsed catalog target)]
-           (when-let [sha (digest resolved)] {:plan resolved :digest sha}))
-         (anomaly/anomaly :invalid-input (translate :unsupported) {}))))
+   (core/resolve-plan limits text catalog target))
   ([limits text catalog target approved-digest]
-   (anomaly/let-ok [result (resolve-plan limits text catalog target)]
-     (if (= approved-digest (:digest result))
-       result
-       (anomaly/anomaly :invalid-input (translate :stale) {})))))
+   (core/resolve-plan limits text catalog target approved-digest)))
+
+(comment
+  (read-definition {:bytes 64 :depth 3 :lifetime-seconds 30} "{}"))
