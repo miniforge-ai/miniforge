@@ -80,6 +80,22 @@
   [{:keys [number]} {:keys [branch]}]
   (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number})))
 
+(defn- ^{:stratum 0} push-to-url!
+  "Push `refspec` from `dir` to `url` and nowhere else, if origin's `ref` is
+   still at `commit`. Returns nil, after printing why, when git did not."
+  [dir url refspec {:keys [ref commit]}]
+  (let [;; A remote for this command alone. After a push to origin, git also
+        ;; moves any ref that its config maps the branch to.
+        once    (str "miniforge-" (random-uuid))
+        ;; Git has applied its rewrite rules to this URL already. The last
+        ;; option, as the longest match, leaves it as it is.
+        options (mapcat #(vector "-c" (str % url))
+                        [(str "remote." once ".url=") (str "remote." once ".pushurl=") (str "url." url ".insteadOf=")])
+        run     #(command/run-or-report dir (apply command/git (concat options %&)))]
+    (if (= url (some-> (run "ls-remote" "--get-url" once) str/trim))
+      (run "push" "--no-recurse-submodules" "--no-follow-tags" (str "--force-with-lease=" ref ":" commit) once refspec)
+      (display/print-error (messages/t :pr/push-redirected)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} tracking-ref
@@ -137,26 +153,23 @@
   "Push `dir`'s local branch, which `checkout-pr!` checked out at `head`, to
    the branch of that name in the repository of `pr`, and nothing else,
    whatever git's config says. Returns whether git pushed, after printing
-   why when it did not. It pushes to the URL, not the remote: after a push
-   to a remote, git also moves any ref that its config maps the branch to.
+   why when it did not.
 
    It refuses when the local branch lost the commit of `head`, and when
    origin's branch is no longer at that commit, moved or deleted."
   [dir pr {:keys [branch commit]}]
   (let [ref  (branch-ref branch)
-        run  #(command/run-or-report dir (apply command/git %&))
         url  (when (no-configured-hook? dir) (push-url dir pr))
         tip  (when url (commit-at dir ref))
         sent (and tip
                   ;; The lease turns off git's own check of this.
                   (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" commit tip))
                       (display/print-error (messages/t :pr/push-without-head {:branch branch})))
-                  ;; Git has applied its rewrite rules to this URL already. This
-                  ;; one, the longest match, leaves it as it is.
-                  (run "-c" (str "url." url ".pushInsteadOf=" url) "push" "--no-recurse-submodules" "--no-follow-tags"
-                       (str "--force-with-lease=" ref ":" commit) url (str tip ":" ref)))]
+                  ;; A bare id could also name a branch.
+                  (push-to-url! dir url (str tip "^{commit}:" ref) {:ref ref :commit commit}))]
     (when sent
-      (run "update-ref" (tracking-ref branch) tip))
+      ;; Leaves a tracking ref that a fetch moved since.
+      (command/exits-zero? dir (command/git "update-ref" "--no-deref" (tracking-ref branch) tip commit)))
     (boolean sent)))
 
 (defn ^{:stratum 2} checkout-pr!

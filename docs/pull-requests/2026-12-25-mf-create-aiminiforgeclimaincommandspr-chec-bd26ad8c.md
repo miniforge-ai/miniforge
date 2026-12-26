@@ -33,22 +33,23 @@ hook.
 |------|--------|
 | `cli/main/commands/pr_checkout.clj` | `gh-pr-head`, `checkout-pr!` and `push!`. |
 | `cli/main/commands/pr_checkout/command.clj` | Runs git with hooks off, and gh, and prints their errors. |
-| `cli/messages/en-US.edn` | Seven messages. |
+| `cli/messages/en-US.edn` | Eight messages. |
 | `pr_checkout_fixture.clj`, `pr_checkout_integration_test.clj` | Tests against a real bare origin and a clone of it. |
 
 `gh-pr-head` asks gh once for the PR's branch, its commit, and whether it is a
 fork's. `checkout-pr!` fetches origin's branch and checks that it is at that commit.
 It then makes the local branch there, or moves the one that exists with
 `git merge --ff-only`, and sets its upstream. `push!` pushes that branch to origin's
-branch of the same name, by full name. It pushes to origin's URL: after a push to
-`origin` by name, git also moves any ref that the config maps the branch to, a local
-branch included.
+branch of the same name, by full name. It pushes to a remote that exists for that one
+command and has origin's URL: after a push to `origin` by name, git also moves any
+ref that the config maps the branch to, a local branch included.
 
 Both refuse, and say why, in these cases:
 
 1. The repository's own config defines a hook. Git 2.54 and later run those even
    with `core.hooksPath` off.
-2. A fetch or push URL of origin is not the PR's repository on github.com.
+2. A fetch or push URL of origin is not the PR's repository on github.com. `push!`
+   also refuses when a URL rule in the config would still send the push elsewhere.
 
 `checkout-pr!` also refuses a fork's PR, one whose head is not where origin's branch
 is, as for a branch made anew after a merge, and one when the local branch has a
@@ -92,7 +93,9 @@ The review changed these things in what Miniforge wrote:
 3. A hook in the operator's global git config still runs. That config is theirs, not
    the PR's, and `release/config-hooks-failure` leaves it alone everywhere.
 4. `git fetch` and `git push` use the operator's git credentials for origin, where
-   `gh pr checkout` could use gh's.
+   `gh pr checkout` could use gh's. When origin's URL holds a password, it is in the
+   push command's arguments. Git passes such a URL to its own `https` helper the same
+   way on every fetch and push.
 5. No test covers another fetch that runs during the checkout.
 6. When a file is in the way of the move, git leaves it alone and the command
    fails, but the PR's branch can by then be the one checked out.
@@ -104,9 +107,9 @@ The review changed these things in what Miniforge wrote:
 
 ## Testing Plan
 
-1. `pr_checkout_integration_test`: 17 tests, 146 assertions, pass under Babashka.
+1. `pr_checkout_integration_test`: 17 tests, 149 assertions, pass under Babashka.
    CI runs them on the JVM.
-2. Fifty-two breakages each fail a test. They include each refusal left out,
+2. Fifty-eight breakages each fail a test. They include each refusal left out,
    another host accepted, submodules entered, an ignored file overwritten, a branch
    reset or merged, a push without the lease or to the remote's name, replace refs
    and grafts obeyed, the inherited environment, and an error not printed.

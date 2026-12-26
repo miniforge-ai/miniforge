@@ -992,6 +992,7 @@
   :pr/checkout-head-elsewhere "PR #{n}'s head is not at {remote}'s branch {branch}. Nothing was checked out."
   :pr/checkout-diverged       "Local branch {branch} has commits PR #{n} does not have. It was left as it is."
   :pr/checkout-switched       "Another git command switched away from {branch} during the checkout."
+  :pr/push-redirected         "Nothing was pushed. A URL rule in git's config sends a push to the PR's repository elsewhere."
   :pr/push-without-head       "Nothing was pushed. Local branch {branch} no longer has the commit that was checked out."
 
   ;; ---------- `mf pr list` row format ----------
