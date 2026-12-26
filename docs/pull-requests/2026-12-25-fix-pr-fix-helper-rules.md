@@ -8,12 +8,12 @@
 
 ## Overview
 
-PR 5 of 27 that replace PR #2263. Its base is main. Adds `fix-helpers`, a library that says
-whether the fix loop may run with a git config entry set to a value, and `fix-helper-paths`, which says where the
-files a helper names are. A program key names a command git runs; its value is refused when it can run code from the
-PR's checkout. Nothing calls the library yet. PR 6
-(`fix/pr-fix-helper-files`) adds the programs git runs without a config key, and PR 9 (`fix/pr-fix-helper-wiring`)
-makes the fix loop's config check refuse what it names.
+PR 5 of 27 that replace PR #2263. Its base is main. Adds `fix-helpers`, a library that says whether the fix loop may
+run with a git config entry set to a value, `fix-helper-paths`, which says where the files a helper names are, and
+`fix-helper-rules`, which reads and checks the rules' data. A program key names a command git runs; its value is
+refused when it can run code from the PR's checkout. Nothing calls the library yet. PR 6 (`fix/pr-fix-helper-files`)
+adds the programs git runs without a config key, and PR 9 (`fix/pr-fix-helper-wiring`) makes the fix loop's config
+check refuse what it names.
 
 ## Motivation
 
@@ -29,17 +29,18 @@ added this check; this PR is its rule layer, split out to keep each PR under 600
 1. `config/pr-lifecycle/fix-helpers.edn` holds the data the rules treat as running code they cannot see: the
    interpreters and launchers (the shells sh, bash, dash, zsh, ksh, ksh93, mksh, oksh, ash, yash, posh, csh, tcsh and
    fish; busybox; python, pypy, micropython, jython, node, nodejs, deno, bun, perl, ruby, jruby, php, lua, luajit,
-   Rscript, pwsh, tclsh, wish, awk, sed, expect, osascript, java and go; and env, nice, nohup, timeout and
-   xargs), the code options (one dash with
-   `c`, `e`, `m`, `r`, `I`, `M`, `p`, `s`, `i`, `f`, `E` or `l` among its letters, and `--eval`, `--require`,
-   `--import`, `--loader`, `--experimental-loader`, `--print`, `--rcfile`, `--init-file`, `--interactive`, `--file`,
-   `--exec`, `--load`, `--include`), the stdin roots `/dev` and `/proc`, and the project runners, refused whatever
-   their arguments because they read their project's code or config from the directory they run in: bb, clojure, clj,
-   lein, npm, npx, yarn, pnpm, corepack, deno, bun, cargo, mvn, gradle, ant, sbt, rake, bundle, composer, mix, dotnet,
-   just, task, poetry, pipenv, uv, tox, nox, make and gmake. `-f` and `--file` name the program's file (awk, sed,
-   expect, php, Rscript), `-` included; `-l` and `--include` load a module or source file that lua and gawk look for
-   in the directory they run in. It also
-   holds git's config options, `-c`, `--config-env` and `--exec-path`, refused after a word that is git.
+   Rscript, pwsh, tclsh, wish, awk, sed, expect, osascript, java and go; and env, nice, nohup, timeout and xargs), the
+   code options (one dash with `c`, `e`, `m`, `r`, `I`, `M`, `p`, `s`, `i`, `f`, `E` or `l` among its letters, and
+   `--eval`, `--require`, `--import`, `--loader`, `--experimental-loader`, `--print`, `--rcfile`, `--init-file`,
+   `--interactive`, `--file`, `--exec`, `--load`, `--include`), the stdin roots `/dev` and `/proc`, and the project
+   runners, refused whatever their arguments because they read their project's code or config from the directory they
+   run in: bb, clojure, clj, lein, npm, npx, yarn, pnpm, corepack, deno, bun, cargo, mvn, gradle, ant, sbt, rake,
+   bundle, composer, mix, dotnet, just, task, poetry, pipenv, uv, tox, nox, make and gmake. `-f` and `--file` name the
+   program's file (awk, sed, expect, php, Rscript), `-` included; `-l` and `--include` load a module or source file
+   that lua and gawk look for in the directory they run in. It also holds git's config options, `-c`, `--config-env`
+   and `--exec-path`, refused after a word that is git. `fix-helper-rules` reads the file once (`helper-rules`) and
+   checks it against `HelperRules`, a malli schema (`checked-rules`): every key and no other, each list a vector of
+   non-blank strings. A file that does not fit throws, so no check runs with a part of the rules.
 2. Word rules (`fix-helpers`, Layer 0):
    1. `program-key?`: the keys that name a program. Filter `clean`, `smudge` and `process`; `core.sshCommand`,
       `core.askPass`, `core.fsmonitor`, `core.gitProxy`, `core.editor`, `core.pager`, `sequence.editor`, `pager.*`
@@ -69,7 +70,7 @@ added this check; this PR is its rule layer, split out to keep each PR under 600
       runs, and only when that is also the first file with its owner execute bit, which git's own lookup runs. A
       file both skip therefore does not hide a later one, and a name the two lookups would resolve to different
       files resolves to nothing. While PATH or the exec path is unsafe, no bare name resolves.
-4. Resolution (`fix-helpers`, Layer 1):
+4. Resolution (`fix-helpers`, `context` in Layer 0 and the rest in Layer 1):
    1. `context` reads the worktree's real path, its git dirs, the home directory, PATH and git's exec path. It sets
       `:unsafe-path?` when a PATH entry is empty or relative, which git and its helpers resolve in the worktree they
       run in, or is inside the worktree or a git dir (`inside?`), whether or not it exists, and `:unsafe-exec-path?`
@@ -122,18 +123,20 @@ added this check; this PR is its rule layer, split out to keep each PR under 600
    4. `test-programs-outside-the-checkout-are-accepted`: programs and scripts outside the checkout, a program whose
       `..` stays outside, a path outside joined to an option (`-i<path>`, `-oIdentityFile=~/...`), git with no config
       option, a blank value and a git boolean are accepted.
-   5. `test-an-unsafe-path-refuses-bare-names`: an empty, relative or in-worktree PATH entry refuses every bare name;
+   5. `test-the-rules-file-is-checked-against-its-schema`: the shipped rules load, and rules with a key left out, an
+      unknown key, a name list that is not a vector, or a blank name each throw.
+   6. `test-an-unsafe-path-refuses-bare-names`: an empty, relative or in-worktree PATH entry refuses every bare name;
       an absolute program is still accepted.
-   6. `test-a-file-the-path-lookup-skips-hides-nothing`: a file without execute permission, which the shell and git
+   7. `test-a-file-the-path-lookup-skips-hides-nothing`: a file without execute permission, which the shell and git
       skip, and a directory hide neither a later link into the worktree nor a later program, and a name the two
       lookups resolve to different files resolves to none. `test-git-reads-the-owner-execute-bit`: a file counts for
       git's lookup only with its owner execute bit.
 2. `fix-helpers-test` on the JVM, with `*warn-on-reflection*` on and no warning in `fix-helpers` or
-   `fix-helper-paths`: 7 tests, 248 assertions, no failures or errors. Six passes in one JVM, each even pass in reverse
-   order. The slowest test, `test-each-listed-rule-refuses-a-helper`, took 247 ms in the first pass, which includes
-   the namespace's first read of its rules and cold file-system calls, then 90, 88, 111, 67 and 61 ms, a median of 88
-   ms, on a shared host under load; no other test's later passes went over 83 ms. Under babashka: 7 tests, 248
-   assertions passed.
+   `fix-helper-paths`: 8 tests, 253 assertions, no failures or errors. Six passes in one JVM, each even pass in
+   reverse order. The slowest test, `test-each-listed-rule-refuses-a-helper`, took 127 ms in the first pass, which
+   includes the namespace's first read of its rules and cold file-system calls, then 150, 80, 133, 87 and 45 ms, a
+   median of 87 ms, on a shared host under load; no other test's later passes went over 69 ms. Under babashka: 8
+   tests, 253 assertions passed.
 3. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 40 mutants,
    all killed, run on this PR's first three commits, before its pre-push review fixes, which only add refusals, test
    vectors and the tests' names; the merge of main changes neither `fix_helpers.clj` nor its test: shell syntax not
@@ -156,8 +159,8 @@ added this check; this PR is its rule layer, split out to keep each PR under 600
    runner (HR2); an interpreter (HR3) or a code option letter (HR4) dropped from the rules; `<` not shell syntax
    (HR5); `gpg.program` (HR6) or a remote's `uploadpack` (HR7) not a program key; a push URL not an `ext::` transport
    (HR8); a script under the stdin roots by its real path not refused (HR9); `~user` taken as a relative path (HR10);
-   a directory on PATH taken as the program (HR11). After the security review and Copilot's first review, 44 mutants,
-   all killed, run under babashka on this PR's head, with the restored namespace's 7 tests and 248 assertions passing:
+   a directory on PATH taken as the program (HR11). After the security review and Copilot's first review, 49 mutants,
+   all killed, run under babashka on this PR's head, with the restored namespace's 8 tests and 253 assertions passing:
    HR1 to HR9 and HR11 again; a path checked as itself only, not as each path it passes through (SR1); `..`
    normalized before the walk (SR2); a program's path as written not checked (SR3); an interpreter's script checked
    by its real path only (SR4); a path word inside only when it exists (SR5); a PATH entry checked by its real path
@@ -168,7 +171,22 @@ added this check; this PR is its rule layer, split out to keep each PR under 600
    not project runners (CR1); the code option letters `l`, `f` or `E` (CR2) or the long options `file`, `exec`, `load`
    or `include` (CR3) dropped; hook commands not program keys (CR4), or only named ones (CR5); program keys (CR6),
    remote URL keys (CR7) or `ext::` insteadOf keys (CR8) matched without DOTALL; only the first interpreter checked
-   (CR9).
+   (CR9); the rules not checked against `HelperRules` (SC1), its map left open (SC2), the interpreters allowed any
+   value (SC3), blank names allowed (SC4), `:fix-helpers/git-options` optional (SC5).
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 630/600 reportable lines, 381 source and 249 test. The schema of fix-helpers.edn, which
+config-as-data requires of every config file and this PR adds the file, takes it past 600; split out, the file would
+land on main without one.
+
+1. The rules as first opened, 464 lines.
+2. The security review's fixes, 120: paths judged as written (`fix-helper-paths`), git's config options, and more
+   shells and runtimes.
+3. Copilot's first review, 9: every interpreter checked, hook commands, keys with a line separator, make as a project
+   runner, and more code options (most of that change is in the EDN, which the budget does not count).
+4. The schema, 37: `fix-helper-rules` (`HelperRules`, `checked-rules`, `helper-rules`, moved from `fix-helpers` so
+   that each file stays within three strata) and its test.
 
 ## Deployment Plan
 
