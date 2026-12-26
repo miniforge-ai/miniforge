@@ -229,6 +229,28 @@
                   :task/artifact {:code/files []}})]
     (is (not (re-find #"## Codex" prompt)))))
 
+(deftest ^{:stratum 0} build-review-prompt-renders-acceptance-criteria-before-code
+  (let [prompt-with (fn [criteria]
+                      (reviewer-prompts/build-review-prompt
+                        {:task/title "t"
+                         :task/scope ["src"]
+                         :task/artifact {:code/files []}
+                         :task/acceptance-criteria criteria}))]
+    (testing "given criteria → one bullet each, a later line indented, before the code"
+      (let [prompt (prompt-with ["The gate passes" "A new test\ncovers `a<b`"])]
+        (is (str/includes? prompt "## Acceptance Criteria"))
+        (is (str/includes? prompt "\n- The gate passes\n- A new test\n  covers `a<b`\n"))
+        (is (< (.indexOf ^String prompt "## Acceptance Criteria")
+               (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given a criterion written as a map, as some specs do → a bullet with all of it"
+      (is (str/includes? (prompt-with [{:criterion "It runs"}]) "\n- {:criterion \"It runs\"}\n")))
+    (testing "given a scope too → its section excepts an unmet criterion, only when there are criteria"
+      (is (str/includes? (prompt-with ["The gate passes"]) "criterion is the exception"))
+      (is (not (str/includes? (prompt-with nil) "criterion is the exception"))))
+    (testing "given none, blank ones or a scalar → no section"
+      (doseq [criteria [nil [] ["  "] [:all] 3]]
+        (is (not (str/includes? (prompt-with criteria) "## Acceptance Criteria")))))))
+
 (deftest ^{:stratum 0} build-review-prompt-renders-gate-warnings-before-code
   (let [prompt-with (fn [gate-warnings]
                       (reviewer-prompts/build-review-prompt

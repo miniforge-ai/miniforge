@@ -13,7 +13,8 @@
                      :check/foreign-pods-refused :check/host-access-refused
                      :check/privileges-refused :check/probes-and-hooks-refused
                      :check/runtime-class-refused :check/placement-refused
-                     :check/other-verbs-refused :check/named-grants-refused]
+                     :check/other-verbs-refused :check/named-grants-refused
+                     :check/other-principals-refused]
    :cluster-egress [:check/egress-confined :check/receipts-valid-and-unqualified
                     :check/cleanup-confirmed]})
 

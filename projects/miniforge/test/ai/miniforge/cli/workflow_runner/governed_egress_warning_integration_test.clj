@@ -40,6 +40,11 @@
 
 (def ^{:stratum 0} capsule "miniforge-task-abcd1234")
 
+(def ^{:stratum 0} capsule-executor
+  "The TaskExecutor `mf run --sandbox` prepares. The run only checks that
+   it is one and reads its type."
+  (reify dag/TaskExecutor (executor-type [_] :docker)))
+
 (defn ^{:stratum 0} acquiring-pipeline
   "A pipeline that runs the runner's environment step, as `run-pipeline`
    does before any phase, then completes."
@@ -71,7 +76,7 @@
                           #'dag/create-executor-registry identity
                           #'dag/select-executor (fn [registry & _] (if (contains? registry :worktree) :worktree :capsule))
                           #'dag/executor-type identity
-                          #'dag/prepare-runtime-executor! (constantly (dag/ok {:executor :capsule}))
+                          #'dag/prepare-runtime-executor! (constantly (dag/ok {:executor capsule-executor}))
                           #'dag/acquire-environment! (partial acquire-open-capsule capsule)
                           #'dag/release-environment! (constantly (dag/ok {}))}
                          {:spec {:spec/title "t" :spec/workflow-type :quick-fix}

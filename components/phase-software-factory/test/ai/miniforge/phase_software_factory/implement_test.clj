@@ -110,7 +110,7 @@
 (deftest ^{:stratum 0} default-config-test
   (testing "implement phase has correct default configuration"
     (is (= :implementer (:agent implement/default-config)))
-    (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
+    (is (= [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
     (is (= 3 (get-in implement/default-config [:budget :iterations])))
@@ -126,24 +126,12 @@
     (is (= ["restored-head"]
            (#'impl-context/task-base-refs {:execution/environment-metadata {:base-sha "restored-head"}})))))
 
-(deftest ^{:stratum 0} capsule-file-reads-use-the-capsule-checkout-test
-  (testing "scope files are read from the capsule's checkout, not the host worktree path"
-    (let [seen (atom [])
-          ctx  {:execution/execute-fn (fn [_executor _env-id _cmd opts]
-                                        (swap! seen conj (:workdir opts))
-                                        {:data {:stdout "x" :exit-code 0}})
-                :execution/executor ::capsule
-                :execution/environment-id "env-1"
-                :execution/capsule-workdir "/workspace"}]
-      (#'impl-context/resolve-existing-files ctx {} "/host/worktrees/task-1" ["src/a.clj"])
-      (is (= ["/workspace"] (distinct @seen))))))
-
 (deftest ^{:stratum 0} phase-defaults-registration-test
   (testing "implement phase defaults are registered"
     (let [defaults (phase/phase-defaults :implement)]
       (is (some? defaults))
       (is (= :implementer (:agent defaults)))
-      (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
+      (is (= [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-include-resume-merge-base-ranges-test
   (testing "resumed workspaces diff from the original spec base to restored HEAD"
@@ -185,71 +173,6 @@
   [_]
   (response/error "No files written to environment"
                   {:data {:code :curator/no-files-written}}))
-
-;; Capsule File Loading
-(deftest ^{:stratum 0} load-files-from-capsule-reads-via-execute-fn-test
-  (testing "load-files-from-capsule reads files via execute-fn"
-    (let [execute-fn (fn [_executor _env-id cmd _opts]
-                       (cond
-                         (= cmd "cat '/workspace/src/core.clj'")
-                         {:data {:stdout "(ns core)" :exit-code 0}}
-
-                         (= cmd "cat '/workspace/src/util.clj'")
-                         {:data {:stdout "(ns util)" :exit-code 0}}
-
-                         :else
-                         {:data {:stdout "" :exit-code 1}}))
-          result (#'impl-context/load-files-from-capsule
-                  execute-fn :mock-executor :mock-env-id "/workspace"
-                  ["src/core.clj" "src/util.clj"])]
-      (is (= 2 (count result)))
-      (is (= "src/core.clj" (:path (first result))))
-      (is (= "(ns core)" (:content (first result))))
-      (is (= "(ns util)" (:content (second result)))))))
-
-(deftest ^{:stratum 0} load-files-from-capsule-skips-missing-files-test
-  (testing "load-files-from-capsule skips files that don't exist in capsule"
-    (let [execute-fn (fn [_executor _env-id cmd _opts]
-                       (if (= cmd "cat '/workspace/src/exists.clj'")
-                         {:data {:stdout "(ns exists)" :exit-code 0}}
-                         {:data {:stdout "" :exit-code 1}}))
-          result (#'impl-context/load-files-from-capsule
-                  execute-fn :mock-executor :mock-env-id "/workspace"
-                  ["src/exists.clj" "src/missing.clj"])]
-      (is (= 1 (count result)))
-      (is (= "src/exists.clj" (:path (first result)))))))
-
-(deftest ^{:stratum 0} load-files-from-capsule-returns-nil-for-empty-scope-test
-  (testing "load-files-from-capsule returns nil when no files in scope"
-    (is (nil? (#'impl-context/load-files-from-capsule
-               (fn [& _] nil) :x :y "/w" [])))))
-
-(deftest ^{:stratum 0} load-files-from-capsule-shell-metacharacters-test
-  (testing "load-files-from-capsule shell-quotes paths with spaces, $, and embedded single quotes"
-    (let [captured-cmds (atom [])
-          execute-fn (fn [_executor _env-id cmd _opts]
-                       (swap! captured-cmds conj cmd)
-                       {:data {:stdout "content" :exit-code 0}})
-          _ (#'impl-context/load-files-from-capsule
-             execute-fn :mock-executor :mock-env-id "/w"
-             ["src/my file.clj" "src/$var.clj" "src/it's.clj"])]
-      (is (= "cat '/w/src/my file.clj'" (nth @captured-cmds 0)))
-      (is (= "cat '/w/src/$var.clj'" (nth @captured-cmds 1)))
-      (is (= "cat '/w/src/it'\"'\"'s.clj'" (nth @captured-cmds 2))))))
-
-(deftest ^{:stratum 0} resolve-existing-files-uses-capsule-in-governed-mode-test
-  (testing "resolve-existing-files prefers capsule path when execute-fn is on context"
-    (let [capsule-called (atom false)
-          execute-fn (fn [_executor _env-id _cmd _opts]
-                       (reset! capsule-called true)
-                       {:data {:stdout "(ns capsule)" :exit-code 0}})
-          ctx {:execution/execute-fn execute-fn
-               :execution/executor :mock
-               :execution/environment-id :mock-env}
-          result (#'impl-context/resolve-existing-files
-                  ctx nil "/workspace" ["src/a.clj"])]
-      (is @capsule-called "Should have called execute-fn")
-      (is (= 1 (count result))))))
 
 ;------------------------------------------------------------------------------ Rate-limit classifier (2026-04-17 widening)
 ;; Tests for `implement-result/rate-limit-in-result?`.
@@ -1237,6 +1160,11 @@
                       (assoc dag-task-input :task/acceptance-criteria criterion))
           {:keys [task]} (implement/build-implement-task ctx)]
       (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
+  (testing "given a run with no DAG tasks → the prompt shows the spec's criteria"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :acceptance-criteria]
+                        ["The spec's criterion"])
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) "- The spec's criterion"))))
   (testing "given an input with neither, empty ones (a DAG task's default
             criteria are []), or a hand-written plan's scalars → neither
             key, and no throw"

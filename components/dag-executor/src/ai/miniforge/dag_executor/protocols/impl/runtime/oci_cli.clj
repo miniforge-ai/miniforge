@@ -43,8 +43,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
     :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
-    :refer [bootstrap-workspace! recorded-remote remote-credential-env with-git-credentials
-            workspace-exec-fn workspace-opts]]
+    :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
+            with-git-credentials workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
             exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
@@ -104,7 +104,10 @@
 
   (available? [_this]
     (try
-      (result/ok (descriptor/runtime-info descriptor))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (if-let [deadline-ms (:deadline-ms config)]
+                   (descriptor/runtime-info descriptor deadline-ms)
+                   (descriptor/runtime-info descriptor)))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 
@@ -210,14 +213,16 @@
   (execute! [_this environment-id command opts]
     (try
       ;; The credential lookup runs within the call's deadline, and the
-      ;; command gets what is left of it.
-      (let [started (System/nanoTime)
-            until (exec-deadline started opts)]
-        (exec-in-container descriptor environment-id command
-                           (with-git-credentials
-                             opts (delay (remote-credential-env descriptor git-remotes environment-id until))
-                             (delay (container-git-count descriptor environment-id until)))
-                           started))
+      ;; command gets what is left of it. A refused token fails the command.
+      (let [started  (System/nanoTime)
+            until    (exec-deadline started opts)
+            cred-env (delay (remote-credential-env descriptor git-remotes environment-id until))]
+        (or (refused-credential (:git-credentials? opts) cred-env)
+            (exec-in-container descriptor environment-id command
+                               (with-git-credentials
+                                 opts cred-env
+                                 (delay (container-git-count descriptor environment-id until)))
+                               started)))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
@@ -279,14 +284,16 @@
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
-      (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id))))
+      (or (refused-credential (get opts :push? true) cred-env)
+          (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id)))))
 
   (restore-workspace! [_this environment-id opts]
     (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
-      (workspace/git-restore! exec! (workspace-opts opts git-remotes environment-id)))))
+      (or (refused-credential true cred-env)
+          (workspace/git-restore! exec! (workspace-opts opts git-remotes environment-id))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

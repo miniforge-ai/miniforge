@@ -44,6 +44,7 @@
    [ai.miniforge.gate.policy-pack.demotion :as demotion]
    [ai.miniforge.gate.policy-pack.placement :as placement]
    [babashka.fs :as fs]
+   [clojure.set :as set]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -63,22 +64,29 @@
   "True when judge FINDING has a line of its file that the file's edited
    lines in SCOPE leave out, and no place the file holds its quote
    (`placement/quote-spans`) is on one of them: a finding that quotes the
-   change is about it, wherever it is cited. A finding in a file SCOPE does
-   not cover, or on no line of the file (none, 0, or past the last), cannot
-   be placed and is not outside."
-  [scope finding]
-  (let [{:keys [edited line-count line-texts]} (get scope (:file finding))
-        line (:line finding)]
+   change is about it, wherever it is cited. A quote the file holds only
+   with an end inside a longer token counts as quoting the change where it
+   is on an edited line that is also one of the file's PARTIAL-LINES, a key
+   of its scope. A finding in a file SCOPE does not cover, or on no line of
+   the file (none, 0, or past the last), cannot be placed and is not
+   outside."
+  [scope partial-lines finding]
+  (let [{:keys [edited line-count line-texts] :as file-lines} (get scope (:file finding))
+        line  (:line finding)
+        whole (some-> line-texts (placement/quote-spans finding))
+        [spans changed] (if (seq whole)
+                          [whole edited]
+                          [(some-> line-texts (placement/quote-spans finding {:inside-tokens? true}))
+                           (set/intersection edited (get file-lines partial-lines))])]
     (boolean (and edited (pos-int? line) (<= line line-count)
                   (not (contains? edited line))
-                  (not-any? (partial placement/span-covers? edited)
-                            (some-> line-texts (placement/quote-spans finding)))))))
+                  (not-any? (partial placement/span-covers? changed) spans)))))
 
 (defn- ^{:stratum 0} pre-existing?
   "True when judge FINDING has a positive line, the file holds the code it
    quotes, and its line and every place the file holds that code
-   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone,
-   with nothing removed beside them. The places of a quote the judge cut
+   (`placement/quote-spans`) are on lines its diff in SCOPE leaves alone
+   (`git-change/touched-lines`). The places of a quote the judge cut
    short or left code out of take in the code it left out
    (`placement/quote-spans`), so a change there keeps the finding. A line
    past the file's last says nothing of where the finding is, so there the
@@ -168,13 +176,15 @@
    line it quotes (`placed`): findings outside the change, then, when
    FINDING-SCOPE demotes them, findings the change left as the base had
    them (`pre-existing?`), are demoted to :warn copies whose messages say
-   so (`demotion/demote`)."
+   so (`demotion/demote`). A quote that ends inside a longer token is about
+   the change on the lines its diff touches in the forms it edits, or, when
+   FINDING-SCOPE keeps the base's findings, on any line of such a form."
   [scope finding-scope {:keys [violation] :as entry}]
   (let [placed-entry  (assoc-in entry [:violation :violations]
                                 (mapv (partial placed scope) (:violations violation)))
-        outside       (partial outside-change? scope)
-        pre-existing  (partial pre-existing? scope)
-        demote-base?  (:demote-pre-existing? finding-scope)]
+        demote-base?  (:demote-pre-existing? finding-scope)
+        outside       (partial outside-change? scope (if demote-base? :touched :edited))
+        pre-existing  (partial pre-existing? scope)]
     (mapcat #(if (and demote-base? (demotion/acting-judge-entry? %))
                (demotion/demote % pre-existing :policy-pack/pre-existing)
                [%])
