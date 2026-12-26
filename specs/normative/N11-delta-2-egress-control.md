@@ -1698,8 +1698,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin; and `ready?`
-  and `evidence` read its stdout. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`)
-  create a capsule's
+  and `evidence` read its stdout. `topology` (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
+  network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
+  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but their tests requires either
+  namespace. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
   (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
@@ -1729,15 +1731,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `:base-url-env` names the base-URL override. No backend declares §5.2's credential hosts. Only the `:claude`
   backend's `:gateway` map declares auth header names and an upstream, for the model gateway (§5.8.1).
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
-  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, only
-  `:network-modes/isolated` is declared, for Podman, with its `:isolated-network-create` options and its
-  `:isolated-network-qualified` facts: rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44,
-  kernel 7.0.9-205.fc44.aarch64. `:network-modes/internal` and `:network-attach` are not declared. No acquisition
-  checks required capabilities before `acquire-environment!` yet: `check-isolated` (`oci_cli/network.clj`) checks
-  the capability and the facts, and nothing but its tests calls it. `descriptor/capable?` is used for the
-  `:rootless` finding in `plan_security.clj` and in `check-isolated`. Podman's `:flags` also hold the gateway
-  sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs` run flags and its `:private-tmpfs-options` (§5.8.4), which
-  only `sidecar-run-args` reads.
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, Podman
+  declares two: `:network-modes/isolated`, with its `:isolated-network-create` options and its
+  `:isolated-network-qualified` facts (rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44, kernel
+  7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
+  No acquisition checks required capabilities before `acquire-environment!` yet: `check-isolated`
+  (`oci_cli/network.clj`) checks the isolated capability and its facts, and `check-capabilities`
+  (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs; nothing but their tests calls
+  them. `descriptor/capable?` is used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
+  `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
+  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
+  gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
