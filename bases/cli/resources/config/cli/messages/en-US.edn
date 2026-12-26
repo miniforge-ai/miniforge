@@ -624,8 +624,10 @@
   ;; PR Policy-Respond (N13 §2.5 Comment Response Agent — deterministic path)
   :pr/policy-respond-usage "pr policy-respond: requires <pr-url>"
   :pr/policy-respond-bad-url "pr policy-respond: failed to parse <pr-url>"
-  :pr/policy-respond-checkout "pr policy-respond: gh pr checkout #{n}"
-  :pr/policy-respond-checkout-failed "pr policy-respond: gh pr checkout #{n} failed"
+  :pr/policy-respond-fork-refused "Refused: PR #{n} comes from a fork, and pr policy-respond pushes its fixes to a branch of this repository. Nothing was checked out."
+  :pr/policy-respond-fork-unknown "Refused: gh could not tell whether PR #{n} comes from a fork, and pr policy-respond does not run on a fork's PR. Nothing was checked out."
+  :pr/policy-respond-checkout "pr policy-respond: checking out PR #{n}"
+  :pr/policy-respond-checkout-failed "pr policy-respond: failed to check out PR #{n}"
   :pr/policy-respond-on-branch "pr policy-respond: on branch {branch}"
   :pr/policy-respond-fetch-failed "pr policy-respond: failed to fetch comments for PR #{n}"
   :pr/policy-respond-summary "pr policy-respond: PR #{n} — applied={applied} failed={failed} escalated={escalated} skipped={skipped} commit={commit}"
