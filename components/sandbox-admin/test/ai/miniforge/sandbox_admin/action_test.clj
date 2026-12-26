@@ -194,6 +194,18 @@
         (is (browser/shows? page "belongs to another account") uri)))
     (is (= sent (count (browser/changes store))))))
 
+(deftest ^{:stratum 0} a-wrong-answer-does-not-bring-back-a-withdrawn-action
+  (let [[store app] (browser/opened samples/environment)
+        forms (into {} (for [[verb extra] {"destroy" {:confirmName "wrong"} "preview" {:lifetimeMinutes 0}}
+                             :let [uri (str "/environments/env-1/" verb)]]
+                         [uri (merge (browser/hidden-fields (browser/visit app uri)) extra)]))]
+    (swap! store assoc-in [:environments "env-1" :actions] ["reset"])
+    (doseq [[uri fields] forms
+            :let [page (browser/send! app uri fields)]]
+      (is (= 403 (:status page)) uri)
+      (is (not (browser/shows? page "<form")) uri))
+    (is (empty? (browser/changes store)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} evidence-is-shown-and-never-assumed
@@ -212,3 +224,8 @@
   (let [[_ app] (browser/opened (env-with :actions ["clone"]))]
     (is (not (browser/shows? (browser/visit app "/environments/env-1") "Reset data")))
     (is (= 403 (:status (browser/visit app "/environments/env-1/reset"))))))
+
+(deftest ^{:stratum 1} a-check-with-blank-evidence-is-refused
+  (doseq [blank ["" " " "\u00a0"]
+          :let [[_ app] (browser/opened (env-with :checks [{:scope "data" :check "schema" :status "pass" :evidenceRef blank}]))]]
+    (is (= 502 (:status (browser/visit app "/environments/env-1"))) (pr-str blank))))

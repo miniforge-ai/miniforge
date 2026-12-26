@@ -60,10 +60,10 @@
     (is (browser/shows? (review) "Empty dataset"))))
 
 (deftest ^{:stratum 0} a-plan-the-portal-cannot-describe-is-refused
-  (doseq [path [[:isolation :requested] [:egress] [:access] [:data :kind]]
+  (doseq [[path value] (assoc (zipmap [[:isolation :requested] [:egress] [:access] [:data :kind]] (repeat "something-new")) [:services] [])
           :let [[store app] (browser/opened)
                 form (browser/hidden-fields (browser/visit app "/catalog"))]]
-    (swap! store assoc-in (into [:plan] path) "something-new")
+    (swap! store assoc-in (into [:plan] path) value)
     (is (= 502 (:status (browser/send! app "/plans" form))) path)))
 
 (deftest ^{:stratum 0} a-form-returns-exactly-what-it-was-given
@@ -159,20 +159,20 @@
 (deftest ^{:stratum 1} a-lost-reply-is-only-retried-by-its-own-caller
   (let [[store app] (browser/opened)
         fields (reviewed-plan app)
-        sign-in! (fn [id token] (swap! store #(-> % (assoc :csrf-token token) (assoc-in [:capabilities :operator :id] id))))
+        sign-in! (fn [tenant id token] (swap! store #(-> % (assoc :csrf-token token) (assoc-in [:capabilities :tenant :id] tenant) (assoc-in [:capabilities :operator :id] id))))
         again! #(browser/send! app "/environments" (browser/hidden-fields %))]
     (swap! store assoc :lost-reply true)
     (let [lost (browser/send! app "/environments" fields)]
       (swap! store dissoc :lost-reply)
-      (doseq [token ["token-1" "token-2"]]
-        (sign-in! "u-bob" token)
+      (doseq [token ["token-1" "token-2"] [tenant id] [["t-1" "u-bob"] ["t-2" "u-ada"]]]
+        (sign-in! tenant id token)
         (let [other (again! lost)]
           (is (= 403 (:status other)))
           (is (browser/shows? other "belongs to another account"))
           (is (not (browser/shows? other "Send again")))))
       (swap! store assoc :status 503)
       (is (= 403 (:status (let [down (again! lost)] (swap! store dissoc :status) (again! down)))) "an outage does not hand it over")
-      (sign-in! "u-ada" "token-3")
+      (sign-in! "t-1" "u-ada" "token-3")
       (is (= 303 (:status (again! (again! lost)))))
       (is (= 1 (count (:operations @store)))))))
 

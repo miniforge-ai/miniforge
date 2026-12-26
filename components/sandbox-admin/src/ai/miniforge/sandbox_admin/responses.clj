@@ -68,7 +68,7 @@
   [:map
    [:planRef schema/Reference] [:planDigest schema/Digest] [:project schema/Named] [:definition :string] [:definitionVersion :string]
    [:sourceRevision [:string {:min 1}]] [:access [:= "private"]]
-   [:services [:vector [:map [:name :string] [:artifact :string]]]]
+   [:services [:vector {:min 1} [:map [:name :string] [:artifact :string]]]]
    [:data ResolvedData]
    [:isolation [:map [:requested [:enum "shared-kernel" "dedicated-kernel"]] [:available :boolean]]]
    [:limits schema/Limits] [:lifetimeSeconds pos-int?] [:egress [:enum "none" "restricted"]] [:preview :boolean] [:cost schema/Cost]])
@@ -89,7 +89,7 @@
     [:services [:vector [:map [:name :string] [:status :string]]]]
     [:verification :string]
     [:checks {:optional true}
-     [:vector [:map [:scope :string] [:check :string] [:status :string] [:evidenceRef {:optional true} [:string {:min 1}]] [:missingReason {:optional true} :string]]]]
+     [:vector [:map [:scope schema/Text] [:check schema/Text] [:status :string] [:evidenceRef {:optional true} schema/Text] [:missingReason {:optional true} schema/Text]]]]
     [:data schema/Data]
     [:previews [:vector [:map [:previewId schema/Reference] [:status :string] [:expiresAt schema/Time]
                          [:url {:optional true} :string]]]]

@@ -32,6 +32,11 @@
 (defn- ^{:stratum 0} confirmation [context env verb hidden]
   {:status (if (:error context) 400 200) :body (operations/confirm context verb env hidden)})
 
+(defn- ^{:stratum 0} refusal
+  "Why `verb` cannot be confirmed for `env` now, or nil."
+  [env verb]
+  (or (client/problem env) (when-not (contains? (:actions env) verb) :problem/forbidden)))
+
 (defn ^{:stratum 0} listing [{:keys [session query] :as context} _]
   (answers/shown context (client/environments session (:cursor (request/accepted [:map [:cursor {:optional true} schema/Reference]] query)))
          environments/listing))
@@ -62,8 +67,7 @@
   (let [env (client/environment session id)
         preview (some #{(:preview query)} (map :previewId (:previews env)))]
     (cond
-      (client/problem env) (answers/problem context (client/problem env))
-      (not (contains? (:actions env) verb)) (answers/problem context :problem/forbidden)
+      (refusal env verb) (answers/problem context (refusal env verb))
       (and (= "revoke-preview" verb) (nil? preview)) (answers/problem context :problem/not-found)
       :else (confirmation context env verb (cond-> (actions/reviewed verb env (new-key) (:max preview-minutes))
                                              (= "revoke-preview" verb) (assoc :previewId preview))))))
@@ -74,7 +78,7 @@
   [{:keys [session form preview-minutes] :as context} {:keys [id verb]}]
   (if-let [error (actions/input-error verb form)]
     (let [env (client/environment session id)]
-      (if-let [kind (client/problem env)]
+      (if-let [kind (refusal env verb)]
         (answers/problem context kind)
         (confirmation (assoc context :error error) env verb
                       (cond-> (dissoc form :csrf :confirmName :lifetimeMinutes)
