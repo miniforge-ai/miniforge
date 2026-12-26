@@ -31,8 +31,9 @@
   16)
 
 (def ^{:private true :stratum 0} token
+  ;; Match EDN Character/isWhitespace plus comma at all three token boundaries.
   ;; Match strings and comments as units so their contents cannot change depth.
-  #"\G(?:[\s,]++|;[^\r\n]*+|\"(?:[^\"\\]++|\\[\s\S])*+\"|[\[\]{}]|:[^\s,;\"\[\]{}()@^'~\\#\x60:]++|-?(?:0|[1-9][0-9]{0,15})(?=$|[\s,;}\]]))")
+  #"\G(?:[\p{javaWhitespace},]++|;[^\r\n]*+|\"(?:[^\"\\]++|\\[\s\S])*+\"|[\[\]{}]|:[^\p{javaWhitespace},;\"\[\]{}()@^'~\\#\x60:]++|-?(?:0|[1-9][0-9]{0,15})(?=$|[\p{javaWhitespace},;}\]]))")
 
 (defn- ^{:stratum 0} fits? [limit text]
   (and (pos-int? limit) (string? text) (<= (count text) limit)

@@ -85,3 +85,12 @@
     (is (anomaly/anomaly? (definition/read-definition limits bad))))
   (let [quoted (str/replace sample ":id" ":description \"#_1 [[;]]\" :id")]
     (is (= "#_1 [[;]]" (get-in (definition/read-definition limits quoted) [:definition :description])))))
+
+(deftest ^{:stratum 0} numeric-boundaries-match-the-edn-reader
+  (doseq [space ["\u2003" "\u001C" "\u3000" "\t" ","]]
+    (let [read-seed (fn [n]
+                      (definition/read-definition limits
+                                                  (str/replace sample ":seed 4281" (str ":seed" space n space))))]
+      (doseq [bad ["0x10" "010" "1e2" "5N"]]
+        (is (anomaly/anomaly? (read-seed bad))))
+      (is (= golden (:digest (read-seed "4281")))))))
