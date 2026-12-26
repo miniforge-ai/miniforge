@@ -26,6 +26,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.pr-lifecycle.controller :as controller]
+   [ai.miniforge.pr-lifecycle.controller-state :as state]
    [ai.miniforge.pr-lifecycle.controller-config :as controller-config]
    [ai.miniforge.pr-lifecycle.merge :as merge]
    [ai.miniforge.pr-lifecycle.messages :as messages]
@@ -89,7 +90,7 @@
 (defn ^{:stratum 0} transition-error-data
   "Return anomaly data for an invalid controller status transition."
   [controller target-status]
-  (let [result (controller/update-status! controller target-status)]
+  (let [result (state/update-status! controller target-status)]
     (when (anomaly/anomaly? result)
       (:anomaly/data result))))
 
@@ -236,7 +237,7 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (is (= :creating-pr (controller/update-status! ctrl :creating-pr))))))
+      (is (= :creating-pr (state/update-status! ctrl :creating-pr))))))
 
 (deftest ^{:stratum 1} update-status-updates-timestamp-test
   (testing "update-status! updates the :updated-at timestamp"
@@ -248,7 +249,7 @@
       (swap! ctrl assoc :updated-at
              (java.util.Date. (- (System/currentTimeMillis) 1000)))
       (let [before-ts (:updated-at @ctrl)]
-        (controller/update-status! ctrl :monitoring-ci)
+        (state/update-status! ctrl :monitoring-ci)
         (let [after-ts (:updated-at @ctrl)]
           (is (not= before-ts after-ts))
           (is (.after ^java.util.Date after-ts ^java.util.Date before-ts)))))))
@@ -260,20 +261,20 @@
                  :worktree-path "/tmp")]
       (is (= :pending (:status @ctrl)))
 
-      (controller/update-status! ctrl :creating-pr)
+      (state/update-status! ctrl :creating-pr)
       (is (= :creating-pr (:status @ctrl)))
 
-      (controller/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :monitoring-ci)
       (is (= :monitoring-ci (:status @ctrl)))
 
-      (controller/update-status! ctrl :monitoring-review)
+      (state/update-status! ctrl :monitoring-review)
       (is (= :monitoring-review (:status @ctrl)))
 
-      (controller/update-status! ctrl :ready-to-merge)
+      (state/update-status! ctrl :ready-to-merge)
       (is (= :ready-to-merge (:status @ctrl)))
 
       ;; The controller uses :merging internally via attempt-merge!
-      (controller/update-status! ctrl :merged)
+      (state/update-status! ctrl :merged)
       (is (= :merged (:status @ctrl))))))
 
 (deftest ^{:stratum 1} state-machine-ci-failure-fix-loop-test
@@ -283,29 +284,29 @@
                  :worktree-path "/tmp")]
       (is (= :pending (:status @ctrl)))
 
-      (controller/update-status! ctrl :creating-pr)
+      (state/update-status! ctrl :creating-pr)
       (is (= :creating-pr (:status @ctrl)))
 
-      (controller/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :monitoring-ci)
       (is (= :monitoring-ci (:status @ctrl)))
 
       ;; CI failure triggers fix
-      (controller/update-status! ctrl :fixing)
+      (state/update-status! ctrl :fixing)
       (is (= :fixing (:status @ctrl)))
 
       ;; Fix pushed, back to CI monitoring
-      (controller/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :monitoring-ci)
       (is (= :monitoring-ci (:status @ctrl)))
 
       ;; CI passes, move to review
-      (controller/update-status! ctrl :monitoring-review)
+      (state/update-status! ctrl :monitoring-review)
       (is (= :monitoring-review (:status @ctrl)))
 
       ;; Review approved, merge
-      (controller/update-status! ctrl :ready-to-merge)
+      (state/update-status! ctrl :ready-to-merge)
       (is (= :ready-to-merge (:status @ctrl)))
 
-      (controller/update-status! ctrl :merged)
+      (state/update-status! ctrl :merged)
       (is (= :merged (:status @ctrl))))))
 
 (deftest ^{:stratum 1} state-machine-review-changes-requested-loop-test
@@ -313,25 +314,25 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/update-status! ctrl :creating-pr)
-      (controller/update-status! ctrl :monitoring-ci)
-      (controller/update-status! ctrl :monitoring-review)
+      (state/update-status! ctrl :creating-pr)
+      (state/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :monitoring-review)
 
       ;; Reviewer requests changes -> fix loop
-      (controller/update-status! ctrl :fixing)
+      (state/update-status! ctrl :fixing)
       (is (= :fixing (:status @ctrl)))
 
       ;; Fix pushed, re-run CI
-      (controller/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :monitoring-ci)
       (is (= :monitoring-ci (:status @ctrl)))
 
       ;; CI passes, back to review
-      (controller/update-status! ctrl :monitoring-review)
+      (state/update-status! ctrl :monitoring-review)
       (is (= :monitoring-review (:status @ctrl)))
 
       ;; Approved this time
-      (controller/update-status! ctrl :ready-to-merge)
-      (controller/update-status! ctrl :merged)
+      (state/update-status! ctrl :ready-to-merge)
+      (state/update-status! ctrl :merged)
       (is (= :merged (:status @ctrl))))))
 
 (deftest ^{:stratum 1} state-machine-failure-terminal-test
@@ -339,8 +340,8 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/update-status! ctrl :monitoring-ci)
-      (controller/update-status! ctrl :failed)
+      (state/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :failed)
       (is (= :failed (:status @ctrl))))))
 
 ;------------------------------------------------------------------------------ Invalid / Unexpected State Transitions
@@ -358,7 +359,7 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")
-          _ (controller/update-status! ctrl :monitoring-ci)
+          _ (state/update-status! ctrl :monitoring-ci)
           error-data (transition-error-data ctrl :pending)]
       (is (= :invalid-transition (:error error-data)))
       (is (= :monitoring-ci (:status @ctrl)))
@@ -370,11 +371,11 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/update-status! ctrl :creating-pr)
-      (controller/update-status! ctrl :monitoring-ci)
-      (controller/update-status! ctrl :monitoring-review)
-      (controller/update-status! ctrl :ready-to-merge)
-      (controller/update-status! ctrl :merged)
+      (state/update-status! ctrl :creating-pr)
+      (state/update-status! ctrl :monitoring-ci)
+      (state/update-status! ctrl :monitoring-review)
+      (state/update-status! ctrl :ready-to-merge)
+      (state/update-status! ctrl :merged)
       (let [error-data (transition-error-data ctrl :monitoring-ci)]
         (is (= :terminal-state (:error error-data)))
         (is (= :merged (:status @ctrl)))))))
@@ -384,7 +385,7 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/update-status! ctrl :failed)
+      (state/update-status! ctrl :failed)
       (let [error-data (transition-error-data ctrl :creating-pr)]
         (is (= :terminal-state (:error error-data)))
         (is (= :failed (:status @ctrl)))))))
@@ -394,8 +395,8 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/update-status! ctrl :monitoring-ci)
-      (is (= :monitoring-ci (controller/update-status! ctrl :monitoring-ci)))
+      (state/update-status! ctrl :monitoring-ci)
+      (is (= :monitoring-ci (state/update-status! ctrl :monitoring-ci)))
       (is (= :monitoring-ci (:status @ctrl))))))
 
 ;------------------------------------------------------------------------------ add-history! Function
@@ -404,7 +405,7 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/add-history! ctrl :pr-created {:pr-id 42})
+      (state/add-history! ctrl :pr-created {:pr-id 42})
       (is (= 1 (count (:history @ctrl))))
       (let [event (first (:history @ctrl))]
         (is (= :pr-created (:type event)))
@@ -416,16 +417,16 @@
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (is (nil? (controller/add-history! ctrl :test-event {}))))))
+      (is (nil? (state/add-history! ctrl :test-event {}))))))
 
 (deftest ^{:stratum 1} add-history-preserves-order-test
   (testing "add-history! preserves chronological order"
     (let [ctrl (controller/create-controller
                  "dag" "run" "task" test-task
                  :worktree-path "/tmp")]
-      (controller/add-history! ctrl :first {:n 1})
-      (controller/add-history! ctrl :second {:n 2})
-      (controller/add-history! ctrl :third {:n 3})
+      (state/add-history! ctrl :first {:n 1})
+      (state/add-history! ctrl :second {:n 2})
+      (state/add-history! ctrl :third {:n 3})
       (is (= [:first :second :third]
              (mapv :type (:history @ctrl)))))))
 
@@ -634,7 +635,7 @@
   (testing "fail-controller! sets :failed status and returns a DAG error"
     (let [ctrl (make-controller)]
       (is (= :pending (:status @ctrl)))
-      (let [result (controller/fail-controller! ctrl :some-error "boom")]
+      (let [result (state/fail-controller! ctrl :some-error "boom")]
         (is (= :failed (:status @ctrl)))
         (is (dag/err? result))
         (is (= :some-error (get-in result [:error :code])))))))
