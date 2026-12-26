@@ -62,8 +62,12 @@ same name from another acquisition stays.
       and nothing in it is secret. A file missing from the classpath is `:egress/gateway-program-missing`, before
       any directory exists. A throw while the directory is filled removes it and propagates. The directory's name
       records the ownership id. The configuration is printed with fixed printer settings, as `secret-bytes` is.
+      The JDK creates the directory owner-only, and each path's mode is set before its directory's, so the
+      directory opens to others last, once nothing in it is writable by them.
    3. `release!`: finds the sidecar by its name and the ownership label together, reads the evidence lines from
-      its stdout and removes it, both by its id, then removes each network through `network/remove-network!`. It
+      its stdout and removes it, both by its full id (`ps --no-trunc`), then removes each network through
+      `network/remove-network!`. A runtime resolves an exact name before a short id, so a short id that is also
+      another container's name would reach that container. It
       deletes the program directory only when the directory's name records the same ownership id. Another
       acquisition's sidecar, networks and directory stay, and its evidence is not read. Every step runs even when
       one before it fails. When there is no owned sidecar, or `logs` fails, the result carries
@@ -99,7 +103,7 @@ same name from another acquisition stays.
 1. `gateway-sidecar-test`, against a fake runtime CLI that keeps what it creates with its labels:
    1. The program directory holds the files and the configuration, with the modes above, and the configuration
       reads back whole under a caller's `*print-length*` and `*print-level*` of 1. A missing file is refused,
-      naming it.
+      naming it. The directory stays owner-only until every path in it has its mode, and its own is set last.
    2. `start!` creates the network with the route metric and the label, then runs exactly the argv
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory.
@@ -116,7 +120,8 @@ same name from another acquisition stays.
       its message and the record under `:release-record`, and still runs no runtime command.
    6. A record with another ownership id, or with one that starts this one's, removes nothing, keeps the
       directory and reads no logs. A network that cannot be removed fails release, and the sidecar and the
-      directory still go.
+      directory still go. With another container named the sidecar's short id, release removes the sidecar and
+      leaves the other.
    7. A `logs` that fails during release with exit 1, the timeout's exit code or the capture limit's gives the
       matching reason under `:evidence/model-gateway-unavailable`, still removes the sidecar, the network and
       the directory, and copies none of the runtime's stderr. A record with no owned sidecar gives

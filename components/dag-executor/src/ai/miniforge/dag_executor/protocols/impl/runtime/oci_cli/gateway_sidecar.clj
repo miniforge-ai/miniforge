@@ -99,9 +99,11 @@
 
 (defn ^{:stratum 0} owned-sidecars
   "`{:ids [...]}`: the containers named `sidecar` that carry `attempt`'s
-   label, by id, or nil when the runtime cannot list them."
+   label, by full id, or nil when the runtime cannot list them. The ids are
+   not truncated, since a runtime resolves a short id that is also another
+   container's name to that container."
   [descriptor sidecar attempt]
-  (let [listed (run-runtime-timed default-release-timeout-ms descriptor "ps" "-a" "-q"
+  (let [listed (run-runtime-timed default-release-timeout-ms descriptor "ps" "-a" "-q" "--no-trunc"
                                   "--filter" (str "label=" attempt-label "=" attempt)
                                   "--filter" (str "name=^" sidecar "$"))]
     (when (zero? (:exit listed))
@@ -182,7 +184,10 @@
    classpath, before any directory exists. A throw while the directory is
    filled removes it and propagates (`cleanup/after-failure!`). The
    directory's name starts with `program-dir-prefix` of `attempt`, and
-   `config` is printed whatever the caller's printer bindings are."
+   `config` is printed whatever the caller's printer bindings are. The JDK
+   creates the directory owner-only, and each path's mode is set before
+   its directory's, so the directory opens to others last, once nothing in
+   it is writable by them."
   [files config attempt]
   (if-let [missing (first (remove io/resource files))]
     (failed :egress/gateway-program-missing :gateway/program-missing {:file missing})
@@ -196,7 +201,7 @@
               (binding [*print-length* nil *print-level* nil *print-dup* false *print-readably* true
                         *print-meta* false *print-namespace-maps* false]
                 (pr-str config)))
-        (doseq [^File f (file-seq dir)]
+        (doseq [^File f (reverse (file-seq dir))]
           (session-files/set-mode! (.toPath f) (if (.isDirectory f) "rwxr-xr-x" "rw-r--r--")))
         (result/ok {:dir (str dir)})
         (catch Object _

@@ -74,6 +74,14 @@
   [path]
   (PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))))
 
+(defn- ^{:stratum 0} program-root
+  "The program directory with name prefix `prefix` that `path` is in, or is."
+  [prefix path]
+  (->> (iterate #(.getParentFile ^java.io.File %) (io/file (str path)))
+       (take-while some?)
+       (filter #(sidecar/owned-dir? % prefix))
+       first))
+
 (defn- ^{:stratum 0} staged-dir
   "The program directory the sidecar's `run` mounted, from `rt`'s calls."
   [rt]
@@ -214,6 +222,24 @@
                                               (throw (java.io.IOException. "FAKE chmod")))]
         (is (thrown-with-msg? java.io.IOException #"FAKE chmod" (sidecar/stage-program! program-files {} attempt))))
       (is (not (.exists (io/file @made)))))))
+
+(deftest ^{:stratum 1} test-the-program-directory-opens-to-others-only-after-its-contents
+  ;; With a umask such as 000, the copied files and the directories under
+  ;; the root are writable by all until their modes are set.
+  (testing "given nested program files → the directory stays owner-only until every path in it has its mode, and opens last"
+    (let [prefix (sidecar/program-dir-prefix attempt)
+          calls  (atom [])
+          real   session-files/set-mode!
+          r      (with-redefs [session-files/set-mode! (fn [path m]
+                                                         (swap! calls conj [(str path) (mode (program-root prefix path))])
+                                                         (real path m))]
+                   (sidecar/stage-program! program-files {} attempt))
+          dir    (get-in r [:data :dir])]
+      (try
+        (is (result/ok? r))
+        (is (= dir (first (last @calls))) "the directory's own mode is set last")
+        (is (every? #(= "rwx------" (second %)) @calls) "no path's mode is set after the directory opens")
+        (finally (some-> dir session-files/delete-tree!))))))
 
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
   (let [limits (atom [])
@@ -377,6 +403,25 @@
             "the failure keeps the evidence, which no later release can read")
         (is (empty? @(:sidecars rt)))
         (is (not (.exists (io/file (:program-dir record)))))))))
+
+(deftest ^{:stratum 2} test-release-names-the-sidecar-by-its-full-id
+  ;; A runtime resolves an exact name before a short id, so a short id that
+  ;; is also another container's name reaches that container.
+  (testing "given another container named the sidecar's short id → release removes the sidecar and leaves the other"
+    (let [rt     (fake-runtime {})
+          record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+          short  #(subs % 0 (min 12 (count %)))
+          other  (short (str (:sidecar record) "-id"))
+          rt2    (assoc rt :timed (let [f (:timed rt)]
+                                    (fn [ms d & args]
+                                      (let [r (apply f ms d args)]
+                                        (if (and (= "ps" (first args)) (not-any? #{"--no-trunc"} args))
+                                          (update r :out #(apply str (map (fn [l] (str (short l) "\n")) (str/split-lines %))))
+                                          r)))))]
+      (swap! (:sidecars rt) assoc other "another-label")
+      (let [r (with-runtime rt2 #(sidecar/release! podman record))]
+        (is (result/ok? r))
+        (is (= {other "another-label"} @(:sidecars rt)))))))
 
 (deftest ^{:stratum 2} test-unreadable-evidence-is-marked-missing-and-release-still-removes-everything
   ;; The runner fails past its capture limit with the output-limit exit
