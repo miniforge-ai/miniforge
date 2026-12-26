@@ -127,23 +127,31 @@
     (when (or (= git-dir-count (count lines)) (not (in-repository? root)))
       (mapv #(landing (.resolve root ^String %)) (cons ".git" lines)))))
 
-(defn- ^{:stratum 1} config-names
-  "The names `reached`, a canonical path, has under the policy's config
-   paths in `root`. Each of those paths, in any letter case, and each entry
-   of one that is a directory, is followed (`landing`): when it leads to
-   `reached`, its name is one, and when it leads to a directory above, its
-   name with the rest of `reached` after it is. With `.claude` a link to
-   `shared`, `shared/settings.json` is also `.claude/settings.json`, whether
-   or not the file exists."
-  [root reached]
-  (let [paths   (:paths @policy)
+(defn- ^{:stratum 1} linked-config?
+  "True when one of the policy's config paths in `root` leads to `reached`,
+   a canonical path, by a name a protected pattern matches. Each of those
+   paths, in any letter case, and each entry of one that is a directory, is
+   followed (`landing`); when that leads to `reached` or to a directory
+   above it, the name is its own with the rest of `reached` after it. With
+   `.claude` a link to `shared`, `shared/settings.json` is also
+   `.claude/settings.json`, whether or not the file exists. A directory
+   whose own name a pattern matches is protected whole, so entries are
+   followed all the way down in it, each directory in the worktree once."
+  [^Path root reached]
+  (let [{:keys [patterns paths]} @policy
         lower   #(.toLowerCase ^String % java.util.Locale/ROOT)
         entries (fn [dir] (map #(.getName ^File %) (.listFiles (io/file (str root) dir))))
-        config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) (entries ""))))]
-    (for [p     (concat config (mapcat (fn [dir] (map #(str dir "/" %) (entries dir))) config))
-          :let  [tail (below (landing (io/file (str root) p)) reached)]
-          :when tail]
-      (if (= "" tail) p (str p "/" tail)))))
+        config  (distinct (concat paths (filter (comp (set (map lower paths)) lower) (entries ""))))
+        top?    (set config)
+        match?  (fn [p] (some #(re-find % p) patterns))]
+    (loop [todo config, seen #{}]
+      (when-let [[p & more] (seq todo)]
+        (let [end   (landing (io/file (str root) p))
+              tail  (below end reached)
+              down? (or (top? p) (and (match? p) (not (seen end)) (.startsWith end root)))]
+          (or (and tail (match? (if (= "" tail) p (str p "/" tail))))
+              (recur (into more (when down? (map #(str p "/" %) (entries p))))
+                     (cond-> seen down? (conj end)))))))))
 
 (defn- ^{:stratum 1} protected-name?
   "True when `rel`, a path relative to the worktree, has a `.git` component
@@ -169,8 +177,8 @@
     (boolean
      (or (nil? dirs)
          (nil? inside)
-         (some protected-name? (concat (keep identity [(below (given root) (given target)) inside])
-                                       (config-names root-c reached)))
+         (some protected-name? (keep identity [(below (given root) (given target)) inside]))
+         (linked-config? root-c reached)
          (some #(.startsWith ^Path reached ^Path %) dirs)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

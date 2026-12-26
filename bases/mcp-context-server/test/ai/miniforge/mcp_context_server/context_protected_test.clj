@@ -143,6 +143,13 @@
     (link! ".codex" "made-later")
     (is (refused? (context-write "made-later/config.toml")))
     (is (not (:isError (context-write "made-later/notes.md")))))
+  (testing "given links below the session directory, a loop among them → a file one leads to is refused"
+    (link! ".miniforge-session/sub/loop" "..")
+    (link! ".miniforge-session/sub/more" (str (file "repo" "kept")))
+    (link! "kept/settings.json" "../cfg/session.json")
+    (is (refused? (context-write "cfg/session.json")))
+    (is (refused? (context-write "kept/other.json")))
+    (is (not (:isError (context-write "cfg/notes.md")))))
   (testing "given a dangling link out of the worktree → refused, and nothing made there"
     (link! "out.txt" (str (file "outside.txt")))
     (is (refused? (context-write "out.txt")))
