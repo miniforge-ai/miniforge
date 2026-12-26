@@ -384,11 +384,11 @@ at startup.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 718 of 600 lines; the last 233 fix two review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: 720 of 600 lines; the last 235 fix two review findings in this PR's own change.
 
-1. `bb pr-budget` counts 718 reportable lines. Before the two later
+1. `bb pr-budget` counts 720 reportable lines. Before the two later
    review threads the PR had 485.
-2. The 233 lines are the check at load of what an earlier phase cached
+2. The 235 lines are the check at load of what an earlier phase cached
    and the tool policy's refusal of the cache file (Changes in Detail,
    items 5.2 and 5.4), with their tests in the context server, the agent
    and projects/miniforge, and the implementer prompt's re-read rule
