@@ -29,9 +29,10 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.phase-software-factory.implement :as implement]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
-   [ai.miniforge.release-executor.interface :as release-executor])
+   [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.workflow.isolation-support :as isolation])
   (:import
-   (java.nio.file Files)
+   (java.nio.file Files LinkOption)
    (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,14 +44,14 @@
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "context-source" (make-array FileAttribute 0))))
 
-(defn- ^{:stratum 0} delete-tree! [dir]
-  (doseq [f (reverse (file-seq (io/file dir)))]
-    (io/delete-file f true)))
-
 (defn- ^{:stratum 0} git!
   "git with ARGS in DIR, with `release-executor/local-git-env`: a git hook
    that runs the test exports GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE,
-   and a git that inherits them acts on the hook's repository."
+   and a git that inherits them acts on the hook's repository. Each
+   repository is made with `init --template=`, so no template is copied:
+   a developer's init.templateDir can hold a link, and deleting the tree
+   (`isolation/delete-tree!`, which deletes a link as a link) never
+   reaches its target."
   [dir & args]
   (let [{:keys [exit out err]} (apply shell/sh "git" "-c" "core.hooksPath=/dev/null"
                                       "-c" "user.name=Test" "-c" "user.email=test@example.com"
@@ -79,6 +80,11 @@
       (let [{:keys [exit out]} (shell/sh "sh" "-c" command
                                          :dir workdir :env (release-executor/local-git-env))]
         {:ok? true :data {:exit-code exit :stdout out}}))))
+
+(defn- ^{:stratum 0} link?
+  "True when PATH is a symbolic link."
+  [path]
+  (Files/isSymbolicLink (.toPath (io/file path))))
 
 (defn- ^{:stratum 0} governed-ctx
   [worktree-path capsule-workdir execute-fn]
@@ -115,20 +121,20 @@
       (doseq [root [dir capsule-dir] [file text] {"a.clj" "(ns a)" "b.clj" "(ns b)"}]
         (io/make-parents (io/file root "src" file))
         (spit (io/file root "src" file) text))
-      (git! dir "init" "-q")
+      (git! dir "init" "-q" "--template=")
       (git! dir "add" ".")
       (git! dir "commit" "-q" "-m" "host")
       (f {:path dir :sha (git! dir "rev-parse" "HEAD") :capsule-dir capsule-dir})
       (finally
-        (delete-tree! dir)
-        (delete-tree! capsule-dir)))))
+        (isolation/delete-tree! dir)
+        (isolation/delete-tree! capsule-dir)))))
 
 (deftest ^{:stratum 1} test-a-capsule-s-config-and-index-flags-do-not-hide-a-change
   (let [dir (temp-dir)]
     (try
       (io/make-parents (io/file dir "src" "a.clj"))
       (spit (io/file dir "src" "a.clj") "(ns a)")
-      (git! dir "init" "-q")
+      (git! dir "init" "-q" "--template=")
       (git! dir "add" ".")
       (git! dir "commit" "-q" "-m" "capsule")
       (let [target {:execute-fn (capsule nil) :executor ::capsule :env-id "capsule-env" :workdir dir}]
@@ -145,9 +151,85 @@
           (spit (io/file dir "src" "a.clj") "(ns a) ;; changed")
           (is (nil? (impl-context/capsule-head target)))))
       (finally
-        (delete-tree! dir)))))
+        (isolation/delete-tree! dir)))))
+
+(deftest ^{:stratum 1} test-a-capsule-probe-runs-no-index-hook
+  (let [dir    (temp-dir)
+        hooks  (temp-dir)
+        marker (io/file hooks "ran")
+        hook   (io/file hooks "post-index-change")]
+    (try
+      (io/make-parents (io/file dir "src" "a.clj"))
+      (spit (io/file dir "src" "a.clj") "(ns a)")
+      (git! dir "init" "-q" "--template=")
+      (git! dir "add" ".")
+      (git! dir "commit" "-q" "-m" "capsule")
+      (git! dir "config" "core.hooksPath" hooks)
+      (spit hook (str "#!/bin/sh\ntouch '" marker "'\n"))
+      (.setExecutable hook true)
+      ;; An mtime the index did not record: status refreshes the entry.
+      (.setLastModified (io/file dir "src" "a.clj") (- (System/currentTimeMillis) 100000))
+      (testing "given a capsule checkout whose index status would refresh, with a
+                post-index-change hook → its commit, and the hook does not run"
+        (is (= (git! dir "rev-parse" "HEAD")
+               (impl-context/capsule-head {:execute-fn (capsule nil) :executor ::capsule
+                                           :env-id "capsule-env" :workdir dir})))
+        (is (not (.exists marker))))
+      (finally
+        (isolation/delete-tree! dir)
+        (isolation/delete-tree! hooks)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-fixture-copies-no-template-and-deletes-a-link-as-a-link
+  (let [root     (temp-dir)
+        outside  (io/file root "outside")
+        kept     (io/file outside "kept.clj")
+        template (io/file root "template")
+        config   (io/file root "gitconfig")
+        env      (release-executor/local-git-env)
+        seen     (atom nil)
+        link!    #(Files/createSymbolicLink (.toPath (io/file %1)) (.toPath outside) (make-array FileAttribute 0))]
+    (try
+      (.mkdirs outside)
+      (.mkdirs template)
+      (spit kept "(ns kept)")
+      (link! (io/file template "hooks"))
+      (spit config (str "[init]\n\ttemplateDir = " template "\n"))
+      (with-redefs [release-executor/local-git-env (constantly (assoc env "GIT_CONFIG_GLOBAL" (str config)))]
+        (with-host-worktree
+          (fn [{:keys [path capsule-dir]}]
+            (link! (io/file capsule-dir "outside"))
+            (reset! seen {:path path :capsule-dir capsule-dir
+                          :hooks-link? (link? (io/file path ".git" "hooks"))}))))
+      (testing "given a global init.templateDir whose hooks is a link → the repository holds no link"
+        (is (false? (:hooks-link? @seen))))
+      (testing "given a link in the capsule checkout to a directory outside it →
+                the link and both trees are deleted, and the file out there is kept"
+        (is (.exists kept))
+        (is (not (Files/exists (.toPath (io/file (:capsule-dir @seen) "outside"))
+                               (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
+        (is (not (.exists (io/file (:path @seen)))))
+        (is (not (.exists (io/file (:capsule-dir @seen))))))
+      (finally
+        (isolation/delete-tree! root)))))
+
+(deftest ^{:stratum 2} test-a-host-replacement-ref-gives-no-commit
+  (with-host-worktree
+    (fn [{:keys [path sha]}]
+      (let [other (git! path "commit-tree" "-m" "other" (str sha "^{tree}"))]
+        (testing "given a replacement ref for the checked-out commit → none, and its
+                  commit again once the ref is gone"
+          (git! path "replace" sha other)
+          (is (nil? (impl-context/host-head path)))
+          (git! path "replace" "-d" sha)
+          (is (= sha (impl-context/host-head path))))
+        (testing "given GIT_REPLACE_REF_BASE naming another namespace that holds a
+                  ref → none; without it that ref is not a replacement"
+          (git! path "update-ref" (str "refs/other/" sha) other)
+          (is (= sha (impl-context/host-head path)))
+          (with-redefs [impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" "refs/other/"})]
+            (is (nil? (impl-context/host-head path)))))))))
 
 (deftest ^{:stratum 2} test-the-host-worktree-s-commit-is-read-from-git
   (with-host-worktree
@@ -156,6 +238,13 @@
         (is (= sha (impl-context/host-head path))))
       (testing "given an untracked file, which the pack never reads → its commit still"
         (spit (io/file path "notes.txt") "scratch")
+        (is (= sha (impl-context/host-head path))))
+      (testing "given core.fileMode=false and a tracked file's executable bit
+                changed → none, and its commit again once the bit is back"
+        (git! path "config" "core.fileMode" "false")
+        (.setExecutable (io/file path "src" "b.clj") true)
+        (is (nil? (impl-context/host-head path)))
+        (.setExecutable (io/file path "src" "b.clj") false)
         (is (= sha (impl-context/host-head path))))
       (testing "given a tracked file changed after checkout → none"
         (spit (io/file path "src" "b.clj") "(ns b) ;; changed")
@@ -169,13 +258,13 @@
       (testing "given a directory that is not a repository → none"
         (let [dir (temp-dir)]
           (try (is (nil? (impl-context/host-head dir)))
-               (finally (delete-tree! dir)))))
+               (finally (isolation/delete-tree! dir)))))
       (testing "given a repository with no commit, whose status names the
                 commit `(initial)` → none"
         (let [dir (temp-dir)]
-          (try (git! dir "init" "-q")
+          (try (git! dir "init" "-q" "--template=")
                (is (nil? (impl-context/host-head dir)))
-               (finally (delete-tree! dir))))))))
+               (finally (isolation/delete-tree! dir))))))))
 
 (deftest ^{:stratum 2} test-a-governed-chain-gets-the-host-pack-only-at-the-capsule-s-bytes
   (with-host-worktree

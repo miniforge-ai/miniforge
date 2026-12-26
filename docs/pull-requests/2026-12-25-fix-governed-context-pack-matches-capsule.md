@@ -67,22 +67,25 @@ checked against the capsule file by file before it is used.
       `# branch.oid` line, or nil when it lists any entry, names no commit (`(initial)`, or no such line), or git
       failed. One command gives both the commit and whether the checkout is clean, so a commit between two probes
       cannot pair one commit with another's status. `git-command` (layer 0) gives the command line that runs git
-      with given arguments, each quoted, in a capsule.
+      with given arguments, each quoted, in a capsule, after `--no-optional-locks` and `--no-replace-objects`
+      (item 6).
    5. `capsule-head` (layer 1): first `git ls-files -v` with `checkout/index-args`. An entry marked skip-worktree
       or assume-unchanged (`checkout/hides-file?`), whose edits status does not list, gives no commit, and so does
       a listing that fails. Then `clean-commit` of `git status` with `checkout/status-args`, whose options keep the
       capsule's config, `status.showUntrackedFiles` included, from hiding a change. An untracked file is an entry:
       a capsule with uncommitted changes holds more than its commit.
-   6. `host-head` (layer 1): the same index check, then `clean-commit` of the status in the host worktree, with
+   6. `host-head` (layer 1): the same index check, then a check for replacement refs (item 6), then
+      `clean-commit` of the status in the host worktree with `host-status-args`: `checkout/status-args` with
       `--untracked-files=no`. The pack's map counts lines in tracked files the pack does not hold, so a changed
       tracked file counts whether or not the pack holds it. The repository index lists HEAD's tree
       (`repo-index/build-index`), so an untracked file never reaches the pack and does not count.
    7. `pack-paths` (layer 0): the files whose contents a context pack holds, its files and its search results'
       files.
-   8. `pack-matches-capsule?` (layer 1): runs `git hash-object --no-filters -- <paths>` once on the host and once in
-      the capsule, and compares the output. `--no-filters` gives the ids of the bytes on disk on each side, whatever
-      either side's checkout filters did. A pack with no files matches. A failure on either side, a missing file
-      included, does not.
+   8. `pack-matches-capsule?` (layer 1): runs `git hash-object --no-filters -- <paths>` in the capsule, through
+      `git-command`, and then on the host, and compares the output. `--no-filters` gives the ids of the bytes on
+      disk on each side, whatever either side's checkout filters did. A pack with no files matches. A failure on
+      either side, a missing file included, does not. The host is hashed only once the capsule gave its ids, so a
+      capsule that failed adds no host deadline.
    9. `context-source` (layer 2): `:worktree` for a run `capsule-checkout/capsule-target` gives no capsule for (a
       local run, whose worktree is its workspace), without running git. In governed mode, `:worktree` when both heads
       are known and equal, else `:capsule`. A commit either side cannot read counts as not equal, and the host is
@@ -115,6 +118,35 @@ checked against the capsule file by file before it is used.
    `hides-file?`, which `verified-tree?` checks a DAG landing with. `dag_one_task.clj` and its callers are unchanged.
    The stratum autofix labelled its three definitions layer 0.
 
+6. After Copilot's review of 3a25f33c39 (review 6516556496):
+   1. The capsule probes run git with `--no-optional-locks` (thread PRRT_kwDOQ8eOgc7JKi01). It is git's form of
+      `GIT_OPTIONAL_LOCKS=0`, which host git already sets, and keeps `status` from writing the refreshed index.
+      Writing it runs a `post-index-change` hook, which an earlier implement round can install in the capsule's
+      checkout, and the hook could change the checkout after status read it clean. The option needs git 2.15 or
+      later. The task images build from the bundled Dockerfiles; read from the local images, `task-runner`
+      (Alpine 3.19) has git 2.43.7 and `task-runner-clojure` has 2.53.0.
+   2. `host-status-args` (layer 0) is `checkout/status-args` with `--untracked-files=normal` replaced by `=no`
+      (thread PRRT_kwDOQ8eOgc7JKi1C). The host's status then passes `-c core.fileMode=true` and
+      `--ignore-submodules=none`, as the capsule's does, so a config that hides a file mode change or a submodule
+      at another commit does not read as clean.
+   3. `pack-matches-capsule?` hashes on the host only after the capsule gave its ids (thread
+      PRRT_kwDOQ8eOgc7JKi1O).
+   4. Replacement refs (thread PRRT_kwDOQ8eOgc7JKi1r). A `refs/replace` ref makes git read another commit's
+      objects for an id. The capsule probes pass `--no-replace-objects`; the capsule's files are read from its
+      checkout, not through objects. On the host, `host-head` gives no commit when the repository has a
+      replacement ref in the namespace `repo-index`'s git reads: `replace-ref-base` (layer 0) is the inherited
+      `GIT_REPLACE_REF_BASE`, as git reads it, else `refs/replace/`, from `process-env` (layer 0), this process's
+      environment. A `for-each-ref --count=1` that lists one, or fails, counts as a change. The host probe is not
+      pinned with `--no-replace-objects`: repo-index's `ls-tree HEAD` resolves replacements, so a pinned status
+      could read clean at a commit whose tree repo-index then reads from the replacement. Pinning repo-index, and
+      clearing all the repository variables in its git (thread PRRT_kwDOQ8eOgc7JKi0j), is a separate repo-index
+      PR, since both gaps are on main.
+   5. The integration test's repositories are made with `git init --template=` and deleted with
+      `isolation-support/delete-tree!`, which deletes a link as a link (thread PRRT_kwDOQ8eOgc7JKi0H). Its own
+      `delete-tree!`, a `file-seq` walk, entered a linked directory, and `git init` copied the developer's
+      `init.templateDir`, which can hold one, as `2026-10-04-fix-isolation-fixture-symlink-delete.md` records for
+      the isolation fixture.
+
 A governed run whose host worktree and capsule are at different commits has no repository map in implement. A
 context pack built inside the capsule is the follow-up that restores it.
 
@@ -138,7 +170,8 @@ branch comes first.
       logs nothing. A later pass that recorded `:worktree`, with the capsule now at another commit, logs a second
       warning and records `:capsule`.
    4. `host-head` runs git through a stub of `run-bounded`: with the env `release-executor/local-git-env` gives,
-      stubbed to a marker, `GIT_OPTIONAL_LOCKS=0` in its extra env, `-c core.fsmonitor=false` before `status`, and
+      stubbed to a marker, `GIT_OPTIONAL_LOCKS=0` in its extra env, `-c core.fsmonitor=false` first, a status with
+      `-c core.fileMode=true`, `--ignore-submodules=none` and `--untracked-files=no`, and
       `:implement/host-git-timeout-ms`. `clean-commit` gives a clean status's commit, and nil for a listed entry,
       `(initial)`, no `# branch.oid` line, empty output and nil.
    5. An A → B chain: the host worktree at the host's commit, the capsule at task A's. `:capsule`, no host pack is
@@ -157,9 +190,9 @@ branch comes first.
        `:capsule` and no pack; a recorded `:capsule` with both sides now clean at one commit gives `:worktree` and a
        built pack; a recorded `:worktree` with the capsule's file bytes changed gives `:capsule`.
    12. A host worktree at the capsule's commit whose file hashes differently: the pack is built and not used,
-       `:capsule`, no map, and the capsule ran `git hash-object --no-filters -- 'src/a.clj'`. A hash-object that
-       fails on the host, in the capsule, or on both is no match. A pack that could not be built: `:capsule`, no
-       map.
+       `:capsule`, no map, and the capsule ran `git hash-object --no-filters -- 'src/a.clj'` after the capsule
+       options. A hash-object that fails on the host, in the capsule, or on both is no match. A capsule whose
+       hash-object fails: the host is not hashed. A pack that could not be built: `:capsule`, no map.
    13. A run with an execute-fn but no governed mode, whose files `capsule-checkout/capsule-target` reads from the
        host: `:worktree`, its pack used, and no git in the capsule.
    14. An interrupt, as the cause of an ex-info from the capsule exec or from the host's `run-bounded`, propagates
@@ -167,6 +200,10 @@ branch comes first.
        `run-bounded` ended at an interrupt, and a host git `run-bounded` stopped at its deadline with the flag set
        during its cleanup. A `StackOverflowError` from either propagates. An ordinary exception from the host's git
        gives nil.
+   15. A host whose ref listing shows a replacement ref, or fails: `:capsule`. `replace-ref-base` gives
+       `GIT_REPLACE_REF_BASE` when set, else `refs/replace/`.
+   16. Every capsule git a probe runs, `ls-files`, `status` and `hash-object`, starts with
+       `git '--no-optional-locks' '--no-replace-objects'`.
 2. JVM, `components/phase-software-factory`, new `implement_probes_config_test`: the shipped
    `implement-probes.edn` is the value loaded, both deadlines positive whole numbers. Deadlines of 1 are taken. For
    each key, the other set: missing, 0, -1, 1.5, a string and nil are refused.
@@ -177,9 +214,11 @@ branch comes first.
    given commit, and runs every other command, `git hash-object` and the capsule reader's script included, with
    `sh -c` in that checkout. With no commit given, it runs status and ls-files there too. Each test spawns git and
    sh several times, so it sits with the project's tests.
-   1. `host-head` reads the repository's commit, still with an untracked file added. It gives nil after a tracked
-      file is changed, for a tracked file marked assume-unchanged and changed, for a directory that is not a
-      repository, and for a repository with no commit, whose status names the commit `(initial)`.
+   1. `host-head` reads the repository's commit, still with an untracked file added. It gives nil with
+      `core.fileMode=false` set and a tracked file's executable bit changed, and the commit again once the bit is
+      back. It gives nil after a tracked file is changed, for a tracked file marked assume-unchanged and changed,
+      for a directory that is not a repository, and for a repository with no commit, whose status names the
+      commit `(initial)`.
    2. Through `build-implement-task` with the real `host-head`, context pack and capsule hash: the capsule at the
       host's commit with the same bytes gives the host pack's map; after the capsule's src/a.clj changes while its
       status still reads clean, the pack is built and not used; the capsule at task A's commit gives no host pack
@@ -188,6 +227,15 @@ branch comes first.
    3. A capsule repository run through the fake with no commit: `capsule-head` gives its commit when clean, and nil
       with `status.showUntrackedFiles=no` set and an untracked file, and for a file marked skip-worktree and
       changed.
+   4. A capsule repository whose index a status would refresh, an mtime the index did not record, with a
+      `post-index-change` hook through `core.hooksPath`: `capsule-head` gives its commit and the hook does not run.
+   5. The fixture, under a global config (`GIT_CONFIG_GLOBAL`) whose `init.templateDir` holds `hooks` as a link to
+      an outside directory: the host repository's `.git/hooks` is not a link. With a link in the capsule checkout
+      to that directory, the fixture deletes the link and both trees, and the file in the outside directory is
+      kept.
+   6. `host-head` gives nil with a `refs/replace` ref for the checked-out commit, and the commit again once it is
+      deleted. A ref under `refs/other/` is not a replacement; with `GIT_REPLACE_REF_BASE=refs/other/` in
+      `process-env`, it gives nil.
 4. Mutants, each run against the three namespaces:
    1. Use the host pack without the byte check.
    2. Keep `:worktree` when no pack was built.
@@ -222,6 +270,14 @@ branch comes first.
    31. A host index listing that fails read as clean.
    32. The capsule's status run without `checkout/status-args`.
    33. The host probed when the capsule gives no commit.
+   34. Optional locks taken by the capsule probes.
+   35. Replacements read by the capsule probes.
+   36. The host status without `host-status-args`, as before this round.
+   37. The host hashed after the capsule's hash failed.
+   38. `GIT_REPLACE_REF_BASE` ignored.
+   39. No replacement ref check on the host.
+   40. The fixture's `git init` copies the template.
+   41. The fixture deletes with a `file-seq` walk.
 5. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test`,
    `capsule_checkout_shell_integration_test` and `implement_round_files_test`, from #3486.
@@ -236,7 +292,12 @@ On the tree merged with main c9aa09b48a:
    the fastest of three runs in one JVM. The integration tests take 252 ms and 631 ms, which is why
    they are in `projects/miniforge`.
 2. With the nine other namespaces: 143 tests, 616 assertions, no failure.
-3. Each mutant fails tests, out of the new tests:
+3. After Copilot's review of 3a25f33c39, on 3a25f33c39 with this round's changes: all 45
+   `components/phase-software-factory` test namespaces and the integration namespace, 429 tests, 2290 assertions,
+   no failure. The new namespaces now hold 17, 6 and 2 tests. The component tests take 0.1–4.5 ms each, the
+   fastest of three runs in one JVM; the integration tests take 90–645 ms and spawn git.
+4. Each mutant fails tests, out of the new tests. Mutants 1–33 ran on the tree merged with main c9aa09b48a, 34–41
+   on this round's tree:
    1. Use the host pack without the byte check: 7 failures.
    2. Keep `:worktree` when no pack was built: 4 failures.
    3. Host git inherits the environment: 1 failure.
@@ -270,9 +331,19 @@ On the tree merged with main c9aa09b48a:
    31. A host index listing that fails read as clean: 1 failure.
    32. The capsule's status run without `checkout/status-args`: 2 failures.
    33. The host probed when the capsule gives no commit: 1 failure.
-4. `poly check`: no error.
-5. stratum-lint check, then `--fix` on a copy: no finding; the test files keep the layout the fix gives them.
-   clj-kondo: no error or warning. The pre-commit hook passed on each commit.
+   34. Optional locks taken by the capsule probes: 3 failures, the real index hook's test among them.
+   35. Replacements read by the capsule probes: 2 failures.
+   36. The host status without `host-status-args`: 3 failures, the real executable bit's test among them.
+   37. The host hashed after the capsule's hash failed: 1 failure.
+   38. `GIT_REPLACE_REF_BASE` ignored: 2 failures.
+   39. No replacement ref check on the host: 4 failures.
+   40. The fixture's `git init` copies the template: 1 failure.
+   41. The fixture deletes with a `file-seq` walk: 1 failure.
+5. `poly check`: no error; warning 207, model-gateway unused in the miniforge project, is main's.
+6. stratum-lint (`bb lint:stratum-files`): no finding. Its autofix put this round's two new component tests in
+   layer 1. An earlier draft kept the capsule options in a separate definition, which made `context-source` the
+   file's fourth layer (SL003); they are written in `git-command` instead. clj-kondo: no error or warning. The
+   pre-commit hook passed on each commit.
 
 ## Deployment Plan
 
@@ -286,7 +357,7 @@ unchanged and runs no extra git.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 767 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 925 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -296,7 +367,11 @@ commit and cleanliness (5059295092), slingshot declared (5059295102), the source
 e475fba2bf: optional locks off for host git (5059848616), the interrupt after a host deadline (5059848634), the
 capsule status's untracked files (5059848649), index entries that hide a change (5059848667), no host probe when
 the capsule gives no commit (5059848673), and the integration test's git environment (5059848687). The merge with
-main after #3486 removed this PR's cache handling.
+main after #3486 removed this PR's cache handling. Then its findings on 3a25f33c39, 158 lines with their tests, most
+of them integration tests that run real git: the fixture's link-safe delete and template-free init
+(PRRT_kwDOQ8eOgc7JKi0H), no optional locks in the capsule (PRRT_kwDOQ8eOgc7JKi01), the host status's options
+(PRRT_kwDOQ8eOgc7JKi1C), no host hash after a failed capsule hash (PRRT_kwDOQ8eOgc7JKi1O), and replacement refs
+(PRRT_kwDOQ8eOgc7JKi1r).
 
 ## Related Issues/PRs
 
@@ -304,6 +379,8 @@ main after #3486 removed this PR's cache handling.
 2. A context pack built inside the capsule, so a governed run keeps its repository map, is planned next.
 3. #3486 builds the pack and reads the files in scope on every round, a local run's included. It replaced the
    follow-up planned here for a local run's stale cached files.
+4. A repo-index PR, planned next: its git scanner clears every repository variable and reads no replacement
+   objects (threads PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r). Both gaps are on main.
 
 ## Checklist
 
