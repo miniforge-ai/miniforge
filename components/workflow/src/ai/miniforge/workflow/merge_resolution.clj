@@ -238,11 +238,9 @@
    Inputs (a single map for clarity at the call site):
    - `:conflict-input`  — the conflict anomaly produced by
      `merge-parent-branches!` (parents, conflicts, strategy, input-key).
-   - `:host-repo`       — host repo path; the resolution commit's SHA
-     is reachable from the host repo via the merge worktree's shared
-     object store.
-   - `:worktree-path`   — the temp worktree where the merge attempt
-     happened; the agent edits run here.
+   - `:worktree-path`   — the worktree where the merge attempt
+     happened; the agent edits run here. The resolution commit is made
+     here too, so every worktree of its repository can read it.
    - `:task-id`         — for the resolution commit message + anomaly
      payload.
    - `:budget`          — `{:max-iterations N :stagnation-cap M}`;
@@ -263,7 +261,7 @@
      loop terminates without resolving (budget exhausted, recurring-
      conflict, markers-not-resolved beyond cap, verify never passes,
      resolution-commit fails)."
-  [{:keys [conflict-input host-repo worktree-path task-id budget
+  [{:keys [conflict-input worktree-path task-id budget
            agent-edit-fn verify-fn]
     :or   {agent-edit-fn  no-op-agent-edit-fn
            verify-fn      always-pass-verify-fn}}]
@@ -369,7 +367,6 @@
                      :merge/parents [{:task/id :a :commit-sha "aaa"}
                                      {:task/id :b :commit-sha "bbb"}]
                      :merge/strategy :git-merge}
-    :host-repo "/tmp/some-host-repo"
     :worktree-path "/tmp/some-worktree-with-markers"
     :task-id "task-c"})
 
