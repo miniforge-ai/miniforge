@@ -50,7 +50,8 @@ package passed fails, unless its runner reported nothing to test.
    Verify takes the name off and reads each workspace's lines on their own, so
    workspaces that print at the same time are not mixed up. A workspace's Cargo
    or clojure.test summary counts wherever it is in the output.
-5. The message for a run with no counted test names the runners verify reads.
+5. The message for a run in which no test passed gives both likely causes: no
+   test ran, or verify cannot read the output. It names the runners verify reads.
 6. The user guide lists the runners, describes `:spec/test-command`, and says
    how to use any other runner.
 
@@ -89,7 +90,8 @@ package passed fails, unless its runner reported nothing to test.
    counts a failed teardown apart from the test, which may have passed, failed
    or been skipped.
 10. A run that says "No changed bricks" fails if a workspace in it printed
-    something else and no summary. It also fails if a runner in it reported an
+    something else and no summary. It fails if only workspaces say so, and a
+    runner outside them skipped every test. It also fails if a runner in it reported an
     error, even when no test ran, as when a skipped test's teardown fails.
 11. A run whose summaries count 0 tests now fails in verify. Before, verify said
     "All 0 test(s) passed", and only the `:tests-pass` gate failed the run. A
@@ -128,11 +130,17 @@ package passed fails, unless its runner reported nothing to test.
     pytest does not say where an error was, so there it counts as two tests, one
     of them passed. The run fails either way.
 11. A clojure.test summary does not count if another thread's text ends one of
-    its lines, or more than 500 lines split it. A passing run with no other
+    its lines, or more than 500 lines split it. Nor does it if a log line comes
+    between it and another namespace's summary that is mixed with it. A passing run with no other
     summary then fails.
 12. A Cargo test that runs Cargo itself can print the inner summary. What it
     prints after that is read as if no test printed it, so a failure there fails
     the run.
+13. A Clojure run can print its summary between a Go test's skip and the
+    package's `ok` line. Verify then also counts that package as passed. The
+    verdict does not change, as it rests on the Clojure tests.
+14. A Go test that skips itself after a subtest passed counts as skipped. A run
+    with no other test fails.
 
 ## Testing Plan
 

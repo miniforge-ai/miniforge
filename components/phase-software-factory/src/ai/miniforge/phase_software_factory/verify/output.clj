@@ -241,7 +241,8 @@
          rests    (runner-tally/by-workspace later)
          prefixed (for [[prefix text] (runner-tally/by-workspace plain)]
                     (parse-test-output text text (get rests prefix "") exit-code))
-         idle?    (if (seq prefixed) (every? :no-tests? prefixed) no-work?)
+         ;; One stream's no-work line does not excuse another that ran no test.
+         idle?    (and (every? :no-tests? prefixed) (or no-work? (and (seq prefixed) (not others))))
          results  (cond-> (into own (remove (some-fn :parse-error? :no-tests?)) prefixed)
                     stopped? (conj (parse-unsummarized later exit-code))
                     others   (conj (parse-tally others output exit-code)))]

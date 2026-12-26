@@ -20,8 +20,9 @@
    first match alone (series 8, 2026-09-04: the first namespace's
    `Ran 3 tests` stood in for a 911-namespace run)."
   ;; It counts only right before a whole failures line, so that prose about
-  ;; another run does not count.
-  #"(?m)^Ran (\d+) tests? containing (\d+) assertions?\.\s+(?=\d+ failures?, \d+ errors?\.[ \t]*$)")
+  ;; another run does not count. Namespaces that finish at once on other threads
+  ;; can print their count lines in between.
+  #"(?m)^Ran (\d+) tests? containing (\d+) assertions?\.\s+(?=(?:Ran \d+ tests? containing \d+ assertions?\.\s+){0,50}\d+ failures?, \d+ errors?\.[ \t]*$)")
 
 (def ^{:stratum 0} namespace-summary-pattern
   "clojure.test's per-namespace `F failures, E errors.` line, anchored to

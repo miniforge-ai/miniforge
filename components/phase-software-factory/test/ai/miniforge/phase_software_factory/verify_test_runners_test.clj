@@ -60,7 +60,7 @@
          "SKIPPED [1] a.py:3: Tests: 2 passed, 2 total\nSKIPPED [1] a.py:4:       Tests  2 passed (2)\n"
          "SKIPPED [1] a.py:5: Tests run: 2, Failures: 0, Errors: 0, Skipped: 0\n"
          "SKIPPED [1] a.py:6: test result: ok. 2 passed; 0 failed\n4 skipped in 0.01s\n")]
-   ["Jest skipped every test" "Tests:       2 skipped, 2 total\n"]
+   ["Jest skipped every test, beside a workspace with nothing to test" "docs:test: nothing to test\nTests:       2 skipped, 2 total\n"]
    ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test -v skipped every test in two workspaces at once"
     (str "docs:test: nothing to test\na:test: --- SKIP: TestA (0.00s)\nb:test: --- SKIP: TestB (0.00s)\n"
@@ -164,7 +164,7 @@
     (str "running 7 tests\n" failed-clojure-run cargo-run clojure-run "test result: ok. 1 passed; 0 failed\n1 passed in 0.01s\n" empty-cargo-run) 14]
    ["clojure.test, then pytest" (str clojure-run (str/replace clojure-run "." ". before") "=== 2 passed in 0.01s ===\n" (str/replace clojure-run #"5|10" "0")) 7]
    ["clojure.test with a split summary, whose test prints a failure" (str "=== 1 failed in 0.02s ===\n" (str/replace clojure-run "\n0" (str (str/join (repeat 100 "\n\tat a.b")) "\n0"))) 5]
-   ["clojure.test whose test prints Cargo's error" (str cargo-crash clojure-run) 5]
+   ["clojure.test whose test prints Cargo's error, then three summaries at once" (str cargo-crash "Ran 2 tests containing 2 assertions.\nRan 1 tests containing 1 assertions.\n" clojure-run "0 failures, 0 errors.\n0 failures, 0 errors.\n") 8]
    ["Cargo whose tests print other failures" (str "running 7 tests\n" cargo-crash failed-clojure-run "now running 1 test\n" cargo-run) 7]
    ["clojure.test whose test prints a workspace's failure" (str "a:test: " printed-failure "b:test: " clojure-failure clojure-run) 5]
    ["pytest whose test prints many prefixes" (str (str/join (repeat 50000 "a:test: ")) "\n=== 2 passed in 0.01s ===\n") 2]
