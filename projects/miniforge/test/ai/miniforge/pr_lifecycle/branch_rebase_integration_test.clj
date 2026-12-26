@@ -28,6 +28,7 @@
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
+   [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -57,18 +58,20 @@
    git lists it."
   ["core.sshcommand" "core.askpass" "core.gitproxy" "core.alternaterefscommand" "remote.origin.uploadpack"
    "remote.origin.receivepack" "remote.origin.vcs" "credential.helper" "credential.https://example.com.helper"
-   "gc.recentobjectshook" "filter.x.clean" "filter.x.smudge" "filter.x.process" "lfs.extension.x.clean"
+   "gc.recentobjectshook" "filter..clean" "filter.x.clean" "filter.x.smudge" "filter.x.process" "lfs.extension.x.clean"
    "lfs.extension.x.smudge" "lfs.customTransfer.x.path" "gpg.program" "gpg.openpgp.program" "gpg.x509.program"
    "gpg.ssh.program" "gpg.ssh.defaultkeycommand"])
 
 (defn- ^{:stratum 0} with-global-config
   "The answer of `f` while `settings` are the global config of the git
-   commands that a rebase of `repo` runs."
+   commands that a rebase of `repo` runs, which find programs in the
+   repositories' folder too."
   [{:keys [base]} settings f]
   (let [file (str (fs/path base "global-config"))
-        env  (assoc (release/local-git-env) "GIT_CONFIG_GLOBAL" file)]
+        env  (shell/parent-env)]
     (doseq [[k v] settings] (git! base "config" "--file" file k v))
-    (with-redefs [release/local-git-env (constantly env)] (f))))
+    (with-redefs [shell/parent-env (constantly (assoc env "GIT_CONFIG_GLOBAL" file "PATH" (str base ":" (get env "PATH"))))]
+      (f))))
 
 (defn- ^{:stratum 0} for-checkout
   "Global config that includes `settings` for the repository `worktree`
@@ -127,13 +130,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} legacy-origin!
-  "Give origin an address that needs a transport helper where git kept
-   remotes before its config had them."
-  [worktree]
-  (git! worktree "remote" "remove" "origin")
+(defn- ^{:stratum 1} legacy-remote!
+  "Give the remote `named` an address that needs a transport helper where
+   git kept remotes before its config had them."
+  [worktree named]
   (fs/create-dirs (fs/path worktree ".git" "remotes"))
-  (spit (str (fs/path worktree ".git" "remotes" "origin")) (str "URL: " needs-helper "\n")))
+  (spit (str (fs/path worktree ".git" "remotes" named)) (str "URL: " needs-helper "\n")))
 
 (defn- ^{:stratum 1} once-origin-named-the-base
   "The answer of `f`, with `change!` called when origin has said which
@@ -368,7 +370,12 @@
                             ["the address origin is pushed to" #(git! % "config" "remote.origin.pushurl" needs-helper)]
                             ["a rewrite of origin's address" #(git! % "config" "url.fd::.insteadOf" "/")]
                             ["another remote's address" #(git! % "config" "remote.mirror.url" needs-helper)]
-                            ["origin's address, in a file of its own" legacy-origin!]]]
+                            ["origin's address, in a file of its own"
+                             (fn [w] (git! w "remote" "remove" "origin") (legacy-remote! w "origin"))]
+                            ["a promisor's address, in a file of its own"
+                             (fn [w] (legacy-remote! w "old") (git! w "config" "remote.old.promisor" "true"))]
+                            ["the partial clone's address, in a file of its own"
+                             (fn [w] (legacy-remote! w "old") (git! w "config" "extensions.partialClone" "old"))]]]
     (testing (str "given " given " that needs a transport helper → the rebase is refused, and the message names the helper")
       (with-stale-repo "b.txt"
         (fn [{:keys [worktree] :as repo}]
@@ -379,29 +386,48 @@
             (is (= before (standing repo)))))))))
 
 (deftest ^{:stratum 2} only-the-operator-allows-a-transport-helper-test
-  (doseq [[given global for-this local code]
-          [["the global config allows → git is asked to use it" "always" nil nil :remote-tip-unavailable]
-           ["the global config allows, but not for this checkout → it is refused" "always" "never" nil :rebase-failed]
-           ["the repository's own config allows → it is refused" nil nil "always" :rebase-failed]]]
+  (doseq [[given global for-this local expected]
+          [["the global config allows → git runs it" "always" nil nil [:remote-tip-unavailable true]]
+           ["the global config allows as a user's → git runs it" "user" nil nil [:remote-tip-unavailable true]]
+           ["the global config allows, but not for this checkout → it does not run" "always" "never" nil [:rebase-failed false]]
+           ["the repository's own config allows → it does not run" nil nil "always" [:rebase-failed false]]]]
     (testing (str "given an origin that needs a transport helper, which " given)
       (with-stale-repo "b.txt"
-        (fn [{:keys [worktree] :as repo}]
-          (git! worktree "config" "remote.origin.url" needs-helper)
-          (let [allow (fn [value] (if value {"protocol.fd.allow" value} {}))]
+        (fn [{:keys [base worktree] :as repo}]
+          (let [marker (str (fs/path base "helper-ran"))
+                allow  (fn [value] (if value {"protocol.probe.allow" value} {}))]
+            (marker-script! (str (fs/path base "git-remote-probe")) marker)
+            (git! worktree "config" "remote.origin.url" "probe::origin")
             (doseq [[k v] (allow local)] (git! worktree "config" k v))
-            (is (= code (get-in (with-global-config repo (merge (allow global) (for-checkout repo (allow for-this))) #(rebase! repo))
-                                [:error :code])))))))))
+            (let [result (with-global-config repo (merge (allow global) (for-checkout repo (allow for-this))) #(rebase! repo))]
+              (is (= expected [(get-in result [:error :code]) (fs/exists? marker)])))))))))
 
-(deftest ^{:stratum 2} the-replay-is-fetched-as-a-local-path-test
-  (testing "given a rewrite that gives every local path a transport helper, but not origin's address → that helper is not used, and the rebase stops"
-    (with-stale-repo "b.txt"
-      (fn [{:keys [worktree remote] :as repo}]
-        (let [before (standing repo)]
-          (git! worktree "config" "remote.origin.url" (str "file://" remote))
-          (git! worktree "config" "url.fd::.insteadOf" "/")
-          (let [{:keys [code message]} (:error (rebase! repo))]
-            (is (= [:rebase-failed true] [code (str/includes? message "transport 'fd' not allowed")])))
-          (is (= before (standing repo))))))))
+(deftest ^{:stratum 2} the-replay-goes-through-no-address-test
+  (doseq [[given instead] [["a transport helper" (constantly "fd::")]
+                           ["the path of another repository" #(repo! (fs/path % "other") {"o.txt" "o"})]]]
+    (testing (str "given a rewrite of the replay's own path into " given " → the branch is rebased")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [base worktree] :as repo}]
+          (let [rewrite! #(git! worktree "config" (str "url." (instead base) ".insteadOf") %)]
+            (is (dag/ok? (around-replay rewrite! identity #(rebase! repo))))
+            (is (= ["a.txt" "b.txt"] (files-on-origin repo)))))))))
+
+(deftest ^{:stratum 2} a-missing-commit-is-not-fetched-test
+  (doseq [[given called ref code] [["the branch" #'fix-head/remote-tip branch :branch-not-at-origin]
+                                   ["the base" #'branch-rebase/fetch! base-branch :git-failed]]]
+    (testing (str "given a checkout that lost the commit of " given ", and a promisor named since the last check → git does not ask the promisor for it")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [base worktree remote] :as repo}]
+          (let [marker  (str (fs/path base "program-ran"))
+                program (str (fs/path base "program"))
+                sha     (on-origin repo ref)
+                lose!   (fn [answer]
+                          (fs/delete-if-exists (fs/path worktree ".git" "objects" (subs sha 0 2) (subs sha 2)))
+                          (doseq [[k v] {"url" remote "uploadpack" program "promisor" "true"}]
+                            (git! worktree "config" (str "remote.mirror." k) v))
+                          answer)]
+            (marker-script! program marker)
+            (is (= [code false] [(get-in (after called lose! #(rebase! repo)) [:error :code]) (fs/exists? marker)]))))))))
 
 (deftest ^{:stratum 2} no-address-in-a-key-shows-its-password-test
   (testing "given a credential helper that the repository's config names for an address with a user and password → the message has the address without them"

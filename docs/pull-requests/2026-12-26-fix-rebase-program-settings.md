@@ -33,7 +33,8 @@ Application: the `pr-lifecycle` component.
 3. `branch_rebase/origin_config.clj` is new. Git reaches an address like `foo::x` or
    `foo://x` with an installed program, `git-remote-foo`. The rebase is refused when a
    remote's address needs one, unless the operator's config sets `protocol.foo.allow` to
-   `always` or `user`. URL rewrites count.
+   `always` or `user`. URL rewrites count. Git is asked for each remote's address by name,
+   since one can come from a file under `.git/remotes`.
 4. The checks come right before each git command in the checkout that could run a program:
    the lookup of each branch, the fetches, the moves of the branch and files, and the
    push. `branch_rebase.clj` and `replay.clj` call them, and the check for hooks that was
@@ -41,11 +42,13 @@ Application: the `pr-lifecycle` component.
 5. The code that passes the signing settings to the replay moves to the new file. It
    reads them from the listing that was checked, and passes 12 settings by name. Only a
    key's path is still looked up in the checkout.
-6. The checkout fetches the replay's commits as a local path, whatever its URL rewrites
-   say.
+6. The replay's commits reach the checkout as a pack on stdin. They were fetched by path,
+   and git applies the checkout's URL rewrites to a path too.
 7. The files of the worktree move with `--no-recurse-submodules`. A submodule has a
    config of its own.
-8. A refusal names the settings without a user or password that an address in a
+8. The two checks that a commit is in the checkout run with `GIT_NO_LAZY_FETCH`. In a
+   partial clone, git would otherwise ask a remote for a commit that is missing.
+9. A refusal names the settings without a user or password that an address in a
    setting's name holds.
 
 ### Decisions
@@ -73,17 +76,19 @@ Application: the `pr-lifecycle` component.
 
 `branch_rebase_integration_test.clj`, on real repositories:
 
-1. Each of 21 settings in the repository's own config stops the rebase before anything
+1. Each of 22 settings in the repository's own config stops the rebase before anything
    moves, and its program does not run. So does one in the worktree's config or an
    included file.
 2. A filter named while origin is asked, during the replay, before the push or after it
    does not run. Nor does a hook, also when it is defined just before the base is fetched.
 3. A signing program that the global config names for that checkout alone signs with the
    checkout's key, in three forms.
-4. Addresses that need a transport helper stop the rebase in six forms. Only the global
-   config can allow one.
+4. Addresses that need a transport helper stop the rebase in eight forms. Only the global
+   config can allow one, and a stub helper shows when git runs it.
 5. A submodule's own filter does not run.
-6. Weakened versions of the checks each failed a test.
+6. A rewrite of the replay's path changes nothing. A commit that the checkout lost is not
+   asked of a promisor.
+7. Weakened versions of the checks each failed a test.
 
 ## Deployment Plan
 
