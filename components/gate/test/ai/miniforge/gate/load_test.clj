@@ -101,6 +101,20 @@
                                   {:execution/execute-fn (answering-executor (atom []) answer)})]
       (is (false? (:passed? result)))
       (is (= (messages/t :load/timed-out {:timeout-ms (:gate.load/timeout-ms execution/settings)})
+             (-> result :errors first :message)))))
+  (testing "given a spec with its own load limit → the run and its JVM have that limit, and a timeout names it"
+    (let [limit-ms 5400000
+          seen     (atom nil)
+          stopped  (fn [_executor _env-id command opts]
+                     (reset! seen {:command command :opts opts})
+                     (ran-in-capsule run/deadline-exit-code "" ""))
+          result   (gate/check-gate :load
+                                    {:code/files [(written-file caller-path :create)]}
+                                    {:execution/execute-fn stopped
+                                     :execution/input      {:spec/load-timeout-ms limit-ms}})]
+      (is (= limit-ms (get-in @seen [:opts :timeout-ms])))
+      (is (str/includes? (:command @seen) (str "bound-ms " limit-ms)))
+      (is (= (messages/t :load/timed-out {:timeout-ms limit-ms})
              (-> result :errors first :message))))))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -25,6 +25,7 @@
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]))
 
@@ -59,7 +60,7 @@
                             {:worktree-path \"/path/to/repo\"
                              :create-pr? false}
                             {:releaser my-releaser-agent})"
-  core/execute-release-phase)
+  pipeline/execute-release-phase)
 
 (def ^{:stratum 0} prepare-release
   "First half of the release: metadata, branch and commit, nothing pushed.
@@ -71,7 +72,7 @@
   "Second half of the release: push the prepared branch and open the PR.
    Args: [prepared context], `prepared` a prepare-release result's
    :prepared. Returns a result as execute-release-phase."
-  core/publish-release)
+  pipeline/publish-release)
 
 ;; Git operations (for testing and advanced use)
 (def ^{:stratum 0} check-gh-auth!
@@ -147,10 +148,17 @@
    list that config: the listing fails, is interrupted, or runs past
    `ai.miniforge.release-executor.git/config-list-timeout-ms`. At
    `expected` git does not check that the commit descends from it; the
-   caller pushes only a commit whose one parent is `expected`.
+   caller pushes only a commit whose one parent is `expected`, or its rebase.
    Args: [worktree-path sha branch github-token git-args store expected].
    Returns {:success? bool :error string}"
   git/push-commit!)
+
+(def ^{:stratum 0} config-hooks-failure
+  "Nil when the repository's own config sets no hook key, else a failure
+   that names the keys, or says why git could not list that config: the
+   check `push-commit!` makes, for a caller that runs git before it.
+   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+  git/config-hooks-failure)
 
 (def ^{:stratum 0} remote-branch-sha!
   "The commit origin's branch names, via `git <git-args> ls-remote`.

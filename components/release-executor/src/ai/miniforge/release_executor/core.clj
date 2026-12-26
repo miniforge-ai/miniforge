@@ -1,3 +1,20 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.release-executor.core
   "Release phase executor — orchestrates the release pipeline.
 
@@ -63,7 +80,7 @@
            (cond-> {:type error-type :message error-msg}
              hint (assoc :hint hint)))))
 
-(defn- ^{:stratum 0} gh-exec-opts
+(defn ^{:stratum 0} gh-exec-opts
   "Build executor opts with GH_TOKEN env var when github-token is present.
    The token is required for gh CLI commands (gh pr create, gh auth status)
    inside the capsule where the host's gh auth context is not available."
@@ -216,7 +233,7 @@
   [v]
   (and (string? v) (not (str/blank? v))))
 
-(defn- ^{:stratum 0} pr-body-needs-update?
+(defn ^{:stratum 0} pr-body-needs-update?
   "True when the post-create PR body should be overwritten."
   [release-meta]
   (let [body (:release/pr-body release-meta)]
@@ -274,7 +291,7 @@
                   :commit-sha commit-sha
                   :branch     branch})))))))
 
-(defn- ^{:stratum 0} effect-key
+(defn ^{:stratum 0} effect-key
   "The key of this release's `effect-class` on `subject`: the run's lineage
    and task from :provenance. nil for a release with no run id, whose
    effects then run untransacted (no fixed key exists)."
@@ -282,7 +299,7 @@
   (when-let [origin (or (:origin provenance) (:workflow provenance))]
     {:effect-class effect-class :origin origin :task (:task provenance) :subject subject}))
 
-(defn- ^{:stratum 0} effect-report
+(defn ^{:stratum 0} effect-report
   "An effect transaction report from a shell result: success, an unknown
    outcome when the call timed out or was interrupted, else a definite
    failure."
@@ -787,7 +804,7 @@
                       {:message (.getMessage e)}))
           state)))))
 
-(defn- ^{:stratum 1} render-pr-body-fallback
+(defn ^{:stratum 1} render-pr-body-fallback
   "Render a structured GitHub PR body when the releaser agent didn't produce one.
    Distinct from `render-pr-doc-full` (which targets the committed
    docs/pull-requests/*.md file): no HTML copyright header, no placeholder strings."
@@ -967,225 +984,3 @@
             (log/warn logger :release-executor :pr-doc-generation-failed
                       {:message (.getMessage e)}))
           state)))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} with-provenance
-  "Prepend the provenance frontmatter to a PR body. Idempotent: a body that
-   already opens with a `---` frontmatter block is returned unchanged."
-  [body state]
-  (let [body (str body)]
-    (if (str/starts-with? body "---\n")
-      body
-      (str (provenance-frontmatter state) body))))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} step-create-pr
-  "Create the pull request, unless the branch already has one.  Dispatches
-   git backend based on :host-mode?.
-
-   Looks the branch's PR up first, in any state: an open PR is reused (a
-   retried or resumed release), and so is a merged one whose head is this
-   release's commit. A merged PR of another commit, or a closed PR, fails
-   the release rather than opening another or reporting work no PR holds;
-   a failed lookup fails it too, since creating blind could duplicate.
-   git/create-pr! and sandbox/create-pr! also reuse a PR that gh reports
-   as already existing.
-
-   With a run id, opening the PR is an effect transaction keyed on the run
-   and the branch (see effects). A creation an earlier attempt left
-   mid-effect is settled by the lookup: a listed PR is judged as above,
-   none means it never opened and it is opened now. (GitHub keeps one open
-   PR per head branch, and create-pr! reuses it on \"already exists\", so
-   a lookup that lags a real creation cannot produce a second PR.)"
-  [state]
-  (cond
-    (failed? state)           state
-    (not (:create-pr? state)) state
-    :else
-    (let [{:keys [release-meta base-branch host-mode? worktree-path
-                  executor environment-id branch commit-sha]} state
-          lookup   #(if host-mode?
-                      (git/find-pr! worktree-path branch (:github-token state))
-                      (sandbox/find-pr! executor environment-id branch (gh-exec-opts state)))
-          found    (lookup)
-          existing (:pr found)
-          key      (effect-key state effects/pr-create-class branch)
-          dir      (effects/store-dir (:context state))
-          pr-observed (fn [pr] (cond-> {:pr/number (:pr-number pr) :pr/url (:pr-url pr)}
-                                 (:pr-state pr) (assoc :pr/state (:pr-state pr)
-                                                       :pr/head-sha (:pr-head-sha pr))))
-          ;; A listed PR this release must not claim: closed, or merged at
-          ;; another commit. Applied to every PR a lookup lists.
-          refusal  (fn [pr]
-                     (cond
-                       (= "CLOSED" (:pr-state pr))
-                       (fail state :pr-closed (msg/t :pr/closed {:branch branch :pr-url (:pr-url pr)}))
-                       (and (= "MERGED" (:pr-state pr)) (not= commit-sha (:pr-head-sha pr)))
-                       (fail state :pr-merged (msg/t :pr/merged-other {:branch branch
-                                                                       :pr-url (:pr-url pr)}))))
-          reuse    (fn [pr] (assoc state
-                                   :pr-number  (:pr-number pr)
-                                   :pr-url     (:pr-url pr)
-                                   :pr-reused? true
-                                   :pr-merged? (= "MERGED" (:pr-state pr))))
-          refused  (some-> existing refusal)]
-      (cond
-        (not (result/succeeded? found))
-        (fail state :pr-lookup-failed (msg/t :pr/lookup-failed {:branch branch
-                                                                :error  (:error found)}))
-
-        refused refused
-
-        existing
-        (do (when key
-              (effects/settle-pending! dir key (constantly {:effect/observed (pr-observed existing)
-                                                            :effect/matched? true})))
-            (reuse existing))
-
-        :else
-        (let [pr-opts {:title       (:release/pr-title release-meta)
-                       :body        (with-provenance (:release/pr-body release-meta) state)
-                       :base-branch base-branch}
-              create  #(if host-mode?
-                         (git/create-pr! worktree-path pr-opts (:github-token state))
-                         (sandbox/create-pr! executor environment-id pr-opts
-                                             (gh-exec-opts state)))
-              {:keys [outcome observed failure detail ran?]}
-              (if key
-                (effects/transact!
-                 dir key {:branch branch :base base-branch}
-                 #(let [r (create)] (effect-report r (pr-observed r)))
-                 (fn [_] (let [f (lookup)]
-                           (when (result/succeeded? f)
-                             {:effect/observed (some-> (:pr f) pr-observed)
-                              :effect/matched? (some? (:pr f))}))))
-                (let [r (create)]
-                  (if (result/succeeded? r)
-                    {:outcome :done :observed (pr-observed r) :ran? true}
-                    {:outcome :failed :failure (:error r)})))]
-          (cond
-            (and (= :done outcome) ran?)
-            (assoc state :pr-number (:pr/number observed) :pr-url (:pr/url observed))
-
-            ;; Opened by an earlier attempt whose record (or the reconciling
-            ;; lookup) names the PR: the lookup above can lag. Judged like
-            ;; any listed PR.
-            (and (= :done outcome) (:pr/url observed))
-            (let [pr {:pr-number (:pr/number observed) :pr-url (:pr/url observed)
-                      :pr-state (:pr/state observed) :pr-head-sha (:pr/head-sha observed)}]
-              (or (refusal pr) (reuse pr)))
-
-            ;; Recorded as opened, yet nothing names the PR: do not claim it.
-            (= :done outcome)
-            (fail state :pr-unconfirmed (msg/t :pr/recorded-not-found {:branch branch}))
-
-            (= :failed outcome)
-            (fail state :pr-create-failed failure)
-
-            :else
-            (fail state :pr-unresolved (msg/t :pr/unresolved {:branch branch
-                                                              :detail (pr-str detail)}))))))))
-
-(defn ^{:stratum 4} step-update-pr-body
-  "Update the GitHub PR body when the initial body was missing or degraded.
-   Dispatches git backend based on :host-mode?."
-  [state]
-  (cond
-    (failed? state)                               state
-    (not (:create-pr? state))                     state
-    (not (:pr-number state))                      state
-    (not (pr-body-needs-update? (:release-meta state))) state
-    (:pr-merged? state)                           state
-    :else
-    (let [{:keys [release-meta pr-number host-mode? worktree-path
-                  executor environment-id logger
-                  code-artifacts workflow-data]} state
-          body (with-provenance
-                (render-pr-body-fallback release-meta code-artifacts workflow-data)
-                state)]
-      (try
-        (if host-mode?
-          (git/edit-pr-body! worktree-path pr-number body (:github-token state))
-          (sandbox/edit-pr-body! executor environment-id pr-number body
-                                 (gh-exec-opts state)))
-        (when logger
-          (log/info logger :release-executor :pr-body-updated
-                    {:data {:pr-number pr-number
-                            :reason    :degraded-agent-body
-                            :source    :fallback-renderer}}))
-        state
-        (catch Exception e
-          (when logger
-            (log/warn logger :release-executor :pr-body-update-failed
-                      {:message (.getMessage e)}))
-          state)))))
-
-;------------------------------------------------------------------------------ Layer 5
-
-;; Main execute function
-(defn ^{:stratum 5} execute-release-phase
-  "Execute the release phase: prepare-release's steps, then
-   publish-release's, with no gate between them.
-
-   Accepts two backends transparently:
-
-   - **Sandbox mode**: `:executor` + `:environment-id` in context; all git/gh
-     ops route through the DAG executor (governed-mode capsule).
-
-   - **Host mode**: `:worktree-path` in context, no `:executor` / `:environment-id`;
-     git/gh ops run directly on the host (local-dogfood path).
-
-   Arguments:
-   - workflow-state - Workflow state with :workflow/artifacts
-   - context        - Execution context with :worktree-path, :executor,
-                      :environment-id, :github-token, :logger, etc.
-   - opts           - Options with :releaser (optional), :release-meta (optional)
-
-   Returns:
-   {:success? bool
-    :artifacts [release-artifact]
-    :errors []
-    :metrics {...}}"
-  [workflow-state context opts]
-  (let [logger        (:logger context)
-        initial-state (release-state workflow-state context opts)]
-
-    (when logger
-      (log/info logger :release-executor :phase-started
-                {:data {:worktree-path (:worktree-path initial-state)
-                        :create-pr?    (:create-pr? initial-state)}}))
-
-    (-> initial-state
-        step-validate-inputs
-        step-check-gh-auth
-        step-generate-metadata
-        step-create-branch
-        step-stage-dirty-files
-        step-validate-diff
-        step-commit
-        step-push
-        step-create-pr
-        step-generate-pr-doc
-        step-update-pr-body
-        step-build-artifact
-        step-save-artifact
-        pipeline->result)))
-
-(defn ^{:stratum 5} publish-release
-  "Second half of the release: push the branch prepare-release made, open
-   the PR (when :create-pr?), and build and save the release artifact.
-   `prepared` is a prepare-release result's :prepared; `context` is as for
-   execute-release-phase. Returns a result as execute-release-phase."
-  [prepared context]
-  (-> (merge (release-state {} context {}) prepared)
-      step-validate-inputs
-      step-verify-prepared
-      step-push
-      step-create-pr
-      step-generate-pr-doc
-      step-update-pr-body
-      step-build-artifact
-      step-save-artifact
-      pipeline->result))

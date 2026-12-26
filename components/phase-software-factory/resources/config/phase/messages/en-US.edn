@@ -17,6 +17,18 @@
   :implement/unverified-already-implemented
   "Implement returned :already-implemented after prior review or verify failures without producing a repair artifact"
 
+  ;; A governed run's capsule checkout
+  :capsule/unreadable-files
+  "Could not read {paths} from the capsule's checkout, so the phase stops instead of working on part of the change"
+  :capsule/file-over-cap
+  "A file in the capsule's checkout is larger than {max-bytes} bytes, the most a phase reads of one file: {paths}. The phase stops instead of working on part of a file"
+  :capsule/change-over-total
+  "Reading {paths} from the capsule's checkout would take the change past {max-bytes} bytes, the most a phase reads of one change. The phase stops instead of working on part of the change"
+  :capsule/too-many-files
+  "Implement recorded {file-count} files, more than {max-files}, the most a phase reads from the capsule's checkout for one change. The phase stops before reading any"
+  :capsule/no-recorded-files
+  "Implement recorded no files, and a governed review does not read the host worktree, so there is no change to review"
+
   ;; Review phase — run admission
   :review/scope-missing
   "Run refused before it started: its workflow reviews the work, and the spec declares no review scope. Add the paths the work may change as :scope under :spec/intent."
@@ -38,12 +50,15 @@
   :verify/no-environment      "Verify phase has no execution environment"
   :verify/no-environment-hint "Workflow runner must acquire an execution environment before verify phase"
   :verify/tests-passed        "All {pass-count} test(s) passed"
+  :verify/packages-passed     "go test reported ok for all {package-count} package(s)"
+  :verify/tests-and-packages-passed "All {pass-count} test(s) passed, and go test reported ok for all {package-count} package(s)"
   :verify/tests-failed        "Tests failed: {fail-count} failure(s), {error-count} error(s)"
   :verify/failing-tests       "Failing: {tests}"
   :verify/more-failing-tests  "{tests} (+{count} more)"
-  :verify/output-unparseable  "Test output could not be parsed"
+  :verify/output-unparseable  "Verify counted no test that passed. Either the test command ran none, for example because every test was skipped, or its output has no summary that verify can read. It reads those of clojure.test, Cargo, pytest, Jest, Vitest, go test and Maven"
   :verify/exited-unsummarized "The test command exited with code {exit-code} and printed no test summary that verify can read"
   :verify/exited-without-failure "The test command exited with code {exit-code}, but no test in its output failed, so the run failed outside any test (for example, a brick that did not compile)"
+  :verify/hidden-failure      "The test runner's output says the run failed, but no test in it failed, so the run failed outside any test (for example, a file that did not compile). The test command exited 0, so it hides the runner's own exit code"
   :verify/compile-errors      "Compile errors in the test output:"
   :verify/killed-by-signal    "The test command exited with code {exit-code}, and no test in its output failed. That is the code a shell reports for a process that signal {signal} killed, so a process in the test run was likely stopped before it finished, though a program can also exit with that code itself. Signal 9 (SIGKILL) is what the kernel's out-of-memory killer sends, so the code under test may not have caused the failure"
   :verify/gate-failed         "Gate validation failed"

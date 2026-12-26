@@ -96,11 +96,11 @@
                        :source-root nil :artifact-dir nil :workdir nil}))
 
 (defn ^{:stratum 1} set-workdir!
-  "Set the write target for context_write — the agent's worktree, distinct from
-   `:source-root` (the read reference). Reads resolve against source-root;
-   writes land in the worktree where the run collects the diff. Agent-agnostic:
-   every backend's context server is launched with the same command, so this
-   applies to Claude/Codex/Cursor alike."
+  "Set the write target for context_write and context_edit — the agent's
+   worktree, distinct from `:source-root` (the read reference). Reads resolve
+   against source-root; writes land in the worktree where the run collects the
+   diff. Agent-agnostic: every backend's context server is launched with the
+   same command, so this applies to Claude/Codex/Cursor alike."
   [workdir]
   (swap! cache-state assoc :workdir workdir))
 
@@ -193,7 +193,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} write-root
-  "Root for context_write: the worktree (`:workdir`) when set, else source-root."
+  "Root for context_write and context_edit: the worktree (`:workdir`) when set,
+   else source-root."
   []
   (or (:workdir @cache-state) (source-root)))
 

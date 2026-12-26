@@ -19,8 +19,10 @@
   "Release skips only when the task branch holds nothing to release. An
    implement that reports :already-implemented after an earlier iteration
    committed its work leaves a clean worktree; release used to read that
-   as nothing to release, skip, and drop the committed work. A resumed run
-   measures from the task base its first implement attempt recorded."
+   as nothing to release, skip, and drop the committed work. A run whose
+   plan ran a DAG reaches release the same way, with implement :success
+   and no recorded files. A resumed run measures from the task base its
+   first implement attempt recorded."
   (:require
    [clojure.test :refer [deftest testing is]]
    [clojure.java.io :as io]
@@ -28,6 +30,7 @@
    [clojure.string :as str]
    [babashka.fs :as fs]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-committed-work-support :refer [git! with-task-branch]]
    [ai.miniforge.phase-software-factory.release-scan :as release-scan]
@@ -157,6 +160,22 @@
                                          (release-ctx dir :already-implemented {:base-sha head}))]
           (is (nil? prepared))
           (is (= :completed (get-in result [:phase :status]))))))))
+
+(deftest ^{:stratum 1} success-without-recorded-files-releases-committed-work-test
+  (testing "implement :success with no recorded files, on a clean worktree
+            whose branch committed work beyond its base, releases that work"
+    (with-task-branch "src/feature.clj"
+      (fn [dir base _head]
+        (let [{:keys [prepared]} (enter-release (release-ctx dir :success {:base-sha base}))]
+          (is (= #{"src/feature.clj"} (released-paths prepared))))))))
+
+(deftest ^{:stratum 1} success-with-nothing-beyond-base-is-zero-files-test
+  (testing "implement :success on a clean worktree at its base still has
+            nothing to release"
+    (with-task-branch "src/feature.clj"
+      (fn [dir _base head]
+        (is (= :release/zero-files
+               (:type (ex-data (enter-error (release-ctx dir :success {:base-sha head}))))))))))
 
 (deftest ^{:stratum 1} committed-path-git-would-quote-is-released-test
   (testing "a committed file whose name git quotes without -z is read and released"
@@ -319,11 +338,15 @@
     (let [dir (str (fs/create-temp-dir {:prefix "release-recorded-"}))]
       (try
         (spit (io/file dir "a.clj") "(ns a)")
-        (let [{:keys [prepared]} (enter-release
-                                  (assoc-in (capsule-ctx dir some-sha failing-diff)
-                                            [:execution/phase-results :implement :artifact]
-                                            {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
-          (is (= #{"a.clj"} (released-paths prepared))))
+        ;; The capsule's read of the recorded file is a slurp of the checkout
+        ;; here; the projects shell test runs the real reader.
+        (with-redefs [capsule-checkout/read-file-bytes (fn [{:keys [workdir]} path _max-bytes]
+                                                         (fs/read-all-bytes (io/file workdir path)))]
+          (let [{:keys [prepared]} (enter-release
+                                    (assoc-in (capsule-ctx dir some-sha failing-diff)
+                                              [:execution/phase-results :implement :artifact]
+                                              {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
+            (is (= #{"a.clj"} (released-paths prepared)))))
         (finally
           (fs/delete-tree dir))))))
 

@@ -1,0 +1,18 @@
+;; Opt-in Sandbox service contracts. No executable entry point yet.
+{:paths []
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+        ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
+        ai.miniforge/tenancy {:local/root "../../components/tenancy"}
+        ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
+        ai.miniforge/messages {:local/root "../../components/messages"}
+        ai.miniforge/config {:local/root "../../components/config"}
+        ai.miniforge/conformance {:local/root "../../components/conformance"}
+        ai.miniforge/content-hash {:local/root "../../components/content-hash"}
+        ai.miniforge/identity-federation {:local/root "../../components/identity-federation"}
+        ai.miniforge/relation-checker {:local/root "../../components/relation-checker"}
+        ai.miniforge/file-durability {:local/root "../../components/file-durability"}
+        ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
+        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
+        ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
+        ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}}

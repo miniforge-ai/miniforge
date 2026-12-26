@@ -28,12 +28,15 @@
    Layer 2: review-needs predicate"
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import (java.io IOException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,6 +53,21 @@
                  {:exit-code (:exit r) :command (vec args)})))
     (catch Exception e
       (dag/err :gh-exception (.getMessage e)))))
+
+(defn- ^{:stratum 0} review-list?
+  "True when `items`, gh's reviews as parsed, is a list of review objects."
+  [items]
+  (and (sequential? items) (every? map? items)))
+
+(defn- ^{:stratum 0} unreadable-reviews
+  "The error for the review pages `joined` into one list: a
+   :json-parse-error with the parser's position when reading threw `e`, an
+   IOException, else, `e` nil included, JSON that is not a list of review
+   objects. It describes `joined` without quoting it."
+  [joined e]
+  (if (instance? IOException e)
+    (gh-output/parse-failure joined e :json-parse-error)
+    (gh-output/unreadable joined (msg/system-t :review/unusable-review-list) {})))
 
 ;; Per-PR ephemeral worktree
 (defn- ^{:stratum 0} git-sh
@@ -89,28 +107,31 @@
 
    Uses `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`
    so the calling worktree's git remote provides the {owner}/{repo}
-   resolution."
+   resolution. Output that is not JSON gives a :json-parse-error with the
+   parser's position, and JSON that is not a list of review objects gives
+   :gh-output-unparseable. Both describe the pages joined into one list:
+   its size, and the position in it. Neither quotes the output."
   [worktree-path pr-number]
   (let [endpoint (str "repos/{owner}/{repo}/pulls/" pr-number "/reviews")
         result   (run-gh ["gh" "api" endpoint "--paginate"] worktree-path)]
     (if (dag/ok? result)
-      (try
-        (let [raw    (:output (:data result))
-              ;; --paginate may emit multiple JSON arrays back-to-back;
-              ;; concat by replacing "][" with ",".
-              joined (-> raw (str/replace #"\]\s*\[" ","))
-              items  (if (str/blank? joined) []
-                       (json/parse-string joined true))
-              shas   (into #{}
-                           (comp
-                            (filter (fn [r]
-                                      (some-> (:body r)
-                                              (str/includes? github/review-marker))))
-                            (keep :commit_id))
-                           items)]
-          (dag/ok shas))
-        (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+      ;; --paginate may emit multiple JSON arrays back-to-back;
+      ;; concat by replacing "][" with ",".
+      (let [joined (str/replace (:output (:data result)) #"\]\s*\[" ",")]
+        (try
+          (let [items (if (str/blank? joined) []
+                        (json/parse-string-strict joined true))]
+            (if (review-list? items)
+              (dag/ok (into #{}
+                            (comp
+                             (filter (fn [r]
+                                       (some-> (:body r)
+                                               (str/includes? github/review-marker))))
+                             (keep :commit_id))
+                            items))
+              (unreadable-reviews joined nil)))
+          (catch Exception e
+            (unreadable-reviews joined e))))
       result)))
 
 (defn ^{:stratum 1} fetch-pr-head!

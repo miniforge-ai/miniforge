@@ -19,6 +19,7 @@
   "GitHub repository discovery and review-thread provider readback."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github-review-thread-pages :as pages]
    [cheshire.core :as json]
    [clojure.string :as str]))
@@ -48,7 +49,7 @@
         (dag/err :invalid-review-comment-response
                  "GitHub returned a review comment without an integer ID")))
     (catch Exception e
-      (dag/err :json-parse-error (.getMessage e)))))
+      (gh-output/parse-failure output e :json-parse-error))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

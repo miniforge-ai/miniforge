@@ -80,6 +80,15 @@
               (str path ":" line-number ":" text)))
        (str/join "\n")))
 
+(defn ^{:stratum 0} count-occurrences
+  "How many positions in `content` the non-empty string `s` starts at.
+   Overlapping ones count too: \"aa\" starts at two positions in \"aaa\"."
+  [content s]
+  (->> (iterate #(str/index-of content s (inc %)) -1)
+       rest
+       (take-while some?)
+       count))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} estimate-tokens

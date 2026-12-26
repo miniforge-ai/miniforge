@@ -16,6 +16,19 @@
    "projected" {"sources" [{"configMap" {"name" "public"}}
                             {"serviceAccountToken" {"path" "token"}}]}})
 
+(def ^{:stratum 0} secret-placements
+  "Each way a pod spec can draw on a Secret, as `[key items]`: `items` to
+   add to the pod spec's `key` list. A volume shape goes in `volumes`; an
+   env or envFrom shape goes in a new container under each container key."
+  (vec (for [[key item] [["volumes" {"name" "injected" "secret" {"secretName" "FAKE-secret"}}]
+                         ["volumes" {"name" "injected"
+                                     "projected" {"sources" [{"configMap" {"name" "public"}}
+                                                             {"secret" {"name" "FAKE-secret"}}]}}]
+                         ["env" {"name" "INJECTED" "valueFrom" {"secretKeyRef" {"name" "FAKE-secret" "key" "k"}}}]
+                         ["envFrom" {"secretRef" {"name" "FAKE-secret"}}]]
+             list-key   (if (= "volumes" key) ["volumes"] ["containers" "initContainers" "ephemeralContainers"])]
+         [list-key [(if (= "volumes" key) item {"name" "added" key [item]})]])))
+
 (defn- ^{:stratum 0} controller [{:keys [job-name job-uid]}]
   {"apiVersion" "batch/v1"
    "kind" "Job"

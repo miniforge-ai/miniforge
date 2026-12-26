@@ -385,6 +385,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} approval-listing-a-blocker
+  "The LLM's reply giving `decision` beside one :blocking issue on `file`."
+  [decision file description]
+  (review-content {:review/decision decision
+                   :review/issues   [(blocking-issue file description)]}))
+
 (def ^{:stratum 1} ^:private unplanned-write-review
   {:review/decision :changes-requested
    :review/issues   [(blocking-issue unplanned-file "unplanned-write blocker")
@@ -454,24 +460,25 @@
                :max-ms max-total-ms}}))
 
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
-  "Invoke a gate-less reviewer on `sample-artifact` whose LLM returns
-   `outputs` in order, one per call. Returns the agent result and the
-   number of LLM calls made."
-  [outputs]
-  (let [remaining (atom outputs)
-        calls (atom 0)]
-    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                  llm/chat (fn [_client _prompt _opts]
-                             (let [content (first @remaining)]
-                               (swap! calls inc)
-                               (swap! remaining rest)
-                               (mock-llm-response content)))
-                  llm/success? :success?
-                  llm/get-content :content]
-      {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
-                                                       :gates []})
-                            {} sample-artifact)
-       :llm-calls @calls})))
+  "Invoke a gate-less reviewer on `input` (default `sample-artifact`) whose
+   LLM returns `outputs` in order, one per call. Returns the agent result
+   and the number of LLM calls made."
+  ([outputs] (invoke-reviewer-with-outputs sample-artifact outputs))
+  ([input outputs]
+   (let [remaining (atom outputs)
+         calls (atom 0)]
+     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                   llm/chat (fn [_client _prompt _opts]
+                              (let [content (first @remaining)]
+                                (swap! calls inc)
+                                (swap! remaining rest)
+                                (mock-llm-response content)))
+                   llm/success? :success?
+                   llm/get-content :content]
+       {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                        :gates []})
+                             {} input)
+        :llm-calls @calls}))))
 
 ;------------------------------------------------------------------------------ Core functionality tests
 (deftest ^{:stratum 1} test-create-reviewer
@@ -1148,6 +1155,28 @@
       (is (= :conditionally-approved (get-in result [:output :review/decision])))
       (is (empty? (get-in result [:output :review/blocking-issues])))
       (is (= ["missing edge case"] (get-in result [:output :review/warnings]))))))
+
+(deftest ^{:stratum 2} test-reviewer-approval-listing-a-blocker-requests-changes
+  (testing "given an approval or a conditional approval that lists a :blocking
+            issue → changes requested with the blocker kept, and no retry"
+    (doseq [decision [:approved :conditionally-approved]]
+      (let [approval (approval-listing-a-blocker decision "src/example.clj" "unhandled nil")
+            {:keys [result llm-calls]} (invoke-reviewer-with-outputs [approval])]
+        (is (= 1 llm-calls) "no enumeration retry")
+        (is (= :success (:status result)))
+        (is (= :changes-requested (get-in result [:output :review/decision])) (pr-str decision))
+        (is (= ["unhandled nil"] (get-in result [:output :review/blocking-issues])))))))
+
+(deftest ^{:stratum 2} test-reviewer-approval-of-a-dag-write-with-a-blocker-requests-changes
+  (testing "given a DAG review that approves while listing a blocker in a file
+            the task wrote outside its plan → changes requested; given the
+            blocker in a file the task left alone → the approval stands"
+    (doseq [[file decision] [[unplanned-file :changes-requested]
+                             [untouched-file :approved]]]
+      (let [approval (approval-listing-a-blocker :approved file "lookup_policy is not in :common")
+            input    (dag-review-input [planned-file] [planned-file unplanned-file])
+            review   (get-in (invoke-reviewer-with-outputs input [approval]) [:result :output])]
+        (is (= decision (:review/decision review)) file)))))
 
 (deftest ^{:stratum 2} test-reviewer-rejection-naming-a-blocker-string-stands
   (testing "given a rejection with warnings that also names a blocker as a string → the rejection stands"

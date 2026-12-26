@@ -32,6 +32,51 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} guarded [ledger expected checked]
+  (reify PinIdentity
+    (pin-of [_] expected)
+    store/LedgerStore
+    (read-entry [_ key] (checked #(store/read-entry ledger key)))
+    (write-entry! [_ key revision entry] (checked #(store/write-entry! ledger key revision entry)))
+    (entries [_] (checked #(store/entries ledger)))
+    store/DurableLedger
+    (durable? [_] (and (satisfies? store/DurableLedger ledger) (store/durable? ledger)))
+    store/PinnedStore
+    (store-identity! [_ _] (checked (constantly expected)))
+    (probe-pinned! [_] (checked #(store/probe-pinned! ledger)))))
+
+(defn- ^{:stratum 1} with-confirmation [base ledger checked]
+  (reify PinIdentity
+    (pin-of [_] (pin-of base))
+    store/LedgerStore
+    (read-entry [_ key] (store/read-entry base key))
+    (write-entry! [_ key revision entry] (store/write-entry! base key revision entry))
+    (entries [_] (store/entries base))
+    store/DurableLedger
+    (durable? [_] (store/durable? base))
+    store/PinnedStore
+    (store-identity! [_ create?] (store/store-identity! base create?))
+    (probe-pinned! [_] (store/probe-pinned! base))
+    store/ConfirmEntry
+    (confirm-entry! [_ key row] (checked #(store/confirm-entry! ledger key row)))))
+
+(defn- ^{:stratum 1} with-replacement [base ledger checked]
+  (reify PinIdentity
+    (pin-of [_] (pin-of base))
+    store/LedgerStore
+    (read-entry [_ key] (store/read-entry base key))
+    (write-entry! [_ key revision entry] (store/write-entry! base key revision entry))
+    (entries [_] (store/entries base))
+    store/DurableLedger
+    (durable? [_] (store/durable? base))
+    store/PinnedStore
+    (store-identity! [_ create?] (store/store-identity! base create?))
+    (probe-pinned! [_] (store/probe-pinned! base))
+    store/ConfirmEntry
+    (confirm-entry! [_ key row] (store/confirm-entry! base key row))
+    store/ReplaceEntry
+    (replace-entry! [_ key row entry] (checked #(store/replace-entry! ledger key row entry)))))
+
 (defn- ^{:stratum 1} checked! [ledger expected operation]
   (if (= expected (store/store-identity! ledger false))
     (let [result (operation)]
@@ -45,21 +90,12 @@
     (anomaly/let-ok [_ (checked! ledger expected (constantly true))]
       (if (satisfies? PinIdentity ledger)
         (if (= expected (pin-of ledger)) ledger (unavailable))
-        (let [checked (partial checked! ledger expected)]
-          (reify PinIdentity
-            (pin-of [_] expected)
-            store/LedgerStore
-            (read-entry [_ key] (checked #(store/read-entry ledger key)))
-            (write-entry! [_ key revision entry] (checked #(store/write-entry! ledger key revision entry)))
-            (entries [_] (checked #(store/entries ledger)))
-            store/ConfirmEntry
-            (confirm-entry! [_ key row]
-              (if (satisfies? store/ConfirmEntry ledger)
-                (checked #(store/confirm-entry! ledger key row))
-                (unavailable)))
-            store/DurableLedger
-            (durable? [_] (and (satisfies? store/DurableLedger ledger) (store/durable? ledger)))
-            store/PinnedStore
-            (store-identity! [_ _] (checked (constantly expected)))
-            (probe-pinned! [_] (checked #(store/probe-pinned! ledger)))))))
+        (let [checked (partial checked! ledger expected)
+              base (guarded ledger expected checked)]
+          (if (satisfies? store/ConfirmEntry ledger)
+            (let [confirmed (with-confirmation base ledger checked)]
+              (if (satisfies? store/ReplaceEntry ledger)
+                (with-replacement confirmed ledger checked)
+                confirmed))
+            base))))
     (unavailable)))

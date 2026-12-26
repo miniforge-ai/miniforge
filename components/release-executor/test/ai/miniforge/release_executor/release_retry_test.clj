@@ -22,9 +22,9 @@
    timestamp appended, and only gh's \"already exists\" error led to PR
    reuse, so a second release opened a second PR."
   (:require
-   [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.fake-remote :as remote]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -58,7 +58,7 @@
 (defn- ^{:stratum 1} release!
   "Release run `run-id` against the fake remote `state`."
   [state run-id]
-  (core/execute-release-phase
+  (pipeline/execute-release-phase
    {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
    {:executor (remote/executor state) :environment-id "fake-env"
     :worktree-path "/tmp/wt" :create-pr? true :provenance {:workflow run-id}
@@ -70,7 +70,7 @@
     (let [state  (atom (remote/initial-state))
           origin (random-uuid)
           attempt (fn [run-id]
-                    (core/execute-release-phase
+                    (pipeline/execute-release-phase
                      {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
                      {:executor (remote/executor state) :environment-id "fake-env"
                       :worktree-path "/tmp/wt" :create-pr? true

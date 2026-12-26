@@ -45,7 +45,8 @@
    [:current-grant! fn?]
    [:placement-admissible? fn?]
    [:clock fn?]
-   [:generate! fn?]])
+   [:generate! fn?]
+   [:readiness-wait-ms {:optional true} schema/readiness-wait-ms]])
 
 (def ^{:stratum 0} ^:private scope-keys [:model/binding :model/profile :model/audience :model/input-sha256 :effect/id])
 

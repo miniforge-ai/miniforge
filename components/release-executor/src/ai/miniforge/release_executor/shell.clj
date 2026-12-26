@@ -269,7 +269,7 @@
 
    opts: :dir, :env (the environment the child starts from; default
    `parent-env` without `repository-env-vars`), :extra-env (merged over
-   `non-interactive-env`), :in (stdin text or bytes; default empty), :out
+   `non-interactive-env`), :in (stdin text, bytes or file; default empty), :out
    (:string, the default, or :bytes for stdout as bytes; at the deadline
    :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
    :no-trace? (drop `trace-env-var?` variables from the child's

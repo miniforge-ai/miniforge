@@ -77,8 +77,19 @@
 
 (def ^{:stratum 0} fix-git-args
   "Global git options for every call here: objects pinned as the push
-   reads them, then the fix path's hooks-disabled options."
-  (into release/pinned-object-args git-dir/hooks-disabled-args))
+   reads them, the fix path's hooks-disabled options, and no bundle that
+   the config names, from which a fetch would make refs."
+  (conj (into release/pinned-object-args git-dir/hooks-disabled-args) "-c" "fetch.bundleURI="))
+
+(defn ^{:stratum 0} check-hooks
+  "dag/ok when the config of `worktree-path` defines no hook, else dag/err
+   :push-failed. `release/push-commit!` refuses one too, but such a hook
+   runs whatever `git-dir/hooks-disabled-args` say, so a caller that runs
+   git before that push checks first."
+  [worktree-path]
+  (if-let [{:keys [error]} (release/config-hooks-failure worktree-path git-dir/hooks-disabled-args)]
+    (dag/err :push-failed error {:outcome-unknown? false})
+    (dag/ok worktree-path)))
 
 (defn ^{:stratum 0} git-env
   "`environment` (a map) without the variables that bind git to a

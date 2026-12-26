@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
    [ai.miniforge.pr-lifecycle.github :as github]
    [ai.miniforge.pr-lifecycle.merge-orchestration :as orchestration]
    [ai.miniforge.pr-lifecycle.merge-readiness :as readiness]
@@ -233,50 +234,17 @@
                :output (:output (:data result))})
       result)))
 
-(defn ^{:stratum 1} rebase-pr!
-  "Rebase a PR onto the latest base branch.
-
-   Arguments:
-   - worktree-path: Path to git worktree
-   - branch: PR branch name
-
-   Returns result with new HEAD SHA."
-  [worktree-path branch]
-  (let [;; Fetch latest base
-        fetch-result (run-gh-command
-                      ["git" "fetch" "origin" "main"]
-                      worktree-path)]
-    (if (dag/err? fetch-result)
-      fetch-result
-      (let [;; Attempt rebase
-            rebase-result (run-gh-command
-                           ["git" "rebase" "origin/main"]
-                           worktree-path)]
-        (if (dag/ok? rebase-result)
-          ;; Push rebased branch
-          (let [push-result (run-gh-command
-                             ["git" "push" "--force-with-lease" "origin" branch]
-                             worktree-path)]
-            (if (dag/ok? push-result)
-              (let [sha-result (run-gh-command
-                                ["git" "rev-parse" "HEAD"]
-                                worktree-path)]
-                (dag/ok {:rebased? true
-                         :new-sha (when (dag/ok? sha-result)
-                                    (:output (:data sha-result)))}))
-              (dag/err :push-failed (:error push-result))))
-          (dag/err :rebase-failed (:error rebase-result)))))))
-
 (defn ^{:stratum 1} fetch-pr-branch
-  "Read the PR head branch from GitHub."
+  "Read the names of the PR's head and base branches from GitHub."
   [worktree-path pr-number]
   (dag/when-let-ok
    [result (run-gh-command
-            ["gh" "pr" "view" (str pr-number) "--json" "headRefName"]
+            ["gh" "pr" "view" (str pr-number) "--json" "headRefName,baseRefName"]
             worktree-path)]
-      (if-let [branch (:headRefName (parse-gh-json (:output (:data result))))]
-        (dag/ok {:branch branch})
-        (dag/err :branch-not-found "Could not determine PR branch"))))
+    (let [{branch :headRefName base :baseRefName} (parse-gh-json (:output (:data result)))]
+      (if (and branch base)
+        (dag/ok {:branch branch :base base})
+        (dag/err :branch-not-found (messages/t :merge/branches-unavailable))))))
 
 (defn- ^{:stratum 1} pr-info-from-gh
   "Fetch the fields conflict-resolution/resolve-pr-conflicts! needs
@@ -388,7 +356,7 @@
     :run-gh run-gh-command :merge-pr merge-pr! :read-repository read-repository
     :read-head read-pr-head
     :fetch-labels fetch-pr-labels! :fetch-branch fetch-pr-branch
-    :rebase-pr rebase-pr! :pr-info pr-info-from-gh :normalize-resolution normalize-resolution-outcome}
+    :rebase-pr branch-rebase/rebase-pr! :pr-info pr-info-from-gh :normalize-resolution normalize-resolution-outcome}
    worktree-path pr-number policy context))
 
 ;------------------------------------------------------------------------------ Rich Comment
@@ -402,8 +370,5 @@
   ;; Merge a PR
   (merge-pr! "/path/to/repo" 123 :policy {:method :squash
                                           :delete-branch-after-merge? true})
-
-  ;; Rebase a PR
-  (rebase-pr! "/path/to/repo" "feat/my-feature")
 
   :leave-this-here)
