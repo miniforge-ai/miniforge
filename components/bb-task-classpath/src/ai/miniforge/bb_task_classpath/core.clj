@@ -87,11 +87,13 @@
 (defn ^{:stratum 1} exit-code
   "check-all!'s exit code for the check RESULTS: 0 when every task's entry
    namespaces load; the highest exit of a check a signal ended, so a
-   caller sees that the checks did not all finish; else 1."
+   caller sees that the checks did not all finish; else 1. An exit below
+   zero, as Windows gives for a crashed process, is a failure."
   [results]
-  (let [highest (reduce max 0 (map :exit results))]
+  (let [exits   (map :exit results)
+        highest (reduce max 0 exits)]
     (cond
-      (zero? highest)                 0
+      (every? zero? exits)            0
       (<= first-signal-exit highest) highest
       :else                           1)))
 

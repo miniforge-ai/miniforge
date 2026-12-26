@@ -48,6 +48,11 @@
   "The exit code of a check SIGKILL ended: 128 plus 9."
   137)
 
+(def ^{:stratum 0} crashed-exit
+  "The exit code Java gives on Windows for a process that crashed with an
+   access violation, status 0xC0000005."
+  -1073741819)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} check-specs-test
@@ -87,5 +92,7 @@
       (is (zero? (exit-of 0 0))))
     (testing "1 when a task fails to load"
       (is (= 1 (exit-of 0 1))))
+    (testing "1 when a check exits below zero, as a crashed process does on Windows"
+      (is (= 1 (exit-of 0 crashed-exit))))
     (testing "a check a signal ended gives its code, so the caller sees the checks did not finish"
       (is (= killed-exit (exit-of 1 killed-exit 0))))))

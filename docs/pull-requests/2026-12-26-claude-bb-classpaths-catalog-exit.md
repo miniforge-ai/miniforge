@@ -35,7 +35,8 @@ Infrastructure: the `bb-task-classpath` component.
 3. `core/check-all!` prints both lines through `msg/system`.
 4. `core/exit-code` is new. It returns 0 when every task's entry namespaces load. When a
    check exited with 128 or more, which is a signal, it returns the highest such exit.
-   Otherwise it returns 1. `check-all!` returns it, and the `bb.edn` task exits with it.
+   Otherwise it returns 1, also for an exit below zero, which Windows gives for a crashed
+   process. `check-all!` returns it, and the `bb.edn` task exits with it.
 5. The component's `deps.edn` adds `resources` to its paths and `messages` to its deps, as
    other components that use the catalog do. The `bb-utils` project already includes
    `messages`. The root `deps.edn` alias that lists the component's `src` also lists its
@@ -43,8 +44,8 @@ Infrastructure: the `bb-task-classpath` component.
 
 ## Testing Plan
 
-- `core-test/exit-code-test`: 0 when every task loads, 1 for a load failure, and the signal
-  exit when one check was killed and another failed to load.
+- `core-test/exit-code-test`: 0 when every task loads, and 1 for a load failure or an exit
+  below zero. One check killed and another that failed to load gives the signal exit.
 - The existing `core-test` tests pass unchanged.
 - The report text: `check-all!` ran on main and on this branch with the same `bb.edn`. One
   task loads, and one requires a namespace that does not exist. Both printed the same output
