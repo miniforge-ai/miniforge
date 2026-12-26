@@ -54,7 +54,7 @@
   [profile]
   (let [tokens (:tokens profile)
         errors (cond-> []
-                 (and tokens (not (map? tokens)))
+                 (and (some? tokens) (not (map? tokens)))
                  (conj (messages/t :profile/tokens-not-a-map))
 
                  (map? tokens)
@@ -112,6 +112,10 @@
   [name]
   (System/getenv name))
 
+(def ^{:stratum 0} ^:private gh-token-vars
+  "The variables gh reads a github.com token from, GH_TOKEN first."
+  ["GH_TOKEN" "GITHUB_TOKEN"])
+
 (def ^{:stratum 0} ^:private gh-token-timeout-ms
   "Ceiling on `gh auth token`. A gh that stalls (a keyring prompt, a hung
    credential store) must not block every token lookup behind it."
@@ -138,12 +142,21 @@
    same deadline, read only once gh exits 0, so a child that keeps stdout
    open after gh exits cannot hold the read. However it ends, gh and every
    process it started (a credential helper, or the real gh behind a
-   wrapper) are killed."
+   wrapper) are killed.
+
+   gh starts with each of `gh-token-vars` as `env-value` reads it, and
+   without one that is blank: gh takes any non-empty GH_TOKEN as the
+   token, so a blank one would hide the token gh has saved."
   ([] (gh-cli-token ["gh" "auth" "token"] gh-token-timeout-ms))
   ([cmd timeout-ms]
    (try
-     (let [p        (.start (doto (ProcessBuilder. ^java.util.List cmd)
-                              (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)))
+     (let [pb       (doto (ProcessBuilder. ^java.util.List cmd)
+                      (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD))
+           env      (.environment pb)
+           _        (doseq [k gh-token-vars]
+                      (let [v (env-value k)]
+                        (if (str/blank? v) (.remove env k) (.put env k v))))
+           p        (.start pb)
            deadline (+ (System/nanoTime) (* timeout-ms 1000000))
            line     (future (.readLine (io/reader (.getInputStream p))))]
        (try

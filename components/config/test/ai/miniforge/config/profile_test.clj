@@ -19,6 +19,7 @@
   "Tests for user profile loading and token resolution."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.config.messages :as messages]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -248,7 +249,26 @@
   (testing "a gh that answers in time yields its trimmed output"
     (is (= "tok-from-gh" (#'profile/gh-cli-token ["echo" " tok-from-gh "] 5000)))))
 
+(def ^{:stratum 0} ^:private gh-answer-ms
+  "Time a stand-in gh, one `sh`, has to answer."
+  5000)
+
+(def ^{:stratum 0} ^:private saved-gh-token "saved-tok-1111")
+
+(deftest ^{:stratum 0} test-a-false-tokens-value-fails-the-profile
+  (testing "given {:tokens false} → the profile fails as tokens that are not a map, and no fallback runs"
+    (is (= {:valid? false :errors [(messages/t :profile/tokens-not-a-map)]}
+           (profile/validate-profile {:tokens false})))
+    (with-redefs [profile/env-value    (constantly nil)
+                  profile/gh-cli-token (fn [& _] (throw (AssertionError. "no fallback runs past an invalid profile")))]
+      (is (= :invalid-input (:anomaly/type (profile/resolve-token :github {:profile {:tokens false}})))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private stand-in-gh
+  "A gh that reads its token as gh does: a non-empty GH_TOKEN, else a
+   non-empty GITHUB_TOKEN, else the token it saved."
+  ["sh" "-c" (str "printf '%s\\n' \"${GH_TOKEN:-${GITHUB_TOKEN:-" saved-gh-token "}}\"")])
 
 (deftest ^{:stratum 1} test-a-profile-path-that-is-not-a-regular-file-is-refused
   (testing "given a directory or a FIFO at the profile path → an :invalid-input
@@ -289,3 +309,13 @@
         (is (true? flag))
         (is (= :unavailable (:anomaly/type r)))
         (is (= {:profile/path path} (:anomaly/data r)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-gh-starts-without-a-blank-token-variable
+  (testing "given a blank GH_TOKEN and GITHUB_TOKEN → gh starts without them and gives its saved token"
+    (with-redefs [profile/env-value (fn [name] (get {"GH_TOKEN" "  " "GITHUB_TOKEN" "\t"} name))]
+      (is (= saved-gh-token (#'profile/gh-cli-token stand-in-gh gh-answer-ms)))))
+  (testing "given a GH_TOKEN → gh starts with it"
+    (with-redefs [profile/env-value (fn [name] (get {"GH_TOKEN" "env-tok-2222"} name))]
+      (is (= "env-tok-2222" (#'profile/gh-cli-token stand-in-gh gh-answer-ms))))))

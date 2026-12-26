@@ -143,6 +143,34 @@ again, 1. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
 passes; its autofix moved the three tests that use the stubs into a
 new layer 1, a label and position change only.
 
+### Review fixes
+
+Copilot's review of d22b772cd8:
+
+1. Thread 5056738183: `{:tokens false}` skipped the map check, so the
+   profile loaded and the lookup went on to the fallbacks. The check
+   now uses `some?`: `false` fails as tokens that are not a map, and an
+   absent or nil `:tokens` stays optional.
+2. Thread 5056738200: `token-env` skipped a blank `GH_TOKEN`, but gh
+   still started with it, and gh takes any non-empty `GH_TOKEN` as its
+   token, so a lookup got nil in place of gh's saved token. gh now
+   starts with `GH_TOKEN` and `GITHUB_TOKEN` as `env-value` reads them,
+   and without either one when it is blank.
+
+Tests: `test-a-false-tokens-value-fails-the-profile` checks the error
+and that `resolve-token` returns `:invalid-input` with no fallback run.
+`test-gh-starts-without-a-blank-token-variable` runs `gh-cli-token` on a
+stand-in gh, one `sh` that prints a non-empty `GH_TOKEN`, else a
+non-empty `GITHUB_TOKEN`, else its saved token: with both blank it gives
+the saved token, and with a `GH_TOKEN` that token. `profile-test` and
+`release-publish-test` ran 31 tests with 113 assertions, 0 failures and
+0 errors; the two tests take 0 ms and 24 ms. The three mutants were
+caught: the truthiness check back, 1 failure and 1 error; a blank
+variable passed to gh, 1; gh's variables left as inherited, 1.
+clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes; its
+autofix moved the stand-in and the gh test up one layer, a label and
+position change only.
+
 ## Deployment Plan
 
 A user whose `profile.edn` fails validation gets the profile's error
