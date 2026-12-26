@@ -1692,7 +1692,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
-  (`response.clj`) and redaction (`redact.clj`); the miniforge project lists it, and no brick requires it.
+  (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
+  forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
+  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
+  `relay!`. The miniforge project lists the component, and no brick requires it.
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
   reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
