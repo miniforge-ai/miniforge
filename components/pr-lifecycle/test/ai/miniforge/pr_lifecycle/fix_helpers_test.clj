@@ -70,7 +70,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-each-way-around-the-helper-check-is-refused
-  (testing "given shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin → each refused"
+  (testing "given shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::, a credential helper found only as a bare program, a credential alias, an interpreter loading code from the worktree, also behind a launcher not on the list, an interpreter reading its stdin, also behind a launcher, a hook command, a key with a line separator → each refused"
     (let [base (layout!)
           c (ctx base (str base "/bin"))
           _ (fs/create-sym-link (fs/path base "stdin") (fs/path "/dev/stdin"))]
@@ -138,7 +138,13 @@
                        ["remote.origin.pushurl" "ext::sh -c x"]
                        ["url.ext::sh -c x.pushinsteadof" "https://example.invalid/"]
                        ["alias.l" "!git -c core.pager=less log"]
-                       ["filter.x.clean" (str base "/opt/gh git -c a=b")]]]
+                       ["filter.x.clean" (str base "/opt/gh git -c a=b")]
+                       ["filter.x.clean" (str "env " base "/bin/sh")]
+                       ["hook.x.command" "scripts/x"]
+                       ["hook.command" "scripts/x"]
+                       ["filter.a\u2028b.clean" "scripts/x"]
+                       ["remote.a\u2028b.url" "ext::sh -c x"]
+                       ["url.ext::a\u2028b.insteadof" "https://example.invalid/"]]]
           (is (sut/refused? c k v) (pr-str [k v])))
         (finally (fs/delete-tree base))))))
 
@@ -150,20 +156,22 @@
           script (str " " base "/opt/tools/helper.py")]
       (try
         (doseq [v (concat (map #(str gh "a" % "b") "$`;|&()<>\n\r\\\"'*?[]{}")
-                          (map #(str "python3 -" % script) "cemrIMpsi")
+                          (map #(str "python3 -" % script) "cemrIMpsifEl")
                           (map #(str "node --" % script) ["eval" "require" "import" "loader" "experimental-loader"
-                                                          "print" "rcfile" "init-file" "interactive"])
+                                                          "print" "rcfile" "init-file" "interactive" "file" "exec"
+                                                          "load" "include"])
+                          [(str gh "lua -lmod" script) (str gh "gawk --file=-" script)]
                           (map #(str gh % " mod") ["sh" "bash" "dash" "zsh" "ksh" "python3.12" "node" "perl5" "ruby3"
                                                    "php8" "lua5.4" "Rscript" "pwsh" "tclsh8.6" "env" "nice" "nohup"
-                                                   "timeout" "xargs" "awk" "gawk" "mawk" "nawk" "sed" "gsed" "make"
-                                                   "gmake" "expect" "osascript" "java" "go" "deno" "bun"
+                                                   "timeout" "xargs" "awk" "gawk" "mawk" "nawk" "sed" "gsed"
+                                                   "expect" "osascript" "java" "go" "deno" "bun"
                                                    "ksh93" "mksh" "oksh" "ash" "yash" "posh" "csh" "tcsh" "fish"
                                                    "busybox" "pypy3" "micropython" "jython" "nodejs" "jruby"
                                                    "luajit" "wish8.6"])
                           (map #(str gh % script) ["bb" "clojure" "clj" "lein" "npm" "npx" "yarn" "pnpm" "corepack"
                                                    "deno" "bun" "cargo" "mvn" "gradlew" "ant" "sbt" "rake" "bundle"
                                                    "composer" "mix" "dotnet" "just" "task" "poetry" "pipenv" "uvx"
-                                                   "tox" "nox"])
+                                                   "tox" "nox" "make" "gmake"])
                           (map #(str "git " % " log") ["-c" "--config-env" "--config-env=core.pager=PAGER"
                                                        "--exec-path" "--exec-path=/usr/lib"]))]
           (is (sut/refused? c "filter.x.clean" v) (pr-str v)))

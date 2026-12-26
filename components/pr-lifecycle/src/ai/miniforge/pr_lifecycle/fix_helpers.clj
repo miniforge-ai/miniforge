@@ -57,10 +57,11 @@
    credential helper; an external diff, diff textconv or diff command; a
    merge driver; a remote's receive-pack or upload-pack, and upload-pack's
    pack-objects hook, which a push or fetch over a local path runs here;
-   an alias, which git runs for a credential helper it finds no program
-   for."
+   a configured hook's command; an alias, which git runs for a credential
+   helper it finds no program for. A subsection may hold any character,
+   a line separator included."
   [k]
-  (boolean (re-matches (re-pattern (str/join "|" ["filter\\..+\\.(clean|smudge|process)"
+  (boolean (re-matches (re-pattern (str "(?s)" (str/join "|" ["filter\\..+\\.(clean|smudge|process)"
                                                   "core\\.(sshcommand|askpass|fsmonitor|gitproxy|editor|pager)"
                                                   "sequence\\.editor" "pager\\..+" "interactive\\.difffilter"
                                                   "gpg\\.(.+\\.)?program" "gpg\\.ssh\\.defaultkeycommand"
@@ -68,7 +69,8 @@
                                                   "diff\\.external" "diff\\..+\\.(textconv|command)"
                                                   "merge\\..+\\.driver"
                                                   "remote\\..+\\.(receivepack|uploadpack)"
-                                                  "uploadpack\\.packobjectshook" "alias\\..+"]))
+                                                  "uploadpack\\.packobjectshook" "hook\\.(.+\\.)?command"
+                                                  "alias\\..+"])))
                        (str k))))
 
 (defn ^{:stratum 0} ext-transport?
@@ -76,9 +78,9 @@
    which runs a shell command: a remote's URL or push URL on it, or an
    insteadOf rule whose base is one."
   [k value]
-  (boolean (or (and (re-matches #"remote\..+\.(url|pushurl)" (str k))
+  (boolean (or (and (re-matches #"(?s)remote\..+\.(url|pushurl)" (str k))
                     (re-find #"(?i)^\s*ext::" (str value)))
-               (re-matches #"(?i)url\.ext::.*\.(insteadof|pushinsteadof)" (str k)))))
+               (re-matches #"(?is)url\.ext::.*\.(insteadof|pushinsteadof)" (str k)))))
 
 (defn ^{:stratum 0} switch-value?
   "True when `value` of `k` is a git boolean where git reads one instead
@@ -186,7 +188,7 @@
   "True when a word of a helper command, `words`, is an interpreter or
    launcher of `ctx` (`context`), by its name or by its resolved path in
    `paths` (in the same order, nil where a word resolves to nothing),
-   and the words after the first such word could load worktree code: one
+   and the words after any such word could load worktree code: one
    is a code option (`code-option?`) or `-`, the stdin script operand;
    none names a script, so it reads code from stdin (a filter's stdin is
    the file); or one that is not an option is not an absolute path to a
@@ -195,24 +197,23 @@
    worktree file, or is one under the stdin roots, such as /dev/stdin. Git
    runs helpers in the worktree, so `node x` can load x.js and `python -m
    mod` a module from there without naming an existing path. Every word
-   is searched, not only the first, so a launcher not on the list, such
-   as `stdbuf -o0 python3 -m mod`, is no way around it."
+   is searched, not only the first, so a launcher, listed or not, such as
+   `stdbuf -o0 python3 -m mod` or `env /bin/sh`, is checked with the
+   interpreter it runs."
   [{:keys [interpreters code-options stdin-roots home] :as ctx} words paths]
-  (let [at (first (keep-indexed (fn [i [w p]] (when (interpreter? interpreters w p) i))
-                                (map vector words paths)))
-        args (drop (inc (or at 0)) words)
-        plain (remove #(str/starts-with? % "-") args)]
-    (boolean
-     (and at
-          (or (some (partial code-option? code-options) args)
-              (some #{"-"} args)
-              (empty? plain)
-              (some (fn [arg]
-                      (let [w (helper-paths/expand-home home arg)
-                            p (when (and w (str/starts-with? w "/")) (helper-paths/real-path w))]
-                        (or (nil? p) (helper-paths/inside? ctx w)
-                            (helper-paths/under? stdin-roots w) (helper-paths/under? stdin-roots p))))
-                    plain))))))
+  (let [loads? (fn [args]
+                 (let [plain (remove #(str/starts-with? % "-") args)]
+                   (or (some (partial code-option? code-options) args)
+                       (some #{"-"} args)
+                       (empty? plain)
+                       (some (fn [arg]
+                               (let [w (helper-paths/expand-home home arg)
+                                     p (when (and w (str/starts-with? w "/")) (helper-paths/real-path w))]
+                                 (or (nil? p) (helper-paths/inside? ctx w)
+                                     (helper-paths/under? stdin-roots w) (helper-paths/under? stdin-roots p))))
+                             plain))))]
+    (boolean (some (fn [[i w p]] (and (interpreter? interpreters w p) (loads? (drop (inc i) words))))
+                   (map vector (range) words paths)))))
 
 (defn ^{:stratum 1} inside-word?
   "True when `word`, an argument of a helper command, names a path in the
