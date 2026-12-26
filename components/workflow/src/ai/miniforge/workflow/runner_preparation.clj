@@ -145,6 +145,18 @@
     (ctx/restore-context workflow input (:resume-machine-snapshot opts) (:resume-phase-results opts) opts)
     (ctx/create-context workflow input opts)))
 
+(defn ^{:stratum 0} environment-context
+  "The keys of a run's context that name its environment: OPTS' executor
+   and environment id, and OPTS' environment metadata, else
+   BASE-CONTEXT's, a resume's checkpoint's. A run that times out before
+   it starts takes them too (`runner-session/initial-context`), so its
+   evidence names the capsule acquired by then."
+  [base-context opts]
+  {:execution/executor             (get opts :executor)
+   :execution/environment-id       (get opts :environment-id)
+   :execution/environment-metadata (or (get opts :environment-metadata)
+                                       (:execution/environment-metadata base-context))})
+
 (defn- ^{:stratum 0} governed-capsule? [opts]
   (boolean (and (= :governed (:execution-mode opts))
                 (:executor opts) (:environment-id opts))))
@@ -198,19 +210,15 @@
                             :workdir  (or (get opts :capsule-workdir)
                                           (get opts :worktree-path)
                                           (defaults/default-workdir))}))
-        base-context (resumed-or-new-context workflow input opts)
-        environment-metadata (or (get opts :environment-metadata)
-                                 (:execution/environment-metadata base-context))]
+        base-context (resumed-or-new-context workflow input opts)]
     (-> base-context
-        (assoc :execution/executor (get opts :executor)
-               :execution/environment-id (get opts :environment-id)
-               :execution/worktree-path (get opts :worktree-path
+        (merge (environment-context base-context opts))
+        (assoc :execution/worktree-path (get opts :worktree-path
                                              (get opts :sandbox-workdir))
                :execution/mode mode
                :execution/capsule-workdir (get opts :capsule-workdir)
                :execution/started-at (java.time.Instant/now)
                :execution/time-limit (get opts :run-time-limit)
-               :execution/environment-metadata environment-metadata
                :execution/execute-fn (when governed? dag-exec/execute!)
                :execution/exec-fn capsule-exec-fn
                :execution/task-branch (when governed?
