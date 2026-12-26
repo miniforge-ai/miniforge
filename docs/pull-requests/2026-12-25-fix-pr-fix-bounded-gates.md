@@ -144,6 +144,14 @@ linter's `:timeout-ms`.
       when the export or a `base-has?` listing returned nil.
       stale-references marks its errors per run, not per read: when any of its watched calls ended without exiting,
       `git-change/marked-per-run` marks every error (`git-change-watch/unfinished?`), so the gate denies as before.
+   5. `git-change/resolve-base` ends its search with nil at a candidate whose read ended without exiting, so no later
+      candidate, another commit, becomes the base. Before, it went on to the next one: when the task base's read timed
+      out and an older base resolved, lint measured the change from the older base, and a finding on a file only the
+      older base lacks was an unmarked error, kept beside the unfinished one. Now lint skips with `:lint/no-base` inside
+      the unfinished denial, which then holds the unfinished error alone. The other readers of the base do what they
+      do when no candidate resolves: :no-secrets and :syntax fail, the policy-pack gates judge the whole file,
+      `:format` skips with `:format/no-base`, stale-references' `change-base` measures from HEAD with its errors marked
+      per run, and the review phase's base diff (`git-change/base-diff`) is nil.
 5. `no-secrets`' `snapshot-tree` removes its index copy and the `<copy>.lock` that a `git add` killed there can leave,
    and `lint.base/remove!` deletes the export. Each runs under `resource-cleanup/holding-interrupt`, so the removal
    still runs after an interrupt and the flag is set again afterwards. `gate` now depends on `resource-cleanup`.
@@ -455,10 +463,26 @@ linter's `:timeout-ms`.
        unchanged here. `git-failed-read-test` over 6 passes took 30 ms at most on the first and 1 ms at most after, so
        it stays in the brick. The miniforge project's gate namespaces, as `bb
        test:integration` runs them: 68 tests, 265 assertions, 0 failures, 0 errors.
+21. A base read that did not finish (Changes 4.5), from Copilot's review of 276eb0e5fd:
+    1. `git-failed-read-test` (brick), `test-a-base-read-that-does-not-finish-ends-the-base-search`: of two candidates,
+       a first whose read times out gives no base, and the second is not read; a first that does not resolve gives
+       the second's commit. Through the `:lint` gate, a task base whose read times out while an older base resolves
+       and lacks the file a finding is on gives the unfinished error alone.
+    2. Under babashka, 3 mutants, all killed: an unfinished read moving on to the next candidate (RB1, the code
+       Copilot reviewed), every candidate that does not resolve ending the search (RB2), and the read's ending not
+       noted in the watch (RB3). The gate brick's 43 namespaces: 437 tests, 1992 assertions passing, 2 failures and
+       1 error. The failures are 20.4's 0xff case. The error is `git-change-test`'s
+       `test-a-capsule-read-passes-on-an-interrupt-or-error-an-exec-carries`, which constructs a StackOverflowError,
+       a constructor babashka's native image does not register; it passes on the JVM.
+    3. On the JVM: the gate brick's 43 test namespaces, 437 tests, 1993 assertions passing, 2 failures, 0 errors, with
+       no reflection warning in `gate.git-change`, `gate.lint` or the test. The 2 failures and 0 errors are all in
+       `test-a-formatter-is-given-no-path-text-cannot-name`, 20.4's 0xff case. `git-failed-read-test` over 6 passes took
+       35 ms at most on the first and 2 ms at most after, so it stays in the brick. The miniforge project's gate
+       namespaces, as `bb test:integration` runs them: 68 tests, 265 assertions, 0 failures, 0 errors.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1466/600 reportable lines, 552 source and 914 test; each part below closes a
+MINIFORGE_PR_BUDGET_OVERRIDE: 1522/600 reportable lines, 583 source and 939 test; each part below closes a
 defect this PR's deadline opens, so landing the deadline without it would put that defect on main.
 
 1. The deadline, 611 lines: the gates' git and pr-lifecycle's gh under run-bounded, the two deadlines in
@@ -490,6 +514,9 @@ defect this PR's deadline opens, so landing the deadline without it would put th
 11. The merge of main, 48: 24 source and 24 test (Testing Plan 20). Main's new `repository-outcome` did not mark an
     error made while a listing or the export failed, so under this PR's unfinished denial `checked` kept it and asked
     for a repair the base may share. The rest is the resolution against main's changed signatures.
+12. The base search's stop, 56: 31 source and 25 test (Testing Plan 21). When the task base's read did not finish,
+    an older base took its place, and lint kept a finding on a file only the older base lacks and asked for its
+    repair.
 
 ## Standards Review
 

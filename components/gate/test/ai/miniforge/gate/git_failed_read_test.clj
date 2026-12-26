@@ -181,6 +181,32 @@
                (:errors (git-change/checked (partial git-change/marked-per-run (finding-check [{:type :stale-reference}]))
                                             :lint-git-unfinished :lint/git-unfinished {} host-ctx))))))))
 
+(deftest ^{:stratum 1} test-a-base-read-that-does-not-finish-ends-the-base-search
+  (let [reads   (atom [])
+        resolve (fn [first-read]
+                  (reset! reads [])
+                  (with-redefs [subprocess/run-bounded (fn [argv _]
+                                                         (swap! reads into (filter #(str/ends-with? % "^{commit}")) argv)
+                                                         (if (some #{"task-base^{commit}"} argv) first-read (exited 0 "older\n")))]
+                    (git-change/resolve-base host-ctx ["task-base" "older-base"])))]
+    (testing "given the first candidate's read times out → no base, and the second candidate is not read"
+      (is (nil? (resolve (ended :timed-out))))
+      (is (= ["task-base^{commit}"] @reads)))
+    (testing "given the first candidate does not resolve → the second candidate's commit"
+      (is (= "older" (resolve (exited 1 ""))))
+      (is (= ["task-base^{commit}" "older-base^{commit}"] @reads))))
+  (testing "given the :lint gate whose task base read times out while an older base resolves and lacks the file a finding is on → the unfinished error alone"
+    (with-redefs [declaration/declaration (constantly {:status :declared :linters [kondo]})
+                  declaration/deleted-paths (constantly [])
+                  declaration/changed-paths (constantly ["src/new.clj"])
+                  command/run-linter (constantly (exited 1 "src/new.clj:2:1: new finding"))
+                  subprocess/run-bounded (fn [argv _]
+                                           (cond (some #{"task-base^{commit}"} argv)  (ended :timed-out)
+                                                 (some #{"older-base^{commit}"} argv) (exited 0 "older\n")
+                                                 :else                                (exited 0 "")))]
+      (is (= [:lint-git-unfinished]
+             (types ((:check (registry/get-gate :lint)) {:code/base-refs ["task-base" "older-base"]} host-ctx)))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests)

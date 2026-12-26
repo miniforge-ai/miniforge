@@ -33,7 +33,8 @@
 
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
-   resume-aware candidates), then the environment's base SHA.
+   resume-aware candidates), then the environment's base SHA. A candidate
+   whose read ends without exiting ends the search with no base.
 
    A gate check wrapped by `failing-closed` denies when one of its calls
    ended without exiting (the deadline, the capture limit, an interrupt),
@@ -273,16 +274,23 @@
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range
-   `A...B` (a resumed workspace) resolves to the merge base of A and B."
+   `A...B` (a resumed workspace) resolves to the merge base of A and B.
+   Each read runs and is noted as `run` runs it. One that ends without
+   exiting (`watch/unfinished-outcomes`) ends the search with nil, so no
+   later candidate, another commit, becomes the base."
   [ctx candidates]
-  (some (fn [ref]
-          (let [[a b] (str/split ref #"\.\.\." 2)]
-            (some-> (run ctx (if b
-                               (git-argv "merge-base" a b)
-                               (git-argv "rev-parse" "--verify" "--quiet" (str ref "^{commit}"))))
-                    str/trim
-                    not-empty)))
-        (filter #(and (string? %) (not (str/blank? %))) candidates)))
+  (reduce (fn [_ ref]
+            (let [[a b] (str/split ref #"\.\.\." 2)
+                  argv  (if b
+                          (git-argv "merge-base" a b)
+                          (git-argv "rev-parse" "--verify" "--quiet" (str ref "^{commit}")))
+                  r     (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))
+                  sha   (when (= 0 (:exit r)) (not-empty (str/trim (str (:out r)))))]
+              (cond
+                sha                                                (reduced sha)
+                (contains? watch/unfinished-outcomes (:outcome r)) (reduced nil))))
+          nil
+          (filter #(and (string? %) (not (str/blank? %))) candidates)))
 
 (defn ^{:stratum 1} changed-paths
   "The paths CTX's checkout changes against BASE and still holds: tracked
@@ -373,7 +381,7 @@
   "The commit a gate that reads CTX's checkout measures it from: the first
    resolvable of `base-candidates`, then HEAD, so a run with no resolvable
    base still has its uncommitted and untracked changes read. Nil when not
-   even HEAD resolves."
+   even HEAD resolves, or a candidate's read ends without exiting."
   [artifact ctx]
   (resolve-base ctx (concat (base-candidates artifact ctx) ["HEAD"])))
 
@@ -382,7 +390,8 @@
    resolvable of `base-candidates`, for the files that base already had:
    `--diff-filter=M` leaves out a file the change created, which is all
    the change's. Run where the checkout is. Nil when CTX names no
-   checkout, no base resolves, git cannot diff, or no such file changed."
+   checkout, no base resolves (`resolve-base`), git cannot diff, or no
+   such file changed."
   [artifact ctx paths]
   (when-let [base (and (seq paths) (checkout? ctx) (resolve-base ctx (base-candidates artifact ctx)))]
     (some-> (run ctx (apply git-argv "diff" "--diff-filter=M" base "--" paths))
