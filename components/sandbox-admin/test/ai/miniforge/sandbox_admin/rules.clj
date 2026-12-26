@@ -61,6 +61,12 @@
              environment-id (assoc :environmentId environment-id))]
     [(assoc-in state [:operations id] op) (answer 202 {:operationId id})]))
 
+(defn ^{:stratum 1} operation
+  "The operation, unless its environment is one this caller may not see."
+  [{:keys [environments operations] :as state} id]
+  (let [{:keys [environmentId] :as op} (get operations id)]
+    (when-not (and (contains? environments environmentId) (nil? (visible state environmentId))) op)))
+
 (defn ^{:stratum 1} change-problem
   "Why `verb` cannot act on `env`, or nil. A target outside what the
    environment lists looks missing, before any conflict is revealed."

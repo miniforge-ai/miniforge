@@ -165,6 +165,16 @@
       (is (= 404 (:status (browser/send! app (str uri "revoke-preview") (merge withdraw stale {:key (str key "-2") :previewId "pv-other"})))) key))
     (is (empty? (:operations @store)))))
 
+(deftest ^{:stratum 0} an-operation-outside-the-callers-projects-looks-missing
+  (let [[store app] (browser/opened samples/environment)
+        uri (get-in (browser/send! app "/environments/env-1/reset" (browser/hidden-fields (browser/visit app "/environments/env-1/reset"))) [:headers "Location"])
+        fields (browser/hidden-fields (browser/visit app uri))]
+    (swap! store assoc :projects #{})
+    (is (= 404 (:status (browser/visit app uri))))
+    (doseq [[revision key] [[1 "current"] [9 "stale"]]]
+      (is (= 404 (:status (browser/send! app (str uri "/cancel") (assoc fields :key key :operationRevision revision)))) key))
+    (is (= 1 (count (:operations @store))))))
+
 (deftest ^{:stratum 0} a-preview-is-recovered-after-its-limit-changed
   (let [store (rules/store samples/environment)
         limited #(portal/handler {:origin browser/origin :settings {:preview/default-minutes 10 :preview/max-minutes %}

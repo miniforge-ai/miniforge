@@ -33,7 +33,7 @@
     ["definitions" false] (rules/answer 200 {:definitions (:definitions state [samples/definition])})
     ["environments" false] (rules/answer 200 {:environments (filterv #(rules/visible state (:environmentId %)) (vals (:environments state)))})
     ["environments" true] (if-let [env (rules/visible state id)] (rules/answer 200 env) (rules/answer 404 {}))
-    ["operations" true] (if-let [op (get-in state [:operations id])] (rules/answer 200 op) (rules/answer 404 {}))
+    ["operations" true] (if-let [op (rules/operation state id)] (rules/answer 200 op) (rules/answer 404 {}))
     (rules/answer 404 {})))
 
 (defn- ^{:stratum 0} change [state [kind id _ verb :as path] {:keys [arguments] :as body}]
@@ -45,7 +45,7 @@
     ["environments" 4] (if-let [refused (rules/change-problem (rules/visible state id) verb body)]
                          [state refused]
                          (rules/admit (rules/verb-applied state id verb arguments) verb (when (not= "clone" verb) id)))
-    ["operations" 3] (let [{:keys [operationRevision cancellable] :as op} (get-in state [:operations id])]
+    ["operations" 3] (let [{:keys [operationRevision cancellable] :as op} (rules/operation state id)]
                        (cond
                          (nil? op) [state (rules/answer 404 {})]
                          (and cancellable (= (:operationRevision arguments) operationRevision)) (rules/admit state "cancel" nil)
