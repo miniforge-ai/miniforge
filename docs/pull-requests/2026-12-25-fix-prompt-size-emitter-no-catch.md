@@ -67,6 +67,11 @@ policy failing to load, which is a bug to surface, not hide.
    the stream's log holds that one event.
 3. The callers, `planner` and `reviewer`, ignore the return value, as
    before.
+4. An interrupt is no longer lost. The old `(catch Exception _ nil)` also
+   took an `InterruptedException`, such as one a current-profile stream
+   throws on (Motivation, item 2), and returned nil without setting the
+   thread's interrupt flag again, so the role went on as if it had not
+   been interrupted. Now the interrupt reaches the role's caller.
 
 ## Testing Plan
 
