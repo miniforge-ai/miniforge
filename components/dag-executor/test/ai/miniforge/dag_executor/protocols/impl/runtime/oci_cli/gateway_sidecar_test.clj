@@ -64,6 +64,12 @@
 
 (def ^{:stratum 0} evidence-line {:route "POST /v1/messages" :status 200 :reason nil :ms 12})
 
+(def ^{:stratum 0} nanos-per-ms 1000000)
+
+(def ^{:stratum 0} ready-wait-ms "The ready wait the clock test gives." 20)
+
+(def ^{:stratum 0} read-ms "How long the clock test's fake read of the logs takes." 30)
+
 (defn- ^{:stratum 0} mode
   [path]
   (PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))))
@@ -210,16 +216,20 @@
       (is (not (.exists (io/file @made)))))))
 
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
-  (let [limits (atom [])]
+  (let [limits (atom [])
+        now    (atom 0)
+        clock  {:clock/now-ns (partial deref now)
+                :clock/pause! (fn [ms] (swap! now + (* ms nanos-per-ms)))}]
     (with-redefs [process/run-runtime-timed (fn [ms _d & args]
                                               (swap! limits conj ms)
-                                              (Thread/sleep 30)
+                                              (swap! now + (* read-ms nanos-per-ms))
                                               {:exit 0 :err ""
                                                :out  (if (= "logs" (first args)) "{:model-gateway/ready true}\n" "true\n")})]
-      (let [r (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) 20)]
-        (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
-        (is (seq @limits))
-        (is (every? #(<= 1 % 20) @limits) "each read is bounded by the time left")))))
+      (let [r (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) ready-wait-ms clock)]
+        (testing "given a read of the logs that takes longer than the whole wait → its ready line is not counted"
+          (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms")))
+        (testing "given the same wait → each read is bounded by the time left"
+          (is (= [ready-wait-ms] @limits)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -324,6 +334,23 @@
                              (get-in (sidecar/start! podman (assoc (launch) :token (subs image-id 7 50))) [:error :code]))
                           "a token the gate finds in the argv"))
     (is (empty? @(:calls rt)) "no runtime command ran")))
+
+(deftest ^{:stratum 2} test-a-gate-refusal-keeps-the-refusal-when-its-directory-cannot-be-removed
+  (let [rt     (fake-runtime {})
+        delete session-files/delete-tree!
+        r      (with-redefs [session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE cannot delete")))]
+                 (with-runtime rt #(sidecar/start! podman (assoc (launch) :token (subs image-id 7 50)))))
+        dir    (get-in r [:error :data :release-record :program-dir])]
+    (try
+      (testing "given a gate refusal whose program directory cannot be deleted → the refusal is returned, not a throw"
+        (is (= :security-policy-violation (get-in r [:error :code]))))
+      (testing "given the same refusal → the failed removal and the record to release again ride on it"
+        (is (= :egress/gateway-release-failed (get-in r [:error :data :cleanup :code])))
+        (is (str/includes? (get-in r [:error :message]) "FAKE cannot delete"))
+        (is (sidecar/owned-dir? dir (sidecar/program-dir-prefix attempt))))
+      (testing "given the same refusal → no runtime command ran"
+        (is (empty? @(:calls rt))))
+      (finally (some-> dir delete)))))
 
 (deftest ^{:stratum 2} test-release-removes-only-what-carries-its-label-and-reports-a-network-in-use
   (let [rt     (fake-runtime {})
