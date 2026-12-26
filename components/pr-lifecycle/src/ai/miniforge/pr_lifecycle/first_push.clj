@@ -39,11 +39,11 @@
   [sha]
   (str/replace sha #"." "0"))
 
-(defn- ^{:stratum 0} remotes
-  "dag/ok of the addresses the worktree's config gives its remotes now, to
-   fetch from and to push to."
+(defn- ^{:stratum 0} push-addresses
+  "dag/ok of the addresses that a push to origin goes to now. Git is asked
+   by origin's name: one that has a file of its own is in no list."
   [worktree-path git-env]
-  (fix-stage/git-result worktree-path git-env nil "remote" "--verbose"))
+  (fix-stage/git-result worktree-path git-env nil "remote" "get-url" "--push" "--all" "origin"))
 
 (defn- ^{:stratum 0} checked-out
   "dag/ok of the commit HEAD names while the worktree has `branch` checked
@@ -57,11 +57,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} same-remotes
-  "dag/ok while `remotes` are still `before`, else dag/err
+(defn- ^{:stratum 1} same-origin
+  "dag/ok while `push-addresses` are still `before`, else dag/err
    :remotes-changed: an agent's file can be one the config includes."
   [worktree-path git-env before]
-  (dag/when-let-ok [{now :data} (remotes worktree-path git-env)]
+  (dag/when-let-ok [{now :data} (push-addresses worktree-path git-env)]
     (if (= before now)
       (dag/ok now)
       (dag/err :remotes-changed (messages/system-t :first-push/remotes-changed {:path worktree-path})))))
@@ -91,8 +91,8 @@
    them, on `branch` with `message`, and push that commit as origin's new
    branch of that name, once the fix gates pass it (`checked-push/push!`).
    `branch` must be checked out, at a commit origin's `base-branch` holds,
-   and origin must not have it yet. It is pushed only while the remotes
-   have the addresses they had when the base was read. A commit that is
+   and origin must not have it yet. It is pushed only while origin is
+   pushed to the addresses it was when the base was read. A commit that is
    refused, or whose push fails, stays in the worktree. Nothing is written
    while the checkout's config defines a hook.
    Returns dag/ok {:commit-sha :branch}, or the dag/err of the step that
@@ -101,11 +101,11 @@
   (try+
    (let [git-env (release/local-git-env)]
      (dag/when-let-ok [_              (fix-stage/check-hooks worktree-path)
-                       {before :data} (remotes worktree-path git-env)
+                       {before :data} (push-addresses worktree-path git-env)
                        {base :data}   (branch-point worktree-path git-env branch base-branch)
                        _              (fix-loop/apply-fix-to-worktree worktree-path artifact logger)
                        {commit :data} (fix-commit/commit! worktree-path branch message (:code/files artifact))
-                       _              (same-remotes worktree-path git-env before)]
+                       _              (same-origin worktree-path git-env before)]
        (checked-push/push! {:worktree-path worktree-path
                             :sha           (:commit-sha commit)
                             :parents       [base]

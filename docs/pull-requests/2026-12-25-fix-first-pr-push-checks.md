@@ -34,9 +34,10 @@ No shipped workflow calls `create-pr!` yet. The PR lifecycle needs it to work.
       is then fetched (`origin_tip.clj`, new).
    3. The push goes through `checked-push/push!`: the `:syntax` and `:no-secrets` gates
       read the commit, and hooks are off.
-   4. The commit is pushed only while the remotes have the addresses they had when the
+   4. The commit is pushed only while origin is pushed to the addresses it was when the
       base was read. An agent's file can be one that the git config includes, and so
-      change them.
+      change them. Git is asked for them by origin's name, since origin can have a file of
+      its own under `.git/remotes`.
    5. Origin must not have the branch yet. The push's lease expects the all-zero id,
       which git takes to mean that.
    6. A commit that is refused stays in the worktree.
@@ -69,14 +70,15 @@ No shipped workflow calls `create-pr!` yet. The PR lifecycle needs it to work.
       thrown.
    6. A process checks out another branch, before the files are written or after, or makes
       the PR's branch a symbolic ref to it. The other branch does not move.
-   7. An agent's file that changes origin's push address stops the PR. Neither repository
-      gets the branch.
+   7. An agent's file that changes where origin is pushed to stops the PR, in three forms.
+      Neither repository gets the branch.
 2. `controller_test.clj`: tests for the two new steps replace those for the three old ones.
-3. Sixteen changes to the code each made a new test fail: no check of HEAD, a lease on
+3. Seventeen changes to the code each made a new test fail: no check of HEAD, a lease on
    whatever origin has, no gates, a refusal the controller ignores, a file left out of the
    commit, no check of the config for hooks, before the files are written or after, three
    wrong readings of the base's tip, no catch for a git that cannot start, no check of the
-   branch, two ways to move the wrong one, and two to miss a changed address.
+   branch, two ways to move the wrong one, and three to miss a changed
+   address.
 
 ## Deployment Plan
 

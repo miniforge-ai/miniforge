@@ -21,7 +21,7 @@
    Project tests: they build repositories and run git against them."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.git-repo-fixtures :refer [commit-text! git! marker-script! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [commit-text! git! legacy-remote! marker-script! pushed-repo!]]
    [ai.miniforge.pr-lifecycle.fix-objects-fixtures :refer [fake-credential]]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
@@ -180,14 +180,19 @@
                    [(git! worktree "rev-parse" pr-branch) (on-origin repo) (fs/exists? (fs/path worktree "new" "b.txt"))]))))))))
 
 (deftest ^{:stratum 2} an-artifact-that-moves-origin-opens-no-pr-test
-  (doseq [[given setting] [["origin's push address" "[remote \"origin\"]\n\tpushurl = %2$s\n"]
-                           ["what origin's address stands for" "[url \"%2$s\"]\n\tinsteadOf = %1$s\n"]]]
+  (doseq [[given setting legacy?] [["origin's push address" "[remote \"origin\"]\n\tpushurl = %2$s\n" false]
+                                   ["what origin's address stands for" "[url \"%2$s\"]\n\tinsteadOf = %1$s\n" false]
+                                   ["what the address of an origin in a file of its own stands for"
+                                    "[url \"%2$s\"]\n\tinsteadOf = %1$s\n" true]]]
     (testing (str "given an artifact that changes " given " in a file that the checkout's config includes → no PR is opened, and neither repository gets the branch")
       (with-base
         (fn [{:keys [base worktree remote] :as repo}]
           (let [elsewhere (str (fs/path base "elsewhere.git"))
                 shared    {:path "shared.gitconfig" :content (format setting remote elsewhere) :action :create}]
             (git! base "clone" "-q" "--bare" remote elsewhere)
+            (when legacy?
+              (git! worktree "remote" "remove" "origin")
+              (legacy-remote! worktree "origin" remote))
             (git! worktree "config" "include.path" "../shared.gitconfig")
             (is (= :remotes-changed (refused (open-pr! worktree {:code/files [shared]}))))
             (is (= [nil nil] (map on-origin [repo {:remote elsewhere}])))))))))
