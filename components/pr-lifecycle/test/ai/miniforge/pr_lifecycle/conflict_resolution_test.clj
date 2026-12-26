@@ -237,10 +237,12 @@
             resolve-fn that simulates the merge-resolution sub-
             workflow's success contract: writes a clean file, commits,
             returns dag/ok with :commit-sha. resolve-pr-conflicts!
-            then hands push-resolution! the PR and that commit. The
-            push is mocked: conflict-resolution-push-integration-test
-            runs the real one against a remote."
+            then hands push-resolution! the PR and that commit, not
+            HEAD, which has a later one. The push is mocked:
+            conflict-resolution-push-integration-test runs the real
+            one against a remote."
     (let [repo (temp-conflict-repo! "conflict.txt")
+          resolution (promise)
           mock-resolve (fn [{:keys [worktree-path]}]
                          (spit (str worktree-path "/conflict.txt")
                                "from a\nfrom main\n")
@@ -250,7 +252,11 @@
                                    "-m" "resolution")
                          (let [head (:out (shell/sh "git" "-C" worktree-path
                                                     "rev-parse" "HEAD"))]
-                           (dag/ok {:commit-sha (str/trim head)
+                           (deliver resolution (str/trim head))
+                           (run-git! worktree-path "commit" "--allow-empty"
+                                     "--no-gpg-sign" "--no-verify"
+                                     "-m" "later")
+                           (dag/ok {:commit-sha @resolution
                                     :iterations 1
                                     :resolved?  true})))]
       (with-redefs [push/push-resolution!
@@ -267,8 +273,7 @@
             (is (dag/ok? r))
             (is (true? (:resolved? (:data r))))
             (is (= 1 (:iterations (:data r))))
-            (is (= (str/trim (:out (run-git! repo "rev-parse" "HEAD")))
-                   (:pushed-sha (:data r)))
+            (is (= @resolution (:pushed-sha (:data r)))
                 "the commit the resolver returned is the one pushed")
             (is (= "feat/widget" (:pr-branch (:data r)))))
           (finally (fs/delete-tree repo)))))))

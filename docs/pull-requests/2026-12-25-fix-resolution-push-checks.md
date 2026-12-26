@@ -56,7 +56,8 @@ agent wrote, the checkout's hooks ran, and any other commit on HEAD went along.
    5. A PR branch that moved on origin is not overwritten.
    6. No hook of the checkout runs. One that its git config defines is refused before the
       gates run.
-2. `conflict_resolution_test.clj`: the resolver's commit is the one handed to the push.
+2. `conflict_resolution_test.clj`: the resolver's commit is the one handed to the push,
+   though HEAD has a later one.
 3. The fix loop's own push tests pass unchanged, apart from the one call to
    `write-store!`.
 4. Ten changes to the code each made a new test fail: no negotiation, no parent check,
