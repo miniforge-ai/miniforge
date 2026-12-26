@@ -51,7 +51,8 @@
    [:id :keyword]
    [:extensions [:vector {:min 1} [:string {:min 1}]]]
    [:command [:vector {:min 1} [:string {:min 1}]]]
-   [:timeout-ms {:optional true} pos-int?]])
+   [:timeout-ms {:optional true} pos-int?]
+   [:max-runs {:optional true} pos-int?]])
 
 (defn- ^{:stratum 0} extension
   "The text after PATH's last dot in its file name, or nil."

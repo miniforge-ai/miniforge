@@ -230,6 +230,13 @@
                    :namespace namespace
                    :options env-config}]
       (cond
+        ;; Its Job's workspace is an empty volume that nothing clones into,
+        ;; so a task with a repository would run without it and its persist
+        ;; would find no repository: refused before any Job exists. The URL
+        ;; is not echoed, since it can carry a credential.
+        (some? (:repo-url env-config))
+        (result/err :repo-url-unsupported (messages/t :kubernetes/repo-url-unsupported))
+
         (and left (not (pos? left))) (run-deadline/passed-result env-config)
         (result/err? effective) effective
         (resources/workdir-refusal workdir) (resources/workdir-refusal workdir)
