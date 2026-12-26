@@ -7,6 +7,7 @@
   (:require
    [ai.miniforge.hosting-target.registry-http :as http]
    [ai.miniforge.hosting-target.registry-image :as sut]
+   [ai.miniforge.hosting-target.registry-limits :as registry-limits]
    [ai.miniforge.registry-gateway.registry-stub :as stub]
    [ai.miniforge.registry-scope.interface :as registry-scope]
    [clojure.string :as str]
@@ -21,11 +22,11 @@
 
 (def ^{:private true :stratum 0} short-deadline
   "Limits under which a client soon gives up on an answer."
-  (delay {:registry-client/deadline-ms 200 :registry-client/answer-bytes 100}))
+  {:registry-client/deadline-ms 200 :registry-client/answer-bytes 100})
 
 (def ^{:private true :stratum 0} few-bytes
   "Limits under which a client takes four bytes, in time enough for more."
-  (delay {:registry-client/deadline-ms 20000 :registry-client/answer-bytes 4}))
+  {:registry-client/deadline-ms 20000 :registry-client/answer-bytes 4})
 
 (def ^{:private true :stratum 0} oci-manifest
   "The header that says a body is an OCI manifest."
@@ -76,7 +77,7 @@
     (testing (str "given a registry that " given " → the request throws once its deadline has passed")
       (with-registry
         (fn [{:keys [url]}]
-          (with-redefs [http/limits short-deadline]
+          (with-redefs [registry-limits/limits short-deadline]
             (is (thrown? TimeoutException (http/send! stub/owner "GET" (str (http/uri-at url "app") "/manifests/" manifest))))))))))
 
 (deftest ^{:stratum 1} an-answer-that-is-too-long-is-given-up-test
@@ -84,7 +85,7 @@
     (fn [{:keys [url]}]
       (let [manifest #(str (http/uri-at url "app") "/manifests/" %)]
         (http/send! stub/owner "PUT" (manifest "short") (.getBytes "four"))
-        (with-redefs [http/limits few-bytes]
+        (with-redefs [registry-limits/limits few-bytes]
           (testing "given an answer as long as the client takes → it is read whole"
             (is (= "four" (String. ^bytes (.body (http/send! stub/owner "GET" (manifest "short")))))))
           (doseq [[given endless] [["states its length" stub/huge] ["states none" stub/endless]]]
