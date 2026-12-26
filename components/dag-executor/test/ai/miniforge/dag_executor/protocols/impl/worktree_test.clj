@@ -37,10 +37,25 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} interrupt-submodule! [& args]
+(def ^{:stratum 0} ^:private empty-tree-id
+  "The id git gives a tree with no files."
+  "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+
+(defn- ^{:stratum 0} submodule-exit-result
+  "Mocked git whose submodule commands exit with `exit`, and whose other
+   commands print `out`."
+  [exit out & args]
+  (if (= "submodule" (first (git-mock/subcommand args)))
+    {:exit exit :out "" :err "fixture submodule failure"}
+    {:exit 0 :out out :err ""}))
+
+(defn- ^{:stratum 0} interrupt-submodule!
+  "Mocked git whose submodule commands are interrupted, and whose other
+   commands print `out`."
+  [out & args]
   (if (= "submodule" (first (git-mock/subcommand args)))
     (do (.interrupt (Thread/currentThread)) {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
-    {:exit 0 :out "" :err ""}))
+    {:exit 0 :out out :err ""}))
 
 (defn- ^{:stratum 0} cancellation-state [context]
   {:failure (:throwable context) :interrupted? (.isInterrupted (Thread/currentThread))})
@@ -791,7 +806,8 @@
 
 (deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
   (let [cleanup (atom nil)]
-    (with-redefs [worktree/run-git interrupt-submodule!
+    ;; A commit with no files does not turn an interrupt into a ready worktree.
+    (with-redefs [worktree/run-git (partial interrupt-submodule! (str empty-tree-id "\n"))
                   worktree/remove-worktree (fn [path] (reset! cleanup {:path path :interrupted? (Thread/interrupted)}))
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
@@ -802,6 +818,22 @@
         (is (instance? InterruptedException (:failure observed)))
         (is (true? (:interrupted? observed)))
         (is (= {:path "/tmp/base/task-abc" :interrupted? false} @cleanup))))))
+
+(deftest ^{:stratum 1} test-a-failed-submodule-checkout-is-accepted-only-for-a-commit-with-no-files
+  (doseq [[given exit tree ready?] [["a commit with no files" 1 empty-tree-id true]
+                                    ["a commit with files" 1 "0123456789012345678901234567890123456789" false]
+                                    ["a tree that git does not name" 1 "" false]
+                                    ["a timeout, with no files" 124 empty-tree-id false]]]
+    (let [rolled-back (atom nil)]
+      (with-redefs [worktree/run-git (partial submodule-exit-result exit (str tree "\n"))
+                    worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (testing (str "given " given " → " (if ready? "the worktree is ready" "the failure is reported and the worktree removed"))
+          (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+            (is (= ready? (result/ok? r)))
+            (is (= (when-not ready? :worktree-submodule-init-failed) (get-in r [:error :code])))
+            (is (= (when-not ready? "/tmp/base/task-abc") @rolled-back))))))))
 
 (deftest ^{:stratum 1} test-successful-git-exit-does-not-hide-uninitialized-or-mismatched-submodules
   (doseq [marker [" " "-" "+" "U"]]
