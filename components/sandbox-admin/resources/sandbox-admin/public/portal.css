@@ -51,7 +51,7 @@ small { display: block; color: var(--muted); font-size: 0.8125rem; font-weight: 
 .tabs a { padding: var(--space-3) 0; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
 .tabs a[aria-current] { color: var(--accent); border-color: var(--accent); }
 
-button, .button, input, select { font: inherit; min-height: 2.5rem; padding: var(--space-2) var(--space-3); color: var(--text); background: var(--surface); border: 1px solid var(--control-border); border-radius: var(--radius); max-width: 100%; }
+button, .button, input, select { font: inherit; min-height: 2.75rem; padding: var(--space-2) var(--space-3); color: var(--text); background: var(--surface); border: 1px solid var(--control-border); border-radius: var(--radius); max-width: 100%; }
 button, .button { display: inline-flex; align-items: center; cursor: pointer; text-decoration: none; }
 button:hover, .button:hover { background: var(--raised); }
 button:disabled { opacity: 0.6; cursor: progress; }
