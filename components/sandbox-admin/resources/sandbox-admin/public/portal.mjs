@@ -1,4 +1,4 @@
-// Rereads a page whose work is pending, keeping focus. Without this module
+// Rereads a page at the interval it asks for, keeping focus. Without this module
 // every page still works; the person reloads it instead.
 const main = () => document.querySelector('#main')
 const connection = document.querySelector('#connection')
@@ -33,21 +33,35 @@ async function reread() {
   target.focus({ preventScroll: true })
 }
 
-function schedule() {
-  const seconds = Number(main()?.dataset.refresh)
-  if (!seconds) return
-  setTimeout(async () => {
-    if (!document.hidden) {
-      try {
-        await reread()
-        connection.hidden = true
-      } catch {
-        connection.hidden = false
-      }
+let timer
+let reading = false
+
+// One reading at a time, so that an older answer never replaces a newer one.
+async function refresh() {
+  if (reading) return
+  if (!document.hidden) {
+    reading = true
+    try {
+      await reread()
+      connection.hidden = true
+    } catch {
+      connection.hidden = false
     }
-    schedule()
-  }, seconds * 1000)
+    reading = false
+  }
+  schedule()
 }
+
+function schedule() {
+  clearTimeout(timer)
+  const seconds = Number(main()?.dataset.refresh)
+  if (seconds) timer = setTimeout(refresh, seconds * 1000)
+}
+
+// A tab that comes back into view shows its last reading, however old.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && main()?.dataset.refresh) refresh()
+})
 
 // A second click while a request is in flight would only repeat it.
 document.addEventListener('submit', (event) => {
