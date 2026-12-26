@@ -40,6 +40,11 @@
    HTTP token (RFC 9110 §5.6.2) with no upper-case letter."
   [:re #"\A[a-z0-9!#$%&'*+.^_`|~-]+\z"])
 
+(def ^{:stratum 0} AuthScheme
+  "The auth scheme the client header's value starts with, such as
+   `Bearer`: an HTTP token (RFC 9110 §11.1), in any case."
+  [:re #"\A[A-Za-z0-9!#$%&'*+.^_`|~-]+\z"])
+
 (def ^{:stratum 0} EventName
   "A server-sent event name. The gateway writes it as one line of the
    event that ends a cut stream (§5.8.7 item 4), so it holds no CR or LF."
@@ -49,12 +54,15 @@
   "One request the gateway accepts. A `:local` route is answered by the
    gateway itself with a 204, and every HEAD route is local, since the
    server adds `Content-Length` to any other response to HEAD
-   (§5.8.7 item 7). A request's path holds no query or fragment, so a
-   route's path holds no `?` or `#` (§5.8.5)."
+   (§5.8.7 item 7). A path is `/`-led segments of the URI path
+   characters of RFC 3986 §3.3, each `%` starting a two-digit hex escape,
+   as a request carries it. It holds no space, control or non-ASCII
+   character, and no `?` or `#`, since a request's path holds no query or
+   fragment (§5.8.5)."
   [:and
    [:map {:closed true}
     [:method [:enum "GET" "POST" "PUT" "PATCH" "DELETE" "HEAD"]]
-    [:path [:re #"\A/[^\s?#]*\z"]]
+    [:path [:re #"\A(?:/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})*)+\z"]]
     [:local {:optional true} [:map {:closed true} [:status [:= 204]]]]]
    [:fn (fn [{:keys [method local]}] (or (not= "HEAD" method) (some? local)))]])
 
@@ -97,7 +105,7 @@
     [:upstream [:and :string [:fn https-origin?]]]
     [:client-header [:map {:closed true}
                      [:name HeaderName]
-                     [:scheme [:and :string [:fn (complement str/blank?)]]]]]
+                     [:scheme AuthScheme]]]
     [:credential-header HeaderName]
     [:auth-headers [:vector {:min 1} HeaderName]]
     [:routes [:vector {:min 1} Route]]

@@ -26,13 +26,15 @@ gateway refuses.
 1. `llm-client/backend-schema`, new:
    1. `EnvName` and `HeaderName`: a variable name in upper case, and a header name in lower case, as the gateway's
       server reports it. A header name is any HTTP token (RFC 9110 §5.6.2) with no upper-case letter, so
-      `x_api_key` and `x.api.key` pass.
+      `x_api_key` and `x.api.key` pass. `AuthScheme`, the client header's scheme such as `Bearer`, is an HTTP
+      token in any case (RFC 9110 §11.1), so a scheme with a space, a line break or nothing is refused.
    2. `EventName`: an event name with no CR or LF. The gateway writes it as one line of the event that ends a
       cut stream (§5.8.7 item 4). A line end in it would add frames.
    3. `Route`: a closed map of `:method`, `:path` and an optional `:local {:status 204}`. Every HEAD route must
       be `:local`, which `test-every-head-route-is-local-and-every-local-answer-is-a-204` already required of the
-      data. The path holds no `?` or `#`. The gateway matches a route against the request path only (§5.8.5),
-      so such a route could never match.
+      data. The path is `/`-led segments of the URI path characters of RFC 3986 §3.3, each `%` starting a
+      two-digit hex escape. So it holds no space, control or non-ASCII character, and no `?` or `#`. The gateway
+      matches a route against the request path only (§5.8.5), so such a route could never match.
    4. `Gateway`: the closed `:gateway` map with every §5.8.1 field required except `:drain-ms`, which is
       optional and a positive integer.
       1. `:upstream` parses as a URL with a host and an optional port from 1 to 65535. Its scheme is `https`
@@ -66,12 +68,13 @@ absent. The two PRs work in either merge order: the field is optional here, and 
          past 65535;
       4. an upstream with user info, a path, a query or a fragment, and one that does not parse;
       5. `:auth-headers` without the client header or without the credential header;
-      6. a route path with a query or a fragment, a HEAD route that is not local, and a local answer other
-         than 204;
+      6. a route path with a query, a fragment, a control character, a non-ASCII letter or a bad escape, or not
+         led by a slash, a HEAD route that is not local, and a local answer other than 204;
       7. an event name with a CR or an LF, and an `:error` that is a string;
-      8. a `:drain-ms` of zero.
-   3. Each accepted value passes: an upstream with a port, `:data` with no `:error` or a nil one, and
-      `:drain-ms 5000`.
+      8. a `:drain-ms` of zero;
+      9. a scheme with a space, a trailing space or a line break, and an empty scheme.
+   3. Each accepted value passes: an upstream with a port, `:data` with no `:error` or a nil one,
+      `:drain-ms 5000`, a lower-case scheme, a route path with escapes and sub-delimiters, and the root path.
    4. The upstream check returns false, and does not throw, for an upstream that does not parse.
    5. A header name passes when it is a lower-case HTTP token, `_`, `.` and the other token characters
       included, and is refused with an upper-case letter, a space, a `:` or `/`, a line feed, or no
@@ -90,7 +93,9 @@ absent. The two PRs work in either merge order: the field is optional here, and 
    5. the route path regex this PR first had;
    6. no `:auth-headers` check, a check of one header only, and the refusal without its own path;
    7. no `:drain-ms` field, a `:drain-ms` of any integer, and a required `:drain-ms`;
-   8. the header name regex this PR first had, one that allows upper case, and one that allows any line.
+   8. the header name regex this PR first had, one that allows upper case, and one that allows any line;
+   9. the scheme check this PR first had (any string that is not blank), and the route path regex of
+      `3560f4385b`, which allowed control and non-ASCII characters.
 
 ## Deployment Plan
 

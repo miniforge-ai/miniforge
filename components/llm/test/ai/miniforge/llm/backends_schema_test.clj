@@ -80,6 +80,14 @@
    ["auth headers without the credential header" [:auth-headers] ["authorization"]]
    ["a route path with a query" [:routes 0 :path] "/v1/messages?debug=1"]
    ["a route path with a fragment" [:routes 0 :path] "/v1/messages#fragment"]
+   ["a route path with a control character" [:routes 0 :path] "/v1/messages\u0000"]
+   ["a route path with a non-ASCII letter" [:routes 0 :path] "/v1/m\u00e9ssages"]
+   ["a route path with a bad escape" [:routes 0 :path] "/v1/%zz"]
+   ["a route path not led by a slash" [:routes 0 :path] "v1/messages"]
+   ["a scheme with a space" [:client-header :scheme] "Bea rer"]
+   ["a scheme with a trailing space" [:client-header :scheme] "Bearer "]
+   ["a scheme with a line break" [:client-header :scheme] "Bearer\r\n"]
+   ["an empty scheme" [:client-header :scheme] ""]
    ["a local answer other than 204" [:routes 2 :local :status] 200]
    ["an event name with line feeds" [:stream-interrupted :event] "error\n\ndata: {}\n\n"]
    ["an event name with a carriage return" [:stream-interrupted :event] "error\r"]
@@ -92,7 +100,10 @@
   [["an upstream with a port" [:upstream] "https://api.anthropic.com:8443"]
    ["an interrupted-stream event with no error" [:stream-interrupted :data] {:type "error"}]
    ["an interrupted-stream error of nil" [:stream-interrupted :data :error] nil]
-   ["a drain time" [:drain-ms] drain-ms]])
+   ["a drain time" [:drain-ms] drain-ms]
+   ["a lower-case scheme" [:client-header :scheme] "bearer"]
+   ["a route path with escapes and sub-delimiters" [:routes 0 :path] "/v1/a:b@c/%7Bid%7D;v=1"]
+   ["the root path" [:routes 0 :path] "/"]])
 
 (defn- ^{:stratum 1} invalid-path-with
   "`invalid-path` of the shipped file with `value` at `ks` in the :claude
