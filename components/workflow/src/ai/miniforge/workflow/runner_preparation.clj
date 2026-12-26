@@ -4,6 +4,7 @@
 (ns ai.miniforge.workflow.runner-preparation
   "Construct pipelines and execution contexts without an upward runner dependency."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.clock.interface :as clock]
             [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.llm.interface :as llm-impl]
             [ai.miniforge.phase.interface :as phase]
@@ -13,7 +14,9 @@
             [ai.miniforge.workflow.host-restore :as host-restore]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as defaults]
-            [ai.miniforge.workflow.runner-environment :as env]))
+            [ai.miniforge.workflow.runner-environment :as env]
+            [ai.miniforge.workflow.runner-outcome :as outcome]
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,43 +41,63 @@
 (defn ^{:stratum 0} acquire-environment
   "Acquire an isolated execution environment (worktree or Docker capsule).
    Returns [acquired-env opts'] where acquired-env is nil when pre-acquired.
-   First refuses a run that is not governed when the user config requires
-   governed execution, and a governed run whose LLM client gives the Codex
+   First refuses an `:executor` that is not a TaskExecutor, a run that is
+   not governed when the user config requires governed execution, and a
+   governed run whose LLM client gives the Codex
    agent network access, whether or not its environment was pre-acquired.
    With `:skip-environment?` set, a local run acquires nothing and runs
    with no worktree, for a workflow whose phases only read and write data;
    one that also needs an environment is refused
    (`refuse-skipped-environment-conflict!`). A governed capsule acquired
    before the run is warned about for its egress here
-   (`env/warn-pre-acquired-egress!`), since its acquisition did not."
+   (`env/warn-pre-acquired-egress!`), since its acquisition did not.
+
+   A governed run's opts' carry its :run-time-limit, from now
+   (`time-limit/with-run-time-limit`), or the earlier one opts already
+   carry. The capsule it acquires is given the deadline, and its executor
+   the time left at launch, so it stops itself by then (N11 §2.2). With
+   none left, or when acquisition fails or returns after the deadline,
+   opts' carry the run's timeout as :execution/timed-out-before-start
+   (`outcome/call-before-deadline`): the run then fails with it and starts
+   no phase. An environment acquired by then is still returned, and merged
+   into opts', so the run releases it. A run that acquires nothing, with
+   none left, carries the timeout the same way."
   [workflow input opts]
+  (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
                                             (:executor opts))
   (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
                                             (llm-impl/client-network-access? (:llm-backend opts)))
   (env/refuse-skipped-environment-conflict! (:workflow/id workflow) opts)
   (if (or (:skip-environment? opts) (and (:executor opts) (:environment-id opts)))
-    (do (when (and (:executor opts) (:environment-id opts))
-          (env/warn-pre-acquired-egress! opts))
-        [nil opts])
-    (let [repo-url (get opts :repo-url (get input :repo-url))
+    (let [opts        (time-limit/with-run-time-limit workflow opts (clock/now-ms))
+          [_ timeout] (outcome/call-before-deadline (get opts :run-time-limit) (constantly nil))]
+      (when (and (:executor opts) (:environment-id opts))
+        (env/warn-pre-acquired-egress! opts))
+      [nil (cond-> opts timeout (assoc :execution/timed-out-before-start timeout))])
+    (let [opts     (time-limit/with-run-time-limit workflow opts (clock/now-ms))
+          run-limit (get opts :run-time-limit)
+          repo-url (get opts :repo-url (get input :repo-url))
           branch   (get opts :branch (get input :branch "main"))
           repo-path (get opts :repo-path (get input :repo-path "."))
-          acquired (env/acquire-execution-environment!
-                    (:workflow/id workflow)
-                    {:repo-url        repo-url
-                     :branch          branch
-                     :repo-path       repo-path
-                     :execution-mode  (:execution-mode opts)
-                     :executor-config (:executor-config opts)
-                     :runtime-config  (:runtime-config opts)
-                     :resume-workspace (:resume-workspace opts)
-                     :event-stream    (:event-stream opts)
-                     :run-id          (:workflow-id opts)})
-          _ (env/require-start! (:expected-start-commit opts) branch acquired)]
-      [acquired (if acquired
-                  (merge opts {:branch branch} acquired)
-                  opts)])))
+          env-opts {:repo-url        repo-url
+                    :branch          branch
+                    :repo-path       repo-path
+                    :execution-mode  (:execution-mode opts)
+                    :executor-config (:executor-config opts)
+                    :runtime-config  (:runtime-config opts)
+                    :resume-workspace (:resume-workspace opts)
+                    :event-stream    (:event-stream opts)
+                    :run-id          (:workflow-id opts)}
+          [acquired timeout] (outcome/call-before-deadline
+                              run-limit
+                              #(env/acquire-execution-environment!
+                                (:workflow/id workflow)
+                                (assoc env-opts :deadline-ms (outcome/capsule-deadline-ms run-limit))))
+          _ (when-not timeout (env/require-start! (:expected-start-commit opts) branch acquired))]
+      [acquired (cond-> opts
+                  acquired (merge {:branch branch} acquired)
+                  timeout  (assoc :execution/timed-out-before-start timeout))])))
 
 (defn ^{:stratum 0} admit-input
   "Caller input as a fresh run admits it, once: without the input keys a
@@ -110,6 +133,29 @@
   (cond-> opts
     (and (= :governed (get opts :execution-mode)) (some? (get opts :llm-backend)))
     (update :llm-backend llm-impl/governed-client)))
+
+(defn ^{:stratum 0} resumed-or-new-context
+  "The context a run starts from: its checkpoint's, restored from the
+   snapshot and phase results in OPTS, when both are given, else a new
+   one. A resume keeps its saved artifacts and acting identity this way,
+   whether it then runs or times out before it starts
+   (`runner-session/initial-context`)."
+  [workflow input opts]
+  (if (and (:resume-machine-snapshot opts) (:resume-phase-results opts))
+    (ctx/restore-context workflow input (:resume-machine-snapshot opts) (:resume-phase-results opts) opts)
+    (ctx/create-context workflow input opts)))
+
+(defn ^{:stratum 0} environment-context
+  "The keys of a run's context that name its environment: OPTS' executor
+   and environment id, and OPTS' environment metadata, else
+   BASE-CONTEXT's, a resume's checkpoint's. A run that times out before
+   it starts takes them too (`runner-session/initial-context`), so its
+   evidence names the capsule acquired by then."
+  [base-context opts]
+  {:execution/executor             (get opts :executor)
+   :execution/environment-id       (get opts :environment-id)
+   :execution/environment-metadata (or (get opts :environment-metadata)
+                                       (:execution/environment-metadata base-context))})
 
 (defn- ^{:stratum 0} governed-capsule? [opts]
   (boolean (and (= :governed (:execution-mode opts))
@@ -151,9 +197,7 @@
    running [[governed-capsule-missing-anomaly]] first; reaching this function
    with `:governed` mode but no capsule is a programmer error."
   [workflow input opts run-pipeline]
-  (let [resume-machine-snapshot (:resume-machine-snapshot opts)
-        resume-phase-results (:resume-phase-results opts)
-        mode      (get opts :execution-mode :local)
+  (let [mode      (get opts :execution-mode :local)
         governed? (governed-capsule? opts)
         capsule-exec-fn (when governed?
                           (llm-impl/capsule-exec-fn
@@ -166,23 +210,15 @@
                             :workdir  (or (get opts :capsule-workdir)
                                           (get opts :worktree-path)
                                           (defaults/default-workdir))}))
-        base-context (if (and resume-machine-snapshot resume-phase-results)
-                       (ctx/restore-context workflow input
-                                            resume-machine-snapshot
-                                            resume-phase-results
-                                            opts)
-                       (ctx/create-context workflow input opts))
-        environment-metadata (or (get opts :environment-metadata)
-                                 (:execution/environment-metadata base-context))]
+        base-context (resumed-or-new-context workflow input opts)]
     (-> base-context
-        (assoc :execution/executor (get opts :executor)
-               :execution/environment-id (get opts :environment-id)
-               :execution/worktree-path (get opts :worktree-path
+        (merge (environment-context base-context opts))
+        (assoc :execution/worktree-path (get opts :worktree-path
                                              (get opts :sandbox-workdir))
                :execution/mode mode
                :execution/capsule-workdir (get opts :capsule-workdir)
                :execution/started-at (java.time.Instant/now)
-               :execution/environment-metadata environment-metadata
+               :execution/time-limit (get opts :run-time-limit)
                :execution/execute-fn (when governed? dag-exec/execute!)
                :execution/exec-fn capsule-exec-fn
                :execution/task-branch (when governed?

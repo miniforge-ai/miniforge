@@ -58,7 +58,7 @@ being cut: neither phase works on part of a change.
    which reads only a regular file that resolves inside the checkout, under a deadline, and returns the bytes read.
    A deletion is not read.
    1. More paths than `:capsule/max-files`: an `:exhausted` anomaly with `:limit :capsule/max-files`, before any
-      read.
+      read and before the actions are mapped to their paths.
    2. The paths are read in order, each at the smaller of `:capsule/max-file-bytes` and what is left of
       `:capsule/max-total-bytes`, counted in the bytes read. The first file past that cap stops the reading: an
       `:exhausted` anomaly naming the file under `:paths`, the limit under `:limit` and its value under
@@ -122,7 +122,7 @@ merges main.
    6. `test-a-change-past-the-file-count-is-refused-before-any-read`, with the real capped read and a capsule exec
       that counts its calls: under `:capsule/max-files` 2, three paths (one a deletion) give an `:exhausted` anomaly
       with `{:limit :capsule/max-files :max-files 2 :file-count 3}` and the catalog message, and the exec is not
-      called. Two paths are each read.
+      called. Three paths with actions that throw when realized are refused the same way. Two paths are each read.
    7. `test-a-change-past-the-total-stops-at-the-file-that-passes-it`: with a 4-byte file cap and a 6-byte total,
       4, 4 and 2 bytes stop at the second file with `{:limit :capsule/max-total-bytes :paths ["b.clj"]
       :max-bytes 6}`. The reads ask for 4 then 2 bytes, and the third file is not read. 4 and 2 bytes, exactly the
@@ -187,21 +187,24 @@ merges main.
    19. M17, head's exit status is not checked: only base64's counts.
    20. M18, output that is not base64 is taken as an empty file.
    21. M19, the MIME decoder, which skips characters outside the alphabet, decodes the output.
+   22. M20, the actions are mapped to their paths before the file count is checked.
 6. With the release, review, task-base and implement suites listed in the results.
 7. stratum-lint on the changed files (`bb lint:stratum-files`), whose autofix runs in place. clj-kondo.
 
 ### Results
 
-1. The listed suites with the new tests (16 namespaces): 202 tests, 871 assertions, 0 failures, 0 errors.
-2. Each test's fastest of three runs in one JVM: the new component tests take 0.1–1.3 ms. The five new
-   shell tests take 156–383 ms. Each spawns a shell per read, so they sit in `projects/miniforge/test`.
-   The changed release test, `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 80.6 ms in
+On the tree merged with main c9aa09b48a:
+
+1. The listed suites with the new tests (16 namespaces): 205 tests, 899 assertions, 0 failures, 0 errors.
+2. Each test's fastest of three runs in one JVM: the new component tests take 0.1–1.4 ms. The five new
+   shell tests take 176–376 ms. Each spawns a shell per read, so they sit in `projects/miniforge/test`.
+   The changed release test, `recorded-files-carry-the-release-when-the-scan-fails-test`, takes 94.2 ms in
    this run, 79–92 ms in earlier ones on a less loaded host; `governed-success-release-scans-the-capsule-checkout-test`
-   beside it, which this PR does not change, takes 85.3 ms. The change adds no shell to it: its capsule read
+   beside it, which this PR does not change, takes 79.0 ms. The change adds no shell to it: its capsule read
    is stubbed.
-3. Mutants: all 21 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
-   M4 4, M5 6, M6 13, M7a 21, M7b 13, M7c 2, M8 3, M9 6, M10 4, M11 9, M12 1, M13 4, M14 3, M15 1, M16 2, M17 1,
-   M18 3, M19 2.
+3. Mutants: all 22 killed, and with the source restored, 0 failures. Failing assertions per mutant: M1 9, M2 6, M3 5,
+   M4 4, M5 6, M6 13, M7a 21, M7b 13, M7c 2, M8 3, M9 6, M10 5, M11 9, M12 1, M13 4, M14 3, M15 1, M16 2, M17 1,
+   M18 3, M19 2, M20 1.
 4. stratum-lint: no finding. Its autofix put `past-limit` in Layer 1 and `rehydrate-files` in Layer 2 of
    `capsule_checkout.clj`, both new in this PR. clj-kondo: no error or warning.
 
@@ -228,7 +231,9 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix a Copilot r
 The PR was at 502 reportable lines before thread 5059102675. That thread found that the limits counted the decoded
 text, not the bytes read. Changes 10 and the tests in Testing Plan 1.9, 1.10, 4.1 and 4.5 fix it, which takes the PR
 past 600. Thread 5059321894 then found that the decoder skipped characters outside the alphabet; the strict decoder
-in Changes 10 and its cases in Testing Plan 1.10 fix that. Both change this PR's own reader, so they stay in it.
+in Changes 10 and its cases in Testing Plan 1.10 fix that. Thread 5059445455 found that `rehydrate-files` mapped
+the actions to every path before refusing a change past `:capsule/max-files`; the map is now built after the count
+is accepted (Testing Plan 1.6). All three change this PR's own reader, so they stay in it.
 
 ## Related Issues/PRs
 

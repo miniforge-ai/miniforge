@@ -423,9 +423,11 @@
                                          recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
-                    supported-decision (if warnings-only?
-                                         :conditionally-approved
-                                         llm-decision)
+                    supported-decision (cond
+                                         warnings-only? :conditionally-approved
+                                         (llm-response/blocking-approval? llm-decision llm-issues)
+                                         :changes-requested
+                                         :else llm-decision)
 
                     ;; Merge decisions: gates can override LLM
                     final-decision (if supported-decision

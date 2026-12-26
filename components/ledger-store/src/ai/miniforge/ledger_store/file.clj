@@ -30,6 +30,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.store-identity :as identity]
    [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.validation :as validation]
    [ai.miniforge.ledger-store.write-probe :as probe]
    [clojure.java.io :as io]))
 
@@ -54,19 +55,21 @@
   "Publish `entry` as `k`'s next record while `revision` is still the
    stored one and the record reads back as written; else the conflict a
    lost race returns, or the refusal. Runs under the key's lock."
-  [dir k revision entry]
+  [dir k revision entry expected]
   (let [target (disk/record-file dir k)
-        stored (disk/read-record target)
-        next-revision ((fnil inc 0) revision)
-        record {:ledger/key k :ledger/entry entry :ledger/revision next-revision}]
+        stored (disk/read-record target)]
     (cond
       (anomaly/anomaly? stored) stored
       (not= k (get stored :ledger/key k)) (disk/misplaced k target)
-      (not= revision (:ledger/revision stored)) (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict
-                                                                        {:ledger/key k})
-      :else (anomaly/let-ok [_ (disk/round-trip-failure target record)
-                             _ (disk/publish! dir target record stored)]
-              {:ledger/revision next-revision}))))
+      (or (not= revision (:ledger/revision stored))
+          (and expected (not (validation/same-row? expected (select-keys stored [:ledger/entry :ledger/revision])))))
+      (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
+      :else
+      (let [next-revision ((fnil inc 0) revision)
+            record {:ledger/key k :ledger/entry entry :ledger/revision next-revision}]
+        (anomaly/let-ok [_ (disk/round-trip-failure target record)
+                         _ (disk/publish! dir target record stored)]
+          {:ledger/revision next-revision})))))
 
 (defn- ^{:stratum 0} confirmed [dir k expected]
   (let [file (disk/record-file dir k)
@@ -96,8 +99,17 @@
         (disk/misplaced k (disk/record-file dir k)))))
   (write-entry! [_ k revision entry]
     (or (disk/key-refusal k)
-        (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written dir k revision entry)))))
+        (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written dir k revision entry nil)))))
   (entries [_] (disk/settled-listing unsettled-keys (listed dir)))
+  ledger/ReplaceEntry
+  (replace-entry! [_ k row entry]
+    (let [expected (when (map? row) (into {} row))
+          revision (:ledger/revision expected)]
+      (or (disk/key-refusal k)
+          (if (pos-int? revision)
+            (let [write (partial written dir k revision entry expected)]
+              (disk/with-lock dir k (partial disk/settled unsettled-keys k write)))
+            (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})))))
   ledger/ConfirmEntry
   (confirm-entry! [_ k expected]
     (or (disk/key-refusal k)

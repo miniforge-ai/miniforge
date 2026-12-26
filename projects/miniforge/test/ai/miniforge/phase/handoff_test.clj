@@ -39,7 +39,7 @@
   [body-fn]
   (let [run-var (resolve 'ai.miniforge.phase-software-factory.verify/run-tests!)]
     (with-redefs-fn
-      {run-var (fn [& _args] {:passed? true :test-count 1 :fail-count 0 :error-count 0})}
+      {run-var (fn [& _args] {:passed? true :test-count 1 :pass-count 1 :fail-count 0 :error-count 0})}
       body-fn)))
 
 ;------------------------------------------------------------------------------ Mock Data

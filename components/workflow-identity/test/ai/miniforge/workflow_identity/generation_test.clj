@@ -13,7 +13,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} fixture []
+(defn ^{:stratum 0} fixture
+  "Admit a governed source and supply an isolated checkpoint publisher."
+  []
   (let [claims (sample/example)
         controller (admission/target claims (atom {}))
         id (:workflow/id claims)

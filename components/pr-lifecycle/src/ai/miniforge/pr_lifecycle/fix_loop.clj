@@ -24,6 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-commit :as fix-commit]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -31,9 +32,11 @@
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.pr-lifecycle.store-push :as store-push]
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [ai.miniforge.schema.interface :as schema]
@@ -155,7 +158,8 @@
    checkout. The fix loop runs it again on the fix commit's own files
    before the push.
    Returns dag/ok, or dag/err :fix-rejected with each failed gate's
-   errors; the secret gate names a file and line, never the match.
+   errors, redacted: the secret gate names a file and line, never the
+   match, but the syntax gate repeats what the reader could not read.
    BASE-TEXTS, when given, maps paths to their text at BASE as the fix
    loop read and checked it (`fix-head/commit-files`): the gates measure
    the artifact's files from it, not from what git shows at BASE."
@@ -170,9 +174,10 @@
     (if passed?
       (dag/ok {:gates fix-gates})
       (let [gates   (mapv :gate failed-gates)
-            message (messages/system-t :fix/gates-failed
-                                       {:gates  (str/join ", " (map name gates))
-                                        :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))})]
+            message (redaction/redact
+                     (messages/system-t :fix/gates-failed
+                                        {:gates  (str/join ", " (map name gates))
+                                         :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))}))]
         (when logger
           (log/warn logger :pr-lifecycle :fix/gates-failed
                     {:message message :data {:gates gates}}))
@@ -219,7 +224,8 @@
   "Put each path of BEFORE (`fix-file-bytes`) back as it was before a
    refused fix was applied, deletes first: a regular file it created is
    deleted, and one it rewrote or deleted gets its bytes, permissions and
-   directory back. Each path resolves again, as in `fix-file-bytes`; one
+   directory back, in place of the empty folders the fix may have put
+   there. Each path resolves again, as in `fix-file-bytes`; one
    that cannot be put back is left as the fix wrote it, uncommitted. The
    checks run even when an interrupt stopped the fix
    (`resource-cleanup/holding-interrupt`)."
@@ -232,7 +238,10 @@
           :let [p (.toPath (io/file full))]]
     (try+
      (if content
-       (do (io/make-parents (io/file full))
+       (do (when (fs/directory? p {:nofollow-links true})
+             ;; Throws at a folder that is not empty, so that one stays.
+             (fs/walk-file-tree p {:post-visit-dir (fn [folder _] (fs/delete folder) :continue)}))
+           (io/make-parents (io/file full))
            (io/copy ^bytes content (io/file full))
            (Files/setPosixFilePermissions p perms))
        (when (Files/isRegularFile p (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
@@ -292,7 +301,8 @@
                         (do (if (= :delete action)
                               (io/delete-file full-path true)
                               ;; :create, :modify, and any other action write the content
-                              (spit full-path content))
+                              (do (io/make-parents full-path)
+                                  (spit full-path content)))
                             nil)
                         (reduced (traversal [path]))))
                     nil files)
@@ -306,21 +316,9 @@
           (dag/err :fix-apply-failed (.getMessage e)))))))
 
 (defn ^{:stratum 0} commit-fix
-  "Stage the files the fix wrote or deleted and commit them, every git
-   command with hooks disabled: the fix just wrote LLM-proposed files, and
-   a hook they changed must not run inside the loop. `push-fix` pushes
-   the commit once the fix loop has checked it.
-
-   Only `files` are staged, never the whole tree: the worktree can hold
-   changes the fix did not make. They are staged and committed under
-   git's own index lock (`fix-stage`): the lock file replaces the index
-   only after the commit succeeds, so a staging or commit failure leaves
-   the index as it was, a retry never commits leftovers, and a concurrent
-   git command is never overwritten. The commit is built from the lock
-   file on the commit HEAD named when staging filled it
-   (`fix-stage/commit-tree!`), and HEAD moves to it only while it still
-   names that commit (`fix-stage/move-head!`), so the id returned is the
-   commit this built, whatever moved HEAD meanwhile.
+  "Commit the files the fix wrote or deleted, and only those
+   (`fix-commit/commit!`). `push-fix` pushes the commit once the fix loop
+   has checked it.
 
    Arguments:
    - worktree-path: Path to git worktree
@@ -345,62 +343,25 @@
                 {:message "Committing fix"
                  :data {:branch branch :fix-type fix-type}}))
 
-    ;; Each step runs only when the ones before it passed.
-    (let [staged        (fix-stage/stage-files! worktree-path files)
-          env           (System/getenv)
-          built         (when-not (:error staged)
-                          (fix-stage/commit-tree! worktree-path env staged commit-msg))
-          committed     (dag/when-let-ok [{commit :data} built]
-                          (fix-stage/move-head! worktree-path env commit))
-          install-error (when (dag/ok? committed)
-                          (fix-stage/install-index! staged))
-          fixed         (dag/unwrap-or committed nil)]
-      (cond
-        (:error staged)
-        (dag/err :stage-failed (:error staged))
-
-        (not (dag/ok? committed))
-        (fix-stage/abandon-index! staged committed)
-
-        install-error
-        (dag/err :index-update-failed install-error)
-
-        :else
-        (dag/ok {:commit-sha (:commit-sha fixed)
-                 :branch     branch})))))
+    (dag/when-let-ok [{fixed :data} (fix-commit/commit! worktree-path commit-msg files)]
+      (dag/ok {:commit-sha (:commit-sha fixed)
+               :branch     branch}))))
 
 (defn ^{:stratum 0} push-fix
   "Push commit `sha` to the PR branch `branch` by its id, with the hooks
-   directory turned off: the remote gets that commit and the history its objects
-   name, whatever a local ref, a replace ref, a graft, the commit-graph
-   file or a pack bitmap says by then (`release/push-commit!`). The fix
-   loop pushes only a commit whose one parent is base.
-   Git reads a store of its own (`fix-head/write-store!`) holding only
-   `objects` ([type id], `fix-head/commit-files`' :objects), each read
-   and checked again as it is copied there, with commit `base` listed as
-   shallow: nothing from the repository's own store and no parent of
-   base, so a forged object there cannot reach the push. A push that
-   needs an object the store lacks fails. The push carries a lease on
-   base, so origin takes it only while the branch is at base: one moved
-   or deleted meanwhile is refused. The store is deleted afterwards.
-   Returns dag/ok, or dag/err :push-failed, whose data's :outcome-unknown?
-   is true when the push hit its deadline or was interrupted (:timed-out?
-   or :interrupted?): it may have reached origin. Either way git and its
-   descendants were killed before the store is deleted."
+   directory turned off, from a store holding only `objects` and with
+   commit `base` listed as shallow (`store-push/push!`, whose result this
+   returns). The fix loop pushes only a commit whose one parent is base,
+   and origin takes it only while the branch is at base."
   [worktree-path git-env sha base branch objects]
-  (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
-                  (catch Exception _ nil))]
-    (try+
-     (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env base objects))]
-       (let [push-result (release/push-commit! worktree-path sha branch nil
-                                               git-dir/hooks-disabled-args store base)]
-         (if (schema/succeeded? push-result)
-           (dag/ok {:commit-sha sha :branch branch})
-           (dag/err :push-failed (:error push-result)
-                    {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
-       (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
-     (finally (when dir
-                (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))
+  (store-push/push! {:worktree-path worktree-path
+                     :git-env       git-env
+                     :git-args      git-dir/hooks-disabled-args
+                     :sha           sha
+                     :branch        branch
+                     :expected      base
+                     :shallow       [base]
+                     :objects       objects}))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
