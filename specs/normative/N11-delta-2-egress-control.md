@@ -1687,7 +1687,7 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   sets `:model-gateway/capsule-env` over the launch's own values, and adds `:model-gateway/no-proxy`'s host names to
   NO_PROXY and no_proxy. `security-gate-check` (`oci_cli/launch.clj`) refuses such a launch when it cannot read the
   image's ENV, and any launch whose capsule would hold a non-blank `:model-gateway/provider-env` variable
-  (`:egress/provider-mode-unsupported`). No code sets those keys yet.
+  (`:egress/provider-mode-unsupported`). Only `gateway-env-config` (`oci_cli/gateway_acquire.clj`) sets those keys.
 - **Open-egress warning.** The OCI-CLI executor records `:egress/open?` on the capsule's metadata from the
   launch plan's security args (`open-egress?`, `oci_cli/container.clj`): true with no profile and for `:standard`
   and `:full`. Governed mode warns for each such capsule a run uses, whether the run acquired it
@@ -1696,7 +1696,11 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
-- **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
+- **Model gateway.** An OCI acquisition whose env-config names `:model-gateway/backend`, which no caller sets yet,
+  gets a gateway (§5.8.9). `prepare` (`oci_cli/gateway_acquire.clj`) runs before the task image build: it refuses, or
+  gives the env-config the gate checks, with a new token. The sidecar starts before the capsule, the capsule joins its
+  network before bootstrap (`connect!`), and a failure after the start, or a release, removes the capsule, then the
+  sidecar, whether or not the capsule's removal succeeded. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
   it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
@@ -1704,8 +1708,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin; and `ready?`
   and `evidence` read its stdout. `topology` (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
   network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
-  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but tests requires
-  `gateway_topology.clj`, and only `gateway_sidecar.clj` and tests require `gateway_gate.clj`. `create-network!`,
+  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Only `gateway_acquire.clj` and tests
+  require `gateway_topology.clj`; only `gateway_sidecar.clj` and tests require `gateway_gate.clj`. `create-network!`,
   `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's isolated network, check the
   runtime's qualification for it (§8.1) and remove it; only `gateway_sidecar.clj` and tests call `create-network!` and
   `remove-network!`, and only tests call `check-isolated`. `components/model-gateway` holds the gateway's request
@@ -1713,9 +1717,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
   forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
   decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
-  `relay!`. The miniforge project lists the component, and no brick requires it.
-  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code reads
-  it yet; `request.clj` and `resolve-gateway` take a map of its shape. Its `:drain-ms` is 5000.
+  `relay!`. Each project that includes `dag-executor` lists the component, and only `gateway_acquire.clj` requires it.
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, which `prepare`
+  reads; `request.clj` and `resolve-gateway` take a map of its shape. Its `:drain-ms` is 5000.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
@@ -1725,8 +1729,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   a sidecar (§5.8.9 steps 1 to 3): it stages the program directory, gates the `run` argv, creates the networks, runs
   the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line.
   `release!` stops the sidecar, reads its evidence lines, then removes it, the networks that carry the label and the
-  program directory. Nothing but tests calls either. The stop's grace is the drain time rounded up to whole seconds,
-  plus one (`stop-grace-s`), and `release!` keeps the request lines only when the drained line ends the output and its
+  program directory. Only `gateway_acquire.clj` and tests call either. The stop's grace is the drain time rounded
+  up to whole seconds, plus one (`stop-grace-s`), and `release!` keeps the request lines only when the drained line
+  ends the output and its
   count equals them (`evidence`); otherwise it records the evidence as unavailable, with `:not-drained` or
   `:count-mismatch`. The drain time is the declaration's `:drain-ms`, else `default-drain-ms`, 5000 (`drain-ms`), and
   `gateway-config` writes it into the gateway's config. No gateway program handles the stop signal or writes the
@@ -1752,10 +1757,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   declares two: `:network-modes/isolated`, with its `:isolated-network-create` options and its
   `:isolated-network-qualified` facts (rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44, kernel
   7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
-  No acquisition checks required capabilities before `acquire-environment!` yet: `check-isolated`
-  (`oci_cli/network.clj`) checks the isolated capability and its facts, and `check-capabilities`
-  (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs; nothing but their tests calls
-  them. `descriptor/capable?` is used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
+  `check-isolated` (`oci_cli/network.clj`) checks the isolated capability and its facts, and only tests call it.
+  `check-capabilities` (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs, and
+  `prepare` calls it for a launch with `:model-gateway/backend`, before anything exists. `descriptor/capable?` is
+  used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
   `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
   run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
   gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
@@ -1765,9 +1770,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
   (`remove-attempt-containers`). The environment record keeps `:container-id` and `:container-name`, not the
   launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule
-  by its name. No acquisition creates a network or a sidecar, and no release removes one: only
-  `gateway_sidecar.clj`'s `start!` and `release!` call `create-network!` and `remove-network!` (`oci_cli/network.clj`),
-  and nothing but tests calls those two.
+  by its name, then the gateway its acquisition recorded (`gateway-acquire/release!`). Only an acquisition with
+  `:model-gateway/backend` creates a network or a sidecar: `gateway_sidecar.clj`'s `start!` and `release!` are the
+  only callers of `create-network!` and `remove-network!` (`oci_cli/network.clj`).
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set
