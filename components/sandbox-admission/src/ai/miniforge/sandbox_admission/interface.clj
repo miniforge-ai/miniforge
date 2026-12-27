@@ -36,10 +36,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} valid?
-  ;; A sorted map with foreign keys can throw during a keyword lookup.
+(def ^{:private true :stratum 0} valid-create?
+  ;; The context schema checks the controller. Guard keyword lookups too.
   (let [valid (m/validator [:tuple intent/Context intent/Request])]
-    (fn [value] (try (valid value) (catch ClassCastException _ false)))))
+    (fn [context request]
+      (try
+        (and (valid [context request])
+             (= :human (get-in context [:principal :principal/kind])))
+        (catch ClassCastException _ false)))))
 
 (def ^{:private true :stratum 0} context?
   (let [valid (m/validator intent/Context)]
@@ -93,12 +97,20 @@
     (with-store! db #(reservation/change! % basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 1} create-facts!
+  "For the trusted audit writer only. Confirm the exact accepted request
+   under the current read fence. Return the immutable facts for position
+   one or an anomaly. Neither result permits launch."
+  [db context request id]
+  (if (and (uuid? id) (valid-create? context request))
+    (with-store! db #(lookup/facts! % context request id))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} record-create!
   "Create with the session, policy, authoritative objects and [:targets :plan] pin.
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
-  (if (and (valid? [context request])
-           (= :human (get-in context [:principal :principal/kind])))
+  (if (valid-create? context request)
     (with-store! db #(registry/record-create! % context request))
     (registry/refusal :invalid-input :invalid)))
 
@@ -138,6 +150,11 @@
   [db basis request]
   (change-reservation! db basis request false))
 
+(defn ^{:stratum 2} settle!
+  "Release only slots after independently confirmed termination. Keep count and spend charged."
+  [db basis request]
+  (change-reservation! db basis request true))
+
 (defn ^{:stratum 2} accept-create!
   "Record the request and confirm its lookup before returning the ID.
    Hold authority stable and retry with the same intent after uncertainty.
@@ -145,10 +162,5 @@
   [db context request]
   (anomaly/let-ok [result (record-create! db context request)]
     (with-store! db #(lookup/publish! % context request result))))
-
-(defn ^{:stratum 2} settle!
-  "Release only slots after independently confirmed termination. Keep count and spend charged."
-  [db basis request]
-  (change-reservation! db basis request true))
 
 (comment (record-create! nil {} {}))
