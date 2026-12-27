@@ -70,6 +70,25 @@
        (is (= {:status 400} (call! settings (assoc-in command path "extra")))))
      (is (empty? (records))))))
 
+(deftest ^{:stratum 1} lost-store-generation-during-replay
+  (exercise!
+   (fn [call! settings _]
+     (let [id (:operation-id (call! settings command))
+           path (str "/v1/operations/" id)
+           request (assoc (dissoc command :mutation) :read {:path path :version "1.0"})
+           root (.getParentFile (java.io.File. (get-in settings [:journal :directory])))
+           original (java.io.File. root "admission")
+           pin ledger/pin-store
+           replace! (fn [db expected]
+                      (let [pinned (pin db expected)]
+                        (when (= expected (get-in settings [:db :expected]))
+                          (Files/move (.toPath original) (.toPath (java.io.File. root "reserved"))
+                                      (make-array java.nio.file.CopyOption 0))
+                          (is (not= expected (store/store-identity! (ledger/file-ledger (str original)) true))))
+                        pinned))]
+       (is (uuid? id))
+       (is (= {:status 503} (with-redefs [ledger/pin-store replace!] (call! settings request))))))))
+
 (deftest ^{:stratum 1} recover-after-admission-and-fence-replay
   (exercise!
    (fn [call! settings records]
@@ -111,6 +130,11 @@
                 (operation/expire! (:journal settings) stream (Instant/parse "2027-01-02T00:00:00Z")
                                    {:terminal? true :reconciling? false :hold? false}))))
        (is (= {:status 410 :projection {"operationUrl" path "oldestAvailable" 2}} (call! reader events)))
+       (let [checked (atom [])
+             public? (fn [value] (swap! checked conj value) (not (contains? value :expired)))]
+         (is (= 410 (:status (call! (assoc reader :allow? public?) events))))
+         (is (not-any? :expired @checked))
+         (is (= [{"operationUrl" path "oldestAvailable" 2}] (filter #(contains? % "operationUrl") @checked))))
        (doseq [field ["operationUrl" "oldestAvailable"]]
          (is (= {:status 404} (call! (assoc reader :allow? #(not (contains? % field))) events))))
        (is (= accepted (call! reader command)))

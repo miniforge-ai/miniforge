@@ -74,10 +74,12 @@
    An unavailable store or failed pin is a retryable service failure."
   [db context id]
   (if (and (uuid? id) (context? context))
-    (case (with-store! db #(true? (lookup/visible? % context id)))
-      true :readable
-      false :not-found
-      :unavailable)
+    (let [result (with-store! db
+                   (fn [pinned]
+                     (let [visible? (lookup/visible? pinned context id)]
+                       (when (= (:expected db) (store/store-identity! pinned false))
+                         (if (true? visible?) :readable :not-found)))))]
+      (if (#{:readable :not-found} result) result :unavailable))
     :not-found))
 
 (defn ^{:stratum 1} check-execution!
