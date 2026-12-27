@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.interface.applied
   "API surface class 1. Verify applied resource limits for the initial orders lease."
-  (:require [ai.miniforge.sandbox-lifecycle.applied :as applied]))
+  (:require
+   [ai.miniforge.sandbox-lifecycle.applied :as applied]
+   [ai.miniforge.sandbox-lifecycle.applied-schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,4 +30,5 @@
    calling. CPU and memory require runtime readings. Ephemeral storage here
    checks the assigned limit only. No isolation verdict or grant."
   [expected actual]
-  (boolean (applied/matches? expected actual)))
+  (and (schema/valid? [expected actual])
+       (applied/matches? expected actual)))

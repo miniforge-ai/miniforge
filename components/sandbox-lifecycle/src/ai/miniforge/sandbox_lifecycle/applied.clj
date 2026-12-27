@@ -16,8 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.applied
-  "Compare a normalized three-container inventory with its approved budget."
-  (:require [malli.core :as m]))
+  "Compare a normalized three-container inventory with its approved budget.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,34 +27,10 @@
        (= (*' 1000 quota-us) (*' period-us (:limits/cpu-millicores limits)))
        (= memory-bytes (*' 1048576 (:limits/memory-mib limits)))))
 
-(defn- ^{:stratum 0} closed [& entries]
-  [:and [:fn #(and (map? %) (not (record? %)) (not (sorted? %)))]
-   (into [:map {:closed true}] entries)])
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:private true :stratum 1} valid?
-  (let [limits (closed [:limits/cpu-millicores pos-int?] [:limits/memory-mib pos-int?]
-                       [:limits/ephemeral-storage-mib pos-int?])
-        scope (closed [:target :uuid] [:tenant :uuid] [:operation :uuid] [:run :uuid]
-                      [:environment :uuid] [:generation [:and :int [:= 1]]]
-                      [:uid [:and [:string {:max 256}] [:re #"\A[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\z"]]]
-                      [:pod :uuid] [:challenge :uuid])
-        container (closed [:name [:enum :workload :api :db]]
-                          [:id [:and :string [:re #"\A[a-f0-9]{64}\z"]]]
-                          [:requests limits] [:limits limits]
-                          [:quota-us pos-int?] [:period-us pos-int?] [:memory-bytes pos-int?])]
-    (m/validator
-     [:tuple
-      (closed [:scope scope] [:total limits]
-              [:limits (closed [:workload limits] [:api limits] [:db limits])])
-      (closed [:scope scope] [:containers [:vector {:min 3 :max 3} container]])])))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} matches? [expected actual]
-  (and (valid? [expected actual])
-       (= (:scope expected) (:scope actual))
+(defn ^{:stratum 1} matches? [expected actual]
+  (and (= (:scope expected) (:scope actual))
        (let [budgets (:limits expected)
              inventory (:containers actual)]
          (and (= (:total expected) (apply merge-with +' (vals budgets)))
