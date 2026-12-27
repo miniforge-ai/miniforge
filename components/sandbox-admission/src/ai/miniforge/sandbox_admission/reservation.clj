@@ -59,3 +59,13 @@
         result
         (anomaly/let-ok [_ (store/write-entry! db key (:ledger/revision row) (account/seal result))]
           (if finish? :settled :reserved))))))
+
+(defn ^{:stratum 1} held! [db {:keys [pool claim]}]
+  (anomaly/let-ok [row (registry/confirmed-read! db [:sandbox/reservations (:root pool)])]
+    (let [current (:ledger/entry row)
+          operation (:operation claim)]
+      (if (and (consistent? current pool)
+               (= claim (get-in current [:claims operation]))
+               (not (contains? (:settled current) operation)))
+        :held
+        (registry/refusal :unauthorized :refused)))))

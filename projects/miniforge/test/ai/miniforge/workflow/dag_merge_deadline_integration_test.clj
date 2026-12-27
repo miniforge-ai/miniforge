@@ -22,6 +22,7 @@
    worktree. Here, not in the workflow component: it starts git
    processes and waits for a deadline."
   (:require
+   [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-attempt :as dag-merge-attempt]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
@@ -55,6 +56,32 @@
 (def ^{:stratum 0 :private true} stopped-within-ms
   "The most the hanging call may take: far less than `hang-seconds`."
   5000)
+
+(def ^{:stratum 0 :private true} full-grace-left-ms
+  "Time left for a git step whose stop gets the whole configured grace
+   (2 s) for each of its three waits: four times that."
+  8000)
+
+(def ^{:stratum 0 :private true} short-left-ms
+  "Time left for a git step whose stop gets a quarter of it per wait:
+   less than the configured grace."
+  400)
+
+(def ^{:stratum 0 :private true} under-grace-left-ms
+  "Time left less than the configured stop grace (2 s): a quarter of it,
+   375 ms, is ample for `git --version`."
+  1500)
+
+(def ^{:stratum 0 :private true} scheduling-slack-ms
+  "How far past its deadline a stopped git step may end: the time to list,
+   signal and reap its processes, not the stop's waits, which come out of
+   the time left."
+  1000)
+
+(def ^{:stratum 0 :private true} cleanup-sleep
+  "How long, in sh's `sleep` seconds, a git step's SIGTERM handler takes:
+   it ends well inside the grace."
+  "0.3")
 
 (def ^{:stratum 0 :private true} run-deadline-ms
   "A run's deadline, as its context carries it."
@@ -103,15 +130,50 @@
         (is (zero? exit))
         (is (re-find #"git version" out))))
     (testing "given a passed deadline → git is not started"
-      (let [[result took] (git-by (dec now) "--version")]
+      (let [started       (atom 0)
+            [result took] (with-redefs [subprocess/run-bounded (fn [& _] (swap! started inc) {:outcome :exited})]
+                            (git-by (dec now) "--version"))]
+        (is (zero? @started))
         (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)} result))
         (is (< took refused-within-ms))))
+    (testing "given less time left than the stop's grace → git still gets a quarter of it to run"
+      (let [[{:keys [exit out]}] (git-by (+ (System/currentTimeMillis) under-grace-left-ms) "--version")]
+        (is (zero? exit))
+        (is (re-find #"git version" out))))
     (testing "given a git step that hangs → it is stopped at the deadline"
       (let [[{:keys [exit err]} took] (git-by (+ (System/currentTimeMillis) hang-deadline-ms)
                                               "-c" (str "alias.hang=!sleep " hang-seconds) "hang")]
         (is (= -1 exit))
         (is (= (messages/t :dag.merge/git-deadline-passed) err))
         (is (< took stopped-within-ms) "stopped at the deadline, not after the sleep")))))
+
+(deftest ^{:stratum 1} test-merge-git-that-ignores-sigterm-is-killed-by-the-deadline
+  (doseq [left-ms [full-grace-left-ms short-left-ms]]
+    (testing (str "given a git step whose processes ignore SIGTERM, " left-ms " ms before its
+                   deadline → it is killed by the deadline")
+      (let [deadline (+ (System/currentTimeMillis) left-ms)
+            [{:keys [exit err]}] (git-by deadline "-c" (str "alias.stubborn=!trap '' TERM; sleep " hang-seconds)
+                                         "stubborn")
+            ended    (System/currentTimeMillis)]
+        (is (= -1 exit))
+        (is (= (messages/t :dag.merge/git-deadline-passed) err))
+        (is (<= ended (+ deadline scheduling-slack-ms)) "the grace comes out of the time left")))))
+
+(deftest ^{:stratum 1} test-merge-git-gets-sigterm-and-time-to-clean-up-before-the-deadline
+  (testing "given a git step that cleans up on SIGTERM → its cleanup runs, and it ends by the deadline"
+    (let [dir      (fs/create-temp-dir {:prefix "merge-git-term-"})
+          marker   (fs/path dir "cleaned")
+          handler  (str "sleep " cleanup-sleep "; echo cleaned > \"" marker "\"; exit 0")]
+      (try
+        (let [deadline (+ (System/currentTimeMillis) full-grace-left-ms)
+              [{:keys [exit]}] (git-by deadline "-c" (str "alias.tidy=!trap '" handler "' TERM; sleep "
+                                                          hang-seconds " & wait")
+                                       "tidy")
+              ended    (System/currentTimeMillis)]
+          (is (= -1 exit))
+          (is (fs/exists? marker) "SIGKILL waited for the SIGTERM handler")
+          (is (<= ended (+ deadline scheduling-slack-ms))))
+        (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 1} test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration
   (testing "given a merge worktree and a run deadline already passed → cleanup

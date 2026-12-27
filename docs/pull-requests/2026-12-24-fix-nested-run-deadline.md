@@ -161,10 +161,53 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    `drains-settled?` gives the output readers one settle window between
    them, and `wait-before-deadline-ms` ends that window, and the wait for
    a timed-out process, by the deadline.
+
+Its review of b8184f098f found one more, fixed here. `run-git` gave git
+the whole time left, and `run-bounded` then waited up to its 2 s grace
+between SIGTERM and SIGKILL. So a git step that ignored SIGTERM ran up to
+2 s past the deadline (thread 5062560080). The grace now comes out of the
+time left: `:merge-git-stop-grace-ms`, 2000, or half the time left when
+that is less. Git still gets SIGTERM before the deadline, and time to
+remove its lock files, and SIGKILL at the deadline.
+
+Its review of c723e4ebaa found four more, fixed here, and one gap on
+main, below:
+
+1. A verify that the deadline ended before its tests ran, in the wait
+   for a slot or as they were to start, reported "Tests failed: 0
+   failure(s), 1 error(s)": `verify-failure-message` did not know the
+   `:deadline-passed?` result (thread 5063647781). It now gives that
+   result's own message, as it does for a timeout.
+2. Once a timeout passes, `run-bounded` waits up to its grace three
+   times: after SIGTERM, after SIGKILL, and for the stopped tree's
+   output. `run-git` reserved only the first. The other two are short
+   for most processes, but a tree slow to die after SIGKILL, or a worker
+   that floods the output pipe, can make each last its whole grace, so
+   the call could return up to two graces past the deadline (thread
+   5063647808). All three waits now come out of the time left, each at
+   most a quarter of it.
+3. `:merge-cleanup-grace-ms` took any int. At 0 or less, a merge past
+   its deadline gave its cleanup no time, so both cleanup git steps were
+   refused and the worktree stayed registered (thread 5063647841). The
+   schema now takes only a positive whole number.
+4. `test-a-timed-out-run-waits-no-later-than-its-deadline` force-stopped
+   only the shell it started, which can leave the shell's `sleep`
+   running (thread 5063647862). Its cleanup now uses
+   `destroy-process-tree!`, which stops the children too.
+
+A paused run's wait sleeps a whole `:pause-poll-interval-ms` between
+deadline checks (thread 5063647825). That wait is #3328's
+`await-resume!`, on main, and it holds a top-level run as well as a DAG
+task's, so its fix is in `fix/nested-run-deadline-bounds` with the other
+gaps on main.
 8. `workflow/dag_merge_git.clj`: `*deadline-ms*`, bound by
    `dag-sub-workflow/merge-parents` from the run's time limit. With it
-   bound, `run-git` runs git through `subprocess/run-bounded` with the
-   time left, and not at all once it has passed, returning exit -1.
+   bound, `run-git` runs git through `subprocess/run-bounded`, and not at
+   all once it has passed, returning exit -1. Each of the stop's three
+   waits (`stop-waits`: after SIGTERM, after SIGKILL, and for the
+   output) gets `runner-defaults/merge-git-stop-grace-ms`, or a quarter
+   of the time left when less, and all three come out of the time left,
+   so the stop ends by the deadline.
    Without it, git runs as before. The workflow component now lists
    `subprocess` in its deps.
 9. `workflow/merge_resolution.clj`: its private `run-git` copy is gone;
@@ -179,7 +222,14 @@ fix is its own PR off main, `fix/llm-http-cancel`:
 12. `config/workflow/runner/defaults.edn`: `:merge-cleanup-grace-ms`,
     10000. `runner-defaults/merge-cleanup-grace-ms` reads it, and
     `runner-defaults-resource/defaults-schema`, which #3328 checks at
-    load, gives it as an int.
+    load, gives it as a positive whole number of milliseconds, since a
+    cleanup with no time refuses its git steps.
+    `:merge-git-stop-grace-ms`, 2000, read by
+    `runner-defaults/merge-git-stop-grace-ms`; the schema gives it as a
+    whole number of milliseconds, 0 or more.
+13. `phase_software_factory/verify/output.clj`: `verify-failure-message`
+    gives a `:deadline-passed?` result's own message, the deadline that
+    ended the verify, not a count of failed tests.
 
 A DAG task's run still runs in a local worktree, not a capsule, because
 `task-sub-opts` passes no `:execution-mode`. That is unchanged here: the
@@ -304,11 +354,57 @@ After the review of 0d3103b8bf:
 4. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+After the review of b8184f098f:
+
+1. In `projects/miniforge`, `dag-merge-deadline-integration-test` passes
+   3 runs of 3. Its two new tests wait on real git processes:
+   `test-merge-git-that-ignores-sigterm-is-killed-by-the-deadline`, at 4 s
+   and 400 ms left, takes 4.95 s, and
+   `test-merge-git-gets-sigterm-and-time-to-clean-up-before-the-deadline`
+   2.33 s. Each ends by its deadline plus `scheduling-slack-ms`, 1 s. The
+   passed-deadline case now checks that `run-bounded` is never called,
+   and a new case checks that `git --version` still runs with 1.5 s
+   left, less than the grace.
+2. `runner-defaults-test`'s new
+   `test-a-merge-git-stop-grace-that-is-not-a-whole-number-of-ms-fails-the-load`
+   takes 3.5 ms.
+3. Each mutant was caught: the grace added past the deadline, 1 failure;
+   SIGKILL at once after SIGTERM, 1; the grace not capped at half the
+   time left, 2; git started past the deadline, 2; the schema taking any
+   int, 2; the schema refusing 0, 1. With each restored, 0 failures.
+4. The 23 brick and 7 project namespaces of the earlier runs pass, 3
+   runs of 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
+   passes and changes no file.
+
+After the review of c723e4ebaa:
+
+1. The new `dag-merge-git-test` checks the timeout and grace `run-git`
+   gives `run-bounded` at 60 s, 4 s, 400 ms and 3 ms left, and takes
+   0.2 ms. In `projects/miniforge`, `dag-merge-deadline-integration-test`
+   passes 3 runs of 3 under the new cap: the SIGTERM-ignoring test, now
+   at 8 s and 400 ms left, takes 4.65 s, and the SIGTERM-handler test
+   2.35 s.
+2. `test-a-merge-cleanup-grace-that-is-not-positive-fails-the-load`
+   takes 2.4 ms, and
+   `test-verify-whose-slot-wait-meets-the-deadline-reports-it` 33 ms.
+3. Each mutant was caught: verify's failure message ignoring a passed
+   deadline, 2 failures; the cleanup grace schema taking any int, 4;
+   one grace reserved, as before, 4; two graces reserved, 4; the grace
+   not capped at a quarter of the time left, 3; the stop's waits added
+   past the deadline, 1; SIGKILL at once after SIGTERM, 1; git started
+   past the deadline, 2. With each restored, 0 failures.
+4. The 23 brick and 7 project namespaces of the earlier runs pass, 3
+   runs of 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`
+   passes. It moved `run-git-by` to Layer 1 and `run-git` to Layer 2,
+   since `run-git-by` now reads `stop-waits`.
+
 ### Size
 
-This PR is 834 reportable lines against main, over the 600-line
-budget. It was 698 before the review of 0d3103b8bf, whose two fixes and
-their tests add 136. It was 554 before the review of c273d40ab3, whose
+This PR is 990 reportable lines against main, over the 600-line
+budget. It was 912 before the review of c723e4ebaa, whose four fixes
+and their tests add 78. It was 834 before the review of b8184f098f,
+whose fix and its tests added 78. It was 698 before the review of 0d3103b8bf, whose two
+fixes and their tests added 136. It was 554 before the review of c273d40ab3, whose
 two fixes and their tests added 122, and naming the new tests' numbers
 29. Each fix closes a gap in this PR's own deadline checks, so it stays
 with the code it fixes. The two gaps that are on main went to

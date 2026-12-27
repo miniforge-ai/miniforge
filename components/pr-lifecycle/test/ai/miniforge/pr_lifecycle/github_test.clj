@@ -128,6 +128,20 @@
         (is (= {:owner "acme" :repo "repo.with-dots" :pr 1703}
                (first @requests)))))))
 
+(deftest ^{:stratum 1} unresolved-review-threads-reads-every-form-of-origins-url
+  (doseq [url ["https://github.com/acme/repo" "https://github.com/acme/repo.git"
+               "https://GitHub.com/acme/repo.git" "https://github.com/acme/repo.GIT"
+               "ssh://git@ssh.github.com:443/acme/repo.git" "git@github.com:acme/repo.git"
+               "git@GitHub.com:acme/repo.git" "git@github.com:/acme/repo.git/"]]
+    (testing (str "given " url " → the threads of acme/repo")
+      (let [asked (atom nil)]
+        (with-redefs [github/run-gh-command (fn [_ _] (dag/ok {:output (str url "\n")}))
+                      github/graphql-query  (fn [_ _ & {:keys [variables]}]
+                                              (reset! asked (select-keys variables [:owner :repo]))
+                                              (review-thread-page [] false nil))]
+          (is (dag/ok? (github/unresolved-review-threads "/repo" 1703)))
+          (is (= {:owner "acme" :repo "repo"} @asked)))))))
+
 (deftest ^{:stratum 1} unresolved-review-threads-rejects-missing-page-cursor
   (with-redefs [github/run-gh-command
                 (fn [_ _] github-origin-result)
@@ -156,7 +170,7 @@
                 [(review-thread-node "target" 10 false)] false nil)]]
     (with-redefs [github/run-gh-command
                   (fn [args _]
-                  (if (= ["git" "config" "--get" "remote.origin.url"] args)
+                  (if (= "git" (first args))
                       github-origin-result
                       (dag/ok {:output (json/generate-string
                                         {:id 99 :in_reply_to_id 10})})))
