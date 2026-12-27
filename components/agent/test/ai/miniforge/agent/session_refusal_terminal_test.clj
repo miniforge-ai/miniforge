@@ -131,7 +131,7 @@
       {".miniforge/plan.edn" stale-plan}
       {:description "Plan this"}
       (fn [result _ calls]
-        (is (session/allowlist-refused? result) (pr-str result))
+        (is (session/session-refused? result) (pr-str result))
         (is (= :error (:status result)))
         (is (zero? calls)))))
 
@@ -141,7 +141,7 @@
       {:code {:code/id (random-uuid)
               :code/files [{:path "src/work.clj" :content "(ns work)" :action :create}]}}
       (fn [result _ calls]
-        (is (session/allowlist-refused? result) (pr-str result))
+        (is (session/session-refused? result) (pr-str result))
         (is (= :error (:status result)))
         (is (zero? calls)))))
 
@@ -150,7 +150,7 @@
       {".miniforge/implement.edn" stale-code "work.clj" "(ns work)\n"}
       {:task/description "Implement work" :task/type :implement}
       (fn [result wt calls]
-        (is (session/allowlist-refused? result) (pr-str result))
+        (is (session/session-refused? result) (pr-str result))
         (is (= :error (:status result)))
         (is (zero? calls))
         (is (= result (curator/curate-implement-output {:implementer-result result
