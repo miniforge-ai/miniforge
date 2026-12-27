@@ -1,0 +1,102 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-admission.interface
+  "API surface class 1. Single service owner. Share one Semaphore(Integer/MAX_VALUE) per protected directory.
+   Stop admissions and acquire all permits permanently before any maintenance or move."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.sandbox-admission.intent :as intent]
+   [ai.miniforge.sandbox-admission.registry :as registry]
+   [ai.miniforge.sandbox-admission.reservation :as reservation]
+   [ai.miniforge.sandbox-admission.delegation :as delegation]
+   [ai.miniforge.sandbox-admission.delegation-schema :as delegated]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
+
+(defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
+  (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
+           (satisfies? store/ConfirmEntry ledger) (= :file (:ledger/kind expected))
+           (instance? java.util.concurrent.Semaphore gate))
+    (if (.tryAcquire gate)
+      (try (anomaly/let-ok [db (ledger/pin-store ledger expected)] (run! db))
+           (finally (.release gate)))
+      (registry/refusal :unavailable :unavailable))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 0} execution-allocation
+  "Derive the exact inputs for reserve! from current verified standalone
+   delegation records and a recomputed execution context. Nil refuses.
+   Retain the pool and claim for independent settlement."
+  [context root child now]
+  (when (delegated/valid? [context root child now])
+    (delegation/allocation context root child now)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-execution!
+  "Confirm the same live reservation at handoff. Hold the authority and
+   settlement fence throughout. Recheck relations, policy, lease and
+   dispatch ownership separately. Only :held proves a reservation."
+  [db context root child clock]
+  (if-let [allocation (when (fn? clock) (execution-allocation context root child (clock)))]
+    (with-store! db
+      (fn [pinned]
+        (anomaly/let-ok [result (reservation/held! pinned allocation)]
+          (let [now (clock)]
+            (if (and (instance? java.time.Instant now) (delegation/current? child now))
+              result
+              (registry/refusal :unauthorized :refused))))))
+    (registry/refusal :unauthorized :refused)))
+
+(defn- ^{:stratum 1} change-reservation! [db basis request finish?]
+  (if (and (account/valid? [basis request])
+           (account/matches-pool? basis request) (not= (:grant request) (:root basis)))
+    (with-store! db #(reservation/change! % basis request finish?))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} record-create!
+  "Create with the session, policy, authoritative objects and [:targets :plan] pin.
+   Replay needs current read access. The operation ID confers no authority."
+  [db context request]
+  (if (and (valid? [context request])
+           ;; No slingshot dependency. A sorted map can reject a UUID lookup.
+           (try ((some-fn nil? uuid?) (get-in context [:snapshot :controllers (get-in context [:principal :principal/id])]))
+                (catch ClassCastException _ false))
+           (= :human (get-in context [:principal :principal/kind])))
+    (with-store! db #(registry/record-create! % context request))
+    (registry/refusal :invalid-input :invalid)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} reserve!
+  "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."
+  [db basis request]
+  (change-reservation! db basis request false))
+
+(defn ^{:stratum 2} settle!
+  "Release only slots after independently confirmed termination. Keep count and spend charged."
+  [db basis request]
+  (change-reservation! db basis request true))
+
+(comment (record-create! nil {} {}))

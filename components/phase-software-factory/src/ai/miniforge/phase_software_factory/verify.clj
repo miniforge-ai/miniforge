@@ -44,7 +44,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} parse-test-output
-  "Parse Clojure or Cargo summaries; the runner's exit code remains authoritative."
+  "Parse a test runner's summary; the runner's exit code remains authoritative."
   output/parse-test-output)
 
 (def ^{:stratum 0} default-config
@@ -182,14 +182,19 @@
    2026-05-28 dogfood's bottleneck: verify hit a 30-min timeout, the
    loop redirected to implement, implement wrote a recovery, verify
    timed out AGAIN, repeat. The FSM's `:verdict/terminal?` guard now
-   short-circuits the loop)."
-  [{:keys [phase-failed? on-fail-configured? timeout? rate-limited?]}]
+   short-circuits the loop). `:verify/check-unfinished` comes before it for
+   the same reason: the tests passed and no gate found fault, but a check
+   never finished."
+  [{:keys [phase-failed? on-fail-configured? timeout? rate-limited? check-unfinished?]}]
   (cond
     timeout?
     :verify/timeout
 
     rate-limited?
     :verify/rate-limited
+
+    check-unfinished?
+    :verify/check-unfinished
 
     (and phase-failed? on-fail-configured?)
     :repair-requested
@@ -263,6 +268,8 @@
         result (get-in ctx [:phase :result])
         agent-status (:status result)
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        unfinished-reason (when-not (= :error agent-status)
+                            (phase-gate/unfinished-reason (:phase ctx)))
         ;; A parse-error or output-capture failure's message carries
         ;; test output, as does an uncounted run's list of compile errors,
         ;; which can hold any text: it is never read as a timeout or a
@@ -293,12 +300,14 @@
         iterations (get-in ctx [:phase :iterations] 1)
         on-fail (get-in ctx [:phase-config :on-fail])
         error-message (or (not-empty (get-in result [:error :message]))
+                          unfinished-reason
                           (when gate-failed? (messages/t :verify/gate-failed))
                           (messages/t :verify/failed))
         verdict (compute-verdict {:phase-failed?       (= :failed phase-status)
                                   :on-fail-configured? (some? on-fail)
                                   :timeout?            timeout?
-                                  :rate-limited?       rate-limited?})
+                                  :rate-limited?       rate-limited?
+                                  :check-unfinished?   (some? unfinished-reason)})
         termination (phase-terminal/derive-termination-reason
                       result {:stalled?      timeout?
                               :rate-limited? rate-limited?})
@@ -459,9 +468,11 @@
         ;; Executors signal timeout via :timed-out? (or a sentinel exit) on
         ;; the result. Surface it on the parsed map so leave-verify routes
         ;; through the non-actionable path and doesn't redirect to implement.
+        ;; A run stopped early has no summary: that is not a parse error, and
+        ;; leave-verify reads no time-out from a result marked as one.
         (if (or (:timed-out? result)
                 (:timed-out? data))
-          (assoc parsed
+          (assoc (dissoc parsed :parse-error?)
                  :passed? false
                  :timed-out? true
                  :output (messages/t :verify/timed-out
@@ -527,7 +538,7 @@
         ;; :metrics carries pass/fail counts and test-output for the evidence bundle.
         env-id     (get ctx :execution/environment-id)
         passed?    (:passed? test-results)
-        pass-count (get test-results :test-count 0)
+        pass-count (get test-results :pass-count 0)
         raw-fails  (get test-results :fail-count 0)
         raw-errors (get test-results :error-count 0)
         ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
@@ -535,6 +546,9 @@
         metrics    (cond-> (phase/test-metrics pass-count
                                                 fail-count
                                                 (get test-results :output ""))
+                     ;; Packages that passed without a count of their tests.
+                     (:package-count test-results)
+                     (assoc :package-count (:package-count test-results))
                      (:parse-error? test-results)
                      (assoc :parse-error? true)
                      (:output-limit? test-results)
@@ -558,7 +572,7 @@
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
-                     (messages/t :verify/tests-passed {:pass-count pass-count})
+                     (output/verify-passed-message test-results)
                      (output/verify-failure-message test-results raw-fails raw-errors))
         result     (verify-result env-id passed? summary metrics)]
 

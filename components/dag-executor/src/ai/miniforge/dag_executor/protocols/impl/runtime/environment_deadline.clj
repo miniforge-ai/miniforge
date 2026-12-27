@@ -68,6 +68,19 @@
   [close-at]
   (max 1 (deadline/ceil-ms (deadline/remaining-ns close-at))))
 
+(defn ^{:stratum 0} mark-timed-out
+  "`result`, an `execute!` result just returned, with `:timed-out? true`
+   when the command was stopped at `close-at` (System/nanoTime units; nil
+   for no deadline). The supervisor and the host's bound both end a call
+   with the timeout code, and only once the deadline has passed; the same
+   code before then is the command's own."
+  [result close-at]
+  (cond-> result
+    (and close-at
+         (= process/timeout-exit-code (get-in result [:data :exit-code]))
+         (deadline/expired? close-at))
+    (assoc :timed-out? true)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} call-deadline

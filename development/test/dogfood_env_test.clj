@@ -17,10 +17,13 @@
 ;; limitations under the License.
 (ns dogfood-env-test
   "What `bb dogfood` reads before a run: EDN config, the backend a run
-   would use and the command it needs, and MINIFORGE_HOME and backend
-   values read the way the CLI reads them."
+   would use and the command it needs, MINIFORGE_HOME and backend values
+   read the way the CLI reads them, and which tracked changes are spec
+   moves a run left behind."
   (:require
+   [ai.miniforge.cli.workflow-runner.spec-kanban :as spec-kanban]
    [babashka.fs :as fs]
+   [babashka.process :as p]
    [clojure.test :refer [deftest is testing]]
    [dogfood-env :as sut]))
 
@@ -58,13 +61,86 @@
 
 (def ^{:stratum 0} ^:private whitespace-value "  ")
 
+(def ^{:stratum 0} ^:private deleted-spec ["D" "work/a.spec.edn"])
+
+(def ^{:stratum 0} ^:private modified-file ["M" "some/file.clj"])
+
+(def ^{:stratum 0} ^:private accented-spec ["D" "work/café.spec.edn"])
+
+(def ^{:stratum 0} ^:private in-done?
+  "An exists check for a checkout holding the finished copies of
+   `deleted-spec` and `accented-spec`."
+  #{"work/done/a.spec.edn" "work/done/café.spec.edn"})
+
+(defn- ^{:stratum 0} listing
+  "The result of `git diff --name-status -z` for CHANGES, which ends each
+   field with a NUL."
+  [& changes]
+  {:exit 0 :out (apply str (mapcat (fn [change] (interleave change (repeat "\u0000"))) changes))})
+
+(def ^{:stratum 0} ^:private git-failed
+  "The result of a git command that could not read the repository."
+  {:exit 128 :out ""})
+
+(defn- ^{:stratum 0} git-reporting
+  "A stand-in for `p/sh` whose `git diff --cached` returns STAGED and whose
+   `git diff` returns UNSTAGED. It fails without -z, where git would quote
+   a path such as work/café.spec.edn."
+  [unstaged staged]
+  (fn [_opts & command]
+    (cond
+      (not-any? #{"-z"} command) {:exit 1 :out ""}
+      (some #{"--cached"} command) staged
+      :else unstaged)))
+
 (deftest ^{:stratum 0} ^:integration test-shipped-default-backend-is-one-a-run-accepts
   (testing "given the shipped CLI catalog and runtime registry → the catalog's default is in the registry"
     (let [default-backend (get-in (sut/read-edn-file sut/backends-edn-path) [:backend/defaults :current])
           registry (sut/read-edn-file sut/runtime-backends-path)]
       (is (sut/known-backend? registry default-backend)))))
 
+(deftest ^{:stratum 0} test-kanban-folders-are-the-ones-the-cli-moves-specs-to
+  (is (= (set (map #(str % "/") (vals @#'spec-kanban/work-dirs)))
+         (set sut/kanban-folders))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-kanban-moves-names-the-moved-specs
+  (testing "given a deleted spec a kanban folder holds → its path"
+    (is (= ["work/a.spec.edn"] (sut/kanban-moves [deleted-spec] [] in-done?))))
+  (testing "given a failed spec that is being run again → its path"
+    (is (= ["work/failed/b.spec.edn"]
+           (sut/kanban-moves [["D" "work/failed/b.spec.edn"]] [] #{"work/in-progress/b.spec.edn"}))))
+  (testing "given no changes → an empty vector"
+    (is (= [] (sut/kanban-moves [] [] in-done?)))))
+
+(deftest ^{:stratum 1} test-kanban-moves-is-nil-for-any-other-change
+  (testing "given a deleted spec no kanban folder holds → nil"
+    (is (nil? (sut/kanban-moves [deleted-spec] [] #{}))))
+  (testing "given a modified file beside the move → nil"
+    (is (nil? (sut/kanban-moves [deleted-spec modified-file] [] in-done?))))
+  (testing "given a modified spec whose name a kanban folder holds → nil"
+    (is (nil? (sut/kanban-moves [["M" "work/a.spec.edn"]] [] in-done?))))
+  (testing "given a staged change beside the move → nil"
+    (is (nil? (sut/kanban-moves [deleted-spec] [modified-file] in-done?))))
+  (testing "given a staged deletion of the spec → nil"
+    (is (nil? (sut/kanban-moves [] [deleted-spec] in-done?))))
+  (testing "given a deletion outside work/ of a name a kanban folder holds → nil"
+    (is (nil? (sut/kanban-moves [["D" "other/a.spec.edn"]] [] in-done?)))))
+
+(deftest ^{:stratum 1} test-uncommitted-moves-reads-both-git-diffs
+  (doseq [[given unstaged staged expected]
+          [["no changes" (listing) (listing) []]
+           ["only a spec move" (listing deleted-spec) (listing) ["work/a.spec.edn"]]
+           ["a move of a spec with an accented name" (listing accented-spec) (listing) ["work/café.spec.edn"]]
+           ["a move and a modified file" (listing deleted-spec modified-file) (listing) nil]
+           ["a staged change" (listing) (listing modified-file) nil]
+           ["git failing on the working tree" git-failed (listing) nil]
+           ["git failing on the index" (listing) git-failed nil]]]
+    (testing (str "given " given " → " (pr-str expected))
+      (with-redefs [p/sh       (git-reporting unstaged staged)
+                    fs/exists? in-done?]
+        (is (= expected (sut/uncommitted-moves)))))))
 
 (deftest ^{:stratum 1} test-backend-label-shows-the-value-as-written
   (testing "given a keyword → its text without the colon, namespace kept"

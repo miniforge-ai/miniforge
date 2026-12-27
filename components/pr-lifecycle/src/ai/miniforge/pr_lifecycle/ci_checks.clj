@@ -22,6 +22,7 @@
    into an overall CI status. The polling loop lives in `ci-monitor`."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [babashka.process :as process]
    [cheshire.core :as json]
@@ -64,10 +65,10 @@
     (let [checks (json/parse-string output true)]
       (if (sequential? checks)
         (dag/ok {:checks (vec checks)})
-        (dag/err :gh-output-unparseable (messages/system-t :ci/checks-not-json)
-                 {:raw output})))
+        (gh-output/unreadable output (messages/system-t :ci/checks-not-json)
+                              {:found (gh-output/json-type checks)})))
     (catch Exception e
-      (dag/err :gh-output-unparseable (ex-message e) {:raw output}))))
+      (gh-output/parse-failure output e))))
 
 ;; Check classification
 (def ^{:stratum 0} bucket->group

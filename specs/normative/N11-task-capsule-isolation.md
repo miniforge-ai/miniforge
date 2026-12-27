@@ -319,7 +319,7 @@ Implementations SHOULD provide sensible defaults for omitted fields:
 | `:runtime/class` | `:docker` if Docker available, else `:k8s` if K8s available |
 | `:network-policy/mode` | `:deny-default` |
 | `:workspace/mode` | `:checkout` |
-| `:resources/timeout-seconds` | `3600` |
+| `:resources/timeout-seconds` | the time left before the run's deadline, or the executor's configured timeout when sooner; without a deadline, the executor's configured timeout, else `3600` |
 | `:task/evidence-required` | `true` |
 
 ---
@@ -771,7 +771,7 @@ them as pointers to the shape of the change, not as current coordinates.
 | Gap | Location | Required Change |
 |-----|----------|-----------------|
 | Runner always requests worktree | `runner.clj:220–221` | Read runtime-spec from workflow opts; create registry with Docker/K8s when governed mode |
-| `acquire-environment!` does not bootstrap repo | `docker.clj:428–442`, `kubernetes.clj` | Add `:workspace` handling: run `git clone` inside container post-create |
+| `acquire-environment!` does not bootstrap repo | `docker.clj:428–442`, `kubernetes.clj` | Add `:workspace` handling: run `git clone` inside container post-create. The OCI executor clones in `capsule_git/bootstrap-workspace!`. The Kubernetes executor does not, so its acquisition refuses a task with `:repo-url` (`:repo-url-unsupported`) before creating a Job, rather than run it in an empty workspace; cloning there needs a design for the git credential in the pod |
 | Agent exec-fn runs on host | `llm_client.clj:652–660` | Inject `capsule-exec-fn` (§6.2) when executor context is present |
 | MCP server starts on host | `artifact_session.clj:201–237` | For governed mode, start MCP server inside capsule via `executor-execute!` |
 | Governance hooks reference host binary | `artifact_session.clj:183–199` | Write settings file into capsule workspace; `MINIFORGE_CMD` must resolve inside capsule |

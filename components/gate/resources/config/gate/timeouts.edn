@@ -1,0 +1,6 @@
+;; Deadlines for the gates' reads, in milliseconds. Every key is required.
+{;; One read of a file in a governed run's capsule checkout
+ ;; (`git-change/capsule-file-head`). Such a read takes milliseconds; the
+ ;; deadline ends one held by a FIFO that a process the agent left running
+ ;; swapped in, before the executor's own bound.
+ :gate/capsule-read-timeout-ms 60000}

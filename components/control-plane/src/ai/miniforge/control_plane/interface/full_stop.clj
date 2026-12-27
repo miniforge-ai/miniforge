@@ -48,7 +48,9 @@
    :isolate-egress! and :terminate! ports. Each must enforce the supplied UID,
    generation and revision preconditions atomically, returning :submitted
    only on acceptance. Missing inventory yields :inventory-unavailable.
-   Neither submission nor an empty inventory proves a stop."
+   After all dispatches, read Job exit evidence through the bounded ports
+   described by read-job-exit! and report it separately in :containment/exits.
+   Neither submission, exit evidence nor an empty inventory proves a stop."
   [host current-stream! bindings]
   (partial dispatch/dispatch! host current-stream! bindings))
 

@@ -28,12 +28,17 @@
    Layer 2: review-needs predicate"
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github :as github]
+   [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import (java.io IOException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,18 +56,35 @@
     (catch Exception e
       (dag/err :gh-exception (.getMessage e)))))
 
+(defn- ^{:stratum 0} review-list?
+  "True when `items`, gh's reviews as parsed, is a list of review objects."
+  [items]
+  (and (sequential? items) (every? map? items)))
+
+(defn- ^{:stratum 0} unreadable-reviews
+  "The error for the review pages `joined` into one list: a
+   :json-parse-error with the parser's position when reading threw `e`, an
+   IOException, else, `e` nil included, JSON that is not a list of review
+   objects. It describes `joined` without quoting it."
+  [joined e]
+  (if (instance? IOException e)
+    (gh-output/parse-failure joined e :json-parse-error)
+    (gh-output/unreadable joined (msg/system-t :review/unusable-review-list) {})))
+
 ;; Per-PR ephemeral worktree
 (defn- ^{:stratum 0} git-sh
   "Run a git subcommand from `repo` with no hook
    (`git-dir/hooks-disabled-args`) and return DAG result. Args are the
    trailing args after `git -C <repo>`. A relative `core.hooksPath` names
-   a directory in a working tree, so a hook there can be PR content."
+   a directory in a working tree, so a hook there can be PR content. No
+   variable that names another repository reaches git, and it reads each
+   object as stored (`release/pinned-object-args`), not a replacement."
   [repo & args]
   (try
     (let [r (apply process/shell
-                   {:dir (str repo)
+                   {:dir (str repo) :env (merge (release/local-git-env) release/pinned-object-env)
                     :out :string :err :string :continue true}
-                   "git" (concat git-dir/hooks-disabled-args ["-C" (str repo)] args))]
+                   "git" (concat release/pinned-object-args git-dir/hooks-disabled-args ["-C" (str repo)] args))]
       (if (zero? (:exit r))
         (dag/ok {:output (str/trim (:out r ""))})
         (dag/err :git-command-failed (str/trim (:err r ""))
@@ -80,6 +102,15 @@
     (and (string? sha)
          (not (contains? (or existing-shas #{}) sha)))))
 
+(defn- ^{:stratum 0} config-checked
+  "dag/ok while git runs no program at `dir` but the operator's
+   (`origin-config/checked`), else dag/err with the reason."
+  [dir]
+  (let [{:keys [error] :as checked} (origin-config/checked (str dir))]
+    (if (dag/ok? checked)
+      checked
+      (dag/err :review-config-refused (:message error)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} existing-review-shas
@@ -89,46 +120,54 @@
 
    Uses `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`
    so the calling worktree's git remote provides the {owner}/{repo}
-   resolution."
+   resolution. Output that is not JSON gives a :json-parse-error with the
+   parser's position, and JSON that is not a list of review objects gives
+   :gh-output-unparseable. Both describe the pages joined into one list:
+   its size, and the position in it. Neither quotes the output."
   [worktree-path pr-number]
   (let [endpoint (str "repos/{owner}/{repo}/pulls/" pr-number "/reviews")
         result   (run-gh ["gh" "api" endpoint "--paginate"] worktree-path)]
     (if (dag/ok? result)
-      (try
-        (let [raw    (:output (:data result))
-              ;; --paginate may emit multiple JSON arrays back-to-back;
-              ;; concat by replacing "][" with ",".
-              joined (-> raw (str/replace #"\]\s*\[" ","))
-              items  (if (str/blank? joined) []
-                       (json/parse-string joined true))
-              shas   (into #{}
-                           (comp
-                            (filter (fn [r]
-                                      (some-> (:body r)
-                                              (str/includes? github/review-marker))))
-                            (keep :commit_id))
-                           items)]
-          (dag/ok shas))
-        (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+      ;; --paginate may emit multiple JSON arrays back-to-back;
+      ;; concat by replacing "][" with ",".
+      (let [joined (str/replace (:output (:data result)) #"\]\s*\[" ",")]
+        (try
+          (let [items (if (str/blank? joined) []
+                        (json/parse-string-strict joined true))]
+            (if (review-list? items)
+              (dag/ok (into #{}
+                            (comp
+                             (filter (fn [r]
+                                       (some-> (:body r)
+                                               (str/includes? github/review-marker))))
+                             (keep :commit_id))
+                            items))
+              (unreadable-reviews joined nil)))
+          (catch Exception e
+            (unreadable-reviews joined e))))
       result)))
 
 (defn ^{:stratum 1} fetch-pr-head!
   "Fetch the PR head into a stable local ref so an ephemeral worktree
    can check it out without racing FETCH_HEAD. Ref shape is
-   `refs/miniforge-review/pr-<n>`. Returns DAG result."
+   `refs/miniforge-review/pr-<n>`. Submodules are not fetched: each has a
+   config of its own, which is not checked. Returns DAG result."
   [base-repo pr-number]
-  (git-sh base-repo "fetch" "origin"
-          (str "+refs/pull/" pr-number "/head:refs/miniforge-review/pr-" pr-number)))
+  (dag/when-let-ok [_checked (config-checked base-repo)]
+    (git-sh base-repo "fetch" "--no-recurse-submodules" "origin"
+            (str "+refs/pull/" pr-number "/head:refs/miniforge-review/pr-" pr-number))))
 
 (defn ^{:stratum 1} add-pr-worktree!
-  "Create a detached-HEAD worktree at `sha` rooted under `tmp-dir`.
+  "Create a detached-HEAD worktree at `sha` rooted under `tmp-dir`. The
+   config is checked before the worktree is added, and there before its
+   files are written: it can include a file for that worktree alone.
    Returns DAG result with `:worktree-path`."
   [base-repo sha tmp-dir]
-  (let [r (git-sh base-repo "worktree" "add" "--detach" (str tmp-dir) sha)]
-    (if (dag/ok? r)
-      (dag/ok {:worktree-path (str tmp-dir)})
-      r)))
+  (dag/when-let-ok [_before (config-checked base-repo)
+                    _added (git-sh base-repo "worktree" "add" "--detach" "--no-checkout" (str tmp-dir) sha)
+                    _checked (config-checked tmp-dir)
+                    _written (git-sh tmp-dir "reset" "--quiet" "--hard" "--no-recurse-submodules")]
+    (dag/ok {:worktree-path (str tmp-dir)})))
 
 (defn ^{:stratum 1} remove-pr-worktree!
   "Best-effort cleanup of a previously-added ephemeral worktree.

@@ -23,6 +23,7 @@
    Layer 1: Tests"
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
    [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-iteration :as iteration]
    [ai.miniforge.workflow.runner-loop :as pipeline-loop]
@@ -141,12 +142,12 @@
       (post-workflow-cleanup! opts (make-ctx) {:workflow/id :test} nil nil)
       (is @called))))
 
-(deftest ^{:stratum 1} acquire-environment-skips-when-pre-acquired-test
-  (testing "returns nil acquired-env when executor already provided"
-    (let [opts {:executor :mock :environment-id "env-1"}
-          [acquired opts'] (acquire-environment {} {} opts)]
+(deftest ^{:stratum 1} test-a-pre-acquired-executor-is-not-acquired-again
+  (testing "given an executor and an environment id → nothing is acquired, and the executor is kept"
+    (let [executor (env-fixtures/task-executor :worktree)
+          [acquired opts'] (acquire-environment {} {} {:executor executor :environment-id "env-1"})]
       (is (nil? acquired))
-      (is (= :mock (:executor opts'))))))
+      (is (identical? executor (:executor opts'))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

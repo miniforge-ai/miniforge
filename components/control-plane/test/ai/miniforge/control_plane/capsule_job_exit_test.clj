@@ -3,7 +3,8 @@
 (ns ai.miniforge.control-plane.capsule-job-exit-test
   (:require [ai.miniforge.control-plane.capsule-fixtures :as fixture]
             [ai.miniforge.control-plane.interface.capsule-identity :as identity]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -18,6 +19,9 @@
   (-> (fixture/exited-pod pod "containerd://second")
       (update "metadata" assoc "name" "second" "uid" "second-id" "resourceVersion" "22")
       (dissoc "kind" "apiVersion")))
+
+(defn- ^{:stratum 0} observed-pod [live]
+  (assoc (select-keys live [:cluster :namespace :job]) :pod (get-in live [:pod-list "items" 0])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -35,6 +39,16 @@
 (defn- ^{:stratum 1} observed-status [scenario status]
   (let [job (assoc (get-in scenario [:live :job]) "status" status)]
     (observe (update scenario :live assoc :job-before job :job job))))
+
+(defn- ^{:stratum 1} read-through! [{:keys [signed] :as scenario} calls change]
+  (let [state (atom scenario)
+        current! #(do (swap! calls conj :current) (:host @state))
+        observe! #(do (swap! calls conj :observe) (observed-pod (:live @state)))
+        list! (fn []
+                (swap! calls conj :list)
+                (reset! state (change scenario))
+                (get-in scenario [:live :pod-list]))]
+    (identity/read-job-exit! {:record signed :current! current! :observe! observe! :list-pods! list!})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -112,5 +126,34 @@
         result (observed-status scenario {"conditions" [(condition "Complete")] "succeeded" 1})]
     (is (= :job-and-pods-exited (:termination/status result)))
     (is (= {"worker-id" "17"} (:pod/resource-versions result)))))
+
+(deftest ^{:stratum 2} test-shutdown-read-verifies-ownership-on-both-sides-of-the-list
+  (let [scenario (stopped)
+        calls (atom [])]
+    (let [result (read-through! scenario calls identity)]
+      (is (= :job-and-pods-exited (:termination/status result)))
+      (is (= (observe scenario) result)))
+    (is (= [:current :observe :list :observe :current] @calls))
+    (reset! calls [])
+    (is (= unknown (read-through! (update scenario :signed dissoc :record/binding) calls identity)))
+    (is (= [:current :observe] @calls))
+    (doseq [change [#(assoc-in % [:host :attempt :workflow/attempt-id] (random-uuid))
+                    #(update-in % [:host :retained-pod-uids] conj "late")
+                    #(assoc-in % [:live :job "metadata" "resourceVersion"] "changed")
+                    #(assoc-in % [:live :pod-list "items" 0 "metadata" "resourceVersion"] "newer")
+                    #(assoc-in % [:live :pod-list "items" 0 "status" "phase"] "Running")]]
+      (is (= unknown (read-through! scenario calls change))))))
+
+(deftest ^{:stratum 2} test-shutdown-read-refuses-failed-ports-and-preserves-interruption
+  (let [read! (partial read-through! (stopped) (atom []))]
+    (is (= unknown (read! (fn [_] (throw (java.io.IOException.))))))
+    (is (thrown? AssertionError (read! (fn [_] (throw (AssertionError.))))))
+    (try+
+      ;; Capture the caller's interrupt flag before any test reporting runs.
+      (let [result (read! (fn [_] (throw (InterruptedException.))))
+            interrupted? (Thread/interrupted)]
+        (is interrupted?)
+        (is (= unknown result)))
+      (finally (Thread/interrupted)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-job-exit-test))

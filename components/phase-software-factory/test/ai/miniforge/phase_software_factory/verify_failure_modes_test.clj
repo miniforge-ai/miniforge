@@ -261,7 +261,7 @@
 
 (defn ^{:stratum 1} with-passing-tests [body-fn]
   (with-redefs-fn
-    {run-tests-var (fn [_ & _opts] {:passed? true :test-count 5 :assertion-count 10
+    {run-tests-var (fn [_ & _opts] {:passed? true :test-count 5 :pass-count 5 :assertion-count 10
                                     :fail-count 0 :error-count 0
                                     :output "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors."})}
     body-fn))
@@ -655,6 +655,15 @@
                                                              {:timeout-ms 1 :test-cmd "bb test"})))]
       (is (= :verify/timeout
              (get-in (verify/leave-verify (make-leave-ctx entered :implement)) [:phase :verdict]))))))
+
+(deftest ^{:stratum 2} a-capsule-run-stopped-before-its-summary-is-a-timeout-test
+  (doseq [[given output] [["no output" ""] ["output cut short" "Testing demo.a-test\n"]]]
+    (testing (str "given a capsule run stopped at its deadline with " given " → a timeout, not a repair")
+      (let [stopped (verify/run-tests-in-capsule!
+                     (constantly {:data {:stdout output :stderr "" :exit-code 124} :timed-out? true})
+                     :executor :env "/workspace" :timeout-ms 1)
+            left    (verify/leave-verify (make-leave-ctx (entered-result stopped) :implement))]
+        (is (= :verify/timeout (get-in left [:phase :verdict])))))))
 
 (deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
   ;; A counted failure's summary holds test names and counts, never a

@@ -18,9 +18,12 @@
 (ns ai.miniforge.gate.policy-pack.placement
   "The line an LLM-judge finding is about. The judge reads a file without
    line numbers and counts them itself, so the :line it cites can sit a line
-   or two from the code it quotes under :current."
+   or two from the code it quotes under :current. A line holds a quote
+   where it holds the quote's tokens whole (`token-edge`): `(try` is not
+   held where the file has only `(try+`."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
+            [ai.miniforge.gate.policy-pack.token-edge :as token-edge]
             [clojure.set :as set]
             [clojure.string :as str]))
 
@@ -69,30 +72,29 @@
   #"\s*(?::(?!\S*(?:\.\.\.|…))[^\s\"\\,;()\[\]{}]+\s+)?\"(?:[^\"\\]|\\.)*+\"\s*")
 
 (defn- ^{:stratum 0} holds?
-  "True when line number N of LINES contains TEXT."
-  [lines text n]
-  (str/includes? (get lines (dec n) "") text))
+  "True when line number N of LINES contains TEXT without either end of it
+   that EDGES names running into a longer token
+   (`token-edge/whole-occurrences`)."
+  [lines text edges n]
+  (boolean (seq (token-edge/whole-occurrences (get lines (dec n) "") text edges))))
 
 (defn- ^{:stratum 0} collapsed
   "TEXT with each run of whitespace made one space, and trimmed."
   [text]
   (str/trim (str/replace (str text) #"\s+" " ")))
 
-(defn- ^{:stratum 0} occurrences
-  "Each index at which TEXT holds PART, in order, overlapping ones
-   included."
-  [text part]
-  (take-while some? (iterate #(some->> % inc (str/index-of text part)) (str/index-of text part))))
-
 (defn- ^{:stratum 0} end-of-parts
   "The offset just past the last of PARTS where TEXT holds them in order
    from offset FROM, each after the one before; FROM when there are no
-   PARTS, nil when TEXT does not hold them."
-  [text from parts]
+   PARTS, nil when TEXT does not hold them. Each of PARTS follows an
+   ellipsis and each but the last precedes one, so only the last can have
+   an end the judge wrote: held whole when LAST-EDGES names :end
+   (`token-edge/whole-occurrences`)."
+  [text from parts last-edges]
   (loop [pos from, [part & more :as left] parts]
     (if (empty? left)
       pos
-      (when-let [at (str/index-of text part pos)]
+      (when-let [at (first (token-edge/whole-occurrences text part (if more #{} last-edges) pos))]
         (recur (+ at (count part)) more)))))
 
 (defn- ^{:stratum 0} joined
@@ -182,6 +184,19 @@
   [cut quote]
   (some-> quote str str/split-lines first (str/replace cut "") str/trim not-empty))
 
+(defn- ^{:stratum 0} written-ends
+  "The ends of a quote the judge wrote, of :start and :end: both but one it
+   cut, its start when FRONT-CUT and its end when END-CUT."
+  [front-cut end-cut]
+  (cond-> #{} (not front-cut) (conj :start) (not end-cut) (conj :end)))
+
+(defn- ^{:stratum 0} without-blank-ends
+  "ITEMS less those at either end whose text, as TEXT-OF reads it, is
+   blank."
+  [text-of items]
+  (->> items (drop-while (comp str/blank? text-of)) reverse
+       (drop-while (comp str/blank? text-of)) reverse))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} region-within
@@ -194,10 +209,17 @@
     [(line-at starts start) (:end entry)]))
 
 (defn- ^{:stratum 1} near-hits
-  "The line numbers of NEAR whose line of LINES holds TEXT, in NEAR's
-   order; none when there is no TEXT."
-  [lines near text]
-  (when text (filter (partial holds? lines text) near)))
+  "The line numbers of NEAR whose line of LINES holds TEXT with its EDGES
+   whole (`holds?`), in NEAR's order; none when there is no TEXT."
+  [lines near text edges]
+  (when text (filter (partial holds? lines text edges) near)))
+
+(defn- ^{:stratum 1} first-line-ends
+  "The ends of QUOTE's first line the judge wrote, as `quote-text` reads it
+   with CUT removed (`written-ends`): its end only when CUT does not match
+   the line, so that what is left stops where the judge cut it."
+  [cut quote]
+  (written-ends false (some->> quote str str/split-lines first (re-find cut))))
 
 (defn ^{:stratum 1} abridged?
   "True when judge FINDING's quote (:current) has an ellipsis anywhere
@@ -272,7 +294,17 @@
   [quote]
   (->> (str/split-lines (str quote))
        (map #(str/trim (str/replace % trailing-elision "")))
-       (drop-while str/blank?) reverse (drop-while str/blank?) reverse vec not-empty))
+       (without-blank-ends identity) vec not-empty))
+
+(defn- ^{:stratum 1} quote-edges
+  "For each of QUOTE's lines that `quote-lines` keeps, in order, the ends
+   the judge wrote: :start unless it starts with a `leading-elision`, :end
+   unless it ends with a `trailing-elision`."
+  [quote]
+  (->> (str/split-lines (str quote))
+       (without-blank-ends #(str/replace % trailing-elision ""))
+       (mapv #(written-ends (re-find leading-elision %) (re-find trailing-elision %)))
+       not-empty))
 
 (defn- ^{:stratum 1} quote-parts
   "QUOTE on one line, its whitespace collapsed (`collapsed`), as the parts
@@ -284,11 +316,12 @@
 
 (defn- ^{:stratum 1} line-runs
   "[first last] for each run of consecutive LINES that holds TEXT, a
-   quote's lines as `quote-lines` reads them, line for line."
-  [lines text]
+   quote's lines as `quote-lines` reads them, line for line, each with the
+   ends of it in EDGES (from `quote-edges`) whole (`holds?`)."
+  [lines edges text]
   (let [n (count text)]
     (for [start (range 1 (+ (- (count lines) n) 2))
-          :when (every? #(holds? lines (nth text %) (+ start %)) (range n))]
+          :when (every? #(holds? lines (nth text %) (get edges % #{}) (+ start %)) (range n))]
       [start (+ start n -1)])))
 
 (defn- ^{:stratum 1} collapsed-lines
@@ -303,10 +336,12 @@
    TEXT (from `joined`) holds PARTS, a quote on one line whole (as
    `quote-spans` collapses it) or split where the judge left text out
    (`quote-parts`): from each place holding the first part, the nearest
-   places after it holding the rest in order (`end-of-parts`)."
-  [text [lead & more]]
-  (for [at   (occurrences text lead)
-        :let [end (end-of-parts text (+ at (count lead)) more)]
+   places after it holding the rest in order (`end-of-parts`). EDGES names
+   the quote's ends the judge wrote, :start, :end or both; each is held
+   whole (`token-edge/whole-occurrences`)."
+  [text edges [lead & more]]
+  (for [at   (token-edge/whole-occurrences text lead (if more (disj edges :end) edges))
+        :let [end (end-of-parts text (+ at (count lead)) more (disj edges :start))]
         :when end]
     [at end]))
 
@@ -324,14 +359,19 @@
    is about: the nearest line within `citation-drift` of its cited :line
    that holds the first line of its quote (:current) without its
    `trailing-elision`, or, when no near line does, holds that line up to any
-   ellipsis (`ellipsis-onward`), as in `(catch Exception e ...))`. Its cited :line when that line holds the quote, when
-   no near line or two equally near lines do, or when it has no quote."
+   ellipsis (`ellipsis-onward`), as in `(catch Exception e ...))`. A line
+   holds it only with the ends the judge wrote whole (`first-line-ends`), so
+   `(try` does not move a finding to a line that has only `(try+`. Its
+   cited :line when that line holds the quote, when no near line or two
+   equally near lines do, or when it has no quote."
   [lines {:keys [line current]}]
   (let [near  (near-lines lines line)
-        whole (near-hits lines near (quote-text trailing-elision current))]
+        whole (near-hits lines near (quote-text trailing-elision current)
+                         (first-line-ends trailing-elision current))]
     (or (nearest line (if (seq whole)
                         whole
-                        (near-hits lines near (quote-text ellipsis-onward current))))
+                        (near-hits lines near (quote-text ellipsis-onward current)
+                                   (first-line-ends ellipsis-onward current))))
         line)))
 
 (defn ^{:stratum 2} quote-spans
@@ -354,28 +394,35 @@
    quote `cut-short?` at its end runs on past what it holds (`run-on`), and
    of one `cut-front?` back before it (`run-back`), so the code the judge
    left out is inside the place. FILE is read as forms only when a place is
-   run on or back. None when it has no quote or nothing holds it."
-  [lines {:keys [file current]}]
-  (let [quoted   (quote-lines current)
-        numbered (collapsed-lines lines)
-        text     (joined numbered)
-        starts   (line-starts numbered)
-        forms    (delay (top-level-forms file lines))
-        entries  (delay (when (string-elided? current)
-                          (string-entries lines starts (entry-units file lines))))
-        spanned  (partial region-lines starts)
-        widen    #(or (region-within starts @entries %) (widened @forms (count lines) (spanned %)))
-        front    (if (cut-front? current) #(run-back @forms %) identity)
-        end      (if (cut-short? current) #(run-on @forms (count lines) %) identity)
-        held     (concat (some->> quoted (line-runs lines))
-                         (some->> quoted (str/join " ") collapsed not-empty vector
-                                  (regions text) (map spanned)))
-        elided   (when (or (empty? held) (gapped? current))
-                   (some->> (quote-parts current) (regions text)))]
-    (->> (concat (map (comp front end) held)
-                 (map (comp front (if (cut-short? current) (comp end spanned) widen)) elided))
-         distinct
-         sort)))
+   run on or back. A place holds each end of the quote the judge wrote, and
+   each line's in a run, whole (`token-edge`), so `(try` has no place
+   where the file holds only `(try+`. With INSIDE-TOKENS? true, those ends
+   may stop inside a longer token. None when it has no quote or nothing
+   holds it."
+  ([lines finding] (quote-spans lines finding {:inside-tokens? false}))
+  ([lines {:keys [file current]} {:keys [inside-tokens?]}]
+   (let [quoted     (quote-lines current)
+         line-edges (when-not inside-tokens? (quote-edges current))
+         edges      (if inside-tokens? #{} (written-ends (cut-front? current) (cut-short? current)))
+         numbered   (collapsed-lines lines)
+         text       (joined numbered)
+         starts     (line-starts numbered)
+         forms      (delay (top-level-forms file lines))
+         entries    (delay (when (string-elided? current)
+                             (string-entries lines starts (entry-units file lines))))
+         spanned    (partial region-lines starts)
+         widen      #(or (region-within starts @entries %) (widened @forms (count lines) (spanned %)))
+         front      (if (cut-front? current) #(run-back @forms %) identity)
+         end        (if (cut-short? current) #(run-on @forms (count lines) %) identity)
+         held       (concat (some->> quoted (line-runs lines line-edges))
+                            (some->> quoted (str/join " ") collapsed not-empty vector
+                                     (regions text edges) (map spanned)))
+         elided     (when (or (empty? held) (gapped? current))
+                      (some->> (quote-parts current) (regions text edges)))]
+     (->> (concat (map (comp front end) held)
+                  (map (comp front (if (cut-short? current) (comp end spanned) widen)) elided))
+          distinct
+          sort))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

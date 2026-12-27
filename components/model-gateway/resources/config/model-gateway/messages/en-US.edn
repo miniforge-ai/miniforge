@@ -1,0 +1,3 @@
+{:model-gateway/messages
+ {:refused
+  "The miniforge model gateway refused this request: {reason}."}}

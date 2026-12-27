@@ -22,6 +22,7 @@
    stratification depth to a file that merely requires it, versus
    nonzero depth if it were defined alongside its callers."
   (:require
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [clojure.java.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -31,12 +32,15 @@
   "160000")
 
 (defn ^{:stratum 0} run-git
-  "Invoke git in `cwd` with `args`. Returns `{:exit :out :err}` matching
+  "Invoke git in `cwd` with `args`, the hooks directory's hooks off
+   (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
+   agents wrote, and when core.hooksPath is a path in the checkout, a hook
+   they wrote would run here. Returns `{:exit :out :err}` matching
    `clojure.java.shell/sh`. Defensive against shell exceptions so callers
    can branch on `:exit` rather than wrapping in try/catch."
   [cwd & args]
   (try
-    (apply shell/sh "git" "-C" cwd args)
+    (apply shell/sh "git" "-C" cwd (concat pr-lifecycle/hooks-disabled-git-args args))
     (catch Exception e
       {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))
 

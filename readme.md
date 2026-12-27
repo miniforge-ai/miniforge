@@ -101,10 +101,15 @@ Clojure code only. The lint check runs the linters you declare in
    still ends as failed.
 3. Three reviews in a row with no progress also end it.
 4. A failed plan or release check ends the run without a retry.
-5. An agent that goes silent, or runs past its role's time limit, is stopped.
+5. A linter stopped at its time limit is run again, three times in all unless
+   its `:max-runs` says otherwise. If it still does not finish, or cannot
+   start, the run ends and names it. The change does not go back to implement,
+   because nothing was found wrong with it. After verify, the phase runs once
+   more first.
+6. An agent that goes silent, or runs past its role's time limit, is stopped.
    Timeouts and other provider errors get a limited number of retries before
    the run fails.
-6. A rate limit ends the run at once, unless it hits a task the plan handed to
+7. A rate limit ends the run at once, unless it hits a task the plan handed to
    the task graph. That task waits and runs again or moves to another allowed
    backend, or the run pauses with a checkpoint to resume later.
 

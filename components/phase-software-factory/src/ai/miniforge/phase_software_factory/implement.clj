@@ -20,7 +20,7 @@
 
    Generates code artifacts from plans.
    Agent: :implementer
-  Default gates: [:syntax :lint]"
+  Default gates: :implement :gates in config/phase/defaults.edn"
   (:require
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
@@ -32,8 +32,8 @@
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
    [ai.miniforge.phase-software-factory.run-control :as run-control]
+   [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.response.interface :as response]
@@ -64,17 +64,13 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        pack-ctx (or (get-in ctx [:execution/pack-context])
-                     (impl-context/build-context-pack worktree-path files-in-scope))
-        existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
+        ;; Read on every round: a retry and a redirect from verify or review
+        ;; get the files as the previous round left them.
+        pack-ctx (impl-context/build-context-pack worktree-path files-in-scope)
+        existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
-        ;; worries render before the content they apply to. Retry iterations
-        ;; reuse :execution/cached-files which already contains the previous
-        ;; pin — drop it so the fresh consultation replaces it instead of
-        ;; rendering twice.
+        ;; worries render before the content they apply to.
         codex-outcome (codex-pin/pin-outcome :implement (get-in ctx [:execution/logger]))
-        existing-files (vec (remove #(= codex-pin/pin-path (:path %))
-                                    (or existing-files [])))
         existing-files (if-let [pin (:entry codex-outcome)]
                          (into [pin] existing-files)
                          existing-files)
@@ -107,19 +103,17 @@
         iteration (get-in ctx [:phase :iterations] 1)
         last-error (get-in ctx [:phase :last-error])
         task-paths (:files-in-scope input)
-        criteria (:task/acceptance-criteria input)
+        criteria (task-criteria/from-input input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
-               ;; (its spec's scope when the task lists none) and acceptance
-               ;; criteria (`dag-sub-workflow/task-sub-input`); review scopes
-               ;; to the same files. A non-empty collection
-               ;; (or, for criteria, a lone string) is passed as given: the
-               ;; implementer prompt cleans both before rendering them. A
-               ;; hand-written plan's scalar, such as a keyword, is not
-               ;; passed on; `seq` would throw on it.
+               ;; (its spec's scope when the task lists none); review scopes
+               ;; to the same files. A non-empty collection is passed as
+               ;; given: the implementer prompt cleans it. A hand-written
+               ;; plan's scalar, such as a keyword, is not passed on; `seq`
+               ;; would throw on it.
                (and (coll? task-paths) (seq task-paths))
                (assoc :task/files-in-scope task-paths)
-               (and (or (string? criteria) (coll? criteria)) (seq criteria))
+               criteria
                (assoc :task/acceptance-criteria criteria)
                verify-failure
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
@@ -178,6 +172,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        ;; The agent's work is in and no gate found fault with it; a check
+        ;; never finished. Another agent turn cannot change that.
+        unfinished-reason (when-not (= :error agent-status)
+                            (phase-gate/unfinished-reason (:phase ctx)))
         ;; A turn cut before the agent finished (--max-turns, the
         ;; :max-total ceiling, or an exception). enter-implement did not
         ;; curate it, so nothing was promoted; the turn is retried like a
@@ -289,6 +287,9 @@
                   invalid-already-implemented?
                   :implement/already-implemented-invalid
 
+                  unfinished-reason
+                  :implement/check-unfinished
+
                   (some? on-fail)
                   :repair-requested
 
@@ -344,7 +345,8 @@
             (assoc-in [:phase :error]
                       (if invalid-already-implemented?
                         (implement-result/build-unverified-already-implemented-error ctx result iterations)
-                        (implement-result/build-phase-error result agent-status rate-limited? iterations)))
+                        (cond-> (implement-result/build-phase-error result agent-status rate-limited? iterations)
+                          unfinished-reason (assoc :message unfinished-reason))))
 
             (and (= :already-implemented agent-status)
                  (not invalid-already-implemented?))
@@ -372,20 +374,12 @@
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
         {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
-        ;; Cache loaded files and context pack for subsequent retries
+        ;; Resolved once and carried: the artifact collector, the
+        ;; :no-secrets gate and every later persistence boundary
+        ;; measure the change from the same resume-aware base.
         ctx (cond-> ctx
-              ;; Resolved once and carried: the artifact collector, the
-              ;; :no-secrets gate and every later persistence boundary
-              ;; measure the change from the same resume-aware base.
               (not (get ctx :execution/task-base-refs))
-              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
-              (not (get-in ctx [:execution/cached-files]))
-              (assoc-in [:execution/cached-files] (:task/existing-files task))
-              (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
-              (assoc-in [:execution/pack-context]
-                        (context-pack/->pack-context
-                          (:task/repo-index task)
-                          (:task/context-pack task))))
+              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx)))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task

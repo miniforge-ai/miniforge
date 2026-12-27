@@ -38,6 +38,7 @@
    [:model-profile model/Profile]
    [:gateway-url :string]
    [:credential-ttl-seconds [:int {:min 1 :max 900}]]
+   [:readiness-wait-ms {:optional true} model/ReadinessWaitMs]
    [:generate! fn?]
    [:load-workflow fn?]
    [:placement! fn?]
@@ -48,6 +49,13 @@
 
 (def ^{:stratum 0} ^:private t
   (messages/create-translator "config/job-runner-environment/messages/system.edn" :job-runner-environment/messages))
+
+(defn- ^{:stratum 0} authority-on
+  "The hosted authority that `options` describe, on `environment`. An absent
+   :readiness-wait-ms stays absent: a nil would replace worker-model's default."
+  [environment options]
+  (model/hosted-authority (assoc (select-keys options [:generate! :credential-ttl-seconds :readiness-wait-ms])
+                                 :environment environment)))
 
 (defn ^{:stratum 0} recover-placement!
   "Recover a pending placement against its original pinned lease store."
@@ -81,23 +89,24 @@
 (defn ^{:stratum 1} resume-placement!
   "Trusted supervisor recovery of an attached placement. The supervisor
    supplies the original admitted plan and pending handoff, then owns its
-   business acceptance and calls recover-placement! for verified cleanup."
-  [{:keys [environment generate! credential-ttl-seconds] :as options}
+   business acceptance and calls recover-placement! for verified cleanup.
+   Optional :readiness-wait-ms is how long each readiness probe may wait, as
+   in environment-runner."
+  [{:keys [environment] :as options}
    {:keys [acting spend-grant config attempt] :as plan}
    {:placement/keys [id lease binding]}]
   (when (and (m/validate Options options) (m/validate placement/Plan plan)
              (m/validate env/Lease lease) (string? id)
              (= binding (worker/bind acting lease spend-grant config attempt)))
-    (when-let [authority (model/hosted-authority {:environment environment :generate! generate!
-                                                  :credential-ttl-seconds credential-ttl-seconds})]
-      (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
-                       live (env/active-lease pinned acting lease)
-                       launched ((:reconcile-launch! authority) binding (:model-profile options) (:gateway-url options))]
-        (when (and (:environment/lease live) launched)
-          (when-let [hosted (model/hosted-authority {:environment pinned :generate! generate!
-                                                     :credential-ttl-seconds credential-ttl-seconds})]
-            (launch/start-worker! (assoc options :environment pinned :authority hosted)
-                                  plan lease id binding (volatile! nil))))))))
+    (anomaly/let-ok [authority (authority-on environment options)]
+      (when authority
+        (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
+                         live (env/active-lease pinned acting lease)
+                         launched ((:reconcile-launch! authority) binding (:model-profile options) (:gateway-url options))]
+          (when (and (:environment/lease live) launched)
+            (when-let [hosted (authority-on pinned options)]
+              (launch/start-worker! (assoc options :environment pinned :authority hosted)
+                                    plan lease id binding (volatile! nil)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -124,21 +133,22 @@
    using the original job run and the current worker session binding. It is responsible for independent business
    acceptance. Native completion is observed status. The runner owns
    credential withdrawal and environment release. The controller requires
-   a durable lease ledger. Pass the JobRunner settings EDN as the second arg."
+   a durable lease ledger. Optional :readiness-wait-ms is how long each
+   readiness probe may wait for the authority's ledgers to take a write. The
+   default is in config/worker-model/readiness.edn. Pass the JobRunner
+   settings EDN as the second arg."
   ([options] (environment-runner options nil))
-  ([{:keys [environment model-profile gateway-url credential-ttl-seconds generate! continuation-plan! continuation-ports! recover-plan!] :as options} settings]
+  ([{:keys [environment model-profile gateway-url continuation-plan! continuation-ports! recover-plan!] :as options} settings]
    (if (and (m/validate Options options)
             (or (and (nil? continuation-plan!) (nil? continuation-ports!))
                 (and recover-plan! continuation-plan! continuation-ports!))
             (env/durable-lease-store? environment) (= :native-codex-responses (:model/profile model-profile)))
      (anomaly/let-ok [_ (worker/governed-codex-worker gateway-url)
-                      authority (model/hosted-authority {:environment environment :generate! generate!
-                                                        :credential-ttl-seconds credential-ttl-seconds})]
+                      authority (authority-on environment options)]
        (if (and authority (true? ((:placement-ready? authority))))
          (anomaly/let-ok [pin ((:lease-store-pin! authority))
                           pinned (env/pin-lease-controller environment pin)
-                          hosted (or (model/hosted-authority {:environment pinned :generate! generate!
-                                                             :credential-ttl-seconds credential-ttl-seconds})
+                          hosted (or (authority-on pinned options)
                                      (anomaly/sub-anomaly :unavailable :anomalies.job-runner-environment/authority-unavailable
                                                           (t :anomalies.job-runner-environment/authority-unavailable) {}))]
            (runner/in-process-runner

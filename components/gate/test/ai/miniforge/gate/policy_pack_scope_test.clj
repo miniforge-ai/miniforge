@@ -352,6 +352,17 @@
     (is (= :edited-line (-> result :errors first :data :policy-judge/finding-scope)))
     (is (str/includes? (-> result :errors first :message) ":edited-line"))))
 
+(deftest ^{:stratum 2} a-quote-the-change-holds-only-inside-a-longer-token-is-not-about-it-test
+  (let [base    "(ns demo.core)\n\n(defn a\n  []\n  1)\n\n(defn b\n  []\n  (try (g) (catch Exception _ nil)))\n"
+        content (str "(ns demo.core)\n\n(defn ^{:stratum 1} b\n  []\n  (try (g) (catch Exception _ nil)))\n\n"
+                     "(defn a\n  []\n  (try+ (f) (catch Object _ nil)))\n")]
+    (testing "form b labelled and moved, quoted at its `(try`, beside the edited form a holding `(try+`"
+      (let [result (check (base-worktree base) {:content content} {:line 5 :current "(try"})]
+        (is (:passed? result))
+        (is (str/includes? (-> result :warnings first :message) (str path ":5")))))
+    (testing "the same quote cited in the edited form"
+      (is (not (:passed? (check (base-worktree base) {:content content} {:line 9 :current "(try"})))))))
+
 (deftest ^{:stratum 2} a-form-the-change-only-relabelled-is-not-edited-test
   (let [b-first   (str "(ns demo.core)\n\n(defn ^{:stratum 1} b\n  []\n  2)\n\n"
                        "(defn a\n  []\n  ;; tmp\n  1)\n")

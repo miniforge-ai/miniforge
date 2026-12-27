@@ -52,11 +52,12 @@
    (`--pre=<cmd>` would run a program on every file); a path outside
    source-root is refused. With no path, `.` is passed explicitly: rg
    given no path searches stdin when it is a pipe, which it is under
-   shell/sh. Returns vector of {:path :line-number :text} or nil."
+   shell/sh. `-H` prints the file's name for a search of one file, which rg
+   otherwise leaves out. Returns vector of {:path :line-number :text} or nil."
   [pattern-str target-path glob-filter]
   (try
     (when (or (nil? target-path) (state/confined-path (state/source-root) target-path))
-      (let [args (cond-> ["rg" "--no-heading" "-n" "-e" pattern-str]
+      (let [args (cond-> ["rg" "--no-heading" "-H" "-n" "-e" pattern-str]
                    glob-filter (into ["--glob" glob-filter])
                    true        (conj "--" (or target-path ".")))
             {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]))]
