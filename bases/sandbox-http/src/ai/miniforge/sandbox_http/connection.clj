@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.sandbox-http.framing :as framing]
    [ai.miniforge.sandbox-http.handler :as handler]
-   [ai.miniforge.sandbox-http.response :as response])
+   [ai.miniforge.sandbox-http.response :as response]
+   [slingshot.slingshot :refer [try+]])
   (:import
    (java.io BufferedInputStream)
    (java.net UnixDomainSocketAddress)
@@ -81,7 +82,7 @@
    cancels accepted work. Nil means delivery was not confirmed."
   [config channel]
   (when (instance? SocketChannel channel)
-    (try
+    (try+
       (with-open [peer ^SocketChannel channel]
         (when (valid? config peer)
           (let [{:keys [^ScheduledThreadPoolExecutor timer timeout-ms]} config
@@ -94,4 +95,4 @@
               (exchange! config peer remaining)
               (finally (.cancel stop false))))))
       (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
-      (catch Exception _ nil))))
+      (catch handler/recoverable? _ nil))))

@@ -21,7 +21,8 @@
    [ai.miniforge.sandbox-http.framing :as framing]
    [ai.miniforge.sandbox-http.local-test :as view]
    [ai.miniforge.sandbox-http.operator-test :as fixture]
-   [clojure.test :refer [deftest is]])
+   [clojure.test :refer [deftest is]]
+   [slingshot.slingshot :refer [throw+]])
   (:import
    (java.net StandardProtocolFamily UnixDomainSocketAddress)
    (java.nio.channels Channels ServerSocketChannel SocketChannel)
@@ -127,3 +128,26 @@
        (is (= 1 (count @calls)))
        (is (not (.isLocked fence)))
        (is (empty? (.getQueue timer)))))))
+
+(deftest ^{:stratum 1} handle-settings-failures-under-the-fence
+  (doseq [scenario [:fault :interrupted :fatal]]
+    (fixture!
+     (fn [{:keys [fence timer] :as config} request client peer calls]
+       (write! client request)
+       (let [fail! (fn []
+                     (case scenario
+                       :fault (throw+ {:anomaly/type :fault :anomaly/message "private"})
+                       :interrupted (throw (InterruptedException.))
+                       :fatal (throw (AssertionError. "fatal"))))
+             run! #(connection/serve-one! (assoc config :settings! fail!) peer)]
+         (case scenario
+           :fatal (is (thrown? AssertionError (run!)))
+           :interrupted (let [result (run!)
+                              interrupted? (Thread/interrupted)]
+                          (is interrupted?)
+                          (is (nil? result)))
+           :fault (is (nil? (run!))))
+         (is (not (.isOpen peer)))
+         (is (not (.isLocked fence)))
+         (is (empty? (.getQueue timer)))
+         (is (empty? @calls)))))))
