@@ -189,14 +189,14 @@
            (:run-time-limit (time-limit/with-run-time-limit
                              configured-workflow {:execution-mode :governed :max-time-seconds 5400} start-ms)))))
   (testing "given a 12-hour flag, its limit computed again a second later as the runner does →
-            still 12 hours from the first, not the 6-hour default"
+            still 12 hours from the first, not the 6-hour default, and still 12 hours long"
     (let [twelve-hours (* 12 60 60)
           first-limit  (time-limit/with-run-time-limit {:workflow/id :test}
                                                        {:execution-mode :governed :max-time-seconds twelve-hours}
                                                        start-ms)]
-      (is (= (+ start-ms (* 1000 twelve-hours))
-             (get-in (time-limit/with-run-time-limit {:workflow/id :test} first-limit (+ start-ms 1000))
-                     [:run-time-limit :deadline-ms])))))
+      (is (= {:time-limit-ms (* 1000 twelve-hours) :deadline-ms (+ start-ms (* 1000 twelve-hours))}
+             (:run-time-limit (time-limit/with-run-time-limit {:workflow/id :test} first-limit
+                                                              (+ start-ms 1000)))))))
   (testing "given a local run → the flag sets no limit"
     (is (not (contains? (time-limit/with-run-time-limit
                          configured-workflow {:execution-mode :local :max-time-seconds 5400} start-ms)

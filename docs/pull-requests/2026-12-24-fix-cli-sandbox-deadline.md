@@ -115,6 +115,15 @@ an internal domain boundary: Clojure values and EDN, called in-process.
 The docstrings of `workflow.interface` and `workflow.interface.pipeline`
 now say so.
 
+Its overview of 306aa00d0a asked whether the timeout message's seconds
+were right. For `mf run --sandbox` they were not: the CLI sets the run's
+deadline before the capsule's setup, and the runner then computed the
+limit again from its own later start. So "Run passed its deadline, N
+seconds after it started" gave the --max-time value less the setup
+time. `with-run-time-limit` now keeps the run's start as
+`:run-started-ms` and reports the limit from it. A run that another run
+starts has its own opts, so its message counts from its own start.
+
 ## Changes in Detail
 
 | File | Change |
@@ -137,6 +146,7 @@ now say so.
 | `cli/workflow_runner/sandbox_test.clj` | The deadline reaches the capsule's env-config; with a deadline no image is built first; a deadline passed before setup, or an acquisition failing after it, gives the timeout; a failure before it is a sandbox error; a governed spec run gives its capsule and `run-pipeline` the same deadline. |
 | `workflow/runner_preparation_test.clj` | A caller's timeout acquires nothing, and gives no egress warning with or without a `:run-time-limit`. |
 | `workflow/interface.clj`, `workflow/interface/pipeline.clj` | Each namespace docstring declares API surface class 1 (API-001). |
+| `workflow/runner_time_limit.clj` | `with-run-time-limit` keeps the run's start as `:run-started-ms`, and `:time-limit-ms`, which the timeout message reports, runs from that start to the deadline. |
 | `tasks/dogfood_command.clj` | `run-parse-opts`, `bb dogfood`'s copy of the `run` entry's option spec, declares `--max-time` as the CLI does; `dogfood-run-spec-test` compares the two. |
 
 ### Known limits
@@ -244,6 +254,16 @@ spec run's context (2), the flag not passed to the runner (1), a resume
 or a plan file taking the flag (1 and 2), the late capsule not released
 or left out of the context (1 each), the caller's timeout replaced (1),
 and the egress warning given for a timed-out run (1).
+
+After the dogfood copy and the run-start fix: `bb test:dev` passes (183 tests, 1007
+assertions, 0 failures). Both run-start mutants were caught: the limit reporting
+the pipeline's remaining time (1 failure in the brick tests, 2 in the project
+tests) and the run's start not kept for the runner's call (1 and 2). With each
+restored, 0 failures. The brick and project sets, 19 namespaces counting the
+nested-run, acquisition, warnings and rate-limit tests, ran 3 times with 0
+failures and 0 errors. Warm, best of three,
+`test-a-sandbox-runs-timeout-counts-from-the-runs-start` takes 345 ms, in the
+project tests.
 
 ## Deployment Plan
 

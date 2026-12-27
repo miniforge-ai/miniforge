@@ -26,6 +26,9 @@
    [ai.miniforge.cli.workflow-runner.spec-run-harness :as harness]
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.interface :as workflow]
+   [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.runner-outcome :as outcome]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,6 +36,14 @@
 (def ^{:stratum 0} ^:private start-ms
   "The epoch millisecond the test clock reads when a run starts."
   1000000)
+
+(def ^{:stratum 0} ^:private setup-ms
+  "How long the capsule's setup takes on the test clock: 30 s."
+  30000)
+
+(def ^{:stratum 0} ^:private max-time-seconds
+  "The --max-time the operator gives, 2m, in seconds."
+  120)
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,3 +70,28 @@
                   {:opts {:quiet true :sandbox true}})]
         (is (nil? (:thrown run)) (str mode))
         (is (= {:capsule expected :pipeline expected} @seen) (str mode))))))
+
+(deftest ^{:stratum 1} test-a-sandbox-runs-timeout-counts-from-the-runs-start
+  (testing "given `mf run --sandbox --max-time 2m` whose capsule setup takes 30 s → the
+            runner's limit and its timeout message read 2 minutes, not 2 minutes less the setup"
+    (let [now  (atom start-ms)
+          seen (atom nil)
+          run  (harness/run-spec!
+                (fn [wf _ opts]
+                  (reset! seen (:run-time-limit (workflow/with-run-time-limit wf opts)))
+                  {:execution/status :completed})
+                {#'execution-mode/allowed-mode!   (constantly :governed)
+                 #'clock/now-ms                   (fn [] @now)
+                 #'setup/load-or-create-workflow  (fn [& _] {:workflow/id :quick-fix})
+                 #'sut/infer-repo-url             (constantly "https://github.com/o/r.git")
+                 #'dag/prepare-runtime-executor!  (fn [_] (dag/ok {:executor :executor}))
+                 #'dag/acquire-environment!       (fn [_ _ _]
+                                                    (swap! now + setup-ms)
+                                                    (dag/ok {:environment-id "env-1"}))
+                 #'dag/release-environment!       (constantly (dag/ok {}))}
+                {:opts {:quiet true :sandbox true :max-time "2m"}})
+          limit-ms (* 1000 max-time-seconds)]
+      (is (nil? (:thrown run)))
+      (is (= {:time-limit-ms limit-ms :deadline-ms (+ start-ms limit-ms)} @seen))
+      (is (= (messages/t :status/pipeline-timeout {:seconds max-time-seconds})
+             (:anomaly/message (outcome/timeout-anomaly @seen {})))))))
