@@ -87,9 +87,9 @@
   :lint/invalid
   "{path} at the task's base commit declares :lint/linters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
 
-  ;; Lint gate — git could not list the files the change touches
+  ;; Lint gate — git could not list the files the change touches, or the check for links failed
   :lint/no-changes
-  "Git could not list the files this change touches, so the repository's declared linters cannot run on them."
+  "The files this change touches could not be listed, or not checked for links, so the repository's declared linters cannot run on them."
 
   ;; Lint gate — git could not list the base commit's tree
   :lint/no-listing
@@ -110,6 +110,14 @@
   ;; Lint gate — required lint, and changed files no declared linter covers
   :lint/uncovered
   "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
+
+  ;; Lint gate — changed paths no linter may be given, since a linter can rewrite what it is given
+  :lint/left-out
+  "No linter was given these changed files, so they were not linted: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged."
+
+  ;; Lint gate — required lint, and changed paths no linter may be given
+  :lint/required-left-out
+  "{path} at the task's base commit sets :lint/required? true, and no linter could be given these changed files: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged. Make each a regular file with a single link and an ASCII name, or leave it out of this change."
 
   ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
   :lint/base-findings
