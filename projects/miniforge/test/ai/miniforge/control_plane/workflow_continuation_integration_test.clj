@@ -136,6 +136,12 @@
         (is (= @stream (last (first @launched))))
         (is (anomaly/any-anomaly? (grant/with-run-attempt! root prior stopped? (fn [] (constantly :stale)))))
         (is (anomaly/any-anomaly? (resume! subject actor)))
+        ;; The current owner has no checkpoint yet. Offer a separate permission
+        ;; that accepts either owner, so the used ticket cannot mask stale state.
+        (let [used? (atom false)
+              fresh (assoc target :consume-resume! (fn [& _] (compare-and-set! used? false true)))]
+          (is (anomaly/any-anomaly? ((continuation/resumer fresh) subject actor)))
+          (is (false? @used?)))
         (is (= 1 (count @launched)))
         (let [current (generations/load-current (:controller target) (:workflow/id prior) (:read-checkpoint! target))]
           (is (some? (:selection current)))
