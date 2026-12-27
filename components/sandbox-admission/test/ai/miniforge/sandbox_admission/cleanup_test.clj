@@ -51,7 +51,8 @@
                                                :ledger ledger :emit! identity :persist! (constantly nil)
                                                :current-grant (constantly nil)})
             record! (fn [intent] (swap! calls conj :record) intent)
-            release! (fn [_ acting lease]
+            release! (fn [_ acting lease permitted?]
+                       (is (true? (permitted?)))
                        (is (= owner acting))
                        (is (= (:lease target) lease))
                        (swap! calls conj :release)
@@ -61,7 +62,7 @@
                        (let [state (if (some #{:release} @calls) :absent :withdrawn)]
                          (swap! calls conj state)
                          (assoc query :status state :observation (random-uuid))))]
-        (with-redefs [env/release! release!]
+        (with-redefs [env/release-if! release!]
           (check! {:controller controller :expected expected :acting owner :clock (constantly now)
                    :observe! observe! :record! record!} calls))))))
 
@@ -140,6 +141,19 @@
                     (fn [& _] (throw (ex-info "private" {})))]]
     (exercise
      (fn [ports calls]
-       (with-redefs [env/release! release!]
+       (with-redefs [env/release-if! release!]
          (is (= unknown (cleanup/reconcile! ports target permit)))
          (is (= [:withdrawn :record] @calls)))))))
+
+(deftest ^{:stratum 2} expiry-after-controller-intent
+  (exercise
+   (fn [ports calls]
+     (let [clock (atom now)
+           dispatch! (fn [_ _ _ permitted?]
+                       (swap! calls conj :intent)
+                       (reset! clock (:expires permit))
+                       (when (permitted?) (swap! calls conj :release))
+                       {:call/outcome :outcome/uncertain})]
+       (with-redefs [env/release-if! dispatch!]
+         (is (= unknown (cleanup/reconcile! (assoc ports :clock #(deref clock)) target permit)))
+         (is (= [:withdrawn :record :intent] @calls)))))))

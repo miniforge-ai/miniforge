@@ -44,7 +44,7 @@
         receipt (record! intent)]
     (when (and (map? receipt) (not (sorted? receipt)) (not (record? receipt))
                (= receipt intent) (current? permit clock)
-               (= :outcome/applied (:call/outcome (env/release! controller acting (:lease target)))))
+               (= :outcome/applied (:call/outcome (env/release-if! controller acting (:lease target) #(current? permit clock)))))
       (observe! (:observe! ports) target))))
 
 ;------------------------------------------------------------------------------ Layer 2
