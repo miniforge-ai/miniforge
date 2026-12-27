@@ -31,7 +31,9 @@ this one uses it.
    (`outside-repository?`) only when its listing has nothing in a scope
    the capsule can write and `git rev-parse --git-dir`, run there with
    the listing's env and `LC_ALL=C` (`probe-opts`), exits non-zero
-   saying it is not a git repository (`not-a-repository?`). git reads a
+   and its stderr begins with git's `fatal: not a git repository`
+   (`not-a-repository?`). A refusal that quotes the phrase elsewhere,
+   as a dubious-ownership one can in its path, does not pass. git reads a
    remote from `.git/remotes` and `.git/branches` files, which the
    listing does not show. A success, a stop by the deadline or an
    interrupt, or any other failure means the directory is checked as
@@ -56,6 +58,7 @@ and the config of the directory the command runs in.
 | `oci_cli/capsule_config.clj` | `listing-opts` takes the workdir; new `writable`, `probe-argv`, `probe-opts`, `not-a-repository?`, and `outside-repository?`, true for a listing with nothing in a scope the capsule can write and a directory git finds in no repository. |
 | `oci_cli_capsule_config_test.clj` | New `test-the-config-is-checked-in-the-workspace-and-where-the-command-runs`; the listing-opts test uses the new arity. |
 | `oci_cli_security_gate_test.clj` | New `test-an-acquire-says-gh-runs-outside-the-workspace-against-its-repository` and `test-a-recorded-remote-names-its-repository-in-gh-s-form`; the recorded-remote test expects the workdir. |
+| `environment_deadline_integration_test.clj` | `execute-with-credentials` passes `launch/default-workdir` to `recorded-remote`, as acquire does. |
 | `capsule_config_integration_test.clj` | The recorded remote carries the workdir, as acquire records it; a command in a directory in no repository runs, and one in a nested repository that sets a key outside the allowlist is refused, as is one in a repository with an empty config whose origin is in a `.git/remotes` or `.git/branches` file. |
 
 ## Testing Plan
@@ -70,7 +73,8 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    both listings and git's repository check and runs; a repository
    whose listing has nothing writable is refused for its missing origin,
    and so is a directory whose check was stopped, interrupted or failed
-   for another reason; with no workspace recorded, one listing runs
+   for another reason, also when its message quotes git's no-repository
+   phrase in a path; with no workspace recorded, one listing runs
    where the command runs; acquire's metadata with and without a repo URL;
    `remote-repository` for accepted and refused URLs, including a
    repository that starts with `.` or `-`, and `.` and `..`.
@@ -143,6 +147,26 @@ that differs (thread 5062396722):
 2. Twenty mutants, each caught and restored: the eighteen above; the
    probe given the command's `PATH` (1 failure); a second listing when
    the command names no workdir (2).
+
+After the review of deed8dc548 (threads 5062976197 and 5062976220):
+
+1. The fourteen namespaces and `environment-deadline-integration-test`,
+   366 tests, 1737 assertions: 0 failures and 1 error, in
+   `environment-deadline-integration-test`. Its
+   `a-command-past-its-deadline-is-stopped-with-its-children-test`
+   found no child pid file, and
+   `a-slow-pod-lookup-comes-out-of-the-command-budget-test` ended at
+   the pod lookup. Neither calls `execute-with-credentials`, the one
+   function this PR changes there. That namespace alone then ran
+   twice: 24 tests and 72
+   assertions each time, 0 failures, 0 errors. `oci-cli-capsule-config-test`
+   ran 21 tests; the changed one took 4 ms.
+2. Twenty-one mutants, each caught and restored: the twenty above, the
+   any-failure one changed to match the new test, and the phrase
+   matched anywhere in stderr (1 failure).
+3. clj-kondo over `components/dag-executor` and
+   `projects/miniforge/test` finds no call to `recorded-remote` with
+   the old arity.
 
 ## Deployment Plan
 

@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.validation :as validation]
    [ai.miniforge.ledger-store.write-probe :as probe]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -48,6 +49,15 @@
         (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k}))))
   (entries [_]
     (mapv listed @state))
+  ledger/ReplaceEntry
+  (replace-entry! [_ k row entry]
+    (let [expected (when (map? row) (into {} row))
+          revision (:ledger/revision expected)
+          matches? #(and (pos-int? revision) (validation/same-row? expected (get % k)))
+          [before after] (swap-vals! state #(if (matches? %) (written % k revision entry) %))]
+      (if (not (identical? before after))
+        {:ledger/revision (get-in after [k :ledger/revision])}
+        (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k}))))
   ledger/WriteProbe
   (probe-write! [this key] (probe/check! this key)))
 

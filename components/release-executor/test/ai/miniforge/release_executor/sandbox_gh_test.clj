@@ -135,8 +135,8 @@
                                          ["gh pr create" {:exit-code 1 :stdout ""
                                                           :stderr (str "a pull request for branch \"" branch
                                                                        "\" already exists")}]
-                                         ["gh pr list" (exit 0 (str "https://github.com/f/r/pull/3\tf\ttrue\n"
-                                                                    "https://github.com/o/r/pull/8\to\tfalse\n"))]])
+                                         ["gh pr list" (exit 0 (str "https://github.com/f/r/pull/3\tf\tr\ttrue\n"
+                                                                    "https://github.com/o/r/pull/8\to\tr\tfalse\n"))]])
           r     (sandbox/create-pr! ex env-id (pr-opts :head-branch branch) outside)]
       (is (= 8 (:pr-number r)))
       (is (= [(str (joined (pr-lookup/open-argv branch base)) " -R " repository)]

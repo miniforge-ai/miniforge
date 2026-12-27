@@ -28,7 +28,10 @@
   {"automountServiceAccountToken" false
    "volumes" [{"name" "workspace" "emptyDir" {}}
               {"name" "public" "projected" {"sources" [{"configMap" {"name" "public"}}
-                                                       {"downwardAPI" {"items" []}}]}}]
+                                                       {"downwardAPI" {"items" []}}
+                                                       {"clusterTrustBundle" {"path" "ca.pem"}}]}}
+              {"name" "settings" "configMap" {"name" "public"}}
+              {"name" "labels" "downwardAPI" {"items" []}}]
    "initContainers" [{"name" "git-config" "env" [{"name" "HOME" "value" "/home/capsule"}]}]
    "containers" [{"name" "task"
                   "env" [{"name" "A" "value" "1"}
@@ -39,7 +42,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-spec-that-draws-on-no-secret-passes
-  (testing "given emptyDir and configMap volumes, literal, configMap and field env, configMap envFrom → passes"
+  (testing "given emptyDir, configMap, downwardAPI and projected volumes, literal, configMap and field env, configMap envFrom → passes"
     (is (true? (task-token/mount-disabled? clean)))))
 
 (deftest ^{:stratum 1} test-each-way-to-draw-on-a-secret-is-refused

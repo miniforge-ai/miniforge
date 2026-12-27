@@ -25,6 +25,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} process-owner
+  "OS principal from a cached creation probe. Before JVM startup, secure
+   the temporary directory and its ancestors against replacement, including
+   by an untrusted directory owner. Refuse access on probe I/O errors."
+  []
+  (material/process-owner))
+
 (defn ^{:stratum 0} default-key-file
   "`<miniforge-home>/keys/runtime-signing.key`."
   []

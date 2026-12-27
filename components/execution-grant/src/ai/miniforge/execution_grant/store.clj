@@ -58,6 +58,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} confirmed-issuance! [dir id]
+  (let [conflict #(anomaly/anomaly :conflict (msg/t :store/id-conflict) {:grant/id id})]
+    (anomaly/let-ok [issued (current dir id)]
+      (cond
+        (nil? issued) (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id})
+        (:grant/revoked-at issued) (conflict)
+        :else
+        (anomaly/let-ok [_ (storage/confirm! dir issued :grant)
+                         latest (current dir id)]
+          (if (= issued latest) issued (conflict)))))))
+
 (defn ^{:stratum 2} revoke!
   [dir id reason now]
   (anomaly/let-ok [existing (current dir id)]
