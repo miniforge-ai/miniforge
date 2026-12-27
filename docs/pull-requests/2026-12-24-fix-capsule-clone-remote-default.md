@@ -18,7 +18,7 @@ branch is checked out). A run that names a branch clones it as before.
 
 If the lookup succeeds and finds no branch checked out, the bootstrap
 fails with `:capsule-default-branch-unresolved` and the catalog text
-`:oci/default-branch-unresolved`, which names the repository. That
+`:oci/default-branch-unresolved`, which names no address. That
 happens when the remote's HEAD is detached at a commit no branch points
 to, names a branch the remote does not have, or the remote is empty.
 The text says to name a branch, or to push a first commit to an empty
@@ -26,20 +26,14 @@ repository. A lookup that fails,
 such as when the container stops after cloning, is returned as it is.
 As with any failed bootstrap, the container is removed.
 
-The error names the URL the clone used (`:https-url` when the clone
-has a credential), with no credential in it (`repo-name`), in its text
-and its `:repo` data. `git-remote` already strips userinfo
-from http(s) URLs, but not from an `ssh://user:password@` URL, a URL a
-remote helper wraps (`<transport>::<url>`), or any URL's query or
-fragment, which can hold a token. A URL with a scheme of git's own
-transports, as git writes it, shows its host and path, and one with
-another scheme, or one of those with a capital letter, its
-scheme and `<address withheld>`; a helper shows its transport and
-`<address withheld>`; a local path shows as it is. An scp-like address is split where git splits it, at the first `:`
-outside the IPv6 brackets git allows, and shows `host:path` with no
-user. With no user and an `@` before the path's first `/`, as in
-`h:repo@v2:archive.git`, it is withheld: that spelling reads as
-`user:password@host:path`, though git's host there is `h`.
+Neither default-branch error names the repository's address, in its
+text or in data. No parse of a URL can know how git's config, such as
+an `insteadOf` rewrite, or a remote helper will read it, so none can
+tell which part of it holds a credential. The run records its
+repository already. Earlier commits in this PR named the address
+through a parser, `repo-name`. The second to eighth reviews each found
+another address git reads differently from it, so the eighth review's
+change removes it.
 
 The lookup's output is split on newlines and only empty lines are
 dropped. Trimming it also dropped non-ASCII whitespace, which git
@@ -49,7 +43,7 @@ The runtime CLI's output is decoded as UTF-8, so a default branch whose
 name is not valid UTF-8 comes back with U+FFFD in place of its invalid
 bytes, a name the clone does not have. A looked-up name holding U+FFFD
 fails the bootstrap with `:capsule-default-branch-not-utf8` and the
-catalog text `:oci/default-branch-not-utf8`, which names the repository
+catalog text `:oci/default-branch-not-utf8`, which names no address
 and no part of the branch name. A valid name that holds U+FFFD itself
 reads the same, so the text gives both causes and a way out for each:
 name that branch in the run, or rename it on the remote or name
@@ -76,13 +70,12 @@ checked out costs one local git command and no network.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `bootstrap-workspace!` uses them, names the repository in their errors by the URL it cloned, no longer defaults to "main", and merges a task's parents into the looked-up branch. |
-| `oci_cli/repo_address.clj` (new) | `repo-name`: the repository for the error, with no credential. An scp-like address is split as git splits it (`scp-split`) and shown or withheld (`scp-name`). |
-| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved`, `:oci/default-branch-not-utf8`, and `:oci/address-withheld` for an address it withholds. |
-| `capsule_clone_default_branch_test.clj` (new) | Eleven tests of the functions. |
+| `oci_cli/capsule_git.clj` | `clone-command`: `--branch` only when a branch is named. `checked-out-branch-command`: the `for-each-ref` lookup. `cloned-base-branch`: the named branch, else the lookup's error unchanged, else the not-UTF-8 error for a name holding U+FFFD (`decode-replacement`), else the branch the clone checked out, else the typed error. `bootstrap-workspace!` uses them, no longer defaults to "main", and merges a task's parents into the looked-up branch. |
+| `runtime/messages/en-US.edn` | `:oci/default-branch-unresolved` and `:oci/default-branch-not-utf8`. |
+| `capsule_clone_default_branch_test.clj` (new) | Six tests of the functions. |
 | `capsule_merge_test.clj` | The bootstrap fake answers the branch lookup; a test of a no-branch bootstrap with parents. |
-| `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. New `test-a-default-branch-error-names-the-url-an-authenticated-clone-used`. |
-| `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config, and one of the scheme git hands to a helper. |
+| `oci_cli_test.clj` | `bootstrap-workspace-returns-the-url-it-cloned-test`'s stubbed runtime answers `for-each-ref` with "main", since its clone names no branch. New `test-a-default-branch-error-names-no-address`. |
+| `projects/miniforge/test/.../capsule_clone_default_branch_integration_test.clj` (new) | Six tests against real repositories, with git run from an environment without `GIT_*` variables and with no global or system config. |
 
 What a remote's HEAD does to a clone with no `--branch`, checked with
 git 2.54:
@@ -119,14 +112,6 @@ git 2.54:
    name is rare. Naming the branch in the run's `:branch` avoids the
    lookup, and so the refusal; the refusal's text says so.
 
-### Size
-
-`bb pr-budget` counts 613 reportable lines against main, over its 600
-line limit. It counted 551 before the seventh review; that review's two
-fixes add 62. 417 of the 613 lines are tests.
-
-MINIFORGE_PR_BUDGET_OVERRIDE: the seventh review's two fixes take the PR past 600; 417 of its 613 lines are tests.
-
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME`, and with git configured as CI's
@@ -136,10 +121,8 @@ is: no system config and no `init.defaultBranch`.
    `--branch` only for a named branch; the lookup is the `for-each-ref`
    command; `cloned-base-branch` returns the named branch, a failed
    lookup's error unchanged, the cloned branch, or, for an empty lookup,
-   the typed error with the catalog text. The error names an https,
-   ssh (with a password), query-carrying, scp-style or local-path
-   repository by host and path, and no password or token appears in
-   it.
+   the typed error with the catalog text and no data, which names no
+   address.
 2. `capsule-clone-default-branch-integration-test` (new, under
    `projects/miniforge/test`, since it runs real git). The container is
    replaced by the host: `container/exec-in-container` runs each command
@@ -148,19 +131,15 @@ is: no system config and no `init.defaultBranch`.
       `develop`, with `:base-branch` "develop" and `:base-sha` develop's
       sha. With `:branch` "feature": the clone is on `feature`.
    2. A remote whose HEAD is detached at a commit no branch points to:
-      the typed error, with the catalog text naming the repository.
+      the typed error, with the catalog text.
    3. A bare remote whose HEAD is detached at develop's tip: the clone
       is on `develop`, and `:base-branch` is "develop".
    4. A remote with a tag named `develop`: `:base-branch` is "develop",
       at the branch's sha.
    5. A bare remote whose HEAD names a missing branch: the typed error,
-      naming the repository.
+      with no data.
    6. An empty bare remote: the typed error, with the catalog text.
-   The component tests also cover `repo-name` for a helper wrapping a
-   URL and an opaque helper address (helper, and the address withheld),
-   a local path and an scp-like address with
-   literal `@`, `?` and `#` (kept), and an scp-like address with
-   `user:password@` (dropped); and `cloned-base-branch` keeping a
+   The component tests also cover `cloned-base-branch` keeping a
    branch name that ends in U+2003.
 3. The OCI executor's existing tests that call `bootstrap-workspace!`:
    `oci-cli-fake-runtime-test`, `oci-cli-test`,
@@ -168,8 +147,7 @@ is: no system config and no `init.defaultBranch`.
 4. Mutants, each a replaced function that must be caught:
    `clone-command` cloning "main" when no branch is named,
    `cloned-base-branch` returning "main" when none is named, and
-   `cloned-base-branch` accepting a detached clone as "HEAD", and
-   `repo-name` returning the URL unchanged. A source mutant restores
+   `cloned-base-branch` accepting a detached clone as "HEAD". A source mutant restores
    `(get env-config :branch "main")`. For the review fixes:
    `cloned-base-branch` turning a failed lookup into the typed error,
    and the lookup going back to `symbolic-ref --quiet --short HEAD`.
@@ -215,6 +193,9 @@ path cut at `@` and `?`, 2 failed and 0 erred. The component tests take
 errors, 0 warnings. `bb lint:stratum-files`: clean.
 
 ### Review fixes
+
+The second to seventh review sections below describe `repo-name`, which
+the eighth review's change removes; they are kept as the record.
 
 Copilot's review of f04ed25ee:
 
@@ -502,6 +483,45 @@ restored: the 13 above, with every scheme shown as host and path (7
 failures) and the scheme compared with its case folded, the case this
 review found (5), each caught by the unit test and the real-git test;
 and the error named by the given `:repo-url` (4).
+
+### Eighth review: the errors name no address
+
+Copilot's review of 27f132e218 found two more ways git reads an address
+differently from `repo-name`: git's config can rewrite the clone URL or
+pick a remote helper for it (thread 5063513414), and git's ssh parser
+can find a bracketed host after the first `/` (5063513432). No parse of
+the URL can know how git's config or a remote helper will read it, so
+the default-branch errors no longer name the address.
+
+1. `cloned-base-branch` takes the branch and the lookup's result, not
+   the URL. Its two errors carry their code and catalog text and no
+   `:data`. The texts say the run names no branch, and that the
+   repository's HEAD is not on a branch it has, or names a branch that
+   reads back with U+FFFD.
+2. `repo_address.clj`, `:oci/address-withheld`, and the tests of
+   `repo-name` are removed, with the real-git test of the scheme git
+   hands to a helper (thread 5063513462 was on that test).
+
+Tests: `test-a-default-branch-error-names-the-url-an-authenticated-clone-used`
+is now `test-a-default-branch-error-names-no-address`: with a token and
+the scp address with a query and fragment, each error has its code, no
+`:data`, and no part of the address. The unit tests compare each whole
+error, and the real-git tests check the text and that no `:data` is
+set.
+
+Results: the same 11 namespaces, 257 tests, 1225 assertions, 0
+failures, 0 errors: `oci-cli-test` 81, `oci-cli-security-gate-test` 37,
+`interface-test` 33, `workspace-test` 27,
+`environment-deadline-integration-test` 24, `capsule-merge-test` 15,
+`kubernetes-job-creation-test` 12, `oci-cli-fake-runtime-test` 9,
+`session-mount-test` 7, `capsule-clone-default-branch-test` 6 and
+`capsule-clone-default-branch-integration-test` 6. The real-git tests
+take 124 to 502 ms, the others under 1 ms. Mutants, each caught and
+restored: the unresolved error with `{:repo ...}` data (3 failures), the
+not-UTF-8 error with it (2 failures), a clone of "main" when no branch
+is named (13 failures, 2 errors), a failed lookup turned into the typed
+error (1), a name holding U+FFFD accepted (4), the lookup's lines
+trimmed (1), and the merge into the run's `:branch` (5).
 
 ## Deployment Plan
 

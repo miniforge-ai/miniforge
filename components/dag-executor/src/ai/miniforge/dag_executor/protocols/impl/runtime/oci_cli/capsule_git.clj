@@ -146,9 +146,9 @@
    names a branch the remote does not have, or of an empty remote. That
    is an error, which names no address: no parse of a URL can know how
    git's config or a remote helper will read it, so none can tell which
-   part of it a credential is in. Only empty lines of the lookup's output are dropped, not
-   whitespace: git allows a branch name to end in non-ASCII whitespace,
-   such as U+2003.
+   part of it a credential is in. Only empty lines of the lookup's output
+   are dropped, not whitespace: git allows a branch name to end in
+   non-ASCII whitespace, such as U+2003.
 
    A branch name that is not valid UTF-8 reaches here decoded, with
    `decode-replacement` in place of its bytes: a name the clone does not
