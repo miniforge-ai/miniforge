@@ -121,13 +121,14 @@
 
 (deftest ^{:stratum 1} a-removed-backend-is-named-with-its-reason-test
   (let [reason (:cursor llm/removed-backends)]
-    (testing "`config set` and `config validate`"
-      (with-config-file "{:llm {:backend :cursor}}"
-        (fn [path]
-          (doseq [{:keys [exits out err]} [(run-recording #(config/cmd-set {:config path :key "llm.backend" :value "cursor"}))
-                                           (run-recording #(config/cmd-validate {:config path}))]]
-            (is (= [1] exits))
-            (is (str/includes? (str out err) (str "llm.backend: " reason " Available: ")))))))
+    (doseq [written [":cursor" "cursor" "\"cursor\""]]
+      (testing (str "`config set` and `config validate`, with " written " in the file")
+        (with-config-file (str "{:llm {:backend " written "}}")
+          (fn [path]
+            (doseq [{:keys [exits out err]} [(run-recording #(config/cmd-set {:config path :key "llm.backend" :value "cursor"}))
+                                             (run-recording #(config/cmd-validate {:config path}))]]
+              (is (= [1] exits))
+              (is (str/includes? (str out err) (str "llm.backend: " reason " Available: "))))))))
     (testing "`config backend` writes nothing"
       (with-config-file "{}"
         (fn [path]
