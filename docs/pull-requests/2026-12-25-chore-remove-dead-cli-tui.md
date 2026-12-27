@@ -106,6 +106,8 @@ pass options first.
    `specs/` and `work/` names the four namespaces.
 3. Nothing loads these namespaces, so no test exercised them and none is
    removed.
+4. With main 4cd53933f7 merged in, through the shared JVM lock: every
+   namespace under `bases/cli/src` loads, 167 namespaces and 0 failures.
 
 ## Deployment Plan
 
