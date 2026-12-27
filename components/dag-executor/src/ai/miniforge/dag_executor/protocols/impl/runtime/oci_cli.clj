@@ -34,8 +34,9 @@
    The executor record and its constructors live here. The definitions they
    are built from are split by concern into `oci-cli.process`,
    `oci-cli.env`, `oci-cli.git-credentials`, `oci-cli.image`,
-   `oci-cli.container`, `oci-cli.capsule-git`, `oci-cli.acquisition` and
-   `oci-cli.launch`; this namespace refers to them."
+   `oci-cli.container`, `oci-cli.capsule-git`, `oci-cli.acquisition`,
+   `oci-cli.launch` and `oci-cli.gateway-acquire`; this namespace refers
+   to them."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -50,6 +51,7 @@
             exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
             stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
@@ -81,7 +83,12 @@
 ;; ============================================================================
 ;; OciCliExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root]
+(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root gateways]
+  ;; `gateways` is an atom of environment-id -> the model gateway's
+  ;; `gateway-sidecar/start!` record, put there before the capsule is
+  ;; created, so release finds it by environment id; nil (as in tests that
+  ;; build the record directly) refuses a launch that names a gateway.
+  ;;
   ;; `session-root` is a delay of the host directory that holds each
   ;; container's session files (`session-files`); nil (as in tests that
   ;; build the record directly) mounts none.
@@ -124,15 +131,24 @@
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        (let [session-config (session-files/with-session-mount
-                              env-config (some-> session-root deref) (container-name-for task-id))
-              gate-result (result/and-then (ensure-task-image! descriptor image)
-                                           (fn [_] (security-gate-check descriptor image session-config
-                                                                        resolve-image-digest! image-env)))]
+        ;; A launch whose env-config names :model-gateway/backend gets its
+        ;; gateway's refusals before either, and an env-config with the
+        ;; gateway's URL and token in place of the credential, which the
+        ;; gate checks and every later step uses.
+        (let [container-name (container-name-for task-id)
+              attempt (str (random-uuid))
+              prepared (gateway-acquire/prepare descriptor gateways container-name attempt
+                                                env-config (into {} (System/getenv)))
+              env-config (get-in prepared [:data :env-config] env-config)
+              session-config (session-files/with-session-mount
+                              env-config (some-> session-root deref) container-name)
+              gate-result (-> prepared
+                              (result/and-then (fn [_] (ensure-task-image! descriptor image)))
+                              (result/and-then (fn [_] (security-gate-check descriptor image session-config
+                                                                            resolve-image-digest! image-env))))]
           (if (result/err? gate-result)
             gate-result
-            (let [container-name (container-name-for task-id)
-                  ;; Throws, so acquire fails before create, when a capsule
+            (let [;; Throws, so acquire fails before create, when a capsule
                   ;; of this name already holds the directory.
                   session-dir (some-> (:session-host-dir session-config) session-files/claim-dir! str)
                   workdir (get env-config :workdir default-workdir)
@@ -144,25 +160,34 @@
                   ;; included, can leave the container it made. This
                   ;; attempt's containers are removed, out of reach of an
                   ;; interrupt, and once none is left the directory is too,
-                  ;; so a later acquire of this name can claim it.
-                  attempt (str (random-uuid))
+                  ;; so a later acquire of this name can claim it. The
+                  ;; model gateway's sidecar starts, and is recorded, before
+                  ;; the capsule (§5.8.9), and is released after it.
+                  started (try+ (gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
+                                                        (gateway-acquire/image-wait-ms env-config))
+                                (catch Object _
+                                  (some-> session-dir session-files/delete-tree!)
+                                  (throw+)))
                   release-attempt! (fn []
                                      (without-interrupt
-                                      #(when (get-in (remove-attempt-containers descriptor attempt)
-                                                     [:data :released?])
-                                         (some-> session-dir session-files/delete-tree!))))
-                  create-result (try+ (create-container descriptor
-                                                        container-name
-                                                        (:image-digest launch-plan)
-                                                        workdir
-                                                        (:env env-config)
-                                                        (:resources env-config)
-                                                        network
-                                                        :attempt attempt
-                                                        :execution-plan launch-plan)
-                                      (catch Object _
-                                        (release-attempt!)
-                                        (throw+)))]
+                                      #(do (when (get-in (remove-attempt-containers descriptor attempt)
+                                                         [:data :released?])
+                                             (some-> session-dir session-files/delete-tree!))
+                                           (gateway-acquire/release! descriptor gateways container-name attempt))))
+                  create-result (if-not (result/ok? started)
+                                  started
+                                  (try+ (create-container descriptor
+                                                          container-name
+                                                          (:image-digest launch-plan)
+                                                          workdir
+                                                          (:env env-config)
+                                                          (:resources env-config)
+                                                          network
+                                                          :attempt attempt
+                                                          :execution-plan launch-plan)
+                                        (catch Object _
+                                          (release-attempt!)
+                                          (throw+))))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or
@@ -170,11 +195,17 @@
                 ;; and so its name's claim, is kept while the container is
                 ;; not gone, as in `release-environment!`.
                 (removing-unless-ok
-                 #(when (get-in (remove-container descriptor container-name) [:data :released?])
-                    (some-> session-dir session-files/delete-tree!))
+                 #(do (when (get-in (remove-container descriptor container-name) [:data :released?])
+                        (some-> session-dir session-files/delete-tree!))
+                      (gateway-acquire/release! descriptor gateways container-name attempt))
                  (fn []
-                   ;; Bootstrap workspace: clone repo into container if repo-url provided (N11 §4.2)
-                   (let [bootstrap-result (bootstrap-workspace! descriptor container-name workdir env-config)]
+                   ;; The capsule joins its gateway's network, then bootstraps
+                   ;; its workspace: clone repo into container if repo-url
+                   ;; provided (N11 §4.2)
+                   (let [attached (gateway-acquire/attach! descriptor gateways container-name)
+                         bootstrap-result (if (result/ok? attached)
+                                            (bootstrap-workspace! descriptor container-name workdir env-config)
+                                            attached)]
                      (if (result/ok? bootstrap-result)
                        (let [clone-url (get-in bootstrap-result [:data :clone-url])
                              bootstrap-metadata (dissoc (:data bootstrap-result) :clone-url)
@@ -260,18 +291,22 @@
         (result/err :session-files-failed (.getMessage e)))))
 
   (release-environment! [_this environment-id]
-    (try
-      (stop-container descriptor environment-id default-stop-timeout)
-      (let [removed (remove-container descriptor environment-id)]
-        ;; Keep the recorded remote until the container is really gone: a
-        ;; capsule that is still there may still have work to persist.
-        (when (get-in removed [:data :released?])
-          (some-> git-remotes (swap! dissoc environment-id))
-          (when (and session-root (realized? session-root))
-            (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
-        removed)
-      (catch Exception e
-        (result/err :release-failed (.getMessage e)))))
+    ;; The capsule first, then its model gateway, whether or not the
+    ;; capsule's release succeeded (§5.8.9).
+    (gateway-acquire/merged-release
+     (try
+       (stop-container descriptor environment-id default-stop-timeout)
+       (let [removed (remove-container descriptor environment-id)]
+         ;; Keep the recorded remote until the container is really gone: a
+         ;; capsule that is still there may still have work to persist.
+         (when (get-in removed [:data :released?])
+           (some-> git-remotes (swap! dissoc environment-id))
+           (when (and session-root (realized? session-root))
+             (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
+         removed)
+       (catch Exception e
+         (result/err :release-failed (.getMessage e))))
+     (gateway-acquire/release! descriptor gateways environment-id nil)))
 
   (environment-status [_this environment-id]
     (try
@@ -319,6 +354,7 @@
       :image       (get config :image (images/default-image))
       :network     (:network config)
       :git-remotes (atom {})
+      :gateways    (atom {})
       :session-root (delay (session-files/root!))})))
 
 ;------------------------------------------------------------------------------ Layer 2
