@@ -1046,10 +1046,12 @@
                                   (swap! calls conj (vec args))
                                   (get responses (vec args) {:exit 0 :out "" :err ""}))]
                     (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1") [:data :released?])))
-        listing ["ps" "-a" "-q" "--filter" "label=ai.miniforge.launch-attempt=a-1"]]
-    (testing "given the attempt's containers listed → each is removed by id, and released"
-      (is (true? (removal {listing {:exit 0 :out "id1\nid2\n" :err ""}})))
-      (is (= [listing ["rm" "-f" "id1"] ["rm" "-f" "id2"]] @calls)))
+        listing ["ps" "-a" "-q" "--no-trunc" "--filter" "label=ai.miniforge.launch-attempt=a-1"]
+        id1     (apply str (repeat 64 "a"))
+        id2     (apply str (repeat 64 "b"))]
+    (testing "given the attempt's containers listed by full id → each is removed by that id, and released"
+      (is (true? (removal {listing {:exit 0 :out (str id1 "\n" id2 "\n") :err ""}})))
+      (is (= [listing ["rm" "-f" id1] ["rm" "-f" id2]] @calls)))
     (testing "given none listed → released, and nothing removed"
       (is (true? (removal {})))
       (is (= [listing] @calls)))
@@ -1057,8 +1059,8 @@
       (is (false? (removal {listing {:exit 125 :out "" :err "no runtime"}})))
       (is (= [listing] @calls)))
     (testing "given a removal fails → not released"
-      (is (false? (removal {listing {:exit 0 :out "id1\n" :err ""}
-                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))))
+      (is (false? (removal {listing {:exit 0 :out (str id1 "\n") :err ""}
+                            ["rm" "-f" id1] {:exit 1 :out "" :err "busy"}}))))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"
