@@ -233,6 +233,7 @@
                        "components/repo-analyzer/resources"
                        "components/repo-index/src"
                        "components/repo-index/resources"
+                       "components/git-env/src"
                        "components/governance-provenance/src"
                        "components/context-pack/src"
                        "components/context-pack/resources"
@@ -420,6 +421,7 @@
                      ai.miniforge/gate-classification {:local/root "components/gate-classification"}
                      ai.miniforge/repo-analyzer {:local/root "components/repo-analyzer"}
                      ai.miniforge/repo-index {:local/root "components/repo-index"}
+                     ai.miniforge/git-env {:local/root "components/git-env"}
                      ai.miniforge/governance-provenance {:local/root "components/governance-provenance"}
                      ai.miniforge/context-pack {:local/root "components/context-pack"}
                      ai.miniforge/mcp-context-server {:local/root "bases/mcp-context-server"}
@@ -580,6 +582,7 @@
                        "components/gate-classification/test"
                        "components/repo-analyzer/test"
                        "components/repo-index/test"
+                       "components/git-env/test"
                        "components/governance-provenance/test"
                        "components/context-pack/test"
                        "components/agent-environment/test"
@@ -764,6 +767,7 @@
                       ai.miniforge/gate-classification {:local/root "components/gate-classification"}
                       ai.miniforge/repo-analyzer {:local/root "components/repo-analyzer"}
                       ai.miniforge/repo-index {:local/root "components/repo-index"}
+                      ai.miniforge/git-env {:local/root "components/git-env"}
                       ai.miniforge/governance-provenance {:local/root "components/governance-provenance"}
                       ai.miniforge/context-pack {:local/root "components/context-pack"}
                       ai.miniforge/mcp-context-server {:local/root "bases/mcp-context-server"}

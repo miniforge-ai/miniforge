@@ -5,6 +5,7 @@
         ai.miniforge/config {:local/root "../config"}
         ai.miniforge/dag-executor {:local/root "../dag-executor"}
         ai.miniforge/effect-transaction {:local/root "../effect-transaction"}
+        ai.miniforge/git-env {:local/root "../git-env"}
         ai.miniforge/logging {:local/root "../logging"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/redaction {:local/root "../redaction"}
