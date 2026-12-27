@@ -20,7 +20,9 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [ai.miniforge.mcp-context-server.context-cache :as cache]))
+            [clojure.string :as str]
+            [ai.miniforge.mcp-context-server.context-cache :as cache]
+            [ai.miniforge.mcp-context-server.context-cache.search :as search]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -197,6 +199,13 @@
   "Names of the files in the worktree's .miniforge directory."
   [dir]
   (mapv #(.getName ^java.io.File %) (.listFiles (io/file dir ".miniforge"))))
+
+(defn ^{:stratum 0} spit-file
+  "Write `content` to `rel` under `dir`, making its directories."
+  [dir rel content]
+  (let [f (io/file dir rel)]
+    (io/make-parents f)
+    (spit f content)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -498,5 +507,41 @@
         (let [result (cache/handle-context-grep {"pattern" "def" "glob" "test/*.clj"})]
           (is (re-find #"core_test\.clj" (get-in result [:content 0 :text])))
           (is (not (re-find #"src/" (get-in result [:content 0 :text])))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-uncached-files-test
+  (testing "given a match in a cached file → a match in a file not yet cached is found too"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir "src/reader.clj" "(:task/key m)")
+        (spit-file dir "src/writer.clj" "{:task/key 1}")
+        (swap! cache/cache-state assoc-in [:files "src/reader.clj"] "(:task/key m)")
+        (let [text (read-text (cache/handle-context-grep {"pattern" ":task/key"}))]
+          (is (str/includes? text "src/reader.clj:1:"))
+          (is (str/includes? text "src/writer.clj:1:"))
+          (is (contains? (:files @cache/cache-state) "src/writer.clj")
+              "the file the match came from is cached"))))))
+
+(deftest ^{:stratum 2} handle-context-grep-searches-a-cached-file-in-the-cache-test
+  (testing "given a file cached under its absolute path, with other lines on disk → its lines come from the cache, once"
+    (with-source-root
+      (fn [dir]
+        (let [absolute (str (io/file dir "src/reader.clj"))]
+          (spit-file dir "src/reader.clj" "\n\n(:task/key m)")
+          (swap! cache/cache-state assoc-in [:files absolute] "(:task/key m)")
+          (is (= [(str absolute ":1:(:task/key m)")]
+                 (str/split-lines (read-text (cache/handle-context-grep {"pattern" ":task/key"}))))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-caps-its-matches-test
+  (testing "given more matching lines than it returns → it returns that many and says how many there were"
+    (with-source-root
+      (fn [dir]
+        (let [total (inc search/max-grep-results)]
+          (spit-file dir "src/many.clj" (str/join "\n" (repeat total "(:task/key m)")))
+          (let [lines (str/split-lines (read-text (cache/handle-context-grep {"pattern" ":task/key"})))
+                note  (last lines)]
+            (is (= search/max-grep-results (count (butlast lines))))
+            (is (every? #(str/starts-with? % "src/many.clj:") (butlast lines)))
+            (is (not (str/starts-with? note "src/many.clj:")) "the last line is about the rest")
+            (is (str/includes? note (str total)))))))))
 
 (use-fixtures :each with-clean-cache)
