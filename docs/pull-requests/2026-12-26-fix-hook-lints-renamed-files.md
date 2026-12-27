@@ -43,7 +43,8 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    path into a temporary directory with the repository's `.markdownlintignore` and lint config (`staged-copy!`),
    and `markdownlint` runs there. The check reads what the commit holds, not the working tree, with the same
    rules and the same ignored paths as in the repository. `:0:` names the index stage, so a file named
-   `1:notes.md` is read as that file. A finding fails the commit with a message naming the file, to
+   `1:notes.md` is read as that file. markdownlint's output is shown only for a file it fails, since for an
+   ignored file it lints nothing and prints its usage. A finding fails the commit with a message naming the file, to
    stage it fully or fix the staged content by hand. The two messages are in the task catalog.
 
 ## Testing Plan
@@ -67,7 +68,10 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    directory passes, and so does a clean, partly staged `1:notes.md`.
 4. `test-a-fixed-file-is-restaged-by-its-literal-path`: a fully staged `draft*.md` is restaged, and
    `draft-notes.md`'s unstaged edit stays unstaged.
-5. Mutants, each failing those tests:
+5. Run by hand with markdownlint-cli 0.47.0 in a scratch repository: a partly staged file with a staged MD009
+   finding fails the commit and shows the finding, and the same finding in an ignored directory passes with no
+   output.
+6. Mutants, each failing those tests:
    1. Every file fixed and restaged: 3 failures.
    2. A finding that does not fail the commit: 1.
    3. The check run in the repository, on the working tree: 1.
@@ -75,7 +79,7 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    5. The ignore list not copied: 1.
    6. The restage given a plain pathspec: 2.
    7. The staged content read as `git show :<path>`: 1, on `1:notes.md`.
-6. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
+7. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 
 ## Deployment Plan

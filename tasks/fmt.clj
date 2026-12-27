@@ -67,8 +67,9 @@
    too. The staged content is copied out (`staged-copy!`) with the
    repository's lint config and ignore list, and markdownlint runs on it
    there under each file's own path, so it checks what the commit holds
-   with the rules and ignores it applies in the repository. Fails the
-   commit on any finding."
+   with the rules and ignores it applies in the repository. Its output is
+   shown only for a file it fails: for a file the ignore list names it
+   lints nothing and prints its usage. Fails the commit on any finding."
   [files]
   (println (msg/t :severity/warning)
            (msg/t :fmt/partially-staged-check-only)
@@ -78,7 +79,11 @@
                  (let [unread (set (staged-copy! dir files))]
                    (filterv (fn [f]
                               (or (contains? unread f)
-                                  (not (zero? (:exit (p/shell {:dir (str dir) :continue true} "markdownlint" "--" f))))))
+                                  (let [{:keys [exit out err]} (p/sh {:dir (str dir)} "markdownlint" "--" f)]
+                                    (when-not (zero? exit)
+                                      (print (str err out))
+                                      (flush)
+                                      true))))
                             files))
                  (finally (fs/delete-tree dir)))]
     (when (seq failed)
