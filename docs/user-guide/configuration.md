@@ -32,14 +32,15 @@ before `GH_TOKEN`, so changing `GH_TOKEN` does not change the PR's
 GitHub identity while the profile has one. The capsule's git clone and
 push use the same order. The release uses the token only when every URL
 of every remote of the checkout, as `git remote -v` lists them, is on
-github.com; a remote at a local path also leaves the token out. It runs
-gh with `GH_REPO` cleared, so gh opens the PR on github.com whichever
-remote it picks. Otherwise, such as for GitHub Enterprise, gh
+github.com; a remote at a local path also leaves the token out.
+Otherwise, such as for GitHub Enterprise, gh
 authenticates as it does on its own, for example from
 `gh auth login --hostname <host>`. The release checks gh's login for that
 host alone. gh knows a host from a saved login or from `GH_HOST`, not
 from an enterprise token (`GH_ENTERPRISE_TOKEN`), so a runner with only
-that token sets `GH_HOST` to the host.
+that token sets `GH_HOST` to the host. A release on the host runs each
+`gh pr` command against origin's repository, through `-R` and
+`GH_REPO` and `GH_HOST`, whatever other remotes the checkout has.
 
 ## Environment Variables
 

@@ -117,7 +117,7 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `cli/catalog/publisher.clj` | `remote-publication!` passes the catalog's target repository to the release as `:target-repository`. |
 | `gh_repository_pin_test.clj` (new) | `url-repository`; a worktree with an `upstream` or `github` remote and a stacked release, whose gh commands run against origin's repository; an origin with no repository; a target repository other than origin's; a PR read back after "already exists". |
 | `github_token_scope_test.clj`, `shell_test.clj`, `git_test.clj`, `pr_redaction_test.clj`, `job_test.clj` (again) | A listing row with whitespace and remote-helper addresses drop the token; a stopped read that wrote no error names the command; host origins with no repository fail before gh runs; `*defaults*` binding `GH_REPO` reaches no child; the catalog passes its target repository; the new arities. |
-| `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, the cleared `GH_REPO`, and `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`. |
+| `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`, and a release on the host running each `gh pr` command against origin's repository through `-R`, `GH_REPO` and `GH_HOST`. |
 | `release_executor/git.clj` (third) | New `origin-token-plan`: `push-auth/retry-plan` on origin's push URLs and git config as they read when it runs, each read through `bounded-exec!` under `config-list-timeout-ms`; after a read that is stopped, the rest are not run, and the token does not go. The push retry's reads, before this through the unbounded `exec!`, are these. `with-https-token-fallback!` runs it before the first push and again before the retry; the first push keeps the token only when it gives an env, and the retry runs only then. `ls-remote-branch-sha!` runs it before `ls-remote`. A command it refuses runs with `push-auth/withheld-token-env`. |
 | `release_executor/push_auth.clj` (third) | New `withheld-token-env`: `GH_TOKEN` and `GITHUB_TOKEN` set empty, with `cleared-repo-env`. |
 | `release-executor/messages/en-US.edn` (third) | `:scope/origin-repository-unknown` adds that an https origin on github.com works. |
@@ -353,18 +353,39 @@ Copilot's review of 3f45be3abd:
    release with a catalog message naming the command and whether it
    timed out or was interrupted, for both reads (`stop-message`).
 
+### Merge with main
+
+The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
+up by its head's repository and take a named head branch. With them,
+`find-pr!`, `create-pr!` and the reuse lookup run gh against the pinned
+repository, origin's, with `-R`, `GH_REPO` and `GH_HOST`. The head's
+own repository from `look-up-head` is kept apart from the pin, as
+`head-repository`, and filters gh's listing as main does. `create-pr!`
+passes the `gh pr view` selector to `open-pr-lookup`.
+`gh-repository-pin-test` answers the head lookups through
+`bounded-exec!`, which `look-up-head` now uses, and adds a named head
+branch whose open PR is listed in origin's repository.
+`phase-software-factory/deps.edn` takes main's, which lists `config`
+once.
+
 ### Size
 
-`bb pr-budget` counts 1518 reportable lines against main, over its 600
-line limit. The PR counted 529 before the reviews of 50d28a1ed9 and
-e5dee03706, and 890 before the review of 3f45be3abd. The last 989
-lines fix review findings in this PR's own change: 361 from the
-reviews of 50d28a1ed9, e5dee03706 and 58697a295d, about two thirds of
-them tests, and 628 from the review of 3f45be3abd: 321 pin host gh PR
-commands to origin's repository, and 307 check origin right before
-each command that would carry the token, 185 of them tests.
+`bb pr-budget` counts 1748 reportable lines against main 4cd53933f7,
+over its 600 line limit. The PR counted 529 before the reviews of
+50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, and
+1518 before the merge with main. 989 lines fix review findings in
+this PR's own change: 361 from the reviews of 50d28a1ed9, e5dee03706
+and 58697a295d, about two thirds of them tests, and 628 from the
+review of 3f45be3abd: 321 pin host gh PR commands to origin's
+repository, and 307 check origin right before each command that would
+carry the token, 185 of them tests. The merge adds 227: 206 in
+`git_test.clj`, where about two thirds of the lines that differ from
+main's are tests in another place in the file, not changed tests; 15
+in `gh_repository_pin_test.clj`; 7 in `git.clj`; and one fewer in
+`deps.edn`. The configuration docs' text on the pinned `gh pr`
+commands adds 3.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the last 989 lines fix review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: 989 lines fix review findings in this PR's own change, and 227 come from the merge with main.
 
 ## Testing Plan
 
@@ -722,6 +743,28 @@ failed assertions; the retry reusing the first push's check, 2; the
 new tests take 3 ms or less, and the changed `git-test` stubs 7 ms or
 less. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes
 on the changed files.
+
+On the merge with main 4cd53933f7: the same namespaces with
+`release-committed-work-test` and `release-file-scan-test` added ran
+543 tests and 2307 assertions, with 0 failures and 0 errors:
+`core-pipeline-test` 69, `metadata-comprehensive-test` 66,
+`controller-test` 53, `sandbox-test` 48, `release-test` 35, `git-test`
+32, `core-sandbox-test` 25, `execution-test` 23,
+`github-token-scope-test` 21, `release-committed-work-test` 19,
+`metadata-test` 18, `release-file-scan-test` 16, `file-writing-test`
+15, `crash-matrix-test` 11, `release-retry-test` 11,
+`step-update-pr-body-test` 9, `shell-test` 8, `release-publish-test` 6,
+`gh-repository-pin-test` 6, `pr-body-test` 6, `pr-lookup-test` 6,
+`job-test` 5, `files-test` 5, `release-write-redaction-test` 5,
+`push-config-integration-test` 4, `publication-test` (catalog) 3,
+`interrupt-integration-test` 3, and 2 each in `gate-before-publish-test`,
+`git-env-test`, `pr-redaction-test`, `publication-test`,
+`push-objects-integration-test`, `push-token-check-test` and
+`timeouts-config-test`. All 31 mutants were caught and restored: the 28
+of item 28 and three for the merge, the `gh pr view` selector not
+passed to `open-pr-lookup`, and the pin shadowed by the head's
+repository in `create-pr!` and in `find-pr!`. The tests over 1 s, the
+longest `push-fallback-retry-scope-test` at 5.8 s, are main's.
 
 ## Deployment Plan
 

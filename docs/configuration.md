@@ -47,10 +47,12 @@ mf config init | edit | reset | validate
   (`$MINIFORGE_HOME/profile.edn`), `GH_TOKEN`, then
   `gh auth token --hostname github.com`, so a profile token wins over
   `GH_TOKEN`. The release uses the token only when
-  origin's host and every URL `git remote -v` lists are on github.com,
-  and runs gh with `GH_REPO` cleared; otherwise gh authenticates as it
-  does on its own, for example from `gh auth login --hostname <host>`, or
-  from `GH_ENTERPRISE_TOKEN` with `GH_HOST` set to the host.
+  origin's host and every URL `git remote -v` lists are on github.com;
+  otherwise gh authenticates as it does on its own, for example from
+  `gh auth login --hostname <host>`, or from `GH_ENTERPRISE_TOKEN` with
+  `GH_HOST` set to the host. A release on the host runs each `gh pr`
+  command against origin's repository, through `-R` and `GH_REPO` and
+  `GH_HOST`.
 - `MINIFORGE_RUNTIME` - Container runtime; see [Container runtime](#container-runtime).
 - `MINIFORGE_NETWORK_MONITOR` - Set to `off` (or `false`, `0`, `no`) to turn
   off the network-drop monitor. During a streaming CLI call (`:claude`,
