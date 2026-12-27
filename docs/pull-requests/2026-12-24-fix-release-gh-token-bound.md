@@ -370,7 +370,7 @@ once.
 
 ### Size
 
-`bb pr-budget` counts 1748 reportable lines against main 4cd53933f7,
+`bb pr-budget` counts 1757 reportable lines against main 4cd53933f7,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, and
 1518 before the merge with main. 989 lines fix review findings in
@@ -383,7 +383,8 @@ carry the token, 185 of them tests. The merge adds 227: 206 in
 main's are tests in another place in the file, not changed tests; 15
 in `gh_repository_pin_test.clj`; 7 in `git.clj`; and one fewer in
 `deps.edn`. The configuration docs' text on the pinned `gh pr`
-commands adds 3.
+commands adds 3, and the two `core.clj` docstrings that name where a
+host `gh pr` command gets GH_REPO add 9.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: 989 lines fix review findings in this PR's own change, and 227 come from the merge with main.
 
