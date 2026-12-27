@@ -92,14 +92,23 @@
   (get-in ctx [:phase]))
 
 (defn- ^{:stratum 0} skipped-after-dag?
-  "True when INTERCEPTOR's pipeline entry says each DAG task already did its
-   phase's work (`:skip-after-dag? true`) and CTX's run executed a DAG whose
-   tasks opened their own pull requests: the run does not do that work again
-   for the tasks combined. When the tasks opened none, the run does the work
-   itself, as it does for any change its own implement phase makes."
+  "True when INTERCEPTOR's pipeline entry says the DAG's tasks already did
+   its phase's work and CTX's run executed a DAG whose tasks opened their own
+   pull requests: the run does not do that work again for the tasks combined.
+   `:skip-after-dag? true` says each task did it. `:skip-after-dag? :one-task`
+   says it only for a run whose landed work is all in one task's branch
+   (`:execution/dag-one-task?`), and not for a governed run: its tasks are not
+   given its execution mode (`dag-sub-workflow/task-sub-opts`), so what they
+   checked was not checked in a capsule. When the tasks opened no pull
+   requests, the run does the work itself, as it does for any change its own
+   implement phase makes."
   [interceptor ctx]
-  (and (true? (get-in interceptor [:config :skip-after-dag?]))
-       (boolean (seq (:execution/dag-pr-infos ctx)))))
+  (let [skip (get-in interceptor [:config :skip-after-dag?])]
+    (and (or (true? skip)
+             (and (= :one-task skip)
+                  (not= :governed (:execution/mode ctx))
+                  (true? (:execution/dag-one-task? ctx))))
+         (boolean (seq (:execution/dag-pr-infos ctx))))))
 
 (defn- ^{:stratum 0} skip-after-dag
   "CTX holding PHASE-NAME's result as a skip: its enter, gates and leave do
@@ -239,6 +248,9 @@
    the run's DAG tasks opened their own pull requests (see
    `skipped-after-dag?`).
 
+   A phase that runs can change the checkout, so it takes away the DAG
+   landing's `:execution/dag-one-task?`: a phase after it does its own work.
+
    Returns [ctx phase-result]."
   [interceptor ctx]
   ;; Clear :phase map before each phase to prevent stale transition requests
@@ -248,7 +260,7 @@
     (if (skipped-after-dag? interceptor ctx-clean)
       (let [ctx-skipped (skip-after-dag phase-name ctx-clean)]
         [ctx-skipped (extract-phase-result ctx-skipped)])
-      (let [ctx-entered (execute-enter interceptor ctx-clean)
+      (let [ctx-entered (execute-enter interceptor (dissoc ctx-clean :execution/dag-one-task?))
             phase-result (extract-phase-result ctx-entered)
             phase-result-gated (transition/apply-gate-validation interceptor phase-result ctx-entered)
             ctx-left (if (entered-phase-context? phase-result-gated)

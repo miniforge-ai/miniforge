@@ -14,7 +14,8 @@ seams that products customize via their own `app.edn`; the settings below are Mi
 1. Built-in defaults shipped on the classpath.
 2. The user config file, `~/.miniforge/config.edn` (`$MINIFORGE_HOME/config.edn`
    when `MINIFORGE_HOME` is set).
-3. A repository's `.miniforge/config.edn`, for `:policy-packs` overrides.
+3. A repository's `.miniforge/config.edn`, for `:policy-packs` overrides and the repository's linters and formatters
+   (see [Repository linters and formatters](#repository-linters-and-formatters)).
 4. The environment variables below, which override all of the above.
 
 A spec's `:spec/llm-backend` overrides the backend for that run.
@@ -102,12 +103,30 @@ mf config set llm.model gpt-5.4        # every role uses "gpt-5.4"
 MINIFORGE_AGENT_THINKING_MODEL=gpt-5.4-pro mf run spec.edn  # planner only
 ```
 
+## What a Codex agent can do
+
+Each role gets the same tools under Codex as under the other backends. They
+come from `components/agent/resources/config/agent/tool-policy.edn`. Codex takes
+no list of allowed tools, so Miniforge turns off what the role lacks:
+
+1. The planner has no shell. It writes files and searches the web.
+2. The implementer and the tester have a shell and write files.
+3. The reviewer has no shell and cannot write.
+4. The releaser has no shell. It writes files.
+
+Every role reads files through Miniforge's context server. If that server cannot
+start, Codex ends the call with an error. No role can make or edit images: Codex's
+image tool sends the image files it edits to the model provider. No role has Codex's
+apps, the tools of services connected to a ChatGPT sign-in. A call outside a role's session, such as
+a judge's, can only answer.
+
 ## Codex network access
 
-Miniforge runs `codex exec` with `--sandbox=workspace-write`,
-`--ignore-user-config` and `approval_policy=never`. In that sandbox the
-commands the Codex agent runs (`git push`, `gh pr create`, package
-installs) have no network access. Codex loads a project's
+Miniforge runs `codex exec` with `--ignore-user-config` and
+`approval_policy=never`, and a role with a shell runs in the
+`workspace-write` sandbox. There the commands the Codex agent runs
+(`git push`, `gh pr create`, package installs) have no network access.
+Codex loads a project's
 `.codex/config.toml` but disables it unless the project is trusted, and
 `--ignore-user-config` skips `~/.codex/config.toml`, so neither file is a
 supported way to turn network access on for a Miniforge run.
@@ -120,8 +139,8 @@ mf config set llm.codex.network-access? true
 ```
 
 Each codex call then also gets
-`-c sandbox_workspace_write.network_access=true`. The sandbox stays
-`workspace-write` and approvals stay off. The setting is off by default.
+`-c sandbox_workspace_write.network_access=true`. The sandbox stays as it
+is and approvals stay off. The setting is off by default.
 
 1. It is a boolean. `mf config set` and `mf config validate` reject
    any other value, and a run with any other value in `config.edn`
@@ -135,8 +154,8 @@ Each codex call then also gets
 4. Miniforge's tool policy (the command deny list in
    `components/agent/resources/config/agent/tool-policy.edn`) reaches
    Claude Code through a PreToolUse hook and OpenCode through its
-   permissions. Miniforge applies nothing like it to Codex, so with this
-   setting on, any command the Codex agent runs can reach any host.
+   permissions. Codex gets no such list, so with this setting on, any
+   command a role with a shell runs can reach any host.
 
 A local run with the setting on prints
 `Codex network access: on` under the local-mode notice.
@@ -174,6 +193,43 @@ mf config set workflow.max-concurrent-test-runs 2
 
 A value that is not an integer from 1 to 2147483647 is logged and treated
 as 1.
+
+## Repository linters and formatters
+
+A repository's `.miniforge/config.edn` can declare the commands that a workflow run's implement phase runs on the files
+a change touches. Miniforge names no linter or formatter of its own. Both declarations are read at the task's base
+commit, so an edit in the task's worktree does not change them.
+
+```clojure
+;; .miniforge/config.edn
+{:lint/linters      [{:id         :clj-kondo
+                      :extensions ["clj" "cljc"]
+                      :command    ["bb" "lint:kondo-files"]}]
+ :format/formatters [{:id         :cljfmt
+                      :extensions ["clj" "cljc"]
+                      :command    ["cljfmt" "fix"]}]}
+```
+
+- Each `:command` runs from the repository root, with the changed files whose extension the entry lists appended.
+  `:timeout-ms` (default 5 minutes) and `:max-runs` (default 3) are optional. A linter that checks the whole
+  repository sets `:scope :repository`: the changed and deleted paths only decide that it runs. A formatter has no
+  `:scope`.
+- A command that cannot start where the checkout is, reaches its deadline on every run, or is ended by a signal (an
+  out-of-memory kill, say) found nothing wrong with the change. When the implementer's turn succeeded and every gate
+  that denied the change did so only for such commands,
+  the run ends instead of returning the change to the implementer. Otherwise the implementer gets the other findings,
+  without these. Declare only tools the run's environment has.
+- The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its
+  files in place, and the phase's commit keeps what it wrote. A formatter is not given a changed path that is a
+  symbolic link, passes through one, or is a file with more than one hard link, nor one whose name is not UTF-8 or
+  holds U+FFFD. A formatter that exits nonzero denies the phase with its output. One stopped for writing more output
+  than the run keeps counts as one that reached its deadline.
+- The `:lint` gate denies the phase when a linter exits nonzero, with its output, unless the task's base commit already
+  fails the same way. A failing linter runs again on the base's copy of the files; when that run reports everything
+  the change's run did (for a `:scope :repository` linter, prints each of its lines), the failure is a warning
+  instead. `:lint/required? true` also denies a change when no linter is declared, or when a changed file's extension
+  has no linter.
+- A repository that declares neither key runs no linter or formatter.
 
 ## Container runtime
 

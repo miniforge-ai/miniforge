@@ -283,8 +283,8 @@
              (constantly nil))))))
 
 (deftest ^{:stratum 0} resolve-workflow-identity-rejects-non-identifier-name-test
-  ;; Regression for the 2026-05-22 dogfood of
-  ;; work/in-flight-pr-registry.spec.edn (workflow a92b2c97), where the
+  ;; Regression for workflow a92b2c97, a 2026-05-22 dogfood run of a work
+  ;; spec that never reached main (fixed in #967), where the
   ;; recorded spec was {:name "In-flight PR / branch / task-claim
   ;; registry" :version "latest"} and the prior unconditional
   ;; `(some-> workflow-spec :name keyword)` produced an unloadable

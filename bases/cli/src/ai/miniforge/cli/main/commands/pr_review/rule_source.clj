@@ -18,8 +18,9 @@
 (ns ai.miniforge.cli.main.commands.pr-review.rule-source
   "Whether the PR under review changes the rules it is reviewed against.
    The review reads its standards directory or pack file from the working
-   directory. In the URL flow that is the PR's own checkout, so the PR
-   could remove or loosen the rules it is checked by.
+   directory. By path that can be the PR's own checkout, and the URL flow,
+   which reviews the PR in a worktree, may run from a checkout on the PR's
+   branch, so the PR could remove or loosen the rules it is checked by.
 
    Each git command runs with `release/local-git-env`: a git hook exports
    GIT_DIR and the other variables that bind git to its own repository,
@@ -91,13 +92,16 @@
    <base-ref>...HEAD` in `repo-path`: changes on the base after the PR
    branched are not the PR's. A rename lists its old path as well as its
    new one, a submodule re-pin is listed even when `.gitmodules` marks it
-   `ignore = all`, and each path is read as git stores it, unquoted. Nil
-   when git fails."
+   `ignore = all`, and each path is read as git stores it, unquoted. The
+   commits are read as stored too, as the review's checkout reads them.
+   Nil when git fails."
   [repo-path base-ref]
-  (let [{:keys [exit out]} (process/sh {:dir (str repo-path) :env (release/local-git-env)}
-                                       "git" "diff" "--name-only" "--no-renames"
-                                       "--ignore-submodules=none" "-z" "--end-of-options"
-                                       (str base-ref "...HEAD") "--")]
+  (let [{:keys [exit out]} (apply process/sh {:dir (str repo-path)
+                                              :env (merge (release/local-git-env) release/pinned-object-env)}
+                                  "git" (concat release/pinned-object-args
+                                                ["diff" "--name-only" "--no-renames"
+                                                 "--ignore-submodules=none" "-z" "--end-of-options"
+                                                 (str base-ref "...HEAD") "--"]))]
     (when (zero? exit)
       (vec (remove empty? (str/split out #"\x00"))))))
 

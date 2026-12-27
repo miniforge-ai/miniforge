@@ -304,10 +304,11 @@
    Pre-2026-05-23: this fn did `(some-> workflow-spec :name keyword)`
    unconditionally, which produced unloadable keywords like
    `:In-flight PR / branch / task-claim registry` whenever a producer
-   recorded the spec title under `:name` (observed dogfooding
-   work/in-flight-pr-registry.spec.edn, workflow a92b2c97). The
-   identifier-regex gate above keeps the legacy path working for
-   well-formed names while rejecting human-title strings."
+   recorded the spec title under `:name` (observed in workflow a92b2c97,
+   a 2026-05-22 dogfood run of a work spec with that title, which never
+   reached main; fixed in #967). The identifier-regex gate above keeps
+   the legacy path working for well-formed names while rejecting
+   human-title strings."
   [reconstructed fallback-fn]
   (anomaly/let-ok [_valid (schema/validate schema/ResolveWorkflowIdentityInput
                                            {:reconstructed reconstructed

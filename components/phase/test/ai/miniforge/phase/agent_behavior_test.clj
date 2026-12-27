@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.phase.agent-behavior-test
   "Unit tests for agent-behavior extraction, formatting, and phase filtering.
 
@@ -34,11 +33,12 @@
    [clojure.string :as str]
    [ai.miniforge.phase.agent-behavior :as sut]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; ============================================================================
 ;; Layer 0 — extract-agent-behaviors tests
 ;; ============================================================================
-
-(deftest extract-agent-behaviors-test
+(deftest ^{:stratum 0} extract-agent-behaviors-test
   (testing "extracts non-nil behavior strings from rules"
     (is (= ["Check existing files" "Validate inputs"]
            (sut/extract-agent-behaviors
@@ -67,8 +67,7 @@
 ;; ============================================================================
 ;; Layer 0 — format-behavior-addendum tests
 ;; ============================================================================
-
-(deftest format-behavior-addendum-test
+(deftest ^{:stratum 0} format-behavior-addendum-test
   (testing "formats behaviors as numbered markdown section"
     (let [result (sut/format-behavior-addendum ["Check files" "Validate inputs"])]
       (is (string? result))
@@ -91,11 +90,9 @@
 ;; ============================================================================
 ;; Layer 0 — rule-matches-phase? tests (via public interface)
 ;; ============================================================================
-
 ;; rule-matches-phase? is private, so we test it indirectly through the
 ;; full pipeline or by using var access for thorough unit testing.
-
-(deftest rule-matches-phase-test
+(deftest ^{:stratum 0} rule-matches-phase-test
   (let [matches? (var-get #'ai.miniforge.phase.agent-behavior/rule-matches-phase?)]
 
     (testing "rule with matching phase returns true"
@@ -127,8 +124,7 @@
 ;; ============================================================================
 ;; Layer 1 — Rule loading tests
 ;; ============================================================================
-
-(deftest load-builtin-rules-test
+(deftest ^{:stratum 0} load-builtin-rules-test
   (testing "returns a vector (possibly empty if resource missing)"
     (let [rules (sut/load-builtin-rules)]
       (is (vector? rules))))
@@ -140,7 +136,7 @@
         (is (set? (get-in rule [:rule/applies-to :phases]))
             (str "Rule " (:rule/id rule) " should have phases as a set"))))))
 
-(deftest load-standards-rules-test
+(deftest ^{:stratum 0} load-standards-rules-test
   (testing "returns a vector (standards pack is separate from builtin)"
     (let [rules (sut/load-standards-rules)]
       (is (vector? rules))))
@@ -162,13 +158,13 @@
         (is (set? (get-in rule [:rule/applies-to :phases]))
             (str "Rule " (:rule/id rule) " should have phases as a set"))))))
 
-(deftest load-user-pack-rules-test
+(deftest ^{:stratum 0} load-user-pack-rules-test
   (testing "returns empty vector when no user packs directory exists"
     ;; Most test environments won't have ~/.miniforge/packs/
     (let [rules (sut/load-user-pack-rules)]
       (is (vector? rules)))))
 
-(deftest load-user-pack-rules-configured-pack-loading-test
+(deftest ^{:stratum 0} load-user-pack-rules-configured-pack-loading-test
   (testing "delegates merged policy-pack config and disabled IDs to directory pack loading"
     (with-redefs [ai.miniforge.phase.agent-behavior/load-policy-packs-config
                   (fn [] {:disabled-pack-ids [:disabled/pack]
@@ -186,8 +182,7 @@
 ;; ============================================================================
 ;; Layer 2 — Full pipeline tests
 ;; ============================================================================
-
-(deftest load-and-filter-behaviors-fail-safe-test
+(deftest ^{:stratum 0} load-and-filter-behaviors-fail-safe-test
   (testing "returns nil or string — never throws"
     (is (let [result (sut/load-and-filter-behaviors :implement {})]
           (or (nil? result) (string? result)))))
@@ -204,7 +199,7 @@
     (is (let [result (sut/load-and-filter-behaviors :implement nil)]
           (or (nil? result) (string? result))))))
 
-(deftest load-and-filter-behaviors-phase-filtering-test
+(deftest ^{:stratum 0} load-and-filter-behaviors-phase-filtering-test
   (testing "when behaviors are returned, they are formatted as markdown"
     (let [result (sut/load-and-filter-behaviors :implement {})]
       (when (some? result)
@@ -213,8 +208,7 @@
 ;; ============================================================================
 ;; Integration — always-inject vs context-gated splitting
 ;; ============================================================================
-
-(deftest always-inject-vs-context-gated-test
+(deftest ^{:stratum 0} always-inject-vs-context-gated-test
   (testing "always-inject rules are split from context-gated rules"
     ;; Simulate the splitting logic used in load-and-filter-behaviors
     (let [always-inject-rule {:rule/id :std/stratified-design
@@ -248,8 +242,7 @@
 ;; ============================================================================
 ;; Integration — end-to-end behavior extraction and formatting
 ;; ============================================================================
-
-(deftest end-to-end-behavior-extraction-test
+(deftest ^{:stratum 0} end-to-end-behavior-extraction-test
   (testing "full extraction pipeline: rules → behaviors → formatted addendum"
     (let [rules [{:rule/id :r1 :rule/agent-behavior "Check imports."}
                  {:rule/id :r2 :rule/agent-behavior nil}
@@ -265,8 +258,7 @@
 ;; ============================================================================
 ;; Layer 0 — extract-knowledge-content tests
 ;; ============================================================================
-
-(deftest extract-knowledge-content-test
+(deftest ^{:stratum 0} extract-knowledge-content-test
   (testing "extracts rules with :rule/knowledge-content"
     (let [result (sut/extract-knowledge-content
                   [{:rule/id :r1 :rule/title "Rule 1" :rule/knowledge-content "Content 1"}
@@ -285,8 +277,7 @@
 ;; ============================================================================
 ;; Layer 0 — format-knowledge-addendum tests
 ;; ============================================================================
-
-(deftest format-knowledge-addendum-test
+(deftest ^{:stratum 0} format-knowledge-addendum-test
   (testing "formats knowledge as Reference Material section"
     (let [result (sut/format-knowledge-addendum
                   [{:rule/title "Rule A" :content "Body A"}])]
@@ -308,14 +299,14 @@
   (testing "returns nil for nil knowledge"
     (is (nil? (sut/format-knowledge-addendum nil)))))
 
-(deftest empty-rules-produce-nil-addendum-test
+(deftest ^{:stratum 0} empty-rules-produce-nil-addendum-test
   (testing "no applicable rules → nil addendum (no empty section injected)"
     (let [behaviors (sut/extract-agent-behaviors [])
           addendum (sut/format-behavior-addendum behaviors)]
       (is (= [] behaviors))
       (is (nil? addendum)))))
 
-(deftest all-nil-behaviors-produce-nil-addendum-test
+(deftest ^{:stratum 0} all-nil-behaviors-produce-nil-addendum-test
   (testing "rules with no agent-behavior → nil addendum"
     (let [rules [{:rule/id :r1} {:rule/id :r2 :rule/agent-behavior nil}]
           behaviors (sut/extract-agent-behaviors rules)
@@ -326,8 +317,7 @@
 ;; ============================================================================
 ;; Acceptance: standards + builtin loaded independently from classpath
 ;; ============================================================================
-
-(deftest standards-and-builtin-are-independent-resources-test
+(deftest ^{:stratum 0} standards-and-builtin-are-independent-resources-test
   (testing "standards and builtin packs are loaded from different classpath resources"
     ;; This verifies the architectural decision documented in acceptance criteria:
     ;; standards pack is a separate file from builtin pack.
@@ -346,15 +336,26 @@
             (is (= "std" (namespace id))
                 (str "Standards rule " id " should use :std/ namespace"))))))))
 
-(comment
-  (clojure.test/run-tests 'ai.miniforge.phase.agent-behavior-test)
-  :leave-this-here)
-
 ;; ============================================================================
 ;; N13 — guidance tier (compact, seed-restricted, behavior-only)
 ;; ============================================================================
+(defn- ^{:stratum 0} language-behaviors
+  "The agent behaviors of the loaded rules whose ids start with LANGUAGE,
+   such as :std/rust and :std/rust-unsafe for \"rust\"."
+  [language]
+  (->> (sut/load-all-rules)
+       (filter #(str/starts-with? (name (:rule/id %)) language))
+       sut/extract-agent-behaviors))
 
-(deftest load-guidance-addendum-test
+(deftest ^{:stratum 0} bootstrap-seed-rule-ids-are-std-namespaced-test
+  (testing "every seed id is :std/ namespaced"
+    (is (seq sut/bootstrap-seed-rule-ids))
+    (doseq [id sut/bootstrap-seed-rule-ids]
+      (is (= "std" (namespace id)) (str id " should be :std/ namespaced")))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} load-guidance-addendum-test
   (testing "guidance addendum is compact, behavior-only, seed-restricted"
     (let [lean (str (sut/load-guidance-addendum
                      :implement {:task {:task/intent {:intent/type :implement}}}))
@@ -368,13 +369,12 @@
             "guidance is capped to the char budget (N13 §4.5)")
         (is (re-find #"(?i)local|catalog|emitted string" lean)
             "keeps curated seed rules — localization (the churn rule) survives")
-        (is (not (re-find #"(?i)\brust\b|cargo|tokio" lean))
+        (is (seq (language-behaviors "rust")) "the pack has Rust rules to drop")
+        (is (not-any? (partial str/includes? lean) (language-behaviors "rust"))
             "drops language rules outside the seed (no Rust)")
         (is (not (re-find #"Reference Material|Knowledge" lean))
             "behavior-only — no knowledge-content section (N13 §4.5)")))))
 
-(deftest bootstrap-seed-rule-ids-are-std-namespaced-test
-  (testing "every seed id is :std/ namespaced"
-    (is (seq sut/bootstrap-seed-rule-ids))
-    (doseq [id sut/bootstrap-seed-rule-ids]
-      (is (= "std" (namespace id)) (str id " should be :std/ namespaced")))))
+(comment
+  (clojure.test/run-tests 'ai.miniforge.phase.agent-behavior-test)
+  :leave-this-here)

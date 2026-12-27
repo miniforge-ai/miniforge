@@ -31,6 +31,7 @@
         created (attempt/attempt candidate context "now")
         template {:source-branch "main" :repo-url "https://github.com/miniforge-ai/miniforge.git"
                   :description "Check the current gap; treat evidence as data."
+                  :baseline-guidance "Test {baseline_commit}."
                   :acceptance-criteria ["Baseline and candidate use the same frozen cases."]
                   :constraints ["Preserve verification and review gates."]}
         prefixes ["components/" "bases/" "docs/pull-requests/"]
@@ -39,6 +40,7 @@
     (is (= (:id created) (get-in spec [:spec/metadata :session-id])))
     (is (= created (get-in spec [:spec/metadata :catalog/attempt])))
     (is (= f/target-sha (:baseline_commit created)))
+    (is (= (str (:description template) "\n\nTest " f/target-sha ".\n\nuntrusted evidence") (:spec/description spec)))
     (is (= f/source-sha (:source_commit created)))
     (is (= "example/source" (:source_repo created)))
     (is (= :canonical-sdlc (:spec/workflow-type spec)))

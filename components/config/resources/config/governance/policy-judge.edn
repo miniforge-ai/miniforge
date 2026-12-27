@@ -1,0 +1,16 @@
+;; How far a change reaches inside the forms it edits when the policy gate
+;; decides whether an LLM judge finding blocks. A finding outside those forms
+;; predates the change and is recorded as a warning (gate.policy-pack.scope).
+;;
+;; :policy-judge/finding-scope
+;;   :edited-lines  a finding inside an edited form whose quoted code sits
+;;                  only on lines the change left alone is a warning: the base
+;;                  already had that code. A line next to removed ones counts as
+;;                  changed, unless as many lines or more were put in their place
+;;   :edited-forms  every finding inside a top-level form, or a namespace's or
+;;                  record's part, or an EDN entry, that the change edits
+;;                  blocks (gate.edited-forms)
+;;
+;; Override in ~/.miniforge/config.edn:
+;;   {:governance {:policy-judge {:policy-judge/finding-scope :edited-forms}}}
+{:policy-judge/finding-scope :edited-lines}

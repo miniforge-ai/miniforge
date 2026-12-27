@@ -232,6 +232,9 @@
           (is (nil? (model/hosted-authority (assoc options :controls alternate))))
           (is (nil? (model/hosted-authority (assoc options :credentials alternate))))
           (is (nil? (model/hosted-authority (assoc options :launches alternate))))
+          (is (some? (model/hosted-authority (assoc options :readiness-wait-ms 60000))))
+          (doseq [invalid [0 60001 "1000"]]
+            (is (nil? (model/hosted-authority (assoc options :readiness-wait-ms invalid)))))
           (is (map? ((:revoke-credential! peer) (get-in a [:credential :credential/id]))))
           (is (map? ((:write-controls! peer) tenant revision (update entry :approvals dissoc (:effect/id scope)))))
           (is (= 403 (:status (handler (fixture/post (get-in a [:credential :credential/token]) fixture/turn)))))

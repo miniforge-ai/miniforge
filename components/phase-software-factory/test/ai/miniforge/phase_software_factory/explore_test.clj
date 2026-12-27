@@ -23,8 +23,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} enter-explore-uses-context-files-in-scope-test
-  (testing "explore reads files-in-scope from nested execution input context"
+(deftest ^{:stratum 0} test-explore-loads-the-files-in-scope-from-the-execution-input
+  (testing "given files in scope under the execution input's context and no phase
+            limits → explore loads them from the worktree with file-context's own
+            limits"
     (let [captured (atom nil)
           loaded-files [{:path "components/workflow/src/foo.clj"
                          :content "(ns ai.miniforge.workflow.foo)"}]]
@@ -43,4 +45,21 @@
                        :execution/worktree-path "/tmp/worktree"})]
           (is (= "/tmp/worktree" (:worktree-path @captured)))
           (is (= ["components/workflow/src/foo.clj"] (:files-in-scope @captured)))
-          (is (= 1 (get-in result [:output :exploration/file-count]))))))))
+          (is (= 1 (get-in result [:output :exploration/file-count])))
+          (is (= {} (:opts @captured)) "no phase-config limits → file-context's own"))))))
+
+(deftest ^{:stratum 0} test-a-phase-configs-file-limits-are-passed-on
+  (testing "given a phase config with file limits → explore passes only those"
+    (let [captured (atom nil)]
+      (with-redefs [phase/load-files-in-scope (fn [_ _ opts] (reset! captured opts) [])
+                    phase/enter-context (fn [_ _ _ _ _ _ result] result)]
+        (sut/enter-explore {:execution/input {:files-in-scope ["a.clj"]}
+                            :phase-config (assoc sut/default-config :max-files 3 :max-lines-per-file 9)})
+        (is (= {:max-files 3 :max-lines-per-file 9} @captured)))))
+  (testing "given a phase config that sets a file limit to nil → explore leaves that limit out"
+    (let [captured (atom nil)]
+      (with-redefs [phase/load-files-in-scope (fn [_ _ opts] (reset! captured opts) [])
+                    phase/enter-context (fn [_ _ _ _ _ _ result] result)]
+        (sut/enter-explore {:execution/input {:files-in-scope ["a.clj"]}
+                            :phase-config (assoc sut/default-config :max-files nil :max-lines-per-file 9)})
+        (is (= {:max-lines-per-file 9} @captured))))))

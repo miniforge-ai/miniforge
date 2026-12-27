@@ -47,14 +47,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} execute-request! [config source request output]
+(defn ^{:stratum 1} execute-request!
+  [config {:keys [source retry-id proposal-sha]} request output]
   (let [{:keys [candidate record]} request
         spec-path (str (fs/create-temp-file {:prefix "catalog-spec-" :suffix ".edn"}))]
     (try
       (state/verify-source! source config)
       (state/execute! source "git" "fetch" "origin" (:baseline_commit record))
-      (let [input (proposal/worker-input! config source candidate record
-                                          (System/getenv "OSS_RETRY_ID") (System/getenv "OSS_RETRY_PROPOSAL"))
+      (let [input (proposal/worker-input! config source candidate record retry-id proposal-sha)
             _ (spit spec-path (pr-str (factory/specification config input record)))
             context (factory/execute! config input record source spec-path)
             prepared (get-in context [:execution/phase-results :release :result :output :release/prepared])
@@ -70,11 +70,13 @@
 
 (defn ^{:stratum 2} execute! [{:keys [opts]}]
   (let [config (state/configuration)
-        request (state/checked [:map [:schema_version [:= 1]] [:record :map] [:candidate :map]]
+        request (state/checked [:map [:schema_version [:= 1]]
+                                [:record [:map [:baseline_commit [:re #"^[a-f0-9]{40}\z"]]]]
+                                [:candidate :map]]
                                (state/json-file (:request opts) nil))
         output (str (fs/absolutize (:output opts)))
         _ (fs/create-dirs output)
-        result (assoc (execute-request! config (:source opts) request output)
+        result (assoc (execute-request! config opts request output)
                       :schema_version 1 :id (get-in request [:record :id]))]
     (state/atomic-json! (fs/path output "result.json") result)
     (println (pr-str (select-keys result [:id :status :reason])))))

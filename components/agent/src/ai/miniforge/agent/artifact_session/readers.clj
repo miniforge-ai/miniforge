@@ -20,6 +20,7 @@
    role artifacts, context misses and reads, and recorded peg answers, on
    the host and inside a capsule."
   (:require
+   [ai.miniforge.agent.artifact-session.link-target :as link-target]
    [ai.miniforge.agent.artifact-session.parsing :as parsing]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [babashka.fs :as fs]
@@ -108,10 +109,10 @@
   "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role,
    taken when a session starts for `restore-role-files!`; a role with no
    file is left out. A link at `.miniforge/` or the role file is recorded
-   as `{:link :target}`, its target unread. Attributes are read without
-   following links, and a missing path is no file. Anything else that is
-   not a readable file (a directory, a fifo, or a path that cannot be
-   read, as every role under a `.miniforge/` with no search permission)
+   with the file behind it (`link-target/record`). Attributes are read
+   without following links, and a missing path is no file. Anything else
+   that is not a readable file (a directory, a fifo, or a path that cannot
+   be read, as every role under a `.miniforge/` with no search permission)
    is recorded as `::unread`, a failed read logged
    (`:warn/role-file-unread`): the session still runs, and
    `restore-role-file!` leaves the path alone."
@@ -120,11 +121,11 @@
         (keep (fn [role]
                 (let [f (parsing/worktree-artifact-file workdir role)]
                   (if-let [link (when (fs/sym-link? (fs/parent f)) (fs/parent f))]
-                    [role {:link (str link) :target (str (fs/read-link link))}]
+                    [role (link-target/record workdir link f)]
                     (try+
                      (let [nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
                            ^BasicFileAttributes a (Files/readAttributes (fs/path f) BasicFileAttributes nofollow)]
-                       (cond (.isSymbolicLink a) [role {:link (str f) :target (str (fs/read-link f))}]
+                       (cond (.isSymbolicLink a) [role (link-target/record workdir f f)]
                              (.isRegularFile a) [role (fs/read-all-bytes f)]
                              :else [role ::unread]))
                      (catch NoSuchFileException _ nil)
@@ -145,6 +146,16 @@
             (let [entry (.resolve root (.subpath rel 0 n))]
               (when (Files/isSymbolicLink entry) entry)))
           (range 1 (inc (.getNameCount rel))))))
+
+(defn- ^{:stratum 0} restore-targets
+  "What `restore-role-files!` puts back for `role`, each as `[root file
+   original]`: its file under `workdir` as `originals` has it, and the file
+   behind a link recorded there."
+  [workdir originals role]
+  (let [original (get originals role)
+        {:keys [root file bytes]} (:behind original)]
+    (cond-> [[workdir (parsing/worktree-artifact-file workdir role) original]]
+      file (conj [root file bytes]))))
 
 (defn ^{:stratum 0} path-identity
   "Where `dir` leads now, links followed: its real path and its file key
@@ -333,41 +344,49 @@
      :answer-log (parsing/answer-log-state present? answers)}))
 
 (defn ^{:stratum 0} allowlist-refused?
-  "True when `response` is `cursor-allowlist-refusal`'s, or an agent result
-   built from it (`result-boundary/error-response` keeps the error's `:type`
-   under `:data`)."
+  "True when `response` is `cursor-allowlist-refusal`'s or a governed
+   session's session-file refusal (the agent CLI never ran), or an agent
+   result built from one (`result-boundary/error-response` keeps the error's
+   `:type` under `:data`)."
   [response]
-  (boolean (some #{"cursor-allowlist-refused"}
+  (boolean (some #{"cursor-allowlist-refused" "session-files-refused"}
                  [(get-in response [:error :type]) (get-in response [:error :data :type])])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} restore-role-file!
-  "Put the role file `f` back as `original`: no file for nil, its old
-   bytes when the session changed them, and for a link `role-file-bytes`
+  "Put the file `f` under `root` back as `original`, and return nil. A
+   link on its path (`linked-entry`) other than the one `original` records
+   is left alone and returned instead. Back as `original` is no file for
+   nil, its old bytes when the session changed them, and for a link `role-file-bytes`
    recorded, the same link, after whatever the session left at its path
    is deleted without following links. A directory at `f` is deleted the
    same way. A regular file with no original, or one the process cannot
    read, is deleted unread; the saved bytes then go to a new file, which
    does not take the unreadable file's mode. A role file recorded as
    `::unread` is left alone. Any failure leaves the rest undone, unlogged."
-  [f original]
-  (try+
-   (if-let [{:keys [link target]} (when (map? original) original)]
-     (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
-       (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
-       (fs/create-dirs (fs/parent link))
-       (fs/create-sym-link link target))
-     (when-not (= ::unread original)
-       (let [nofollow {:nofollow-links true}]
-         (when (fs/directory? f nofollow) (fs/delete-tree f))
-         (when (and (fs/regular-file? f nofollow) (or (nil? original) (not (fs/readable? f))))
-           (fs/delete f))
-         (when (and original (not (java.util.Arrays/equals ^bytes original
-                                                           ^bytes (when (fs/regular-file? f nofollow)
-                                                                    (fs/read-all-bytes f)))))
-           (replace-file! f original)))))
-   (catch Exception _ nil)))
+  [root f original]
+  (let [linked (linked-entry root f)]
+    (if (and linked (not= (str linked) (:link original)))
+      (str linked)
+      (do
+        (try+
+         (if-let [{:keys [link target]} (when (map? original) original)]
+           (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
+             (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
+             (fs/create-dirs (fs/parent link))
+             (fs/create-sym-link link target))
+           (when-not (= ::unread original)
+             (let [nofollow {:nofollow-links true}]
+               (when (fs/directory? f nofollow) (fs/delete-tree f))
+               (when (and (fs/regular-file? f nofollow) (or (nil? original) (not (fs/readable? f))))
+                 (fs/delete f))
+               (when (and original (not (java.util.Arrays/equals ^bytes original
+                                                                 ^bytes (when (fs/regular-file? f nofollow)
+                                                                          (fs/read-all-bytes f)))))
+                 (replace-file! f original)))))
+         (catch Exception _ nil))
+        nil))))
 
 (defn ^{:stratum 1} read-capsule-worktree-artifact
   "Read a role artifact from <workdir>/.miniforge/<role>.edn inside a capsule.
@@ -494,19 +513,14 @@
   "Put each `.miniforge/<role>.edn` under `workdir` back as `originals`
    (`role-file-bytes`) has it (`restore-role-file!`), once the session's
    role files are read: in a repo that does not ignore `.miniforge/`, one
-   left behind is a change no fix commits. A link on a role file's path
-   (`linked-entry`) other than one `originals` recorded is left alone and
-   returned."
+   left behind is a change no fix commits. The file behind a recorded link
+   is put back the same way, as the session may have written through it. A
+   link on a file's path (`linked-entry`) other than one `originals`
+   recorded is left alone and returned."
   [workdir originals]
   (into []
-        (comp (keep (fn [role]
-                      (let [f (parsing/worktree-artifact-file workdir role)
-                            original (get originals role)
-                            linked (linked-entry workdir f)]
-                        (if (and linked (not= (str linked) (:link original)))
-                          (str linked)
-                          (do (restore-role-file! f original)
-                              nil)))))
+        (comp (mapcat (partial restore-targets workdir originals))
+              (keep #(apply restore-role-file! %))
               (distinct))
         parsing/worktree-roles))
 

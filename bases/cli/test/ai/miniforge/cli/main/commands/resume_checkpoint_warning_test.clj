@@ -30,7 +30,7 @@
   [reconstructed opts]
   (let [captured (atom {})]
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)

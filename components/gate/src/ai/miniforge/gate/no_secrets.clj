@@ -34,7 +34,7 @@
       (a PEM block or a folded header spans lines); a match is reported
       when it touches an added line and exempt only when it lies wholly
       in unchanged lines. Artifact versions not yet written are diffed
-      against the base blob of their path the same way.
+      the same way against their path's base text (`git-change/base-text`).
 
    Git calls are built and run by `git-change` (its namespace docstring
    gives the argv defaults and where git runs), where a nonzero exit or an

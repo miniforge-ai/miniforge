@@ -86,27 +86,30 @@
 (defn ^{:stratum 1} run-spec!
   "Run `run-workflow-from-spec!` once under `stubs`, with OVERRIDES merged
    over them. RUN-PIPELINE is (fn [workflow input opts]) and returns the
-   pipeline's result. Returns {:registered <the run's registered id>
-   :stream <its event stream> :meta-ctx <the context
-   `control/meta-loop-context!` returned> :result <what it returned>
-   :thrown <what it threw, if it threw>}."
-  [run-pipeline overrides]
-  (let [registered (atom nil)
-        stream (es/create-event-stream {:sinks []})
-        meta-ctx (agent/create-meta-loop-context (es/create-event-stream {:sinks []}))
-        outcome (atom nil)]
-    (with-redefs-fn
-      (merge (stubs {:run-pipeline run-pipeline :stream stream
-                     :meta-ctx meta-ctx :registered registered})
-             overrides)
-      (fn []
-        (with-out-str
-          (reset! outcome
-                  (try
-                    {:result (sut/run-workflow-from-spec!
-                              {:spec/title "t" :spec/workflow-type :quick-fix}
-                              {:quiet true})}
-                    (catch Throwable t {:thrown t}))))))
-    (merge {:registered @registered :stream stream :meta-ctx meta-ctx} @outcome)))
+   pipeline's result. SPEC and OPTS are what the run is called with: by
+   default a quick-fix spec titled \"t\" and {:quiet true}. Returns
+   {:registered <the run's registered id> :stream <its event stream>
+   :meta-ctx <the context `control/meta-loop-context!` returned> :result
+   <what it returned> :thrown <what it threw, if it threw>}."
+  ([run-pipeline overrides]
+   (run-spec! run-pipeline overrides {}))
+  ([run-pipeline overrides {:keys [spec opts]
+                            :or {spec {:spec/title "t" :spec/workflow-type :quick-fix}
+                                 opts {:quiet true}}}]
+   (let [registered (atom nil)
+         stream (es/create-event-stream {:sinks []})
+         meta-ctx (agent/create-meta-loop-context (es/create-event-stream {:sinks []}))
+         outcome (atom nil)]
+     (with-redefs-fn
+       (merge (stubs {:run-pipeline run-pipeline :stream stream
+                      :meta-ctx meta-ctx :registered registered})
+              overrides)
+       (fn []
+         (with-out-str
+           (reset! outcome
+                   (try
+                     {:result (sut/run-workflow-from-spec! spec opts)}
+                     (catch Throwable t {:thrown t}))))))
+     (merge {:registered @registered :stream stream :meta-ctx meta-ctx} @outcome))))
 
 (comment ::spec-run-harness)

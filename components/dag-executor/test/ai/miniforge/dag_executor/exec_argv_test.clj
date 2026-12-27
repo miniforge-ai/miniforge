@@ -93,7 +93,7 @@
                                              (result/err :pod-not-found "no pod")))]
       (testing "given a job → kubectl exec on its pod, the supervised command; the pod is looked up once"
         (dotimes [_ 2]
-          (is (= (into [(client/executable nil) "exec" "pod-1" "-n" "capsules" "-i" "--"] supervised)
+          (is (= (into [(client/executable nil) "exec" "pod-1" "-n" "capsules" "-c" "task" "-i" "--"] supervised)
                  (argv-of "job-1" {:timeout-ms deadline-ms}))))
         (is (= 1 @lookups)))
       (testing "given a lookup that takes 15 s of a 60 s deadline → it ends at the call's deadline; the supervisor gets 45 s of it"
@@ -103,12 +103,12 @@
               span (* deadline-ms deadline/nanos-per-ms)]
           (is (<= (+ t0 span) @until-seen (+ t1 span)))
           (is (= @until-seen @budget-from))
-          (is (= (into [(client/executable nil) "exec" "pod-7" "-n" "capsules" "-i" "--"]
+          (is (= (into [(client/executable nil) "exec" "pod-7" "-n" "capsules" "-c" "task" "-i" "--"]
                        (env-deadline/supervised-argv 45000 ["claude" "-p"]))
                  argv))))
       (testing "given no deadline → the lookup gets none, and the command no supervisor, as execute!"
         (reset! elapsed-ns 0)
-        (is (= [(client/executable nil) "exec" "pod-8" "-n" "capsules" "--" "claude" "-p"]
+        (is (= [(client/executable nil) "exec" "pod-8" "-n" "capsules" "-c" "task" "--" "claude" "-p"]
                (argv-of "job-8" {})))
         (is (nil? @until-seen)))
       (testing "given a job with no pod → the lookup's error"

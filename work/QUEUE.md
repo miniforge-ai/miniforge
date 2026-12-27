@@ -35,15 +35,34 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `dogfood-handoff-redirect-loop.spec.edn` — Dogfood: stop degraded handoff redirect loops | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
+| high | ● | dogfood-resilience | `already-done-claims-run-named-tests.spec.edn` — Already-done claims name a test per acceptance criterion, and verify runs exactly those tests | correctness+dogfoodenabler |
+| high | ● | dogfood-resilience | `observe-own-prs.spec.edn` — The observe phase's PR monitor acts only on the PRs its run opened | correctness+safety |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
 | high | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — cached web tools, planner diagnostics, plan.edn tests | correctness+observation+tokenconservation+dogfoodenabler |
-| high | ● | dogfood-resilience | `spec-kanban-thrown-run.spec.edn` — A work spec whose run throws moves to work/failed instead of staying in work/in-progress | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `tech-registry-doctor-repo-scoped-bootstrap.spec.edn` — Tech-registry-driven runtime bootstrap — repo-scoped, print-don't-install | correctness+ux+dogfoodenabler |
 | high | ● | dogfood-resilience | `workflow-dependency-declarations.spec.edn` — Workflow dependency declarations — supervisor sequencing + DAG dependencies | dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-phase-checkpoint-and-resume.spec.edn` — Workflow phase checkpoint + resume | tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
 | high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
+
+## Theme — Independent Miniforge Sandbox (`sandbox`, status: planned)
+
+Deliver reproducible isolated environments with scoped authority for people and agents.
+
+**Informative spec:** `specs/informative/I-SANDBOX.md`
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| blocker | ● | sandbox | `sandbox-3163-relations.spec.edn` — Resolve versioned Sandbox relations on scoped objects | correctness+observation |
+| blocker | ● | sandbox | `sandbox-3166-definitions.spec.edn` — Resolve reproducible Sandbox definitions and data plans | correctness |
+| blocker | ○ | sandbox | `sandbox-3164-federation.spec.edn` — Map verified assignments to revocable Sandbox relations | correctness+observation |
+| blocker | ○ | sandbox | `sandbox-3165-authority.spec.edn` — Bind Sandbox admission and delegation to current authority | correctness |
+| blocker | ○ | sandbox | `sandbox-3167-service.spec.edn` — Compose the standalone Sandbox service and client | correctness+observation |
+| high | ○ | sandbox | `sandbox-3168-admin.spec.edn` — Administer Sandbox locally and remotely with one client | correctness+ux |
+| high | ○ | sandbox | `sandbox-3169-tools.spec.edn` — Expose delegated Sandbox and Jobs tools independently | correctness+ux |
+| high | ○ | sandbox | `sandbox-3170-distribution.spec.edn` — Package Sandbox independently and make mf discovery optional | correctness+ux |
+| high | ○ | sandbox | `sandbox-3171-incus.spec.edn` — Qualify Incus VM and container capabilities separately | correctness+observation |
 
 ## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
 
@@ -143,9 +162,16 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and bind :format to cljfmt | correctness+observation+dogfoodenabler |
+| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and run declared formatters for :format | correctness+observation+dogfoodenabler |
+| high | ● | policy-enforcement | `lint-capability-base-commit-tools.spec.edn` — Run the :lint capability's declared tools from the base commit, without writing to the checkout | correctness |
+| high | ● | policy-enforcement | `policy-warnings-in-pr.spec.edn` — A PR lists what the policy gates found and did not block on | correctness+observation |
+| high | ● | policy-enforcement | `strict-finding-scope.spec.edn` — The policy gate has a strict finding scope | correctness |
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
-| medium | ● | policy-enforcement | `n4-tool-backed-capabilities.spec.edn` — Amend N4 §3.1.1 and §3.5.3 to allow a capability that runs a repository's declared tool | correctness |
+| medium | ● | policy-enforcement | `verdict-ledger.spec.edn` — Judge verdicts can be kept between runs | correctness+tokenconservation |
+| high | ○ | policy-enforcement | `repo-finding-scope.spec.edn` — A repository can ask for a stricter finding scope | correctness+ux |
+| medium | ○ | policy-enforcement | `hygiene-pass.spec.edn` — `mf hygiene` finds and fixes violations in old code | correctness+scale |
+| medium | ○ | policy-enforcement | `run-verdicts-in-ledger.spec.edn` — A run adds its judge verdicts to the ledger | observation+tokenconservation |
+| medium | ○ | policy-enforcement | `scan-judges-the-repo.spec.edn` — The semantic scan covers the whole repository, a part at a time | correctness+observation+tokenconservation |
 
 ## Theme — Git provider support (`git-providers`, status: planned)
 
@@ -159,6 +185,19 @@ The PR lifecycle (create, CI status, reviews, merge) runs against
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | medium | ● | git-providers | `gitlab-support.spec.edn` — Add GitLab Support for MR Lifecycle Management | scale |
+
+## Theme — Reliability taxonomy (`reliability-taxonomy`, status: planned)
+
+A canonical failure taxonomy + reliability event schema + SLI/SLO
+   engine. Foundation for self-healing decisions and for distinguishing
+   agent-caused failures from infrastructure-caused failures.
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18 | correctness |
+| medium | ● | reliability-taxonomy | `rn-13-success-predicates.spec.edn` — RN-13: N2 §13.6.5 success predicates for workflow DAG tasks | correctness |
+| high | ○ | reliability-taxonomy | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | correctness |
+| medium | ○ | reliability-taxonomy | `rn-03b-reliability-deployment-id.spec.edn` — RN-03b: Every reliability event carries its deployment's :deployment/id | correctness |
 
 ## Theme — unassigned (`unassigned`, status: planned)
 
@@ -193,8 +232,6 @@ The PR lifecycle (create, CI status, reviews, merge) runs against
 | medium | ● | unassigned | `pr-comment-monitoring.spec.edn` — PR Comment Monitoring — Autonomous Fix/Resolve Workflow | - |
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |
 | medium | ● | unassigned | `rn-02-workflow-tiers.spec.edn` — RN-02: Add Workflow Tier Field to Workflow Specs | - |
-| medium | ● | unassigned | `rn-03-reliability-events.spec.edn` — RN-03: Define Reliability Metric Event Schemas | - |
-| medium | ● | unassigned | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | - |
 | medium | ● | unassigned | `rn-06-outcome-evidence.spec.edn` — RN-06: Extend Outcome Evidence with Reliability Fields | - |
 | medium | ● | unassigned | `rn-07-autonomy-model.spec.edn` — RN-07: Unified Autonomy Model (A0-A5) | - |
 | medium | ● | unassigned | `rn-08-safe-mode.spec.edn` — RN-08: Safe-Mode Posture with Triggers, Behavior, and Exit Protocol | - |
@@ -202,7 +239,6 @@ The PR lifecycle (create, CI status, reviews, merge) runs against
 | medium | ● | unassigned | `rn-10-validation-layers.spec.edn` — RN-10: Implement 5-Layer Validation Taxonomy (L0-L4) | - |
 | medium | ● | unassigned | `rn-11-tool-operational-semantics.spec.edn` — RN-11: Tool Operational Semantics (Timeout/Retry/Circuit-Breaker) | - |
 | medium | ● | unassigned | `rn-12-compensation-protocol.spec.edn` — RN-12: DAG Node Compensation Protocol | - |
-| medium | ● | unassigned | `rn-13-success-predicates.spec.edn` — RN-13: Configurable Success Predicates for DAG Nodes | - |
 | medium | ● | unassigned | `rn-14-tool-response-validation.spec.edn` — RN-14: Tool Response Validation and Injection Sanitization | - |
 | medium | ● | unassigned | `rn-15-evaluation-pipeline.spec.edn` — RN-15: Evaluation Pipeline (Golden Sets, Replay, Shadow, Canary) | - |
 | medium | ● | unassigned | `rn-16-index-quality.spec.edn` — RN-16: Repository Index Quality Metrics and Canary Protocol | - |

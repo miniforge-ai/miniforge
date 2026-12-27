@@ -1,0 +1,24 @@
+;; Limits on a governed run's reads of implement's files from its capsule
+;; checkout (`capsule-checkout/rehydrate-files`). Every key is required.
+{;; The most bytes review or release reads of one file. A larger file is
+ ;; refused, not cut: neither phase works on part of a file. The capsule is
+ ;; untrusted, so without a cap a large file planted in its checkout would
+ ;; fill the host JVM's heap. 16 MiB is the value of
+ ;; :kubernetes/max-output-bytes, the most bytes the Kubernetes provider
+ ;; keeps from one file read out of an agent environment, for the same
+ ;; reason. The largest file tracked in this repository on 2026-12-25 is
+ ;; 512,457 bytes.
+ :capsule/max-file-bytes 16777216
+ ;; The most bytes review or release reads of one change, all its files
+ ;; together, so that many files, each under the file cap, cannot fill the
+ ;; heap either. Reading stops at the file that would pass it. 64 MiB is
+ ;; :subprocess/max-captured-bytes, the most bytes the host keeps from one
+ ;; subprocess's output, and over twelve times 5,196,569 bytes, the most
+ ;; any one change on main had in the files it added or changed, by
+ ;; 2026-12-25.
+ :capsule/max-total-bytes 67108864
+ ;; The most files review or release reads for one change, deletions
+ ;; included. More is refused before any file is read. 2000 is over three
+ ;; times 581, the most files any one change on main added or changed, by
+ ;; 2026-12-25.
+ :capsule/max-files 2000}

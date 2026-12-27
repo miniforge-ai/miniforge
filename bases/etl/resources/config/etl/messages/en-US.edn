@@ -22,11 +22,18 @@
 {:etl/messages
  {;; -------- Pipeline-run summary (`run` subcommand) --------
   :run/complete           "✓ pipeline run complete"
+  :run/partial            "◐ pipeline run partial: some records were left out"
   :run/run-id             "  run-id: {value}"
   :run/status             "  status: {value}"
   :run/stages             "  stages: {value}"
   :run/failed             "✗ pipeline run failed"
   :run/error              "  error: {value}"
+
+  ;; Records, for a pipeline that declares :pipeline/record-id
+  :run/records            "  records: {total}, {rejected} rejected by a quality rule"
+  :run/deliveries         "  {stage}: {delivered} delivered, {failed} failed, {unknown} unknown, {not-attempted} not attempted"
+  :run/outcomes           "  record outcomes: {path}"
+  :run/outcomes-save-failed "etl run: what became of each record could not be written to {path} — {error}"
 
   ;; Result emission (--out)
   :run/wrote              "  wrote: {path}"
@@ -73,4 +80,5 @@
   :help/validate          "  validate <pipeline.edn> --env <env.edn>"
   :help/registry          "  registry --out <registry.edn|.json>"
   :help/connector-types   "supported connector types:"
-  :help/connector-entry   "  - {value}"}}
+  :help/connector-entry   "  - {value}"
+  :help/exit-codes        "exit codes: 0 completed, 1 failed, 2 this help, 3 published but left records out"}}

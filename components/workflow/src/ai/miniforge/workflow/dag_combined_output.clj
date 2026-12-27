@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.dag-one-task :as one-task]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.string :as str]))
 
@@ -82,6 +83,12 @@
    from `submodule-change`."
   ["--no-textconv" "--ignore-submodules=none"])
 
+(def ^{:stratum 0} config-proof-apply-args
+  "Arguments of every `land!` apply. `--whitespace=nowarn` keeps
+   `apply.whitespace` config from rewriting the lines a patch adds, or
+   refusing them: the committed bytes land."
+  ["apply" "--binary" "--whitespace=nowarn"])
+
 (defn ^{:stratum 0} submodule-change
   "The anomaly for ENTRIES, `raw-entries`, that change a submodule's
    revision, or nil. An uncommitted change cannot carry a revision, so
@@ -133,13 +140,16 @@
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
    changes do not apply, or change a submodule's revision, the checkout is
-   left as it was. Returns `{:combined/files paths}` or an anomaly."
+   left as it was. Returns `{:combined/files paths}`, with
+   `:combined/one-task? true` when `one-task/verified-tree?` holds, or an
+   anomaly."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
     (if-not (zero? (:exit base))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
       (let [from    (str/trim (:out base))
+            mark    (when (one-task/verified-tree? worktree sha from) {:combined/one-task? true})
             raw     (apply merge-git/run-git worktree "diff" "--raw" "--no-renames"
                            (conj config-proof-diff-args from sha))
             entries (raw-entries (:out raw))
@@ -150,15 +160,17 @@
         (cond
           (not (zero? (:exit raw)))   (git-failure :fault :dag/combined-landing-failed {} raw)
           (not (zero? (:exit patch))) (git-failure :fault :dag/combined-landing-failed {} patch)
-          (empty? entries)            {:combined/files []}
+          (empty? entries)            (merge {:combined/files []} mark)
           blocked                     blocked
           :else
-          (let [check (merge-git/run-git worktree "apply" "--check" "--binary" :in (:out patch))]
+          (let [check (apply merge-git/run-git worktree
+                             (conj config-proof-apply-args "--check" :in (:out patch)))]
             (if-not (zero? (:exit check))
               (git-failure :conflict :dag/combined-does-not-apply {} check)
-              (let [applied (merge-git/run-git worktree "apply" "--binary" :in (:out patch))]
+              (let [applied (apply merge-git/run-git worktree
+                                   (conj config-proof-apply-args :in (:out patch)))]
                 (if (zero? (:exit applied))
-                  {:combined/files (mapv :path entries)}
+                  (merge {:combined/files (mapv :path entries)} mark)
                   (git-failure :fault :dag/combined-landing-failed {} applied))))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -176,7 +188,7 @@
 
 (defn ^{:stratum 2} land-combined!
   "Land COMBINED, a DAG result's :combined-output, in WORKTREE. Returns nil
-   when there is nothing to land, `{:combined/files paths}` once landed,
+   when there is nothing to land, `land!`'s result once landed,
    COMBINED itself when it is :unavailable, or an anomaly: the merge's,
    or the landing's."
   [worktree combined]

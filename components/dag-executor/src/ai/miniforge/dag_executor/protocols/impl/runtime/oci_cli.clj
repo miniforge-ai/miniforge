@@ -41,25 +41,27 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout]]
+    :refer [default-acquisition-timeout-ms removing-unless-ok without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
-    :refer [bootstrap-workspace! recorded-remote remote-credential-env with-git-credentials
-            workspace-exec-fn workspace-opts]]
+    :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
+            with-git-credentials workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-    :refer [container-name-prefix container-name-uuid-slice copy-from-container copy-to-container
-            container-git-count create-container exec-in-container inspect-container remove-container
+    :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
+            exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
             stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! image-env image-exists? resolve-image-digest!
+    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-    :refer [default-workdir security-gate-check]]
+    :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
-   [ai.miniforge.dag-executor.workspace :as workspace]))
+   [ai.miniforge.dag-executor.workspace :as workspace]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -79,7 +81,11 @@
 ;; ============================================================================
 ;; OciCliExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes]
+(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root]
+  ;; `session-root` is a delay of the host directory that holds each
+  ;; container's session files (`session-files`); nil (as in tests that
+  ;; build the record directly) mounts none.
+  ;;
   ;; `git-remotes` is an atom of environment-id -> `git-remote`, recorded at
   ;; bootstrap so persist/restore can authenticate push and fetch per
   ;; command; nil (as in tests that build the record directly) disables it.
@@ -98,51 +104,87 @@
 
   (available? [_this]
     (try
-      (result/ok (descriptor/runtime-info descriptor))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (if-let [deadline-ms (:deadline-ms config)]
+                   (descriptor/runtime-info descriptor deadline-ms)
+                   (descriptor/runtime-info descriptor)))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 
   (acquire-environment! [this task-id env-config]
-    ;; Wrap in with-acquisition-timeout so a stuck daemon or hung image
-    ;; pull fails fast (default 120 s) instead of blocking the workflow
-    ;; indefinitely. Per-call override via env-config :acquisition-timeout-ms.
-    (with-acquisition-timeout
-      (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)
+    ;; Bounded so a stuck daemon or hung image pull fails fast (default
+    ;; 120 s, or env-config :acquisition-timeout-ms) instead of blocking the
+    ;; workflow indefinitely, and by env-config's :deadline-ms when that is
+    ;; sooner: an acquire running at the run's deadline stops then.
+    (acquire-by-deadline
+      env-config default-acquisition-timeout-ms (System/currentTimeMillis)
       (fn []
-        ;; Lazy image build: ensure the image exists locally before creating the container.
-        ;; Looks up image in task-runner-images by name; builds from bundled Dockerfile if missing.
-        (when-not (image-exists? descriptor image)
-          (when-let [image-key (->> task-runner-images
-                                    (some (fn [[k v]] (when (= image (:image v)) k))))]
-            (ensure-image! descriptor image-key)))
+        ;; Lazy image build: a task image missing locally is built from its
+        ;; bundled Dockerfile and never pulled, so a failed build ends the
+        ;; acquire (`ensure-task-image!`).
         ;; Capsule security gate (runtime-* policies): resolve the pinned image
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
-        (let [gate-result (security-gate-check descriptor image env-config
-                                               resolve-image-digest! image-env)]
+        ;; The image is built, its digest resolved (resolving pulls only a
+        ;; digest-pinned image that is not a task image) and its ENV read
+        ;; first, so the time left before a run's deadline is read after all
+        ;; three and the capsule stops by that deadline. With none left, at
+        ;; that read or after the gate, nothing launches.
+        (let [built (ensure-task-image! descriptor image)
+              digest (when (result/ok? built) (resolve-image-digest! descriptor image))
+              env (when digest (image-env descriptor digest))
+              session-config (session-files/with-session-mount
+                              env-config (some-> session-root deref) (container-name-for task-id))
+              gate-result (result/and-then
+                           built
+                           (fn [_]
+                             (gate-before-deadline
+                              session-config #(System/currentTimeMillis)
+                              #(security-gate-check descriptor image %
+                                                    (constantly digest) (constantly env)))))]
           (if (result/err? gate-result)
             gate-result
-            (let [container-name (str container-name-prefix
-                                      (subs (str task-id) 0 container-name-uuid-slice))
+            (let [container-name (container-name-for task-id)
+                  ;; Throws, so acquire fails before create, when a capsule
+                  ;; of this name already holds the directory.
+                  session-dir (some-> (:session-host-dir session-config) session-files/claim-dir! str)
                   workdir (get env-config :workdir default-workdir)
                   ;; Launch FROM the gate-checked plan: its digest as the
                   ;; immutable image reference, the plan itself as the
                   ;; execution plan — what runs is what was checked.
                   launch-plan (get-in gate-result [:data :launch-plan])
-                  create-result (create-container descriptor
-                                                  container-name
-                                                  (:image-digest launch-plan)
-                                                  workdir
-                                                  (:env env-config)
-                                                  (:resources env-config)
-                                                  network
-                                                  :execution-plan launch-plan)]
+                  ;; A create that fails or throws, an interrupted one
+                  ;; included, can leave the container it made. This
+                  ;; attempt's containers are removed, out of reach of an
+                  ;; interrupt, and once none is left the directory is too,
+                  ;; so a later acquire of this name can claim it.
+                  attempt (str (random-uuid))
+                  release-attempt! (fn []
+                                     (without-interrupt
+                                      #(when (get-in (remove-attempt-containers descriptor attempt)
+                                                     [:data :released?])
+                                         (some-> session-dir session-files/delete-tree!))))
+                  create-result (try+ (create-container descriptor
+                                                        container-name
+                                                        (:image-digest launch-plan)
+                                                        workdir
+                                                        (:env env-config)
+                                                        (:resources env-config)
+                                                        network
+                                                        :attempt attempt
+                                                        :execution-plan launch-plan)
+                                      (catch Object _
+                                        (release-attempt!)
+                                        (throw+)))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or
-                ;; throws removes the container that started.
+                ;; throws removes the container that started. Its directory,
+                ;; and so its name's claim, is kept while the container is
+                ;; not gone, as in `release-environment!`.
                 (removing-unless-ok
-                 #(remove-container descriptor container-name)
+                 #(when (get-in (remove-container descriptor container-name) [:data :released?])
+                    (some-> session-dir session-files/delete-tree!))
                  (fn []
                    ;; Bootstrap workspace: clone repo into container if repo-url provided (N11 §4.2)
                    (let [bootstrap-result (bootstrap-workspace! descriptor container-name workdir env-config)]
@@ -155,8 +197,12 @@
                              ;; warning, host-mount review) on the environment record.
                              gate-warnings (get-in gate-result [:data :security/warnings])
                              gate-review   (get-in gate-result [:data :security/review])
+                             ;; :egress/open? says whether the capsule can reach any
+                             ;; host, for the governed open-egress warning
+                             ;; (N11-delta-2 EG.41).
                              metadata (cond-> (merge (get create-result :data {})
-                                                      bootstrap-metadata)
+                                                      bootstrap-metadata
+                                                      {:egress/open? (open-egress? descriptor launch-plan)})
                                         image-digest (assoc :image-digest image-digest)
                                         (seq gate-warnings) (assoc :security/warnings gate-warnings)
                                         (seq gate-review)   (assoc :security/review gate-review))
@@ -170,7 +216,8 @@
                                      (cond-> (assoc env-config :metadata metadata)
                                        remote (assoc :repo-url (:repo-url remote))))))
                        bootstrap-result))))
-                create-result)))))
+                (do (release-attempt!)
+                    create-result))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it.
       #(when (result/ok? %)
@@ -179,14 +226,16 @@
   (execute! [_this environment-id command opts]
     (try
       ;; The credential lookup runs within the call's deadline, and the
-      ;; command gets what is left of it.
-      (let [started (System/nanoTime)
-            until (exec-deadline started opts)]
-        (exec-in-container descriptor environment-id command
-                           (with-git-credentials
-                             opts (delay (remote-credential-env descriptor git-remotes environment-id until))
-                             (delay (container-git-count descriptor environment-id until)))
-                           started))
+      ;; command gets what is left of it. A refused token fails the command.
+      (let [started  (System/nanoTime)
+            until    (exec-deadline started opts)
+            cred-env (delay (remote-credential-env descriptor git-remotes environment-id until))]
+        (or (refused-credential (:git-credentials? opts) cred-env)
+            (exec-in-container descriptor environment-id command
+                               (with-git-credentials
+                                 opts cred-env
+                                 (delay (container-git-count descriptor environment-id until)))
+                               started)))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
@@ -211,6 +260,18 @@
       (catch Exception e
         (result/err :copy-failed (.getMessage e)))))
 
+  (write-session-files! [_this environment-id session-id files]
+    (try+
+      (session-files/write-files! (some-> session-root deref) environment-id session-id files)
+      (catch java.io.IOException e
+        (result/err :session-files-failed (.getMessage e)))))
+
+  (remove-session-files! [_this environment-id session-id]
+    (try+
+      (session-files/remove-files! (some-> session-root deref) environment-id session-id)
+      (catch java.io.IOException e
+        (result/err :session-files-failed (.getMessage e)))))
+
   (release-environment! [_this environment-id]
     (try
       (stop-container descriptor environment-id default-stop-timeout)
@@ -218,7 +279,9 @@
         ;; Keep the recorded remote until the container is really gone: a
         ;; capsule that is still there may still have work to persist.
         (when (get-in removed [:data :released?])
-          (some-> git-remotes (swap! dissoc environment-id)))
+          (some-> git-remotes (swap! dissoc environment-id))
+          (when (and session-root (realized? session-root))
+            (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
         removed)
       (catch Exception e
         (result/err :release-failed (.getMessage e)))))
@@ -234,14 +297,16 @@
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
-      (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id))))
+      (or (refused-credential (get opts :push? true) cred-env)
+          (workspace/git-persist! exec! (workspace-opts opts git-remotes environment-id)))))
 
   (restore-workspace! [_this environment-id opts]
     (let [cred-env (delay (remote-credential-env descriptor git-remotes environment-id nil))
           exec!    (workspace-exec-fn descriptor environment-id
                                       (get opts :workdir default-workdir) cred-env
                                       (some-> git-remotes deref (get environment-id)))]
-      (workspace/git-restore! exec! (workspace-opts opts git-remotes environment-id)))))
+      (or (refused-credential true cred-env)
+          (workspace/git-restore! exec! (workspace-opts opts git-remotes environment-id))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -266,7 +331,8 @@
       :descriptor  descriptor
       :image       (get config :image (images/default-image))
       :network     (:network config)
-      :git-remotes (atom {})})))
+      :git-remotes (atom {})
+      :session-root (delay (session-files/root!))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

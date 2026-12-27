@@ -59,6 +59,42 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} keep-verdicts-keeps-the-first-answer-test
+  (let [rule-b  (assoc rule-t :rule/id :std/b)
+        found   [{:rule/id :std/test :message "found"}]
+        kept-in (fn [& answers]
+                  (let [verdicts (atom {})]
+                    (doseq [violations answers]
+                      (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" violations))
+                    (sut/kept-verdicts verdicts [rule-t rule-b] "f.clj" "code")))]
+    (testing "given an answer → each rule keeps its findings, and a rule the file passed keeps none"
+      (is (= {rule-t found rule-b []} (kept-in found))))
+    (testing "given a second answer about the same file → the first stands"
+      (is (= {rule-t found rule-b []} (kept-in found [])))
+      (is (= {rule-t [] rule-b []} (kept-in [] found))))
+    (testing "given a second answer about the same file → it returns the first answer's violations"
+      (let [verdicts (atom {})]
+        (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" found)
+        (is (= found (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" [])))))
+    (testing "given an answer holding a judge failure → nothing is kept, and it returns that answer"
+      (let [failed [{:rule/id :std/test :semantic/judge-failure :call-failed}]]
+        (is (= {} (kept-in failed)))
+        (is (= failed (sut/keep-verdicts! (atom {}) [rule-t] "f.clj" "code" failed)))))
+    (testing "given a judge failure on a rule another answer kept a verdict for → that verdict, and the other failures"
+      (let [verdicts (atom {})
+            failed   [{:rule/id :std/test :semantic/judge-failure :call-failed}
+                      {:rule/id :std/b :semantic/judge-failure :call-failed}]]
+        (sut/keep-verdicts! verdicts [rule-t] "f.clj" "code" found)
+        (is (= (into found (rest failed))
+               (sut/keep-verdicts! verdicts [rule-t rule-b] "f.clj" "code" failed)))))
+    (testing "given a violation tagged with no rule → it stays, whatever is kept"
+      (let [verdicts (atom {})
+            untagged {:semantic/judge-failure :call-failed}]
+        (sut/keep-verdicts! verdicts [rule-t] "f.clj" "code" [])
+        (is (= [untagged] (sut/kept-or verdicts [rule-t] "f.clj" "code" [untagged])))))
+    (testing "given nowhere to keep verdicts → it returns the answer"
+      (is (= found (sut/keep-verdicts! nil [rule-t] "f.clj" "code" found))))))
+
 (deftest ^{:stratum 1} analyze-file-unparseable-answer-fails-closed-test
   (testing "an answer that does not parse is a judge failure on the file, not
             a clean result"

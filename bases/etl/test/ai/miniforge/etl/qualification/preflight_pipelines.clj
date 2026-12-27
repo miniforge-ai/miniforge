@@ -145,19 +145,21 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} runner-pipeline
-  "The pipeline the runner executes for `fixture`."
+  "The pipeline the runner executes for `fixture`, with any fields the
+   fixture declares under :fixture/declared."
   [fixture]
   (let [middle (runner-middle (runner-processing fixture))
         stages [(runner-ingest fixture) middle runner-publish]]
-    {:pipeline/id              #uuid "00000000-0000-4000-8000-000000000000"
-     :pipeline/name            "Preflight Gate"
-     :pipeline/version         "1.0.0"
-     :pipeline/mode            :full-refresh
-     :pipeline/input-datasets  []
-     :pipeline/output-datasets []
-     :pipeline/created-at      Instant/EPOCH
-     :pipeline/updated-at      Instant/EPOCH
-     :pipeline/stages          stages}))
+    (merge {:pipeline/id              #uuid "00000000-0000-4000-8000-000000000000"
+            :pipeline/name            "Preflight Gate"
+            :pipeline/version         "1.0.0"
+            :pipeline/mode            :full-refresh
+            :pipeline/input-datasets  []
+            :pipeline/output-datasets []
+            :pipeline/created-at      Instant/EPOCH
+            :pipeline/updated-at      Instant/EPOCH
+            :pipeline/stages          stages}
+           (:fixture/declared fixture))))
 
 (comment
   (runner-pipeline (fx/by-id :rule-throws))

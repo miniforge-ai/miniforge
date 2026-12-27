@@ -1,0 +1,25 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3165
+{:spec/id #uuid "8b819c2f-82a2-5b01-a3c5-7e2e708bd1df"
+ :spec/title "Bind Sandbox admission and delegation to current authority"
+ :spec/description "Parent #3162. N16 §§2–3. Coordinate #2911, #2912, #3096, #3097, #3151. Agent name is not a session. acquire! currently requires a live root provision grant. Without live authorization a retry can spend a revoked grant or repeat an effect."
+ :spec/intent {:type :feature :scope ["components/sandbox-admission/**" "components/agent-environment/**" "components/execution-grant/**" "projects/agent-environments/deps.edn" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["Standalone operation IDs map durably to environment UUIDs without generating a workflow identity."
+  "Only a trusted issuer can supply root provision authority and a child grant never substitutes for it."
+  "Same-name sessions cannot share authority or approve their own results through another session."
+  "Concurrent siblings and retries cannot spend more than the parent reservation."
+  "Commit checks the authenticated actor, object, task, policy, relation, live ancestry, attempt and lease generation."
+  "Revoking the parent between queue and commit prevents dispatch."
+  "Restart fences stale writes and reconciles uncertain dispatch before retry."
+  "Independent cleanup can remove only the original resource after workload access expires."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :blocker
+                 :axes #{:correctness}
+                 :theme :sandbox
+                 :rationale "Without live authorization a retry can spend a revoked grant or repeat an effect."
+                 :blocks ["sandbox-3167-service.spec.edn"]
+                 :blocked-by ["sandbox-3163-relations.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}

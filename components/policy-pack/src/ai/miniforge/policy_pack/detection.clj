@@ -543,12 +543,16 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} violation->error
+  "The error a gate reports for a violated rule. It keeps the violation's
+   `:check/unfinished`, the reason a check never finished, so a caller can
+   tell that error from a finding."
   [{:keys [rule violation]}]
-  {:code (:rule/id rule)
-   :message (violation-message violation)
-   :severity (:rule/severity rule)
-   :location (violation-location violation)
-   :remediation (get-in rule [:rule/enforcement :remediation])})
+  (merge {:code (:rule/id rule)
+          :message (violation-message violation)
+          :severity (:rule/severity rule)
+          :location (violation-location violation)
+          :remediation (get-in rule [:rule/enforcement :remediation])}
+         (select-keys violation [:check/unfinished])))
 
 (defn ^{:stratum 2} violation->warning
   [{:keys [rule violation]}]

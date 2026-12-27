@@ -37,19 +37,11 @@
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.agent.usage :as usage]
-   [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.loop.interface :as loop]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} ^:private default-context-window-reserve-tokens
-  "Fallback when reviewer.edn omits :prompt/context-window-reserve-tokens.
-   Headroom kept below the model's context window for the agent CLI's own
-   unmeasured baseline (system prompt, tool schemas, host plugins/skills).
-   Matches the planner default; authority is the EDN."
-  50000)
 
 (defn- ^{:stratum 0} assemble-review-within-budget
   "Reviewer-side N12 §5 budgeting — parallels the planner's
@@ -63,7 +55,8 @@
    context server reads through to the worktree on a cache miss). The
    standards addendum lives in `effective-system` and is counted toward the
    estimate but never trimmed here — bailing pre-flight is preferred to
-   silently dropping enforcement rules. Delegates the ladder to
+   silently dropping enforcement rules. The shed prompt also leaves out
+   `:task/base-diff`, which grows with the change. Delegates the ladder to
    `context-budget/assemble-within-budget`."
   [input effective-system model reserve]
   (let [artifact (or (:task/artifact input) input)]
@@ -71,35 +64,12 @@
      {:effective-system effective-system
       :model            model
       :reserve          reserve
+      :max-inline-fraction (:max-inline-fraction reviewer-prompts/reviewer-window)
       :build-full       #(reviewer-prompts/build-review-prompt input)
       :build-shed       #(reviewer-prompts/build-review-prompt
-                          input reviewer-prompts/format-artifact-manifest)
+                          (dissoc input :task/base-diff)
+                          reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
-
-(defn- ^{:stratum 0} emit-prompt-size!
-  "Emit an :agent/prompt-size workflow event recording the reviewer's
-   pre-flight budget (N12 §3) so estimate-vs-window is visible/queryable.
-   Mirrors the planner emitter. Safe no-op without an event stream."
-  [context budget]
-  (when-let [stream (or (:event-stream context) (:execution/event-stream context))]
-    (when-let [wf-id (or (:execution/id context) (:workflow/id context))]
-      (try
-        (es/publish!
-         stream
-         (-> (es/create-envelope stream :agent/prompt-size wf-id
-                                 (str "reviewer prompt ~" (:est-full budget)
-                                      " est tokens / window " (:window budget)
-                                      (when (:shed? budget) " (shed to manifest)")))
-             (assoc :agent/id :reviewer
-                    :prompt/estimated-input-tokens (:est-full budget)
-                    :prompt/context-window (:window budget)
-                    :prompt/reserve (:reserve budget)
-                    :prompt/reserve-clamped? (:reserve-clamped? budget)
-                    :prompt/effective-window (:effective-window budget)
-                    :prompt/shed? (:shed? budget)
-                    :prompt/estimated-after-shed (:est-final budget)
-                    :prompt/file-count (:file-count budget))))
-        (catch Exception _ nil)))))
 
 (defn- ^{:stratum 0} invoke-enumeration-retry-session
   [llm-client retry-prompt on-chunk system-prompt monitor]
@@ -250,11 +220,9 @@
                   ;; :model, which follows the configured backend.
                   prompt-budget (assemble-review-within-budget
                                  input effective-system (llm/client-model llm-client)
-                                 (get @reviewer-prompts/reviewer-prompt-data
-                                      :prompt/context-window-reserve-tokens
-                                      default-context-window-reserve-tokens))
+                                 (:reserve reviewer-prompts/reviewer-window))
                   user-prompt (:user-prompt prompt-budget)
-                  _ (emit-prompt-size! context prompt-budget)
+                  _ (context-budget/emit-prompt-size! context :reviewer prompt-budget)
                   _ (when (:shed? prompt-budget)
                       (log/info logger :reviewer :reviewer/context-shed
                                 {:data {:file-count (:file-count prompt-budget)
@@ -380,6 +348,18 @@
                                      :kept-count     (count initial-llm-issues)
                                      :retry-path     :initial})))
 
+                    ;; Only a :blocking issue blocks: a rejection whose
+                    ;; issues are all warnings and nits is a conditional
+                    ;; approval. It is decided on the review the reviewer
+                    ;; gave, and such a review gets no enumeration retry.
+                    warnings-only? (llm-response/warnings-only-rejection?
+                                    {:llm-decision initial-llm-decision
+                                     :decisions    (or (:session-decisions normalized)
+                                                       [(:review/decision llm-review)])
+                                     :llm-issues   initial-llm-issues
+                                     :blocking     (into (vec (:blocking-issues gate-result))
+                                                         (:review/blocking-issues llm-review))})
+
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
                     ;; cannot act on it, and silent "rejected but listed
@@ -388,9 +368,10 @@
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
                     ;; Otherwise the initial rejection stands as-is.
-                    enumeration-retry (when (llm-response/enumeration-retry?
-                                             initial-llm-decision initial-llm-issues
-                                             (:blocking-issues gate-result))
+                    enumeration-retry (when (and (not warnings-only?)
+                                                 (llm-response/enumeration-retry?
+                                                  initial-llm-decision initial-llm-issues
+                                                  (:blocking-issues gate-result)))
                                         (log/info logger :reviewer
                                                   :reviewer/enumeration-retry
                                                   {:data {:initial-decision    initial-llm-decision
@@ -442,9 +423,15 @@
                                          recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
+                    supported-decision (cond
+                                         warnings-only? :conditionally-approved
+                                         (llm-response/blocking-approval? llm-decision llm-issues)
+                                         :changes-requested
+                                         :else llm-decision)
+
                     ;; Merge decisions: gates can override LLM
-                    final-decision (if llm-decision
-                                     (gates/merge-gate-overrides llm-decision (:decision gate-result) config)
+                    final-decision (if supported-decision
+                                     (gates/merge-gate-overrides supported-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
                     all-blocking (into (vec (:blocking-issues gate-result))
@@ -505,11 +492,12 @@
                     (let [failing-gate-ids (->> gate-feedbacks
                                                 (remove :passed?)
                                                 (mapv :gate-id))
-                          gate-overrode-llm? (and (some? llm-decision)
-                                                  (not= llm-decision final-decision))]
+                          gate-overrode-llm? (and (some? supported-decision)
+                                                  (not= supported-decision final-decision))]
                       (log/info logger :reviewer :reviewer/review-complete
                                 {:data {:decision final-decision
                                         :llm-decision llm-decision
+                                        :supported-decision supported-decision
                                         :timeout-only-review? timeout-only-review?
                                         :backend-adaptive-timeout? backend-adaptive-timeout?
                                         :gates-passed (:passed counts)

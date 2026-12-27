@@ -18,9 +18,12 @@
 (ns ai.miniforge.compliance-scanner.repo-write-fixtures
   "A temp directory holding `repo/`, with one file to fix, and `outside/`,
    which the tests' links reach, for the tests of writes into a scanned
-   repo. Every link a test makes points into this directory."
+   repo. Every link a test makes points into this directory. A test that
+   puts a FIFO there runs under `within-deadline`."
   (:require [clojure.java.io :as io])
-  (:import [java.nio.file FileVisitOption Files LinkOption Path]
+  (:import [java.io IOException]
+           [java.nio.channels FileChannel]
+           [java.nio.file FileVisitOption Files LinkOption OpenOption Path StandardOpenOption]
            [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -44,6 +47,42 @@
   [outside kind]
   (if (= :dir kind) outside (io/file outside "target.md")))
 
+(defn ^{:stratum 0} fifo!
+  "Make `rel` under `repo` a FIFO with `mkfifo`. False where there is no
+   `mkfifo`, as on Windows, so the test can be skipped."
+  [repo rel]
+  (try
+    (zero? (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" (str (io/file repo rel))]))))
+    (catch IOException _ false)))
+
+(defn ^{:stratum 0} search-enforced?
+  "Whether taking search permission off a directory under `dir` keeps a
+   file in it from being stat'd, as it does for a user who is not root."
+  [dir]
+  (let [probe (doto (io/file dir "probe-dir") .mkdirs)
+        file  (doto (io/file probe "f") (spit ""))]
+    (.setExecutable probe false)
+    (try (not (.exists file))
+         (finally (.setExecutable probe true)))))
+
+(defn- ^{:stratum 0} on-daemon
+  "A promise of what `f` returns, called on a daemon thread, which does not
+   keep the JVM up when it never returns."
+  [f]
+  (let [result (promise)]
+    (.start (doto (Thread. ^Runnable #(deliver result (f))) (.setDaemon true)))
+    result))
+
+(defn- ^{:stratum 0} release!
+  "Open the FIFO at `fifo` for reading and writing at once, which waits for
+   nothing, so an open waiting at either end goes on, and delete it while
+   it is open, so a later open of the path does not wait."
+  [fifo]
+  (with-open [_ (FileChannel/open (.toPath (io/file fifo))
+                                  ^"[Ljava.nio.file.OpenOption;"
+                                  (into-array OpenOption [StandardOpenOption/READ StandardOpenOption/WRITE]))]
+    (Files/delete (.toPath (io/file fifo)))))
+
 (defn- ^{:stratum 0} entry
   "`[<path> <bytes or nil>]` for `p`: nil for anything but a regular file,
    read without following a link."
@@ -59,6 +98,20 @@
   [dir]
   (with-open [paths (Files/walk (.toPath (io/file dir)) (make-array FileVisitOption 0))]
     (into (sorted-map) (map entry) (iterator-seq (.iterator paths)))))
+
+(defn ^{:stratum 1} within-deadline
+  "What `f` returns, or `::blocked` when it has not returned within 10
+   seconds, as when it opened the FIFO at `fifo`. The FIFO is then released
+   (`release!`) and `f` given 10 more seconds to end, so a regression fails
+   its test and neither hangs the run nor leaves `f`'s redefinitions in
+   place for the next test."
+  [fifo f]
+  (let [result (on-daemon f)
+        r      (deref result 10000 ::blocked)]
+    (when (= ::blocked r)
+      (release! fifo)
+      (deref result 10000 nil))
+    r))
 
 (defn ^{:stratum 1} with-fixture
   "Call `f` with `{:base <path> :repo <path> :outside <path>}`: `repo`

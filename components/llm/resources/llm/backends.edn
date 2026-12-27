@@ -35,6 +35,19 @@
 ;; from, which a default-trust task capsule keeps for the agent (see
 ;; `backend-credential-env` in the llm interface).
 ;;
+;; :gateway declares how a governed capsule's CLI reaches this backend
+;; through the per-capsule model gateway (N11-delta-2 §5.8): the
+;; credential the gateway holds, the capsule variables for the token and
+;; the gateway's URL, the upstream, the headers, the routes the gateway
+;; accepts (a :local route it answers itself), the event that ends a
+;; stream the upstream cut, and the capsule variables that take the CLI off
+;; the gateway. The event is data: the gateway puts its catalog text at
+;; [:data :error :message] and serializes :data as JSON itself, so no text
+;; can break the event's framing. Every HEAD route is :local and every
+;; :local response is 204, since the gateway's server adds a
+;; Content-Length to any other response to HEAD. A backend without a
+;; :gateway cannot run its CLI in a governed capsule.
+;;
 ;; :catalog-backend names the model-catalog backend whose models a
 ;; single-provider backend serves (the Anthropic API serves the catalog's
 ;; :claude models). A backend without one routes to many providers and
@@ -73,7 +86,31 @@
             :region-env "CLOUD_ML_REGION"
             :global-url "https://aiplatform.googleapis.com/"
             :regional-url "https://%s-aiplatform.googleapis.com/"}
-           {:base-url-env "ANTHROPIC_BASE_URL"}]}
+           {:base-url-env "ANTHROPIC_BASE_URL"}]
+          :gateway
+          {:credential-env     "ANTHROPIC_API_KEY"
+           :token-env          "ANTHROPIC_AUTH_TOKEN"
+           :base-url-env       "ANTHROPIC_BASE_URL"
+           :upstream           "https://api.anthropic.com"
+           :client-header      {:name "authorization" :scheme "Bearer"}
+           :credential-header  "x-api-key"
+           :auth-headers       ["authorization" "x-api-key"]
+           :routes             [{:method "POST" :path "/v1/messages"}
+                                {:method "POST" :path "/v1/messages/count_tokens"}
+                                {:method "HEAD" :path "/api/hello" :local {:status 204}}]
+           ;; Anthropic's own streaming error form. The leading blank
+           ;; lines end an event the cut left open.
+           :stream-interrupted {:event "error"
+                                :data  {:type "error" :error {:type "api_error"}}}
+           ;; Each takes the CLI off the gateway: the six pick a cloud
+           ;; provider and ignore ANTHROPIC_BASE_URL, and
+           ;; CLAUDE_CODE_USE_GATEWAY picks a cloud-gateway mode with its
+           ;; own sign-in. Read from Claude Code 2.1.332's provider
+           ;; selection, the version the task image pins. A governed launch
+           ;; whose capsule env sets one is refused.
+           :provider-env       ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_VERTEX" "CLAUDE_CODE_USE_FOUNDRY"
+                                "CLAUDE_CODE_USE_ANTHROPIC_AWS" "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"
+                                "CLAUDE_CODE_USE_MANTLE" "CLAUDE_CODE_USE_GATEWAY"]}}
 
  :codex {:cmd "codex"
          :streaming? true

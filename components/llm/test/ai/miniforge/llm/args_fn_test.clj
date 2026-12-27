@@ -280,7 +280,7 @@
       ;; Explicit sandbox + approval-policy config replaces the deprecated
       ;; --full-auto alias.
       (is (some #(= "--ignore-user-config" %) args))
-      (is (some #(= "--sandbox=workspace-write" %) args))
+      (is (some #(= "--sandbox=read-only" %) args) "the call was granted nothing")
       (is (some #(re-matches #"approval_policy=\"?never\"?" %) args))
       (is (some #(= "--skip-git-repo-check" %) args))
       (is (= "fix bug" (last args))))))

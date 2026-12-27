@@ -29,9 +29,11 @@
    "case \"$2\" in pods) printf candidate;; *) exec sleep 30;; esac"
    "exit 0"])
 
-(defn- ^{:stratum 0} running-reply [kind]
+(defn- ^{:stratum 0} running-reply
+  "A Pod that would be admitted: Running, both containers ready."
+  [kind]
   {:exit 0
-   :out (if (= "pods" kind) "candidate" "Running")})
+   :out (if (= "pods" kind) "candidate" "Running task=true: session-writer=true:")})
 
 ;------------------------------------------------------------------------------ Layer 1
 

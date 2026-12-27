@@ -45,12 +45,13 @@
   {:pod-owner-unconfirmed [[["metadata" "ownerReferences" 0 "uid"] "replacement-job"]
                            [["metadata" "namespace"] "another-namespace"]
                            [["metadata" "uid"] ::missing]]
-   :pod-token-unconfirmed [[["spec" "automountServiceAccountToken"] ::missing]
-                           [["spec" "automountServiceAccountToken"] nil]
-                           [["spec" "automountServiceAccountToken"] true]
-                           [["spec" "automountServiceAccountToken"] "false"]
-                           [["spec" "volumes"] [(pods/token-volume)]]
-                           [["spec" "volumes"] [{"projected" {"sources" nil}}]]]})
+   :pod-token-unconfirmed (into [[["spec" "automountServiceAccountToken"] ::missing]
+                                 [["spec" "automountServiceAccountToken"] nil]
+                                 [["spec" "automountServiceAccountToken"] true]
+                                 [["spec" "automountServiceAccountToken"] "false"]
+                                 [["spec" "volumes"] [(pods/token-volume)]]
+                                 [["spec" "volumes"] [{"projected" {"sources" nil}}]]]
+                                (for [[key items] pods/secret-placements] [["spec" key] items]))})
 
 (defn- ^{:stratum 0} altered [pod [path value]]
   (if (= ::missing value)
@@ -103,6 +104,11 @@
     (is (= ["create"] @(:fixture/commands runtime)))
     (is (= 3 (count @(:fixture/queries runtime))))
     (is (= 1 (count (cached runtime))))))
+
+(deftest ^{:stratum 2} test-the-environment-records-the-workdir-the-pod-uses
+  (doseq [[workdir expected] [[nil "/workspace"] ["/repo/" "/repo"] ["//x/../repo/." "/repo"]]]
+    (let [runtime (assoc (runtime) :fixture/options (if workdir {:workdir workdir} {}))]
+      (is (= expected (:workdir (:data (acquire! runtime pods/read-pod!)))) (pr-str workdir)))))
 
 (deftest ^{:stratum 2} test-only-reservation-coordinates-join-the-verified-executor-receipt
   (let [id (random-uuid)

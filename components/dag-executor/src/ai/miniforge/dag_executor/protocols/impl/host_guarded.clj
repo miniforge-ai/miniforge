@@ -80,7 +80,13 @@
     (proto/persist-workspace! delegate environment-id opts))
 
   (restore-workspace! [_this environment-id opts]
-    (proto/restore-workspace! delegate environment-id opts)))
+    (proto/restore-workspace! delegate environment-id opts))
+
+  (write-session-files! [_this environment-id session-id files]
+    (proto/write-session-files! delegate environment-id session-id files))
+
+  (remove-session-files! [_this environment-id session-id]
+    (proto/remove-session-files! delegate environment-id session-id)))
 
 (def ^{:stratum 0} reset-guard-state!
   "Drop every parked snapshot and drift verdict. See

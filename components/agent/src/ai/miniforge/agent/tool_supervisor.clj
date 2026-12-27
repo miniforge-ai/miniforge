@@ -134,6 +134,13 @@
   [role]
   (tool-policy/opencode-permission @tool-policy role))
 
+(defn ^{:stratum 1} codex-grants
+  "What a Codex session of `role` gets under the shipped tool policy
+   (`tool-policy/codex-grants`). An artifact session passes it to the llm
+   client, which starts Codex with everything else turned off."
+  [role]
+  (tool-policy/codex-grants @tool-policy role))
+
 ;; Core evaluation function
 (defn ^{:stratum 1} evaluate-tool-use
   "Evaluate a session's request to call `tool-name` with `tool-input`.

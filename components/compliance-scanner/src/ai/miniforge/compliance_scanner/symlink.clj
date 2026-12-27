@@ -21,16 +21,20 @@
    point outside the repo.
 
    Layer 0: the per-component link check, the check for a path that
-            leaves the root, the real-path recheck, the error an open
-            raises on a final link, the anomalies a read or write returns
-   Layer 1: a read and two writes that do not follow a final link; the
+            leaves the root, the real-path recheck, the check for a path
+            that is not a regular file, the check for a file where a
+            directory should be, the error an open raises on a final link,
+            the anomalies a read or write returns
+   Layer 1: two reads and two writes that do not follow a final link; the
             refusal of a path to be created; the anomaly for an I/O error
-   Layer 2: the recheck and that read or write together, for a file
-            under a repo root"
+   Layer 2: the recheck and a read or write together, for a file under a
+            repo root"
   (:require [ai.miniforge.anomaly.interface         :as anomaly]
             [ai.miniforge.compliance-scanner.messages :as msg]
             [clojure.java.io                          :as io])
   (:import [java.io IOException]
+           [java.nio ByteBuffer]
+           [java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets]
            [java.nio.file Files LinkOption OpenOption Path StandardOpenOption]
            [java.nio.file.attribute FileAttribute]))
 
@@ -67,6 +71,15 @@
     (or (.isAbsolute path)
         (boolean (some #(= ".." (str %)) (iterator-seq (.iterator path)))))))
 
+(defn ^{:stratum 0} under-a-file?
+  "True when a directory on `rel-path` under `repo-root` is a regular file,
+   as `docs` can be, so nothing can be at `rel-path`. A stat that fails is
+   not a file, so a path that cannot be read is not taken as empty."
+  [repo-root rel-path]
+  (let [parent (.getParentFile (io/file (str rel-path)))
+        dirs   (take-while some? (iterate #(.getParentFile ^java.io.File %) parent))]
+    (boolean (some #(.isFile (io/file (str repo-root) (str %))) dirs))))
+
 (defn- ^{:stratum 0} in-place?
   "True when `rel-path` under `repo-root` resolves to where it sits: its
    real path is the repo root's real path joined with `rel-path`. A link
@@ -76,6 +89,16 @@
   (let [no-opts  (make-array LinkOption 0)
         expected (.resolve (.toRealPath (.toPath (io/file (str repo-root))) no-opts) (str rel-path))]
     (= expected (.toRealPath expected no-opts))))
+
+(defn- ^{:stratum 0} irregular?
+  "True when `rel-path` under `repo-root` exists and is neither a regular
+   file nor a symbolic link, as a directory or a FIFO is. No check follows
+   a final link; a link is left to the link checks. An open of a FIFO waits
+   for its other end, so the scanner opens nothing this is true of."
+  [repo-root rel-path]
+  (let [path (.toPath (io/file (str repo-root) (str rel-path)))
+        opts (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+    (and (Files/exists path opts) (not (Files/isRegularFile path opts)) (not (Files/isSymbolicLink path)))))
 
 (defn- ^{:stratum 0} final-link-error?
   "True when `e` is the error an open with NOFOLLOW_LINKS raises because the
@@ -103,6 +126,14 @@
                    (msg/t :execute/outside-repo-refused {:file file})
                    {:file file :reason :outside-repo}))
 
+(defn- ^{:stratum 0} not-regular-refusal
+  "The `:invalid-input` anomaly for `file`, which is not a regular file
+   (`irregular?`), so it is not opened."
+  [file]
+  (anomaly/anomaly :invalid-input
+                   (msg/t :file/not-regular {:file file})
+                   {:file file :reason :not-regular}))
+
 (defn- ^{:stratum 0} io-fault
   "The `:fault` anomaly for I/O error `e` on `file`, one that is not a link."
   [file ^IOException e]
@@ -110,20 +141,38 @@
                    (msg/t :file/io-failed {:file file :error (str (.getMessage e))})
                    {:file file :reason :io-error :exception (.getName (class e))}))
 
+(defn- ^{:stratum 0} not-utf8-fault
+  "The `:fault` anomaly for `file`, whose bytes are not UTF-8, so it is not
+   read to be written back: the text would not hold those bytes."
+  [file]
+  (anomaly/anomaly :fault (msg/t :file/not-utf8 {:file file}) {:file file :reason :not-utf8}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-nofollow
   "The UTF-8 text of the file at `path` (a String or java.io.File), opened
-   without following a final link."
+   without following a final link. Bytes that are not UTF-8 are replaced."
   [path]
   (with-open [in (Files/newInputStream (.toPath (io/file path)) nofollow)]
     (slurp in :encoding "UTF-8")))
 
+(defn- ^{:stratum 1} read-exact-nofollow
+  "As `read-nofollow`, but bytes that are not UTF-8 throw a
+   `CharacterCodingException`, an `IOException`, so the text, written
+   back, gives the bytes it was read from."
+  [path]
+  (with-open [in (Files/newInputStream (.toPath (io/file path)) nofollow)]
+    (str (.decode (-> StandardCharsets/UTF_8 .newDecoder
+                      (.onMalformedInput CodingErrorAction/REPORT)
+                      (.onUnmappableCharacter CodingErrorAction/REPORT))
+                  (ByteBuffer/wrap (.readAllBytes in))))))
+
 (defn- ^{:stratum 1} write-nofollow!
   "Replace the contents of existing file `path` with `text`, opened without
-   following a final link. The file keeps its mode."
+   following a final link. The file keeps its mode. Returns nil."
   [path text]
-  (Files/write (.toPath (io/file path)) (.getBytes ^String text "UTF-8") nofollow-write))
+  (Files/write (.toPath (io/file path)) (.getBytes ^String text "UTF-8") nofollow-write)
+  nil)
 
 (defn- ^{:stratum 1} create-nofollow!
   "Write `text` to the file at `path`, created when absent, opened without
@@ -134,21 +183,26 @@
 (defn ^{:stratum 1} create-refusal
   "The anomaly when `rel-path` under `repo-root` may not be created: the
    `outside-refusal` when it leaves the root, the `refusal` when it, or a
-   directory between the root and it, is a symbolic link. Nil otherwise."
+   directory between the root and it, is a symbolic link, the
+   `not-regular-refusal` when it is there and is not a regular file. Nil
+   otherwise."
   [repo-root rel-path]
   (cond
     (leaves-root? rel-path)         (outside-refusal rel-path)
-    (symlinked? repo-root rel-path) (refusal rel-path)))
+    (symlinked? repo-root rel-path) (refusal rel-path)
+    (irregular? repo-root rel-path) (not-regular-refusal rel-path)))
 
 (defn- ^{:stratum 1} io-anomaly
   "The anomaly for I/O error `e` on `rel-path` under `repo-root`: the
    `refusal` when the open failed on a final link, or when the path holds a
-   link, such as a dangling one `toRealPath` cannot resolve; the `io-fault`
-   otherwise."
+   link, such as a dangling one `toRealPath` cannot resolve; the
+   `not-utf8-fault` for bytes an exact read could not decode; the
+   `io-fault` otherwise."
   [repo-root rel-path e]
-  (if (or (final-link-error? e) (symlinked? repo-root rel-path))
-    (refusal rel-path)
-    (io-fault rel-path e)))
+  (cond
+    (or (final-link-error? e) (symlinked? repo-root rel-path)) (refusal rel-path)
+    (instance? CharacterCodingException e)                     (not-utf8-fault rel-path)
+    :else                                                      (io-fault rel-path e)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -162,12 +216,29 @@
    a symbolic link, so it is not read: its real path is not where it sits,
    or cannot be found through a dangling link, or the open, which does not
    follow a final link, fails on one. Any other I/O error, such as a missing
-   file, gives a `:fault`."
+   file, gives a `:fault`. A path that is not a regular file, such as a
+   FIFO, whose open would wait, is the `not-regular-refusal` and is not
+   opened. Bytes that are not UTF-8 are replaced, which suits a read whose
+   text is not written back, such as a scan."
   [repo-root rel-path]
   (try
-    (if (in-place? repo-root rel-path)
-      (read-nofollow (io/file (str repo-root) (str rel-path)))
-      (refusal rel-path))
+    (cond
+      (not (in-place? repo-root rel-path)) (refusal rel-path)
+      (irregular? repo-root rel-path)      (not-regular-refusal rel-path)
+      :else                                (read-nofollow (io/file (str repo-root) (str rel-path))))
+    (catch IOException e
+      (io-anomaly repo-root rel-path e))))
+
+(defn ^{:stratum 2} read-exact-in-repo
+  "As `read-in-repo`, for text that is written back: bytes that are not
+   UTF-8 give the `:fault` with `{:reason :not-utf8}`, as replacing them
+   would change the file."
+  [repo-root rel-path]
+  (try
+    (cond
+      (not (in-place? repo-root rel-path)) (refusal rel-path)
+      (irregular? repo-root rel-path)      (not-regular-refusal rel-path)
+      :else                                (read-exact-nofollow (io/file (str repo-root) (str rel-path))))
     (catch IOException e
       (io-anomaly repo-root rel-path e))))
 
@@ -177,9 +248,10 @@
    same anomalies as `read-in-repo`; a refused file is not written."
   [repo-root rel-path text]
   (try
-    (if (in-place? repo-root rel-path)
-      (do (write-nofollow! (io/file (str repo-root) (str rel-path)) text) nil)
-      (refusal rel-path))
+    (cond
+      (not (in-place? repo-root rel-path)) (refusal rel-path)
+      (irregular? repo-root rel-path)      (not-regular-refusal rel-path)
+      :else                                (write-nofollow! (io/file (str repo-root) (str rel-path)) text))
     (catch IOException e
       (io-anomaly repo-root rel-path e))))
 

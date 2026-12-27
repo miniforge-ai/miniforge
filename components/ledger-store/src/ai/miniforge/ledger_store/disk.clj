@@ -122,10 +122,10 @@
                           {:ledger/operation operation :ledger/path (.getPath file) :ledger/detail detail}))
 
 (defn ^{:stratum 0} misplaced
-  "The refusal for a record that does not hold key `k`."
-  [k]
+  "The refusal for the record in `file`, which does not hold key `k`."
+  [k ^File file]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
-                          {:ledger/key k :ledger/detail :ledger/misplaced-record}))
+                          {:ledger/key k :ledger/detail :ledger/misplaced-record :ledger/path (.getPath file)}))
 
 (defn- ^{:stratum 0} lossless-bytes
   "`value` encoded, or nil when the encoding does not read back as `value`

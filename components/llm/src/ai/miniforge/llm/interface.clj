@@ -41,6 +41,14 @@
   "Available CLI backends."
   impl/backends)
 
+(def ^{:stratum 0} codex-abilities
+  "Everything a Codex call can be granted: `:shell`, `:write`, `:image`
+   (read an image file), `:image-generation` (make or edit an image, which
+   sends the image files it edits to the provider), `:apps` (the tools of the
+   apps connected to a ChatGPT sign-in), `:web` (search it) and `:sub-agents`. A request grants what it names, a set under
+   `[:supervision :codex :abilities]`; Codex starts with the rest turned off."
+  impl/codex-abilities)
+
 (def ^{:stratum 0} create-usage-ledger
   "A new usage ledger for `create-client`'s `:usage-ledger` option. Every
    call a client with the ledger completes adds its tokens and cost; read
