@@ -1762,8 +1762,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
   (`remove-attempt-containers`). The environment record keeps `:container-id` and `:container-name`, not the
   launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule
-  by its name. No acquisition creates a network and no release removes one: `create-network!` and
-  `remove-network!` (`oci_cli/network.clj`) have no caller yet. No code creates a sidecar.
+  by its name. No acquisition creates a network or a sidecar, and no release removes one: only
+  `gateway_sidecar.clj`'s `start!` and `release!` call `create-network!` and `remove-network!` (`oci_cli/network.clj`),
+  and nothing but tests calls those two.
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set
