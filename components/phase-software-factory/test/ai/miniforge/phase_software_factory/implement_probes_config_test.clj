@@ -34,9 +34,13 @@
 
 (deftest ^{:stratum 0} test-a-missing-or-bad-deadline-is-refused
   (let [good {:implement/capsule-git-timeout-ms 1 :implement/host-git-timeout-ms 1}]
-    (testing "given deadlines of 1 ms → taken"
-      (is (= good (sut/configured-probes good))))
+    (testing "given deadlines of 1 ms, or of Integer/MAX_VALUE ms → taken"
+      (is (= good (sut/configured-probes good)))
+      (let [longest (update-vals good (constantly Integer/MAX_VALUE))]
+        (is (= longest (sut/configured-probes longest)))))
     (doseq [k (keys good)]
-      (testing (str "given no " k ", or one that is not a positive whole number, the other set → refused")
-        (doseq [probes (cons (dissoc good k) (map #(assoc good k %) [0 -1 1.5 "60000" nil]))]
+      (testing (str "given no " k ", or one that is not a whole number from 1 to
+                Integer/MAX_VALUE, the other set → refused")
+        (doseq [probes (cons (dissoc good k) (map #(assoc good k %) [0 -1 1.5 "60000" nil
+                                                                     (inc Integer/MAX_VALUE)]))]
           (is (thrown? Exception (sut/configured-probes probes)) (pr-str probes)))))))

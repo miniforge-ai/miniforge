@@ -331,11 +331,14 @@
    assume-unchanged counts as a change, as in `capsule-head`. So does a
    replacement ref in the namespace `repo-index`'s git reads
    (`replace-ref-base`), or a git that cannot list them: that git would
-   read another commit's tree than the one status compares."
+   read another commit's tree than the one status compares. A namespace
+   that does not end in `/` is refused."
   [worktree-path]
-  (when (and (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
-             (= "" (host-git worktree-path "for-each-ref" "--count=1" (replace-ref-base (process-env)))))
-    (clean-commit (apply host-git worktree-path host-status-args))))
+  (let [base (replace-ref-base (process-env))]
+    (when (and (str/ends-with? base "/")
+               (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
+               (= "" (host-git worktree-path "for-each-ref" "--count=1" base)))
+      (clean-commit (apply host-git worktree-path host-status-args)))))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the

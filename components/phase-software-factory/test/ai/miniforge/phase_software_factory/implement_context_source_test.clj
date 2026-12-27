@@ -237,6 +237,12 @@
           (is (some #{"--ignore-submodules=none"} argv))
           (is (some #{"--untracked-files=no"} argv))
           (is (not-any? #{"--untracked-files=normal"} argv))))
+      (testing "given core.symlinks=false, core.trustctime=false or core.checkStat=minimal →
+                status forces each back, so a link kept as a file, or an edit that keeps a
+                file's size and time, counts as a change"
+        (let [pairs (set (partition 2 1 (first @seen)))]
+          (doseq [option ["core.symlinks=true" "core.trustctime=true" "core.checkStat=default"]]
+            (is (contains? pairs ["-c" option]) option))))
       (testing "given a status that refreshes the index → GIT_OPTIONAL_LOCKS=0, so it
                 writes no index and runs no index hook"
         (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env (second @seen)))))
@@ -259,6 +265,14 @@
         (is (= :capsule (impl-context/context-source
                          (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
             (pr-str refs)))))
+  (testing "given a GIT_REPLACE_REF_BASE that does not end in / → the capsule, though
+            no ref is listed under it"
+    (doseq [base ["refs/rep" "refs/replace" ""]]
+      (with-redefs [impl-context/host-git (host-git-at host-sha nil)
+                    impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" base})]
+        (is (= :capsule (impl-context/context-source
+                         (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
+            (pr-str base)))))
   (testing "given GIT_REPLACE_REF_BASE → the namespace git reads, else refs/replace/"
     (is (= "refs/other/" (impl-context/replace-ref-base {"GIT_REPLACE_REF_BASE" "refs/other/"})))
     (is (= "refs/replace/" (impl-context/replace-ref-base {})))))
@@ -274,7 +288,11 @@
         (is (true? (impl-context/pack-matches-capsule? ctx "/host/worktree" host-pack))))
       (is (= 3 (count @calls)))
       (is (every? #(str/starts-with? % "git '--no-optional-locks' '--no-replace-objects' ") @calls)
-          (pr-str @calls)))))
+          (pr-str @calls))
+      (testing "given the capsule's config → its status forces the host's options"
+        (let [status (first (filter #(str/includes? % "'status'") @calls))]
+          (doseq [option ["core.symlinks=true" "core.trustctime=true" "core.checkStat=default"]]
+            (is (str/includes? status (str "'-c' '" option "'")) option)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

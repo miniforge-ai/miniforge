@@ -31,10 +31,12 @@
   "config/phase/implement-probes.edn")
 
 (def ^{:stratum 0} Probes
-  "Every deadline is required, a positive whole number of milliseconds."
+  "Every deadline is required, a positive whole number of milliseconds no
+   larger than Integer/MAX_VALUE, so adding it to the current time cannot
+   overflow."
   [:map
-   [:implement/capsule-git-timeout-ms [:int {:min 1}]]
-   [:implement/host-git-timeout-ms [:int {:min 1}]]])
+   [:implement/capsule-git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]
+   [:implement/host-git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
