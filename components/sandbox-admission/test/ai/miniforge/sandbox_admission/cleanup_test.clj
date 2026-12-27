@@ -157,3 +157,18 @@
        (with-redefs [env/release-if! dispatch!]
          (is (= unknown (cleanup/reconcile! (assoc ports :clock #(deref clock)) target permit)))
          (is (= [:withdrawn :record :intent] @calls)))))))
+
+(deftest ^{:stratum 2} refuse-clock-regression-within-permit
+  (doseq [step [2 3 4]]
+    (exercise
+     (fn [ports calls]
+       (let [samples (atom 0)
+             clock #(.plusSeconds now (if (= step (swap! samples inc)) 40 50))
+             release! (fn [_ _ _ permitted?]
+                        (swap! calls conj :intent)
+                        (if (permitted?)
+                          (do (swap! calls conj :release) {:call/outcome :outcome/applied})
+                          {:call/outcome :outcome/uncertain}))]
+         (with-redefs [env/release-if! release!]
+           (is (= unknown (cleanup/reconcile! (assoc ports :clock clock) target permit)))
+           (is (= (take (dec step) [:withdrawn :record :intent]) @calls))))))))
