@@ -25,15 +25,24 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} exchange! [{:keys [send! sign! enrollment path limit]} command]
-  (when-let [request (sign! enrollment path (Instant/now) limit command)]
+(defn- ^{:stratum 0} exchange! [{:keys [send! sign! enrollment path limit]} command receive!]
+  (let [request (sign! enrollment path (Instant/now) limit command)]
     (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
-    (let [reply (send! request)]
-      (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
-      (when (and (map? reply) (not (sorted? reply)) (not (record? reply))
-                 (= #{:status :body} (set (keys reply))) (int? (:status reply))
-                 (bytes? (:body reply)) (<= (alength ^bytes (:body reply)) limit))
-        reply))))
+    (when request
+      ;; Nil means no transmission. Once sent, an absent or malformed
+      ;; response leaves the mutation outcome unknown.
+      (try
+        (let [reply (send! request)]
+          (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+          (if (and (map? reply) (not (sorted? reply)) (not (record? reply))
+                   (= #{:status :body} (set (keys reply))) (int? (:status reply))
+                   (bytes? (:body reply)) (<= (alength ^bytes (:body reply)) limit))
+            (receive! reply)
+            :lost))
+        (catch InterruptedException e (throw e))
+        (catch Exception _
+          (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+          :lost)))))
 
 (defn- ^{:stratum 0} accepted [status limit data]
   (if-let [ref (poll/reference status limit data)]
@@ -79,11 +88,16 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} invoke! [{:keys [pins limit profile] :as settings} command request]
-  (let [{:keys [status body]} (exchange! settings [:capabilities])
+  (let [{:keys [status body]} (exchange! settings [:capabilities] identity)
         offer (when (= 200 status) (discovery/negotiate pins (first request) profile limit body))]
     (cond
       (= 401 status) {:outcome :unauthenticated}
       (= 403 status) {:outcome :refused}
       (nil? offer) {:outcome :unavailable}
       (= [:capabilities] request) {:outcome :read :value offer}
-      :else (interpret settings command (exchange! settings request)))))
+      :else
+      (let [result (exchange! settings request (partial interpret settings command))]
+        (case result
+          nil {:outcome :unavailable}
+          :lost {:outcome (if (= :create (first request)) :uncertain :unavailable)}
+          result)))))

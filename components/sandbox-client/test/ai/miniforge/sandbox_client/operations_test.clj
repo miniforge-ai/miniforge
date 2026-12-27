@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-client.operations-test
   (:require
    [ai.miniforge.sandbox-client.enrollment-test :refer [enrollment]]
+   [ai.miniforge.sandbox-client.interface :as client]
    [ai.miniforge.sandbox-client.interface.operations :as ops]
    [cheshire.core :as json]
    [clojure.test :refer [deftest is]])
@@ -174,3 +175,33 @@
        (is (= {:outcome :unavailable} (check 410 expiry 5)))
        (is (= {:outcome :unavailable} (check 410 (assoc expiry "operationUrl" "/other") 4)))
        (is (= resync (check 200 (assoc page "events" [{}]) 5)))))))
+
+(deftest ^{:stratum 2} distinguish-refusal-from-lost-delivery
+  (doseq [stage [:discover :disappear :delivery :interrupt-read :interrupt-throw]]
+    (exercise!
+     (fn [settings]
+       (let [seen (atom [])
+             send! (fn [{:keys [target]}]
+                     (swap! seen conj target)
+                     (if (or (= stage :discover) (= target "/v1/environments"))
+                       (do
+                         (when (= stage :interrupt-throw) (.interrupt (Thread/currentThread)))
+                         (throw (java.io.IOException. "private")))
+                       (do
+                         (when (= stage :disappear) (Files/delete (:path settings)))
+                         {:status 200 :body (data offer)})))
+             cfg (assoc settings :send! send!)
+             result (if (= stage :interrupt-read)
+                      (with-redefs [client/enrolled-request (fn [& _] (.interrupt (Thread/currentThread)) nil)]
+                        (ops/invoke! cfg create))
+                      (ops/invoke! cfg create))
+             interrupted? (Thread/interrupted)]
+         (is (= (boolean (#{:interrupt-throw :interrupt-read} stage)) interrupted?))
+         (is (= {:outcome (case stage
+                            (:interrupt-read :interrupt-throw) :interrupted
+                            :delivery :uncertain
+                            :unavailable)} result))
+         (is (= (case stage
+                  :interrupt-read []
+                  (:delivery :interrupt-throw) ["/v1/capabilities" "/v1/environments"]
+                  ["/v1/capabilities"]) @seen)))))))

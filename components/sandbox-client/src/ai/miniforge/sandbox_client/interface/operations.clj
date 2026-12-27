@@ -71,4 +71,5 @@
               (operations/invoke! (assoc settings :sign! client/enrolled-request) command request)
               {:outcome :invalid}))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)) {:outcome :interrupted})
-    (catch Exception _ {:outcome :uncertain})))
+    (catch Exception _
+      {:outcome (if (.isInterrupted (Thread/currentThread)) :interrupted :unavailable)})))
