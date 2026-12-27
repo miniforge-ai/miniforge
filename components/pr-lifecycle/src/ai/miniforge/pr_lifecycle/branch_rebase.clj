@@ -22,9 +22,14 @@
    (`branch-rebase.replay`). Commits that only the worktree holds, such
    as those of a session the fix loop refused, stay there for the
    operator, and the rebase is refused. Git runs as the fix path runs it:
-   no hook, objects read by the id they are stored under, and a deadline."
+   no hook, objects read by the id they are stored under, and a deadline.
+   It runs no program that the repository's own config names
+   (`branch-rebase.checkout-config`) or picks by a remote's address
+   (`branch-rebase.origin-config`), a hook of a local origin included."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -51,18 +56,19 @@
 (defn- ^{:stratum 0} remote-tip
   "dag/ok of the commit `branch` names on origin, or dag/err."
   [worktree-path branch]
-  (let [{:keys [sha error]} (fix-head/remote-tip worktree-path branch)]
-    (if sha
-      (dag/ok sha)
-      (dag/err :remote-tip-unavailable
-               (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error})))))
+  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
+    (let [{:keys [sha error]} (fix-head/remote-tip worktree-path branch)]
+      (if sha
+        (dag/ok sha)
+        (dag/err :remote-tip-unavailable
+                 (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error}))))))
 
 (defn- ^{:stratum 0} at-origin
   "dag/ok while the worktree has `branch` checked out at commit `sha`,
    which origin has there, else a dag/err. A worktree on another branch is
    refused too: it is not the pull request's."
   [worktree-path branch sha]
-  (let [{:keys [head ref]} (fix-head/state worktree-path (release/local-git-env) branch)]
+  (let [{:keys [head ref]} (fix-head/state worktree-path (checkout-config/own-objects-env) branch)]
     (if (= [sha (replay/branch-ref branch)] [head ref])
       (dag/ok sha)
       (dag/err :branch-not-at-origin
@@ -77,15 +83,18 @@
   ;; Without the refresh, a file with a new date reads as a changed one.
   (replay/checkout-git worktree-path "update-index" "-q" "--refresh")
   (apply replay/checkout-git worktree-path
-         (concat ["read-tree" "-m" "-u"] options [(replay/commit-of tip) (replay/commit-of sha)])))
+         (concat ["read-tree" "-m" "-u" "--no-recurse-submodules"] options [(replay/commit-of tip) (replay/commit-of sha)])))
 
 (defn- ^{:stratum 0} pushed
   "Push commit `sha` in place of `tip`, which origin's `branch` must still
    name (`release/push-commit!`), from the repository's own objects."
   [worktree-path branch sha tip]
   (dag/when-let-ok
-   [{objects :data} (replay/git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")]
-   (let [push (release/push-commit! worktree-path sha branch nil git-dir/hooks-disabled-args
+   [{objects :data} (replay/git worktree-path "rev-parse" "--path-format=absolute" "--git-path" "objects")
+    {found :data} (origin-config/checked worktree-path)
+    _approved (origin-config/push-approved worktree-path found)]
+   ;; To negotiate, a push starts a fetch, for which git rewrites origin's address once more.
+   (let [push (release/push-commit! worktree-path sha branch nil (conj git-dir/hooks-disabled-args "-c" "push.negotiate=false")
                                     {:objects objects} tip)]
      (if (schema/succeeded? push)
        (dag/ok sha)
@@ -99,7 +108,7 @@
    not read from FETCH_HEAD, which any process in the worktree can write."
   [worktree-path base-branch]
   (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
-                    _no-hooks (fix-stage/check-hooks worktree-path)
+                    _checked (origin-config/checked worktree-path)
                     _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
     (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
 
@@ -148,8 +157,7 @@
    too when :outcome-unknown? is true: origin may have it."
   [worktree-path branch base-branch]
   (try+
-   (dag/when-let-ok [_no-hooks (fix-stage/check-hooks worktree-path)
-                     {tip :data} (remote-tip worktree-path branch)
+   (dag/when-let-ok [{tip :data} (remote-tip worktree-path branch)
                      _checked-out (at-origin worktree-path branch tip)
                      {base :data} (base-tip worktree-path base-branch)
                      {sha :data} (replayed worktree-path base tip)

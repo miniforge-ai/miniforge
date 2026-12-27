@@ -117,6 +117,37 @@
       (is (= :pr-closed (-> again :errors first :type)))
       (is (= 1 (count (:prs @state)))))))
 
+(deftest ^{:stratum 2} another-forks-pr-is-not-the-releases-test
+  (testing "given a fork's PR from a branch of the release's name, whatever its state →
+            the release opens its own PR and does not report the fork's"
+    (doseq [pr-state ["OPEN" "CLOSED" "MERGED"]]
+      (let [state  (atom (remote/initial-state))
+            run-id (random-uuid)
+            branch (metadata/release-branch-name run-id nil "Add the feature")
+            fork   {:number 1 :url "https://github.com/o/r/pull/1" :state pr-state :head branch
+                    :head-sha "sha-fork" :fork-owner "forker"}
+            _      (swap! state update :prs conj fork)
+            once   (release! state run-id)
+            again  (release! state run-id)]
+        (testing pr-state
+          (is (:success? once))
+          (is (= branch (get-in once [:metrics :branch])) "precondition: the fork's branch has the release's name")
+          (is (= "https://github.com/o/r/pull/2" (get-in once [:metrics :pr-url])))
+          (is (= "https://github.com/o/r/pull/2" (get-in again [:metrics :pr-url])) "a retry finds its own")
+          (is (= 2 (count (:prs @state))) "the fork's and the release's")
+          (is (not-any? #(str/includes? % "gh pr edit 1") (:log @state)) "the fork's PR is not edited"))))))
+
+(deftest ^{:stratum 2} a-forks-merged-pr-does-not-stand-for-an-empty-release-test
+  (testing "given nothing to release and a fork's merged PR at HEAD's commit → no files to stage"
+    (let [state  (atom (assoc (remote/initial-state) :dirty? false :merged-into-base? true))
+          run-id (random-uuid)
+          branch (metadata/release-branch-name run-id nil "Add the feature")
+          _      (swap! state update :prs conj {:number 1 :url "https://github.com/o/r/pull/1" :state "MERGED"
+                                                :head branch :head-sha "sha-0" :fork-owner "forker"})
+          r      (release! state run-id)]
+      (is (not (:success? r)))
+      (is (= :no-files-to-stage (-> r :errors first :type))))))
+
 (deftest ^{:stratum 2} merged-pr-is-reused-only-for-its-own-commit-test
   (let [state  (atom (remote/initial-state))
         run-id (random-uuid)

@@ -351,6 +351,15 @@
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/release! c acting lease)))
 
+(defn ^{:stratum 0} release-if!
+  "As release!, with a trusted zero-argument permission check immediately
+   before sending a delete, after the ledger takes the intent. Only true
+   permits dispatch. Hold the target fence throughout. A refusal leaves
+   cleanup uncertain. Supply current authority on every retry."
+  [c acting lease permitted?]
+  (or (v/check v/Acting acting schema/Lease lease fn? permitted?)
+      (lifecycle/release! c acting lease permitted?)))
+
 (defn ^{:stratum 0} memory-ledger
   "An empty ledger store held in memory. It does not survive its process:
    use it for tests and fake-backed runs only."

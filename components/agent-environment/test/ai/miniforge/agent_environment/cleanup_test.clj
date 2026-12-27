@@ -195,6 +195,35 @@
         (is (= :anomalies.agent-environment/environment-releasing
                (reason (faults/reacquire w (faults/restarted w faults/much-later) req))))))))
 
+(deftest ^{:stratum 1} test-cleanup-permission-expires-during-intent-write
+  (let [w (outage-world)
+        current (:environment/lease (acquired w))
+        expires (Instant/parse "2026-01-01T00:01:00Z")
+        clock (atom (.minusSeconds expires 1))
+        permitted? #(.isBefore ^Instant @clock expires)
+        release! #(env/release-if! (:c w) (:a w) current %)]
+    (is (permitted?))
+    (swap! (:faults w) assoc :before-write #(reset! clock expires))
+    (is (= {:call/outcome :outcome/uncertain} (release! permitted?)))
+    (is (= expires @clock))
+    (is (nil? (:deprovision! @(:calls w))))
+    (is (= [:state/cleanup-uncertain false false] (stages (stored w))))
+    (is (seq (fake/live-namespaces (:fake w))))
+    (is (= {:call/outcome :outcome/applied} (release! (constantly true))))
+    (is (empty? (fake/live-namespaces (:fake w))))))
+
+(deftest ^{:stratum 1} test-only-affirmative-authority-permits-dispatch
+  (doseq [answer [nil false :allow {:allowed true}]]
+    (let [w (outage-world)
+          current (:environment/lease (acquired w))
+          allowed? (fn []
+                     (is (= [:state/releasing false false] (stages (stored w))))
+                     answer)]
+      (is (anomaly/anomaly? (env/release-if! (:c w) (:a w) current nil)))
+      (is (= {:call/outcome :outcome/uncertain} (env/release-if! (:c w) (:a w) current allowed?)))
+      (is (nil? (:deprovision! @(:calls w))))
+      (is (= [:state/cleanup-uncertain false false] (stages (stored w)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-delete-reported-failed-is-not-a-release
