@@ -56,12 +56,13 @@
 
 (defn- ^{:stratum 0} posted-by?
   "True when `review`, one of gh's review objects, was posted by the login
-   `reviewer`. Logins are compared ignoring case, as GitHub treats them;
-   a nil `reviewer` matches no review."
+   `reviewer`. Logins are compared ignoring case, as GitHub treats them,
+   one character at a time, so the JVM's locale does not change the
+   result; a nil `reviewer` matches no review."
   [reviewer review]
   (let [login (get-in review [:user :login])]
     (and (string? reviewer) (string? login)
-         (= (str/lower-case reviewer) (str/lower-case login)))))
+         (.equalsIgnoreCase ^String reviewer ^String login))))
 
 (defn- ^{:stratum 0} review-list?
   "True when `items`, gh's reviews as parsed, is a list of review objects."

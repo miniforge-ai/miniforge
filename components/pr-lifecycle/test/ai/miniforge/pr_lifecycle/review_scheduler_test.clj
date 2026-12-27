@@ -235,7 +235,14 @@
       (is (= #{sha-a} (shas-for "miniforge-bot")))
       (is (= #{sha-a} (shas-for "MiniForge-Bot")))
       (is (= #{sha-b} (shas-for "someone-else")))
-      (is (= #{} (shas-for nil)))))
+      (is (= #{} (shas-for nil)))
+      (testing "given the tr-TR default locale → an upper-case login still matches"
+        (let [default (java.util.Locale/getDefault)
+              shas    (try
+                        (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+                        (shas-for "MINIFORGE-BOT")
+                        (finally (java.util.Locale/setDefault default)))]
+          (is (= #{sha-a} shas))))))
   (testing "no reviews → empty set, still ok"
     (let [stub (capture-shell (atom []) {:exit 0 :out "[]" :err ""})]
       (with-redefs [process/shell stub]

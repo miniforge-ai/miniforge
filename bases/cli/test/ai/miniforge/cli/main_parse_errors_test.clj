@@ -21,6 +21,7 @@
    command exits 2, and a command group named alone lists its own
    subcommands instead of the global help."
   (:require
+   [babashka.cli :as cli]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.app-config :as app-config]
@@ -54,6 +55,11 @@
   [& words]
   (str "Usage: " (apply app-config/command-string words)))
 
+(defn- ^{:stratum 0} review-monitor-spec
+  "The option spec `-main` parses `pr review-monitor` with."
+  []
+  (some #(when (= ["pr" "review-monitor"] (:cmds %)) (:spec %)) main/dispatch-table))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} bad-option-values-exit-2-with-usage-test
@@ -69,13 +75,6 @@
       (is (= 2 exit))
       (is (.contains err "--gap-threshold"))
       (is (.contains err (usage-for "events" "show" "<workflow-id>" "[options]"))))))
-
-(deftest ^{:stratum 1} test-a-bare-reviewer-flag-is-a-parse-error
-  (testing "given `pr review-monitor --reviewer` with no login → exits 2 naming --reviewer"
-    (let [{:keys [exit err thrown]} (run-main "pr" "review-monitor" "--author" "me" "--reviewer")]
-      (is (nil? thrown))
-      (is (= 2 exit))
-      (is (.contains err "--reviewer")))))
 
 (deftest ^{:stratum 1} missing-required-option-exits-2-test
   (let [{:keys [exit err thrown]} (run-main "context-server")]
@@ -153,3 +152,25 @@
     (let [{:keys [exit err]} (run-main "workflow" "nosuch")]
       (is (= 2 exit))
       (is (.contains err "workflow nosuch")))))
+
+(defn- ^{:stratum 1} parse-reviewer
+  "Parse `--reviewer` followed by `args` with the review-monitor spec.
+   Returns the parsed login, or the cause babashka.cli refused it with."
+  [args]
+  (try
+    (:reviewer (cli/parse-opts (into ["--reviewer"] args) {:spec (review-monitor-spec)}))
+    (catch clojure.lang.ExceptionInfo e
+      (:cause (ex-data e)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-reviewer-flag-without-a-login-is-refused
+  (testing "given `--reviewer` with no login → refused as a value that does not coerce"
+    (is (= :coerce (parse-reviewer []))))
+  (testing "given a blank or all-space login → refused by the spec's validation"
+    (is (= :validate (parse-reviewer [""])))
+    (is (= :validate (parse-reviewer ["  "])))))
+
+(deftest ^{:stratum 2} test-a-numeric-reviewer-login-stays-a-string
+  (testing "given `--reviewer 1234` → the login \"1234\", a string"
+    (is (= "1234" (parse-reviewer ["1234"])))))

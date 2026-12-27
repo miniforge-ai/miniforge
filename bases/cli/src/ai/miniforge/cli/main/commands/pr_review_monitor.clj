@@ -149,7 +149,10 @@
                      marker-bearing reviews count as done. Defaults to
                      the login gh is authenticated as; with neither, the
                      monitor exits 1 before any PR is listed. A GitHub
-                     App token passes its `<app-slug>[bot]` login. It
+                     App user access token posts as the user, so it needs
+                     no flag; an installation access token passes
+                     `'<app-slug>[bot]'`, quoted for the shell. A blank
+                     login is a parse error. It
                      must be the login the reviews are posted as: any
                      other counts none of the monitor's reviews, so each
                      head is reviewed again on every pass.

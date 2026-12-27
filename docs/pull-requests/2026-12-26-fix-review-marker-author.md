@@ -19,11 +19,13 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
 1. `review-scheduler/existing-review-shas` takes a third argument,
    `reviewer`. A review counts when its body has `github/review-marker` and
    `posted-by?` holds: the review's `user.login` equals `reviewer`,
-   ignoring case, as GitHub treats logins. A nil `reviewer` matches no
+   ignoring case one character at a time (`String/equalsIgnoreCase`), as
+   GitHub treats logins, whatever the JVM locale. A nil `reviewer` matches no
    review.
 2. `pr review-monitor`:
-   1. New `--reviewer <login>` flag. A bare `--reviewer` with no login
-      is a parse error (exit 2), not the value `true`. The login must be
+   1. New `--reviewer <login>` flag. A bare `--reviewer`, or a blank
+      login, is a parse error (exit 2): `:coerce :string` and
+      `:validate login?`. The login must be
       the one the reviews are posted as: any other login counts none of
       the monitor's reviews, so the monitor reviews each head again on
       every pass.
@@ -34,8 +36,9 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
       (`:pr/review-monitor-reviewer-unknown`) and exits 1, after the
       repo, author and standards checks and before any PR is listed. The
       message says to pass `--reviewer`, and `--reviewer
-      <app-slug>[bot]` with a GitHub App token, which `gh api user`
-      cannot read.
+      '<app-slug>[bot]'`, quoted for the shell, with a GitHub App
+      installation token, for which `gh api user` gives no login. A user
+      access token posts as the user, which `gh api user` returns.
    4. `run-pass!` and `existing-shas-by-pr` pass the login to
       `existing-review-shas`.
 3. The `review-marker` docstrings in github.clj and interface.clj now say
@@ -49,12 +52,18 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
 
 1. `review-scheduler-test/existing-review-shas-filters-by-marker`: marker
    reviews from the reviewer and from another login; only the reviewer's
-   count, matched ignoring case, and a nil reviewer counts none.
+   count, matched ignoring case, also under the tr-TR default locale, and
+   a nil reviewer counts none.
 2. New `pr-review-monitor-reviewer-test`: `--reviewer` wins over the gh
    login; with no flag the gh login is used; with neither the command
    exits 1, naming `--reviewer`, before it lists any PR.
-3. `main-parse-errors-test/test-a-bare-reviewer-flag-is-a-parse-error`:
-   a bare `--reviewer` exits 2 naming the flag.
+3. `main-parse-errors-test`, against the spec `-main` dispatches
+   `pr review-monitor` with: in
+   `test-a-reviewer-flag-without-a-login-is-refused`, a bare `--reviewer`
+   is refused as a value that does not coerce, and a blank or all-space
+   one by the validation; in `test-a-numeric-reviewer-login-stays-a-string`,
+   `--reviewer 1234` parses as the string `"1234"`. `-main` answers either
+   refusal through `parse-errors/handle-parse-error!`, which exits 2.
 4. The existing tests that call `existing-review-shas` or run the monitor
    pass a login or stub `current-github-login`.
 5. Each of these mutants fails at least one of the tests above:
@@ -65,12 +74,16 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
    5. No refusal when no login is known.
    6. The author's login passed in place of the reviewer's.
    7. `--reviewer` without `:coerce :string`.
+   8. `--reviewer` without `:validate login?`.
+   9. `posted-by?` folding case with `str/lower-case`, which follows the
+      JVM locale.
 
 ## Deployment Plan
 
 An operator whose gh is authenticated as a user needs no change: the
-monitor counts that user's marker reviews. A setup that posts with a
-GitHub App token passes `--reviewer <app-slug>[bot]`. Reviews posted
+monitor counts that user's marker reviews, and so does a GitHub App user
+access token, which posts as the user. A setup that posts with an App
+installation token passes `--reviewer '<app-slug>[bot]'`. Reviews posted
 before this change under that login still count; reviews under any other
 login do not, so their PRs are reviewed once more.
 
