@@ -353,14 +353,6 @@
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
   cli-config/cleanup-codex-mcp-config!)
 
-(def ^{:stratum 0} cleanup-cursor-mcp-config!
-  "Alias of `cli-config/cleanup-cursor-mcp-config!`."
-  cli-config/cleanup-cursor-mcp-config!)
-
-(def ^{:stratum 0} cleanup-cursor-permissions!
-  "Alias of `cli-config/cleanup-cursor-permissions!`."
-  cli-config/cleanup-cursor-permissions!)
-
 (def ^{:stratum 0} hook-eval-command
   "Alias of `cli-config/hook-eval-command`."
   cli-config/hook-eval-command)
@@ -368,18 +360,6 @@
 (def ^{:stratum 0} command-on-path?
   "Alias of `cli-config/command-on-path?`."
   cli-config/command-on-path?)
-
-(def ^{:stratum 0} cursor-permission-allow
-  "Alias of `cli-config/cursor-permission-allow`."
-  cli-config/cursor-permission-allow)
-
-(def ^{:stratum 0} cursor-permission-deny
-  "Alias of `cli-config/cursor-permission-deny`."
-  cli-config/cursor-permission-deny)
-
-(def ^{:stratum 0} write-cursor-permissions!
-  "Alias of `cli-config/write-cursor-permissions!`."
-  cli-config/write-cursor-permissions!)
 
 (def ^{:stratum 0} instant-str?
   "Alias of `parsing/instant-str?`."

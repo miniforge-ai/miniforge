@@ -139,36 +139,6 @@
 
     :else nil))
 
-(def ^{:stratum 0} cursor-permission-deny
-  "Hard denials applied regardless of the allowlist. Deny takes precedence
-   over allow in Cursor, so these block secret writes even when Write(**) is
-   allowed. Globs follow Cursor's documented Write(pathOrGlob) form."
-  ["Write(**/.env*)" "Write(**/*.key)" "Write(**/*.pem)"])
-
-(defn ^{:stratum 0} cursor-protected-path-deny
-  "Cursor `deny` rules for git metadata and the agent and session config
-   paths miniforge manages (`managed-config-paths`, the tool policy's
-   :tool/managed-config-paths): `Write(**/P)` and `Write(**/P/**)` for
-   `.git` and for each path that no other listed path lies under. A
-   directory the policy lists only so the Claude hook follows a link on
-   it, like `.cursor`, adds no rule. Cursor matches a rule against the
-   absolute path, so each glob starts with `**/`. It matches letter case
-   exactly, and its globs have no character classes (the bundle's
-   `matchGlob` escapes every regex character but `*`), so each path also
-   gets the spellings with each component capitalized or upper-cased
-   (`.Git`, `.GIT`, `.Cursor/CLI.JSON`), which name the same file on a
-   case-insensitive volume. A mixed spelling such as `.gIt` still passes."
-  [managed-config-paths]
-  (let [leaf?    (fn [p] (not-any? #(str/starts-with? % (str p "/")) managed-config-paths))
-        spell    (fn [part] (distinct [part (str/replace-first part #"[a-z]" str/upper-case) (str/upper-case part)]))
-        variants (fn [p] (let [[head & more] (str/split p #"/")]
-                           (reduce (fn [acc part] (for [a acc s (spell part)] (str a "/" s))) (spell head) more)))]
-    (->> (cons ".git" (filter leaf? managed-config-paths))
-         (mapcat variants)
-         (mapcat (fn [p] [(str "Write(**/" p ")") (str "Write(**/" p "/**)")]))
-         distinct
-         vec)))
-
 (def ^{:stratum 0} ^:private cursor-write-tools
   "Native tools that Cursor collapses into the single Write(**) permission.
    Cursor cannot express a partial write restriction, so disallowing any one
@@ -483,51 +453,6 @@
          distinct
          vec)))
 
-(defn ^{:stratum 1} cursor-permission-role-deny
-  "Cursor `deny` rules for the native tools a role drops: each of
-   `disallowed-tools` through `mcp-tool->cursor-permission`, the mapping
-   `cursor-permission-allow` uses. A dropped tool with no Cursor rule form
-   adds no rule.
-
-   `Read(**)` is denied only to a role that `Write(**)` is denied to.
-   Cursor's edit tool can fail on a read denial (its `EditResult` has a
-   `read_permission_denied` case), so the deny would likely stop a writing
-   role's edits. And a role that can write a file can already read it: a
-   delete sends the file's content to Cursor's server, and Cursor's grep
-   returns its lines."
-  [disallowed-tools]
-  (let [deny (->> disallowed-tools
-                  (map (comp keyword name))
-                  (keep mcp-tool->cursor-permission)
-                  distinct
-                  vec)]
-    (if (some #{"Write(**)"} deny)
-      deny
-      (filterv #(not= "Read(**)" %) deny))))
-
-(defn ^{:stratum 1} cursor-mcp-role-deny
-  "Cursor `deny` rules for the MCP tools of `mcp-tools` that `role-tools`,
-   a role's tools in the tool policy (`role-allowed-tools`), does not
-   list by their Claude names (`mcp__<server>__<tool>`): `context_write`
-   and `context_edit` for the reviewer. Every one of them for a role the
-   policy does not list (nil), as the Claude hook refuses every tool for such
-   a role."
-  [role-tools]
-  (let [allowed (set role-tools)]
-    (->> mcp-tools
-         (filter map?)
-         (remove #(allowed (str "mcp__" (name (:mcp/server %)) "__" (name (:mcp/tool %)))))
-         (keep mcp-tool->cursor-permission)
-         vec)))
-
-(defn ^{:stratum 1} cursor-managed-deny
-  "The `deny` rules every Cursor session gets, whatever its role:
-   `cursor-protected-path-deny` of the tool policy's
-   :tool/managed-config-paths, then `cursor-permission-deny`."
-  []
-  (into (cursor-protected-path-deny (:tool/managed-config-paths @tool-supervisor/tool-policy))
-        cursor-permission-deny))
-
 (defn ^{:stratum 1} restore-config!
   "Put a project config file the session wrote back as it was before the
    session: its pre-session bytes (`original`), or no file when there was
@@ -584,47 +509,6 @@
                                                     (str preserved "\n\n" block)))
                                                 block)
                                       "UTF-8"))
-    (str config-file)))
-
-(defn ^{:stratum 2} write-cursor-permissions!
-  "Write .cursor/cli.json with `role`'s permission rules.
-
-   `allowed-tools` is the agent-agnostic auto-approve set (`mcp-tools`);
-   `disallowed-tools` names native tools the role must not call.
-
-   Cursor runs with `--force`, which approves every tool call no `deny`
-   rule blocks, so a role's restrictions are deny rules: one for each
-   native tool it drops (`cursor-permission-role-deny`) and one for each
-   MCP tool its tool policy does not list (`cursor-mcp-role-deny`), next
-   to the project's deny rules and the managed ones
-   (`cursor-managed-deny`). A rewrite keeps the denies already in the
-   file. The allow list is
-   `cursor-permission-allow` of `allowed-tools` and `disallowed-tools`
-   only; the project's allows are not carried in.
-
-   The file holds `permissions` and nothing else: the Cursor CLI accepts
-   no other key from a project file and exits when it finds one, so
-   another project key would stop the session, and a key a later CLI
-   accepts cannot widen it. The session keeps the exact pre-session bytes
-   in memory (`:mcp-config-restore`) and cleanup puts them back
-   (`cleanup-cursor-permissions!`), so the project's file comes back
-   byte-for-byte. Returns the path to the config file."
-  [config-root role allowed-tools disallowed-tools]
-  (let [root          (or config-root (System/getProperty "user.dir"))
-        dir           (io/file root ".cursor")
-        config-file   (io/file dir "cli.json")
-        allow         (cursor-permission-allow allowed-tools disallowed-tools)
-        role-deny     (cursor-permission-role-deny disallowed-tools)
-        mcp-deny      (cursor-mcp-role-deny (role-allowed-tools role))
-        managed-deny  (cursor-managed-deny)
-        existing      (when (.exists config-file)
-                        (try (json/parse-string (slurp config-file))
-                             (catch Exception _ {})))
-        user-deny     (remove (set managed-deny) (get-in existing ["permissions" "deny"] []))
-        config        {"permissions" {"allow" allow
-                                      "deny" (vec (distinct (concat user-deny role-deny mcp-deny managed-deny)))}}]
-    (.mkdirs dir)
-    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-claude-settings!
