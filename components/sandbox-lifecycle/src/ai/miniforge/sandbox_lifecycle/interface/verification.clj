@@ -1,0 +1,47 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-lifecycle.interface.verification
+  "API surface class 1. Journal the initial local orders verification."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.settlement :as settlement]
+   [ai.miniforge.sandbox-lifecycle.start :as start]
+   [ai.miniforge.sandbox-lifecycle.verification :as verification])
+  (:import (java.time Instant)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} translate
+  (messages/create-translator "config/sandbox-lifecycle/messages/system.edn" :sandbox-lifecycle/messages))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} record!
+  "Hold the service fence and supply the original create facts and confirmed
+   acquisition. After seeding call :begin with nil. Use :observe then :finish
+   with the same protected verifier and evidence UUIDs and aggregate status.
+   Validate target, generation, policy, deadline, live placement and independent
+   data evidence outside this journal before reporting a pass. Grant no access."
+  [ports facts attempt receipt step proof now]
+  (if (and (instance? Instant now) (uuid? attempt) (start/valid? facts)
+           (settlement/valid? receipt) (= :acquired (:outcome receipt))
+           (= (:operation facts) (:operation-id receipt))
+           (verification/valid? step proof))
+    (verification/record! ports facts attempt receipt step proof now)
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
