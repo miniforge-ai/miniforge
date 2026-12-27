@@ -24,7 +24,7 @@
    (java.net StandardProtocolFamily UnixDomainSocketAddress)
    (java.nio.channels Channels ServerSocketChannel)
    (java.nio.file Files LinkOption)
-   (java.nio.file.attribute FileAttribute)
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)
    (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -98,3 +98,81 @@
                     (assoc-in request [:headers 3 1] "missing")]]
          (is (nil? (socket/exchange! path 100 512 bad)))
          (is (nil? (.accept srv))))))))
+
+(deftest ^{:stratum 1} fail-closed-on-bad-replies
+  (fixture!
+   (fn [path srv]
+     (let [good (str header "2\r\n\r\n{}")]
+       (doseq [bad ["" (str good good) (str good "x") (str header "3\r\n\r\n{}")
+                    (str header "2\r\nContent-Length: 2\r\n\r\n{}")
+                    (str header "2\r\nTransfer-Encoding: chunked\r\n\r\n{}")
+                    (str header "02\r\n\r\n{}")
+                    (.replace good "200" "302") (.replace good "application/json" "text/plain")
+                    (.replace good "no-store" "public") (str header "4\r\n\r\nnull")]]
+         (let [capture (serve! srv bad)]
+           (is (nil? (socket/exchange! path 5000 3 (signed))))
+           (is (string? (deref capture 2000 nil)))))))))
+
+(deftest ^{:stratum 1} refuse-socket-alias
+  (fixture!
+   (fn [path srv]
+     (let [link (.resolveSibling path "alias.sock")]
+       (Files/createSymbolicLink link path (make-array FileAttribute 0))
+       (try
+         (.configureBlocking srv false)
+         (is (nil? (socket/exchange! link 200 512 (signed))))
+         (is (nil? (.accept srv)))
+         (finally (Files/delete link)))))))
+
+(deftest ^{:stratum 1} deadline-without-a-reply
+  (fixture!
+   (fn [path srv]
+     (let [call (future (socket/exchange! path 250 512 (signed)))]
+       (is (nil? (deref call 5000 :stalled)))
+       (.configureBlocking srv false)
+       (if-let [pending (.accept srv)] (.close pending) (is false "No deadline exercised"))))))
+
+(deftest ^{:stratum 1} refuse-shared-directory
+  (fixture!
+   (fn [path srv]
+     (let [dir (.getParent path)
+           original (Files/getPosixFilePermissions dir (make-array LinkOption 0))]
+       (try
+         (.configureBlocking srv false)
+         (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwxr-x---"))
+         (is (nil? (socket/exchange! path 200 512 (signed))))
+         (is (nil? (.accept srv)))
+         (finally (Files/setPosixFilePermissions dir original)))))))
+
+(deftest ^{:stratum 1} interrupted-before-connect
+  (fixture!
+   (fn [path srv]
+     (.configureBlocking srv false)
+     (let [request (signed)
+           task (future
+                  (let [thread (Thread/currentThread)]
+                    (.interrupt thread)
+                    (try
+                      [(socket/exchange! path 5000 512 request) (.isInterrupted thread)]
+                      (finally (Thread/interrupted)))))]
+       (is (= [nil true] (deref task 5000 :stalled)))
+       (is (nil? (.accept srv)))))))
+
+(deftest ^{:stratum 1} preserve-interruption-during-read
+  (fixture!
+   (fn [path srv]
+     (let [request (signed)
+           call (promise)
+           accept (future (.accept srv))
+           worker (Thread. ^Runnable
+                   (fn []
+                     (let [reply (socket/exchange! path 10000 512 request)]
+                       (deliver call [reply (.isInterrupted (Thread/currentThread))]))))]
+       (.start worker)
+       (if-let [connection (deref accept 5000 nil)]
+         (with-open [peer connection]
+           ;; Wait for the complete request before interrupting the reader.
+           (is (pos? (alength (.readNBytes (Channels/newInputStream peer) 8193))))
+           (.interrupt worker)
+           (is (= [nil true] (deref call 5000 :stalled))))
+         (is false "No client connected"))))))
