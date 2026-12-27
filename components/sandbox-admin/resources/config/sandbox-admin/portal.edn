@@ -20,4 +20,10 @@
   ;; than this is not believed, because the clocks disagree.
   :observation/stale-after-seconds 120
   ;; The largest form the portal reads. Its own forms are far smaller.
-  :form/max-bytes 16384}}
+  :form/max-bytes 16384
+  ;; How long a shared preview lasts unless the person enters another length.
+  :preview/default-minutes 30
+  ;; The longest preview the form offers: a week. This guides the person and
+  ;; protects nothing, because an edited form can ask for more. The service's
+  ;; policy is the limit. The default may not exceed this.
+  :preview/max-minutes 10080}}

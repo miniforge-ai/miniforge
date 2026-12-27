@@ -115,11 +115,11 @@
    submission-recovery turn (the main turn normalizes inline so it can also
    surface the file artifact for its fallback log). Called only for a
    session the session check let go on. A refused recovery session
-   (`artifact-session/allowlist-refused?`) collects no files: Cursor never
-   ran, so nothing in the working tree is that turn's work."
+   (`artifact-session/session-refused?`) collects no files: the agent CLI
+   never ran, so nothing in the working tree is that turn's work."
   [{:keys [llm-result artifact worktree-artifacts pre-session-snapshot session-mode]}
    context working-dir]
-  (let [file-artifact (when-not (artifact-session/allowlist-refused? llm-result)
+  (let [file-artifact (when-not (artifact-session/session-refused? llm-result)
                         (collect-session-artifact context session-mode working-dir
                                                   pre-session-snapshot nil
                                                   (llm/success? llm-result)))]

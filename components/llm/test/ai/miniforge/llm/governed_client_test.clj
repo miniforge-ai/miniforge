@@ -153,11 +153,11 @@
       (is (= "ok" (:content response)))
       (is (some #{"claude"} (first @executed)))
       (is (empty? starts))))
-  (testing "given such a cursor client streaming → the capsule runs it: cursor does not stream"
+  (testing "given such an echo client streaming → the capsule runs it: echo does not stream"
     (let [executed (atom [])
-          {:keys [response starts]} (run-recorded (capsule-client executed :cursor) :stream)]
+          {:keys [response starts]} (run-recorded (capsule-client executed :echo) :stream)]
       (is (not (refused? response)))
-      (is (some #{"agent"} (first @executed)))
+      (is (some #{"echo"} (first @executed)))
       (is (empty? starts)))))
 
 (deftest ^{:stratum 2} test-a-capsule-client-runs-both-paths-in-the-capsule

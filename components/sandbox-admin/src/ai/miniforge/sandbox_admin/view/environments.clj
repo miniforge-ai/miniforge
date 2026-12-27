@@ -28,6 +28,8 @@
 
 (def ^{:private true :stratum 0} settled-cleanup #{"none" "confirmed"})
 
+(def ^{:private true :stratum 0} verb-order ["clone" "preview" "reset" "destroy"])
+
 (defn- ^{:stratum 0} column [k] [:th {:scope "col"} (t k)])
 
 (defn- ^{:stratum 0} web-url
@@ -74,6 +76,19 @@
                      (parts/tag :operation state)])]
                  [:p.muted (t :activity/none)])))
 
+(defn- ^{:stratum 0} evidence
+  "Each check with its evidence reference, or why there is none. As in N6, a
+   pass without evidence is not shown as one."
+  [now {:keys [environmentId checks observedAt]}]
+  (parts/panel (t :evidence/title)
+               (if (seq checks)
+                 [:ul.rows (for [{:keys [scope check status evidenceRef missingReason]} checks
+                                 :let [shown (if (and (= "pass" status) (nil? evidenceRef)) "unproven" status)]]
+                             [:li (parts/announced (str environmentId "/evidence/" (pr-str [scope check])) scope check (text/label :check shown))
+                              [:span scope " · " check [:small (if evidenceRef [:code evidenceRef] (or missingReason (t :evidence/missing)))]]
+                              (parts/tag :check shown (text/stale? now observedAt))])]
+                 [:p.muted (t :evidence/none)])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} cleanup-notice
@@ -94,7 +109,7 @@
     (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup (text/stale? now observedAt)))
     [:small (text/age now observedAt)]]])
 
-(defn- ^{:stratum 1} previews [now {:keys [previews actions observedAt]}]
+(defn- ^{:stratum 1} previews [now {:keys [environmentId previews actions observedAt]}]
   (when (or (seq previews) (actions "preview"))
     (parts/panel (t :preview/title)
                  (if (seq previews)
@@ -105,8 +120,20 @@
                                 [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
                                 previewId)
                         [:small (text/until now expiresAt)]]
-                       (access-tag now status expiresAt observedAt)])]
+                       (access-tag now status expiresAt observedAt)
+                       (when (and (= "active" status) (actions "revoke-preview"))
+                         [:a.button {:href (str "/environments/" environmentId "/revoke-preview?preview=" previewId)
+                                     :aria-label (t :preview/revoke-named {:id previewId})}
+                          (t :verb/revoke-preview)])])]
                    [:p.muted (t :preview/none)]))))
+
+(defn- ^{:stratum 1} controls [{:keys [environmentId actions]}]
+  (when-let [allowed (seq (filter actions verb-order))]
+    [:div.cluster
+     (for [verb allowed]
+       [:a.button (cond-> {:href (str "/environments/" environmentId "/" verb)}
+                    (parts/destructive-verbs verb) (assoc :data-tone "bad"))
+        (text/label :verb verb)])]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -134,6 +161,7 @@
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :dataset/partial)))
+   (controls env)
    (services now env)
    (parts/panel (t :detail/title)
                 (parts/facts :column/definition definition
@@ -144,5 +172,6 @@
                                               (text/label :cleanup cleanup)]
                              :column/expires [:time {:datetime expiresAt} expiresAt]
                              :column/id [:code (:environmentId env)]))
+   (evidence now env)
    (previews now env)
    (activity env)))

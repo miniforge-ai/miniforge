@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.llm.interface
   "Public API for LLM client using CLI backends.
-   Supports claude CLI, cursor CLI, and mock backends."
+   Supports the CLI, HTTP and mock backends."
   (:require
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
@@ -40,6 +40,11 @@
 (def ^{:stratum 0} backends
   "Available CLI backends."
   impl/backends)
+
+(def ^{:stratum 0} removed-backends
+  "Backends miniforge no longer runs: {keyword reason}. `create-client`
+   refuses one with its reason."
+  impl/removed-backends)
 
 (def ^{:stratum 0} codex-abilities
   "Everything a Codex call can be granted: `:shell`, `:write`, `:image`
@@ -119,7 +124,7 @@
 
    Options:
    - :backend - Backend keyword - default :codex. CLI backends:
-                :opencode, :codex, :claude, :cursor, :echo. HTTP
+                :opencode, :codex, :claude, :echo. HTTP
                 backends: :ollama, :anthropic-api, :openai-api,
                 :gemini-api, :openai-compat, :openrouter.
    - :model   - Optional model id passed through to the backend
@@ -138,7 +143,6 @@
    Example:
      (create-client)                    ; uses codex CLI
      (create-client {:backend :opencode}) ; uses OpenCode CLI
-     (create-client {:backend :cursor}) ; uses cursor CLI
      (create-client {:backend :claude :logger my-logger})
      (create-client {:backend :anthropic-api :model \"claude-opus-4-8\"})"
   ([] (records/create-client))
@@ -564,8 +568,8 @@
    backends.edn) and `model-id` belongs to another
    (`catalog-backend-for-model`): gpt-5.4 on :claude, an anthropic/ id on
    :codex. True otherwise. A routing backend (opencode, openrouter,
-   openai-compat, cursor) takes any model, and a model the catalog does not
-   know may be newer than the catalog."
+   openai-compat) takes any model, and a model the catalog does not know
+   may be newer than the catalog."
   [backend model-id]
   (let [served (get-in backends [backend :catalog-backend])
         family (catalog-backend-for-model model-id)]

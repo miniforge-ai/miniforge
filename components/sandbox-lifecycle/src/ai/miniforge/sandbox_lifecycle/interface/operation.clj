@@ -24,9 +24,11 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.sandbox-lifecycle.interface :as lifecycle]
+   [ai.miniforge.sandbox-lifecycle.progress :as progress]
    [ai.miniforge.sandbox-lifecycle.projection :as display]
    [ai.miniforge.sandbox-lifecycle.recording :as audit]
    [ai.miniforge.sandbox-lifecycle.service :as service]
+   [ai.miniforge.sandbox-lifecycle.start :as start]
    [malli.core :as m])
   (:import (java.time Instant)))
 
@@ -48,6 +50,27 @@
     :forbidden))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} start-create!
+  "Record the first authorized request under the transition fence.
+   Supply immutable admission facts, a unique event UUID retained across
+   retries and trusted service time. A replay confirms the current revision.
+   Never use this result to authorize dispatch."
+  [ports facts now]
+  (if (and (instance? Instant now) (start/valid? facts))
+    (start/create! ports facts now)
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
+(defn ^{:stratum 1} progress-create!
+  "Record an authorized create transition with the original admission facts.
+   Supply the expected operation revision and a stable event, attempt and time.
+   Include the target from allocation onward. Retry only the latest exact step.
+   Serialize with all writes and authority changes. A receipt does not authorize
+   dispatch or establish readiness."
+  [ports facts step]
+  (if (and (start/valid? facts) (progress/valid? step))
+    (progress/create! ports facts step)
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
 
 (defn ^{:stratum 1} append!
   "Record an authorized v1 observation at the position chosen by the service.
