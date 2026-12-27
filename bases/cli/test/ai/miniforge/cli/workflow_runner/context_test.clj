@@ -142,7 +142,7 @@
                      (try (sut/create-llm-client nil nil true :cursor) nil (catch Exception e e))]]
         (is (= {:anomaly/type :invalid-input :anomaly/data {:backend :cursor}}
                (select-keys (ex-data error) [:anomaly/type :anomaly/data])))
-        (is (str/starts-with? (ex-message error) (:cursor llm/removed-backends)))
+        (is (str/starts-with? (:anomaly/message (ex-data error)) (:cursor llm/removed-backends)))
         (is (str/includes? (ex-message error) "claude, codex"))
         (is (str/includes? (ex-message error) "config backend <name>"))))))
 
