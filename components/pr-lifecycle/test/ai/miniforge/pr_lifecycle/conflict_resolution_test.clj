@@ -281,8 +281,8 @@
 (deftest ^{:stratum 2} resolve-pr-conflicts-forwards-resolver-keys-test
   (testing "resolve-pr-conflicts! must hand the resolver exactly the
             keys workflow.merge-resolution/resolve-conflict!
-            destructures: :conflict-input, :host-repo,
-            :worktree-path, :task-id (UNNAMESPACED). The earlier
+            destructures: :conflict-input, :worktree-path,
+            :task-id (UNNAMESPACED). The earlier
             slice mistakenly passed :task/id (namespaced), which
             would silently bind task-id to nil in the resolver and
             land nil in the commit/anomaly metadata — pin the
@@ -313,10 +313,8 @@
             (is (= "pr-123" (:task-id opts))
                 "value carried from conflict-input's :task/id")
             (is (= repo (:worktree-path opts)))
-            (is (= repo (:host-repo opts))
-                "host-repo collapses to worktree for the lifecycle
-                 path — slice 3d may revisit if the layout changes")
-            (is (some? (:conflict-input opts))))
+            (is (= #{:conflict-input :worktree-path :task-id} (set (keys opts)))
+                "no key the resolver does not read"))
           (finally (fs/delete-tree repo)))))))
 
 (deftest ^{:stratum 2} resolve-pr-conflicts-passes-unresolvable-anomaly-through-test

@@ -29,8 +29,8 @@
    stalled connection or a credential prompt fails the call instead of
    blocking the release phase. So do some local calls that read config,
    which a FIFO in the config can block: the push's config listing
-   (`config-hooks-failure`) and `remote-branch-sha!`'s `git remote
-   get-url` calls (`bounded-exec!`). Other local git calls use
+   (`config-hooks-failure`), and `remote-branch-sha!`'s and
+   `look-up-head`'s git calls (`bounded-exec!`). Other local git calls use
    process/shell through `shell/shell-unless-interrupted`, which starts
    nothing on an interrupted thread."
   (:require
@@ -205,10 +205,10 @@
 
 (def ^{:stratum 0} config-list-timeout-ms
   "Deadline for `config-hooks-failure`'s listing of the repository's
-   config and for `remote-branch-sha!`'s `git remote get-url` calls, from
-   config/release-executor/timeouts.edn. Each is local, but the config, or
-   a file it includes, can be a FIFO no process writes, and git waits on
-   it with no end."
+   config, for `remote-branch-sha!`'s `git remote get-url` calls and for
+   `look-up-head`'s calls, from config/release-executor/timeouts.edn. Each
+   is local, but the config, or a file it includes, can be a FIFO no
+   process writes, and git waits on it with no end."
   (get timeouts-config/timeouts :release-executor/config-list-timeout-ms))
 
 ;; Generic command runner
@@ -456,6 +456,23 @@
       :config      (lines ["git" "config" "--list"])
       :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
      github-token)))
+
+(defn- ^{:stratum 0} open-pr-lookup
+  "The gh command that finds the PR already open, `:pick`, which takes its
+   URL from the output, and the messages for a PR it does not find. With a
+   `head-branch`, named `head` to gh, that is the one from it in
+   `repository` into `base` (`pr-lookup/open-argv`), else the current
+   branch's, or the PR `selector` names (`view-selector`)."
+  [{:keys [head-branch repository base selector]}]
+  (if head-branch
+    {:argv       (pr-lookup/open-argv head-branch base)
+     :pick       (partial pr-lookup/open-url repository)
+     :unresolved :pr/named-unresolved
+     :none       :pr/named-not-listed}
+    {:argv       (into (cond-> ["gh" "pr" "view"] selector (conj selector)) ["--json" "url" "--jq" ".url"])
+     :pick       identity
+     :unresolved :pr/reuse-unresolved
+     :none       :pr/reuse-no-url}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -730,52 +747,39 @@
       (result/shell-failure (.getMessage e)))))
 
 (defn- ^{:stratum 1} look-up-head
-  "pr-lookup/head-from-lookups for the branch checked out in `worktree-path`."
-  [worktree-path]
-  (pr-lookup/head-from-lookups (exec! worktree-path pr-lookup/branch-argv)
-                               (exec! worktree-path pr-lookup/push-url-argv)))
+  "pr-lookup/head-from-lookups for `head-branch`, else for the branch
+   checked out in `worktree-path`. Each git call reads config, so it runs
+   under `config-list-timeout-ms` (`bounded-exec!`)."
+  [worktree-path head-branch]
+  (let [look-up #(bounded-exec! worktree-path % config-list-timeout-ms)]
+    (pr-lookup/head-from-lookups (if head-branch
+                                   (result/shell-success {:output head-branch})
+                                   (look-up pr-lookup/branch-argv))
+                                 (look-up pr-lookup/push-url-argv))))
 
 (defn- ^{:stratum 1} reuse-existing-pr!
-  "Resolve the PR already open for the current branch via gh pr view, so a
-   release retry reuses it instead of opening a duplicate.
-   Falls back to a failure carrying the `gh pr view` resolution error (not
-   the original create error) when the PR cannot be resolved via gh pr
-   view — so retries are debuggable. Against `repository` gh is given the
-   PR's head (`view-selector`), which it requires with -R; with none, gh
-   reads the checked-out branch."
-  [worktree-path github-token repository head]
+  "Resolve the PR already open (`open-pr-lookup` of `named`), so a release
+   retry reuses it instead of opening a duplicate. gh runs against
+   `named`'s :pr-repository (`pinned-argv`, `repo-env`).
+   Falls back to a failure carrying that lookup's error (not the original
+   create error) when it does not find the PR — so retries are
+   debuggable."
+  [worktree-path named github-token]
   (try
-    (let [argv (into (pinned-argv (cond-> ["gh" "pr" "view"] (and repository head) (conj (view-selector repository head)))
-                                  repository)
-                     ["--json" "url" "--jq" ".url"])
-          r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token (repo-env repository)))]
-      (if-let [pr (and (zero? (:exit r))
-                       (parse-pr-ref (get r :out "")))]
+    (let [{:keys [argv pick unresolved none]} (open-pr-lookup named)
+          repository (:pr-repository named)
+          r   (shell/run-bounded (pinned-argv argv repository)
+                                 (gh-shell-opts worktree-path github-token (repo-env repository)))
+          out (pick (get r :out ""))]
+      (if-let [pr (and (zero? (:exit r)) (parse-pr-ref (str out)))]
         (result/shell-success pr)
-        (result/shell-failure (msg/t :pr/reuse-unresolved
-                                     {:error (or (not-empty (str/trim (get r :err "")))
-                                                 (not-empty (str/trim (get r :out "")))
-                                                 (msg/t :pr/reuse-no-url))})
+        (result/shell-failure (msg/t unresolved
+                                     (assoc named :error (or (not-empty (str/trim (get r :err "")))
+                                                             (not-empty (str/trim (str out)))
+                                                             (msg/t none named))))
                               (merge {:pr-url nil :pr-number nil} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
-
-(defn ^{:stratum 1} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh on the host
-   in `repository` (see pr-lookup, `pinned-argv`, `repo-env`).
-   Returns {:success? true :pr pr-or-nil}, or a failure carrying gh's
-   error."
-  [worktree-path branch github-token repository]
-  (or
-   (validate-safe-branch-name branch)
-   (try
-     (let [r (shell/run-bounded (pinned-argv (pr-lookup/lookup-argv branch) repository)
-                                (gh-shell-opts worktree-path github-token (repo-env repository)))]
-       (if (zero? (:exit r))
-         (result/shell-success {:pr (pr-lookup/parse-lookup (get r :out ""))})
-         (result/shell-failure (get r :err "") (shell/stop-data r))))
-     (catch Exception e
-       (result/shell-failure (.getMessage e))))))
 
 (defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
@@ -832,6 +836,29 @@
       (result/shell-failure (.getMessage e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} find-pr!
+  "Look up the PR `branch` already has, in any state, via gh on the host
+   in `repository`, `<host>/<owner>/<repo>` (see pr-lookup, `pinned-argv`,
+   `repo-env`). Only a PR from the repository origin pushes to counts
+   (`look-up-head`): another fork's PR from a branch of the same name is
+   not this release's. Returns {:success? true :pr pr-or-nil}, or a failure
+   carrying gh's error. An interrupted or timed-out lookup of the head is
+   the failure, and gh does not run."
+  [worktree-path branch github-token repository]
+  (or
+   (validate-safe-branch-name branch)
+   (let [{:keys [stopped] head-repository :repository} (look-up-head worktree-path branch)]
+     (or
+      stopped
+      (try
+        (let [r (shell/run-bounded (pinned-argv (pr-lookup/lookup-argv branch) repository)
+                                   (gh-shell-opts worktree-path github-token (repo-env repository)))]
+          (if (zero? (:exit r))
+            (result/shell-success {:pr (pr-lookup/parse-lookup head-repository (get r :out ""))})
+            (result/shell-failure (get r :err "") (shell/stop-data r))))
+        (catch Exception e
+          (result/shell-failure (.getMessage e))))))))
 
 (defn ^{:stratum 2} remote-branch-sha!
   "The commit origin's `branch` points at, via `git <git-args> ls-remote`
@@ -972,14 +999,15 @@
    Two robustness guarantees matching sandbox/create-pr!:
    - A `gh pr create` that exits 0 but prints no PR URL is a FAILURE — release
      must never claim a PR it never opened.
-   - A branch that already has an open PR (retry/resume) reuses that PR via
-     `gh pr view` rather than opening a duplicate.
+   - A branch that already has an open PR (retry/resume) reuses that PR
+     (`reuse-existing-pr!`) rather than opening a duplicate.
 
-   The head is the branch checked out in the worktree, named as origin's
+   The head is `:head-branch`, or the branch checked out, named as origin's
    (`pr-lookup/head-ref`) and passed as `--head`: gh's own head detection
    can miss a pushed branch when the checkout has a second remote for the
    same repository. A detached HEAD leaves the head to gh. An interrupted
-   lookup, or an unsafe branch name, returns a failure without running gh.
+   or timed-out lookup, or an unsafe branch name, returns a failure without
+   running gh.
 
    The optional `github-token` (injected as GH_TOKEN) is the new host-mode
    credential path; the 2-arity keeps the historical public-interface
@@ -994,7 +1022,7 @@
 
    Returns {:success? bool :pr-number int :pr-url string :error string}"
   ([worktree-path pr-opts] (create-pr! worktree-path pr-opts nil))
-  ([worktree-path {:keys [title body base-branch repository]} github-token]
+  ([worktree-path {:keys [title body base-branch head-branch repository]} github-token]
    (let [base  (or base-branch "main")
          ;; Title and body are LLM-written and may quote a credential the
          ;; agent saw; a PR is public, so strip secrets before gh sees them.
@@ -1002,7 +1030,8 @@
          body  (redaction/redact body)]
      (or
       (validate-safe-branch-name base)
-      (let [{:keys [stopped branch head]} (look-up-head worktree-path)]
+      (some-> head-branch validate-safe-branch-name)
+      (let [{:keys [stopped branch head] head-repository :repository} (look-up-head worktree-path head-branch)]
         (or
          stopped
          (some-> branch validate-safe-branch-name)
@@ -1018,7 +1047,11 @@
                                        {:pr-url nil :pr-number nil}))
 
                (pr-already-exists? (get result :err ""))
-               (reuse-existing-pr! worktree-path github-token repository head)
+               (reuse-existing-pr! worktree-path
+                                   {:head-branch head-branch :head head :repository head-repository :base base
+                                    :pr-repository repository
+                                    :selector (when (and repository head) (view-selector repository head))}
+                                   github-token)
 
                ;; Interrupted mid-create, the PR may exist: :interrupted?
                ;; marks the outcome unknown.

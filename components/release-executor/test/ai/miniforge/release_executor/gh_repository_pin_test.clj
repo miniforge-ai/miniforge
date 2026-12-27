@@ -26,7 +26,6 @@
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]
-   [babashka.process :as process]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -60,6 +59,14 @@
   [argv flag]
   (second (drop-while #(not= flag %) argv)))
 
+(def ^{:stratum 0} ^:private on-feat-x
+  "The git lookups of a PR's head (`pr-lookup/branch-argv`,
+   `pr-lookup/push-url-argv`) in a worktree on feat/x, by argv, for a
+   push URL."
+  (fn [push-url]
+    {["git" "branch" "--show-current"]                   "feat/x\n"
+     ["git" "remote" "get-url" "--push" "--all" "origin"] (str push-url "\n")}))
+
 (defn- ^{:stratum 0} gh-reply
   "gh's reply to ARGV: a PR URL for `create`, else nothing, as `list`
    prints when the branch has no PR."
@@ -82,6 +89,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} create-existing
+  "git/create-pr! against origin's repository, with PR-OPTS merged in, from
+   a worktree on feat/x pushing to PUSH-URL, where gh reports the PR exists
+   and its lookup prints LOOKED-UP. Returns the result and each [argv opts]
+   gh ran with."
+  [push-url pr-opts looked-up]
+  (let [calls (atom [])
+        git   (on-feat-x push-url)]
+    (with-redefs [shell/run-bounded (fn [argv opts]
+                                      (cond
+                                        (= "git" (first argv)) {:exit 0 :out (get git argv "") :err ""}
+                                        (= "create" (nth argv 2)) (do (swap! calls conj [argv opts])
+                                                                      {:exit 1 :out "" :err "a pull request for branch already exists"})
+                                        :else (do (swap! calls conj [argv opts]) {:exit 0 :out looked-up :err ""})))]
+      [(git/create-pr! "/tmp/wt" (merge {:title "t" :body "b" :base-branch "main" :repository origin-repository} pr-opts)
+                       "tok-4242")
+       @calls])))
+
 (def ^{:stratum 1} ^:private pinned-env
   "The env every gh command against origin's repository carries."
   {"GH_REPO" origin-repository "GH_HOST" "github.com"})
@@ -95,15 +120,11 @@
    ran with."
   [origin-url remotes & {:keys [prepared-keys context]}]
   (let [calls (atom [])
-        git   {["git" "branch" "--show-current"]                   "feat/x\n"
-               ["git" "remote" "get-url" "--push" "--all" "origin"] (str origin-url "\n")}]
-    (with-redefs [git/bounded-exec!          (fn [_ argv _]
-                                               {:success? true
-                                                :output   (if (= ["git" "remote" "-v"] argv) (listing remotes) origin-url)})
+        git   (assoc (on-feat-x origin-url) ["git" "remote" "-v"] (listing remotes))]
+    (with-redefs [git/bounded-exec!          (fn [_ argv _] {:success? true :output (get git argv origin-url)})
                   core/step-verify-prepared  identity
                   core/step-push             identity
                   core/step-generate-pr-doc  identity
-                  process/shell              (fn [_opts & args] {:exit 0 :out (get git (vec args) "") :err ""})
                   shell/run-bounded          (fn [argv opts] (swap! calls conj [argv opts]) (gh-reply argv))]
       [(pipeline/publish-release (merge prepared prepared-keys)
                                  (merge {:worktree-path "/tmp/wt" :create-pr? true :github-token "tok-4242"}
@@ -158,18 +179,14 @@
   (testing "given gh reporting the PR exists → gh pr view in origin's repository names the PR by its branch when
             its head is in origin's owner, and as <owner>:<branch> from another owner"
     (doseq [[push-url selector] [[origin "feat/x"] ["https://github.com/fork/r.git" "fork:feat/x"]]]
-      (let [calls (atom [])
-            git   {["git" "branch" "--show-current"]                   "feat/x\n"
-                   ["git" "remote" "get-url" "--push" "--all" "origin"] (str push-url "\n")}]
-        (with-redefs [process/shell     (fn [_opts & args] {:exit 0 :out (get git (vec args) "") :err ""})
-                      shell/run-bounded (fn [argv opts]
-                                          (swap! calls conj [argv opts])
-                                          (if (= "create" (nth argv 2))
-                                            {:exit 1 :out "" :err "a pull request for branch already exists"}
-                                            {:exit 0 :out "https://github.com/me/r/pull/7\n" :err ""}))]
-          (let [r (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main" :repository origin-repository}
-                                  "tok-4242")
-                [argv opts] (gh-call @calls "view")]
-            (is (= 7 (:pr-number r)) push-url)
-            (is (= ["gh" "pr" "view" "-R" origin-repository selector] (subvec argv 0 6)) push-url)
-            (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"])) push-url)))))))
+      (let [[r calls]   (create-existing push-url {} "https://github.com/me/r/pull/7\n")
+            [argv opts] (gh-call calls "view")]
+        (is (= 7 (:pr-number r)) push-url)
+        (is (= ["gh" "pr" "view" "-R" origin-repository selector] (subvec argv 0 6)) push-url)
+        (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"])) push-url))))
+  (testing "given a head branch named to create-pr! → gh lists the open PRs from it in origin's repository"
+    (let [[r calls]   (create-existing origin {:head-branch "feat/x"} "https://github.com/me/r/pull/7\tme\tr\tfalse\n")
+          [argv opts] (gh-call calls "list")]
+      (is (= 7 (:pr-number r)))
+      (is (= ["gh" "pr" "list" "-R" origin-repository "--head" "feat/x"] (subvec argv 0 7)))
+      (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"]))))))

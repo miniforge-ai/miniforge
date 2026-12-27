@@ -31,7 +31,7 @@
     :refer [git-config-count]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
-            default-stop-timeout exec-deadline run-runtime run-runtime-process run-runtime-process-timed
+            exec-deadline run-runtime run-runtime-process run-runtime-process-timed
             run-runtime-process-until run-runtime-timed shell-quote]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
@@ -90,7 +90,8 @@
    network restrictions and memory limits derived from the plan:
 
    - :memory-limit-mb  RSS ceiling in mebibytes  (overrides registry default)
-   - :time-limit-ms    Not enforced at runtime level (handled by executor logic)
+   - :time-limit-ms    Not a runtime arg: the plan's keep-alive :command
+                       carries it (`launch/build-launch-plan`)
    - :network-profile  :none/:restricted -> --network=none
                        :standard/:full   -> no extra network arg
    - :trust-level      Not used here; enforced at scheduling layer
@@ -356,9 +357,14 @@
   "Create and start a container.
 
    When execution-plan is present, it is authoritative for plan-owned launch
-   settings: security flags, runtime filesystems, mounts, networking, time
-   limit, and command. Absent plan fields do not fall back to the legacy
-   `network` argument; a partial plan therefore means no explicit network
+   settings: security flags, runtime filesystems, mounts, networking, and
+   command. The plan's time limit is carried by its command, the keep-alive
+   `launch/build-launch-plan` derives from it: `--stop-timeout` is only the
+   wait between SIGTERM and SIGKILL when the container is stopped, and the
+   release passes its own. A plan with a limit runs its command as the
+   entrypoint, so an image ENTRYPOINT that ignores its arguments cannot
+   replace the keep-alive and run past the limit (N11 §2.2). Absent plan
+   fields do not fall back to the legacy `network` argument; a partial plan therefore means no explicit network
    flag and uses the default keep-alive command when :command is absent.
    Production launch plans conform to
    ai.miniforge.dag-executor.execution-plan/ExecutionPlanSchema, while this
@@ -397,17 +403,15 @@
         network-args  (if (some? execution-plan)
                         [] ; network handled inside build-security-args
                         (when network ["--network" network]))
-        ;; N11 §2.2: Set runtime stop-timeout from execution plan time limit
-        stop-timeout  (when-let [ms (get-in execution-plan [:time-limit-ms])]
-                        (max default-stop-timeout (quot ms 1000)))
+        command       (get execution-plan :command ["sleep" "infinity"])
+        ;; A time-limited keep-alive replaces the image's ENTRYPOINT.
+        bounded?      (some? (:time-limit-ms execution-plan))
         cmd-args      (concat ["run" "-d"
                                (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
                                "-w" workdir]
                               (when attempt
                                 ["--label" (str attempt-label "=" attempt)])
-                              (when stop-timeout
-                                ["--stop-timeout" (str stop-timeout)])
                               network-args
                               security-args
                               runtime-fs-args
@@ -415,7 +419,8 @@
                               (mapcat (fn [[k v]] ["-e" (str k "=" v)]) (sort argv-env))
                               (:args env)
                               resource-args
-                              (into [image] (get execution-plan :command ["sleep" "infinity"])))
+                              (when bounded? ["--entrypoint" (first command)])
+                              (into [image] (if bounded? (rest command) command)))
         result        (run-with-runtime-env
                        env #(run-runtime-process descriptor cmd-args))]
     (if (zero? (:exit result))

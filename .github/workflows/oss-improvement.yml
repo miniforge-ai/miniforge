@@ -55,13 +55,13 @@ jobs:
           RETRY: ${{ inputs.retry_id }}
           FRESH: ${{ inputs.fresh_after_id }}
         run: '[[ "$PROPOSAL" =~ ^[0-9a-f]{40}$ && "$RETRY" =~ [^[:space:]] && -z "$FRESH" ]]'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: oss-catalog-state
           path: state
@@ -96,7 +96,7 @@ jobs:
           bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
           --request "$GITHUB_WORKSPACE/request.json" --retry-id "$OSS_RETRY_ID"
           --fresh-after-id "$OSS_FRESH_AFTER_ID"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.turn.outputs.worker_required == 'true'
         with:
           name: catalog-request
@@ -124,7 +124,7 @@ jobs:
           repositories: stratum-lint
           permission-contents: read
           skip-token-revoke: true
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: miniforge-ai/stratum-lint
           ref: ccde3a1182a3c68e6579a10bcc18506db3a5e469
@@ -138,7 +138,7 @@ jobs:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: gh api --method DELETE installation/token
       # Fetch every branch after planning, then detach at the event SHA. Do not rewind origin/main.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           path: source
@@ -149,7 +149,7 @@ jobs:
       - name: Test the pinned linter from a credential-free worker
         working-directory: source
         run: bb catalog:isolated prepare
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.lint_probe != true
         with:
           name: catalog-request
@@ -168,7 +168,7 @@ jobs:
         if: inputs.lint_probe != true
         working-directory: source
         run: bb catalog:isolated verify
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.lint_probe != true
         with:
           name: catalog-implementation
@@ -190,13 +190,13 @@ jobs:
       head_commit: ${{ steps.publication.outputs.head_commit }}
       experiment_passed: ${{ steps.publication.outputs.experiment_passed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: oss-catalog-state
           path: state
@@ -219,7 +219,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state" --authenticate
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.implementation.result == 'success'
         with:
           name: catalog-implementation
@@ -249,11 +249,11 @@ jobs:
       matrix:
         variant: [baseline, candidate]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: source
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: product
           ref: ${{ matrix.variant == 'baseline' && (needs.open-pr.outputs.baseline_commit || needs.cycle.outputs.baseline_commit) || (needs.open-pr.outputs.head_commit || needs.cycle.outputs.head_commit) }}
@@ -272,7 +272,7 @@ jobs:
           bb catalog:experiment --source "$GITHUB_WORKSPACE/source" --checkout "$GITHUB_WORKSPACE/product"
           --baseline_commit "$BASELINE_COMMIT" --head_commit "$HEAD_COMMIT" --attempt_id "$ATTEMPT_ID"
           --variant "$VARIANT" --output "$GITHUB_WORKSPACE/receipts/$VARIANT.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: catalog-experiment-${{ matrix.variant }}
           path: receipts/${{ matrix.variant }}.json
@@ -292,19 +292,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: oss-catalog-state
           path: state
           persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
@@ -324,12 +324,12 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state" --authenticate
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.experiment.result == 'success'
         with:
           name: catalog-experiment-baseline
           path: receipts/baseline
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.experiment.result == 'success'
         with:
           name: catalog-experiment-candidate
@@ -350,10 +350,10 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: state/site
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: deployment
       - name: Check the persisted implementation outcome
         working-directory: source

@@ -1,0 +1,6 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+{:bb-task-classpath/system-messages
+ {:log/entry-namespaces-loaded "✓ {task}"
+  :log/entry-namespaces-failed "✗ {task} — entry namespaces failed to load (exit {exit})"}}

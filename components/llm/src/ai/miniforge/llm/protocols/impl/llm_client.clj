@@ -67,6 +67,10 @@
   "Alias of `backend-registry/backends`."
   backend-registry/backends)
 
+(def ^{:stratum 0} removed-backends
+  "Alias of `backend-registry/removed-backends`."
+  backend-registry/removed-backends)
+
 (def ^{:stratum 0} build-messages-prompt
   "Alias of `prompts/build-messages-prompt`."
   prompts/build-messages-prompt)
@@ -106,10 +110,6 @@
 (def ^{:stratum 0} context-overflow-error-type
   "Alias of `prompts/context-overflow-error-type`."
   prompts/context-overflow-error-type)
-
-(def ^{:stratum 0} cursor-args
-  "Alias of `cli-args/cursor-args`."
-  cli-args/cursor-args)
 
 (def ^{:stratum 0} echo-args
   "Alias of `cli-args/echo-args`."

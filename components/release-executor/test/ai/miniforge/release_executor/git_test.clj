@@ -48,18 +48,9 @@
   [out]
   {:exit 0 :out out :err ""})
 
-(defn- ^{:stratum 0} create-pr-against
-  "git/create-pr! with each local git call answered from `git-replies`
-   (argv → reply; any other prints nothing) and gh stubbed to print a PR
-   URL. Returns [result gh-argvs]."
-  [git-replies]
-  (let [gh-argvs (atom [])]
-    (with-redefs [shell/run-bounded (fn [args _opts]
-                                      (swap! gh-argvs conj args)
-                                      {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
-                  process/shell     (fn [_opts & args] (get git-replies (vec args) {:exit 0 :out "" :err ""}))]
-      [(git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "tok")
-       @gh-argvs])))
+(def ^{:stratum 0} ^:private look-up?
+  "True for the argv of a git call that reads which head a PR has."
+  #{pr-lookup/branch-argv pr-lookup/push-url-argv})
 
 (defn- ^{:stratum 0} gh-head-args
   "The last two arguments of the first gh call in a `create-pr-against`
@@ -78,45 +69,6 @@
       (let [r (git/validate-safe-branch-name bad)]
         (is (and (map? r) (not (:success? r)))
             (str "expected failure for branch name: " (pr-str bad)))))))
-
-;;-------------------------------------------- GH_TOKEN injection (parity)
-(deftest ^{:stratum 0} gh-token-injection-test
-  (testing "create-pr! injects GH_TOKEN via :extra-env when a token is present"
-    (let [seen (atom nil)]
-      (with-redefs [shell/run-bounded (fn [_args opts]
-                                        (reset! seen opts)
-                                        {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
-                    ;; local git prints no branch, so create-pr! runs gh without --head
-                    process/shell (constantly {:exit 0 :out "" :err ""})]
-        (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "sekret"))
-      (is (= "sekret" (get-in @seen [:extra-env "GH_TOKEN"])))))
-  (testing "given no token → create-pr! runs gh with GH_REPO cleared and no GH_TOKEN, inheriting
-            the rest of the ambient env"
-    (let [seen (atom :unset)]
-      (with-redefs [shell/run-bounded (fn [_args opts]
-                                        (reset! seen opts)
-                                        {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
-                    process/shell (constantly {:exit 0 :out "" :err ""})]
-        (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} nil))
-      (is (= {"GH_REPO" ""} (:extra-env @seen)))
-      (is (not (:no-trace? @seen)))))
-  (testing "create-pr! rejects an unsafe base branch without shelling out"
-    (let [called (atom false)]
-      (with-redefs [shell/run-bounded (fn [args opts] (apply process/shell opts args))
-                    process/shell (fn [& _] (reset! called true) {:exit 0 :out "" :err ""})]
-        (let [r (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "-x"} "tok")]
-          (is (not (:success? r)))
-          (is (false? @called) "no gh process is spawned for an unsafe base")))))
-  (testing "check-gh-auth! injects GH_TOKEN on the auth-status call"
-    (let [calls (atom [])]
-      (with-redefs [fs/which (fn [& _] "/usr/bin/gh")
-                    shell/run-bounded (fn [args opts] (apply process/shell opts args))
-                    process/shell (fn [opts & args]
-                                    (swap! calls conj {:opts opts :args (vec args)})
-                                    {:exit 0 :out "Logged in to github.com account me (X)" :err ""})]
-        (git/check-gh-auth! "tok-123"))
-      (let [auth (first (filter #(= "gh" (first (:args %))) @calls))]
-        (is (= "tok-123" (get-in auth [:opts :extra-env "GH_TOKEN"])))))))
 
 (deftest ^{:stratum 0} force-push-injects-token-test
   (testing "given an origin on github.com → force-push! passes GH_TOKEN via :extra-env"
@@ -374,46 +326,6 @@
             (is (str/includes? (str (:error refused)) "is not a directory"))))
         (is (zero? @calls))))))
 
-(deftest ^{:stratum 0} interrupted-host-calls-are-unknown-outcomes-test
-  (testing "an interrupt during a host push or PR create may have taken effect:
-            the result says so, no HTTPS retry follows, and the flag is kept"
-    (let [calls (atom [])]
-      (with-redefs [shell/run-bounded (fn [args _]
-                                        ;; run-bounded's interrupt data, the flag set
-                                        (swap! calls conj args)
-                                        (.interrupt (Thread/currentThread))
-                                        {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})]
-        (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
-              push-flag (Thread/interrupted)
-              forced (git/force-push! "/tmp/wt" "feat/x" "token")
-              force-flag (Thread/interrupted)
-              created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
-              create-flag (Thread/interrupted)]
-          (is (:interrupted? pushed))
-          (is (:interrupted? forced))
-          (is (= [2 1] [(count (filter #(some #{"push"} %) @calls))
-                        (count (filter #(some #{"create"} %) @calls))])
-              "one push, one force push, one create: no retry over HTTPS")
-          (is push-flag)
-          (is force-flag)
-          (is (:interrupted? created))
-          (is create-flag)))))
-  (testing "an interrupt during create-pr!'s git lookup stops it before gh
-            starts, and the flag is kept"
-    (let [gh-calls (atom 0)]
-      (with-redefs [process/shell     (fn [& _] (throw (InterruptedException. "cancelled")))
-                    shell/run-bounded (fn [& _] (swap! gh-calls inc) {:exit 0 :out "" :err ""})]
-        (let [created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
-              flag    (Thread/interrupted)]
-          (is (:interrupted? created))
-          (is (zero? @gh-calls) "gh never starts")
-          (is flag)))))
-  (testing "another exception with no message gives the push an error text too"
-    (with-redefs [shell/run-bounded (fn [& _] (throw (RuntimeException.)))]
-      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)]
-        (is (not (:success? pushed)))
-        (is (not (str/blank? (:error pushed))))))))
-
 (deftest ^{:stratum 0} a-caller-without-a-catch-keeps-an-interrupt-test
   (testing "find-pr! on an interrupted thread starts no gh, fails with :interrupted? and gh's not-started message, and leaves the flag set"
     (.interrupt (Thread/currentThread))
@@ -480,6 +392,141 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} create-pr-against
+  "git/create-pr! with each local git call answered from `git-replies`
+   (argv → reply; any other prints nothing) and gh stubbed to print a PR
+   URL. Returns [result gh-argvs]."
+  [git-replies]
+  (let [gh-argvs (atom [])]
+    (with-redefs [shell/run-bounded (fn [args _opts]
+                                      (if (= "git" (first args))
+                                        (get git-replies (vec args) (git-out ""))
+                                        (do (swap! gh-argvs conj args)
+                                            (git-out "https://github.com/o/r/pull/7"))))]
+      [(git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "tok")
+       @gh-argvs])))
+
+;;-------------------------------------------- GH_TOKEN injection (parity)
+(deftest ^{:stratum 1} gh-token-injection-test
+  (testing "create-pr! injects GH_TOKEN via :extra-env when a token is present"
+    (let [seen (atom nil)]
+      (with-redefs [shell/run-bounded (fn [args opts]
+                                        (if (look-up? args)
+                                          (git-out "") ; no branch: gh runs without --head
+                                          (do (reset! seen opts)
+                                              (git-out "https://github.com/o/r/pull/7"))))]
+        (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "sekret"))
+      (is (= "sekret" (get-in @seen [:extra-env "GH_TOKEN"])))))
+  (testing "given no token → create-pr! runs gh with GH_REPO cleared and no GH_TOKEN, inheriting
+            the rest of the ambient env"
+    (let [seen (atom :unset)]
+      (with-redefs [shell/run-bounded (fn [args opts]
+                                        (if (look-up? args)
+                                          (git-out "") ; no branch: gh runs without --head
+                                          (do (reset! seen opts)
+                                              (git-out "https://github.com/o/r/pull/7"))))]
+        (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} nil))
+      (is (= {"GH_REPO" ""} (:extra-env @seen)))
+      (is (not (:no-trace? @seen)))))
+  (testing "create-pr! rejects an unsafe base branch without shelling out"
+    (let [called (atom false)]
+      (with-redefs [shell/run-bounded (fn [args opts] (apply process/shell opts args))
+                    process/shell (fn [& _] (reset! called true) {:exit 0 :out "" :err ""})]
+        (let [r (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "-x"} "tok")]
+          (is (not (:success? r)))
+          (is (false? @called) "no gh process is spawned for an unsafe base")))))
+  (testing "check-gh-auth! injects GH_TOKEN on the auth-status call"
+    (let [calls (atom [])]
+      (with-redefs [fs/which (fn [& _] "/usr/bin/gh")
+                    shell/run-bounded (fn [args opts] (apply process/shell opts args))
+                    process/shell (fn [opts & args]
+                                    (swap! calls conj {:opts opts :args (vec args)})
+                                    {:exit 0 :out "Logged in to github.com account me (X)" :err ""})]
+        (git/check-gh-auth! "tok-123"))
+      (let [auth (first (filter #(= "gh" (first (:args %))) @calls))]
+        (is (= "tok-123" (get-in auth [:opts :extra-env "GH_TOKEN"])))))))
+
+(deftest ^{:stratum 1} interrupted-host-calls-are-unknown-outcomes-test
+  (testing "an interrupt during a host push or PR create may have taken effect:
+            the result says so, no HTTPS retry follows, and the flag is kept"
+    (let [calls (atom [])]
+      (with-redefs [shell/run-bounded (fn [args _opts]
+                                        (if (look-up? args)
+                                          (git-out "")
+                                          ;; run-bounded's interrupt data, the flag set
+                                          (do (swap! calls conj args)
+                                              (.interrupt (Thread/currentThread))
+                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})))]
+        (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
+              push-flag (Thread/interrupted)
+              forced (git/force-push! "/tmp/wt" "feat/x" "token")
+              force-flag (Thread/interrupted)
+              created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
+              create-flag (Thread/interrupted)]
+          (is (:interrupted? pushed))
+          (is (:interrupted? forced))
+          (is (= [2 1] [(count (filter #(some #{"push"} %) @calls))
+                        (count (filter #(some #{"create"} %) @calls))])
+              "one push, one force push, one create: no retry over HTTPS")
+          (is push-flag)
+          (is force-flag)
+          (is (:interrupted? created))
+          (is create-flag)))))
+  (testing "an interrupt during create-pr!'s git lookup stops it before gh
+            starts, and the flag is kept"
+    (let [gh-calls (atom 0)]
+      (with-redefs [shell/run-bounded (fn [args _opts]
+                                        (if (look-up? args)
+                                          (do (.interrupt (Thread/currentThread))
+                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})
+                                          (do (swap! gh-calls inc) (git-out ""))))]
+        (let [created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
+              flag    (Thread/interrupted)]
+          (is (:interrupted? created))
+          (is (zero? @gh-calls) "gh never starts")
+          (is flag)))))
+  (testing "another exception with no message gives the push an error text too"
+    (with-redefs [shell/run-bounded (fn [& _] (throw (RuntimeException.)))]
+      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)]
+        (is (not (:success? pushed)))
+        (is (not (str/blank? (:error pushed))))))))
+
+;;------------------------------------------------------ PR head by name
+(deftest ^{:stratum 1} create-pr-from-a-named-branch-test
+  (testing "given a head branch that has a PR, and another branch checked out → that PR is the one reused, whatever other forks have"
+    (let [ours   "https://github.com/o/r/pull/7\to\tr\tfalse\n"
+          forked "https://github.com/o/r/pull/8\tforker\tr\ttrue\n"
+          create (fn [listed]
+                   (let [argvs (atom [])]
+                     (with-redefs [shell/run-bounded (fn [argv _opts]
+                                                       (when-not (look-up? argv) (swap! argvs conj argv))
+                                                       (cond
+                                                         (= pr-lookup/push-url-argv argv) (git-out "git@github.com:o/r.git")
+                                                         (look-up? argv)                  (git-out "other")
+                                                         (some #{"create"} argv)          {:exit 1 :out "" :err "a pull request already exists"}
+                                                         :else                            (git-out listed)))]
+                       [(git/create-pr! "/tmp/wt" {:title "t" :base-branch "release" :head-branch "named"} "tok") @argvs])))
+          [reused [created looked-up]] (create (str forked ours))
+          [missed]                     (create forked)]
+      (is (= 7 (:pr-number reused)))
+      (is (= "o:named" (last created)))
+      (is (= ["--head" "named" "--base" "release" "--limit" (str Integer/MAX_VALUE)] (subvec looked-up 3 9))
+          "gh filters no owner, so a limit could leave out this branch's PR")
+      (is (false? (:success? missed)))
+      (is (str/ends-with? (:error missed) "via gh pr list: it shows none open from o:named into release")
+          "the error names the command that ran, and no other fork's PR"))))
+
+(deftest ^{:stratum 1} create-pr-refuses-a-blank-head-branch-test
+  (testing "given a head branch with a blank name → an error, and gh does not run: it would take the branch checked out"
+    (doseq [blank ["" " \n"]]
+      (let [ran? (atom false)]
+        (with-redefs [shell/run-bounded (fn [argv _opts]
+                                          (if (look-up? argv)
+                                            (git-out "other")
+                                            (do (reset! ran? true) (git-out "https://github.com/o/r/pull/7"))))]
+          (is (false? (:success? (git/create-pr! "/tmp/wt" {:title "t" :head-branch blank} "tok"))) (pr-str blank))
+          (is (false? @ran?)))))))
+
 (deftest ^{:stratum 1} create-branch-stops-at-an-interrupted-fetch-test
   (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"
     (let [started (atom [])]
@@ -532,8 +579,33 @@
   (sh! dir "git" "add" ".")
   (sh! dir "git" "commit" "-q" "-m" "seed"))
 
+(deftest ^{:stratum 1} find-pr-takes-only-the-push-repositorys-pr-test
+  (let [listed (str "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n"
+                    "8\thttps://github.com/o/r/pull/8\tOPEN\tc\to\tr-release\ttrue\n"
+                    "7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n")
+        find!  (fn [url-reply]
+                 (let [calls (atom [])]
+                   (with-redefs [shell/run-bounded (fn [argv opts]
+                                                     (swap! calls conj [argv (:timeout-ms opts)])
+                                                     (if (= "gh" (first argv)) (git-out listed) url-reply))]
+                     [(git/find-pr! "/tmp/wt" "mf/x" nil nil) @calls])))
+        found  (fn [url-reply] (get-in (first (find! url-reply)) [:pr :pr-number]))]
+    (testing "given newer PRs from other repositories' branches of that name → the push repository's"
+      (is (= 7 (found (git-out "git@github.com:o/r.git\n"))))
+      (is (= 8 (found (git-out "git@github.com:o/r-release.git\n"))))
+      (is (= 9 (found (git-out "git@github.com:forker/r.git\n")))))
+    (testing "given no origin → the base repository's"
+      (is (= 7 (found no-origin))))
+    (testing "the read of origin has the config deadline; stopped there, it is the failure and gh does not run"
+      (let [[r calls] (find! {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true})]
+        (is (false? (:success? r)))
+        (is (true? (:timed-out? r)))
+        (is (= [[pr-lookup/push-url-argv git/config-list-timeout-ms]] calls))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
 ;;------------------------------------------- PR head is the checked-out branch
-(deftest ^{:stratum 1} create-pr-names-checked-out-branch-test
+(deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
   (testing "given a branch → it is the --head, so gh does not search
             remote-tracking refs for one"
     (let [on-branch {pr-lookup/branch-argv (git-out "release/x\n")}]
@@ -552,8 +624,6 @@
     (let [[result gh-argvs] (create-pr-against {pr-lookup/branch-argv (git-out "a$b\n")})]
       (is (not (:success? result)))
       (is (empty? gh-argvs)))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 ;;-------------------------------------------------- real-git round-trip
 (deftest ^{:stratum 2} stage-commit-diff-roundtrip-test

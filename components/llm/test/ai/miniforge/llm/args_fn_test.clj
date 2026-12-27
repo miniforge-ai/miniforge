@@ -332,30 +332,6 @@
     (is (not-any? #(str/starts-with? % "developer_instructions") ((private-fn 'codex-args) {:prompt "p"})))))
 
 ;; ============================================================================
-;; cursor-args
-;; ============================================================================
-(deftest ^{:stratum 1} cursor-args-minimal-test
-  (testing "minimal prompt produces [-p --force <prompt>] (autonomous writes)"
-    (let [args ((private-fn 'cursor-args) {:prompt "fix it"})]
-      (is (= ["-p" "--force" "fix it"] args)))))
-
-(deftest ^{:stratum 1} cursor-args-no-approve-mcps-test
-  (testing "MCP scoping is via the permissions allowlist, not --approve-mcps"
-    (let [args ((private-fn 'cursor-args) {:prompt "p" :mcp-allowed-tools ["t1"]})]
-      (is (not (some #(= "--approve-mcps" %) args)))
-      (is (= "p" (last args))))))
-
-(deftest ^{:stratum 1} cursor-args-model-test
-  (testing "model adds --model <model> before the prompt"
-    (let [args ((private-fn 'cursor-args) {:prompt "p" :model "gpt-5.2"})]
-      (is (= ["-p" "--force" "--model" "gpt-5.2" "p"] args)))))
-
-(deftest ^{:stratum 1} cursor-args-system-test
-  (testing "system is prepended to the prompt (no system-prompt flag on cursor)"
-    (let [args ((private-fn 'cursor-args) {:prompt "do it" :system "be terse"})]
-      (is (= ["-p" "--force" "be terse\n\ndo it"] args)))))
-
-;; ============================================================================
 ;; opencode-args
 ;; ============================================================================
 (deftest ^{:stratum 1} opencode-args-minimal-test

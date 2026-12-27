@@ -111,7 +111,7 @@
      `:pr/head-sha`: a resolution with other parents is not pushed.
    - `:pr` — `{:pr/id :pr/branch :pr/base :pr/head-sha :pr/base-sha}`.
    - `:resolve-fn` — injected
-     `(fn [{:keys [conflict-input host-repo worktree-path task-id]}])`.
+     `(fn [{:keys [conflict-input worktree-path task-id]}])`.
      Compatible with workflow.merge-resolution/resolve-conflict!.
      Caller supplies it to avoid the workflow → pr-lifecycle dep
      cycle.
@@ -151,15 +151,7 @@
             ;; conflict-input itself stores the namespaced :task/id
             ;; (matching the conflict-anomaly shape from the
             ;; orchestrator) — the unwrap-then-rewrap is intentional.
-            ;;
-            ;; :host-repo and :worktree-path are the same path here.
-            ;; For PR-lifecycle the agent edits the cloned repo
-            ;; directly (no separate bare/worktree split), so the
-            ;; resolver's host-repo concept collapses to the
-            ;; worktree. Slice 3d may revisit if the lifecycle moves
-            ;; to a worktree-off-bare layout.
             outcome (resolve-fn {:conflict-input conflict-input
-                                 :host-repo      worktree-path
                                  :worktree-path  worktree-path
                                  :task-id        (:task/id conflict-input)})]
         (if (dag/ok? outcome)

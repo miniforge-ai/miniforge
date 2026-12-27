@@ -36,8 +36,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Fixture: temp git repo with conflict
-(def ^{:stratum 0} ^:dynamic *repo* nil)
-
 (def ^{:stratum 0} ^:dynamic *worktree* nil)
 
 (defn- ^{:stratum 0} run-git! [cwd & args]
@@ -102,7 +100,6 @@
             :curator/recurring-conflict."
     (let [result (sut/resolve-conflict!
                   {:conflict-input (conflict-input)
-                   :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    ;; default agent-edit-fn = no-op-agent-edit-fn
@@ -146,7 +143,6 @@
                   {:conflict-input (with-extra-conflicts
                                     (conflict-input)
                                     (map churn-path (range max-iterations)))
-                   :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn churn-fn
@@ -183,7 +179,6 @@
           result (sut/resolve-conflict!
                   {:conflict-input (with-extra-conflicts (conflict-input)
                                                          ["src/new.txt"])
-                   :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn partial-fn})]
@@ -223,7 +218,7 @@
             ;; worktree now has conflict markers in src/conflict.txt.
             (assert (not (zero? (:exit merge-r)))
                     "fixture setup expected merge to conflict"))
-          (binding [*repo* host *worktree* worktree]
+          (binding [*worktree* worktree]
             (f))
           (finally
             (try (run-git! host "worktree" "remove" "--force" worktree)
@@ -241,7 +236,6 @@
             commit lands → ok result."
     (let [result (sut/resolve-conflict!
                   {:conflict-input (conflict-input)
-                   :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn write-resolved-content!})]
@@ -263,7 +257,6 @@
     (run-git! *worktree* "add" banner-path)
     (let [result (sut/resolve-conflict!
                   {:conflict-input (conflict-input)
-                   :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn write-resolved-content!})]
@@ -280,7 +273,6 @@
             path requires markers to remain)."
     (let [result (sut/resolve-conflict!
                   {:conflict-input (conflict-input)
-                   :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn write-resolved-content!
