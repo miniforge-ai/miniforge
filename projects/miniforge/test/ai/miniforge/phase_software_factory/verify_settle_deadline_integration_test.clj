@@ -77,6 +77,15 @@
           ;; The real stop is back by now: it ends the shell's children too.
           (run! #'verify/destroy-process-tree! @left))))))
 
+(deftest ^{:stratum 1} test-a-run-whose-setup-took-time-waits-no-later-than-its-deadline
+  (testing "given a 5 s timeout computed before a setup that left only 300 ms before the
+            run's deadline → run-tests! stops the tests and returns the timeout by about
+            then, not after the 5 s"
+    (let [[result took] (took-ms #(verify/run-tests! "/tmp" :test-cmd "sleep 10" :timeout-ms 5000
+                                                     :deadline-ms (+ (clock/now-ms) 300)))]
+      (is (true? (:timed-out? result)))
+      (is (< took 2500) (str "returned after " took " ms")))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-held-open-output-waits-no-later-than-the-runs-deadline
