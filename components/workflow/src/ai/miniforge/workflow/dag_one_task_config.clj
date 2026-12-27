@@ -31,8 +31,10 @@
   "config/workflow/dag/one-task-probes.edn")
 
 (def ^{:stratum 0} Probes
-  "The deadline is required, a positive whole number of milliseconds."
-  [:map [:dag/one-task-git-timeout-ms [:int {:min 1}]]])
+  "The deadline is required, a positive whole number of milliseconds no
+   larger than Integer/MAX_VALUE, so adding it to the current time cannot
+   overflow."
+  [:map [:dag/one-task-git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

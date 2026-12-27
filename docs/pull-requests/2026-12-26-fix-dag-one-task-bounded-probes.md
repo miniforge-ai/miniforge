@@ -41,9 +41,12 @@ run verifies the work again. So a probe that cannot answer in time gives no.
       `verified-tree?` are unchanged.
 2. New `components/workflow/src/ai/miniforge/workflow/dag_one_task_config.clj` and
    `components/workflow/resources/config/workflow/dag/one-task-probes.edn`: the deadline,
-   `:dag/one-task-git-timeout-ms 60000`, checked against the malli schema `Probes` (a positive whole number,
-   required) when the namespace loads. A missing key or a bad value throws then, not at a probe. It follows
-   `pr-lifecycle/bounded-git-config`, except that the key has no default: the file is the only place it is set.
+   `:dag/one-task-git-timeout-ms 60000`, checked against the malli schema `Probes` (a whole number from 1 to
+   `Integer/MAX_VALUE`, required) when the namespace loads. A missing key or a bad value throws then, not at a
+   probe. It follows `pr-lifecycle/bounded-git-config`, except that the key has no default: the file is the only
+   place it is set. The upper bound matters because `run-bounded` adds the deadline to the current time after git
+   starts. With a value near `Long/MAX_VALUE` that sum overflows and throws, and the git it started is not
+   stopped. Copilot's review of #3365 found this in that PR's probe deadlines, which take the same cap.
 3. `components/workflow/deps.edn` adds `ai.miniforge/release-executor`. workflow already reaches it through
    pr-lifecycle, which requires `release-executor.interface`. No release-executor namespace, in src or test,
    requires a workflow namespace, so this adds no brick cycle; `poly check` passes (Results).
@@ -75,7 +78,8 @@ run verifies the work again. So a probe that cannot answer in time gives no.
       (`identical?`), and sets the thread's flag only for the interrupt, as `environment_release_test`'s
       `release-preserves-critical-cause-and-interruption` checks.
 2. New `components/workflow/test/ai/miniforge/workflow/dag_one_task_config_test.clj`: the shipped value is the one
-   loaded; no key, 0, -1, 1.5, a string or nil is refused.
+   loaded; 1 and `Integer/MAX_VALUE` are taken; no key, 0, -1, 1.5, a string, nil or `Integer/MAX_VALUE` + 1 is
+   refused.
 3. The DAG suites, with real git in `projects/miniforge/test`: `dag-combined-output-integration-test` (its
    one-task cases run the bounded probes, and its failing-git case stubs `run-bounded`) and the other `dag-*` and
    `runner-completed-with-warnings` tests. A mutant that puts the probes back on `dag-merge-git/run-git` fails the
@@ -83,7 +87,7 @@ run verifies the work again. So a probe that cannot answer in time gives no.
 4. Mutants, each to fail the new tests: the deadline dropped, the interrupt flag not checked, the calling
    environment inherited, optional locks on, hooks on, a non-zero exit read, a fatal cause swallowed, and a 0 ms
    deadline accepted. After Copilot's review: the catch rethrows only an InterruptedException, and it rethrows
-   only a direct Error or InterruptedException, not a wrapped one.
+   only a direct Error or InterruptedException, not a wrapped one. Then the deadline's upper bound dropped.
 5. `poly check`.
 
 ### Results
@@ -108,6 +112,9 @@ On main f1b015294e with this change:
    assertions, 0 failures; the new test is under 3 ms. The code already rethrew a wrapped cause
    (`resource-cleanup/fatal-cause` walks the cause chain), so only the test is new. The interrupt-only mutant
    fails 4 assertions and the direct-only mutant 3, all in the new test; with the source restored, 0 failures.
+9. With the deadline's upper bound: the two new namespaces, 7 tests, 66 assertions, 0 failures; the config tests
+   take under 3 ms. The mutant that drops the bound fails 1 assertion in `test-a-missing-or-bad-deadline-is-refused`;
+   with the source restored, 0 failures. stratum-lint and clj-kondo: no finding.
 
 ## Deployment Plan
 

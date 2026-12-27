@@ -32,8 +32,10 @@
     (is (pos-int? (:dag/one-task-git-timeout-ms sut/probes)))))
 
 (deftest ^{:stratum 0} test-a-missing-or-bad-deadline-is-refused
-  (testing "given a deadline of 1 ms → taken"
-    (is (= {:dag/one-task-git-timeout-ms 1} (sut/configured-probes {:dag/one-task-git-timeout-ms 1}))))
-  (testing "given no deadline, or one that is not a positive whole number → refused"
-    (doseq [probes (cons {} (map #(hash-map :dag/one-task-git-timeout-ms %) [0 -1 1.5 "60000" nil]))]
+  (testing "given a deadline of 1 ms, or of Integer/MAX_VALUE ms → taken"
+    (doseq [ms [1 Integer/MAX_VALUE]]
+      (is (= {:dag/one-task-git-timeout-ms ms} (sut/configured-probes {:dag/one-task-git-timeout-ms ms})))))
+  (testing "given no deadline, or one that is not a whole number from 1 to Integer/MAX_VALUE → refused"
+    (doseq [probes (cons {} (map #(hash-map :dag/one-task-git-timeout-ms %)
+                                 [0 -1 1.5 "60000" nil (inc Integer/MAX_VALUE)]))]
       (is (thrown? Exception (sut/configured-probes probes)) (pr-str probes)))))
