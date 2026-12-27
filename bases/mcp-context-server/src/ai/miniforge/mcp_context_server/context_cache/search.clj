@@ -37,14 +37,35 @@
   250)
 
 ;; Grep helpers: file selection and ripgrep
-(defn ^{:stratum 0} filter-cached-files
-  "Select which cached files to search based on path or glob filter.
-   Returns a {path → content} map."
-  [files target-path glob-filter]
-  (cond
-    target-path  (select-keys files [target-path])
-    glob-filter  (into {} (filter (fn [[p _]] (text/glob-matches? glob-filter p))) files)
-    :else        files))
+(defn- ^{:stratum 0} canonical-path
+  "`path` resolved against source-root and the file system, or nil when it
+   lands outside source-root. A file's relative and absolute spellings, and
+   a link to it, give the same canonical path."
+  [path]
+  (some-> (state/resolve-source-path path) io/file .getCanonicalPath))
+
+(defn- ^{:stratum 0} normalized-path
+  "`path` resolved against source-root, with `.` and `..` taken out and
+   links kept as they are, or nil when it lands outside source-root. A
+   file's relative and absolute spellings give the same path; a link to it
+   gives the link's own path, as ripgrep does not follow links when it
+   walks a directory."
+  [path]
+  (some-> (state/resolve-source-path path) io/file .toPath .toAbsolutePath .normalize str))
+
+(defn- ^{:stratum 0} within?
+  "Whether the absolute path `path` is `target`, or lies beneath it."
+  [target path]
+  (boolean (and target path
+                (or (= path target)
+                    (str/starts-with? path (str target java.io.File/separator))))))
+
+(defn- ^{:stratum 0} preferred-entry
+  "Of `entries`, names of one cached file, the one to search it under: the
+   entry named `target-path` when there is one, else the shortest name."
+  [target-path entries]
+  (or (first (filter #(= target-path (key %)) entries))
+      (first (sort-by (juxt (comp count key) key) entries))))
 
 (defn- ^{:stratum 0} search-cached-files
   "Grep across a map of {path → content} for a pattern.
@@ -105,24 +126,11 @@
         matches))
     (catch Exception _e nil)))
 
-(defn- ^{:stratum 0} uncached-results
-  "The ripgrep results from files the cache does not hold: a cached file is
-   searched in the cache. Paths are compared after resolving them against
-   source-root and the file system, so a file cached under its absolute
-   path, or reached through a link, still counts as cached."
-  [rg-results files]
-  (let [canonical (memoize #(some-> (state/resolve-source-path %)
-                                    io/file
-                                    .getCanonicalPath))
-        cached    (into #{} (keep canonical) (keys files))]
-    (remove #(contains? cached (canonical (:path %))) rg-results)))
-
 (defn- ^{:stratum 0} cache-new-files!
-  "Cache files discovered by shell grep that aren't already cached.
-   Records a miss for each newly cached file."
-  [results pattern-str known-files]
-  (doseq [path (distinct (map :path results))
-          :when (not (contains? known-files path))]
+  "Cache each file a result comes from, recording a miss for it. The caller
+   passes only results from files the cache does not hold."
+  [results pattern-str]
+  (doseq [path (distinct (map :path results))]
     (try
       (let [content (slurp (state/resolve-source-path path))]
         (read-write/cache-put! path content)
@@ -131,6 +139,37 @@
       (catch Exception _ nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} filter-cached-files
+  "Select the cached files a search covers, as a {path → content} map. A
+   `target-path` covers the files at or beneath it, comparing normalized
+   paths; a `glob-filter` covers the paths it matches; with both, a file
+   must be covered by both."
+  [files target-path glob-filter]
+  (let [target (some-> target-path normalized-path)]
+    (cond->> files
+      target-path (filter #(within? target (normalized-path (key %))))
+      glob-filter (filter #(text/glob-matches? glob-filter (key %)))
+      :always     (into {}))))
+
+(defn- ^{:stratum 1} one-name-per-file
+  "`files`, a {path → content} map, with one name kept for each file it
+   holds under several, comparing canonical paths."
+  [target-path files]
+  (->> files
+       (group-by #(or (canonical-path (key %)) (key %)))
+       vals
+       (map #(preferred-entry target-path %))
+       (into {})))
+
+(defn- ^{:stratum 1} uncached-results
+  "The results from files that `files`, a {path → content} map, does not
+   hold. Paths are compared as canonical paths, so a file cached under its
+   absolute path, or reached through a link, still counts as held."
+  [results files]
+  (let [canonical (memoize canonical-path)
+        held      (into #{} (keep canonical) (keys files))]
+    (remove #(contains? held (canonical (:path %))) results)))
 
 ;; Glob helpers
 (defn ^{:stratum 1} glob-with-union
@@ -148,29 +187,30 @@
                     0))
     (concat cache-matches new-from-fs)))
 
-(defn ^{:stratum 1} grep-with-union
-  "Search the cached files and, with ripgrep, the files the cache does not
-   hold, so a match in a file nothing has read yet is found too. ripgrep
-   skips hidden and git-ignored files. Returns {:matches :total}: at most
-   `max-grep-results` matches, the cached files' first and then the others
-   by path and line, and how many there were. Caches each file a returned
-   match comes from that the cache did not hold, recording a miss for it;
-   with no match, records one miss. A path outside source-root finds
-   nothing."
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} grep-with-union
+  "Search the cached files the path and glob cover, and with ripgrep every
+   other file they cover, so a match in a file nothing has read yet is
+   found too. A file the cache holds under several names is searched once,
+   under the name the path gives when it is one of them, else under the
+   shortest. ripgrep skips hidden and git-ignored files. Returns
+   {:matches :total}: at most `max-grep-results` matches, the cached files'
+   first and then the others by path and line, and how many there were.
+   Caches each file a returned match comes from that the cache did not
+   hold, recording a miss for it; with no match, records one miss. A path
+   outside source-root finds nothing."
   [pattern-str target-path glob-filter]
   (if (and target-path (nil? (state/resolve-source-path target-path)))
     {:matches [] :total 0}
     (let [files   (state/cached-files)
-          cached  (search-cached-files
-                   (filter-cached-files files target-path glob-filter)
-                   pattern-str)
+          scoped  (one-name-per-file target-path (filter-cached-files files target-path glob-filter))
+          cached  (search-cached-files scoped pattern-str)
           found   (sort-by (juxt :path :line-number)
-                           (uncached-results
-                            (or (shell-grep pattern-str target-path glob-filter) [])
-                            files))
+                           (uncached-results (shell-grep pattern-str target-path glob-filter) scoped))
           all     (into cached found)
           matches (vec (take max-grep-results all))]
-      (cache-new-files! matches pattern-str files)
+      (cache-new-files! (uncached-results matches files) pattern-str)
       (when (empty? all)
         (state/record-miss! "context_grep"
                             {:pattern pattern-str :path target-path

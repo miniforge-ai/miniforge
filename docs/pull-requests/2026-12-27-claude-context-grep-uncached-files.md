@@ -31,28 +31,36 @@ Base branch: `main`.
 
 | File | Change |
 |------|--------|
-| `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/search.clj` | `grep-with-fallback` becomes `grep-with-union`. It always runs ripgrep and drops ripgrep's matches from files the cache holds, comparing canonical paths so a file cached under its absolute path is still recognised. Cached matches come first, then the others by path and line. It returns `{:matches :total}`, with at most `max-grep-results` matches. It caches the files whose matches it returns, and records one miss when nothing matches. |
+| `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/search.clj` | `grep-with-fallback` becomes `grep-with-union`. It always runs ripgrep. A path or glob picks the cached files searched in the cache: a path covers the files at or beneath it, comparing paths with `.` and `..` resolved, and a glob given with it must match too. A file the cache holds under several names is searched once, under the name the path gives when it is one of them, else under the shortest. ripgrep's matches are dropped only for those files, comparing canonical paths so a file cached under its absolute path or a link is still recognised. Cached matches come first, then the others by path and line. It returns `{:matches :total}`, with at most `max-grep-results` matches. It caches the files whose matches it returns that the cache does not hold under any spelling, and records one miss when nothing matches. |
 | `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache.clj` | `grep-response` takes `{:matches :total}`. When it shows fewer matches than there were, it adds a line saying how many there were and how to narrow the search. |
 | `bases/mcp-context-server/resources/config/mcp-context-server/messages/en-US.edn` | New message `:context/grep-matches-capped`. |
 | `bases/mcp-context-server/resources/mcp-context-server/tool-registry.edn` | The `context_grep` description no longer says ripgrep runs only on a cache miss, and says which files ripgrep skips. |
-| `bases/mcp-context-server/test/ai/miniforge/mcp_context_server/context_cache_test.clj` | Three new tests: a match in an uncached file is found beside a cached match; a cached file is searched in the cache, once; the result cap and its note. The three existing grep tests now run against an empty temporary source root, so ripgrep cannot search this checkout. |
+| `bases/mcp-context-server/test/ai/miniforge/mcp_context_server/context_cache_test.clj` | Six new tests: a match in an uncached file is found beside a cached match, in order and once each; a cached file is searched in the cache, once, when the search names no path; a file cached under two names is searched in the cache once, by its directory, the directory's absolute path or either name, under the name searched or else the shorter; a repeated glob search finds a file the first one cached; a file cached under its absolute path is not cached again when a glob search finds it on disk; the result cap and its note. The three existing grep tests now run against an empty temporary source root, so ripgrep cannot search this checkout. The tests share named constants for their line, pattern and paths. |
 | `.github/workflows/ci.yml` | The comment on the ripgrep install step no longer says ripgrep is a fallback. |
 
-- A cached file whose disk copy differs is searched in the cache, as before. Reads refresh stale entries; searches do
-  not, and the existing edit tests rely on that.
+- A cached file the path and glob cover is searched in the cache even when its disk copy differs, as before. Reads
+  refresh stale entries; searches do not, and the existing edit tests rely on that.
+- A search with no path used to return a line once for each name the cache held its file under. It now returns it
+  once. A path names a link's own path, as ripgrep does not follow links when it walks a directory.
 - Without the cap, a broad pattern over the whole source root could put thousands of lines in the agent's context.
   It would also cache every file they came from. 250 matches the native Grep tool's default limit. The cap is a
   named constant in `search.clj`; this server has no settings file.
 - ripgrep still skips hidden and git-ignored files, as it did when it was the fallback. `.github/` is one such
   directory.
+- A glob is matched against a cached file's whole path, as before. ripgrep matches a glob that has no slash at any
+  depth, so `*.clj` reaches `src/a.clj` on disk but not in the cache. That file is searched on disk and found once.
 - A path outside the source root still finds nothing, and ripgrep still gets the pattern after `-e` and the path after
   `--`.
 
 ## Testing Plan
 
-- All seven `mcp-context-server` test namespaces pass: 78 tests, 449 assertions.
-- With main's code, the uncached-file test and the cap test fail. That run used the value 250 in place of
-  `max-grep-results`, which main does not have. The test of a file cached under its absolute path passes on main too.
+- All seven `mcp-context-server` test namespaces pass: 81 tests, 457 assertions. That includes the edit test that
+  caches one file under five names and searches it by each.
+- With main's code, the uncached-file, cap, cache-once and directory-path tests fail: 6 failures in 40 tests. That
+  run used the value 250 in place of `max-grep-results`, which main does not have. The repeated-glob test and the
+  test of a file cached under its absolute path pass on main too.
+- With this PR's first `search.clj`, the cache-once, repeated-glob and directory-path tests fail: 4 failures in 40
+  tests.
 - The first commit's hermetic tests pass on main's code.
 - clj-kondo reports no new findings in the changed files, and stratum-lint leaves them unchanged.
 - The pre-commit hook passed for each commit.

@@ -228,12 +228,26 @@
   "A file the context_grep tests write `key-write` to."
   "src/writer.clj")
 
+(def ^{:stratum 0} nested-reader-dir
+  "A directory two levels down, so that `clj-glob` matches its files on
+   disk but not by their whole path."
+  "src/a")
+
+(def ^{:stratum 0} clj-glob
+  "A glob with no slash. ripgrep matches it against a file name at any
+   depth; the cache matches it against a whole path."
+  "*.clj")
+
 (defn ^{:stratum 0} first-line-match
   "The line context_grep returns for `text` on the first line of `path`."
   [path text]
   (str path ":1:" text))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} nested-reader-file
+  "A file in `nested-reader-dir` the context_grep tests write `key-read` to."
+  (str nested-reader-dir "/reader.clj"))
 
 (defn ^{:stratum 1} with-source-root
   "Call `f` with an empty temporary directory set as source-root, so a
@@ -562,6 +576,42 @@
           (spit-file dir reader-file (str "\n\n" key-read))
           (swap! cache/cache-state assoc-in [:files absolute] key-read)
           (is (= [(first-line-match absolute key-read)] (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-path-covers-cached-files-beneath-it-test
+  (testing "given a file cached under two names, searched by its directory or a path → its lines come from the cache, once, under the name searched or else the shorter"
+    (with-source-root
+      (fn [dir]
+        (let [absolute (str (io/file dir nested-reader-file))]
+          (spit-file dir nested-reader-file (str "\n" key-read))
+          (swap! cache/cache-state update :files assoc
+                 nested-reader-file key-read
+                 absolute key-read)
+          (doseq [[path shown] {nested-reader-dir                     nested-reader-file
+                                (str (io/file dir nested-reader-dir)) nested-reader-file
+                                nested-reader-file                    nested-reader-file
+                                absolute                              absolute}]
+            (is (= [(first-line-match shown key-read)] (grep-lines {"path" path}))
+                path)))))))
+
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-glob-search-test
+  (testing "given a glob search that cached a file the glob does not match as a whole path → the same search finds it again"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir nested-reader-file key-read)
+        (let [expected [(first-line-match nested-reader-file key-read)]]
+          (is (= expected (grep-lines {"glob" clj-glob})))
+          (is (contains? (:files @cache/cache-state) nested-reader-file))
+          (is (= expected (grep-lines {"glob" clj-glob}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-caches-a-file-once-test
+  (testing "given a file cached under its absolute path that a glob search finds on disk → it is not cached again"
+    (with-source-root
+      (fn [dir]
+        (let [absolute (str (io/file dir reader-file))]
+          (spit-file dir reader-file key-read)
+          (swap! cache/cache-state assoc-in [:files absolute] key-read)
+          (is (= [(first-line-match reader-file key-read)] (grep-lines {"glob" clj-glob})))
+          (is (= [absolute] (keys (:files @cache/cache-state)))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-caps-its-matches-test
   (testing "given more matching lines than it returns → it returns that many and says how many there were"
