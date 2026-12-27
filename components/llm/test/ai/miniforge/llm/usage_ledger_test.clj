@@ -26,6 +26,7 @@
    [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]
    [ai.miniforge.llm.usage-ledger :as usage-ledger]))
@@ -47,6 +48,9 @@
     (is (= {:calls 2 :tokens 150 :cost-usd 0.25}
            (reduce usage-ledger/record usage-ledger/empty-totals
                    [{:tokens 100 :cost-usd 0.2} {:tokens 50 :cost-usd 0.05}]))))
+  (testing "a call refused before its CLI started is no call, and leaves the totals as they were"
+    (is (= usage-ledger/empty-totals
+           (usage-ledger/record usage-ledger/empty-totals {:success false :not-started? true}))))
   (testing "tokens with no cost leave the cost a lower bound"
     (is (true? (:cost-unavailable?
                 (usage-ledger/record usage-ledger/empty-totals {:tokens 10})))))
@@ -214,6 +218,42 @@
           #(is (thrown? java.io.IOException
                         (llm/complete-stream (claude-client ledger) request (fn [_] nil)))))
         (is (zero? (:calls (llm/usage-totals ledger))))))))
+
+(deftest ^{:stratum 0} a-capsule-call-that-never-started-is-not-counted-test
+  (let [capsule (fn [& {:as overrides}]
+                  (merge {:executor ::executor :env-id "env-1" :workdir "/workspace"
+                          :execute!  (fn [_ _ _ _] {:ok? true :data {:stdout "" :exit-code 0}})
+                          :exec-argv (fn [_ _ _ _] {:ok? true :data {:argv ["true"]}})
+                          :copy-to!  (fn [_ _ _ _] {:ok? true :data {}})
+                          :write-session-files!  (fn [_ _ id _] {:ok? true :data {:dir (str "/s/" id)}})
+                          :remove-session-files! (fn [_ _ _] {:ok? true :data {}})
+                          :session-dir (fn [id] (str "/s/" id))}
+                         overrides))
+        totals (fn [call! cap]
+                 (let [ledger (llm/create-usage-ledger)
+                       client (llm/create-client {:backend :claude
+                                                  :usage-ledger ledger
+                                                  :exec-fn (capsule-exec/capsule-exec-fn cap)
+                                                  :stream-exec-fn (capsule-exec/capsule-stream-exec-fn cap)})]
+                   (is (false? (:success (call! client))))
+                   (llm/usage-totals ledger)))
+        calls [["complete" #(llm/complete % {:prompt "p" :system "You are terse."})]
+               ["complete-stream" #(llm/complete-stream % {:prompt "p" :system "You are terse."} (fn [_] nil))]]]
+    (doseq [[label call!] calls
+            [why cap] [["a failed prompt copy" (capsule :copy-to! (fn [_ _ _ _] {:ok? false :error {:message "full"}}))]
+                       ["no session directory" (dissoc (capsule) :session-dir)]
+                       ["an unsupported session write"
+                        (capsule :write-session-files! (fn [_ _ _ _] {:ok? false :error {:message "unsupported"}}))]]]
+      (testing (str "given " label " on a capsule client and " why " → no call is counted")
+        (is (= usage-ledger/empty-totals (totals call! cap)))))
+    (testing "given a capsule stream with no exec argv → no call is counted"
+      (is (= usage-ledger/empty-totals
+             (totals (second (second calls))
+                     (capsule :exec-argv (fn [_ _ _ _] {:ok? false :error {:message "no pod"}}))))))
+    (testing "given a buffered capsule call the executor failed → counted, its usage unknown: the CLI may have run"
+      (let [t (totals (second (first calls)) (capsule :execute! (fn [_ _ _ _] {:ok? false :error {:message "gone"}})))]
+        (is (= 1 (:calls t)))
+        (is (true? (:tokens-unavailable? t)))))))
 
 (defn ^{:stratum 0} claude-stream-client
   "A Claude client on `ledger` whose stream emits `lines`."

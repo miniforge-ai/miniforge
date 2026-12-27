@@ -130,6 +130,12 @@
   [exec-fn]
   (true? (::capsule-exec? (meta exec-fn))))
 
+(defn ^{:stratum 0} capsule-session-dir
+  "The function giving a session's directory in the task capsule that
+   `exec-fn` runs the CLI in (`capsule-exec/capsule-meta`), or nil."
+  [exec-fn]
+  (::session-dir (meta exec-fn)))
+
 (defn ^{:stratum 0} mock-claude-output
   "What a buffered Claude call's CLI writes for a run that ended with
    `text`: its result object (`--output-format json`), on one line. A
@@ -191,12 +197,15 @@
             full-cmd (into [cmd] args)
             opts     (cond-> (prompts/exec-opts-for-prompt-via prompt-via prompt)
                        (:workdir request) (assoc :workdir (:workdir request))
-                       env-fn             (assoc :env (env-fn request-with-model)))
+                       env-fn             (assoc :env (env-fn request-with-model))
+                       (:capsule-session request) (assoc :capsule-session (:capsule-session request)))
             result   (run-cli-exec exec-fn full-cmd opts)
-            response (if (= :jsonl (:buffered-output backend-config))
-                       (cli-output/parse-jsonl-output (:stream-parser backend-config)
-                                                      (:out result) (:exit result) (:err result))
-                       (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))
+            response (cond-> (if (= :jsonl (:buffered-output backend-config))
+                               (cli-output/parse-jsonl-output (:stream-parser backend-config)
+                                                              (:out result) (:exit result) (:err result))
+                               (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))
+                       ;; A capsule call refused before its CLI started.
+                       (:not-started? result) (assoc :not-started? true))
             _ (cli-output/log-parse-anomalies! logger backend
                                                (:stream-parse-anomalies response))]
         (log-response logger response)
