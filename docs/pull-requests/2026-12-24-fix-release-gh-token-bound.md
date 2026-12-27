@@ -33,6 +33,16 @@ reads through the user's ssh config, it runs with no `--hostname`. This applies 
 a token from any source, the profile's `:tokens :github` and
 `MINIFORGE_GIT_TOKEN` included.
 
+On the host, each git command that would carry the token, the push,
+its retry over HTTPS and the `ls-remote` that reads origin's branch,
+first reads origin's push URLs and git config again and makes the
+check the push retry makes (`git/origin-token-plan`,
+`push-auth/retry-plan`): one push URL, no rewrite rule matching it, on
+github.com, and no git config in the environment. Each read is bounded
+by `git/config-list-timeout-ms`. A command whose
+origin fails it runs with `GH_TOKEN` and `GITHUB_TOKEN` set empty
+(`push-auth/withheld-token-env`), so it carries no token.
+
 The scope step reads origin's URL when the release has a token or opens
 a PR, and skips the read for a release with neither. Each read is
 bounded by `git/config-list-timeout-ms`, on the host and in the
@@ -108,6 +118,11 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `gh_repository_pin_test.clj` (new) | `url-repository`; a worktree with an `upstream` or `github` remote and a stacked release, whose gh commands run against origin's repository; an origin with no repository; a target repository other than origin's; a PR read back after "already exists". |
 | `github_token_scope_test.clj`, `shell_test.clj`, `git_test.clj`, `pr_redaction_test.clj`, `job_test.clj` (again) | A listing row with whitespace and remote-helper addresses drop the token; a stopped read that wrote no error names the command; host origins with no repository fail before gh runs; `*defaults*` binding `GH_REPO` reaches no child; the catalog passes its target repository; the new arities. |
 | `docs/user-guide/configuration.md`, `docs/configuration.md` (again) | The gh fallback's `--hostname github.com`, the remote listing, the cleared `GH_REPO`, and `GH_HOST` for a runner with only `GH_ENTERPRISE_TOKEN`. |
+| `release_executor/git.clj` (third) | New `origin-token-plan`: `push-auth/retry-plan` on origin's push URLs and git config as they read when it runs, each read through `bounded-exec!` under `config-list-timeout-ms`; after a read that is stopped, the rest are not run, and the token does not go. The push retry's reads, before this through the unbounded `exec!`, are these. `with-https-token-fallback!` runs it before the first push and again before the retry; the first push keeps the token only when it gives an env, and the retry runs only then. `ls-remote-branch-sha!` runs it before `ls-remote`. A command it refuses runs with `push-auth/withheld-token-env`. |
+| `release_executor/push_auth.clj` (third) | New `withheld-token-env`: `GH_TOKEN` and `GITHUB_TOKEN` set empty, with `cleared-repo-env`. |
+| `release-executor/messages/en-US.edn` (third) | `:scope/origin-repository-unknown` adds that an https origin on github.com works. |
+| `push_token_check_test.clj` (new) | An origin a hook repoints after the scope step: the three pushes and the `ls-remote` run with `GH_TOKEN` and `GITHUB_TOKEN` empty. An origin repointed during a failed push: no retry. |
+| `git_test.clj` (third) | The push tests' `run-bounded` stubs answer the check's reads: `force-push-injects-token-test` with a github.com origin, the retry and retry-scope tests by origin, and the interrupt test counts the pushes and the create among its calls. The retry test checks that the first push carries the token. |
 
 ### Behaviour change
 
@@ -325,7 +340,11 @@ Copilot's review of 3f45be3abd:
    target repository as `:target-repository`, which the scope step
    compares with origin's.
 4. Thread 5062282284: the repository host gh PR commands run against is
-   the one the scope step read before branch creation and commit.
+   the one the scope step read before branch creation and commit. Each
+   host git command that would carry the token, the push, its retry
+   and the `ls-remote` of origin's branch, makes the retry's check on
+   origin again right before it runs, and runs with `GH_TOKEN` and
+   `GITHUB_TOKEN` set empty when origin fails it.
 5. Thread 5062282308: `remote-urls` gives no URLs for a row with
    whitespace in its name or URL, so the token is dropped.
 6. Thread 5062282331: `url-host` gives no host for a remote-helper
@@ -336,15 +355,16 @@ Copilot's review of 3f45be3abd:
 
 ### Size
 
-`bb pr-budget` counts 1210 reportable lines against main, over its 600
+`bb pr-budget` counts 1518 reportable lines against main, over its 600
 line limit. The PR counted 529 before the reviews of 50d28a1ed9 and
-e5dee03706, and 890 before the review of 3f45be3abd. The last 681
+e5dee03706, and 890 before the review of 3f45be3abd. The last 989
 lines fix review findings in this PR's own change: 361 from the
 reviews of 50d28a1ed9, e5dee03706 and 58697a295d, about two thirds of
-them tests, and 320 from the review of 3f45be3abd, which pins host gh
-PR commands to origin's repository.
+them tests, and 628 from the review of 3f45be3abd: 321 pin host gh PR
+commands to origin's repository, and 307 check origin right before
+each command that would carry the token, 185 of them tests.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the last 681 lines fix review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: the last 989 lines fix review findings in this PR's own change.
 
 ## Testing Plan
 
@@ -532,7 +552,17 @@ Run with a temporary `MINIFORGE_HOME`:
     github.com; a target repository other than origin's, and origin's
     in another case; a PR read back after "already exists", by branch
     and as `<owner>:<branch>`. `job-test` checks the catalog's
-    `:target-repository`.
+    `:target-repository`. In `push-token-check-test` (new):
+    `test-an-origin-repointed-after-the-scope-step-gets-no-token`, the
+    scope step keeping the token for a github.com origin and then a
+    hook-like repoint to another host, after which `push-branch!`,
+    `force-push!`, `push-commit!` and `remote-branch-sha!`'s
+    `ls-remote` run with `GH_TOKEN` and `GITHUB_TOKEN` empty, each
+    command's env logged by the stub, and each check's `git config
+    --list` bounded by `config-list-timeout-ms`; with origin left alone
+    each carries the token.
+    `test-the-push-s-token-retry-checks-origin-again-right-before-it`:
+    origin repointed while the first push fails gives no retry.
 28. Source mutants for item 27, each run and restored: `*defaults*`'s
     `:extra-env` applied; a whitespace row read; a helper address given
     a host; a blank stop error kept; the stop error ignored; the stop
@@ -542,7 +572,10 @@ Run with a temporary `MINIFORGE_HOME`:
     origin with no repository allowed; the target ignored; the target
     compared with case; the scope step's repository dropped;
     `release-state`'s target dropped; an SSH origin off github.com
-    pinned; the catalog's target unset. Each must be caught.
+    pinned; the catalog's target unset; the first push not checked;
+    the retry reusing the first push's check; the `ls-remote` not
+    checked; either check read through the unbounded `exec!`; `withheld-token-env` keeping `GH_TOKEN`, or keeping
+    `GITHUB_TOKEN`. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -674,6 +707,21 @@ test namespace, `release-test`, `release-publish-test`, the catalog's
 and `git-env-test` 2. All 21 mutants of item 28 were caught. The new
 tests take 7 ms or less. clj-kondo: 0 errors, 0 warnings.
 `bb lint:stratum-files` passes on the changed files.
+
+With the check right before each command that would carry the token
+(item 27's `push-token-check-test`): the same namespaces with
+`push-token-check-test`, `push-objects-integration-test` and
+`gate-before-publish-test` added ran 497 tests and 1994 assertions,
+with 0 failures and 0 errors. `push-token-check-test`,
+`push-objects-integration-test` and `gate-before-publish-test` ran 2
+tests each, and the other counts are as above. All 28 mutants of item
+28 were caught; the seven new ones: the first push not checked, 7
+failed assertions; the retry reusing the first push's check, 2; the
+`ls-remote` not checked, 3; either check read through `exec!`, 1 each;
+`withheld-token-env` keeping `GH_TOKEN`, 4, or `GITHUB_TOKEN`, 4. The
+new tests take 3 ms or less, and the changed `git-test` stubs 7 ms or
+less. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes
+on the changed files.
 
 ## Deployment Plan
 

@@ -165,7 +165,9 @@
       host)))
 
 (defn ^{:stratum 1} retry-plan
-  "Decide the token retry for origin. `configured` are origin's push targets
+  "Decide whether origin may get the token, for the push retry and, read
+   again right before it, for each command that would carry it
+   (`git/origin-token-plan`). `configured` are origin's push targets
    as written (remote.origin.pushurl values when `pushurl?`, else
    remote.origin.url values); `effective` is what git pushes to
    (`git remote get-url --push --all origin`); `config` is `git config

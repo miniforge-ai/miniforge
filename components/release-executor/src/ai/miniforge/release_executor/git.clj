@@ -95,8 +95,9 @@
    without a token (`push-auth/cleared-repo-env`), so an ambient GH_REPO
    cannot point gh at another repository. `worktree-path` may be nil
    (e.g. `gh auth status` needs no cwd). With no token the call inherits
-   the rest of the ambient environment. `extra-env`
-   (the push fallback's `push-auth/retry-plan` env) is merged in. A call
+   the rest of the ambient environment. `extra-env` (the push fallback's
+   `push-auth/retry-plan` env, or `push-auth/withheld-token-env`) is
+   merged in last. A call
    carrying a token runs with git's tracing variables removed
    (`shell/trace-env-var?`), so a trace cannot log the credential."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
@@ -624,8 +625,9 @@
 
 (defn- ^{:stratum 1} raw-push!
   "One `git <git-args> push <push-args>` (push-branch!: `-u origin
-   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, or the fallback's
-   `push-auth/retry-plan` env) injected. Returns a shell-result."
+   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, the fallback's
+   `push-auth/retry-plan` env, or `push-auth/withheld-token-env`)
+   injected. Returns a shell-result."
   [worktree-path push-args github-token auth-env git-args]
   (try
     (let [r (shell/run-bounded (into ["git"] (concat git-args ["push"] push-args))
@@ -677,8 +679,8 @@
 
 (defn- ^{:stratum 1} raw-force-push!
   "One `git push --force-with-lease origin <branch-refspec>` with GH_TOKEN
-   and `auth-env` (nil, or the fallback's `push-auth/retry-plan` env)
-   injected. Names origin and the full refspec, as push-branch!'s
+   and `auth-env` (nil, the fallback's `push-auth/retry-plan` env, or
+   `push-auth/withheld-token-env`) injected. Names origin and the full refspec, as push-branch!'s
    raw-push! call does, so pushRemote/pushDefault and remote.origin.push
    cannot send it elsewhere. Returns a shell-result."
   [worktree-path branch-name github-token auth-env]
@@ -874,11 +876,13 @@
 
 (defn ^{:stratum 2} push-branch!
   "Push the current branch to origin. Injects `github-token` as GH_TOKEN for
-   gh's git credential helper. If the initial push fails and a token is
-   present, retries over HTTPS with the token passed in that push's
-   environment only (see `push-auth/retry-plan`) — so a token-only environment
-   whose `origin` is a github.com SSH remote can still push. Mirrors,
-   rewritten URLs and other hosts are not retried.
+   gh's git credential helper when origin passes the check made right
+   before the push (`with-https-token-fallback!`). If the push fails and
+   a token is present, retries over HTTPS with the token passed in that
+   push's environment only (see `push-auth/retry-plan`) — so a
+   token-only environment whose `origin` is a github.com SSH remote can
+   still push. Mirrors, rewritten URLs and other hosts get no token and
+   are not retried.
 
    The optional `github-token` drives GH_TOKEN injection and the HTTPS
    fallback; the 2-arity keeps the historical public-interface signature
