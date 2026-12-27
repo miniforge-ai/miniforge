@@ -32,6 +32,19 @@
 
 (def ^{:private true :stratum 0} valid-query? (m/validator schema/Query))
 
+(defn- ^{:stratum 0} exact-index [entries]
+  ;; A sorted index may identify unrelated keys or distinguish equal keys.
+  (if (sorted? entries)
+    (let [index (into {} entries)]
+      (when (= (count entries) (count index)) index))
+    entries))
+
+(defn- ^{:stratum 0} exact-role [role]
+  ;; Includes are traversed in full and count toward the original work limit.
+  (reduce (fn [out k]
+            (if (sorted? (get role k)) (assoc out k (into #{} (get role k))) out))
+          role [:allow :own :deny]))
+
 (defn- ^{:stratum 0} bounded? [{:keys [work fan-out]} snapshot]
   (let [assignments (:assignments snapshot)
         controllers (:controllers snapshot)]
@@ -72,13 +85,24 @@
   (fn [snapshot principal action object]
     (if (and (map? snapshot) (bounded? (:limits policy) snapshot)
              (valid-query? [snapshot principal action object]))
-      (decision/decide policy resolved snapshot principal action object)
+      (let [people (exact-index (:controllers snapshot))
+            grants (exact-index (:assignments snapshot))]
+        (if (and people grants)
+          (decision/decide policy resolved (assoc snapshot :controllers people :assignments grants)
+                           principal action object)
+          :indeterminate))
       :indeterminate)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} activate [policy]
-  (let [result (graph/resolve-sets policy)]
-    (if-let [resolved (:resolved result)]
-      (evaluator policy resolved)
-      (refusal result))))
+  (let [roles (exact-index (:sets policy))
+        bindings (exact-index (:bindings policy))]
+    (if (and roles bindings)
+      ;; Keep publisher order for binding diagnostics until validation finishes.
+      (let [checked (assoc policy :sets (update-vals roles exact-role))
+            result (graph/resolve-sets checked)]
+        (if-let [resolved (:resolved result)]
+          (evaluator (assoc checked :bindings bindings) resolved)
+          (refusal result)))
+      (refusal {:reason :invalid-policy}))))

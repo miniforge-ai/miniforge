@@ -20,7 +20,8 @@
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.cli.main.commands.doctor.checks :as sut]))
+   [ai.miniforge.cli.main.commands.doctor.checks :as sut]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -98,7 +99,11 @@
   (let [result (sut/command-check (sut/backend-spec :no-such-backend))]
     (is (true? (:check/required? result)))
     (is (false? (:check/ok? result)))
-    (is (str/includes? (:check/detail result) "unknown backend"))))
+    (is (str/includes? (:check/detail result) "unknown backend")))
+  (testing "a removed backend fails with the reason it was removed"
+    (let [result (sut/command-check (sut/backend-spec :cursor))]
+      (is (false? (:check/ok? result)))
+      (is (str/starts-with? (:check/detail result) (:cursor llm/removed-backends))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -17,9 +17,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private project-config
-  "A Cursor MCP config of the project's own that names no server: the
-   cleanup of the session's entry would leave it empty."
-  "{}")
+  "A Codex config of the project's own that holds only a blank line: the
+   cleanup of the session's block alone would leave nothing and delete it."
+  "\n")
 
 (def ^{:stratum 0} ^:private behind-relative-workdir
   "Code for a JVM to run: print the file behind the implement role link,
@@ -46,16 +46,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} config-after-session
-  "The Cursor MCP config of a worktree whose implement role file links to
+  "The Codex config of a worktree whose implement role file links to
    it, after a session that `agent!` worked in."
   [agent!]
   (fs/with-temp-dir [worktree {}]
-    (let [config (fs/path worktree ".cursor" "mcp.json")]
+    (let [config (fs/path worktree ".codex" "config.toml")]
       (git-init! worktree)
       (fs/create-dirs (fs/parent config))
       (spit (str config) project-config)
       (fs/create-dirs (fs/path worktree ".miniforge"))
-      (fs/create-sym-link (fs/path worktree ".miniforge" "implement.edn") "../.cursor/mcp.json")
+      (fs/create-sym-link (fs/path worktree ".miniforge" "implement.edn") "../.codex/config.toml")
       (let [s (session/write-mcp-config! (assoc (session/create-session! {:workdir (str worktree)}) :role :implementer))]
         (agent! worktree)
         (session/cleanup-session! s))
@@ -72,7 +72,7 @@
 
 (deftest ^{:stratum 2} a-config-a-role-link-leads-to-is-put-back-test
   (doseq [[agent! what] [[(constantly nil) "makes no edit"] [write-through-link! "writes its role file through the link"]]]
-    (testing (str "the implement role file links to the project's .cursor/mcp.json, and the agent " what " → cleanup leaves the project's config")
+    (testing (str "the implement role file links to the project's .codex/config.toml, and the agent " what " → cleanup leaves the project's config")
       (is (= project-config (config-after-session agent!))))))
 
 (deftest ^{:stratum 2} a-role-link-under-a-relative-workdir-link-test

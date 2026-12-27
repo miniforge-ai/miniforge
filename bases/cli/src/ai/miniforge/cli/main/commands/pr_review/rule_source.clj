@@ -92,13 +92,16 @@
    <base-ref>...HEAD` in `repo-path`: changes on the base after the PR
    branched are not the PR's. A rename lists its old path as well as its
    new one, a submodule re-pin is listed even when `.gitmodules` marks it
-   `ignore = all`, and each path is read as git stores it, unquoted. Nil
-   when git fails."
+   `ignore = all`, and each path is read as git stores it, unquoted. The
+   commits are read as stored too, as the review's checkout reads them.
+   Nil when git fails."
   [repo-path base-ref]
-  (let [{:keys [exit out]} (process/sh {:dir (str repo-path) :env (release/local-git-env)}
-                                       "git" "diff" "--name-only" "--no-renames"
-                                       "--ignore-submodules=none" "-z" "--end-of-options"
-                                       (str base-ref "...HEAD") "--")]
+  (let [{:keys [exit out]} (apply process/sh {:dir (str repo-path)
+                                              :env (merge (release/local-git-env) release/pinned-object-env)}
+                                  "git" (concat release/pinned-object-args
+                                                ["diff" "--name-only" "--no-renames"
+                                                 "--ignore-submodules=none" "-z" "--end-of-options"
+                                                 (str base-ref "...HEAD") "--"]))]
     (when (zero? exit)
       (vec (remove empty? (str/split out #"\x00"))))))
 

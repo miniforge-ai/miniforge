@@ -19,14 +19,17 @@
   "What one declared linter's run means for the :lint gate: nothing
    when it exited 0, else one gate error naming the linter, the files it
    was given, and its output verbatim, which the implementer's next prompt
-   renders as the repair instruction.
+   renders as the repair instruction. The :format gate reads its
+   formatters' runs the same way, under its own error type and messages
+   (`run-error`'s kind).
 
    Every other ending denies too: a timeout, an overflow, an interrupt, a
-   command that could not start. A repo that declares a check gets it,
-   like the pre-commit hook a human commit runs. An error for a linter that
-   never finished says nothing about the code, so it carries
-   `:check/unfinished`, the reason without the linter's output, and no
-   phase asks the implementer to fix it (`phase.interface.gate`)."
+   command that could not start, a signal such as an out-of-memory kill. A
+   repo that declares a check gets it, like the pre-commit hook a human
+   commit runs. An error for a linter that never finished says nothing
+   about the code, so it carries `:check/unfinished`, the reason without
+   the linter's output, and no phase asks the implementer to fix it
+   (`phase.interface.gate`)."
   (:require [ai.miniforge.gate.messages :as messages]
             [clojure.string :as str]))
 
@@ -38,19 +41,27 @@
    output, which arrives uncapped."
   (* 64 1024))
 
-(def ^{:stratum 0} outcome-message-key
-  "The denial message for each way a run can end other than exit 0."
-  {:exited      :lint/failed
-   :overflowed  :lint/failed
-   :timed-out   :lint/timed-out
-   :interrupted :lint/interrupted
-   :not-started :lint/not-started})
+(def ^{:stratum 0} lint-kind
+  "How a declared linter's failed run reads: its gate error's type, the
+   denial message for each way the run can end other than exit 0
+   (`:killed` for an exit a signal caused, which never says anything about
+   the code either), and the endings that say nothing about the code
+   (`:unfinished`): the
+   linter was stopped at its deadline or by an interrupt, never started,
+   or lost the capsule it ran in. An overflowed one printed findings until
+   it was stopped."
+  {:type       :lint-failed
+   :messages   {:exited      :lint/failed
+                :overflowed  :lint/failed
+                :timed-out   :lint/timed-out
+                :interrupted :lint/interrupted
+                :not-started :lint/not-started
+                :killed      :lint/killed}
+   :unfinished #{:timed-out :interrupted :not-started}})
 
-(def ^{:stratum 0} ^:private unfinished-outcomes
-  "The endings that say nothing about the code: the linter was stopped at
-   its deadline or by an interrupt, never started, or lost the capsule it
-   ran in. An overflowed one printed findings until it was stopped."
-  #{:timed-out :interrupted :not-started})
+(def ^{:stratum 0} first-signal-exit
+  "The lowest exit code of a process a signal ended: 128 plus the signal."
+  128)
 
 (defn ^{:stratum 0} passed?
   "True when RUN exited 0."
@@ -66,6 +77,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} ended-by-signal?
+  "True when a signal ended RUN, such as an out-of-memory kill. It printed
+   only part of what it would have."
+  [run]
+  (and (= :exited (get run :outcome)) (<= first-signal-exit (get run :exit))))
+
 (defn- ^{:stratum 1} output-text
   "RUN's stdout then stderr, trimmed, cut to `max-output-chars`."
   [run]
@@ -74,8 +91,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-error
-  "The gate error for LINTER's RUN over PATHS, or nil when it passed."
-  [linter paths run]
+  "The gate error of KIND (shaped as `lint-kind`) for LINTER's RUN over
+   PATHS, or nil when it passed."
+  [kind linter paths run]
   (when-not (passed? run)
     ;; :output last: placeholders fill in map order, so a {linter} in the
     ;; linter's own output is never filled.
@@ -83,20 +101,23 @@
           params  {:linter     (name (get linter :id))
                    :command    (str/join " " (get linter :command))
                    :timeout-ms (get run :timeout-ms)
+                   :exit       (get run :exit)
                    :output     (output-text run)}
-          text    #(str/trim (messages/t (get outcome-message-key outcome) %))
+          killed? (ended-by-signal? run)
+          text    #(str/trim (messages/t (get-in kind [:messages (if killed? :killed outcome)]) %))
           message (text params)
           reason  (text (assoc params :output ""))]
-      (cond-> {:type    :lint-failed
+      (cond-> {:type    (get kind :type)
                :linter  (get linter :id)
                :files   paths
                :exit    (get run :exit)
                :message message}
-        (contains? unfinished-outcomes outcome) (assoc :check/unfinished reason)))))
+        (or killed? (contains? (get kind :unfinished) outcome)) (assoc :check/unfinished reason)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (run-error {:id :stratum-lint :command ["bb" "lint:stratum-files"]}
+  (run-error lint-kind
+             {:id :stratum-lint :command ["bb" "lint:stratum-files"]}
              ["src/a.clj"]
              {:outcome :exited :exit 1
               :out "src/a.clj:40:1: SL003 file uses 4 distinct layers (max 3); split the namespace or extract a component"})
