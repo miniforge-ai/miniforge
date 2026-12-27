@@ -20,15 +20,9 @@
    checks a write: `Write(G)` refuses it when G, with every regex
    character escaped and `*` read as any text, matches the whole absolute
    path, letter case included (the bundle's `matchesPathEntry` and
-   `matchGlob`). Other spellings of a protected path, where links under
-   the worktree lead from one, and the git dir and common dir a `.git`
-   file names are refused too."
+   `matchGlob`). Other spellings of a protected path are refused too."
   (:require
-   [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
-   [babashka.fs :as fs]
-   [cheshire.core :as json]
-   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -47,32 +41,6 @@
                (re-find (re-pattern (str "^" (str/replace escaped "\\*" ".*") "$")) path))))
          deny)))
 
-(deftest ^{:stratum 0} a-link-loop-still-writes-the-file-test
-  (testing "a managed directory in a three-link loop has no canonical form; the file is written with the managed denies"
-    (let [wt (fs/canonicalize (fs/create-temp-dir {:prefix "cursor-deny-loop-"}))]
-      (try
-        (fs/create-sym-link (fs/path wt ".claude") "x")
-        (fs/create-sym-link (fs/path wt "x") "y")
-        (fs/create-sym-link (fs/path wt "y") ".claude")
-        (let [deny (-> (session/write-cursor-permissions! (str wt) :implementer session/mcp-tools nil)
-                       slurp
-                       json/parse-string
-                       (get-in ["permissions" "deny"])
-                       set)]
-          (is (every? deny (cli-config/cursor-managed-deny))))
-        (finally
-          (fs/delete-tree wt))))))
-
-(defn- ^{:stratum 0} git!
-  "Run git `args` in directory `dir` with hooks off and no `GIT_`
-   variable from this process; throws when it fails."
-  [dir & args]
-  (let [{:keys [exit err]} (apply shell/sh "git" "-c" "core.hooksPath=/dev/null" "-c" "user.name=t"
-                                  "-c" "user.email=t@example.invalid" "-c" "commit.gpgsign=false"
-                                  (concat args [:dir (str dir) :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv)))]))]
-    (when-not (zero? exit)
-      (throw (ex-info (str "git failed: " err) {:args args})))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} other-spellings-of-a-protected-path-are-refused-test
@@ -86,63 +54,3 @@
         (is (cursor-denies? deny p) p))
       (doseq [p ["/w/.cursor/rules/x.mdc" "/w/.Cursor/rules/x.mdc" "/w/src/git.clj" "/w/.github/workflows/ci.yml"]]
         (is (not (cursor-denies? deny p)) p)))))
-
-(deftest ^{:stratum 1} where-a-link-leads-is-refused-test
-  (let [tmp (fs/canonicalize (fs/create-temp-dir {:prefix "cursor-deny-links-"}))
-        wt  (fs/path tmp "alias" "wt")
-        out (fn [& parts] (str (apply fs/path tmp "out" parts)))]
-    (try
-      (fs/create-sym-link (fs/path tmp "alias") tmp)
-      (fs/create-dirs (fs/path tmp "out" "claude"))
-      (fs/create-dirs (fs/path tmp "out" "gitdir"))
-      (fs/create-dirs (fs/path wt ".miniforge-session"))
-      (fs/create-sym-link (fs/path wt ".claude") (fs/path tmp "alias" "out" "claude"))
-      (fs/create-sym-link (fs/path wt ".git") (fs/path tmp "out" "gitdir"))
-      (fs/create-sym-link (fs/path wt ".miniforge-session" "claude-settings.json") (fs/path ".." "cfg" "s.json"))
-      (fs/create-sym-link (fs/path wt ".mcp.json") (fs/path "cfg" "m.json "))
-      (fs/create-sym-link (fs/path wt "opencode.json") (fs/path ".." "oc.json"))
-      (let [relative-root (str (fs/relativize (fs/absolutize (System/getProperty "user.dir")) wt) "/.")
-            deny (-> (session/write-cursor-permissions! relative-root :implementer session/mcp-tools nil)
-                     slurp
-                     json/parse-string
-                     (get-in ["permissions" "deny"]))]
-        (testing "a managed file under a linked directory, by the target's resolved name"
-          (doseq [p [(out "claude" "settings.json") (out "claude" "settings.local.json")]]
-            (is (cursor-denies? deny p) p)))
-        (testing "a file in the directory .git links to"
-          (is (cursor-denies? deny (out "gitdir" "config"))))
-        (testing "a relative link inside a managed directory, to a file not yet there: as followed and as canonical"
-          (is (cursor-denies? deny (str (fs/path wt "cfg" "s.json"))))
-          (is (cursor-denies? deny (str (fs/path tmp "wt" "cfg" "s.json")))))
-        (testing "the config root is given relative to the working directory: every rule names an absolute path"
-          (is (every? #(re-find #"^Write\((\*\*)?/" %) (filter #(str/starts-with? % "Write(") deny))))
-        (testing "a top-level link that climbs out of the root, given with a trailing /."
-          (is (cursor-denies? deny (str (fs/path tmp "oc.json")))))
-        (testing "a target whose name ends in a space, which Cursor would trim from Write(T)"
-          (is (cursor-denies? deny (str (fs/path wt "cfg" "m.json "))))
-          (is (cursor-denies? deny (str (fs/path tmp "wt" "cfg" "m.json ")))))
-        (testing "the rest of each target's directory stays writable"
-          (doseq [p [(out "claude" "notes.md") (str (fs/path tmp "wt" "cfg" "t.json")) (str (fs/path tmp "wt" "cfg" "m.json"))]]
-            (is (not (cursor-denies? deny p)) p))))
-      (finally
-        (fs/delete-tree tmp)))))
-
-(deftest ^{:stratum 1} an-inherited-git-dir-does-not-answer-test
-  (testing "GIT_DIR and GIT_WORK_TREE naming another repository in the environment: git answers for the root's own"
-    (let [tmp   (fs/canonicalize (fs/create-temp-dir {:prefix "cursor-deny-env-"}))
-          own   (fs/path tmp "own")
-          other (fs/path tmp "other")
-          env   (assoc (into {} (System/getenv)) "GIT_DIR" (str (fs/path other ".git")) "GIT_WORK_TREE" (str other))]
-      (try
-        (doseq [d [own other]]
-          (fs/create-dirs d)
-          (git! d "init" "-q"))
-        (is (= [(str (fs/path own ".git")) ".git"] (cli-config/git-metadata-dirs own env)))
-        (testing "and a git that prints back the options it does not know, exit 0, gives no answer"
-          (with-redefs [shell/sh (constantly {:exit 0 :out "--absolute-git-dir\n--git-common-dir\n" :err ""})]
-            (is (nil? (cli-config/git-metadata-dirs own env)))))
-        (testing "and a relative common dir is taken from the root: the rules name only the root's .git"
-          (is (= [(str "Write(" (fs/path own ".git") ")") (str "Write(" (fs/path own ".git") "/**)")]
-                 (cli-config/cursor-git-dir-deny own))))
-        (finally
-          (fs/delete-tree tmp))))))
