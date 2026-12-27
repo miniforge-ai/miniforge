@@ -28,13 +28,13 @@
 (defn- ^{:stratum 0} fields? [m names]
   (and (response/plain? m) (= names (set (keys m)))))
 
-(defn- ^{:stratum 0} enrolled? [{:keys [context owner]} principal]
+(defn- ^{:stratum 0} enrolled? [{:keys [context owner]} {:keys [principal caller tenant]}]
   (let [identity (:principal context)]
     (and (uuid? principal) (= principal (:principal/id identity))
          (= identity (:identity/principal owner))
          (= :human (:principal/kind identity))
-         (= (:caller context) (:identity/caller owner))
-         (= (:principal/tenant-id identity) (get-in owner [:identity/tenant :tenant/id])))))
+         (string? caller) (= caller (:caller context) (:identity/caller owner))
+         (uuid? tenant) (= tenant (:principal/tenant-id identity) (get-in owner [:identity/tenant :tenant/id])))))
 
 (defn- ^{:stratum 0} observe! [{:keys [db context journal clock]} request id]
   (let [facts (admission/create-facts! db context request id)
@@ -50,11 +50,14 @@
      :principal (:principal/id principal) :caller caller
      :authorization (hash/content-hash [:sandbox/local epoch session (:revision snapshot) (:mapping-revision snapshot)])}))
 
-(defn- ^{:stratum 0} reply [result]
+(defn- ^{:stratum 0} reply [result path allow?]
   (cond
     (#{:forbidden :missing} result) {:status 404}
     (= :invalid result) {:status 400}
-    (:expired result) {:status 410 :oldest (:expired result)}
+    (:expired result)
+    (if-let [body (response/expired-body path (:expired result))]
+      (if (true? (allow? body)) {:status 410 :projection body} {:status 404})
+      {:status 503})
     (map? result) {:status 200 :projection result}
     :else {:status 503}))
 
@@ -78,9 +81,12 @@
         query (if events {:cursor cursor} :snapshot)]
     (cond
       (and cursor (not events)) {:status 400}
-      (and id (= op (str id)) (admission/readable-create? db context id))
-      (reply (operation/read! journal (binding-for ports op) query allow?))
-      :else {:status 404})))
+      (not (and id (= op (str id)))) {:status 404}
+      :else
+      (case (admission/create-access! db context id)
+        :readable (reply (operation/read! journal (binding-for ports op) query allow?) path allow?)
+        :not-found {:status 404}
+        {:status 503}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -95,9 +101,9 @@
         {:keys [principal read mutation]} (when (response/plain? command) command)
         body (when (response/plain? mutation) (:body mutation))]
     (cond
-      (not (and principal (enrolled? ports principal))) {:status 401}
+      (not (and principal (enrolled? ports command))) {:status 401}
       (not (and (fn? allow?) (fn? clock) (string? epoch) (re-matches #"[A-Za-z0-9_-]{1,256}" epoch))) {:status 503}
-      (not= 2 (count command)) {:status 400}
+      (not= 4 (count command)) {:status 400}
       (and (response/plain? mutation) (= "/v1/environments" (:path mutation)))
       (if (and (fields? mutation #{:path :key :body})
                (fields? body #{"version" "arguments"})

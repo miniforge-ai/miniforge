@@ -36,7 +36,7 @@
   {:revision 1 :mapping-revision 1 :controllers {actor person} :actions (set actions)})
 
 (def ^{:stratum 1} command
-  {:principal actor
+  {:principal actor :caller "operator" :tenant tenant
    :mutation {:path "/v1/environments" :key "sample_1"
               :body {"version" "1.0" "arguments" {"planRef" "orders" "planDigest" digest}}}})
 

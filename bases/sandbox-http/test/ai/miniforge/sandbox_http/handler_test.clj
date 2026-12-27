@@ -61,7 +61,7 @@
        (is (= [400 {}] (send! (sign (assoc request :body (.getBytes "{}" "UTF-8"))))))
        (is (empty? @calls))
        (is (= [202 {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)}] (send! raw)))
-       (is (= [(view/receive request)] @calls))
+       (is (= [(fixture/enrolled-view request)] @calls))
        (let [in (ByteArrayInputStream. (byte-array 2048))
              reply (handler/handle (assoc settings :perform! #(swap! calls conj %)) (assoc raw :body in))]
          (is (= 413 (:status reply)))
@@ -78,7 +78,7 @@
            mutation (sign (view/create-view))
            answer #(invoke! settings %1 (constantly %2))]
        (is (= [200 {"position" 42}] (answer status {:status 200 :projection {:position 42}})))
-       (is (= [410 {"operationUrl" path "oldestAvailable" 7}] (answer stream {:status 410 :oldest 7})))
+       (is (= [410 {"operationUrl" path "oldestAvailable" 7}] (answer stream {:status 410 :projection {"operationUrl" path "oldestAvailable" 7}})))
        (is (= [406 {}] (answer (update status :headers pop) {:status 200 :projection {}})))
        (doseq [code [401 403 404 409 422 503]]
          (is (= [code {}] (answer mutation {:status code}))))
@@ -97,7 +97,10 @@
        (doseq [code [401 403 404 409]]
          (is (= [503 {}] (answer mutation {:status code :operation-id id}))))
        (is (= [503 {}] (answer mutation {:status 202})))
-       (is (= [503 {}] (answer stream {:status 410 :oldest 1})))
+       (doseq [invalid [{"operationUrl" path "oldestAvailable" 1}
+                        {"operationUrl" "/elsewhere" "oldestAvailable" 7}
+                        {"operationUrl" path "oldestAvailable" 7 "secret" true}]]
+         (is (= [503 {}] (answer stream {:status 410 :projection invalid}))))
        (let [calls (atom 0)]
          (is (= [503 {}] (invoke! settings mutation (fn [_] (swap! calls inc) (throw (IOException. "private"))))))
          (is (= 1 @calls)))))))

@@ -41,11 +41,11 @@
             journal {:directory directory :gate (Semaphore. Integer/MAX_VALUE)
                      :expected (store/store-identity! (ledger/file-ledger directory) true)
                      :custody (signing/memory-custody)}
-            settings {:epoch "installation" :context context :allow? (constantly true)
+            settings {:db db :epoch "installation" :context context :allow? (constantly true)
                       :clock (constantly (Instant/parse "2026-01-01T00:00:00Z")) :journal journal
                       :owner {:identity/caller "operator" :identity/principal principal
                               :identity/tenant {:tenant/id tenant}}}]
-        (test! (fn [ports request] (operations/perform! (assoc ports :db (assoc db :ledger (open))) request))
+        (test! (fn [ports request] (operations/perform! (assoc ports :db (assoc (:db ports) :ledger (open))) request))
                settings #(store/entries (open))))
       (finally (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
@@ -55,6 +55,9 @@
   (exercise!
    (fn [call! settings records]
      (is (= {:status 401} (call! settings (assoc command :principal (random-uuid)))))
+     (doseq [bad [(assoc command :caller "other") (assoc command :tenant (random-uuid))
+                  (dissoc command :caller) (dissoc command :tenant)]]
+       (is (= {:status 401} (call! settings bad))))
      (doseq [bad [(assoc-in settings [:owner :identity/caller] "other")
                   (assoc-in settings [:owner :identity/principal :principal/id] (random-uuid))
                   (assoc-in settings [:owner :identity/tenant :tenant/id] (random-uuid))]]
@@ -78,7 +81,7 @@
            accepted (call! reader command)
            id (:operation-id accepted)
            path (str "/v1/operations/" id)
-           status {:principal actor :read {:path path :version "1.0"}}
+           status {:principal actor :caller "operator" :tenant tenant :read {:path path :version "1.0"}}
            events (assoc-in status [:read :path] (str path "/events"))
            changed (assoc-in command [:mutation :body "arguments" "planRef"] "different")
            snapshot (:projection (call! reader status))
@@ -93,6 +96,10 @@
        (is (= ["sandbox.requested"] (mapv #(get % "type") (get-in (call! reader events) [:projection :events]))))
        (is (= [] (get-in (call! reader next-page) [:projection :events])))
        (is (= {:status 503} (call! (assoc-in reader [:journal :gate] (Semaphore. 0)) status)))
+       (doseq [offline [(assoc-in reader [:db :gate] (Semaphore. 0))
+                        (assoc-in reader [:db :expected] (get-in reader [:journal :expected]))]]
+         (is (= {:status 503} (call! offline status)))
+         (is (= {:status 503} (call! offline events))))
        (is (= {:status 400} (call! reader (assoc-in status [:read :grant] true))))
        (is (= {:status 400} (call! reader (assoc-in status [:read :cursor] (:cursor snapshot)))))
        (doseq [other [settings (assoc reader :epoch "other") (assoc-in reader [:context :snapshot :revision] 2)]]
@@ -103,6 +110,8 @@
          (is (= {:ledger/revision 2}
                 (operation/expire! (:journal settings) stream (Instant/parse "2027-01-02T00:00:00Z")
                                    {:terminal? true :reconciling? false :hold? false}))))
-       (is (= {:status 410 :oldest 2} (call! reader events)))
+       (is (= {:status 410 :projection {"operationUrl" path "oldestAvailable" 2}} (call! reader events)))
+       (doseq [field ["operationUrl" "oldestAvailable"]]
+         (is (= {:status 404} (call! (assoc reader :allow? #(not (contains? % field))) events))))
        (is (= accepted (call! reader command)))
        (is (= 2 (count (records))))))))
