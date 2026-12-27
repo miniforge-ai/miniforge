@@ -38,6 +38,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} inspectable? [context id record]
+  (and (intact? record)
+       (= id (:operation-id record))
+       (= (get-in context [:principal :principal/tenant-id]) (get-in record [:actor :tenant]))
+       (permits? context record :sandbox/read :sandbox/operation id)))
+
 (defn ^{:stratum 1} readable? [context record]
   ;; A new login can recover the ID for this human. The queued session
   ;; remains immutable and never transfers its authority to the reader.

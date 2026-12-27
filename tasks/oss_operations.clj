@@ -115,9 +115,12 @@
   ;; Read Git configuration only from the trusted checkout. Never check out a worker tree.
   (command! repository "git" "-c" "fetch.fsckObjects=true" "fetch" "--no-tags" "--no-recurse-submodules" bundle "HEAD")
   (let [trust (str "gpg.ssh.allowedSignersFile=" signers)
+        ;; ssh-keygen checks the signature, not a signing program the host's Git configuration names.
+        checker "gpg.ssh.program=ssh-keygen"
         ;; %G? is G only for a good signature. Require the issued principal and the exact commit too.
         proof "--format=%H:%G?:%GS"
-        verified (process/shell {:dir repository :out :string} "git" "-c" trust "log" "-1" proof "FETCH_HEAD" "--")]
+        verified (process/shell {:dir repository :out :string}
+                                "git" "-c" trust "-c" checker "log" "-1" proof "FETCH_HEAD" "--")]
     (checked [:= (str sha ":G:" factory-email)] (str/trim (:out verified)))))
 
 (defn ^{:stratum 1} setup-factory! []
