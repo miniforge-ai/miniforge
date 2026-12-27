@@ -331,6 +331,7 @@
                        "components/bb-task-classpath/src"
                        "components/bb-task-classpath/resources"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-cli {:local/root "bases/sandbox-cli"}
                       ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
@@ -608,6 +609,7 @@
                        "components/job-store/test"
                        "components/job-service/test"
                        "bases/job-service-http/test"
+                       "bases/sandbox-cli/test"
                        "bases/sandbox-http/test"
                        "components/qualification/test"
                        "components/hosting-target/test"
@@ -680,6 +682,7 @@
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-cli {:local/root "bases/sandbox-cli"}
                       ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}

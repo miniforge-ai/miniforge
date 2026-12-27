@@ -59,7 +59,7 @@
     (doseq [[backend reason] llm/removed-backends]
       (is (not (contains? llm/backends backend)))
       (is (= reason (try (llm/create-client {:backend backend})
-                         (catch clojure.lang.ExceptionInfo e (ex-message e)))))))
+                         (catch clojure.lang.ExceptionInfo e (:anomaly/message (ex-data e))))))))
   (testing "cursor's reason names it and what miniforge could not do with it"
     (is (re-find #"no longer supports the Cursor backend.*cannot enforce" (:cursor llm/removed-backends)))))
 

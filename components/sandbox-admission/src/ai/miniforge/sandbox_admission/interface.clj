@@ -24,6 +24,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
    [ai.miniforge.sandbox-admission.intent :as intent]
+   [ai.miniforge.sandbox-admission.lookup :as lookup]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
    [ai.miniforge.sandbox-admission.delegation :as delegation]
@@ -32,7 +33,19 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
+(def ^{:private true :stratum 0} valid-create?
+  ;; A sorted map can reject either keyword or controller lookups.
+  (let [valid (m/validator [:tuple intent/Context intent/Request])]
+    (fn [context request]
+      (try
+        (and (valid [context request])
+             (= :human (get-in context [:principal :principal/kind]))
+             ((some-fn nil? uuid?) (get-in context [:snapshot :controllers (get-in context [:principal :principal/id])])))
+        (catch ClassCastException _ false)))))
+
+(def ^{:private true :stratum 0} context?
+  (let [valid (m/validator intent/Context)]
+    (fn [value] (try (valid value) (catch ClassCastException _ false)))))
 
 (defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
   (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
@@ -53,6 +66,13 @@
     (delegation/allocation context root child now)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} readable-create?
+  "Recheck operation read access for the current authenticated principal.
+   Hold the scope fence through delivery. Authorize event contents separately."
+  [db context id]
+  (and (uuid? id) (context? context)
+       (true? (with-store! db #(lookup/visible? % context id)))))
 
 (defn ^{:stratum 1} check-execution!
   "Confirm the same live reservation at handoff. Hold the authority and
@@ -75,15 +95,20 @@
     (with-store! db #(reservation/change! % basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 1} create-facts!
+  "For the trusted audit writer only. Confirm the exact accepted request
+   under the current read fence. Return the immutable facts for position
+   one or an anomaly. Neither result permits launch."
+  [db context request id]
+  (if (and (uuid? id) (valid-create? context request))
+    (with-store! db #(lookup/facts! % context request id))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} record-create!
   "Create with the session, policy, authoritative objects and [:targets :plan] pin.
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
-  (if (and (valid? [context request])
-           ;; No slingshot dependency. A sorted map can reject a UUID lookup.
-           (try ((some-fn nil? uuid?) (get-in context [:snapshot :controllers (get-in context [:principal :principal/id])]))
-                (catch ClassCastException _ false))
-           (= :human (get-in context [:principal :principal/kind])))
+  (if (valid-create? context request)
     (with-store! db #(registry/record-create! % context request))
     (registry/refusal :invalid-input :invalid)))
 
@@ -98,5 +123,13 @@
   "Release only slots after independently confirmed termination. Keep count and spend charged."
   [db basis request]
   (change-reservation! db basis request true))
+
+(defn ^{:stratum 2} accept-create!
+  "Record the request and confirm its lookup before returning the ID.
+   Hold authority stable and retry with the same intent after uncertainty.
+   This establishes neither an audit record nor permission to launch."
+  [db context request]
+  (anomaly/let-ok [result (record-create! db context request)]
+    (with-store! db #(lookup/publish! % context request result))))
 
 (comment (record-create! nil {} {}))
