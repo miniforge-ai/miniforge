@@ -17,7 +17,7 @@ longer touches either file. Third of four PRs.
 
 ## Motivation
 
-#3543 removed the Cursor backend, so nothing Miniforge starts reads those files.
+PR #3543 removed the Cursor backend, so nothing Miniforge starts reads those files.
 
 ## Changes in Detail
 
