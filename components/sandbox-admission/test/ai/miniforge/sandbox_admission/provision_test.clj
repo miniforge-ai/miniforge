@@ -316,6 +316,12 @@
           (let [pin (read-pin)
                 id (get-in pin [:ledger/entry :grant-id])
                 prepared {:operation-id op :grant-id id}
+                _ (when (= stage :after-register)
+                    (with-redefs [grant/confirmed-issuance! (constantly failed)]
+                      (is (anomaly/anomaly? (admission/prepare-provision! (ports (open)) sample)))
+                      (is (anomaly/anomaly?
+                           (admission/commit-provision! (ports (open)) prepared #(% sample)
+                                                        (fn [_] (is false "unconfirmed grant")) identity)))))
                 retry (with-redefs [grant/issue (fn [& _] (is false "must not issue twice"))]
                         (admission/prepare-provision! (ports (open)) sample))]
             (is (uuid? id))

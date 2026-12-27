@@ -72,7 +72,7 @@
                (provision/bound-decision? tx)
                (= (:proposal pin) (:effect/proposal tx)))
         (anomaly/let-ok [_ (effect/confirm-unowned! (str directory "/effects") tx)
-                         current (grant/current directory id)]
+                         current (grant/confirmed-issuance! directory id)]
           (if (provision/fresh? r expires-at id current (clock))
             {:operation-id operation-id :grant-id id}
             (denied)))

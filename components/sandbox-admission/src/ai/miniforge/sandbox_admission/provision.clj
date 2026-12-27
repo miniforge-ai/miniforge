@@ -83,7 +83,7 @@
     (if (authority/valid? [ports live])
       (anomaly/let-ok [source (registry/confirmed-read! ledger (intent/key-for (:context live) (:request live)))
                        pinned (registry/confirmed-read! ledger [:sandbox/root (:effect/id tx)])
-                       current (grant/current directory id)
+                       current (grant/confirmed-issuance! directory id)
                        deadline (:expires-at live)]
         (if (and (= (:ledger/entry source) r)
                  (= (:effect/id tx) (:operation-id r))
