@@ -463,7 +463,7 @@ unmarked. On a filesystem without links, any checkout with a tracked link lands 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 1021 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 1108 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -479,7 +479,9 @@ of them integration tests that run real git: the fixture's link-safe delete and 
 (PRRT_kwDOQ8eOgc7JKi1C), no host hash after a failed capsule hash (PRRT_kwDOQ8eOgc7JKi1O), and replacement refs
 (PRRT_kwDOQ8eOgc7JKi1r). Then its findings on a177e99fa3, 122 lines with their tests: the link and stat options
 (PRRT_kwDOQ8eOgc7JMIMG and PRRT_kwDOQ8eOgc7JMIMm), a replacement base without a trailing `/`
-(PRRT_kwDOQ8eOgc7JMIMW), and the deadlines' upper bound (PRRT_kwDOQ8eOgc7JMIMk).
+(PRRT_kwDOQ8eOgc7JMIMW), and the deadlines' upper bound (PRRT_kwDOQ8eOgc7JMIMk). Then its findings on
+61bc5fad87, 87 lines with their tests: each checkout's own working tree (PRRT_kwDOQ8eOgc7JNoUh), and both
+checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM).
 
 ## Related Issues/PRs
 
@@ -487,8 +489,8 @@ of them integration tests that run real git: the fixture's link-safe delete and 
 2. A context pack built inside the capsule, so a governed run keeps its repository map, is planned next.
 3. #3486 builds the pack and reads the files in scope on every round, a local run's included. It replaced the
    follow-up planned here for a local run's stale cached files.
-4. A repo-index PR, planned next: its git scanner clears every repository variable and reads no replacement
-   objects (threads PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r). Both gaps are on main.
+4. #3569: repo-index's git scanner clears every repository variable and reads no replacement objects (threads
+   PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r). Both gaps are on main.
 
 ## Checklist
 
