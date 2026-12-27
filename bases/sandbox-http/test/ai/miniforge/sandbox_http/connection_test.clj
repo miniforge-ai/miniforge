@@ -151,3 +151,30 @@
          (is (not (.isLocked fence)))
          (is (empty? (.getQueue timer)))
          (is (empty? @calls)))))))
+
+(deftest ^{:stratum 1} close-failure-cannot-hide-an-earlier-failure
+  (doseq [scenario [:fatal :interrupted :success]]
+    (fixture!
+     (fn [{:keys [settings! fence timer] :as config} request client peer calls]
+       (write! client request)
+       (let [failure (AssertionError. "fatal")
+             load! (fn []
+                     (case scenario
+                       :fatal (throw failure)
+                       :interrupted (throw (InterruptedException.))
+                       :success (settings!)))
+             close! (fn [channel] (.close channel) (throw (java.io.IOException. "close")))
+             run! #(connection/serve-one! (assoc config :settings! load!) peer)]
+         (with-redefs-fn {#'connection/close-peer! close!}
+           (fn []
+             (case scenario
+               :fatal (is (thrown-with-msg? AssertionError #"fatal" (run!)))
+               :interrupted (let [result (run!)
+                                  interrupted? (Thread/interrupted)]
+                              (is interrupted?)
+                              (is (nil? result)))
+               :success (is (nil? (run!))))))
+         (is (not (.isOpen peer)))
+         (is (not (.isLocked fence)))
+         (is (empty? (.getQueue timer)))
+         (is (= (if (= :success scenario) 1 0) (count @calls))))))))

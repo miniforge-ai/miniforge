@@ -32,6 +32,23 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} close-peer! [^SocketChannel peer]
+  (.close peer))
+
+(defn- ^{:stratum 0} with-release! [work! release!]
+  ;; A recoverable cleanup failure invalidates a reply. Never let it replace
+  ;; an exception still unwinding from the worker.
+  (let [released? (volatile! false)
+        result (try
+                 (work!)
+                 (finally
+                   (try+
+                     (release!)
+                     (vreset! released? true)
+                     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+                     (catch handler/recoverable? _ nil))))]
+    (when @released? result)))
+
 (defn- ^{:stratum 0} valid? [config ^SocketChannel channel]
   (when (response/plain? config)
     (let [{:keys [endpoint timer fence timeout-ms request-limit response-limit settings!]} config]
@@ -69,9 +86,17 @@
     (if (int? raw)
       (deliver! channel remaining response-limit (response/empty-reply raw))
       (when (and (pos? (remaining)) (.tryLock fence (long (remaining)) TimeUnit/NANOSECONDS))
-        (try
-          (deliver! channel remaining response-limit (protected-reply! config raw remaining))
-          (finally (.unlock fence)))))))
+        (with-release!
+          #(deliver! channel remaining response-limit (protected-reply! config raw remaining))
+          #(.unlock fence))))))
+
+(defn- ^{:stratum 1} timed! [{:keys [^ScheduledThreadPoolExecutor timer timeout-ms]} ^SocketChannel peer run!]
+  (let [start (System/nanoTime)
+        remaining #(if (and (.isOpen peer) (not (.isInterrupted (Thread/currentThread))))
+                     (- (* timeout-ms 1000000) (- (System/nanoTime) start))
+                     0)
+        stop (.schedule timer ^Runnable (fn [] (.close peer)) (long timeout-ms) TimeUnit/MILLISECONDS)]
+    (with-release! #(run! remaining) #(.cancel stop false))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -83,16 +108,8 @@
   [config channel]
   (when (instance? SocketChannel channel)
     (try+
-      (with-open [peer ^SocketChannel channel]
-        (when (valid? config peer)
-          (let [{:keys [^ScheduledThreadPoolExecutor timer timeout-ms]} config
-                start (System/nanoTime)
-                remaining #(if (and (.isOpen peer) (not (.isInterrupted (Thread/currentThread))))
-                             (- (* timeout-ms 1000000) (- (System/nanoTime) start))
-                             0)
-                stop (.schedule timer ^Runnable (fn [] (.close peer)) (long timeout-ms) TimeUnit/MILLISECONDS)]
-            (try
-              (exchange! config peer remaining)
-              (finally (.cancel stop false))))))
+      (with-release!
+        #(when (valid? config channel) (timed! config channel (partial exchange! config channel)))
+        #(close-peer! channel))
       (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
       (catch handler/recoverable? _ nil))))
