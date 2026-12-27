@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.context-budget-test
   "Tests for the shared N12 §5 context-window budgeting ladder. The planner
    and reviewer each wrap this with role-specific prompt builders; here it is
@@ -29,7 +28,9 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.context-budget :as cb]))
 
-(defn- assemble [m]
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} assemble [m]
   (cb/assemble-within-budget
    (merge {:effective-system "system"
            :reserve 0
@@ -38,7 +39,9 @@
            :shed-count 1}
           m)))
 
-(deftest assemble-within-budget-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} assemble-within-budget-test
   (testing "uncatalogued model (nil window) → never sheds, full prompt kept"
     (let [r (assemble {:model "no-such-model"})]
       (is (nil? (:window r)))
@@ -176,3 +179,25 @@
 
   (testing ":file-count echoes the supplied shed-count"
     (is (= 7 (:file-count (assemble {:model "codellama-34b" :shed-count 7}))))))
+
+(deftest ^{:stratum 1} test-a-shed-past-the-window-gives-way-to-a-full-prompt-that-fits
+  ;; ~40000 chars ≈ 10000 est tokens: over the 0.5 cap, under the window.
+  ;; ~100000 chars ≈ 25000: past the window, as a manifest of many tiny
+  ;; files can be.
+  (let [mid (apply str (repeat 40000 \x))
+        bigger (apply str (repeat 100000 \y))]
+    (testing "given a full prompt over the cap that fits the window, and a larger shed past it → the full prompt, not shed, not over"
+      (let [r (assemble {:model "codellama-34b"
+                         :max-inline-fraction 0.5
+                         :build-full (constantly mid)
+                         :build-shed (constantly bigger)})]
+        (is (false? (:shed? r)))
+        (is (false? (:over-after-shed? r)))
+        (is (= mid (:user-prompt r)))
+        (is (= (:est-full r) (:est-final r)))))
+    (testing "given a full prompt past the window too → the shed, over"
+      (let [r (assemble {:model "codellama-34b"
+                         :build-full (constantly bigger)
+                         :build-shed (constantly (str bigger "z"))})]
+        (is (true? (:shed? r)))
+        (is (true? (:over-after-shed? r)))))))

@@ -24,6 +24,19 @@
  {:max-total-ms                1800000
   :min-activity-interval-ms    5000}
 
+ ;; N12 §5 budget for the user prompt, as the planner and reviewer have.
+ ;; Headroom kept below the model's context window for the agent CLI's own
+ ;; system prompt, tool schemas and host plugins, which the estimate does
+ ;; not count.
+ :prompt/context-window-reserve-tokens 50000
+
+ ;; Ceiling on the inlined bodies of existing files, as a fraction of the
+ ;; effective window. Above it the bodies shed to a manifest and stay
+ ;; readable through context_read, so a prompt that only just fits does not
+ ;; leave the turn too little room to finish (the planner's 2026-07-21
+ ;; dogfood).
+ :prompt/max-inline-window-fraction 0.5
+
  :prompt/system
  "You are an Implementation Agent for an autonomous software development team.
 
@@ -188,12 +201,19 @@ If even partial changes are needed, proceed with normal file delivery (step 1).
 
 ## CRITICAL: Do NOT Re-Read Files Already In This Prompt
 
-The 'Existing Files' section below contains the FULL SOURCE CODE of every file you need.
-**Do NOT use Read, mcp__context__context_read, or any tool to re-read files whose content is already here,
-unless you have changed them since.**
-Start writing code IMMEDIATELY based on what is provided. If you need one additional file
-not listed, read it — but your FIRST tool call should be writing code,
-not reading files you already have.
+The 'Existing Files' section below gives each file in one of three forms:
+- A body in a code block, with no \"(truncated)\" after its path: the file's full
+  source. **Do NOT use Read, mcp__context__context_read, or any tool to re-read it,
+  unless you have changed it since.**
+- A body with \"(truncated)\" after its path: only the file's first lines.
+- A path listed under \"File bodies omitted to fit the context window\": no body.
+
+Before you change a truncated or listed file, read it whole with
+`mcp__context__context_read`: writing a file you have seen only in part, or not
+at all, deletes the part you have not seen. Read only those you will change or need.
+If you need one additional file not listed, read it. Otherwise start writing
+code IMMEDIATELY based on what is provided: your FIRST tool call should be
+writing code, not reading files you already have.
 
 ## CRITICAL: Read-Failure ≠ Write-Failure
 
@@ -216,8 +236,9 @@ Specifically:
 You have at most 40 tool calls total.
 **Your FIRST action must write a file — use `mcp__context__context_edit` (existing
 files) or `mcp__context__context_write` (new ones), or in Codex its patch tool — NOT
-reading files, NOT planning in chat, NOT printing the code first.** After at most 3
-file reads, you MUST start writing.
+reading files, NOT planning in chat, NOT printing the code first.** The one
+exception: first read each truncated or listed file you will change (see above).
+Apart from those reads, after at most 3 file reads, you MUST start writing.
 A good-enough implementation written to disk on time is better than a perfect
 plan that never lands as files.
 
