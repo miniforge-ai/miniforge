@@ -6,9 +6,8 @@
 # refactor(agent): delete the functions that built Cursor's config files
 
 **Branch:** `refactor/delete-cursor-config-builders`
-**Base:** `refactor/stop-writing-cursor-config`
-**Depends On:** the PRs for `refactor/stop-writing-cursor-config` and
-`refactor/remove-cursor-refusal`, and #3543
+**Base:** `main`
+**Depends On:** #3543, #3544 and #3545, all merged
 
 ## Overview
 
@@ -56,7 +55,7 @@ None.
 ## Related Issues/PRs
 
 1. Closes #2936.
-2. #3543, #3520.
+2. #3543, #3544, #3545, #3520.
 
 ## Checklist
 
