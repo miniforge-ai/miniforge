@@ -178,3 +178,24 @@
          (is (not (.isLocked fence)))
          (is (empty? (.getQueue timer)))
          (is (= (if (= :success scenario) 1 0) (count @calls))))))))
+
+(deftest ^{:stratum 1} fatal-cleanup-preserves-primary-failure
+  (doseq [primary [(AssertionError. "worker") (InterruptedException.) nil]]
+    (fixture!
+     (fn [{:keys [settings! fence timer] :as config} request client peer _]
+       (write! client request)
+       (let [fatal (AssertionError. "close")
+             load! (fn [] (if primary (throw primary) (settings!)))
+             close! (fn [channel] (.close channel) (throw fatal))
+             run! #(connection/serve-one! (assoc config :settings! load!) peer)
+             result (try (with-redefs-fn {#'connection/close-peer! close!} run!)
+                         (catch AssertionError error error))
+             interrupted? (Thread/interrupted)]
+         (cond
+           (nil? primary) (is (identical? fatal result))
+           (instance? InterruptedException primary) (do (is (nil? result)) (is interrupted?))
+           :else (is (identical? primary result)))
+         (when primary (is (= [fatal] (vec (.getSuppressed ^Throwable primary)))))
+         (is (not (.isOpen peer)))
+         (is (not (.isLocked fence)))
+         (is (empty? (.getQueue timer))))))))

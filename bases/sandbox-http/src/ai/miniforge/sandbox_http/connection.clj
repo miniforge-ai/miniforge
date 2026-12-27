@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-http.connection
   "API surface class 2. Serve one accepted private Unix-domain connection."
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-http.framing :as framing]
    [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-http.response :as response]
@@ -36,18 +37,9 @@
   (.close peer))
 
 (defn- ^{:stratum 0} with-release! [work! release!]
-  ;; A recoverable cleanup failure invalidates a reply. Never let it replace
-  ;; an exception still unwinding from the worker.
-  (let [released? (volatile! false)
-        result (try
-                 (work!)
-                 (finally
-                   (try+
-                     (release!)
-                     (vreset! released? true)
-                     (catch InterruptedException _ (.interrupt (Thread/currentThread)))
-                     (catch handler/recoverable? _ nil))))]
-    (when @released? result)))
+  (let [result (volatile! nil)]
+    (cleanup/finish! #(vreset! result (work!)) release!)
+    @result))
 
 (defn- ^{:stratum 0} valid? [config ^SocketChannel channel]
   (when (response/plain? config)
