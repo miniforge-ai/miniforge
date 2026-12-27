@@ -176,3 +176,40 @@
            (.interrupt worker)
            (is (= [nil true] (deref call 5000 :stalled))))
          (is false "No client connected"))))))
+
+(deftest ^{:stratum 1} trust-process-owner-instead-of-display-name
+  (fixture!
+   (fn [path srv]
+     (let [capture (serve! srv (str header "2\r\n\r\n{}"))
+           request (signed)
+           original (System/getProperty "user.name")
+           answer (try
+                    (System/setProperty "user.name" (str (random-uuid)))
+                    (socket/exchange! path 5000 512 request)
+                    (finally
+                      (if original (System/setProperty "user.name" original) (System/clearProperty "user.name"))))]
+       (is (= 200 (:status answer)))
+       (is (string? (deref capture 2000 nil)))))))
+
+(deftest ^{:stratum 1} refuse-replaceable-ancestor
+  (fixture!
+   (fn [path _]
+     (let [parent (Files/createDirectory (.resolveSibling path "p") (make-array FileAttribute 0))
+           inner (Files/createDirectory (.resolve parent "inner") (make-array FileAttribute 0))
+           target (.resolve inner "s")
+           alias (.resolve parent "link")
+           original (Files/getPosixFilePermissions parent (make-array LinkOption 0))]
+       (try
+         (Files/setPosixFilePermissions inner (PosixFilePermissions/fromString "rwx------"))
+         (Files/createSymbolicLink alias inner (make-array FileAttribute 0))
+         (with-open [other (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
+           (.bind other (UnixDomainSocketAddress/of target))
+           (.configureBlocking other false)
+           (is (nil? (socket/exchange! (.resolve alias "s") 250 512 (signed))))
+           (is (nil? (.accept other)))
+           (Files/setPosixFilePermissions parent (PosixFilePermissions/fromString "rwxrwx---"))
+           (is (nil? (socket/exchange! target 250 512 (signed))))
+           (is (nil? (.accept other))))
+         (finally
+           (Files/setPosixFilePermissions parent original)
+           (doseq [p [alias target inner parent]] (Files/deleteIfExists p))))))))

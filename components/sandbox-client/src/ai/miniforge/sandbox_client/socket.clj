@@ -17,9 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.socket
   "One connection to the installed user's private local service."
-  (:require
-   [ai.miniforge.file-durability.interface :as durable]
-   [ai.miniforge.runtime-signing.interface :as signing])
+  (:require [ai.miniforge.runtime-signing.interface :as signing])
   (:import
    (java.net StandardProtocolFamily UnixDomainSocketAddress)
    (java.nio.channels Channels SocketChannel)
@@ -30,17 +28,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} address [^Path path]
-  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
-        parent (.getParent path)
-        owner (signing/process-owner)]
-    (when (and parent (.isAbsolute path)
-               (= parent (durable/resolve-protected-directory (.toFile parent)))
-               (= owner (Files/getOwner parent links) (Files/getOwner path links))
-               (= "rwx------" (PosixFilePermissions/toString (Files/getPosixFilePermissions parent links)))
-               (= 1 (Files/getAttribute path "unix:nlink" links))
-               (= 0xc000 (bit-and 0xf000 (Files/getAttribute path "unix:mode" links))))
-      (UnixDomainSocketAddress/of path))))
+(defn- ^{:stratum 0} protected? [^Path directory owner links]
+  ;; Check actual owners from the root down. A sticky shared ancestor
+  ;; protects the entry of a trusted child against replacement.
+  (and (Files/isDirectory directory links)
+       (or (= owner (Files/getOwner directory links))
+           (zero? (Files/getAttribute directory "unix:uid" links)))
+       (let [mode (Files/getAttribute directory "unix:mode" links)]
+         (or (zero? (bit-and mode 8r022)) (bit-test mode 9)))))
 
 (defn- ^{:stratum 0} request-head [{:keys [method target headers body]}]
   (let [head (str method " " target " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
@@ -61,7 +56,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} exchange! [path ms limit request]
+(defn- ^{:stratum 1} address [^Path path]
+  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+        parent (.getParent path)
+        owner (signing/process-owner)]
+    (when (and parent (.isAbsolute path)
+               (= path (.normalize path))
+               (every? #(protected? % owner links)
+                       (reverse (take-while some? (iterate #(.getParent ^Path %) parent))))
+               (= parent (.toRealPath parent (make-array LinkOption 0)))
+               (= owner (Files/getOwner parent links) (Files/getOwner path links))
+               (= "rwx------" (PosixFilePermissions/toString (Files/getPosixFilePermissions parent links)))
+               (= 1 (Files/getAttribute path "unix:nlink" links))
+               (= 0xc000 (bit-and 0xf000 (Files/getAttribute path "unix:mode" links))))
+      (UnixDomainSocketAddress/of path))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} exchange! [path ms limit request]
   (when-let [destination (address path)]
     (when-let [head (request-head request)]
       (with-open [channel (SocketChannel/open StandardProtocolFamily/UNIX)]
