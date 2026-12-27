@@ -112,11 +112,11 @@ checked against the capsule file by file before it is used.
    worktree matches the capsule's workspace, so implement has no repository map.
 4. `implement_probes_config.clj` (new) and `config/phase/implement-probes.edn` (new):
    `:implement/capsule-git-timeout-ms` and `:implement/host-git-timeout-ms`, 60000 each, checked when the namespace
-   loads against a schema that requires both and requires a whole number of at least 1 for each, as gate's
-   `timeouts_config` checks its read deadline. `deps.edn` gains `config`.
+   loads against a schema that requires both and requires a whole number from 1 to `Integer/MAX_VALUE` for each, as
+   gate's `timeouts_config` checks its read deadline. `deps.edn` gains `config`.
 5. `workflow/interface/checkout.clj` (new): a public boundary for `dag-one-task`'s `status-args`, `index-args` and
-   `hides-file?`, which `verified-tree?` checks a DAG landing with. `dag_one_task.clj` and its callers are unchanged.
-   The stratum autofix labelled its three definitions layer 0.
+   `hides-file?`, which `verified-tree?` checks a DAG landing with. The stratum autofix labelled its three
+   definitions layer 0. `dag_one_task.clj`'s `status-args` gains three options (item 7).
 
 6. After Copilot's review of 3a25f33c39 (review 6516556496):
    1. The capsule probes run git with `--no-optional-locks` (thread PRRT_kwDOQ8eOgc7JKi01). It is git's form of
@@ -146,6 +146,25 @@ checked against the capsule file by file before it is used.
       `delete-tree!`, a `file-seq` walk, entered a linked directory, and `git init` copied the developer's
       `init.templateDir`, which can hold one, as `2026-10-04-fix-isolation-fixture-symlink-delete.md` records for
       the isolation fixture.
+7. After Copilot's review of a177e99fa3 (review 6517335684):
+   1. `dag-one-task`'s `status-args`, which `checkout/status-args` re-exports, gains `-c core.symlinks=true`,
+      `-c core.trustctime=true` and `-c core.checkStat=default` (threads PRRT_kwDOQ8eOgc7JMIMG and
+      PRRT_kwDOQ8eOgc7JMIMm). The capsule's status and the host's (`host-status-args`) take them from it. On main,
+      `verified-tree?` checks a DAG landing with the same `status-args`, so the landing check takes them too.
+   2. With `core.symlinks=false` in the config, git checks a tracked link out as a plain file holding its target,
+      and status reads it as clean. With the option, status lists it as a type change. On a filesystem without
+      links, every tracked link then reads as a change, so the probes and the landing check fail closed there.
+   3. `core.trustctime=false`, or `core.checkStat=minimal`, leaves a file's ctime out of status's comparison, so an
+      edit that keeps the file's size and modification time reads as clean. With the two options, status compares
+      it.
+   4. The capsule's hash of the pack's files needs no separate link check. repo-index leaves out every path that
+      is a link on the host's disk, so with the host's status clean every pack path is a regular file in HEAD. The
+      capsule's status, also clean, lists a link where HEAD has a regular file as a type change, and a path under
+      a linked directory as deleted. So `hash-object` reads a regular file in the checkout.
+   5. `host-head` refuses a `GIT_REPLACE_REF_BASE` that does not end in `/` (thread PRRT_kwDOQ8eOgc7JMIMW).
+   6. Both probe deadlines are capped at `Integer/MAX_VALUE` ms (thread PRRT_kwDOQ8eOgc7JMIMk), as phase-opsv's
+      `http_schema` caps `TimeoutMillis`. `run-bounded` adds the deadline to the current time after git starts.
+      With a value near `Long/MAX_VALUE` that sum overflows and throws, and the git it started is not stopped.
 
 A governed run whose host worktree and capsule are at different commits has no repository map in implement. A
 context pack built inside the capsule is the follow-up that restores it.
@@ -204,9 +223,14 @@ branch comes first.
        `GIT_REPLACE_REF_BASE` when set, else `refs/replace/`.
    16. Every capsule git a probe runs, `ls-files`, `status` and `hash-object`, starts with
        `git '--no-optional-locks' '--no-replace-objects'`.
+   17. The host's status and the capsule's carry `-c core.symlinks=true`, `-c core.trustctime=true` and
+       `-c core.checkStat=default`.
+   18. A `GIT_REPLACE_REF_BASE` of `refs/rep`, `refs/replace` or the empty string gives `:capsule`, though no
+       ref is listed under it.
 2. JVM, `components/phase-software-factory`, new `implement_probes_config_test`: the shipped
-   `implement-probes.edn` is the value loaded, both deadlines positive whole numbers. Deadlines of 1 are taken. For
-   each key, the other set: missing, 0, -1, 1.5, a string and nil are refused.
+   `implement-probes.edn` is the value loaded, both deadlines positive whole numbers. Deadlines of 1, and of
+   `Integer/MAX_VALUE`, are taken. For each key, the other set: missing, 0, -1, 1.5, a string, nil and
+   `Integer/MAX_VALUE` + 1 are refused.
 3. JVM, `projects/miniforge`, new `implement_context_source_integration_test`, with real git repositories in temp
    directories, hooks off, deleted after. Its git runs with `release-executor/local-git-env`, so a hook's
    `GIT_DIR` cannot point it at the calling repository. The host repository and a capsule checkout hold the same
@@ -236,7 +260,18 @@ branch comes first.
    6. `host-head` gives nil with a `refs/replace` ref for the checked-out commit, and the commit again once it is
       deleted. A ref under `refs/other/` is not a replacement; with `GIT_REPLACE_REF_BASE=refs/other/` in
       `process-env`, it gives nil.
-4. Mutants, each run against the three namespaces:
+   7. `host-head` gives nil with `core.trustctime=false`, and with `core.checkStat=minimal`, after an edit to
+      src/b.clj that keeps its size and modification time, made after an index refresh and a second boundary.
+      It gives the commit again once the edit is undone.
+   8. A tracked link on disk: `host-head` gives the commit. With `core.symlinks=false` and the link replaced by a
+      plain file holding its target: nil.
+   9. With `GIT_REPLACE_REF_BASE` set to `refs/oth`, or to the empty string, and the ref under `refs/other/`:
+      for-each-ref lists no ref under that base, and `host-head` gives nil.
+4. JVM, `projects/miniforge`, main's `dag_combined_output_integration_test`, one new test for the landing check:
+   with `core.trustctime=false` and an edit to README.md that keeps its size and modification time, the task's
+   work lands unmarked.
+5. Mutants, each run against the three new namespaces, and 42–44 against `dag_combined_output_integration_test`
+   too:
    1. Use the host pack without the byte check.
    2. Keep `:worktree` when no pack was built.
    3. Host git inherits the environment.
@@ -278,11 +313,17 @@ branch comes first.
    39. No replacement ref check on the host.
    40. The fixture's `git init` copies the template.
    41. The fixture deletes with a `file-seq` walk.
-5. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
+   42. No `core.symlinks=true` in `status-args`.
+   43. No `core.trustctime=true` in `status-args`.
+   44. No `core.checkStat=default` in `status-args`.
+   45. A `GIT_REPLACE_REF_BASE` without a trailing `/` taken.
+   46. No upper bound on the capsule deadline.
+   47. No upper bound on the host deadline.
+6. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test`,
    `capsule_checkout_shell_integration_test` and `implement_round_files_test`, from #3486.
-6. `poly check` on the tree merged with main.
-7. stratum-lint on the changed files (`bb lint:stratum-files`, whose autofix runs in place). clj-kondo.
+7. `poly check` on the tree merged with main.
+8. stratum-lint on the changed files (`bb lint:stratum-files`, whose autofix runs in place). clj-kondo.
 
 ### Results
 
@@ -297,7 +338,7 @@ On the tree merged with main c9aa09b48a:
    no failure. The new namespaces now hold 17, 6 and 2 tests. The component tests take 0.1–4.5 ms each, the
    fastest of three runs in one JVM; the integration tests take 90–645 ms and spawn git.
 4. Each mutant fails tests, out of the new tests. Mutants 1–33 ran on the tree merged with main c9aa09b48a, 34–41
-   on this round's tree:
+   on 3a25f33c39 with that round's changes, and 42–47 on a177e99fa3 with the last round's (item 7):
    1. Use the host pack without the byte check: 7 failures.
    2. Keep `:worktree` when no pack was built: 4 failures.
    3. Host git inherits the environment: 1 failure.
@@ -339,11 +380,31 @@ On the tree merged with main c9aa09b48a:
    39. No replacement ref check on the host: 4 failures.
    40. The fixture's `git init` copies the template: 1 failure.
    41. The fixture deletes with a `file-seq` walk: 1 failure.
+   42. No `core.symlinks=true` in `status-args`: 3 failures, the real link's test among them.
+   43. No `core.trustctime=true` in `status-args`: 4 failures, the host's and the landing check's real edits among
+       them.
+   44. No `core.checkStat=default` in `status-args`: 3 failures, the host's real edit among them.
+   45. A `GIT_REPLACE_REF_BASE` without a trailing `/` taken: 5 failures.
+   46. No upper bound on the capsule deadline: 1 failure.
+   47. No upper bound on the host deadline: 1 failure.
 5. `poly check`: no error; warning 207, model-gateway unused in the miniforge project, is main's.
 6. stratum-lint (`bb lint:stratum-files`): no finding. Its autofix put this round's two new component tests in
    layer 1. An earlier draft kept the capsule options in a separate definition, which made `context-source` the
    file's fourth layer (SL003); they are written in `git-command` instead. clj-kondo: no error or warning. The
    pre-commit hook passed on each commit.
+7. After Copilot's review of a177e99fa3, on a177e99fa3 with this round's changes:
+   1. The 45 `components/phase-software-factory` test namespaces, both integration namespaces and
+      `dag_delivered_run_test`: 470 tests, 2450 assertions, no failure. The three new namespaces: 26 tests, 166
+      assertions.
+   2. The fastest of three runs in one JVM: the new component tests take 0.1–2.5 ms each. The new link test takes
+      559 ms, the replacement test 654 ms, and the landing check's test 1893 ms, since it waits for a second
+      boundary. All three spawn git and are in `projects/miniforge`.
+   3. After the mutants, with the source restored: 0 failures.
+   4. `poly check`: no error; warning 207 is main's.
+   5. stratum-lint: its autofix put the integration test's new `edit-keeping-stat!` in layer 1, since it calls the
+      file's `git!`. clj-kondo and markdownlint: no finding.
+   6. `git merge-tree` of this head with #3525's head 53ebf23e82, which also changes `dag_one_task.clj`, and with
+      main 2017edd160: no conflict.
 
 ## Deployment Plan
 
@@ -353,11 +414,15 @@ capsule's, now has no repository map. It logs `:implement/context-from-capsule` 
 level when that happens, on a later pass too when that pass's source changes to the capsule. A local run is
 unchanged and runs no extra git.
 
+The landing check shares `status-args`. A DAG checkout with a tracked link kept as a plain file, or with an edit that
+keeps a file's size and modification time, no longer counts as one task's verified tree, and its work lands
+unmarked. On a filesystem without links, any checkout with a tracked link lands unmarked.
+
 ## Size
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 925 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 1021 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -371,7 +436,9 @@ main after #3486 removed this PR's cache handling. Then its findings on 3a25f33c
 of them integration tests that run real git: the fixture's link-safe delete and template-free init
 (PRRT_kwDOQ8eOgc7JKi0H), no optional locks in the capsule (PRRT_kwDOQ8eOgc7JKi01), the host status's options
 (PRRT_kwDOQ8eOgc7JKi1C), no host hash after a failed capsule hash (PRRT_kwDOQ8eOgc7JKi1O), and replacement refs
-(PRRT_kwDOQ8eOgc7JKi1r).
+(PRRT_kwDOQ8eOgc7JKi1r). Then its findings on a177e99fa3, 122 lines with their tests: the link and stat options
+(PRRT_kwDOQ8eOgc7JMIMG and PRRT_kwDOQ8eOgc7JMIMm), a replacement base without a trailing `/`
+(PRRT_kwDOQ8eOgc7JMIMW), and the deadlines' upper bound (PRRT_kwDOQ8eOgc7JMIMk).
 
 ## Related Issues/PRs
 

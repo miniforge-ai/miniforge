@@ -110,6 +110,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} edit-keeping-stat!
+  "Give FILE under DIR, a repository, other bytes of the same size and
+   its modification time back, after an index refresh recorded that time
+   and a second boundary passed, and return its text. Only its ctime then
+   shows the edit, and git may compare only whole seconds of that."
+  [dir file]
+  (let [f     (io/file dir file)
+        text  (slurp f)
+        mtime (- (System/currentTimeMillis) 100000)]
+    (.setLastModified f mtime)
+    (git! dir "update-index" "-q" "--refresh")
+    (Thread/sleep (- 1001 (mod (System/currentTimeMillis) 1000)))
+    (spit f (str/replace text #"." "x"))
+    (.setLastModified f mtime)
+    text))
+
 (defn- ^{:stratum 1} with-host-worktree
   "Call `f` with {:path :sha :capsule-dir} of a git repository holding one
    commit of src/a.clj and src/b.clj, and a capsule checkout holding the
@@ -229,7 +245,29 @@
           (git! path "update-ref" (str "refs/other/" sha) other)
           (is (= sha (impl-context/host-head path)))
           (with-redefs [impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" "refs/other/"})]
-            (is (nil? (impl-context/host-head path)))))))))
+            (is (nil? (impl-context/host-head path)))))
+        (testing "given a GIT_REPLACE_REF_BASE that does not end in / → none, though
+                  for-each-ref lists no ref under it"
+          (doseq [base ["refs/oth" ""]]
+            (with-redefs [impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" base})]
+              (is (= "" (git! path "for-each-ref" "--count=1" base)) base)
+              (is (nil? (impl-context/host-head path)) base))))))))
+
+(deftest ^{:stratum 2} test-a-link-kept-as-a-plain-file-gives-no-commit
+  (with-host-worktree
+    (fn [{:keys [path]}]
+      (let [link (io/file path "src" "link.clj")]
+        (Files/createSymbolicLink (.toPath link) (.toPath (io/file "a.clj")) (make-array FileAttribute 0))
+        (git! path "add" "src/link.clj")
+        (git! path "commit" "-q" "-m" "link")
+        (testing "given a tracked link on disk → its commit"
+          (is (= (git! path "rev-parse" "HEAD") (impl-context/host-head path))))
+        (testing "given core.symlinks=false and the link checked out as a plain file
+                  holding its target → none"
+          (git! path "config" "core.symlinks" "false")
+          (Files/delete (.toPath link))
+          (spit link "a.clj")
+          (is (nil? (impl-context/host-head path))))))))
 
 (deftest ^{:stratum 2} test-the-host-worktree-s-commit-is-read-from-git
   (with-host-worktree
@@ -246,6 +284,16 @@
         (is (nil? (impl-context/host-head path)))
         (.setExecutable (io/file path "src" "b.clj") false)
         (is (= sha (impl-context/host-head path))))
+      (testing "given core.trustctime=false or core.checkStat=minimal and an edit that
+                keeps the file's size and modification time → none, and its commit
+                again once undone"
+        (doseq [[k v] [["core.trustctime" "false"] ["core.checkStat" "minimal"]]]
+          (git! path "config" k v)
+          (let [text (edit-keeping-stat! path "src/b.clj")]
+            (is (nil? (impl-context/host-head path)) k)
+            (spit (io/file path "src" "b.clj") text))
+          (git! path "config" "--unset" k)
+          (is (= sha (impl-context/host-head path)) k)))
       (testing "given a tracked file changed after checkout → none"
         (spit (io/file path "src" "b.clj") "(ns b) ;; changed")
         (is (nil? (impl-context/host-head path))))
