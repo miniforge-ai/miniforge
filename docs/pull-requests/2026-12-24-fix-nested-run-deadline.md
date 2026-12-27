@@ -238,8 +238,10 @@ worktree has no keep-alive to bound.
 
 ### Bounds left on purpose
 
-1. A merge's host git runs the repository's hooks, as local mode does
-   by design. Only the time bound is added; the hooks are unchanged.
+1. A merge's host git keeps the options `run-git` gave it before this
+   PR, `pr-lifecycle/hooks-disabled-git-args`, which turn off the hooks
+   directory's hooks and the fsmonitor hook. Only the time bound is
+   added.
 2. A stop does not end a merge's git step; the deadline does.
 3. A nested run's own release, inside the DAG task's future, runs past
    the deadline: its capsule's stop and removal (up to 120 s each), its
