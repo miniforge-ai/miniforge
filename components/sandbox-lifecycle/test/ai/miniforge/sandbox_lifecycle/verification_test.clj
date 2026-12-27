@@ -25,6 +25,7 @@
    [ai.miniforge.sandbox-lifecycle.interface.acquisition :as acquisition]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as op]
    [ai.miniforge.sandbox-lifecycle.interface.verification :as verification]
+   [cheshire.core :as json]
    [clojure.test :refer [deftest is]])
   (:import
    (java.nio.file Files)
@@ -128,3 +129,28 @@
         (is (= {:ledger/revision 4} (op/progress-create! ports facts manual)))
         (is (anomaly/anomaly? (verification/record! ports facts attempt receipt :begin nil now)))
         (is (= 4 (:position (op/read! ports context :snapshot (constantly true)))))))))
+
+(deftest ^{:stratum 1} bind-a-ready-snapshot-to-the-entire-operation
+  (with-store
+    (fn [ports]
+      (let [{:keys [facts attempt receipt now proof] :as trial} (example (:stream context) :passed)
+            read! #(op/read! ports context % (constantly true))
+            encode #(.getBytes ^String (json/generate-string %) "UTF-8")
+            matches? #(verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode %1) (encode %2))]
+        (provision! ports trial)
+        (checkpoint! ports trial)
+        (let [pending (read! :snapshot)]
+          (is (= {:ledger/revision 7} (verification/record! ports facts attempt receipt :finish proof now)))
+          (let [view (read! :snapshot)
+                page (read! {:cursor nil})]
+            (is (matches? view page))
+            (doseq [bad [pending (assoc view :environmentId (str (random-uuid)))
+                         (assoc view :position 6) (assoc view :operationRevision 7)
+                         (assoc view :cursor "other") (assoc view :action "reset")]]
+              (is (not (matches? bad page))))
+            (doseq [path [[1 "payload" "decision"] [2 "payload" "attemptRef"] [3 "leaseGeneration"]
+                          [4 "environmentId"] [5 "payload" "checkId"] [5 "payload" "status"]
+                          [5 "payload" "verifierRef"] [5 "payload" "evidenceRef"] [6 "payload" "to"]]]
+              (is (not (matches? view (assoc-in page (into [:events] path) "other")))))
+            (doseq [i (range 1 7)]
+              (is (not (matches? view (assoc-in page [:events i "eventId"] (str (random-uuid)))))))))))))

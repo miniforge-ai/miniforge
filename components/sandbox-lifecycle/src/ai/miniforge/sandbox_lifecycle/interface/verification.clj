@@ -16,10 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.interface.verification
-  "API surface class 1. Journal the initial local orders verification."
+  "API surface class 1. Journal the initial local orders verification.
+   Check the API surface class 2 JSON replies for that operation."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.confirmation :as confirmation]
+   [ai.miniforge.sandbox-lifecycle.page :as page]
+   [ai.miniforge.sandbox-lifecycle.polling :as polling]
    [ai.miniforge.sandbox-lifecycle.settlement :as settlement]
    [ai.miniforge.sandbox-lifecycle.start :as start]
    [ai.miniforge.sandbox-lifecycle.verification :as verification])
@@ -29,6 +33,19 @@
 
 (def ^{:private true :stratum 0} translate
   (messages/create-translator "config/sandbox-lifecycle/messages/system.edn" :sandbox-lifecycle/messages))
+
+(defn ^{:stratum 0} confirmed?
+  "Supply bounded authenticated snapshot and first page bytes from the
+   same authorized local session. Confirm only the initial completed create.
+   This result grants no access and says nothing about current health."
+  [tenant operation limit snapshot-data page-data]
+  (boolean
+   (when (and (uuid? tenant) (uuid? operation) (pos-int? limit)
+              (bytes? page-data) (<= (alength ^bytes page-data) limit))
+     (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}
+           snapshot (polling/decode limit snapshot-data)]
+       (when (and snapshot (polling/snapshot? operation snapshot))
+         (confirmation/confirmed? scope snapshot (page/decode scope 0 page-data)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

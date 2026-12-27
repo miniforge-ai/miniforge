@@ -83,3 +83,9 @@
            (let [times (conj stamps (str now))
                  item (event check position (get times (dec position)))]
              (audit/save! db custody scope row item (view check position times)))))))))
+
+(defn ^{:stratum 2} completed? [scope facts attempt receipt proof projection events]
+  (let [stamps (mapv #(get % "recordedAt") events)
+        check (context scope facts attempt receipt proof)]
+    (and (= 7 (count events)) (= :passed (:status proof)) (settlement/ordered? stamps)
+         (consistent? check projection events stamps))))
