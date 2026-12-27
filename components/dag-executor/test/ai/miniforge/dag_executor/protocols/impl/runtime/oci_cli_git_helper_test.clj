@@ -31,7 +31,8 @@
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -96,6 +97,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} start-with
+  "Runs `git-helper/start!` for c1 in a1, the runtime steps stubbed:
+   `run` is (RUN), `git --version` (EXEC), and the removal (REMOVE).
+   Returns what it returned or threw, whether an interrupt was pending
+   after it (clearing it), and how many removals ran."
+  [{:keys [run exec remove]}]
+  (let [removals (atom 0)]
+    (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+                  oci-run/run-runtime-timed (fn [& _] (run))
+                  oci-ctr/exec-in-container (fn [& _] (exec))
+                  git-helper/remove!        (fn [_ _] (swap! removals inc) (remove))]
+      (let [[r thrown]   (try+ [(git-helper/start! descriptor helper-settings/default-settings helper digest 90000)]
+                               (catch Object _ [nil (:throwable &throw-context)]))
+            interrupted? (Thread/interrupted)]
+        {:result r :thrown thrown :interrupted? interrupted? :removals @removals}))))
+
 (defn- ^{:stratum 1} launch-with
   "Runs `git-helper/launch!` for c1 in a1 with PACKAGED settings, the
    runtime steps stubbed: `run` exits RUN-EXIT, `git --version` prints
@@ -149,7 +166,7 @@
         (is (= "ai.miniforge.launch-attempt=a1" (flag-value argv "--label")))
         (is (= ["--ipc=none"] (filter #(str/starts-with? % "--ipc") argv)))
         (is (every? (set argv) ["--read-only" "--cap-drop=ALL" "--security-opt=no-new-privileges"]))
-        (is (= (registry/flag kind :private-pid) (seq (filter #(str/starts-with? % "--pid") argv))))
+        (is (= (registry/flag kind :private-pid) (seq (filter #(or (= "--pid" %) (str/starts-with? % "--pid=")) argv))))
         (is (= (registry/flag kind :no-implicit-tmpfs) (seq (filter #(str/starts-with? % "--read-only-") argv))))
         (is (not-any? #{"-v" "--volume" "--mount" "--volumes-from" "--privileged"} argv))
         (is (str/starts-with? (flag-value argv "--tmpfs") "/tmp:rw,nosuid,nodev,noexec,size=768m,")))
@@ -209,6 +226,60 @@
         (is (= [:network [:remove "a1"] [:remove-network "c1-git-net"]] @calls))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-an-interrupt-during-the-launch-removes-the-helper-and-throws
+  (testing "given an interrupt during `git --version`, which the runtime command answers with exit 130, or one
+            that lands after every step passed → removed once, then InterruptedException with the interrupt set"
+    (doseq [[case exec-result] [["exit 130" (version-result "" 130)]
+                                ["after the steps" (version-result "git version 2.56.1\n" 0)]]]
+      (let [{:keys [result thrown interrupted? removals]}
+            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                         :exec   #(do (.interrupt (Thread/currentThread)) exec-result)
+                         :remove #(result/ok {:released? true})})]
+        (is (instance? InterruptedException thrown) case)
+        (is (str/includes? (str (ex-message thrown)) "c1-git") case)
+        (is (true? interrupted?) case)
+        (is (nil? result) case)
+        (is (= 1 removals) case)))))
+
+(deftest ^{:stratum 2} test-a-removal-that-does-not-finish-is-reported-with-the-launchs-own-failure
+  (testing "given a git older than the floor, and a removal that errs, leaves the container, or throws →
+            the launch's failure, carrying :git-helper/removal naming the container, network and attempt; one removal"
+    (doseq [[case remove k] [["errs" #(result/err :oci/remove-failed "boom") :result]
+                             ["leaves the container" #(result/ok {:released? false}) :result]
+                             ["throws" #(throw (ex-info "boom" {})) :thrown]]]
+      (let [{:keys [result removals]}
+            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                         :exec   (constantly (version-result "git version 2.43.7\n" 0))
+                         :remove remove})
+            removal (get-in result [:error :data :git-helper/removal])]
+        (is (= :git-helper/git-too-old (get-in result [:error :code])) case)
+        (is (= ["c1-git" "c1-git-net" "a1"] ((juxt :container :network :attempt) removal)) case)
+        (is (str/includes? (str (:message removal)) "c1-git") case)
+        (is (some? (get removal k)) case)
+        (is (= 1 removals) case))))
+  (testing "given a removal that finishes → the launch's failure alone"
+    (let [{:keys [result removals]}
+          (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                       :exec   (constantly (version-result "git version 2.43.7\n" 0))
+                       :remove #(result/ok {:released? true})})]
+      (is (= :git-helper/git-too-old (get-in result [:error :code])))
+      (is (not (contains? (get-in result [:error :data]) :git-helper/removal)))
+      (is (= 1 removals)))))
+
+(deftest ^{:stratum 2} test-a-launch-throw-is-kept-when-its-removal-fails-too
+  (testing "given a run that throws, and a removal that throws or errs → the run's exception, with the removal's
+            failure suppressed on it; one removal"
+    (doseq [[case remove] [["throws" #(throw (ex-info "removal boom" {}))]
+                           ["errs" #(result/err :oci/remove-failed "removal boom")]]]
+      (let [{:keys [thrown removals]}
+            (start-with {:run    #(throw (IllegalStateException. "run boom"))
+                         :exec   (constantly (version-result "" 0))
+                         :remove remove})]
+        (is (instance? IllegalStateException thrown) case)
+        (is (= "run boom" (ex-message thrown)) case)
+        (is (= 1 (count (.getSuppressed ^Throwable thrown))) case)
+        (is (= 1 removals) case)))))
 
 (deftest ^{:stratum 2} test-a-launch-starts-the-helper-and-checks-its-git
   (testing "given a git that checks bundles → network, run, version check; ok with the helper"

@@ -21,11 +21,10 @@
    It runs as a user other than the capsule's, on a network of its own
    (`network/create-network!`), with no mount, a pid namespace of its own,
    no ipc (no /dev/shm), and a read-only root with no implicit tmpfs, so
-   only /tmp is writable. It
-   carries the capsule's launch-attempt label and is removed by it
-   (`remove!`), so a container a failed `run` left goes too. Nothing
-   launches it yet: the first change that runs a command in it wires it
-   into acquire and release.
+   only /tmp is writable. It carries the capsule's launch-attempt label
+   and is removed by it (`remove!`), so a container a failed `run` left
+   goes too. Nothing launches it yet: the first change that runs a command
+   in it wires it into acquire and release.
 
    Its settings are `oci-cli.git-helper-settings`. At launch the helper's
    git must be at least `git-version/floors` :bundle-fsck, or the helper
@@ -47,7 +46,7 @@
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -107,6 +106,21 @@
       (network/remove-network! descriptor network attempt)
       removed)))
 
+(defn ^{:stratum 0} removal-problem
+  "nil when REMOVAL, the outcome of removing HELPER ({:value result} or
+   {:thrown throwable}), is a result with :released? true. Else what did
+   not finish: HELPER's container, network and attempt, a message, and
+   the removal's result or what it threw."
+  [helper {:keys [value thrown]}]
+  (when-not (get-in value [:data :released?])
+    (cond-> {:container (:container helper)
+             :network   (:network helper)
+             :attempt   (:attempt helper)
+             :message   (messages/t :oci/git-helper-removal-incomplete
+                                    {:name (:container helper) :network (:network helper)})}
+      thrown       (assoc :thrown (str thrown))
+      (nil? thrown) (assoc :result value))))
+
 (defn ^{:stratum 0} run-argv
   "The `run` argv that starts HELPER for runtime KIND from image DIGEST,
    with the capsule's keep-alive for TIME-LIMIT-MS
@@ -144,36 +158,49 @@
 
 (defn ^{:stratum 1} start!
   "Creates HELPER's network, starts its container (`run-argv`) and checks
-   its git (`version-refusal`). A failure, or a throw such as an interrupt,
-   removes what was made (`remove!`) out of reach of an interrupt, and is
-   returned or rethrown. Ok data: HELPER."
+   its git (`version-refusal`). Ok data: HELPER. Unless all three pass
+   with no interrupt pending, what was made is removed (`remove!`), once
+   and out of reach of an interrupt, and then a failure is returned, a
+   throw rethrown, and a pending interrupt (a runtime command answers one
+   with exit 130 and sets it again) thrown as InterruptedException. A
+   removal that does not finish (`removal-problem`) goes in the failure's
+   data as :git-helper/removal, or on the throw as a suppressed exception."
   [descriptor settings helper digest time-limit-ms]
-  (let [kind     (descriptor/kind descriptor)
-        removed! #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))]
-    (try+
-      (let [created (network/create-network! descriptor (:network helper)
-                                              (network/bridge-name-for (:attempt helper) network-role)
-                                              (:attempt helper))
-            run     (when (result/ok? created)
-                      (apply process/run-runtime-timed (:start-timeout-ms settings) descriptor
-                             (run-argv kind settings helper digest time-limit-ms)))
-            failure (cond
-                      (result/err? created) created
-                      (not (zero? (:exit run)))
-                      (result/err :git-helper/start-failed
-                                  (messages/t :oci/git-helper-start-failed
-                                              {:name (:container helper) :err (str/trim (str (:err run)))}))
-                      :else
-                      (version-refusal
-                       (container/exec-in-container descriptor (:container helper) ["git" "--version"]
-                                                    {:timeout-ms (:version-timeout-ms settings)}
-                                                    (System/nanoTime))))]
-        (if failure
-          (do (removed!) failure)
-          (result/ok helper)))
-      (catch Object _
-        (removed!)
-        (throw+)))))
+  (let [kind    (descriptor/kind descriptor)
+        outcome (try+
+                  (let [created (network/create-network! descriptor (:network helper)
+                                                          (network/bridge-name-for (:attempt helper) network-role)
+                                                          (:attempt helper))
+                        run     (when (result/ok? created)
+                                  (apply process/run-runtime-timed (:start-timeout-ms settings) descriptor
+                                         (run-argv kind settings helper digest time-limit-ms)))]
+                    {:value (cond
+                              (result/err? created) created
+                              (not (zero? (:exit run)))
+                              (result/err :git-helper/start-failed
+                                          (messages/t :oci/git-helper-start-failed
+                                                      {:name (:container helper) :err (str/trim (str (:err run)))}))
+                              :else
+                              (or (version-refusal
+                                   (container/exec-in-container descriptor (:container helper) ["git" "--version"]
+                                                                {:timeout-ms (:version-timeout-ms settings)}
+                                                                (System/nanoTime)))
+                                  (result/ok helper)))})
+                  (catch Object _ {:thrown (:throwable &throw-context)}))
+        thrown  (or (:thrown outcome)
+                    (when (.isInterrupted (Thread/currentThread))
+                      (InterruptedException. (messages/t :oci/git-helper-interrupted {:name (:container helper)}))))]
+    (if (and (nil? thrown) (result/ok? (:value outcome)))
+      (:value outcome)
+      (let [removal (try+ {:value (acquisition/without-interrupt #(remove! descriptor helper))}
+                          (catch Object _ {:thrown (:throwable &throw-context)}))
+            problem (removal-problem helper removal)]
+        (cond
+          (and thrown problem)
+          (throw (doto ^Throwable thrown (.addSuppressed (or (:thrown removal) (ex-info (:message problem) problem)))))
+          thrown  (throw thrown)
+          problem (assoc-in (:value outcome) [:error :data :git-helper/removal] problem)
+          :else   (:value outcome))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

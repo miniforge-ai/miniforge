@@ -64,6 +64,8 @@
   :oci/git-helper-image-not-local "The git helper image {image} has no local digest"
   :oci/git-helper-start-failed "Could not start the git helper container {name}: {err}"
   :oci/git-helper-git-too-old "The git helper image's git ({version}) is older than {floor}, which checking a bundle's objects needs"
+  :oci/git-helper-interrupted "Launching the git helper {name} was interrupted"
+  :oci/git-helper-removal-incomplete "The git helper container {name} or its network {network} may not have been removed"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"
   :oci/deadline-passed       "The run's deadline passed before its capsule launched, so no capsule was started"
   :oci/invalid-timeout       "A capsule's :resources/timeout-seconds must be a positive whole number of seconds, so no capsule was started"
