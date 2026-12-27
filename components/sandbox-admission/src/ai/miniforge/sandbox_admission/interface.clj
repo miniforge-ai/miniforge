@@ -143,6 +143,15 @@
     (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! start! observe!))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 1} recover-acquisition!
+  "Trusted controller recovery only. Supply the protected tenant, operation
+   and configured provider target. Use an independent read-only probe.
+   Never expose the receipt to a client or infer present access from it."
+  [ports locator probe!]
+  (if (m/validate [:tuple authority/Ports authority/Locator fn?] [ports locator probe!])
+    (with-store! ports #(dispatch/recover! (assoc ports :ledger %) locator probe!))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} reconcile-provision!
   "Ask a trusted independent observer for the original acquisition after a lost
    response. Only observed creation can resolve the effect. Missing evidence

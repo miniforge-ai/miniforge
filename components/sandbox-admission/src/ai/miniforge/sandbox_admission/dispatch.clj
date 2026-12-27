@@ -32,17 +32,22 @@
   (grant/with-admission! directory [(:effect/grant-id tx)]
     #(inspect! (partial provision/accept! ports tx run!))))
 
-(defn- ^{:stratum 0} reconcile-owned! [{:keys [ledger directory clock]} {:keys [grant-id operation-id]} probe!]
+(defn- ^{:stratum 0} reconcile-owned! [{:keys [ledger directory clock]} {:keys [grant-id operation-id tenant target]} probe!]
   (let [effects (str directory "/effects")]
     (anomaly/let-ok [row (registry/confirmed-read! ledger [:sandbox/root operation-id])
                      tx (effect/read-record effects operation-id)
                      proposal (:effect/proposal tx)
+                     recorded (:effect/grant-id tx)
                      now (clock)]
       (if (and (instance? Instant now) (= 1 (:ledger/revision row))
                (= :effect/provision (:effect/class tx))
                (= operation-id (:effect/id tx) (get-in proposal [:sandbox/intent :operation-id]))
-               (= grant-id (:effect/grant-id tx))
-               (= (:ledger/entry row) {:grant-id grant-id :proposal proposal})
+               (uuid? recorded)
+               (= (:ledger/entry row) {:grant-id recorded :proposal proposal})
+               (if grant-id
+                 (= grant-id recorded)
+                 (and (= tenant (:environment/tenant-id proposal) (get-in proposal [:sandbox/intent :actor :tenant]))
+                      (= target (:sandbox/target proposal))))
                (provision/bound-decision? tx))
         (anomaly/let-ok [settled (if (effect/terminal-states (:effect/state tx))
                                    tx
@@ -86,6 +91,18 @@
     #(reconcile-owned! ports prepared probe!)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} recover! [ports locator probe!]
+  (let [settled (reconcile! ports locator probe!)
+        id (:operation-id locator)]
+    (cond
+      (or (anomaly/anomaly? settled) (not= id (:effect/id settled)))
+      (registry/refusal :unavailable :unavailable)
+
+      (= :failed (:effect/state settled)) {:operation-id id :outcome :failed}
+      (acquisition/acquisition settled (:effect/observed settled))
+      {:operation-id id :outcome :acquired :observation (:effect/observed settled)}
+      :else (registry/refusal :unavailable :unavailable))))
 
 (defn ^{:stratum 2} commit! [ports prepared inspect! start! observe!]
   (let [{:keys [operation-id grant-id]} prepared]
