@@ -37,7 +37,7 @@
                  (cond
                    (map? v) (and (not (record? v)) (every? string? (keys v)))
                    (vector? v) true
-                   :else (or (string? v) (boolean? v) (int? v) (decimal? v)
+                   :else (or (nil? v) (string? v) (boolean? v) (int? v) (decimal? v)
                              (and (float? v) (Double/isFinite (double v))))))
                (tree-seq coll? #(if (map? %) (vals %) %) value))))
 

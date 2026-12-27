@@ -38,6 +38,9 @@
         (command/known? option) (recur (subvec args 1) option json? tag)
         :else nil))))
 
+(defn- ^{:stratum 0} after-io [result]
+  (if (.isInterrupted (Thread/currentThread)) {:outcome :interrupted} result))
+
 (defn- ^{:stratum 0} submit! [args input limit call!]
   (let [cmd (command/read-command args input limit)]
     (cond
@@ -56,7 +59,7 @@
                              {:outcome :configuration})
     (.isInterrupted (Thread/currentThread)) {:outcome :interrupted}
     (not (and (fn? call!) (pos-int? limit) (< limit Integer/MAX_VALUE))) {:outcome :configuration}
-    :else (submit! args input limit call!)))
+    :else (after-io (submit! args input limit call!))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -73,6 +76,6 @@
       (catch InterruptedException _
         (.interrupt (Thread/currentThread))
         (output/render translate {:outcome :interrupted}))
-      (catch Exception _ (output/render translate {:outcome :uncertain})))))
+      (catch Exception _ (output/render translate (after-io {:outcome :uncertain}))))))
 
 (comment (run! {} ["--help"] System/in))

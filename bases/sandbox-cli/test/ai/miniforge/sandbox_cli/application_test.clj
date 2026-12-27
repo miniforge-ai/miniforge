@@ -122,3 +122,25 @@
       (is (= [:inspect token] (last @seen)))
       (is (zero? (:exit (run ["--json" "--locale" "en-US" "clone" "--" token "--key" token]))))
       (is (= [:clone token token] (some-> @seen last pop))))))
+
+(deftest ^{:stratum 1} interruption-during-input-or-delivery
+  (doseq [reading? [true false]]
+    (let [calls (atom 0)
+          send! (fn [_]
+                  (swap! calls inc)
+                  (.interrupt (Thread/currentThread))
+                  {:outcome :accepted :value {"ok" true}})
+          in (if reading?
+               (proxy [java.io.InputStream] []
+                 (read [& _]
+                   (.interrupt (Thread/currentThread))
+                   (throw (IOException. "private"))))
+               (input))]
+      (try
+        (let [result (app/run! (assoc settings :call! send!) ["create" "--key" "K"] in)
+              interrupted? (Thread/interrupted)]
+          (is interrupted?)
+          (is (= (if reading? 0 1) @calls))
+          (is (= 130 (:exit result)))
+          (is (= "interrupted" (get-in (json/parse-string (:stdout result)) ["error" "code"]))))
+        (finally (Thread/interrupted))))))

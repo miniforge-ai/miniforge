@@ -83,3 +83,10 @@
     (is (= "resync" (get-in (json/parse-string (:stdout (output/render {:outcome :resync}))) ["error" "code"])))
     (doseq [code [:missing :refused :unauthenticated :invalid :unexpected]]
       (is (nil? (info (assoc recovery :outcome code)))))))
+
+(deftest ^{:stratum 0} preserve-null-optional-fields
+  (let [page {"environments" [] "nextCursor" nil}
+        result (output/render {:outcome :read :value page})]
+    (is (zero? (:exit result)))
+    (is (= page (get (json/parse-string (:stdout result)) "result")))
+    (is (= 1 (:exit (output/render {:outcome :read :value nil}))))))
