@@ -247,4 +247,52 @@
           (is (= "rwx------" (fs/posix->str (fs/posix-file-permissions (fs/path root "private")))))
           (is (= "key\n" (content root "private/key.txt"))))))))
 
+(deftest ^{:stratum 1} test-a-path-recorded-as-unreadable-is-kept-once-it-can-be-read
+  (testing "given a file that could not be read when it was recorded and can be now → the
+            restore leaves it, since nothing could write its state back, and names it"
+    (with-root
+      (fn [root]
+        (write! root "locked.txt" "locked\n")
+        (let [locked (fs/path root "locked.txt")]
+          (fs/set-posix-file-permissions locked "---------")
+          (try
+            (when-not (fs/readable? locked)
+              (let [before (sut/snapshot root ["locked.txt"])]
+                (fs/set-posix-file-permissions locked "rw-r--r--")
+                (is (= ["locked.txt"] (sut/restore! root before)))
+                (is (= "locked\n" (content root "locked.txt")))))
+            (finally (fs/set-posix-file-permissions locked "rw-r--r--"))))))))
+
+(deftest ^{:stratum 1} test-a-failed-read-is-recorded-as-unreadable-not-absent
+  (testing "given a file in a directory that cannot be searched → it is recorded as
+            unreadable, and is still there after a restore once the directory can be"
+    (with-root
+      (fn [root]
+        (write! root "closed/kept.txt" "kept\n")
+        (let [closed (fs/path root "closed")]
+          (fs/set-posix-file-permissions closed "rw-------")
+          (try
+            ;; A process that reads every file (root) cannot see the case.
+            (when-not (fs/readable? (fs/path root "closed/kept.txt"))
+              (let [before (sut/snapshot root ["closed/kept.txt"])]
+                (is (= {:kind :unreadable} (get before "closed/kept.txt")))
+                (fs/set-posix-file-permissions closed "rwxr-xr-x")
+                (is (= ["closed/kept.txt"] (sut/restore! root before)))
+                (fs/set-posix-file-permissions closed "rwxr-xr-x")
+                (is (= "kept\n" (content root "closed/kept.txt")))))
+            (finally (fs/set-posix-file-permissions closed "rwxr-xr-x")))))))
+  (testing "given a directory above a path whose own read fails → it and the path are
+            recorded as unreadable, not absent"
+    (with-root
+      (fn [root]
+        (write! root "closed/dir/file.txt" "inside\n")
+        (let [closed (fs/path root "closed")]
+          (fs/set-posix-file-permissions closed "rw-------")
+          (try
+            (when-not (fs/readable? (fs/path root "closed/dir"))
+              (let [before (sut/snapshot root ["closed/dir/file.txt"])]
+                (is (= [{:kind :unreadable} {:kind :unreadable}]
+                       [(get before "closed/dir") (get before "closed/dir/file.txt")]))))
+            (finally (fs/set-posix-file-permissions closed "rwxr-xr-x"))))))))
+
 (comment ::dag-landing-snapshot-test)

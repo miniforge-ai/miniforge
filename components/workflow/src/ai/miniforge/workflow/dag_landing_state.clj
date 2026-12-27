@@ -24,21 +24,27 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio ByteBuffer)
-   (java.nio.file StandardOpenOption)))
+   (java.nio.file Files LinkOption NoSuchFileException Path StandardOpenOption)
+   (java.nio.file.attribute BasicFileAttributes)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} kind-of
   "FILE's kind, read without following a link: :link, :file, :dir,
-   :other or :absent. It reads no file's bytes."
+   :other or :absent. It reads no file's bytes. Only a path that is not
+   there is :absent: a read that fails otherwise, as beneath a directory
+   that cannot be searched, throws its IOException."
   [file]
-  (let [no-follow {:nofollow-links true}]
-    (cond
-      (fs/sym-link? file)               :link
-      (fs/regular-file? file no-follow) :file
-      (fs/directory? file no-follow)    :dir
-      (fs/exists? file no-follow)       :other
-      :else                             :absent)))
+  (try+
+    (let [^BasicFileAttributes attrs (Files/readAttributes ^Path (fs/path file) BasicFileAttributes
+                                                           ^"[Ljava.nio.file.LinkOption;"
+                                                           (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))]
+      (cond
+        (.isSymbolicLink attrs) :link
+        (.isRegularFile attrs)  :file
+        (.isDirectory attrs)    :dir
+        :else                   :other))
+    (catch NoSuchFileException _ :absent)))
 
 (defn ^{:stratum 0} permissions-of
   "FILE's POSIX permissions, read without following a link; nil on
@@ -108,12 +114,14 @@
   "What PATH, relative to ROOT, holds now (`own-state`), read only through
    real directories: `{:kind :beyond-link}` when a directory above it in
    the checkout is a link, `{:kind :absent}` when one is missing or is
-   not a directory, and `{:kind :unreadable}` when a read fails."
+   not a directory, and `{:kind :unreadable}` when a read fails, its own
+   or one of a directory above it."
   [root path]
-  (case (blocking-ancestor root path)
-    :link {:kind :beyond-link}
-    nil   (try+ (own-state (fs/path root path))
-                (catch java.io.IOException _ {:kind :unreadable}))
-    {:kind :absent}))
+  (try+
+    (case (blocking-ancestor root path)
+      :link {:kind :beyond-link}
+      nil   (own-state (fs/path root path))
+      {:kind :absent})
+    (catch java.io.IOException _ {:kind :unreadable})))
 
 (comment ::dag-landing-state)

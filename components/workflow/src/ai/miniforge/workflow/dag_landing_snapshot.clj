@@ -32,14 +32,16 @@
 (defn ^{:stratum 0} clear!
   "Remove what PATH, under ROOT, holds now when it is not STATE: a file, a
    link (not its target), or an empty directory. Nothing beyond a link,
-   for a missing or unreadable path, or for a directory recorded as one,
-   which keeps its place and gets its permissions back (`permit!`). An
-   IOException, as for a directory with files in it, leaves the path as
-   it is."
+   for a missing or unreadable path, for a path recorded as unreadable,
+   whose state nothing can write back, or for a directory recorded as
+   one, which keeps its place and gets its permissions back (`permit!`).
+   An IOException, as for a directory with files in it, leaves the path
+   as it is."
   [root [path state]]
   (let [now (landing-state/path-state root path)]
     (when-not (or (= state now)
                   (#{:absent :beyond-link :unreadable} (:kind now))
+                  (= :unreadable (:kind state))
                   (= :dir (:kind state) (:kind now)))
       (try+ (fs/delete (fs/path root path))
             (catch java.io.IOException _ nil)))))
@@ -75,10 +77,10 @@
    is written, shallowest first, so its directories are back before it
    (`dag-landing-state/write-state!`). Then each directory gets its
    recorded permissions, deepest first, once what is under it is back
-   (`permit!`). Nothing is read or written through a link, and an
-   unreadable path is left as it is. Returns the paths that do not hold
-   their recorded state or could not be read, which may hold part of the
-   landing; empty when every one came back."
+   (`permit!`). Nothing is read or written through a link, and a path
+   unreadable now or when it was recorded is left as it is. Returns the
+   paths that do not hold their recorded state or could not be read,
+   which may hold part of the landing; empty when every one came back."
   [root snapshot]
   (let [deepest-first (sort-by (comp - landing-state/depth key) snapshot)]
     (run! #(clear! root %) deepest-first)
