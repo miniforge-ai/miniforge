@@ -1,0 +1,67 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox.operations-integration-test
+  (:require
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-http.operations :as operations]
+   [ai.miniforge.sandbox.service-fixtures :refer [command context permissions principal tenant]]
+   [clojure.test :refer [deftest is]])
+  (:import
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)
+   (java.time Instant)
+   (java.util.concurrent Semaphore)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} exercise! [test!]
+  (let [root (.toFile (Files/createTempDirectory "operations-" (make-array FileAttribute 0)))]
+    (try
+      (let [directory (str root "/journal")
+            open #(ledger/file-ledger (str root "/admission"))
+            db {:expected (store/store-identity! (open) true) :gate (Semaphore. Integer/MAX_VALUE)}
+            journal {:directory directory :gate (Semaphore. Integer/MAX_VALUE)
+                     :expected (store/store-identity! (ledger/file-ledger directory) true)
+                     :custody (signing/memory-custody)}
+            settings {:epoch "installation" :context context :allow? (constantly true)
+                      :clock (constantly (Instant/parse "2026-01-01T00:00:00Z")) :journal journal
+                      :owner {:identity/caller "operator" :identity/principal principal
+                              :identity/tenant {:tenant/id tenant}}}]
+        (test! (fn [ports request] (operations/perform! (assoc ports :db (assoc db :ledger (open))) request))
+               settings #(store/entries (open))))
+      (finally (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} refuse-before-admission
+  (exercise!
+   (fn [call! settings records]
+     (is (= {:status 401} (call! settings (assoc command :principal (random-uuid)))))
+     (doseq [bad [(assoc-in settings [:owner :identity/caller] "other")
+                  (assoc-in settings [:owner :identity/principal :principal/id] (random-uuid))
+                  (assoc-in settings [:owner :identity/tenant :tenant/id] (random-uuid))]]
+       (is (= {:status 401} (call! bad command))))
+     (is (= {:status 503} (call! (dissoc settings :allow?) command)))
+     (is (= {:status 503} (call! (dissoc settings :epoch) command)))
+     (is (= {:status 404} (call! (assoc-in settings [:context :snapshot] (permissions [])) command)))
+     (is (= {:status 400} (call! settings (assoc command :read {}))))
+     (doseq [path [[:mutation :actor] [:mutation :body "grant"] [:mutation :body "arguments" "tenant"]]]
+       (is (= {:status 400} (call! settings (assoc-in command path "extra")))))
+     (is (empty? (records))))))
