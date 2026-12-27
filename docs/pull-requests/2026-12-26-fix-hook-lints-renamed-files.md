@@ -38,7 +38,8 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
 3. `tasks/fmt.clj`, `md-staged`: it restaged every Markdown file it formatted with `git add`, which also staged
    changes left unstaged. Listing renames as well would have done that to a renamed, partly staged file too. It
    now splits the files by `staged/unstaged`. A fully staged file is wrapped, fixed and restaged (`fix-md!`), by
-   its literal path (`:(literal)`), so a name such as `draft*.md` restages that file alone. A partly staged one is
+   its literal path (`:(literal)`), so a name such as `draft*.md` restages that file alone. `markdownlint --fix`
+   gets the files after `--`, so a renamed `--draft.md` is a path, not an option. A partly staged one is
    only checked (`check-md-only!`): its staged content, `git cat-file blob :0:<path>`, is copied under its own
    path into a temporary directory with the repository's `.markdownlintignore` and lint config (`staged-copy!`),
    and `markdownlint` runs there. The check reads what the commit holds, not the working tree, with the same
@@ -67,10 +68,13 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    makes the step exit 1 with nothing more staged. The same finding in a partly staged file under an ignored
    directory passes, and so does a clean, partly staged `1:notes.md`.
 4. `test-a-fixed-file-is-restaged-by-its-literal-path`: a fully staged `draft*.md` is restaged, and
-   `draft-notes.md`'s unstaged edit stays unstaged.
+   `draft-notes.md`'s unstaged edit stays unstaged. `test-a-fixed-file-named-like-an-option-is-passed-as-a-path`:
+   a fully staged rename to `--draft.md` reaches `markdownlint --fix` after `--`. The stub, like markdownlint,
+   refuses an option it does not know.
 5. Run by hand with markdownlint-cli 0.47.0 in a scratch repository: a partly staged file with a staged MD009
    finding fails the commit and shows the finding, and the same finding in an ignored directory passes with no
-   output.
+   output. `markdownlint --fix --draft.md` fails with `unknown option`, and `markdownlint --fix -- --draft.md`
+   exits 0.
 6. Mutants, each failing those tests:
    1. Every file fixed and restaged: 3 failures.
    2. A finding that does not fail the commit: 1.
@@ -79,6 +83,7 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    5. The ignore list not copied: 1.
    6. The restage given a plain pathspec: 2.
    7. The staged content read as `git show :<path>`: 1, on `1:notes.md`.
+   8. `markdownlint --fix` given the files with no `--`: 3.
 7. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 

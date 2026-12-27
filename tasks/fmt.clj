@@ -38,7 +38,7 @@
   (doseq [f files]
     (when (fmt-wrap/wrap-md-file! f)
       (println "  ↳ wrapped long lines in" f)))
-  (let [{:keys [exit]} (apply p/sh "markdownlint" "--fix" files)]
+  (let [{:keys [exit]} (apply p/sh "markdownlint" "--fix" "--" files)]
     (when-not (zero? exit)
       (System/exit exit)))
   (doseq [f files]

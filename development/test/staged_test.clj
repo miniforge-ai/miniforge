@@ -53,17 +53,24 @@
 
 (defn ^{:stratum 0} ^:private stub-markdownlint!
   "An executable `markdownlint` in DIR that appends each call's arguments,
-   a line a call, to LOG. A `--fix` call exits 0. Any other call lints the
-   paths after its `--` in the directory it runs in: it exits 2 when that
-   directory has no .markdownlint.jsonc, skips a path that starts with a
-   line of its .markdownlintignore, and exits 1 for a file that holds the
-   line BAD."
+   a line a call, to LOG. Like markdownlint, it reads its options up to
+   `--` and refuses one it does not know, `--fix` aside, with exit 1. A
+   `--fix` call then exits 0. Any other call lints the paths after the
+   options in the directory it runs in: it exits 2 when that directory has
+   no .markdownlint.jsonc, skips a path that starts with a line of its
+   .markdownlintignore, and exits 1 for a file that holds the line BAD."
   [dir log]
   (let [f (io/file dir "markdownlint")]
     (spit f (str "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" log "'\n"
-                 "[ \"$1\" = --fix ] && exit 0\n"
+                 "fix=\n"
+                 "while [ $# -gt 0 ]; do case \"$1\" in\n"
+                 "  --fix) fix=1; shift;;\n"
+                 "  --) shift; break;;\n"
+                 "  -*) echo \"error: unknown option '$1'\" >&2; exit 1;;\n"
+                 "  *) break;;\n"
+                 "esac; done\n"
+                 "[ -n \"$fix\" ] && exit 0\n"
                  "[ -f .markdownlint.jsonc ] || exit 2\n"
-                 "shift\n"
                  "for f in \"$@\"; do\n"
                  "  skip=\n"
                  "  while IFS= read -r p; do [ -n \"$p\" ] && case \"$f\" in \"$p\"*) skip=1;; esac; done < .markdownlintignore\n"
@@ -177,7 +184,7 @@
           (is (zero? exit) err))
         (is (= "# Part\n\nstaged\n" (:out (git! repo cfg "show" ":part.md"))))
         (is (= #{"part.md"} (listed-at repo cfg "(staged/unstaged)")))
-        (is (= #{"-- part.md" "--fix whole.md"} (set (str/split-lines (slurp log)))))
+        (is (= #{"-- part.md" "--fix -- whole.md"} (set (str/split-lines (slurp log)))))
         (testing "and a finding in its staged content that the unstaged edit removes → the commit fails, and nothing more is staged"
           (spit (io/file repo "part.md") "# Part\n\nBAD\n")
           (git! repo cfg "add" "part.md")
@@ -230,6 +237,29 @@
           (is (zero? exit) err))
         (is (= #{"draft*.md"} (listed-at repo cfg "(staged/files)")))
         (is (= #{"draft-notes.md"} (listed-at repo cfg "(staged/unstaged)")))
+        (finally (delete-tree! tmp))))))
+
+(deftest ^{:stratum 2} test-a-fixed-file-named-like-an-option-is-passed-as-a-path
+  (testing "given a fully staged rename to a name that starts with -- → markdownlint gets it after --, and the step passes"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-md-dash" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          bin  (io/file tmp "bin")
+          log  (io/file tmp "markdownlint.log")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs bin)
+        (stub-markdownlint! bin log)
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "draft.md") "# Draft\n\nfirst\n")
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (git! repo cfg "mv" "--" "draft.md" "--draft.md")
+        (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
+          (is (zero? exit) err))
+        (is (= ["--fix -- --draft.md"] (str/split-lines (slurp log))))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
