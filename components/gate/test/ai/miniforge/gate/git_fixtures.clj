@@ -105,6 +105,10 @@
    leaves unchanged."
   "(ns old)\n")
 
+(def ^{:stratum 0} linked-paths
+  "The links and the hard-linked file `linked-attempt` adds, sorted."
+  ["src/alias.clj" "src/hard.clj" "src/outside.clj"])
+
 (defn ^{:stratum 0} contents
   "The text of PATH in the worktree DIR."
   [dir path]

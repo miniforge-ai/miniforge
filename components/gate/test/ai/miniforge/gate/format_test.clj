@@ -20,8 +20,8 @@
    a stand-in sh script that rewrites each file it is given."
   (:require
    [ai.miniforge.gate.git-fixtures :as git-fixture
-    :refer [attempt contents failing-find-env host-ctx linked-attempt old-text outside-text
-            undecodable-attempt]]
+    :refer [attempt contents failing-find-env host-ctx linked-attempt linked-paths old-text
+            outside-text undecodable-attempt]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.gate.lint.command :as command]
    [clojure.java.shell :as shell]
@@ -149,11 +149,13 @@
 
 (deftest ^{:stratum 2} test-a-formatter-is-given-no-linked-path
   (doseq [[where ctx-of] [["on the host" host-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
-    (let [[dir base outside] (linked-attempt (config-edn rewrite))]
+    (let [[dir base outside] (linked-attempt (config-edn rewrite))
+          result             (check dir base (ctx-of dir))]
       (testing (str "given changed symbolic and hard links to a file outside the checkout, a link to an "
                     "unchanged one, and a src/old.clj<CR> beside an unchanged src/old.clj, " where
-                    " → only the changed, singly linked regular files are rewritten")
-        (is (true? (:passed? (check dir base (ctx-of dir)))))
+                    " → only the changed, singly linked regular files are rewritten, and a warning names the links")
+        (is (true? (:passed? result)))
+        (is (= linked-paths (-> result :warnings first :files)))
         (is (= "formatted\n" (contents dir "src/a.clj")))
         (is (= "(ns cr)\n" (contents dir "src/old.clj\r")))
         (is (= outside-text (slurp outside)))

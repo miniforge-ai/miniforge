@@ -323,6 +323,10 @@
   :format/invalid
   "{path} at the task's base commit declares :format/formatters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
 
+  ;; Format gate — changed paths no formatter may be given, since a formatter rewrites what it is given
+  :format/left-out
+  "No formatter was given these changed files, so they stay as written: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged."
+
   ;; Format gate — git could not list the files the change touches
   :format/no-changes
   "The files this change touches could not be listed, or not checked for links, so the repository's declared formatters cannot run on them."
