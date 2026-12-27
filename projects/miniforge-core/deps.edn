@@ -28,6 +28,7 @@
         ai.miniforge/redaction {:local/root "../../components/redaction"}
         ai.miniforge/logging {:local/root "../../components/logging"}
         ai.miniforge/llm {:local/root "../../components/llm"}
+        ai.miniforge/model-gateway {:local/root "../../components/model-gateway"}
         ai.miniforge/tool {:local/root "../../components/tool"}
         ai.miniforge/artifact {:local/root "../../components/artifact"}
         ai.miniforge/agent {:local/root "../../components/agent"}

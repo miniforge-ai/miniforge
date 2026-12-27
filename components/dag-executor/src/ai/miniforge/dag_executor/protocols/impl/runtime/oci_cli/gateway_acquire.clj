@@ -1,0 +1,165 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-management platform
+;; Author: Christopher Lester
+;; Line: christopher@miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire
+  "The model gateway of one OCI acquisition (N11-delta-2 §5.8.9), for a
+   launch whose env-config names `:model-gateway/backend`: the refusals
+   that come before anything exists, the env-config the security gate
+   checks, the sidecar's start before the capsule, the capsule's attach to
+   the gateway network, and the sidecar's release after the capsule.
+
+   `gateways` is the executor's atom of container name -> `start!` record.
+   The record is put there as soon as the sidecar starts, before the
+   capsule is created, so a release by environment id, the timeout's
+   included, finds it. Only the token and the credential names travel: the
+   value stays in `resolve-gateway`'s :value, which reaches the sidecar
+   alone. A launch without the key gets no gateway and no change."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [default-acquisition-timeout-ms]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.model-gateway.interface :as model-gateway]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} runtime-no-proxy
+  "The runtime CLI's own NO_PROXY and no_proxy, {name value}, from
+   `process-env`: what the runtime passes into the capsule when the plan
+   sets neither (`launch/build-launch-plan`)."
+  [process-env]
+  (into {} (for [n ["NO_PROXY" "no_proxy"] :let [v (get process-env n)] :when v] [n v])))
+
+(defn ^{:stratum 0} image-wait-ms
+  "How long the gateway image build may hold the acquisition: its timeout,
+   or `default-acquisition-timeout-ms` when env-config disables it."
+  [env-config]
+  (let [ms (get env-config :acquisition-timeout-ms default-acquisition-timeout-ms)]
+    (if (and ms (pos? ms)) ms default-acquisition-timeout-ms)))
+
+(defn ^{:stratum 0} merged-release
+  "The release result of a capsule (`capsule`) whose gateway's release gave
+   `gateway`, nil when it had none. Both released: the capsule's data with
+   the gateway's evidence entry. A failed sidecar release is the result,
+   its data holding the entry. A failed capsule release stays the result,
+   with the gateway's outcome under `[:error :data :model-gateway]`."
+  [capsule gateway]
+  (cond
+    (nil? gateway)               capsule
+    (not (result/ok? capsule))   (assoc-in capsule [:error :data :model-gateway]
+                                           (if (result/ok? gateway) (:data gateway) (:error gateway)))
+    (result/ok? gateway)         (result/ok (merge (:data capsule) (dissoc (:data gateway) :released?)))
+    :else                        gateway))
+
+(defn ^{:stratum 0} start!
+  "Starts `launch`'s sidecar (`sidecar/start!`), the image build bounded by
+   `image-wait-ms`, and records it in `gateways` under the capsule's name
+   before the capsule exists. Ok nil without a launch."
+  [descriptor gateways launch image-wait-ms]
+  (if-not launch
+    (result/ok nil)
+    (let [r (sidecar/start! descriptor (assoc launch :image-wait-ms image-wait-ms))]
+      (when (result/ok? r) (swap! gateways assoc (:container-name launch) (:data r)))
+      r)))
+
+(defn ^{:stratum 0} attach!
+  "Attaches the capsule `container-name` to each network its gateway's
+   record names for it (`:capsule-attach`, §5.8.2), after `create`, on the
+   runtime's default network. Ok with no gateway; else the first failure."
+  [descriptor gateways container-name]
+  (reduce (fn [ok net]
+            (let [r (network/connect! descriptor net container-name)]
+              (if (result/ok? r) ok (reduced r))))
+          (result/ok nil)
+          (get-in (some-> gateways deref) [container-name :capsule-attach])))
+
+(defn ^{:stratum 0} release!
+  "Releases the gateway recorded for `container-name`, after its capsule
+   (`sidecar/release!`), and forgets the record once the sidecar is
+   released, so a failed release can be retried. `attempt`, when not nil,
+   limits it to that launch's gateway, so a failed acquire never releases
+   the gateway of another acquisition that holds the same name. nil when
+   none is recorded."
+  [descriptor gateways container-name attempt]
+  (when-let [record (some-> gateways deref (get container-name))]
+    (when (or (nil? attempt) (= attempt (:attempt record)))
+      (let [r (sidecar/release! descriptor record)]
+        (when (result/ok? r)
+          (swap! gateways #(if (= record (get % container-name)) (dissoc % container-name) %)))
+        r))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} gateway-env-config
+  "env-config with the keys `launch/build-launch-plan` reads for a launch
+   whose gateway serves the credential (§5.8.3): every credential name
+   the backend reads, the capsule's gateway URL and token, the gateway's
+   host name, the runtime's NO_PROXY, and the declared provider
+   selectors. Its :env loses every credential name the backend reads, so
+   the env-config the gate, the capsule and the record see carries no
+   credential value, whichever env the value came from."
+  [env-config {:keys [resolved sidecar token]} process-env]
+  (assoc env-config
+         :env                            (apply dissoc (normalize-env (get env-config :env {}))
+                                                (:credential-names resolved))
+         :model-gateway/credential-names (:credential-names resolved)
+         :model-gateway/capsule-env      (gateway/capsule-env resolved sidecar token)
+         :model-gateway/no-proxy         [sidecar]
+         :model-gateway/runtime-no-proxy (runtime-no-proxy process-env)
+         :model-gateway/provider-env     (get-in resolved [:declaration :provider-env])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} prepare
+  "What the acquisition of capsule `container-name`, launch `attempt`,
+   needs for env-config's :model-gateway/backend, before anything exists.
+   Without the key: ok `{:env-config env-config}`, unchanged. With it: ok
+   `{:env-config e :launch l}`, `e` the env-config the security gate
+   checks (`gateway-env-config`) and `l` what `start!` takes, with a new
+   token; or the first refusal: an executor that keeps no gateway records,
+   `resolve-gateway`'s, the profile's capabilities, then its topology.
+   `process-env` is miniforge's own env."
+  [descriptor gateways container-name attempt env-config process-env]
+  (if-let [backend (:model-gateway/backend env-config)]
+    (let [profile  (topology/launch-profile env-config)
+          store    (if gateways
+                     (result/ok nil)
+                     (result/err :egress/gateway-unrecorded
+                                 (messages/t :gateway/unrecorded {:backend backend})
+                                 {:backend backend}))
+          resolved (gateway/resolve-gateway backend (get-in llm/backends [backend :gateway])
+                                            (llm/backend-credential-env backend) env-config process-env)
+          caps     (topology/check-capabilities descriptor profile)
+          topo     (topology/topology profile container-name attempt backend)]
+      (or (first (remove result/ok? [store resolved caps topo]))
+          (let [token   (gateway/new-token)
+                sidecar (gateway/sidecar-name-for container-name)]
+            (result/ok {:env-config (gateway-env-config env-config
+                                                        {:resolved (:data resolved) :sidecar sidecar :token token}
+                                                        process-env)
+                        :launch     {:attempt        attempt
+                                     :container-name container-name
+                                     :topology       (:data topo)
+                                     :resolved       (:data resolved)
+                                     :token          token
+                                     :program-files  model-gateway/program-files}}))))
+    (result/ok {:env-config env-config})))

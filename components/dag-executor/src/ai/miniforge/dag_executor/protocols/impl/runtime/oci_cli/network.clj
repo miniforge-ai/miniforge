@@ -163,6 +163,20 @@
     (when (zero? (:exit r))
       (vec (remove str/blank? (str/split (get r :out "") #"\s+"))))))
 
+(defn ^{:stratum 0} connect!
+  "Attaches the container `container` to `network`: the capsule joins its
+   gateway network after `run`, on the runtime's default network
+   (§5.8.2). The argv is the same for every runtime that advertises
+   `:network-attach`, which `gateway-topology/check-capabilities` checks."
+  [descriptor network container]
+  (let [r (run-runtime-timed default-release-timeout-ms descriptor "network" "connect" network container)]
+    (if (zero? (:exit r))
+      (result/ok {:network network})
+      (result/err :egress/network-attach-failed
+                  (messages/t :network/attach-failed
+                              {:network network :container container :err (str/trim (get r :err ""))})
+                  {:network network :container container}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} at-least?
