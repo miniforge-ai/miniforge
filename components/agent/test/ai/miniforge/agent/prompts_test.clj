@@ -121,6 +121,20 @@
   "Reviewer text keeping upward calls and the layer budget blocking."
   #"In any Clojure\s+file, still block on a def that calls a def in a higher layer of the\s+same file, and on a file with more than three layers")
 
+(def ^{:stratum 0} producer-shape-for-inputs
+  "Implementer text requiring the shape the producing code writes, found
+   within the reads the Turn Budget allows."
+  #"use the exact key, nesting and value shape that code writes\. Find it in\s+the 'Existing Files' section, or read it as one of the reads your Turn\s+Budget allows")
+
+(def ^{:stratum 0} read-with-no-writer-blocks
+  "Reviewer text making a read that nothing outside tests writes a blocking
+   issue, for data the repository produces."
+  #"If nothing outside tests writes it, or the writer\s+uses another key, nesting or shape, the new code never runs outside its\s+tests\. That is `:blocking` even when the tests pass")
+
+(def ^{:stratum 0} outside-input-exempt
+  "Reviewer text keeping input from outside the repository out of the check."
+  #"Input from outside\s+the repository, such as user config or an external API, has no writer\s+here, so this check does not apply to it")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -215,6 +229,15 @@
   (testing "given the reviewer prompt → an uncited exemption claim is a blocking issue"
     (is (re-find uncited-exemption-blocks
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-prompts-trace-a-read-to-its-writer
+  (testing "given the implementer prompt → it uses the shape the producing code writes, in the code and in test inputs"
+    (is (re-find producer-shape-for-inputs
+                 (:prompt/system (prompts/load-prompt-data :implementer)))))
+  (testing "given the reviewer prompt → a read of repository data that nothing outside tests writes is a blocking issue, and outside input is exempt"
+    (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
+      (is (re-find read-with-no-writer-blocks system))
+      (is (re-find outside-input-exempt system)))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
   (testing "given the reviewer prompt → only :blocking issues block, a :blocking issue blocks an approval, and no rule lets warnings block"
