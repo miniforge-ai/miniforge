@@ -21,7 +21,8 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-http.operations :as operations]
-   [ai.miniforge.sandbox.service-fixtures :refer [command context permissions principal tenant]]
+   [ai.miniforge.sandbox.service-fixtures :refer [actor command context permissions principal tenant]]
+   [ai.miniforge.sandbox-lifecycle.interface.operation :as operation]
    [clojure.test :refer [deftest is]])
   (:import
    (java.nio.file Files)
@@ -65,3 +66,43 @@
      (doseq [path [[:mutation :actor] [:mutation :body "grant"] [:mutation :body "arguments" "tenant"]]]
        (is (= {:status 400} (call! settings (assoc-in command path "extra")))))
      (is (empty? (records))))))
+
+(deftest ^{:stratum 1} recover-after-admission-and-fence-replay
+  (exercise!
+   (fn [call! settings records]
+     (is (= {:status 503} (call! (assoc-in settings [:journal :gate] (Semaphore. 0)) command)))
+     (is (= 2 (count (records))))
+     (let [reader (-> settings (assoc-in [:context :session] (random-uuid))
+                      (assoc-in [:context :snapshot] (permissions [:sandbox/read])))
+           hidden (assoc-in settings [:context :snapshot] (permissions []))
+           accepted (call! reader command)
+           id (:operation-id accepted)
+           path (str "/v1/operations/" id)
+           status {:principal actor :read {:path path :version "1.0"}}
+           events (assoc-in status [:read :path] (str path "/events"))
+           changed (assoc-in command [:mutation :body "arguments" "planRef"] "different")
+           snapshot (:projection (call! reader status))
+           next-page (assoc-in events [:read :cursor] (:cursor snapshot))]
+       (is (uuid? id))
+       (is (= {:status 202 :operation-id id} accepted))
+       (is (= accepted (call! settings command)))
+       (is (= {:status 409} (call! reader changed)))
+       (doseq [request [changed command status events next-page]]
+         (is (= {:status 404} (call! hidden request))))
+       (is (= [1 (str id) "admitted" false] ((juxt :position :operationId :state :cancellable) snapshot)))
+       (is (= ["sandbox.requested"] (mapv #(get % "type") (get-in (call! reader events) [:projection :events]))))
+       (is (= [] (get-in (call! reader next-page) [:projection :events])))
+       (is (= {:status 503} (call! (assoc-in reader [:journal :gate] (Semaphore. 0)) status)))
+       (is (= {:status 400} (call! reader (assoc-in status [:read :grant] true))))
+       (is (= {:status 400} (call! reader (assoc-in status [:read :cursor] (:cursor snapshot)))))
+       (doseq [other [settings (assoc reader :epoch "other") (assoc-in reader [:context :snapshot :revision] 2)]]
+         (is (= {:status 400} (call! other next-page))))
+       (doseq [[field request] [["eventId" events] [:nextCursor events] [:cursor status]]]
+         (is (= {:status 404} (call! (assoc reader :allow? #(not (contains? % field))) request))))
+       (let [stream {"tenantId" (str tenant) "operationId" (str id) "version" "1.0"}]
+         (is (= {:ledger/revision 2}
+                (operation/expire! (:journal settings) stream (Instant/parse "2027-01-02T00:00:00Z")
+                                   {:terminal? true :reconciling? false :hold? false}))))
+       (is (= {:status 410 :oldest 2} (call! reader events)))
+       (is (= accepted (call! reader command)))
+       (is (= 2 (count (records))))))))
