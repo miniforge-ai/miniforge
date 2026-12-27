@@ -38,7 +38,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} existing! [db k context request {:ledger/keys [entry] :as row}]
-  (if (and (not (anomaly/anomaly? row)) (access/readable? context entry) (= k (intent/key-for context (:request entry))))
+  (if (and (= 1 (:ledger/revision row)) (not (anomaly/anomaly? row))
+           (access/readable? context entry) (= k (intent/key-for context (:request entry))))
     (cond
       (not= row (store/confirm-entry! db k row)) (refusal :unavailable :unavailable)
       (= request (:request entry)) (select-keys entry [:operation-id])

@@ -24,6 +24,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
    [ai.miniforge.sandbox-admission.intent :as intent]
+   [ai.miniforge.sandbox-admission.lookup :as lookup]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
    [ai.miniforge.sandbox-admission.delegation :as delegation]
@@ -32,7 +33,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
+(def ^{:private true :stratum 0} valid?
+  ;; A sorted map with foreign keys can throw during a keyword lookup.
+  (let [valid (m/validator [:tuple intent/Context intent/Request])]
+    (fn [value] (try (valid value) (catch ClassCastException _ false)))))
+
+(def ^{:private true :stratum 0} context?
+  (let [valid (m/validator intent/Context)]
+    (fn [value] (try (valid value) (catch ClassCastException _ false)))))
 
 (defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
   (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
@@ -53,6 +61,13 @@
     (delegation/allocation context root child now)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} readable-create?
+  "Recheck operation read access for the current authenticated principal.
+   Hold the scope fence through delivery. Authorize event contents separately."
+  [db context id]
+  (and (uuid? id) (context? context)
+       (true? (with-store! db #(lookup/visible? % context id)))))
 
 (defn ^{:stratum 1} check-execution!
   "Confirm the same live reservation at handoff. Hold the authority and
@@ -93,6 +108,14 @@
   "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."
   [db basis request]
   (change-reservation! db basis request false))
+
+(defn ^{:stratum 2} accept-create!
+  "Record the request and confirm its lookup before returning the ID.
+   Hold authority stable and retry with the same intent after uncertainty.
+   This establishes neither an audit record nor permission to launch."
+  [db context request]
+  (anomaly/let-ok [result (record-create! db context request)]
+    (with-store! db #(lookup/publish! % context request result))))
 
 (defn ^{:stratum 2} settle!
   "Release only slots after independently confirmed termination. Keep count and spend charged."
