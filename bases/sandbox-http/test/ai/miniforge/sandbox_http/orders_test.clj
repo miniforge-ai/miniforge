@@ -113,6 +113,14 @@
           interrupted? (Thread/interrupted)]
       (is interrupted?)
       (is (nil? answer)))
+    (let [valid (reply "{\"revision\":2}")
+          finish! (fn [_] (.interrupt (Thread/currentThread)) valid)
+          [answer flagged?] (try
+                              [(orders/request! (assoc (installation) :exec! finish!) :reset {:revision 1})
+                               (.isInterrupted (Thread/currentThread))]
+                              (finally (Thread/interrupted)))]
+      (is (nil? answer))
+      (is flagged?))
     (let [answer (try
                    (.interrupt (Thread/currentThread))
                    (run! (fn [_] (swap! calls inc)))
