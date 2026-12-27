@@ -80,7 +80,7 @@
   <rect class="ig" x="976" y="100" width="440" height="160" rx="8"/>
   <text class="h" x="988" y="122">LLM backends (llm/backends.edn)</text>
   <text class="m" x="988" y="142">CLI (babashka.process shell): claude · codex ·</text>
-  <text class="m" x="988" y="158">  cursor ("agent") · opencode      [streaming]</text>
+  <text class="m" x="988" y="158">  opencode      [streaming]</text>
   <text class="m" x="988" y="174">HTTP: anthropic-api · openai-api · gemini-api ·</text>
   <text class="m" x="988" y="190">  openai-compat (LM Studio) · ollama   [no streaming]</text>
   <text class="m" x="988" y="206">echo (test)</text>

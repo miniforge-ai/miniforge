@@ -25,7 +25,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} authority-for [options]
-  (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds])))
+  (model/hosted-authority (fixture/authority-options options)))
 
 (defn- ^{:stratum 0} candidate [binding]
   {:checkpoint/source binding

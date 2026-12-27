@@ -6,6 +6,9 @@
    ships, and an owner's. Project tests, not component tests: the suite
    syncs files to disk, which takes longer than a component test may."
   (:require
+   [ai.miniforge.hosting-target.cluster-checks :as cluster-checks]
+   [ai.miniforge.hosting-target.cluster-stand-ins :as stand-ins]
+   [ai.miniforge.hosting-target.local :as local]
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.owner :as owner]
    [ai.miniforge.hosting-target.runs :as runs]
@@ -63,6 +66,25 @@
                               "unconfirmed-revocation-is-uncertain" "issue-refused-to-others"}}
              (runs/statuses result "image-registry"))))))
 
+(deftest ^{:stratum 0} what-each-run-of-the-cluster-found-is-reported-test
+  (testing "given suites that pass at each isolation level → the report holds each check, passed, with its runs"
+    (let [target (runs/target {:cluster [`local/cluster stand-ins/cluster]})
+          {:keys [rows] :as result} (stand-ins/call-with (stand-ins/answers) {} #(runs/run-text target))]
+      (is (= {:status/pass (set (map name cluster-checks/checks))} (runs/statuses result "cluster")))
+      (is (= #{:isolation/shared-kernel :isolation/dedicated-kernel}
+             (set (map :run/scope (get-in rows [:cluster/egress-confined :criterion/observed :check/detail :check/runs]))))))))
+
+(deftest ^{:stratum 0} a-cluster-the-settings-do-not-reach-fails-test
+  (testing "given a kubeconfig that is not there → each check of the cluster failed, and the report says why"
+    (let [settings {:cluster/server "https://127.0.0.1:6443"
+                    :cluster/settings {:kubernetes/kubeconfig "/no/such/kubeconfig" :kubernetes/context "fixture"}}
+          {:keys [exit rows] :as result} (runs/run-text (runs/target {:cluster [`local/cluster settings]}))]
+      (is (= 1 exit))
+      (is (= [:status/fail] (keys (runs/statuses result "cluster"))))
+      (is (= {:adapter/name `local/cluster :adapter/owner :owner/miniforge
+              :check/detail {:cluster/unusable :server-unconfirmed}}
+             (get-in rows [:cluster/egress-confined :criterion/observed]))))))
+
 (deftest ^{:stratum 0} the-report-is-tied-to-the-target-file-test
   (let [texts (map #(runs/target {:key-custody [`owner/key-custody {:key-name %}]}) ["one" "another"])
         hashes (map #(get-in (runs/run-text %) [:report :report/config-hash]) texts)]
@@ -100,6 +122,6 @@
         (is (= (expected-statuses need unrun) (runs/statuses result (name need))) need))
       (is (= {:adapter/name 'ai.miniforge.hosting-target.local/key-custody :adapter/owner :owner/miniforge}
              (dissoc (get-in rows [:key-custody/sign-verify-roundtrip :criterion/observed]) :check/detail)))
-      (testing "a need without a fixture says so"
-        (is (= "The suite has no checks for this need yet"
-               (get-in rows [:cluster/conformance :criterion/reason])))))))
+      (testing "given needs that it names no adapter for → none of their checks ran"
+        (doseq [need ["cluster" "image-registry"]]
+          (is (= [:status/unrun] (keys (runs/statuses result need))) need))))))
