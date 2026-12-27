@@ -117,7 +117,7 @@
              [(:success llm-result) (get-in llm-result [:error :type]) (get-in llm-result [:error :message])]))
       (is (= [:fault {:missing :execution/write-session-files-fn :component :agent/artifact-session}]
              ((juxt :anomaly/type :anomaly/data) (:anomaly llm-result))))
-      (is (session/allowlist-refused? llm-result))
+      (is (session/session-refused? llm-result))
       (is (= [nil {} :capsule] ((juxt :artifact :worktree-artifacts :session-mode) r)))
       (is (false? @ran))
       (is (= 1 (count (filter #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))) "removed once")

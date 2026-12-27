@@ -25,7 +25,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.cli.config :as config]
-   [ai.miniforge.cli.main.commands.shared :as shared]))
+   [ai.miniforge.cli.main.commands.shared :as shared]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -117,6 +118,24 @@
           (is (= [1] exits))
           (is (str/includes? (str out err) "\"llm\""))
           (is (str/includes? (str out err) "Unknown config key: \"\"")))))))
+
+(deftest ^{:stratum 1} a-removed-backend-is-named-with-its-reason-test
+  (let [reason (:cursor llm/removed-backends)]
+    (doseq [written [":cursor" "cursor" "\"cursor\""]]
+      (testing (str "`config set` and `config validate`, with " written " in the file")
+        (with-config-file (str "{:llm {:backend " written "}}")
+          (fn [path]
+            (doseq [{:keys [exits out err]} [(run-recording #(config/cmd-set {:config path :key "llm.backend" :value "cursor"}))
+                                             (run-recording #(config/cmd-validate {:config path}))]]
+              (is (= [1] exits))
+              (is (str/includes? (str out err) (str "llm.backend: " reason " Available: "))))))))
+    (testing "`config backend` writes nothing"
+      (with-config-file "{}"
+        (fn [path]
+          (let [{:keys [exits err]} (run-recording #(config/cmd-backend {:config path :backend "cursor"}))]
+            (is (= [1] exits))
+            (is (str/includes? err reason))
+            (is (= "{}" (slurp path)))))))))
 
 (deftest ^{:stratum 1} config-set-nil-removes-the-key-test
   (testing "config set <key> nil removes the key, so its default applies, instead of storing nil"

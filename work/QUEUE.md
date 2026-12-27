@@ -7,7 +7,7 @@ See `work/themes.edn` for theme catalog, `.standards/foundations/work-spec-autho
 ## Theme — Multi-backend CLI parity (`multi-backend-parity`, status: planned)
 
 Miniforge is an agent-CLI-agnostic platform. Every supported CLI
-   (claude, codex, cursor-agent, gh copilot, open-codex, amp, …) MUST
+   (claude, codex, gh copilot, open-codex, amp, …) MUST
    conform to the same planner/implementer/reviewer contract: structured
    output via MCP artifact submission, session resume, stream parser
    coverage, error classification. Today only claude is a first-class
@@ -18,7 +18,7 @@ Miniforge is an agent-CLI-agnostic platform. Every supported CLI
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| blocker | ● | multi-backend-parity | `multi-backend-cli-parity.spec.edn` — Multi-backend CLI parity — make codex / cursor-agent / copilot / open-codex first-class planners and implementers | correctness+scale+dogfoodenabler |
+| blocker | ● | multi-backend-parity | `multi-backend-cli-parity.spec.edn` — Multi-backend CLI parity — make codex / copilot / open-codex first-class planners and implementers | correctness+scale+dogfoodenabler |
 
 ## Theme — Dogfood resilience (`dogfood-resilience`, status: in-flight)
 

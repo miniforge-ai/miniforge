@@ -132,9 +132,9 @@
 
 (defn ^{:stratum 0} create-llm-client
   "LLM client for the run's backend: the override, else the workflow's or the
-   spec's, else config.edn's. An unknown backend throws an :invalid-input anomaly
-   naming it and the known ones, so the run stops here rather than going on with
-   no client and failing later in the planner.
+   spec's, else config.edn's. An unknown or removed backend throws an
+   :invalid-input anomaly naming it and the known ones, so the run stops here
+   rather than going on with no client and failing later in the planner.
 
    With `[:llm :codex :network-access?]` true in config.edn, a codex client
    lets its agent's commands reach the network; other backends ignore the key.
@@ -169,13 +169,15 @@
                             (assoc :model model)
                             (and (true? network-access) (= :codex llm-backend))
                             (assoc :network-access? true)))
-       (let [unknown (anomaly/anomaly :invalid-input
-                                      (messages/t :workflow-runner/unknown-backend
-                                                  {:backend (pr-str llm-backend)
+       (let [reason (get llm/removed-backends llm-backend)
+             refused (anomaly/anomaly :invalid-input
+                                      (messages/t (if reason :workflow-runner/removed-backend :workflow-runner/unknown-backend)
+                                                  {:reason reason
+                                                   :backend (pr-str llm-backend)
                                                    :available (str/join ", " (sort (map name (keys llm/backends))))
                                                    :command (app-config/command-string "config backend <name>")})
                                       {:backend llm-backend})]
-         (throw+ unknown (:anomaly/message unknown)))))))
+         (throw+ refused (:anomaly/message refused)))))))
 
 (defn ^{:stratum 0} client-for-mode
   "`llm-client` as a run in `mode` uses it. A governed run's client is
