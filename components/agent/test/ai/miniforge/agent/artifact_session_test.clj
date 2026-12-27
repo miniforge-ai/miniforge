@@ -407,42 +407,6 @@
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
-(deftest ^{:stratum 0} write-cursor-permissions-for-session-test
-  (testing "no-op for capsule sessions"
-    (is (nil? (session/write-cursor-permissions-for-session!
-               {:capsule? true :config-root "/tmp/should-not-write"} ["Write"]))))
-  (testing "host session writes to its config-root"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-session-" (random-uuid)))]
-      (try
-        (.mkdirs tmp)
-        (shell/sh "git" "init" "-q" (str tmp)
-                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
-        (let [path (session/write-cursor-permissions-for-session!
-                    {:config-root (str tmp) :mcp-allowed-tools session/mcp-tools}
-                    ["Write" "Edit" "MultiEdit"])
-              allow (get-in (json/parse-string (slurp path)) ["permissions" "allow"])]
-          (is (str/ends-with? path "cli.json"))
-          (is (not (some #(= "Write(**)" %) allow))))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f))))))
-  (testing "the rewrite takes the session's role: the reviewer's file denies context_write and context_edit, the implementer's no MCP tool"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir") (str "cursor-perms-session-role-" (random-uuid)))
-          mcp-deny (fn [role]
-                     (->> (session/write-cursor-permissions-for-session!
-                           {:config-root (str (doto (io/file tmp (name role)) .mkdirs))
-                            :mcp-allowed-tools session/mcp-tools :role role} [])
-                          slurp json/parse-string (#(get-in % ["permissions" "deny"]))
-                          (filterv #(str/starts-with? % "Mcp("))))]
-      (try
-        (.mkdirs tmp)
-        (shell/sh "git" "init" "-q" (str tmp)
-                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
-        (is (= ["Mcp(artifact:context_write)" "Mcp(artifact:context_edit)"] (mcp-deny :reviewer)))
-        (is (= [] (mcp-deny :implementer)))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
 (deftest ^{:stratum 0} cleanup-cursor-permissions-restores-original-test
   (testing "cleanup restores a pre-existing cli.json byte-for-byte"
     (let [tmp (io/file (System/getProperty "java.io.tmpdir")
@@ -464,43 +428,8 @@
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
-(deftest ^{:stratum 0} session-allow-list-is-the-roles-only-test
-  (testing "a project cli.json with broad allows and another key: the session file holds the role's allow and only permissions; cleanup restores it"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-broad-" (random-uuid)))
-          cli (io/file tmp ".cursor" "cli.json")
-          original (json/generate-string {"permissions" {"allow" ["Shell(*)" "Write(**)" "Read(**)"]
-                                                         "deny" ["Shell(rm)"]
-                                                         "comment" "a project note"}
-                                          "approvalMode" "unrestricted"})
-          disallowed ["Write" "Edit" "MultiEdit"]]
-      (try
-        (.mkdirs (.getParentFile cli))
-        (shell/sh "git" "init" "-q" (str tmp)
-                  :env (into {} (remove #(str/starts-with? (key %) "GIT_") (System/getenv))))
-        (spit cli original)
-        (let [s (session/write-mcp-config! (assoc (session/create-session! {:workdir (str tmp)}) :role :implementer))]
-          (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
-                 (get-in (json/parse-string (slurp cli)) ["permissions" "allow"]))
-              "the session's first write, with no role's disallowed tools, adds no project allow")
-          (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "the first write keeps no other project key")
-          (session/write-cursor-permissions-for-session! s disallowed)
-          (let [perms (get (json/parse-string (slurp cli)) "permissions")]
-            (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
-            (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
-            (is (= (set (concat ["Shell(rm)" "Write(**)"] (cli-config/cursor-managed-deny)
-                                (cli-config/cursor-git-dir-deny (str tmp))))
-                   (set (get perms "deny")))
-                "the project's deny, the role's write deny, the managed denies and the git dir denies")
-            (is (= #{"allow" "deny"} (set (keys perms))) "permissions holds no other project key")
-            (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "nor does the role's rewrite"))
-          (session/cleanup-session! s))
-        (is (= original (slurp cli)) "cleanup restores the project's exact bytes")
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
 (deftest ^{:stratum 0} cleanup-restores-project-cursor-mcp-json-bytes-test
-  (testing "a session puts a project's .cursor/mcp.json back byte for byte after the role's rewrite, and deletes one it created"
+  (testing "a session puts a project's .cursor/mcp.json back byte for byte, and deletes one it created"
     (let [tmp      (io/file (System/getProperty "java.io.tmpdir") (str "cursor-mcp-restore-" (random-uuid)))
           mcp      (io/file tmp ".cursor" "mcp.json")
           original "{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}"
@@ -511,7 +440,6 @@
                                      (get-in (json/parse-string (slurp (io/file tmp ".cursor" "cli.json")))
                                              ["permissions" "deny"])))
                           "the session's first write takes its role: the reviewer's MCP denies")
-                      (session/write-cursor-permissions-for-session! s ["Write"])
                       (session/cleanup-session! s))]
       (try
         (.mkdirs (.getParentFile mcp))

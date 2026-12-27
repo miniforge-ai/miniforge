@@ -79,10 +79,9 @@
                                  :prompt/enumeration-retry-max-turns
                                  6)}
                      monitor (assoc :progress-monitor monitor))]
-    (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
-        (if on-chunk
-          (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-          (llm/chat llm-client retry-prompt retry-opts)))))
+    (if on-chunk
+      (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+      (llm/chat llm-client retry-prompt retry-opts))))
 
 (defn- ^{:stratum 0} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
@@ -315,11 +314,11 @@
                     ;; re-asks once; if the retry yields no usable review
                     ;; either, the parse-failure exit below reports a
                     ;; reviewer failure.
-                    ;; A refused Cursor run gets no enumeration retry, which
-                    ;; would run Cursor outside the session.
+                    ;; A refused session gets no enumeration retry, which
+                    ;; would run the agent CLI outside the session.
                     initial-llm-decision (cond
                                            (or backend-timeout? context-overflow?
-                                               (artifact-session/allowlist-refused? response)) nil
+                                               (artifact-session/session-refused? response)) nil
                                            parse-failed? :rejected
                                            llm-review (issues/normalize-llm-decision (:review/decision llm-review)))
                     ;; Resolve the task's scope once; partitioning happens

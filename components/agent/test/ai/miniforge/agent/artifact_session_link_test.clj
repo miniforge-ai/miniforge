@@ -74,31 +74,13 @@
   (fs/create-dirs (fs/parent from))
   (fs/create-sym-link from to))
 
-(deftest ^{:stratum 0} every-session-returns-the-refusal-test
-  (testing "the implementer, planner, tester, releaser and submission retry return the refusal and never call the LLM"
-    (let [refusal {:success false :error {:type "cursor-allowlist-refused"}}
-          calls (atom 0)
-          call! (fn [& _] (swap! calls inc))
-          s (session/create-session! {})]
-      (with-redefs [session/cursor-allowlist-refusal (constantly refusal)
-                    llm/chat call!
-                    llm/chat-stream call!]
-        (is (= refusal (impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil nil)))
-        (is (= refusal (planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)))
-        (is (= refusal (#'tester/invoke-tester-session s nil "p" {} {} nil {})))
-        (is (= refusal (#'releaser/invoke-releaser-session s nil "p" "s" {} {} nil)))
-        (is (= refusal (:llm-result (recovery/run-recovery-session {:context {} :mcp-opts-fn (constantly {})})))))
-      (is (zero? @calls)))))
-
-(deftest ^{:stratum 0} every-session-checks-the-options-it-calls-with-test
-  (testing "each session checks the same :workdir and :disallowed-tools it then calls the LLM with; every role but the releaser has disallowed tools"
+(deftest ^{:stratum 0} roles-call-the-llm-in-the-worktree-with-disallowed-tools-test
+  (testing "each role calls the LLM once, with disallowed tools and, but for the releaser, the task worktree as :workdir"
     (let [seen (atom [])
-          s (session/create-session! {})
-          wd (str (fs/create-temp-dir {:prefix "launch-wd-"}))
-          pick #(select-keys % [:workdir :disallowed-tools])]
-      (with-redefs [session/cursor-allowlist-refusal (fn [_ _ opts] (swap! seen conj [:check (pick opts)]) nil)
-                    llm/chat (fn [_ _ opts] (swap! seen conj [:llm (pick opts)]) {:success true :content ""})
-                    llm/chat-stream (fn [_ _ _ opts] (swap! seen conj [:llm (pick opts)]) {:success true :content ""})]
+          wd (temp-dir "launch-wd-")
+          s (session/create-session! {:workdir wd})]
+      (with-redefs [llm/chat (fn [_ _ opts] (swap! seen conj opts) {:success true :content ""})
+                    llm/chat-stream (fn [_ _ _ opts] (swap! seen conj opts) {:success true :content ""})]
         (doseq [[role run] {:implementer #(impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil wd)
                             :planner #(planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)
                             :tester #(#'tester/invoke-tester-session s nil "p" {} {} nil {})
@@ -108,11 +90,11 @@
                                      {:context {} :mcp-opts-fn (constantly {:disallowed-tools ["Write"] :workdir wd})})}]
           (reset! seen [])
           (run)
-          (let [[[check checked] [call called]] @seen]
-            (is (= [:check :llm] [check call]) (str role))
-            (is (= checked called) (str role))
-            (when-not (= :releaser role)
-              (is (seq (:disallowed-tools checked)) (str role " checks its disallowed tools")))))))))
+          (is (= 1 (count @seen)) (str role))
+          ;; The releaser passes no :workdir.
+          (when-not (= :releaser role)
+            (is (= wd (:workdir (first @seen))) (str role)))
+          (is (seq (:disallowed-tools (first @seen))) (str role)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -151,14 +133,13 @@
       (is (not (Files/isSymbolicLink (fs/path path)))))))
 
 (deftest ^{:stratum 1} session-keeps-cli-json-in-memory-test
-  (testing "a session over an existing cli.json, with a role's rewrite: no copy in the worktree, and the bytes come back"
+  (testing "a session over an existing cli.json: no copy in the worktree, and the bytes come back"
     (let [wt (repo-dir "link-wt-")
           cursor (str (fs/path wt ".cursor"))
           original "{\"permissions\": {\"allow\": [\"Shell(git)\"]}}\n"]
       (fs/create-dirs cursor)
       (spit (str (fs/path cursor "cli.json")) original)
       (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
-        (is (some? (session/write-cursor-permissions-for-session! s [:Write])) "the role's rewrite is written")
         (is (= #{"cli.json" "mcp.json"} (set (.list (io/file cursor)))))
         (session/cleanup-session! s))
       (is (= original (slurp (str (fs/path cursor "cli.json")))))
@@ -199,7 +180,7 @@
       (is (not (Files/isSymbolicLink (fs/path path)))))))
 
 (deftest ^{:stratum 1} session-start-skips-linked-configs-test
-  (testing "linked .codex and .cursor: none of their files is written, at the start or by a role's allowlist"
+  (testing "linked .codex and .cursor: none of their files is written"
     (let [wt (temp-dir "link-wt-")
           out (temp-dir "link-out-")
           files {"config.toml" "model = \"x\"\n" "mcp.json" "{}\n" "cli.json" "{}\n"}]
@@ -208,7 +189,6 @@
       (link! (str (fs/path wt ".codex")) out)
       (link! (str (fs/path wt ".cursor")) out)
       (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
-        (session/write-cursor-permissions-for-session! s [:Write])
         (is (= [] (:mcp-cleanup-files s)))
         (session/cleanup-session! s))
       (is (= files (into {} (map (fn [f] [f (slurp (str (fs/path out f)))])) (keys files)))))))
