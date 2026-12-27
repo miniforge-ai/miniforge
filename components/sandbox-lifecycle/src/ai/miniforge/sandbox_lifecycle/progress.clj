@@ -1,0 +1,77 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-lifecycle.progress
+  "Record a create step under the controller's transition and authorization fence."
+  (:require
+   [ai.miniforge.sandbox-lifecycle.recording :as audit]
+   [ai.miniforge.sandbox-lifecycle.service :as service]
+   [ai.miniforge.sandbox-lifecycle.start :as start]
+   [malli.core :as m])
+  (:import (java.time Instant)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} valid?
+  (m/validator
+   [:and [:fn #(and (map? %) (not (sorted? %)) (not (record? %)))]
+    [:map {:closed true}
+     [:event :uuid] [:attempt :uuid] [:revision [:int {:min 1 :max 9007199254740990}]]
+     [:at [:fn #(instance? Instant %)]]
+     [:from :string] [:to :string]
+     [:target {:optional true} [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]]]]))
+
+(defn- ^{:stratum 0} step? [{:keys [from to target]}]
+  ;; A failure can reach the controller before or after allocation.
+  ;; Readiness needs separate evidence and cannot be set here.
+  (case from
+    "admitted" (and (nil? target) (#{"provisioning" "failed" "refused"} to))
+    "provisioning" (or (= "failed" to) (and target (= "seeding" to)))
+    "seeding" (and target (#{"verifying" "failed"} to))
+    "verifying" (and target (= "failed" to))
+    false))
+
+(defn- ^{:stratum 0} transition [scope producer position {:keys [event attempt revision at from to target]}]
+  (cond-> (assoc scope "eventId" (str event) "type" "sandbox.transition" "position" position
+                 "producer" producer "occurredAt" (str at) "recordedAt" (str at)
+                 "payload" {"from" from "to" to "revision" (inc revision) "attemptRef" (str attempt)})
+    target (assoc "environmentId" target)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} record! [db custody row scope facts {:keys [revision from to at target] :as step}]
+  (let [{:keys [state projection]} (:ledger/entry row)
+        prior (:revision state)
+        replay? (= (inc revision) prior)]
+    (when (and (step? step) (= 1 (:first state))
+               (= (start/requested scope facts (:requestedAt projection)) (first (:events state))))
+      (let [position (if replay? (:high state) (inc (:high state)))
+            event (transition scope (:producer facts) position step)]
+        (cond
+          (and replay? (= event (peek (:events state))) (= to (:state projection)))
+          (audit/save! db custody scope row event projection)
+
+          (and (= revision prior) (= from (:state projection)))
+          (let [view (cond-> (assoc projection :state to :changedAt (str at))
+                       target (assoc :environmentId target))]
+            (audit/save! db custody scope row event view)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create! [ports {:keys [tenant operation] :as facts} step]
+  (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
+    (service/change! ports scope #(record! %1 %2 %3 scope facts step))))
