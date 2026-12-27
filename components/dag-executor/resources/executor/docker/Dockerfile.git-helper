@@ -49,11 +49,14 @@ RUN apk add --no-cache \
       "git=${GIT_VERSION}" \
       "openssh-client-default=${OPENSSH_CLIENT_VERSION}" \
       "ca-certificates=${CA_CERTIFICATES_VERSION}" && \
-    git --version
+    git --version && \
+    addgroup -S -g 10001 git-helper && \
+    adduser -S -D -H -u 10001 -G git-helper -h /tmp -s /sbin/nologin git-helper
 
 COPY --from=gh /usr/local/bin/gh /usr/local/bin/gh
 
-# The executor runs the helper as a numeric user other than the capsule's,
-# with its own keep-alive command; with no command the image only reports
-# its git version.
+# The executor runs the helper as user and group 10001 (git-helper.edn
+# :uid and :gid), not the capsule's, with its own keep-alive command. The
+# account above gives that uid a passwd entry, which OpenSSH's client
+# needs to run. With no command the image only reports its git version.
 CMD ["git", "--version"]

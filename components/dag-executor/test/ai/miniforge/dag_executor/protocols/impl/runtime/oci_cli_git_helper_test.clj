@@ -20,6 +20,7 @@
    and its launch and removal against stubbed runtime calls."
   (:require
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
@@ -28,6 +29,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -68,6 +70,15 @@
       (is (not= (registry/default :docker :uid) (get-in r [:data :uid])))))
   (testing "given no packaged settings → the named defaults"
     (is (= helper-settings/default-settings (:data (helper-settings/settings nil))))))
+
+(deftest ^{:stratum 0} test-the-image-has-an-account-for-the-helpers-user
+  (testing "given Dockerfile.git-helper → it makes the group and user git-helper.edn and the defaults run the helper as"
+    (let [text     (slurp (io/resource (images/dockerfile :git-helper)))
+          packaged (:data (helper-settings/settings (config/load-config-resource helper-settings/resource-path)))
+          gid      (some->> text (re-find #"addgroup -S -g (\d+) git-helper") second parse-long)
+          uid      (some->> text (re-find #"adduser -S -D -H -u (\d+) -G git-helper ") second parse-long)]
+      (is (= [uid gid] [(:uid packaged) (:gid packaged)]))
+      (is (= [uid gid] [(:uid helper-settings/default-settings) (:gid helper-settings/default-settings)])))))
 
 (deftest ^{:stratum 0} test-a-bad-setting-is-refused-naming-its-key
   (doseq [[packaged k] [[{:uid 0} ":uid"] [{:tmpfs-size "1t"} ":tmpfs-size"]
@@ -115,21 +126,26 @@
   (doseq [kind [:podman :docker]]
     (let [s    helper-settings/default-settings
           argv (vec (git-helper/run-argv kind s helper digest 90000))]
-      (testing (str "given " (name kind) " → its own network, user and private ipc, nothing mounted")
+      (testing (str "given " (name kind) " → its own network and user, no ipc, nothing mounted")
         (is (every? string? argv) "each argument is one string, as the runtime CLI takes it")
         (is (= "--pull=never" (nth argv 2)))
         (is (= "c1-git-net" (flag-value argv "--network")))
         (is (= "10001:10001" (flag-value argv "--user")))
         (is (= "ai.miniforge.launch-attempt=a1" (flag-value argv "--label")))
-        (is (some #{"--ipc=private"} argv))
+        (is (= ["--ipc=none"] (filter #(str/starts-with? % "--ipc") argv)))
         (is (every? (set argv) ["--read-only" "--cap-drop=ALL" "--security-opt=no-new-privileges"]))
-        (is (not-any? #(or (#{"-v" "--volume" "--mount" "--volumes-from" "--pid" "--privileged"} %)
-                           (str/starts-with? % "--pid=")
-                           (str/starts-with? % "--ipc=container"))
-                      argv))
+        (is (= (registry/flag kind :private-pid) (seq (filter #(str/starts-with? % "--pid") argv))))
+        (is (= (registry/flag kind :no-implicit-tmpfs) (seq (filter #(str/starts-with? % "--read-only-") argv))))
+        (is (not-any? #{"-v" "--volume" "--mount" "--volumes-from" "--privileged"} argv))
         (is (str/starts-with? (flag-value argv "--tmpfs") "/tmp:rw,nosuid,nodev,noexec,size=768m,")))
       (testing (str "given " (name kind) " and a 90 s limit → the capsule's keep-alive from the digest")
         (is (= ["--entrypoint" "/bin/sleep" digest "90"] (take-last 4 argv))))))
+  (testing "given Podman, whose config can default pid to the host's and adds tmpfs to a read-only root →
+            a private pid namespace and no added tmpfs; Docker → neither flag, which it does not need"
+    (is (= ["--pid=private"] (registry/flag :podman :private-pid)))
+    (is (= ["--read-only-tmpfs=false"] (registry/flag :podman :no-implicit-tmpfs)))
+    (is (nil? (registry/flag :docker :private-pid)))
+    (is (nil? (registry/flag :docker :no-implicit-tmpfs))))
   (testing "given Docker → tmpfs owned by the helper's uid; Podman → mode 1777"
     (is (str/ends-with? (helper-settings/tmpfs-options :docker helper-settings/default-settings)
                         ",uid=10001,gid=10001"))

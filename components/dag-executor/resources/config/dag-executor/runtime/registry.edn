@@ -26,6 +26,16 @@
 ;;                                          image fails the run (task images are
 ;;                                          built locally, never pulled)
 ;;                   :info-format-template  Go template for `<exe> info --format`
+;;                   :private-pid           `run` options that give a container a
+;;                                          pid namespace of its own where the
+;;                                          runtime's config can default it to
+;;                                          the host's (Podman's containers.conf
+;;                                          pidns); none where it cannot
+;;                   :no-implicit-tmpfs     `run` options that keep a --read-only
+;;                                          root read-only everywhere: Podman
+;;                                          otherwise mounts writable tmpfs on
+;;                                          /run, /tmp and /var/tmp
+;;                                          (--read-only-tmpfs, default true)
 ;;                   :isolated-network-create  Options after `network create` that
 ;;                                  make a routed network no outside container
 ;;                                  reaches (:network-modes/isolated,
@@ -101,6 +111,8 @@
            ;; .ServerVersion.
            :flags        {:info-format-template    "{{.Version.Version}}"
                           :no-pull                 "--pull=never"
+                          :private-pid             ["--pid=private"]
+                          :no-implicit-tmpfs       ["--read-only-tmpfs=false"]
                           :isolated-network-create ["--opt" "isolate=strict"]
                           :network-bridge-name     ["--interface-name"]
                           ;; Measured (Test Obligation 31) on one setup: the

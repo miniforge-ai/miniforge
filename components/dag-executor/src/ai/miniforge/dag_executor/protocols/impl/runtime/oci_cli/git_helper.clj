@@ -19,8 +19,9 @@
   "The git helper: a container launched next to each capsule that has a
    repository, from its own image (the :git-helper entry of images.edn).
    It runs as a user other than the capsule's, on a network of its own
-   (`network/create-network!`), with no mount and no pid or ipc namespace
-   shared with the capsule, a read-only root and only /tmp writable. It
+   (`network/create-network!`), with no mount, a pid namespace of its own,
+   no ipc (no /dev/shm), and a read-only root with no implicit tmpfs, so
+   only /tmp is writable. It
    carries the capsule's launch-attempt label and is removed by it
    (`remove!`), so a container a failed `run` left goes too. Nothing
    launches it yet: the first change that runs a command in it wires it
@@ -125,7 +126,11 @@
   "The `run` argv that starts HELPER for runtime KIND from image DIGEST,
    with the capsule's keep-alive for TIME-LIMIT-MS
    (`launch/keep-alive-command`). It mounts nothing, joins only the
-   helper's network, and names no other container's namespace."
+   helper's network, and names no other container's namespace. It asks
+   for a pid namespace of its own where the runtime's config could give
+   the host's (registry :private-pid), no ipc namespace or /dev/shm
+   (`--ipc=none`), and a read-only root with no tmpfs the runtime adds
+   (registry :no-implicit-tmpfs), so /tmp is its only writable path."
   [kind settings helper digest time-limit-ms]
   (let [{:keys [uid gid home memory cpus pids-limit]} settings
         [entrypoint & args] (launch/keep-alive-command time-limit-ms)]
@@ -134,11 +139,13 @@
              "--name" (:container helper)
              "--label" (str container/attempt-label "=" (:attempt helper))
              "--network" (:network helper)
-             "--ipc=private"
+             "--ipc=none"
              "--security-opt=no-new-privileges"
              "--cap-drop=ALL"
-             "--read-only"
-             "--user" (str uid ":" gid)
+             "--read-only"]
+            (registry/flag kind :private-pid)
+            (registry/flag kind :no-implicit-tmpfs)
+            ["--user" (str uid ":" gid)
              "--tmpfs" (str "/tmp:" (helper-settings/tmpfs-options kind settings))
              "-e" (str "HOME=" home)
              "--memory" memory

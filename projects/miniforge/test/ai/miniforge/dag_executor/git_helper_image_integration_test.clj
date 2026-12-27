@@ -73,6 +73,12 @@
              "  echo \"$b $x $(git -C dst-$b.git for-each-ref --format='%(refname)')\""
              "done"]))
 
+(def ^{:stratum 0} write-probe
+  "Tries a write in each path the helper should not write, then in /tmp,
+   and prints each path the write reached."
+  (str "for d in / /etc /run /var/tmp /dev /dev/shm /tmp; do "
+       "if ( : > \"$d/.mf-write-probe\" ) 2>/dev/null; then echo \"$d\"; fi; done"))
+
 (defn- ^{:stratum 0} fetched
   "{branch [exit refs]} from `bundle-script`'s output OUT."
   [out]
@@ -98,11 +104,18 @@
       (try
         (is (result/ok? launched) (pr-str (:error launched)))
         (when (result/ok? launched)
-          (testing "given the running helper → uid 10001, no capability, a read-only root, private ipc and pid,
-                    no-new-privileges, no mount, and only its own network"
-            (is (= (str "user=10001:10001 ro=true ipc=private pid=private caps=[] opts=[no-new-privileges] "
+          (testing "given the running helper → uid 10001, no capability, a read-only root, no ipc, a private
+                    pid namespace, no-new-privileges, no mount, and only its own network"
+            (is (= (str "user=10001:10001 ro=true ipc=none pid=private caps=[] opts=[no-new-privileges] "
                         "mounts=0 nets=" (:network helper))
                    (str/trim (:out (runtime "inspect" "--format" confinement (:container helper)))))))
+          (testing "given a write in /, /etc, /run, /var/tmp, /dev, /dev/shm and /tmp, as the helper's user →
+                    only /tmp's is made"
+            (is (= "/tmp" (str/trim (:out (exec "sh" "-c" write-probe))))))
+          (testing "given ssh as the helper's user, which needs a passwd entry → its account is git-helper,
+                    and ssh reads its options with no config file"
+            (is (= "git-helper" (str/trim (:out (exec "id" "-un")))))
+            (is (zero? (:exit (exec "ssh" "-G" "-F" "/dev/null" "example.invalid")))))
           (testing "given the image → git 2.56.1, gh and ssh, and no curl, which only its build stage installs"
             (is (= "git version 2.56.1" (str/trim (:out (exec "git" "--version")))))
             (is (zero? (:exit (exec "gh" "--version"))))
