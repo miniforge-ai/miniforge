@@ -154,34 +154,6 @@
       (is (:isError result))
       (is (re-find #"Error reading" (get-in result [:content 0 :text]))))))
 
-(deftest ^{:stratum 0} handle-context-grep-cache-hit-test
-  (testing "finds pattern in cached files"
-    (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
-           "(ns alpha)\n\n(defn greet [name]\n  (str name))")
-    (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
-           "(ns beta)\n\n(defn process [x]\n  (inc x))")
-    (let [result (cache/handle-context-grep {"pattern" "defn greet"})]
-      (is (re-find #"alpha\.clj" (get-in result [:content 0 :text])))
-      (is (re-find #"defn greet" (get-in result [:content 0 :text]))))))
-
-(deftest ^{:stratum 0} handle-context-grep-specific-file-test
-  (testing "path restricts search to one file"
-    (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
-           "(defn greet [name] name)")
-    (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
-           "(defn greet [user] user)")
-    (let [result (cache/handle-context-grep {"pattern" "defn" "path" "src/beta.clj"})]
-      (is (re-find #"beta\.clj" (get-in result [:content 0 :text])))
-      (is (not (re-find #"alpha\.clj" (get-in result [:content 0 :text])))))))
-
-(deftest ^{:stratum 0} handle-context-grep-glob-filter-test
-  (testing "glob filter restricts search"
-    (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(defn foo [])")
-    (swap! cache/cache-state assoc-in [:files "test/core_test.clj"] "(deftest foo-test)")
-    (let [result (cache/handle-context-grep {"pattern" "def" "glob" "test/*.clj"})]
-      (is (re-find #"core_test\.clj" (get-in result [:content 0 :text])))
-      (is (not (re-find #"src/" (get-in result [:content 0 :text])))))))
-
 (deftest ^{:stratum 0} handle-context-glob-cached-paths-test
   (testing "matches cached file paths"
     (swap! cache/cache-state assoc-in [:files "src/alpha.clj"] "a")
@@ -227,6 +199,15 @@
   (mapv #(.getName ^java.io.File %) (.listFiles (io/file dir ".miniforge"))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} with-source-root
+  "Call `f` with an empty temporary directory set as source-root, so a
+   ripgrep search finds only the files the test writes there."
+  [f]
+  (with-temp-dir
+    (fn [dir]
+      (swap! cache/cache-state assoc :source-root dir)
+      (f dir))))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
@@ -481,5 +462,41 @@
         (let [f (io/file (str dir "/context-reads.edn"))]
           (is (.exists f))
           (is (= 2 (count (edn/read-string (slurp f))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} handle-context-grep-cache-hit-test
+  (testing "finds pattern in cached files"
+    (with-source-root
+      (fn [_dir]
+        (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
+               "(ns alpha)\n\n(defn greet [name]\n  (str name))")
+        (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
+               "(ns beta)\n\n(defn process [x]\n  (inc x))")
+        (let [result (cache/handle-context-grep {"pattern" "defn greet"})]
+          (is (re-find #"alpha\.clj" (get-in result [:content 0 :text])))
+          (is (re-find #"defn greet" (get-in result [:content 0 :text]))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-specific-file-test
+  (testing "path restricts search to one file"
+    (with-source-root
+      (fn [_dir]
+        (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
+               "(defn greet [name] name)")
+        (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
+               "(defn greet [user] user)")
+        (let [result (cache/handle-context-grep {"pattern" "defn" "path" "src/beta.clj"})]
+          (is (re-find #"beta\.clj" (get-in result [:content 0 :text])))
+          (is (not (re-find #"alpha\.clj" (get-in result [:content 0 :text])))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-glob-filter-test
+  (testing "glob filter restricts search"
+    (with-source-root
+      (fn [_dir]
+        (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(defn foo [])")
+        (swap! cache/cache-state assoc-in [:files "test/core_test.clj"] "(deftest foo-test)")
+        (let [result (cache/handle-context-grep {"pattern" "def" "glob" "test/*.clj"})]
+          (is (re-find #"core_test\.clj" (get-in result [:content 0 :text])))
+          (is (not (re-find #"src/" (get-in result [:content 0 :text])))))))))
 
 (use-fixtures :each with-clean-cache)
