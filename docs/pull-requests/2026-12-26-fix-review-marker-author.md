@@ -23,9 +23,9 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
    GitHub treats logins, whatever the JVM locale. A nil `reviewer` matches no
    review.
 2. `pr review-monitor`:
-   1. New `--reviewer <login>` flag. A bare `--reviewer`, or a blank
-      login, is a parse error (exit 2): `:coerce :string` and
-      `:validate login?`. The login must be
+   1. New `--reviewer <login>` flag. A bare `--reviewer`, or a login
+      that is blank or holds whitespace, is a parse error (exit 2):
+      `:coerce :string` and `:validate login?`. The login must be
       the one the reviews are posted as: any other login counts none of
       the monitor's reviews, so the monitor reviews each head again on
       every pass.
@@ -56,12 +56,14 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
    a nil reviewer counts none.
 2. New `pr-review-monitor-reviewer-test`: `--reviewer` wins over the gh
    login; with no flag the gh login is used; with neither the command
-   exits 1, naming `--reviewer`, before it lists any PR.
+   exits 1, naming `--reviewer`, before it lists any PR. When the
+   login's review is at the head, no review starts: the base-ref lookup
+   that begins one is stubbed and counted.
 3. `main-parse-errors-test`, against the spec `-main` dispatches
    `pr review-monitor` with: in
    `test-a-reviewer-flag-without-a-login-is-refused`, a bare `--reviewer`
-   is refused as a value that does not coerce, and a blank or all-space
-   one by the validation; in `test-a-numeric-reviewer-login-stays-a-string`,
+   is refused as a value that does not coerce, and a blank, all-space or
+   space-holding one by the validation; in `test-a-numeric-reviewer-login-stays-a-string`,
    `--reviewer 1234` parses as the string `"1234"`. `-main` answers either
    refusal through `parse-errors/handle-parse-error!`, which exits 2.
 4. The existing tests that call `existing-review-shas` or run the monitor
@@ -77,6 +79,8 @@ authenticated as. With neither, the monitor exits 1 before it lists any PR.
    8. `--reviewer` without `:validate login?`.
    9. `posted-by?` folding case with `str/lower-case`, which follows the
       JVM locale.
+   10. `login?` accepting any non-blank string, whitespace included.
+   11. The pass treating every head as unreviewed.
 
 ## Deployment Plan
 

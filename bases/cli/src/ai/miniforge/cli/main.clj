@@ -94,10 +94,11 @@
 
 ;; ── Constants and pure helpers ──────────────────────────────────────────────
 (defn- ^{:stratum 0} login?
-  "True when `s` can name a GitHub login: a string that is not blank. The
-   spec validates `pr review-monitor --reviewer` with it."
+  "True when `s` can name a GitHub login: a string with at least one
+   character and no whitespace, which no login holds. The spec validates
+   `pr review-monitor --reviewer` with it."
   [s]
-  (and (string? s) (not (str/blank? s))))
+  (and (string? s) (some? (re-matches #"\S+" s))))
 
 (defn ^{:stratum 0} workflow-list-cmd [_m] (workflow-runner/list-workflows!))
 
@@ -680,7 +681,7 @@
     :spec {:repo      {}
            :author    {:alias :a}
            ;; no :default: the gh login, resolved at run time; a bare
-           ;; or blank --reviewer is a parse error
+           ;; --reviewer, or one with whitespace, is a parse error
            :reviewer  {:coerce :string :validate login?}
            ;; no :default, as for `scan` and `pr review`
            :standards {:default-desc "standards/miniforge"}

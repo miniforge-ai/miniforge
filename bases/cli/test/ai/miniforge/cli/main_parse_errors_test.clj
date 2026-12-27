@@ -167,9 +167,11 @@
 (deftest ^{:stratum 2} test-a-reviewer-flag-without-a-login-is-refused
   (testing "given `--reviewer` with no login → refused as a value that does not coerce"
     (is (= :coerce (parse-reviewer []))))
-  (testing "given a blank or all-space login → refused by the spec's validation"
+  (testing "given a blank, all-space or space-padded login → refused by the spec's validation"
     (is (= :validate (parse-reviewer [""])))
-    (is (= :validate (parse-reviewer ["  "])))))
+    (is (= :validate (parse-reviewer ["  "])))
+    (is (= :validate (parse-reviewer ["miniforge[bot] "])))
+    (is (= :validate (parse-reviewer ["miniforge bot"])))))
 
 (deftest ^{:stratum 2} test-a-numeric-reviewer-login-stays-a-string
   (testing "given `--reviewer 1234` → the login \"1234\", a string"

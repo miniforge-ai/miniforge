@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
    [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
+   [ai.miniforge.cli.main.commands.pr-review-monitor.base-ref :as pr-base]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
@@ -32,12 +33,15 @@
 
 (deftest ^{:stratum 0} test-review-monitor-counts-the-reviews-of-the-login-it-posts-as
   (let [run (fn [opts gh-login]
-              (let [logins (atom []) exits (atom []) lists (atom 0)
+              (let [logins (atom []) exits (atom []) lists (atom 0) reviews (atom 0)
                     output (with-out-str
                              (binding [*err* *out*]
-                               (with-redefs [shared/exit!                      #(swap! exits conj %)
-                                             pr-review/no-pack-standards-refusal     (constantly nil)
-                                             pr-lifecycle/current-github-login (fn [_] gh-login)
+                               (with-redefs [shared/exit!                        #(swap! exits conj %)
+                                             pr-review/no-pack-standards-refusal (constantly nil)
+                                             pr-lifecycle/current-github-login   (fn [_] gh-login)
+                                             ;; A review starts with the base-ref lookup:
+                                             ;; counted, and nil so no gh runs.
+                                             pr-base/gh-pr-base-ref              (fn [& _] (swap! reviews inc) nil)
                                              pr-lifecycle/poll-open-prs
                                              (fn [& _]
                                                (swap! lists inc)
@@ -47,11 +51,15 @@
                                                (swap! logins conj reviewer)
                                                (dag/ok #{"abc1234"}))]
                                  (monitor/pr-review-monitor-cmd (merge {:repo "." :author "me"} opts)))))]
-                {:logins @logins :exits @exits :lists @lists :output output}))]
-    (testing "given --reviewer → the reviews of that login count, not those of the gh login"
-      (is (= ["miniforge[bot]"] (:logins (run {:reviewer "miniforge[bot]"} "someone")))))
-    (testing "given no --reviewer → the reviews of the login gh is authenticated as count"
-      (is (= ["someone"] (:logins (run {} "someone")))))
+                {:logins @logins :exits @exits :lists @lists :reviews @reviews :output output}))]
+    (testing "given --reviewer → the reviews of that login count, not those of the gh login, and the reviewed head is not reviewed again"
+      (let [{:keys [logins reviews]} (run {:reviewer "miniforge[bot]"} "someone")]
+        (is (= ["miniforge[bot]"] logins))
+        (is (zero? reviews))))
+    (testing "given no --reviewer → the reviews of the login gh is authenticated as count, and the reviewed head is not reviewed again"
+      (let [{:keys [logins reviews]} (run {} "someone")]
+        (is (= ["someone"] logins))
+        (is (zero? reviews))))
     (testing "given no --reviewer and no gh login → exits 1 naming --reviewer, before listing any PR"
       (let [{:keys [exits lists output]} (run {} nil)]
         (is (= [1] exits))
