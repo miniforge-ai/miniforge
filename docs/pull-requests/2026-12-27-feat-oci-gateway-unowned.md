@@ -71,8 +71,16 @@ and #3265 waits for it.
 
 ## Deployment Plan
 
-No config change. No caller sets `:model-gateway/backend` until #3265. The listings run on every OCI release from
-this PR on.
+No config change. No caller sets `:model-gateway/backend` until #3265.
+
+Behavior change: every OCI release, gateway or not, now lists containers and networks. If either listing fails, a
+release that used to succeed fails with `:egress/gateway-release-failed`. After an executor restart, a release of a
+capsule whose gateway is still present removes the capsule but fails with `:egress/gateway-unowned` until an operator
+removes the gateway's container and network.
+
+## Known Limits
+
+1. Release still removes the capsule by its name, not by its ownership label, as Annex A's naming bullet records.
 
 ## Related Issues/PRs
 
