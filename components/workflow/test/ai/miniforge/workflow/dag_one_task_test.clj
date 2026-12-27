@@ -27,7 +27,7 @@
    [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.workflow.dag-one-task :as sut]
    [ai.miniforge.workflow.dag-one-task-config :as probes-config]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,14 +38,16 @@
   (let [base "1111111111111111111111111111111111111111"]
     {:base     base
      :task-sha "2222222222222222222222222222222222222222"
-     :answers  {"status"   (str "# branch.oid " base "\n# branch.head main\n")
-                "ls-files" "H src/a.clj\n"
-                "log"      "implement\n"}}))
+     :answers  {"status"       (str "# branch.oid " base "\n# branch.head main\n")
+                "ls-files"     "H src/a.clj\n"
+                "for-each-ref" ""
+                "log"          "implement\n"}}))
 
 (defn ^{:stratum 0} probe
-  "The probe ARGV runs: the first of status, ls-files and log in it."
+  "The probe ARGV runs: the first of status, ls-files, for-each-ref and
+   log in it."
   [argv]
-  (some #{"status" "ls-files" "log"} argv))
+  (some #{"status" "ls-files" "for-each-ref" "log"} argv))
 
 (defn ^{:stratum 0} clearing-interrupt
   "Call F, then clear the thread's interrupt flag, returning whether it
@@ -79,7 +81,8 @@
       (testing "given a clean checkout at the base and implement's commit → one task"
         (is (true? (sut/verified-tree? "/w" task-sha base))))
       (testing "given each probe → git in the worktree, hooks off, then the probe's own arguments"
-        (is (= [(into prefix sut/status-args) (into prefix sut/index-args) (into prefix (sut/phases-args task-sha))]
+        (is (= [(into prefix sut/status-args) (into prefix sut/index-args) (into prefix sut/replace-refs-args)
+                (into prefix (sut/phases-args task-sha))]
                (mapv first @calls))))
       (testing "given each probe → the local git environment, no optional locks, the configured deadline"
         (doseq [[_ opts] @calls]
@@ -137,6 +140,8 @@
     (doseq [[label p out] [["a change in the checkout" "status"
                             (str (get answers "status") "1 .M N... 100644 100644 100644 a a src/a.clj\n")]
                            ["a file the index hides"   "ls-files" "S src/a.clj\n"]
+                           ["a replacement ref"        "for-each-ref"
+                            "3333333333333333333333333333333333333333 commit\trefs/replace/2222222222222222222222222222222222222222\n"]
                            ["another phase's commit"   "log"      "implement,review\n"]]]
       (testing (str "given " label " → not one task")
         (with-redefs [release-executor/run-bounded (answering p #(hash-map :exit 0 :out out :err ""))]
@@ -147,6 +152,24 @@
                                                      (swap! probes conj (probe argv))
                                                      ((answering nil nil) argv opts))]
           (is (true? (sut/verified-tree? "/w" base base)))
-          (is (= ["status" "ls-files"] @probes)))))))
+          (is (= ["status" "ls-files" "for-each-ref"] @probes)))))))
+
+(deftest ^{:stratum 2} test-a-repository-variable-in-the-environment-is-not-one-task
+  (let [{:keys [base task-sha]} checkout]
+    (doseq [k ["GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_DIR"]]
+      (testing (str "given " k " in this process's environment, which land!'s git inherits and
+                the probes' does not → not one task, and no probe runs")
+        (let [probes (atom [])]
+          (with-redefs [sut/process-env              (constantly {"PATH" "/usr/bin" k "1"})
+                        release-executor/run-bounded (fn [argv opts]
+                                                       (swap! probes conj (probe argv))
+                                                       ((answering nil nil) argv opts))]
+            (is (false? (sut/verified-tree? "/w" task-sha base)))
+            (is (= [] @probes))))))))
+
+(use-fixtures :each
+  (fn [f]
+    ;; The probes run only for an environment with no repository variable.
+    (with-redefs [sut/process-env (constantly {"PATH" "/usr/bin"})] (f))))
 
 (comment ::dag-one-task-test)

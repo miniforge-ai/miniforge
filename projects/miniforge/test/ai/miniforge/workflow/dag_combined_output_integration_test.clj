@@ -26,6 +26,7 @@
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-combined-output :as combined]
+   [ai.miniforge.workflow.dag-one-task :as one-task]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
@@ -424,7 +425,7 @@
   (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
   (let [output      (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
         run-bounded release-executor/run-bounded]
-    (doseq [command ["status" "ls-files" "log"]]
+    (doseq [command ["status" "ls-files" "for-each-ref" "log"]]
       (testing (str "given a git whose " command " fails → the work lands, unmarked")
         (with-redefs [release-executor/run-bounded (fn [argv opts]
                                                      (cond-> (run-bounded argv opts)
@@ -432,6 +433,26 @@
           (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))
         (is (= "c\n" (repo-file "src/c.txt")))
         (fs/delete (fs/file *repo* "src/c.txt"))))))
+
+(deftest ^{:stratum 2} a-replaced-task-commit-is-not-marked-test
+  (testing "given a replacement ref for the task's commit, to another commit of implement's
+            work → land! lands the replacement's tree, which the task's checks did not see:
+            the work lands, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (task-branch! "task-r" "main" {"src/c.txt" "replaced\n"})
+    (run-git! *repo* "replace" (str/trim (:out (run-git! *repo* "rev-parse" "task-c")))
+              (str/trim (:out (run-git! *repo* "rev-parse" "task-r"))))
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+      (is (= "replaced\n" (repo-file "src/c.txt"))))))
+
+(deftest ^{:stratum 2} a-repository-variable-in-the-environment-is-not-marked-test
+  (testing "given GIT_NO_REPLACE_OBJECTS in this process's environment, which land!'s git
+            inherits and the probes' does not → the work lands, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (with-redefs [one-task/process-env (constantly (assoc (into {} (System/getenv)) "GIT_NO_REPLACE_OBJECTS" "1"))]
+      (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+        (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))))))
 
 (use-fixtures :each
   phase-test-support/with-workflow-phase-test-support
