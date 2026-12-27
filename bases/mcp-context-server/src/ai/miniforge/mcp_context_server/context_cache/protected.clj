@@ -20,9 +20,8 @@
    and the agent and session config files the tool policy protects.
 
    A Claude session's hook checks these before a call reaches this server.
-   Cursor runs no such hook, and its rules name a tool, not the tool's
-   path, so the server checks its own writes, whichever CLI asked. The
-   rules follow the hook's (`agent.tool-policy/path-refusal` and
+   Another CLI may run no such hook, so the server checks its own writes,
+   whichever CLI asked. The rules follow the hook's (`agent.tool-policy/path-refusal` and
    pr-lifecycle's `git-dir`). The protected paths come from the same file,
    config/agent/tool-policy.edn; the code is written again here, because
    the server starts without those components' dependencies."
