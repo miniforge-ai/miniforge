@@ -165,6 +165,23 @@ checked against the capsule file by file before it is used.
    6. Both probe deadlines are capped at `Integer/MAX_VALUE` ms (thread PRRT_kwDOQ8eOgc7JMIMk), as phase-opsv's
       `http_schema` caps `TimeoutMillis`. `run-bounded` adds the deadline to the current time after git starts.
       With a value near `Long/MAX_VALUE` that sum overflows and throws, and the git it started is not stopped.
+8. After Copilot's review of 61bc5fad87 (review on that head, threads PRRT_kwDOQ8eOgc7JNoUh and
+   PRRT_kwDOQ8eOgc7JNoUM):
+   1. `git-command` and `host-git` pass `--work-tree=.`. When the repository's config sets `core.worktree`, git
+      takes the working tree from it, not from the directory it runs in. A capsule whose config named a clean copy
+      of its commit read as clean while its own checkout differed. With real git, status lists such an edit only
+      with `--work-tree=.`. On the host the option makes status read the files under the worktree path, which
+      repo-index reads.
+   2. `pack-at-capsule-commit?` (new) runs after the pack is built and its files' bytes compared. `context-source`
+      checks both checkouts before the scan, and the scan resolves HEAD and reads the host's files again. So both
+      are probed again: each must still be clean at one commit, and the scanned tree, the index's `:tree-sha`,
+      must be that commit's tree (`git --no-replace-objects rev-parse --verify <commit>^{tree}`). A host that
+      moves or changes during the scan gives no pack. Each governed round that gets a pack runs two more capsule
+      commands and four more host git commands.
+   3. The capsule can change after this probe, as after any other: its agent works there. No check closes that,
+      so the map describes the commit as of the last probe.
+   4. The stratum autofix moved the component test's `host-pack` to layer 1, since it names the new `tree-sha`,
+      and `test-each-capsule-probe-takes-no-optional-lock-and-no-replacement`, which uses it, to layer 2.
 
 A governed run whose host worktree and capsule are at different commits has no repository map in implement. A
 context pack built inside the capsule is the follow-up that restores it.
@@ -227,6 +244,10 @@ branch comes first.
        `-c core.checkStat=default`.
    18. A `GIT_REPLACE_REF_BASE` of `refs/rep`, `refs/replace` or the empty string gives `:capsule`, though no
        ref is listed under it.
+   19. Item 1.16's capsule commands, and the host's git, carry `--work-tree=.`.
+   20. Both checkouts clean at one commit, then, while the pack is built: the host moves to another commit, a host
+       file changes, the capsule moves to another commit, the capsule's file changes, or the scan reads another
+       tree. Each gives a pack built and not used, and `:capsule`.
 2. JVM, `components/phase-software-factory`, new `implement_probes_config_test`: the shipped
    `implement-probes.edn` is the value loaded, both deadlines positive whole numbers. Deadlines of 1, and of
    `Integer/MAX_VALUE`, are taken. For each key, the other set: missing, 0, -1, 1.5, a string, nil and
@@ -267,6 +288,10 @@ branch comes first.
       plain file holding its target: nil.
    9. With `GIT_REPLACE_REF_BASE` set to `refs/oth`, or to the empty string, and the ref under `refs/other/`:
       for-each-ref lists no ref under that base, and `host-head` gives nil.
+   10. A repository whose `core.worktree` names a clean copy of its commit, with an edit in the repository's own
+       checkout: `capsule-head` and `host-head` give nil.
+   11. Through `build-implement-task`: a host commit made while the pack is built, of the same tree, gives a pack
+       built and not used.
 4. JVM, `projects/miniforge`, main's `dag_combined_output_integration_test`, one new test for the landing check:
    with `core.trustctime=false` and an edit to README.md that keeps its size and modification time, the task's
    work lands unmarked.
@@ -319,6 +344,12 @@ branch comes first.
    45. A `GIT_REPLACE_REF_BASE` without a trailing `/` taken.
    46. No upper bound on the capsule deadline.
    47. No upper bound on the host deadline.
+   48. No `--work-tree=.` in the capsule's git.
+   49. No `--work-tree=.` in the host's git.
+   50. No check after the scan.
+   51. The scanned tree not compared.
+   52. The host not probed after the scan.
+   53. The capsule not probed after the scan.
 6. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test`,
    `capsule_checkout_shell_integration_test` and `implement_round_files_test`, from #3486.
@@ -405,6 +436,16 @@ On the tree merged with main c9aa09b48a:
       file's `git!`. clj-kondo and markdownlint: no finding.
    6. `git merge-tree` of this head with #3525's head 53ebf23e82, which also changes `dag_one_task.clj`, and with
       main 2017edd160: no conflict.
+8. After Copilot's review of 61bc5fad87, on 61bc5fad87 with this round's changes, merged with main ddba4adb29:
+   1. The 45 `components/phase-software-factory` test namespaces, both integration namespaces and
+      `dag_delivered_run_test`: 480 tests, 2514 assertions, no failure. The three new namespaces: 28 tests, 186
+      assertions.
+   2. The fastest of three runs in one JVM: the new component test takes 0.7 ms. The new `core.worktree` test
+      takes 263 ms and spawns git, so it is in `projects/miniforge`; the chain test with its new case takes 974 ms.
+   3. Mutants 48–53 each fail tests: 48, 3 failures; 49, 2; 50, 12; 51, 2; 52, 8; 53, 8. With the source restored,
+      0 failures.
+   4. `poly check`: no error; warning 207 is main's.
+   5. stratum-lint: no finding, after the relabel in Changes item 8.4. clj-kondo and markdownlint: no finding.
 
 ## Deployment Plan
 

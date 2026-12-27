@@ -72,9 +72,11 @@
         built (when (= :worktree eligible)
                 (impl-context/build-context-pack worktree-path files-in-scope))
         ;; A governed run's host pack is used only when its files' bytes
-        ;; are the capsule's.
+        ;; are the capsule's, and both checkouts are still at the commit
+        ;; the scanned tree is of.
         pack-ctx (when (and built (or (not governed?)
-                                      (impl-context/pack-matches-capsule? ctx worktree-path built)))
+                                      (and (impl-context/pack-matches-capsule? ctx worktree-path built)
+                                           (impl-context/pack-at-capsule-commit? ctx worktree-path built))))
                    built)
         ;; A governed run reads its files from the capsule either way; with
         ;; no pack it has no repository map.

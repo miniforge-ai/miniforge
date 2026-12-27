@@ -169,6 +169,28 @@
       (finally
         (isolation/delete-tree! dir)))))
 
+(deftest ^{:stratum 1} test-a-core-worktree-elsewhere-does-not-hide-a-change
+  (let [dir   (temp-dir)
+        clean (temp-dir)]
+    (try
+      (doseq [root [dir clean]]
+        (io/make-parents (io/file root "src" "a.clj"))
+        (spit (io/file root "src" "a.clj") "(ns a)"))
+      (git! dir "init" "-q" "--template=")
+      (git! dir "add" ".")
+      (git! dir "commit" "-q" "-m" "checkout")
+      (git! dir "config" "core.worktree" clean)
+      (spit (io/file dir "src" "a.clj") "(ns a) ;; changed")
+      (testing "given core.worktree naming a clean copy of the commit, and a change in the
+                checkout itself → the capsule's probe gives no commit"
+        (is (nil? (impl-context/capsule-head {:execute-fn (capsule nil) :executor ::capsule
+                                              :env-id "capsule-env" :workdir dir}))))
+      (testing "given the same in a host worktree → no commit"
+        (is (nil? (impl-context/host-head dir))))
+      (finally
+        (isolation/delete-tree! dir)
+        (isolation/delete-tree! clean)))))
+
 (deftest ^{:stratum 1} test-a-capsule-probe-runs-no-index-hook
   (let [dir    (temp-dir)
         hooks  (temp-dir)
@@ -346,4 +368,17 @@
           (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
             (is (not host-pack-built?))
             (is (= :capsule context-source))
-            (is (nil? (:task/repo-map task)))))))))
+            (is (nil? (:task/repo-map task)))))
+        (testing "given a host commit made while the pack is built, of the same tree →
+                  the pack is built and not used: the host is no longer at the capsule's commit"
+          (spit (io/file path "src" "b.clj") "(ns b)")
+          (let [build! impl-context/build-context-pack]
+            (with-redefs [impl-context/build-context-pack
+                          (fn [& args]
+                            (let [pack (apply build! args)]
+                              (git! path "commit" "-q" "--allow-empty" "-m" "moved")
+                              pack))]
+              (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
+                (is host-pack-built?)
+                (is (= :capsule context-source))
+                (is (nil? (:task/repo-map task)))))))))))

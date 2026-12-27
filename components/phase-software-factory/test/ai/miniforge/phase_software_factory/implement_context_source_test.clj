@@ -54,6 +54,10 @@
   "The id `git hash-object --no-filters` gives for src/a.clj's bytes."
   (apply str (repeat 40 "c")))
 
+(def ^{:stratum 0} ^:private tree-sha
+  "The tree of `host-sha`, as the host's git and repo-index read it."
+  (apply str (repeat 40 "e")))
+
 (def ^{:stratum 0} ^:private blob-changed
   "The id for other bytes at src/a.clj, as a host checkout filter leaves."
   (apply str (repeat 40 "d")))
@@ -67,13 +71,16 @@
 (defn- ^{:stratum 0} host-git-at
   "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
    files hash to BLOBS, whose status lists ENTRIES (`status-at`), clean
-   by default, whose `ls-files -v` prints INDEX, and whose replacement refs
-   are REPLACE-REFS, none by default. A nil HEAD, BLOBS or REPLACE-REFS is
-   a git that fails."
-  [head blobs & {:keys [entries index replace-refs] :or {entries "" index "H src/a.clj" replace-refs ""}}]
+   by default, whose `ls-files -v` prints INDEX, whose replacement refs
+   are REPLACE-REFS, none by default, and whose commits' tree is TREE,
+   `tree-sha` by default. A nil HEAD, BLOBS or REPLACE-REFS is a git that
+   fails."
+  [head blobs & {:keys [entries index replace-refs tree]
+                 :or {entries "" index "H src/a.clj" replace-refs "" tree tree-sha}}]
   (fn [_worktree-path & args]
     (cond
       (some #{"ls-files"} args)      index
+      (some #{"rev-parse"} args)     tree
       (some #{"for-each-ref"} args)  replace-refs
       (= "hash-object" (first args)) blobs
       (some #{"status"} args)        (when head
@@ -125,15 +132,6 @@
                      :context {:files-in-scope ["src/a.clj"]}}
    :execution/metrics {:tokens 0 :duration-ms 0}})
 
-(def ^{:stratum 0} ^:private host-pack
-  "A context pack of src/a.clj, in the shape `context-pack/->pack-context`
-   gives it."
-  (let [file {:path "src/a.clj" :content "(ns a) ;; host"}]
-    {:repo-index    {:files [{:path "src/a.clj"}]}
-     :repo-map-text "src/a.clj"
-     :context-pack  {:files [file] :search-results [] :repo-map "src/a.clj"}
-     :existing-files [file]}))
-
 (deftest ^{:stratum 0} test-a-local-run-uses-its-worktree
   (testing "given no capsule → the worktree, which is the workspace, and no git runs"
     (with-redefs [impl-context/host-head (fn [_] (throw (ex-info "no host git expected" {})))]
@@ -146,6 +144,15 @@
                                                     :search-results [{:path "src/b.clj"} {:path "src/a.clj"}]}})))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private host-pack
+  "A context pack of src/a.clj, in the shape `context-pack/->pack-context`
+   gives it."
+  (let [file {:path "src/a.clj" :content "(ns a) ;; host"}]
+    {:repo-index    {:files [{:path "src/a.clj"}] :tree-sha tree-sha}
+     :repo-map-text "src/a.clj"
+     :context-pack  {:files [file] :search-results [] :repo-map "src/a.clj"}
+     :existing-files [file]}))
 
 (defn- ^{:stratum 1} build-task
   "build-implement-task over `ctx` with the host worktree at `host`, its
@@ -227,8 +234,9 @@
       (testing "given a git hook's GIT_DIR in the environment → host git runs with
                 `release-executor/local-git-env`, which drops it"
         (is (= {"PATH" "/usr/bin"} (:env (second @seen)))))
-      (testing "given the worktree's shared config → fsmonitor off, so status starts no program it names"
-        (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false"] (take 5 (first @seen)))))
+      (testing "given the worktree's shared config → fsmonitor off, so status starts no program it
+                names, and the worktree's own files, whatever core.worktree names"
+        (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false" "--work-tree=."] (take 6 (first @seen)))))
       (testing "given a config that hides a file mode or a submodule's commit → status
                 lists both, and leaves untracked files out"
         (let [argv (vec (first @seen))]
@@ -277,24 +285,25 @@
     (is (= "refs/other/" (impl-context/replace-ref-base {"GIT_REPLACE_REF_BASE" "refs/other/"})))
     (is (= "refs/replace/" (impl-context/replace-ref-base {})))))
 
-(deftest ^{:stratum 1} test-each-capsule-probe-takes-no-optional-lock-and-no-replacement
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-each-capsule-probe-takes-no-optional-lock-and-no-replacement
   (testing "given a governed run's probes → every capsule git runs with
             --no-optional-locks, so status writes no index and runs no index
-            hook, and --no-replace-objects, so it reads the objects the ids name"
+            hook, --no-replace-objects, so it reads the objects the ids name,
+            and --work-tree=., so status reads the checkout whatever core.worktree names"
     (let [calls (atom [])
           ctx   (governed-ctx "/host/worktree" (capsule calls host-sha ""))]
       (with-redefs [impl-context/host-git (host-git-at host-sha blob-a)]
         (is (= :worktree (impl-context/context-source ctx "/host/worktree")))
         (is (true? (impl-context/pack-matches-capsule? ctx "/host/worktree" host-pack))))
       (is (= 3 (count @calls)))
-      (is (every? #(str/starts-with? % "git '--no-optional-locks' '--no-replace-objects' ") @calls)
+      (is (every? #(str/starts-with? % "git '--no-optional-locks' '--no-replace-objects' '--work-tree=.' ") @calls)
           (pr-str @calls))
       (testing "given the capsule's config → its status forces the host's options"
         (let [status (first (filter #(str/includes? % "'status'") @calls))]
           (doseq [option ["core.symlinks=true" "core.trustctime=true" "core.checkStat=default"]]
             (is (str/includes? status (str "'-c' '" option "'")) option)))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-chained-task-reads-its-files-from-the-capsule
   (testing "given task B's placeholder at the host's commit and its capsule
@@ -392,6 +401,29 @@
         (is (= :capsule context-source))
         (is (nil? (:task/repo-map task)))))))
 
+(deftest ^{:stratum 2} test-a-checkout-that-changes-while-the-pack-is-built-gives-no-pack
+  (let [changed "1 .M N... 100644 100644 100644 c c src/a.clj"]
+    (doseq [[label host-after capsule-after pack]
+            [["the host moves to another commit" (host-git-at task-a-sha blob-a) (capsule (atom []) host-sha "") host-pack]
+             ["a host file changes" (host-git-at host-sha blob-a :entries changed) (capsule (atom []) host-sha "") host-pack]
+             ["the capsule moves to another commit" (host-git-at host-sha blob-a) (capsule (atom []) task-a-sha "") host-pack]
+             ["the capsule's file changes" (host-git-at host-sha blob-a) (capsule (atom []) host-sha changed) host-pack]
+             ["the scan reads another tree" (host-git-at host-sha blob-a) (capsule (atom []) host-sha "")
+              (assoc-in host-pack [:repo-index :tree-sha] (apply str (repeat 40 "f")))]]]
+      (testing (str "given both clean at one commit, and then " label " while the pack is built → the
+                pack is built and not used")
+        (let [built? (atom false)
+              before (capsule (atom []) host-sha "")
+              ctx    (governed-ctx "/host/worktree" (fn [& args] (apply (if @built? capsule-after before) args)))
+              host   (host-git-at host-sha blob-a)]
+          (with-redefs [impl-context/host-git            (fn [& args] (apply (if @built? host-after host) args))
+                        phase/load-guidance-addendum     (constantly nil)
+                        impl-context/build-context-pack  (fn [_ _] (reset! built? true) pack)]
+            (let [{:keys [task context-source]} (implement/build-implement-task ctx)]
+              (is @built?)
+              (is (= :capsule context-source))
+              (is (nil? (:task/repo-map task))))))))))
+
 (deftest ^{:stratum 2} test-a-pack-whose-files-differ-from-the-capsule-s-is-not-used
   (let [calls (atom [])
         ctx   (governed-ctx "/host/worktree" (capsule calls host-sha ""))]
@@ -402,7 +434,7 @@
         (is host-pack-built?)
         (is (= :capsule context-source))
         (is (nil? (:task/repo-map task)))
-        (is (some #{"git '--no-optional-locks' '--no-replace-objects' 'hash-object' '--no-filters' '--' 'src/a.clj'"}
+        (is (some #{"git '--no-optional-locks' '--no-replace-objects' '--work-tree=.' 'hash-object' '--no-filters' '--' 'src/a.clj'"}
                   @calls))))
     (testing "given a capsule whose hash-object fails → the host is not hashed"
       (let [hashed (atom 0)

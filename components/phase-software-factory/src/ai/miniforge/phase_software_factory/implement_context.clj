@@ -231,11 +231,14 @@
    repository instead. fsmonitor is off: the worktree shares the host
    checkout's config, and `status` would start the program it names.
    GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed index,
-   which would run a post-index-change hook."
+   which would run a post-index-change hook. `--work-tree=.` makes git read
+   the files under WORKTREE-PATH, which `repo-index` reads, whatever
+   `core.worktree` in that config names."
   [worktree-path & args]
   (try+
     (let [{:keys [exit out]}
-          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false"] args)
+          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false" "--work-tree=."]
+                                              args)
                                         {:env        (release-executor/local-git-env)
                                          :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
                                          :timeout-ms (:implement/host-git-timeout-ms probes-config/probes)})]
@@ -271,14 +274,18 @@
 
 (defn ^{:stratum 0} git-command
   "The command line that runs git with ARGS, each quoted, in a capsule.
-   Two options come before them. `--no-optional-locks`, git's form of
+   Three options come before them. `--no-optional-locks`, git's form of
    GIT_OPTIONAL_LOCKS=0 (git 2.15 and later), keeps `status` from writing
    the refreshed index, which runs a post-index-change hook an earlier
    round may have installed; the hook could change the checkout after
    status read it clean. `--no-replace-objects` reads the commits and
-   trees the ids name, not the replacements a refs/replace ref gives them."
+   trees the ids name, not the replacements a refs/replace ref gives them.
+   `--work-tree=.` makes status read the checkout it runs in: a
+   `core.worktree` in the capsule's config would point it at another
+   directory, which can be clean while the checkout is not."
   [args]
-  (str/join " " (cons "git" (map agent/shell-quote (concat ["--no-optional-locks" "--no-replace-objects"] args)))))
+  (str/join " " (cons "git" (map agent/shell-quote (concat ["--no-optional-locks" "--no-replace-objects" "--work-tree=."]
+                                                           args)))))
 
 (def ^{:stratum 0} host-status-args
   "`checkout/status-args` with untracked files left out: the pack reads
@@ -432,6 +439,22 @@
     (let [capsule-commit (capsule-head capsule)]
       (if (and capsule-commit (= capsule-commit (host-head worktree-path))) :worktree :capsule))
     :worktree))
+
+(defn ^{:stratum 2} pack-at-capsule-commit?
+  "Whether PACK-CTX, built from the host worktree at `worktree-path` once
+   `context-source` gave :worktree, is of the commit the governed CTX's
+   capsule is at. The scan resolves HEAD and reads the host's files again,
+   so a host change after that check would leave a map of another tree.
+   Both checkouts are probed again: each must still be clean at one
+   commit, and the scanned tree (`:tree-sha`) must be that commit's. The
+   capsule can still change after this probe, as after any other."
+  [ctx worktree-path pack-ctx]
+  (let [commit (capsule-head (capsule-checkout/capsule-target ctx worktree-path))]
+    (boolean
+     (and commit
+          (= commit (host-head worktree-path))
+          (= (get-in pack-ctx [:repo-index :tree-sha])
+             (host-git worktree-path "--no-replace-objects" "rev-parse" "--verify" (str commit "^{tree}")))))))
 
 (defn ^{:stratum 2} task-base-refs
   "The task base refs to carry: the ones a previous implement attempt
