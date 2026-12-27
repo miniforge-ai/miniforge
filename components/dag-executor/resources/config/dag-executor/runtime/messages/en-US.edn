@@ -62,7 +62,6 @@
   :oci/git-helper-settings-invalid "The git helper's settings are not valid at {key}"
   :oci/git-helper-shared-uid "The git helper's uid {uid} is the capsule's, and the helper needs a user of its own"
   :oci/git-helper-image-not-local "The git helper image {image} has no local digest"
-  :oci/git-helper-runtime-too-old "Runtime {kind} {version} cannot create the git helper's network: the options it passes for it were run on {kind} {min-version} and later only"
   :oci/git-helper-start-failed "Could not start the git helper container {name}: {err}"
   :oci/git-helper-git-too-old "The git helper image's git ({version}) is older than {floor}, which checking a bundle's objects needs"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"

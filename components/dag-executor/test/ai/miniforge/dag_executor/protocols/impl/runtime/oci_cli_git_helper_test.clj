@@ -40,8 +40,14 @@
   (str "sha256:" (apply str (repeat 64 "a"))))
 
 (def ^{:stratum 0} descriptor
-  "A rootless Podman descriptor, as the gate reads it."
-  {:runtime/kind :podman :runtime/capabilities #{:rootless}})
+  "A rootless Podman descriptor, as the gate and the network check read it."
+  {:runtime/kind :podman :runtime/capabilities #{:rootless :network-modes/isolated}})
+
+(def ^{:stratum 0} qualified-facts
+  "Podman facts the registry qualifies for the helper's isolated network:
+   each field's accepted value, at the least qualified version."
+  (let [q (registry/flag :podman :isolated-network-qualified)]
+    (assoc (update-vals (:accepted q) first) :version (:min-version q))))
 
 (def ^{:stratum 0} helper
   "The helper of capsule c1 in attempt a1."
@@ -88,19 +94,6 @@
         (is (= :git-helper/invalid-settings (get-in r [:error :code])))
         (is (str/includes? (get-in r [:error :message]) k))))))
 
-(deftest ^{:stratum 0} test-a-runtime-too-old-for-the-helpers-network-is-refused
-  (testing "given Podman 5.8.3 or later → no refusal"
-    (doseq [v ["5.8.3" "5.9.0" "6.0"]]
-      (is (nil? (git-helper/network-refusal :podman v)) v)))
-  (testing "given an older Podman, a prerelease or no version → refused, naming both versions"
-    (doseq [[v shown] [["5.8.2" "5.8.2"] ["5.8.3-dev" "5.8.3-dev"] [nil "unreadable"]]]
-      (let [r (git-helper/network-refusal :podman v)]
-        (is (= :git-helper/runtime-too-old (get-in r [:error :code])) (pr-str v))
-        (is (str/includes? (get-in r [:error :message]) shown))
-        (is (str/includes? (get-in r [:error :message]) "5.8.3")))))
-  (testing "given Docker, which passes no options for the network → no refusal, whatever its version"
-    (is (nil? (git-helper/network-refusal :docker nil)))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch-with
@@ -111,7 +104,7 @@
   (let [calls (atom [])
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
-                  network/runtime-facts          (fn [_] {:version "5.8.3"})
+                  network/runtime-facts          (fn [_] qualified-facts)
                   oci-img/resolve-image-digest!  (fn [_ image] (step! :digest image) digest)
                   network/create-network!        (fn [_ net _ _] (step! :network net) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv)) {:exit run-exit :err "boom"})
@@ -121,6 +114,28 @@
                   network/remove-network!        (fn [_ net _] (step! :remove-network net)
                                                    (result/ok {:released? true}))]
       [(git-helper/launch! descriptor "c1" "a1" 90000 packaged) @calls])))
+
+(deftest ^{:stratum 1} test-a-runtime-not-qualified-for-the-helpers-network-is-refused-naming-the-fact
+  (testing "given Podman facts with one the registry does not qualify, an older version, or none read →
+            refused naming that fact, before any image, network or container"
+    (doseq [[facts fact] [[(assoc qualified-facts :rootless "true") :rootless]
+                          [(assoc qualified-facts :network-backend-version "netavark 1.16.0") :network-backend-version]
+                          [(assoc qualified-facts :version "5.8.2") :version]
+                          [nil :info]]]
+      (let [calls (atom [])]
+        (with-redefs [network/runtime-facts   (fn [_] facts)
+                      oci-img/ensure-image!   (fn [& _] (swap! calls conj :ensure) (result/ok {}))
+                      network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
+          (let [r (git-helper/launch! descriptor "c1" "a1" 90000 nil)]
+            (is (= :egress/runtime-unqualified (get-in r [:error :code])) (pr-str facts))
+            (is (= fact (get-in r [:error :data :fact])) (pr-str facts))
+            (is (= [] @calls)))))))
+  (testing "given Docker, which passes no options for the network → no facts are read"
+    (let [read? (atom false)]
+      (with-redefs [network/runtime-facts (fn [_] (reset! read? true) nil)
+                    oci-img/ensure-image! (fn [& _] (result/err :stop "stop"))]
+        (is (= :stop (get-in (git-helper/launch! {:runtime/kind :docker} "c1" "a1" 90000 nil) [:error :code])))
+        (is (false? @read?))))))
 
 (deftest ^{:stratum 1} test-the-helper-runs-alone-as-a-user-of-its-own
   (doseq [kind [:podman :docker]]

@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.git-helper-runtime-version-test
-  "The git helper's runtime version check against a stand-in runtime CLI.
+  "The git helper's runtime qualification check against a stand-in runtime CLI.
    Each call starts a process, so it is a project test."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as rt-descriptor]
@@ -53,21 +53,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-a-runtime-too-old-for-the-helpers-network-is-refused-naming-its-version
-  (testing "given Podman 5.7.2, or facts it cannot read → refused before any network or container is made"
-    (doseq [[info shown] [[(podman-facts "5.7.2") "5.7.2"] ["garbage" "unreadable"]]]
+(deftest ^{:stratum 1} test-a-runtime-not-qualified-for-the-helpers-network-is-refused-naming-the-fact
+  (testing "given Podman 5.7.2, Podman 5.8.3 run rootless, or facts it cannot read → refused naming
+            the fact, before any network or container is made"
+    (doseq [[info fact] [[(podman-facts "5.7.2") :version]
+                         [(str/replace-first (podman-facts "5.8.3") "false|" "true|") :rootless]
+                         ["garbage" :info]]]
       (with-fake-runtime :podman info
         (fn [d calls]
           (let [r (git-helper/launch! d "c1" "a1" 90000 nil)]
-            (is (= :git-helper/runtime-too-old (get-in r [:error :code])))
-            (is (str/includes? (get-in r [:error :message]) shown))
-            (is (str/includes? (get-in r [:error :message]) "5.8.3"))
+            (is (= :egress/runtime-unqualified (get-in r [:error :code])) info)
+            (is (= fact (get-in r [:error :data :fact])) info)
             (is (= ["info --format"] (calls))))))))
-  (testing "given Podman 5.8.3 → past the version check, to the image"
+  (testing "given Podman 5.8.3 with the qualified facts → past the check, to the image"
     (with-fake-runtime :podman (podman-facts "5.8.3")
       (fn [d calls]
         (let [r (git-helper/launch! d "c1" "a1" 90000 nil)]
-          (is (not= :git-helper/runtime-too-old (get-in r [:error :code])))
+          (is (not= :egress/runtime-unqualified (get-in r [:error :code])))
           (is (= "info --format" (first (calls))))
           (is (not-any? #{"network create" "run -d"} (calls)))))))
   (testing "given Docker, which passes no options for the network → no version is read"

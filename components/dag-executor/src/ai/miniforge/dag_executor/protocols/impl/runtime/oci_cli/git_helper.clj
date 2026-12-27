@@ -80,21 +80,6 @@
                               {:version (git-version/version-text version-result)
                                :floor   (str/join "." floor)})))))
 
-(defn ^{:stratum 0} network-refusal
-  "nil when runtime KIND can create the helper's network: it passes no
-   options for it (registry :isolated-network-create), or VERSION, its own
-   (`network/runtime-facts` :version), is a release at least the
-   registry's :isolated-network-qualified :min-version, the version those
-   options were run on. Else an error naming both versions."
-  [kind version]
-  (let [min-version (:min-version (registry/flag kind :isolated-network-qualified))]
-    (when (and (registry/flag kind :isolated-network-create)
-               (not (and min-version (network/at-least? version min-version))))
-      (result/err :git-helper/runtime-too-old
-                  (messages/t :oci/git-helper-runtime-too-old
-                              {:kind (name kind) :version (or version "unreadable") :min-version min-version})
-                  {:version version :min-version min-version}))))
-
 (defn ^{:stratum 0} gate-refusal
   "nil when the capsule security gate (`plan-security/check-plan-security`)
    passes the helper's plan: image DIGEST and COMMAND, with no mount and
@@ -196,8 +181,10 @@
   "Launches the git helper of capsule CAPSULE-NAME in launch attempt
    ATTEMPT, stopping by TIME-LIMIT-MS as the capsule does, with PACKAGED
    settings (`helper-settings/settings`). Before anything is created: the
-   settings' uid must not be the capsule's, the runtime must be able to
-   create the helper's network (`network-refusal`), the image is built
+   settings' uid must not be the capsule's, a runtime that passes options
+   to make the helper's network isolated must be qualified for them on
+   every fact the registry names (`network/check-isolated` on its
+   `network/runtime-facts`), the image is built
    when missing and never pulled (`image/ensure-image!`), its digest
    resolved and the plan gated (`gate-refusal`). Ok data: the helper
    (`helper-for`)."
@@ -210,7 +197,8 @@
        (or (when (= (registry/default kind :uid) (:uid s))
              (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
            (when (registry/flag kind :isolated-network-create)
-             (network-refusal kind (:version (network/runtime-facts descriptor))))
+             (let [qualified (network/check-isolated descriptor (network/runtime-facts descriptor))]
+               (when (result/err? qualified) qualified)))
            (result/and-then
             (image/ensure-image! descriptor image-key)
             (fn [_]
