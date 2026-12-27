@@ -28,15 +28,6 @@
    :check-type :cli
    :docs-url "https://codex.dev"}
 
-  :cursor
-  {:provider "Cursor"
-   :description "Cursor AI via CLI"
-   :command "agent"
-   :installation "Install from https://cursor.sh"
-   :models ["cursor-default"]
-   :check-type :cli
-   :docs-url "https://cursor.sh"}
-
   :ollama
   {:provider "Ollama"
    :description "Local models via Ollama"

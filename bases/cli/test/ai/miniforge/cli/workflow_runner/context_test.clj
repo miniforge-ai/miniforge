@@ -134,6 +134,18 @@
       (is (str/includes? (ex-message error) ":opnecode"))
       (is (str/includes? (ex-message error) "opencode")))))
 
+(deftest ^{:stratum 0} a-removed-backend-stops-the-run-test
+  (testing "a config, spec or --backend that still names cursor stops the run with the reason and the backends to use instead"
+    (with-redefs [config/load-config (constantly {:llm {:backend :cursor}})]
+      (doseq [error [(try (sut/create-llm-client nil nil true) nil (catch Exception e e))
+                     (try (sut/create-llm-client nil {:spec/llm-backend :cursor} true) nil (catch Exception e e))
+                     (try (sut/create-llm-client nil nil true :cursor) nil (catch Exception e e))]]
+        (is (= {:anomaly/type :invalid-input :anomaly/data {:backend :cursor}}
+               (select-keys (ex-data error) [:anomaly/type :anomaly/data])))
+        (is (str/starts-with? (ex-message error) (:cursor llm/removed-backends)))
+        (is (str/includes? (ex-message error) "claude, codex"))
+        (is (str/includes? (ex-message error) "config backend <name>"))))))
+
 (deftest ^{:stratum 0} a-backend-symbol-in-config-still-resolves-test
   (testing "llm.backend written as a symbol by an older `config set` still selects that backend"
     (with-redefs [config/load-config (constantly {:llm {:backend 'opencode}})]

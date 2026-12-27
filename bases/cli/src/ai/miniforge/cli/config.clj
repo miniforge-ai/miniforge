@@ -149,8 +149,8 @@
     (case problem
       :unknown-key (messages/t :config/unknown-key {:key key-str})
       :wrong-type  (if (= :backend expected)
-                     (messages/t :config/unknown-backend
-                                 {:key key-str :value (pr-str value)
+                     (messages/t (if (contains? llm/removed-backends value) :config/removed-backend :config/unknown-backend)
+                                 {:key key-str :value (pr-str value) :reason (get llm/removed-backends value)
                                   :available (str/join ", " (sort (map name (keys llm/backends))))})
                      (messages/t :config/wrong-type
                                  {:key key-str :value (pr-str value)
