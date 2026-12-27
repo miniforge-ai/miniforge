@@ -144,3 +144,19 @@
         (doseq [other [(str (random-uuid) "/" namespace-id) (str cluster "/" (random-uuid))]]
           (is (anomaly/anomaly? (inspect! other (fn [_] (is false))))))
         (is (= 1 (:ledger/revision (inspect! (:uid request) (partial observed request)))))))))
+
+(deftest ^{:stratum 1} preserve-critical-causes-during-reconciliation
+  (with-store
+    (fn [open]
+      (let [request (ticket)
+            fail! (fn [cause]
+                    (let [read! (fn [_] (throw (java.io.IOException. "private" cause)))]
+                      (seed/reconcile! (open) request sample/plan read!)))]
+        (is (= {:revision 1} (seed/deliver! (open) request sample/plan (constantly {:revision 1}))))
+        (is (anomaly/anomaly? (fail! (ex-info "missing" {}))))
+        (is (thrown-with-msg? AssertionError #"fatal" (fail! (AssertionError. "fatal"))))
+        (let [[answer flag] (try
+                              [(fail! (InterruptedException.)) (.isInterrupted (Thread/currentThread))]
+                              (finally (Thread/interrupted)))]
+          (is flag)
+          (is (anomaly/anomaly? answer)))))))
