@@ -15,14 +15,13 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent.cursor-refusal-terminal-test
-  "A Cursor allowlist refusal is terminal: a refused role, `run-session` and
-   the recovery turn's normalization return no artifact or file already in
-   the worktree, and the implement curator collects none."
+(ns ai.miniforge.agent.session-refusal-terminal-test
+  "The refusal of a governed session whose session files were not written is
+   terminal: a refused role and the recovery turn's normalization return no
+   artifact or file already in the worktree, and the implement curator
+   collects none."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
-   [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
-   [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.curator :as curator]
    [ai.miniforge.agent.implementer :as implementer]
@@ -50,8 +49,8 @@
   "{:code/files [{:path \"work.clj\" :content \"(ns work)\" :action :create}]}")
 
 (def ^{:stratum 0} refusal
-  "What `cursor-allowlist-refusal` returns, reduced to the error type."
-  {:success false :error {:type "cursor-allowlist-refused" :message "refused"}})
+  "What a refused session returns, reduced to the error type."
+  {:success false :error {:type "session-files-refused" :message "refused"}})
 
 (defn- ^{:stratum 0} git-worktree!
   "A new git repository."
@@ -60,16 +59,6 @@
     (assert (zero? (:exit (shell/sh "git" "init" "-q" wt))) "git init failed")
     wt))
 
-(defn- ^{:stratum 0} link-cursor-config!
-  "Make `wt`'s `.cursor/cli.json` a link to a file in `outside`, so a session
-   cannot install Cursor's allowlist there."
-  [wt outside]
-  (let [out (str (fs/path outside "cli.json"))
-        perms (cli-config/cursor-permissions-file wt)]
-    (spit out "{}\n")
-    (fs/create-dirs (fs/parent perms))
-    (fs/create-sym-link perms out)))
-
 (defn- ^{:stratum 0} write-file!
   "Write `content` to `rel` under `wt`, making its directories."
   [wt rel content]
@@ -77,56 +66,48 @@
     (fs/create-dirs (fs/parent f))
     (spit (str f) content)))
 
-(defn- ^{:stratum 0} cursor-client
-  "A Cursor client whose CLI only counts its calls."
+(defn- ^{:stratum 0} counting-client
+  "A Claude client whose CLI only counts its calls."
   [calls]
-  (llm/create-client {:backend :cursor
+  (llm/create-client {:backend :claude
                       :exec-fn (fn [& _] (swap! calls inc) {:out "" :err "" :exit 0})}))
+
+(defn- ^{:stratum 0} run-in-worktree
+  "Stand-in for the executor's exec function: runs `command` in `workdir`."
+  [_executor _env-id command {:keys [workdir]}]
+  (let [{:keys [exit out err]} (shell/sh "sh" "-c" command :dir workdir)]
+    {:ok? true :data {:exit-code exit :stdout out :stderr err}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-refused-run
-  "Invoke `make-agent`'s agent on `input` in a refused worktree holding `files`;
-   call `check` with the result, the worktree and the Cursor CLI call count."
+  "Invoke `make-agent`'s agent on `input` in a governed run over a worktree
+   holding `files`, whose session files cannot be written; call `check` with
+   the result, the worktree and the agent CLI's call count."
   [make-agent files input check]
   (let [wt (git-worktree!)
-        outside (str (fs/create-temp-dir {:prefix "refusal-out-"}))
         calls (atom 0)
-        client (cursor-client calls)]
+        client (counting-client calls)
+        ;; `files` are written once the session has started, so they read as
+        ;; written by it: only the refusal keeps them unread.
+        refuse! (fn [& _]
+                  (run! (fn [[rel content]] (write-file! wt rel content)) files)
+                  {:ok? false :error {:message "no pod"}})]
     (try
-      (link-cursor-config! wt outside)
-      ;; `files` are written once the session has started, so they read as
-      ;; written (`readers/session-written-roles`): only the refusal keeps
-      ;; them unread.
-      (check (let [refusal-for session/cursor-allowlist-refusal]
-               (with-redefs [session/cursor-allowlist-refusal
-                             (fn [& args]
-                               (run! (fn [[rel content]] (write-file! wt rel content)) files)
-                               (apply refusal-for args))]
-                 (core/invoke (make-agent client) {:llm-backend client :execution/worktree-path wt} input)))
+      (check (core/invoke (make-agent client)
+                          {:llm-backend client
+                           :execution/worktree-path wt
+                           :execution/mode :governed
+                           :execution/executor ::executor
+                           :execution/environment-id "env-1"
+                           :execution/capsule-workdir wt
+                           :execution/execute-fn run-in-worktree
+                           :execution/write-session-files-fn refuse!}
+                          input)
              wt
              @calls)
       (finally
-        (fs/delete-tree wt)
-        (fs/delete-tree outside)))))
-
-(deftest ^{:stratum 1} run-session-reads-nothing-after-a-refusal-test
-  (testing "an explicit worktree with no role file: no output is read, no warning printed"
-    (let [wt (git-worktree!)
-          reads (atom 0)
-          warnings (atom 0)]
-      (try
-        (with-redefs [readers/emit-no-artifact-warning! (fn [& _] (swap! warnings inc))]
-          (let [result (#'session/run-session {:workdir wt :explicit-workdir? true}
-                                              (constantly refusal)
-                                              (fn [_] (swap! reads inc) {:artifact {:stale true}})
-                                              (constantly nil)
-                                              :host)]
-            (is (nil? (:artifact result)))
-            (is (zero? @reads))
-            (is (zero? @warnings))))
-        (finally
-          (fs/delete-tree wt))))))
+        (fs/delete-tree wt)))))
 
 (deftest ^{:stratum 1} a-refused-recovery-turn-collects-no-files-test
   (testing "the submission-recovery normalization, over a worktree with a new file"
@@ -178,5 +159,5 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (clojure.test/run-tests 'ai.miniforge.agent.cursor-refusal-terminal-test)
+  (clojure.test/run-tests 'ai.miniforge.agent.session-refusal-terminal-test)
   :leave-this-here)
