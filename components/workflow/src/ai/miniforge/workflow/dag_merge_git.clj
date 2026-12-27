@@ -43,26 +43,11 @@
    (N11 §2.2). Nil runs git with no bound."
   nil)
 
-(defn- ^{:stratum 0} run-git-by
-  "Git in `cwd` with `args`, stopped by DEADLINE-MS. Not started once it
-   has passed. The stop's grace between SIGTERM and SIGKILL
-   (`runner-defaults/merge-git-stop-grace-ms`, at most half the time left)
-   comes out of the time left, so git gets SIGTERM before the deadline,
-   time to remove its lock files, and SIGKILL at the deadline. At least
-   half the time left goes to git, so its timeout is never below 1 ms.
-   Returns `{:exit :out :err}`, exit -1 when git did not exit on its own."
-  [deadline-ms cwd args]
-  (let [left (- deadline-ms (clock/now-ms))]
-    (if (<= left 0)
-      {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
-      (let [grace (min (runner-defaults/merge-git-stop-grace-ms) (quot left 2))
-            {:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
-                                                                   {:timeout-ms (- left grace)
-                                                                    :grace-ms   grace})]
-        (case outcome
-          :exited    {:exit exit :out out :err err}
-          :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}
-          {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-stopped {:outcome (name outcome)})})))))
+(def ^{:stratum 0} stop-waits
+  "How many times `subprocess/run-bounded` may wait its grace once a
+   timeout passes: after SIGTERM, after SIGKILL, and for the stopped
+   tree's output."
+  3)
 
 (defn ^{:stratum 0} cleanup-deadline-ms
   "The deadline a merge's cleanup git steps run by, for a merge under
@@ -83,7 +68,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} run-git
+(defn- ^{:stratum 1} run-git-by
+  "Git in `cwd` with `args`, stopped by DEADLINE-MS. Not started once it
+   has passed. Each of the stop's waits (`stop-waits`) gets the grace
+   `runner-defaults/merge-git-stop-grace-ms`, at most a quarter of the
+   time left, and all of them come out of the time left. So git gets
+   SIGTERM before the deadline and time to remove its lock files, then
+   SIGKILL, and the waits for the killed tree and its output still end
+   by the deadline. At least a quarter of the time left goes to git, so
+   its timeout is never below 1 ms. Returns `{:exit :out :err}`, exit -1
+   when git did not exit on its own."
+  [deadline-ms cwd args]
+  (let [left (- deadline-ms (clock/now-ms))]
+    (if (<= left 0)
+      {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
+      (let [grace (min (runner-defaults/merge-git-stop-grace-ms) (quot left (inc stop-waits)))
+            {:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
+                                                                   {:timeout-ms (- left (* stop-waits grace))
+                                                                    :grace-ms   grace})]
+        (case outcome
+          :exited    {:exit exit :out out :err err}
+          :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}
+          {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-stopped {:outcome (name outcome)})})))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-git
   "Invoke git in `cwd` with `args`, the hooks directory's hooks off
    (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
    agents wrote, and when core.hooksPath is a path in the checkout, a hook

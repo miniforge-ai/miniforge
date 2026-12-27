@@ -103,6 +103,18 @@
         (is (= :invalid-input (:anomaly/type refusal)))
         (is (str/includes? (str (:anomaly/message refusal)) ":merge-git-stop-grace-ms"))))))
 
+(deftest ^{:stratum 1} test-a-merge-cleanup-grace-that-is-not-positive-fails-the-load
+  (testing "given the shipped defaults.edn → a merge's cleanup runs up to 10 s past the deadline"
+    (is (= 10000 (defaults/merge-cleanup-grace-ms))))
+  (testing "given :merge-cleanup-grace-ms 1 → it loads"
+    (is (= {:merge-cleanup-grace-ms 1} (read-defaults-from "{:runner/defaults {:merge-cleanup-grace-ms 1}}"))))
+  (doseq [value ["0" "-1" "1.5"]]
+    (testing (str "given :merge-cleanup-grace-ms " value " → an :invalid-input anomaly naming the key,
+                   since the cleanup's git would be refused at once")
+      (let [refusal (read-defaults-from (str "{:runner/defaults {:merge-cleanup-grace-ms " value "}}"))]
+        (is (= :invalid-input (:anomaly/type refusal)))
+        (is (str/includes? (str (:anomaly/message refusal)) ":merge-cleanup-grace-ms"))))))
+
 (deftest ^{:stratum 1} test-a-defaults-edn-without-the-governed-limit-falls-back-to-the-named-default
   (testing "given defaults.edn without :governed-time-limit-seconds → it loads, and the
             limit is default-governed-time-limit-seconds"

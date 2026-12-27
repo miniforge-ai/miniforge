@@ -65,9 +65,10 @@
   [] (get @defaults :merge-cleanup-grace-ms 10000))
 
 (defn ^{:stratum 1} merge-git-stop-grace-ms
-  "How long a DAG merge's git step gets between SIGTERM and SIGKILL
-   (`dag-merge-git/run-git-by`), taken from the time left before the
-   run's deadline, at most half of it."
+  "How long a DAG merge's git step gets between SIGTERM and SIGKILL, and
+   for each later wait of its stop (`dag-merge-git/run-git-by`). All of
+   them are taken from the time left before the run's deadline, each at
+   most a quarter of it."
   [] (get @defaults :merge-git-stop-grace-ms 2000))
 
 (defn ^{:stratum 1} backoff-base-ms      [] (get @defaults :backoff-base-ms 1000))

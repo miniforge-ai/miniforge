@@ -59,22 +59,22 @@
 
 (def ^{:stratum 0 :private true} full-grace-left-ms
   "Time left for a git step whose stop gets the whole configured grace
-   (2 s): twice that."
-  4000)
+   (2 s) for each of its three waits: four times that."
+  8000)
 
 (def ^{:stratum 0 :private true} short-left-ms
-  "Time left for a git step whose stop gets half of it: less than the
-   configured grace."
+  "Time left for a git step whose stop gets a quarter of it per wait:
+   less than the configured grace."
   400)
 
 (def ^{:stratum 0 :private true} under-grace-left-ms
-  "Time left less than the configured stop grace (2 s): half of it,
-   750 ms, is ample for `git --version`."
+  "Time left less than the configured stop grace (2 s): a quarter of it,
+   375 ms, is ample for `git --version`."
   1500)
 
 (def ^{:stratum 0 :private true} scheduling-slack-ms
   "How far past its deadline a stopped git step may end: the time to list,
-   signal and reap its processes, not the stop's grace, which comes out of
+   signal and reap its processes, not the stop's waits, which come out of
    the time left."
   1000)
 
@@ -136,7 +136,7 @@
         (is (zero? @started))
         (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)} result))
         (is (< took refused-within-ms))))
-    (testing "given less time left than the stop's grace → git still gets half of it to run"
+    (testing "given less time left than the stop's grace → git still gets a quarter of it to run"
       (let [[{:keys [exit out]}] (git-by (+ (System/currentTimeMillis) under-grace-left-ms) "--version")]
         (is (zero? exit))
         (is (re-find #"git version" out))))

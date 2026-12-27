@@ -74,7 +74,8 @@
               (is (true? (:timed-out? result)))
               (is (< took 2500) (str "returned after " took " ms")))))
         (finally
-          (run! #(.destroyForcibly ^Process %) @left))))))
+          ;; The real stop is back by now: it ends the shell's children too.
+          (run! #'verify/destroy-process-tree! @left))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -21,6 +21,7 @@
    test commands run one after the other. The run's deadline ends the
    wait for a slot and bounds the test command (N11 §2.2)."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.verify :as verify]
@@ -228,9 +229,24 @@
         (let [result (get-in (verify/enter-verify (assoc (verify-ctx slots)
                                                          :execution/time-limit {:deadline-ms 1}))
                              [:phase :result])]
-          (is (= (messages/t :verify/deadline-passed) (get-in result [:metrics :test-output])))))
+          (is (= (messages/t :verify/deadline-passed) (get-in result [:metrics :test-output])))
+          (is (= (messages/t :verify/deadline-passed) (get-in result [:error :message]))
+              "the phase's error names the deadline, not a count of failed tests")))
       (is (false? @ran))
       (is (= 1 (.availablePermits slots))))))
+
+(deftest ^{:stratum 2} test-verify-whose-slot-wait-meets-the-deadline-reports-it
+  (testing "given no free slot and 30 ms left before the run's deadline → verify runs no
+            tests, and the phase's error names the deadline that ended the wait"
+    (let [slots (Semaphore. 0 true)
+          ran   (atom false)]
+      (with-redefs [verify/run-tests! (flag-setting-run ran)]
+        (let [result (get-in (verify/enter-verify (assoc (verify-ctx slots)
+                                                         :execution/time-limit {:deadline-ms (+ (clock/now-ms) 30)}))
+                             [:phase :result])]
+          (is (= (messages/t :verify/deadline-passed-waiting) (get-in result [:error :message])))))
+      (is (false? @ran))
+      (is (= 0 (.availablePermits slots))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
