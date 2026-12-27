@@ -34,9 +34,8 @@
    The executor record and its constructors live here. The definitions they
    are built from are split by concern into `oci-cli.process`,
    `oci-cli.env`, `oci-cli.git-credentials`, `oci-cli.image`,
-   `oci-cli.container`, `oci-cli.capsule-git`, `oci-cli.acquisition`,
-   `oci-cli.launch` and `oci-cli.gateway-acquire`; this namespace refers
-   to them."
+   `oci-cli.container`, `oci-cli.capsule-git`, `oci-cli.acquisition` and
+   `oci-cli.launch`; this namespace refers to them."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -140,12 +139,12 @@
               prepared (gateway-acquire/prepare descriptor gateways container-name attempt
                                                 env-config (into {} (System/getenv)))
               env-config (get-in prepared [:data :env-config] env-config)
+              built (result/and-then prepared (fn [_] (ensure-task-image! descriptor image)))
               session-config (session-files/with-session-mount
-                              env-config (some-> session-root deref) container-name)
-              gate-result (-> prepared
-                              (result/and-then (fn [_] (ensure-task-image! descriptor image)))
-                              (result/and-then (fn [_] (security-gate-check descriptor image session-config
-                                                                            resolve-image-digest! image-env))))]
+                              env-config (some-> session-root deref) (container-name-for task-id))
+              gate-result (result/and-then built
+                                           (fn [_] (security-gate-check descriptor image session-config
+                                                                        resolve-image-digest! image-env)))]
           (if (result/err? gate-result)
             gate-result
             (let [;; Throws, so acquire fails before create, when a capsule
