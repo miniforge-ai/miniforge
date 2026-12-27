@@ -230,7 +230,59 @@
           (is (not (contains? snapshot :environmentId))))
         (is (= 2 (get-in (read! {:cursor nil}) [:events 2 "payload" "revision"])))))))
 
-(deftest ^{:stratum 1} a-transition-cannot-substitute-for-an-allow-decision
+(defn- ^{:stratum 1} provision-event [position attempt]
+  (let [{:keys [tenant operation]} expected
+        key (str "sandbox/1.0/" tenant "/" operation "/" position "/" attempt)]
+    (java.util.UUID/nameUUIDFromBytes (.getBytes key "UTF-8"))))
+
+(deftest ^{:stratum 1} retry-terminal-step-after-retention
+  (with-store
+    (fn [ports]
+      (let [now (java.time.Instant/parse event/instant)
+            facts {:tenant (parse-uuid (:tenant expected)) :operation (parse-uuid (:operation expected))
+                   :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
+                   :producer (:producer expected) :policy "policy-1"}
+            refusal {:event (random-uuid) :attempt (random-uuid) :revision 1
+                     :from "admitted" :to "refused" :at (.plusSeconds now 86400)}
+            advance! #(op/progress-create! ports %1 %2)
+            read! #(op/read! ports context % fixture/allow)]
+        (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
+        (is (= {:ledger/revision 2} (advance! facts refusal)))
+        (let [snapshot (read! :snapshot)]
+          (doseq [[at revision oldest] [[fixture/expiry 3 2] [(.plusSeconds fixture/expiry 86400) 4 3]]]
+            (is (= {:ledger/revision revision} (op/expire! ports (:stream context) at fixture/release)))
+            (is (= {:expired oldest} (read! {:cursor nil})))
+            (is (= {:ledger/revision revision} (advance! facts refusal)))
+            (is (anomaly/anomaly? (advance! (assoc facts :request (random-uuid)) refusal)))
+            (is (anomaly/anomaly? (advance! (assoc facts :policy "other") refusal)))
+            (is (anomaly/anomaly? (advance! facts (assoc refusal :attempt (random-uuid)))))
+            (is (anomaly/anomaly? (advance! facts (assoc refusal :event (random-uuid)))))
+            (is (= snapshot (read! :snapshot)))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} reject-an-allow-from-another-attempt
+  (doseq [position [2 3]]
+    (with-store
+      (fn [ports]
+        (let [now (java.time.Instant/parse event/instant)
+              id (parse-uuid (:operation expected))
+              facts {:tenant (parse-uuid (:tenant expected)) :operation id
+                     :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
+                     :producer (:producer expected) :policy "policy-1"}
+              attempt (random-uuid)
+              event-id #(provision-event % (if (= position %) (random-uuid) attempt))
+              allow (assoc (event/sample "sandbox.decided") "position" 2 "eventId" (str (event-id 2))
+                           "payload" {"decision" "allow" "decisionRef" (str id) "reasonCode" "authorized"})
+              step {:revision 1 :event (event-id 3) :attempt attempt :from "admitted" :to "provisioning" :at now}
+              result {:operation-id id :outcome :failed}]
+          (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
+          (is (= {:ledger/revision 2} (op/append! ports expected 4096 (encode allow) initial)))
+          (is (= {:ledger/revision 3} (op/progress-create! ports facts step)))
+          (is (anomaly/anomaly? (acquisition/record! ports facts attempt result now)))
+          (is (= 3 (:position (op/read! ports context :snapshot fixture/allow)))))))))
+
+(deftest ^{:stratum 2} a-transition-cannot-substitute-for-an-allow-decision
   (with-store
     (fn [ports]
       (let [now (java.time.Instant/parse event/instant)
@@ -238,9 +290,11 @@
             facts {:tenant (parse-uuid (:tenant expected)) :operation id
                    :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
                    :producer (:producer expected) :policy "policy-1"}
-            denied (assoc (event/sample "sandbox.decided") "position" 2 "eventId" (str (random-uuid)))
             attempt (random-uuid)
-            step {:revision 1 :event (random-uuid) :attempt attempt :from "admitted" :to "provisioning" :at now}
+            denied (assoc (event/sample "sandbox.decided") "position" 2 "eventId" (str (provision-event 2 attempt))
+                          "payload" {"decision" "deny" "decisionRef" (str id) "reasonCode" "policy"})
+            step {:revision 1 :event (provision-event 3 attempt) :attempt attempt
+                  :from "admitted" :to "provisioning" :at now}
             result {:operation-id id :outcome :acquired :generation 1 :environment-id (random-uuid)}]
         (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
         (is (= {:ledger/revision 2} (op/append! ports expected 4096 (encode denied) initial)))
@@ -248,7 +302,7 @@
         (is (anomaly/anomaly? (acquisition/record! ports facts attempt result now)))
         (is (= 3 (:position (op/read! ports context :snapshot fixture/allow))))))))
 
-(deftest ^{:stratum 1} publish-only-the-confirmed-acquisition
+(deftest ^{:stratum 2} publish-only-the-confirmed-acquisition
   (doseq [acquired? [false true]]
     (with-store
       (fn [ports]
@@ -260,9 +314,10 @@
                      :producer (:producer expected) :policy "policy-1"}
               attempt (random-uuid)
               target (random-uuid)
-              allow (assoc (event/sample "sandbox.decided") "eventId" (str (random-uuid)) "position" 2
+              allow (assoc (event/sample "sandbox.decided") "eventId" (str (provision-event 2 attempt)) "position" 2
                            "payload" {"decision" "allow" "decisionRef" (str id) "reasonCode" "authorized"})
-              step {:revision 1 :event (random-uuid) :attempt attempt :from "admitted" :to "provisioning" :at now}
+              step {:revision 1 :event (provision-event 3 attempt) :attempt attempt
+                    :from "admitted" :to "provisioning" :at now}
               success {:operation-id id :outcome :acquired :environment-id target :generation 1}
               failure {:operation-id id :outcome :failed}
               result (if acquired? success failure)
@@ -292,27 +347,3 @@
                    ((juxt :position :operationRevision :state :changedAt) view)))
             (is (= (when acquired? (str target)) (:environmentId view) (get item "environmentId")))
             (is (= (when acquired? 1) (get item "leaseGeneration")))))))))
-
-(deftest ^{:stratum 1} retry-terminal-step-after-retention
-  (with-store
-    (fn [ports]
-      (let [now (java.time.Instant/parse event/instant)
-            facts {:tenant (parse-uuid (:tenant expected)) :operation (parse-uuid (:operation expected))
-                   :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
-                   :producer (:producer expected) :policy "policy-1"}
-            refusal {:event (random-uuid) :attempt (random-uuid) :revision 1
-                     :from "admitted" :to "refused" :at (.plusSeconds now 86400)}
-            advance! #(op/progress-create! ports %1 %2)
-            read! #(op/read! ports context % fixture/allow)]
-        (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
-        (is (= {:ledger/revision 2} (advance! facts refusal)))
-        (let [snapshot (read! :snapshot)]
-          (doseq [[at revision oldest] [[fixture/expiry 3 2] [(.plusSeconds fixture/expiry 86400) 4 3]]]
-            (is (= {:ledger/revision revision} (op/expire! ports (:stream context) at fixture/release)))
-            (is (= {:expired oldest} (read! {:cursor nil})))
-            (is (= {:ledger/revision revision} (advance! facts refusal)))
-            (is (anomaly/anomaly? (advance! (assoc facts :request (random-uuid)) refusal)))
-            (is (anomaly/anomaly? (advance! (assoc facts :policy "other") refusal)))
-            (is (anomaly/anomaly? (advance! facts (assoc refusal :attempt (random-uuid)))))
-            (is (anomaly/anomaly? (advance! facts (assoc refusal :event (random-uuid)))))
-            (is (= snapshot (read! :snapshot)))))))))

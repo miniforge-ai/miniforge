@@ -34,36 +34,41 @@
      [:map {:closed true} [:operation-id :uuid] [:outcome [:= :acquired]]
       [:environment-id :uuid] [:generation [:and :int [:= 1]]]]]]))
 
-(defn- ^{:stratum 0} provisioned? [scope facts attempt requested events]
-  (let [[first-event decision transition] events
-        identity (assoc scope "producer" (:producer facts))]
-    (and (= first-event (start/requested scope facts requested))
-         (= identity (select-keys decision (keys identity)) (select-keys transition (keys identity)))
-         (not-any? #(or (contains? % "environmentId") (contains? % "sourceEnvironmentId")) [decision transition])
-         (= "sandbox.decided" (get decision "type"))
-         (= "allow" (get-in decision ["payload" "decision"]))
-         (= (str (:operation facts)) (get-in decision ["payload" "decisionRef"]))
-         (= "sandbox.transition" (get transition "type"))
-         (= {"from" "admitted" "to" "provisioning" "revision" 2 "attemptRef" (str attempt)}
-            (get transition "payload")))))
+(defn- ^{:stratum 0} event-id [{:keys [tenant operation]} position attempt]
+  (let [key (str "sandbox/1.0/" tenant "/" operation "/" position "/" attempt)]
+    (str (java.util.UUID/nameUUIDFromBytes (.getBytes key "UTF-8")))))
 
 (defn- ^{:stratum 0} ordered? [times]
   (let [stamps (mapv timestamp/utc times)]
     (and (every? some? stamps) (every? #(not (pos? %)) (map compare stamps (rest stamps))))))
 
-(defn- ^{:stratum 0} observation [scope {:keys [tenant operation producer]} attempt outcome at]
-  (let [key (str "sandbox/1.0/" tenant "/" operation "/4/" attempt)
-        id (java.util.UUID/nameUUIDFromBytes (.getBytes key "UTF-8"))
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} provisioned? [scope facts attempt requested events]
+  (let [[first-event decision transition] events
+        expected (fn [item position type payload]
+                   (let [at (get item "recordedAt")]
+                     (assoc scope "eventId" (event-id facts position attempt) "type" type
+                            "position" position "producer" (:producer facts) "occurredAt" at
+                            "recordedAt" at "payload" payload)))]
+    (and (= first-event (start/requested scope facts requested))
+         (= decision (expected decision 2 "sandbox.decided"
+                               {"decision" "allow" "reasonCode" "authorized" "decisionRef" (str (:operation facts))}))
+         (= transition (expected transition 3 "sandbox.transition"
+                                 {"from" "admitted" "to" "provisioning" "revision" 2 "attemptRef" (str attempt)})))))
+
+(defn- ^{:stratum 1} observation [scope facts attempt outcome at]
+  (let [id (event-id facts 4 attempt)
         target (:environment-id outcome)]
-    (cond-> (assoc scope "eventId" (str id) "type" "sandbox.transition" "position" 4 "producer" producer
+    (cond-> (assoc scope "eventId" id "type" "sandbox.transition" "position" 4 "producer" (:producer facts)
                    "occurredAt" at "recordedAt" at
                    "payload" {"from" "provisioning" "to" (if target "seeding" "failed")
                               "revision" 3 "attemptRef" (str attempt)})
       target (assoc "environmentId" (str target) "leaseGeneration" 1))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} record! [ports {:keys [tenant operation] :as facts} attempt outcome now]
+(defn ^{:stratum 2} record! [ports {:keys [tenant operation] :as facts} attempt outcome now]
   (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
     (service/change!
      ports scope
