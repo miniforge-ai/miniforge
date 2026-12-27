@@ -24,10 +24,20 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio ByteBuffer)
+   (java.nio.channels Channels)
    (java.nio.file Files LinkOption NoSuchFileException Path StandardOpenOption)
-   (java.nio.file.attribute BasicFileAttributes)))
+   (java.nio.file.attribute BasicFileAttributes FileAttribute PosixFilePermissions)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} owner-only-file
+  "The permissions a restored file is made with, before its own are set."
+  "rw-------")
+
+(def ^{:stratum 0} owner-only-dir
+  "The permissions a restored directory is made with, before
+   `dag-landing-snapshot/restore!` sets its own."
+  "rwx------")
 
 (defn ^{:stratum 0} kind-of
   "FILE's kind, read without following a link: :link, :file, :dir,
@@ -45,6 +55,13 @@
         (.isDirectory attrs)    :dir
         :else                   :other))
     (catch NoSuchFileException _ :absent)))
+
+(defn ^{:stratum 0} created-with
+  "PERMISSIONS, a POSIX permission string, as the attributes a path is
+   made with; none on Windows, which has none."
+  ^"[Ljava.nio.file.attribute.FileAttribute;" [permissions]
+  (into-array FileAttribute (when-not (fs/windows?)
+                              [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString permissions))])))
 
 (defn ^{:stratum 0} permissions-of
   "FILE's POSIX permissions, read without following a link; nil on
@@ -65,22 +82,6 @@
   [path]
   (count (str/split path #"/")))
 
-(defn ^{:stratum 0} write-state!
-  "Put STATE, an `own-state`, at FILE, where nothing is now: a file with
-   its bytes and permissions, a link, or a directory, whose permissions
-   `dag-landing-snapshot/restore!` sets once what is under it is back.
-   Nothing for any other state. Each throws an IOException when
-   something is at FILE by then, a link included, so nothing is written
-   through one."
-  [file {:keys [kind bytes permissions target]}]
-  (case kind
-    :file (do (fs/write-bytes file (.array ^ByteBuffer bytes)
-                              {StandardOpenOption/CREATE_NEW true StandardOpenOption/WRITE true})
-              (some->> permissions (fs/set-posix-file-permissions file)))
-    :link (fs/create-sym-link file target)
-    :dir  (fs/create-dir file)
-    nil))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} own-state
@@ -99,6 +100,20 @@
       :dir  {:kind :dir :permissions (permissions-of file)}
       {:kind kind})))
 
+(defn ^{:stratum 1} write-new-file!
+  "Make FILE, where nothing is now, holding BYTES, a ByteBuffer. It is
+   made with only its owner's permissions (`owner-only-file`) and
+   written through the channel that made it, so no other user can read
+   it before its own permissions are set. Throws a
+   FileAlreadyExistsException when something is at FILE by then, a link
+   included, and writes over nothing."
+  [file ^ByteBuffer bytes]
+  (with-open [channel (Files/newByteChannel ^Path (fs/path file)
+                                            ^java.util.Set #{StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE}
+                                            (created-with owner-only-file))
+              out     (Channels/newOutputStream channel)]
+    (.write out (.array bytes))))
+
 (defn ^{:stratum 1} blocking-ancestor
   "The kind of the shallowest directory above PATH, under ROOT, that is
    not a real directory, :link or another kind; nil when each one is.
@@ -109,6 +124,22 @@
         (ancestors-of path)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} write-state!
+  "Put STATE, an `own-state`, at FILE, where nothing is now: a file with
+   its bytes and then its permissions (`write-new-file!`), a link, or a
+   directory made with only its owner's permissions (`owner-only-dir`),
+   whose own `dag-landing-snapshot/restore!` sets once what is under it
+   is back. Nothing for any other state. Each throws an IOException when
+   something is at FILE by then, a link included, so nothing is written
+   over or through one."
+  [file {:keys [kind bytes permissions target]}]
+  (case kind
+    :file (do (write-new-file! file bytes)
+              (some->> permissions (fs/set-posix-file-permissions file)))
+    :link (fs/create-sym-link file target)
+    :dir  (Files/createDirectory ^Path (fs/path file) (created-with owner-only-dir))
+    nil))
 
 (defn ^{:stratum 2} path-state
   "What PATH, relative to ROOT, holds now (`own-state`), read only through

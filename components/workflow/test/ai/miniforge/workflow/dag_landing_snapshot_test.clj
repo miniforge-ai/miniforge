@@ -295,4 +295,59 @@
                        [(get before "closed/dir") (get before "closed/dir/file.txt")]))))
             (finally (fs/set-posix-file-permissions closed "rwxr-xr-x"))))))))
 
+(deftest ^{:stratum 1} test-a-restored-file-is-private-until-its-permissions-are-set
+  (testing "given a recorded file others could read → it is made readable by its owner
+            alone, holds its bytes before its recorded permissions are set, and then has them"
+    (with-root
+      (fn [root]
+        (write! root "open.txt" "open\n")
+        (fs/set-posix-file-permissions (fs/path root "open.txt") "rw-r--r--")
+        (let [state           (landing-state/own-state (fs/path root "open.txt"))
+              file            (fs/path root "restored.txt")
+              seen            (atom nil)
+              set-permissions fs/set-posix-file-permissions]
+          (with-redefs [fs/set-posix-file-permissions
+                        (fn [f permissions]
+                          (reset! seen [(fs/posix->str (fs/posix-file-permissions f)) (slurp (fs/file f))])
+                          (set-permissions f permissions))]
+            (landing-state/write-state! file state))
+          (is (= ["rw-------" "open\n"] @seen))
+          (is (= "rw-r--r--" (fs/posix->str (fs/posix-file-permissions file)))))))))
+
+(deftest ^{:stratum 1} test-a-restored-directory-is-private-while-its-files-come-back
+  (testing "given a private directory a landing replaced with a file → it is made private,
+            so the files written back into it are never in a directory others can search"
+    (with-root
+      (fn [root]
+        (write! root "private/key.txt" "key\n")
+        (fs/set-posix-file-permissions (fs/path root "private") "rwx------")
+        (let [before       (sut/snapshot root ["private/key.txt"])
+              write-state! landing-state/write-state!
+              seen         (atom [])]
+          (fs/delete-tree (fs/path root "private"))
+          (write! root "private" "a file\n")
+          (with-redefs [landing-state/write-state!
+                        (fn [file state]
+                          (when (= :file (:kind state))
+                            (swap! seen conj (fs/posix->str (fs/posix-file-permissions (fs/parent file)))))
+                          (write-state! file state))]
+            (is (= [] (sut/restore! root before))))
+          (is (= ["rwx------"] @seen)))))))
+
+(deftest ^{:stratum 1} test-a-path-that-appears-before-its-write-is-not-written-over
+  (testing "given something written at a recorded path after the restore found it missing
+            and before it writes the path → the restore does not write over it, and names it"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        (let [before       (sut/snapshot root ["kept.txt"])
+              write-state! landing-state/write-state!]
+          (fs/delete (fs/path root "kept.txt"))
+          (with-redefs [landing-state/write-state!
+                        (fn [file state]
+                          (spit (fs/file file) "appeared\n")
+                          (write-state! file state))]
+            (is (= ["kept.txt"] (sut/restore! root before))))
+          (is (= "appeared\n" (content root "kept.txt"))))))))
+
 (comment ::dag-landing-snapshot-test)

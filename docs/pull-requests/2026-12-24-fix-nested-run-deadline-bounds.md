@@ -62,6 +62,24 @@ A verify that an interrupt ended, in the wait for a slot or during the
 tests, had the same gap on main, and its `:interrupted?` result now
 gives its own message too.
 
+Its reviews of aa323c07d2 and 7b2c2cc3af found four more gaps in the
+restore (threads 5067955468, 5067955500, 5068326765 and 5068326801):
+
+1. `kind-of` reads a path's attributes once, without following a link.
+   Only a path that is not there is `:absent`. A read that fails
+   otherwise, the path's own or a directory's above it, gives
+   `:unreadable`.
+2. `clear!` leaves a path recorded as `:unreadable`, since nothing can
+   write that state back.
+3. A restored file is made with only its owner's permissions, by the
+   call that opens it, and its bytes are written through that channel.
+   Its recorded permissions are set after.
+4. A restored directory is made with only its owner's permissions. It
+   gets its recorded ones once what is under it is back, as before.
+
+A write that finds something at its path by then fails and writes over
+nothing, and the restore names that path.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -135,6 +153,17 @@ finishes, outside that binding.
 9. `verify/output.clj`: `verify-failure-message` gives an
    `:interrupted?` result's own message, as it does for a timeout or a
    passed deadline, not a count of failed tests.
+10. `dag-landing-state`: `kind-of` reads with
+    `Files/readAttributes` and `NOFOLLOW_LINKS`, and only a
+    `NoSuchFileException` gives `:absent`. `path-state` turns any
+    IOException, from `blocking-ancestor` too, into `:unreadable`.
+    `write-new-file!` makes a file with `CREATE_NEW` and
+    `owner-only-file` (`rw-------`) as a file attribute, and writes
+    through the channel that call opens. `write-state!` makes a
+    directory with `Files/createDirectory` and `owner-only-dir`
+    (`rwx------`). On Windows, which has no POSIX permissions, neither
+    gets an attribute. `dag-landing-snapshot/clear!` skips a path whose
+    recorded kind is `:unreadable`.
 
 ### Known limit
 
@@ -291,10 +320,31 @@ For an interrupted verify:
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+For the restore's fourth review:
+
+1. `dag-landing-snapshot-test` has five new tests: a path recorded as
+   unreadable is kept once it can be read; a failed read, the path's own
+   or a directory's above it, is recorded as unreadable, not absent; a
+   restored file is `rw-------`, with its bytes, when its recorded
+   permissions are set; a restored directory is `rwx------` when the
+   file inside it is written; and a path that appears before its write
+   is not written over, and is named. Each takes under 10 ms warm. The
+   permission tests skip when run as root, as the earlier ones do. With
+   `dag-combined-output-test`, they pass 3 runs of 3.
+2. Each mutant was caught: `clear!` removing a path recorded as
+   unreadable, 3 failures; `kind-of` reading with the fs predicates, 4;
+   an ancestor's failed read not caught, 1; a file made `rw-r--r--`, 1;
+   a file written over what is there (`CREATE` and `TRUNCATE_EXISTING`),
+   4; a directory made `rwxr-xr-x`, 1. With each restored, 0 failures.
+3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
 ### Size
 
-This PR is 757 reportable lines against #3338, over the 600-line
-budget. It was 724 before the review of #3338's c723e4ebaa. A paused
+This PR is 891 reportable lines against #3338, over the 600-line
+budget. It was 757 before the reviews of aa323c07d2 and 7b2c2cc3af,
+whose four restore fixes and their tests add 134. It was 724 before the
+review of #3338's c723e4ebaa. A paused
 run's wait that ends at the deadline adds 17, and a verify that names
 its interrupt adds 16, each with its test. It was 606 before the review
 of 5f5af20d0e. The restore's fixes
