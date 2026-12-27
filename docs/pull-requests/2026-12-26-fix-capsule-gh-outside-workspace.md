@@ -157,8 +157,8 @@ After the review of deed8dc548 (threads 5062976197 and 5062976220):
    found no child pid file, and
    `a-slow-pod-lookup-comes-out-of-the-command-budget-test` ended at
    the pod lookup. Neither calls `execute-with-credentials`, the one
-   function this PR changes there, and the host's load average was
-   over 50. That namespace alone then ran twice: 24 tests and 72
+   function this PR changes there. That namespace alone then ran
+   twice: 24 tests and 72
    assertions each time, 0 failures, 0 errors. `oci-cli-capsule-config-test`
    ran 21 tests; the changed one took 4 ms.
 2. Twenty-one mutants, each caught and restored: the twenty above, the
