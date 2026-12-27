@@ -3,10 +3,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import os
 import re
 import sqlite3
+import sys
 from contextlib import closing
 from datetime import datetime
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from uuid import UUID
 
@@ -127,3 +134,104 @@ def transact(path: Path, action: str, body: Body) -> Reply:
         return 409, {}
     except sqlite3.Error:
         return 503, {}
+
+
+LOOPBACK = "127.0.0.1"
+DATABASE_PORT = 9090
+API_PORT = 8080
+BODY_LIMIT = 8192
+TIMEOUT = 3
+
+
+def _unique(pairs: list[tuple[str, object]]) -> Body:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Repeated field")
+    return result
+
+
+def _forward(port: int, path: str, raw: bytes) -> Reply:
+    with closing(HTTPConnection(LOOPBACK, port, timeout=TIMEOUT)) as client:
+        client.request("POST", path, body=raw)
+        response = client.getresponse()
+        data = response.read(BODY_LIMIT + 1)
+        if response.status in (400, 403, 409):
+            return response.status, {}
+        if (
+            response.status == 200
+            and len(data) <= BODY_LIMIT
+            and len(data) == int(response.getheader("Content-Length", "-1"))
+        ):
+            result = json.loads(data.decode(), object_pairs_hook=_unique)
+            if isinstance(result, dict):
+                return 200, result
+    return 503, {}
+
+
+def endpoint(port: int, digest: str, backend: Path | int) -> HTTPServer:
+    """Bind the example to loopback. The API forwards to its paired database only."""
+    if not HEX.fullmatch(digest):
+        raise ValueError("Supply a private per-environment credential digest")
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = TIMEOUT
+
+        def log_message(self, format: str, *args: object) -> None:
+            # Keep request lines and credentials out of diagnostics.
+            return
+
+        def _receive(self) -> Reply:
+            lengths = self.headers.get_all("Content-Length", [])
+            if self.path not in ("/seed", "/read", "/pay", "/reset"):
+                return 404, {}
+            if "Transfer-Encoding" in self.headers or len(lengths) != 1:
+                return 400, {}
+            if not re.fullmatch("[1-9][0-9]{0,3}", lengths[0]) or int(lengths[0]) > BODY_LIMIT:
+                return 400, {}
+            size = int(lengths[0])
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                return 400, {}
+            request = json.loads(raw.decode(), object_pairs_hook=_unique)
+            if not isinstance(request, dict):
+                return 400, {}
+            proof = request.pop("proof", None)
+            if not isinstance(proof, str) or not HEX.fullmatch(proof):
+                return 403, {}
+            if not hmac.compare_digest(hashlib.sha256(proof.encode()).hexdigest(), digest):
+                return 403, {}
+            if isinstance(backend, Path):
+                return transact(backend, self.path, request)
+            try:
+                return _forward(backend, self.path, raw)
+            except (ValueError, RecursionError):
+                return 503, {}
+
+        def do_POST(self) -> None:
+            try:
+                status, body = self._receive()
+            except (ValueError, RecursionError):
+                status, body = 400, {}
+            except (HTTPException, OSError):
+                status, body = 503, {}
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    return HTTPServer((LOOPBACK, port), Handler)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in (["api"], ["db"]):
+        raise SystemExit("Select api or db")
+    os.umask(0o077)
+    database = sys.argv[1] == "db"
+    with endpoint(
+        DATABASE_PORT if database else API_PORT,
+        os.environ["PROBE_DIGEST"],
+        Path("/tmp/orders.sqlite") if database else DATABASE_PORT,
+    ) as server:
+        server.serve_forever()
