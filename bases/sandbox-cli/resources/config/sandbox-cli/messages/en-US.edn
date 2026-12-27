@@ -5,6 +5,7 @@
 
 {:sandbox-cli/messages
  {:help "mfs [--json] [--locale en-US] COMMAND. One JSON document per call. No streaming or automatic retry. Read commands include capabilities, catalog, list [--cursor TOKEN], inspect ENV, activity ENV [--cursor TOKEN], status UUID and events UUID [--cursor TOKEN --after POSITION]. Use the matching position from status or the last event. On a gap or expiry, refresh status. For a mutation, use plan, create, cancel UUID or an environment verb followed by ENV. Append --key KEY and supply the versioned JSON request on stdin. Environment verbs include reset, clone, exec, write-file, preview, revoke-preview and destroy. Use -- before an ENV that looks like a flag. Check capabilities for availability. Accepted and pending requests require a status check. Interrupting a command does not cancel accepted work."
+  :input "Could not read the request body. No request was sent."
   :invalid "Check the command and request body. Run mfs --help for usage."
   :configuration "Check your local Sandbox installation and configuration."
   :unauthenticated "Authenticate with the enrolled local operator credential."

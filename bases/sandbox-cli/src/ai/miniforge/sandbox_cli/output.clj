@@ -25,7 +25,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} exits
-  {:resync 1 :failed 1 :uncertain 1 :unavailable 1 :conflict 1 :invalid 2 :configuration 3
+  {:input 1 :resync 1 :failed 1 :uncertain 1 :unavailable 1 :conflict 1 :invalid 2 :configuration 3
    :unauthenticated 4 :refused 4 :missing 5 :interrupted 130})
 
 (defn- ^{:stratum 0} document [status data]

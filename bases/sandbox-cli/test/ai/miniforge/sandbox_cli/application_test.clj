@@ -144,3 +144,37 @@
           (is (= 130 (:exit result)))
           (is (= "interrupted" (get-in (json/parse-string (:stdout result)) ["error" "code"]))))
         (finally (Thread/interrupted))))))
+
+(deftest ^{:stratum 1} failed-input-is-never-sent
+  (doseq [failure [(IOException. "private") (java.net.SocketTimeoutException. "private")]]
+    (let [in (proxy [java.io.InputStream] [] (read [& _] (throw failure)))
+          calls (atom 0)
+          config (assoc settings :call! (fn [_] (swap! calls inc)))]
+      (try
+        (let [result (app/run! config ["create" "--key" "K"] in)
+              interrupted? (Thread/interrupted)]
+          (is (false? interrupted?))
+          (is (zero? @calls))
+          (is (= 1 (:exit result)))
+          (is (= "input" (get-in (json/parse-string (:stdout result)) ["error" "code"])))
+          (is (not (str/includes? (:stdout result) "private"))))
+        (finally (Thread/interrupted))))))
+
+(deftest ^{:stratum 1} interrupted-pipe-restores-the-flag
+  (with-open [writer (java.io.PipedOutputStream.)
+              pipe (java.io.PipedInputStream. writer)]
+    (let [in (proxy [java.io.InputStream] []
+               (read [& _]
+                 ;; Interrupt after the preflight check, just before the empty pipe waits.
+                 (.interrupt (Thread/currentThread))
+                 (.read pipe)))
+          calls (atom 0)
+          config (assoc settings :call! (fn [_] (swap! calls inc)))]
+      (try
+        (let [result (app/run! config ["create" "--key" "K"] in)
+              interrupted? (Thread/interrupted)]
+          (is interrupted?)
+          (is (zero? @calls))
+          (is (= 130 (:exit result)))
+          (is (= "interrupted" (get-in (json/parse-string (:stdout result)) ["error" "code"]))))
+        (finally (Thread/interrupted))))))

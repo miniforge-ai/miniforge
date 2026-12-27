@@ -42,9 +42,17 @@
   (if (.isInterrupted (Thread/currentThread)) {:outcome :interrupted} result))
 
 (defn- ^{:stratum 0} submit! [args input limit call!]
-  (let [cmd (command/read-command args input limit)]
+  (let [cmd (try
+              (command/read-command args input limit)
+              (catch java.io.IOException e
+                ;; Babashka does not expose this class. Its timeout subclasses
+                ;; do not establish interruption. An empty pipe clears the flag.
+                (when (= "java.io.InterruptedIOException" (.getName (class e)))
+                  (.interrupt (Thread/currentThread)))
+                :input))]
     (cond
       (.isInterrupted (Thread/currentThread)) {:outcome :interrupted}
+      (= :input cmd) {:outcome :input}
       (nil? cmd) {:outcome :invalid}
       :else (call! cmd))))
 
