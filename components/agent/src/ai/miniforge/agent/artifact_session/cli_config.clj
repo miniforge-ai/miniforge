@@ -710,9 +710,7 @@
    (`cursor-linked-path-deny`), and `git-deny`, the rules for the
    repository's git dir and common dir (`cursor-git-dir-deny`, computed
    when not passed). When git cannot say where those are, `git-deny` is
-   nil and the file has none of them; Cursor's check
-   (`artifact-session/write-cursor-permissions-for-session!`) then writes
-   no file and refuses Cursor. A rewrite keeps the denies already in
+   nil and the file has none of them. A rewrite keeps the denies already in
    the file, so within a session they only grow. The allow list is
    `cursor-permission-allow` of `allowed-tools` and `disallowed-tools`
    only; the project's allows are not carried in.

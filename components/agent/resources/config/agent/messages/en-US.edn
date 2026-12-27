@@ -101,23 +101,6 @@
   :model/backend-mismatch
   "Ignoring {key} \"{model}\": the {backend} backend does not serve that model, so the next model setting or the {backend} default applies. Change or remove {key}."
 
-  ;; Artifact session — Cursor not run because the role's permission
-  ;; allowlist is not installed where Cursor starts (artifact_session.clj
-  ;; cursor-allowlist-refusal). {path} is .cursor/cli.json; {root} is the
-  ;; session's config root; {cwd} is the directory Cursor would start in.
-  :artifact-session/cursor-allowlist-linked
-  "Cursor was not run: {path} has a link on its path, so the role's permission allowlist was not installed, and Cursor would read the linked file instead. Replace the link with a regular file, or remove it."
-  :artifact-session/cursor-allowlist-elsewhere
-  "Cursor was not run: it would start in {cwd}, but the session installed the role's permission allowlist in {root}, and Cursor reads its allowlist only where it starts. Run this role with another backend."
-  :artifact-session/cursor-allowlist-no-workdir
-  "Cursor was not run: this call passes no working directory, so Cursor would start in the JVM's own working directory, and the check cannot confirm that is {root}, where the session installed the role's permission allowlist. Run this role with another backend."
-  :artifact-session/cursor-allowlist-git-dirs
-  "Cursor was not run: git could not say where the git metadata of {root} is, so the role's permission allowlist at {path} could not deny writes to it, and Cursor runs with --force. Run this role in a git worktree, or with another backend."
-  :artifact-session/cursor-allowlist-missing
-  "Cursor was not run: this call runs outside an artifact session, so no permission allowlist was installed at {path}, which Cursor would read."
-  :artifact-session/cursor-allowlist-capsule-unenforced
-  "Cursor was not run: this governed call would run it in the task capsule, where the role's Cursor permissions are not installed, and Cursor runs with --force. Run this role with another backend."
-
   ;; Artifact session cleanup — the config root was moved or swapped for
   ;; a link after the session started (artifact_session.clj
   ;; cleanup-session!). {root} is the session's config root.
