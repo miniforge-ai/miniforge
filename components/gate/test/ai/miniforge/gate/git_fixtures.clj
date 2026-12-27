@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.git-fixtures
   "Temporary git repositories, and governed-run contexts over them, for the
    gate tests that read a checkout."
-  (:require [clojure.java.shell :as shell]
+  (:require [ai.miniforge.gate.timeouts-config :as timeouts-config]
+            [clojure.java.shell :as shell]
             [clojure.string :as str])
   (:import (java.nio.file Files Paths)
            (java.nio.file.attribute FileAttribute)))
@@ -37,7 +38,7 @@
     ;; and a gate then reads an empty HEAD and passes vacuously.
     (shell/sh "git" "-C" dir "config" "commit.gpgsign" "false")
     (doseq [[path content] files]
-      (let [f (java.io.File. dir path)]
+      (let [f (java.io.File. ^String dir ^String path)]
         (.mkdirs (.getParentFile f))
         (spit f content)))
     (shell/sh "git" "-C" dir "add" "-A")
@@ -56,9 +57,13 @@
   [dir link]
   (let [fifo (str dir "/pipe")]
     (shell/sh "mkfifo" fifo)
-    (Files/createSymbolicLink (.toPath (java.io.File. dir link)) (.toPath (java.io.File. fifo))
+    (Files/createSymbolicLink (.toPath (java.io.File. ^String dir ^String link)) (.toPath (java.io.File. fifo))
                               (make-array FileAttribute 0))
     fifo))
+
+(def ^{:stratum 0} thread-deadline-ms
+  "How long `on-thread` waits for its call before counting it as hung."
+  10000)
 
 (defn ^{:stratum 0} head-of
   "The commit DIR's HEAD names."
@@ -80,6 +85,29 @@
   (let [no-parts (make-array String 0)]
     (str (.relativize (.toAbsolutePath (Paths/get "" no-parts)) (Paths/get dir no-parts)))))
 
+(def ^{:stratum 0} host-ctx
+  "A local-run context: a worktree path, no executor."
+  {:execution/worktree-path "/w"})
+
+(defn ^{:stratum 0} exited
+  "`subprocess/run-bounded`'s result for a command that exited EXIT
+   printing OUT."
+  [exit out]
+  {:outcome :exited :exit exit :out out :err ""})
+
+(defn ^{:stratum 0} ended
+  "`subprocess/run-bounded`'s result for a call that ended with OUTCOME
+   (:timed-out, :overflowed or :interrupted) having read nothing."
+  [outcome]
+  {:outcome outcome :out "" :err ""})
+
+(defn ^{:stratum 0} deadlines
+  "The gates' deadlines as shipped (`timeouts-config/timeouts`), with
+   OVERRIDES, timeouts.edn keys and values, in their place: a stand-in for
+   that var."
+  [overrides]
+  (merge timeouts-config/timeouts overrides))
+
 (defn ^{:stratum 0} capsule-ctx
   "A governed-run context: the host path does not exist, and the fake
    execute-fn runs a command in DIR only when given the capsule's own
@@ -96,6 +124,29 @@
                                   {:ok? true :data {:exit-code 128 :stdout ""}}))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} git-failed
+  "`subprocess/run-bounded`'s result for a git that ran and exited 128, as
+   one outside a repository does."
+  (exited 128 ""))
+
+(defn ^{:stratum 1} on-thread
+  "[result flag] of (f) on another thread, its interrupt flag set first
+   when `interrupted?`; flag is whether the flag was set when f returned.
+   The flag is cleared afterwards, also when f throws, so the pooled
+   thread does not keep it. [::hung false] when f has not returned within
+   `thread-deadline-ms`; the call is then cancelled, which interrupts it."
+  [interrupted? f]
+  (let [call (future
+               (when interrupted? (.interrupt (Thread/currentThread)))
+               (try
+                 (let [result (f)]
+                   [result (Thread/interrupted)])
+                 (finally (Thread/interrupted))))
+        out  (deref call thread-deadline-ms ::hung)]
+    (if (= ::hung out)
+      (do (future-cancel call) [::hung false])
+      out)))
 
 (defn ^{:stratum 1} without-blocking
   "F's result, or ::blocked when it has not returned within
