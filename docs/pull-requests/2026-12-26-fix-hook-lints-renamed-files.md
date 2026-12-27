@@ -39,7 +39,8 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    changes left unstaged. Listing renames as well would have done that to a renamed, partly staged file too. It
    now splits the files by `staged/unstaged`. A fully staged file is wrapped, fixed and restaged (`fix-md!`), by
    its literal path (`:(literal)`), so a name such as `draft*.md` restages that file alone. `markdownlint --fix`
-   gets the files after `--`, so a renamed `--draft.md` is a path, not an option. A partly staged one is
+   gets the files after `--`, so a renamed `--draft.md` is a path, not an option. A restage that fails ends the
+   commit with a message naming the file, so the staged content is never the unfixed one. A partly staged one is
    only checked (`check-md-only!`): its staged content, `git cat-file blob :0:<path>`, is copied under its own
    path into a temporary directory with the repository's `.markdownlintignore` and lint config (`staged-copy!`),
    and `markdownlint` runs there. The check reads what the commit holds, not the working tree, with the same
@@ -75,7 +76,8 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    a fully staged rename to `--draft.md` reaches `markdownlint --fix` after `--`. The stub, like markdownlint,
    refuses an option it does not know. `test-a-renamed-clojure-file-is-restaged-by-its-literal-path`: after a
    fully staged rename to `draft*.clj`, `stratum/restage!` stages that file, and `draft-notes.clj`'s unstaged
-   edit stays unstaged.
+   edit stays unstaged. `test-a-failed-restage-fails-the-markdown-step`: with the index locked, as by another git,
+   the step fails and the staged content is unchanged.
 5. Run by hand with markdownlint-cli 0.47.0 in a scratch repository: a partly staged file with a staged MD009
    finding fails the commit and shows the finding, and the same finding in an ignored directory passes with no
    output. `markdownlint --fix --draft.md` fails with `unknown option`, and `markdownlint --fix -- --draft.md`
@@ -90,6 +92,7 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    7. The staged content read as `git show :<path>`: 1, on `1:notes.md`.
    8. `markdownlint --fix` given the files with no `--`: 3.
    9. `stratum/restage!` given a plain pathspec: 2.
+   10. A failed Markdown restage not checked: 1.
 7. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 

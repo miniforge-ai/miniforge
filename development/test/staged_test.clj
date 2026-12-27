@@ -294,6 +294,33 @@
         (is (= #{"draft-notes.clj"} (listed-at repo cfg "(staged/unstaged)")))
         (finally (delete-tree! tmp))))))
 
+(deftest ^{:stratum 2} test-a-failed-restage-fails-the-markdown-step
+  (testing "given a fully staged Markdown file and an index another git holds locked → the step fails, and the staged content is unchanged"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-md-lock" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          bin  (io/file tmp "bin")
+          log  (io/file tmp "markdownlint.log")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs bin)
+        (stub-markdownlint! bin log)
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "whole.md") "# Whole\n\nfirst\n")
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (spit (io/file repo "whole.md") "# Whole\n\nstaged\n")
+        (git! repo cfg "add" "whole.md")
+        (spit (io/file repo ".git" "index.lock") "")
+        (let [{:keys [exit]} (md-staged-at repo cfg bin)]
+          (is (not (zero? exit))))
+        (.delete (io/file repo ".git" "index.lock"))
+        (is (= "# Whole\n\nstaged\n" (:out (git! repo cfg "show" ":whole.md"))))
+        (is (= ["--fix -- whole.md"] (str/split-lines (slurp log))))
+        (finally (delete-tree! tmp))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests)

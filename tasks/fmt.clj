@@ -33,7 +33,8 @@
 (defn ^{:stratum 0} fix-md!
   "Wrap long prose lines in FILES, run `markdownlint --fix` over them and
    stage the result. FILES are fully staged, so staging them adds only the
-   fixes."
+   fixes. A `git add` that fails ends the commit, so the staged content is
+   never the unfixed one."
   [files]
   (doseq [f files]
     (when (fmt-wrap/wrap-md-file! f)
@@ -42,7 +43,10 @@
     (when-not (zero? exit)
       (System/exit exit)))
   (doseq [f files]
-    (p/sh "git" "add" "--" (str ":(literal)" f))))
+    (let [{:keys [exit err]} (p/sh "git" "add" "--" (str ":(literal)" f))]
+      (when-not (zero? exit)
+        (println (msg/t :severity/error) (msg/t :fmt/restage-failed {:file f}) err)
+        (System/exit exit)))))
 
 (defn ^{:stratum 0} staged-copy!
   "Write the staged content of FILES, `git cat-file blob :0:<path>`, under
