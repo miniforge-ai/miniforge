@@ -1,5 +1,9 @@
 # Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
-"""Standalone synthetic application for the two-service Sandbox example."""
+"""API surface class 2 for the first-party Sandbox orders driver.
+
+The pinned v1 fixture serves authenticated JSON over private loopback HTTP.
+Both roles operate only on synthetic data in a disposable environment.
+"""
 
 from __future__ import annotations
 
