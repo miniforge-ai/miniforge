@@ -4,15 +4,16 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(cli): give the `mf run --sandbox` capsule the run's deadline, and add `mf run --max-time`
+# fix(cli): give a sandboxed spec run's capsule the run's deadline, and add `mf run --max-time`
 
 ## Overview
 
 PR #3328 gives a governed run a deadline (N11 §2.2), and the capsule
-that `run-pipeline` acquires stops itself by it (#3332). `mf run --sandbox`
-acquires its capsule earlier, in the CLI, before `run-pipeline` computes
-the run's limit, so that capsule still ran `sleep infinity`. This PR,
-stacked on #3338, closes that gap:
+that `run-pipeline` acquires stops itself by it (#3332). A sandboxed
+spec run, one whose spec sets `:spec/sandbox`, acquires its capsule
+earlier, in the CLI, before `run-pipeline` computes the run's limit, so
+that capsule still ran `sleep infinity`. This PR, stacked on #3338,
+closes that gap:
 
 1. `workflow-runner` `base-context` now computes the run's limit first,
    with the new `workflow/with-run-time-limit`.
@@ -36,7 +37,7 @@ stacked on #3338, closes that gap:
    first and passed to runtime selection, so no runtime is probed after
    it, and PR #3364 can bound each probe by the time left.
 
-A local run, with or without `--sandbox`, gets no limit, as before.
+A local run, sandboxed or not, gets no limit, as before.
 
 It also adds `mf run --max-time`, which sets the time limit of one
 governed run. The default stays 6 hours (`:governed-time-limit-seconds`
@@ -49,9 +50,9 @@ in the runner's defaults.edn, from #3328):
    `[:workflow/config :max-total-time-seconds]`, which wins over the
    default (`runner-time-limit/with-run-time-limit`).
 3. It applies where a run has a deadline: a governed run, the DAG task
-   runs it starts, and its `--sandbox` capsule. A child run inherits its
+   runs it starts, and a sandboxed run's capsule. A child run inherits its
    parent's deadline exactly (#3338), so it ends when the parent does.
-4. A local run, with or without `--sandbox`, has no time limit, so the
+4. A local run, sandboxed or not, has no time limit, so the
    flag is refused there (`:run/max-time-governed-only`). So are
    `mf run --resume` (`:run/max-time-resume`) and a plan or DAG file
    (`:run/max-time-plan`), which runs locally. No default limit is added
@@ -116,13 +117,20 @@ The docstrings of `workflow.interface` and `workflow.interface.pipeline`
 now say so.
 
 Its overview of 306aa00d0a asked whether the timeout message's seconds
-were right. For `mf run --sandbox` they were not: the CLI sets the run's
+were right. For a sandboxed run they were not: the CLI sets the run's
 deadline before the capsule's setup, and the runner then computed the
 limit again from its own later start. So "Run passed its deadline, N
 seconds after it started" gave the --max-time value less the setup
 time. `with-run-time-limit` now keeps the run's start as
 `:run-started-ms` and reports the limit from it. A run that another run
 starts has its own opts, so its message counts from its own start.
+
+Its review of b70e73f705 found that this PR named the sandbox path
+`mf run --sandbox`, a flag `mf run` does not declare (thread
+5068367445). The CLI turns the sandbox on from the spec: `:spec/sandbox`,
+which `run-workflow-from-spec!` reads. This PR changes how that path's
+capsule gets the deadline, and adds no flag, so its text now names the
+spec's setting.
 
 ## Changes in Detail
 
@@ -189,7 +197,7 @@ After the review fixes:
 2. `sandbox-run-deadline-integration-test`, under
    `projects/miniforge/test` because the run takes about 670 ms:
    `test-a-sandbox-capsule-and-its-run-share-the-deadline`. A governed
-   `run-workflow-from-spec!` with `--sandbox` and a fixed clock gives its
+   `run-workflow-from-spec!` with the sandbox on and a fixed clock gives its
    capsule and `run-pipeline` the same deadline. A local run gives
    neither one.
 3. `runner-preparation-test`, `test-a-callers-timeout-acquires-nothing`:

@@ -63,8 +63,9 @@
    no phase. An environment acquired by then is still returned, and merged
    into opts', so the run releases it. A run that acquires nothing, with
    none left, carries the timeout the same way. A caller that acquired
-   the capsule itself (`mf run --sandbox`) passes its own timeout there,
-   which is kept, with its cause, and nothing is acquired."
+   the capsule itself (a spec run with `:spec/sandbox`) passes its own
+   timeout there, which is kept, with its cause, and nothing is
+   acquired."
   [workflow input opts]
   (env/refuse-non-executor! (:workflow/id workflow) (:executor opts))
   (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)

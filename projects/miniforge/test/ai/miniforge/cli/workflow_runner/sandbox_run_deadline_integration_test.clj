@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.workflow-runner.sandbox-run-deadline-integration-test
-  "`mf run --sandbox` through the spec-run harness: the capsule and the run
+  "A sandboxed spec run through the spec-run harness: the capsule and the run
    get the same deadline. Here rather than in bases/cli/test because the
    run takes more than 100 ms."
   (:require
@@ -48,7 +48,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-sandbox-capsule-and-its-run-share-the-deadline
-  (testing "given `mf run --sandbox` run governed or local → governed gives
+  (testing "given a sandboxed spec run, governed or local → governed gives
             its capsule and run-pipeline the deadline it computes, local
             gives neither one"
     (doseq [[mode expected] [[:governed (+ start-ms 90000)] [:local nil]]]
@@ -72,7 +72,7 @@
         (is (= {:capsule expected :pipeline expected} @seen) (str mode))))))
 
 (deftest ^{:stratum 1} test-a-sandbox-runs-timeout-counts-from-the-runs-start
-  (testing "given `mf run --sandbox --max-time 2m` whose capsule setup takes 30 s → the
+  (testing "given a sandboxed spec run with `--max-time 2m` whose capsule setup takes 30 s → the
             runner's limit and its timeout message read 2 minutes, not 2 minutes less the setup"
     (let [now  (atom start-ms)
           seen (atom nil)
