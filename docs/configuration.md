@@ -80,7 +80,8 @@ config file key it maps to. A blank setting counts as unset, and
 take an `anthropic/...` id without the prefix.
 
 A setting naming a catalog model the backend does not serve is skipped.
-One warning on stderr names the key, model, and backend; the next source applies. Examples are `gpt-5.4` on `claude`, or a
+One warning on stderr names the key, model, and backend; the next source
+applies. Examples are `gpt-5.4` on `claude`, or a
 Claude id on `codex` or `gemini-api`. `opencode`, `openrouter` and
 `openai-compat` route to many providers and take any model.
 A model the catalog does not know is used as given, since it may be newer
