@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-http.listener
   "API surface class 2. Private local service endpoint."
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.runtime-signing.interface :as signing]
    [slingshot.slingshot :refer [try+]])
   (:import
@@ -48,14 +49,11 @@
              (= 0xc000 (bit-and 0xf000 (Files/getAttribute path "unix:mode" links))))
     (.fileKey ^BasicFileAttributes (Files/readAttributes path BasicFileAttributes links))))
 
-(defn- ^{:stratum 0} recoverable? [value]
-  (not (instance? Error value)))
-
-(defn- ^{:stratum 0} cleanup! [release!]
-  (try+
-    (release!)
-    (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
-    (catch Exception _ nil)))
+(defn- ^{:stratum 0} handle-failure! [throwable]
+  (let [fatal (cleanup/fatal-cause throwable)]
+    (cond
+      (instance? Error fatal) (throw fatal)
+      (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -63,17 +61,21 @@
   (let [server (ServerSocketChannel/open StandardProtocolFamily/UNIX)
         bound (volatile! nil)
         result (volatile! nil)]
-    (try
-      (.bind server (UnixDomainSocketAddress/of ^Path path) (int backlog))
-      (when-let [id (socket-key path owner links)]
-        (vreset! bound id)
-        (vreset! result (true? (serve! server))))
-      (finally
-        (let [closed? (cleanup! #(do (.close server) true))
-              removed? (cleanup! #(when (and closed? @bound (private-parent? path owner links)
-                                             (= @bound (socket-key path owner links)))
-                                    (Files/deleteIfExists path)))]
-          (when-not removed? (vreset! result nil)))))
+    (cleanup/finish!
+     (fn []
+       (try+
+         (.bind server (UnixDomainSocketAddress/of ^Path path) (int backlog))
+         (when-let [id (socket-key path owner links)]
+           (vreset! bound id)
+           (vreset! result (true? (serve! server))))
+         ;; Preserve an interrupted drain even when closing fails fatally.
+         (catch Object _ (handle-failure! (:throwable &throw-context)))))
+     (fn []
+       (.close server)
+       (when-not (and @bound (private-parent? path owner links)
+                      (= @bound (socket-key path owner links))
+                      (Files/deleteIfExists path))
+         (vreset! result nil))))
     (when (and @result (not (.isInterrupted (Thread/currentThread)))) true)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -91,5 +93,4 @@
             links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
         (when (and (private-parent? path owner links) (Files/notExists path links))
           (bind! path owner links backlog serve!))))
-    (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
-    (catch recoverable? _ nil)))
+    (catch Object _ (handle-failure! (:throwable &throw-context)))))

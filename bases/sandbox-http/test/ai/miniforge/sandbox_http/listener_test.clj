@@ -120,3 +120,31 @@
          (Files/setPosixFilePermissions dir (PosixFilePermissions/fromString "rwxrwx---"))
          (is (nil? (listener/run-bound! (.resolve inner "s") 1 serve!)))
          (finally (Files/deleteIfExists link)))))))
+
+(deftest ^{:stratum 1} drain-propagates-wrapped-fatal-causes
+  (endpoint!
+   (fn [path]
+     (let [run! (fn [cause]
+                  (listener/run-bound! path 1 (fn [_] (throw (java.util.concurrent.ExecutionException. cause)))))]
+       (is (thrown-with-msg? AssertionError #"worker" (run! (AssertionError. "worker"))))
+       (let [result (run! (InterruptedException.))
+             interrupted? (Thread/interrupted)]
+         (is interrupted?)
+         (is (nil? result)))
+       (is (nil? (run! (java.io.IOException. "ordinary"))))
+       (is (Files/notExists path (make-array LinkOption 0)))))))
+
+(deftest ^{:stratum 1} drain-interruption-survives-fatal-cleanup
+  (endpoint!
+   (fn [path]
+     (let [key! @#'listener/socket-key
+           closing? (atom false)
+           check! (fn [& args]
+                    (if @closing? (throw (AssertionError. "cleanup")) (apply key! args)))
+           drain! (fn [_] (reset! closing? true) (throw (InterruptedException.)))
+           result (try
+                    (with-redefs-fn {#'listener/socket-key check!} #(listener/run-bound! path 1 drain!))
+                    (catch AssertionError failure (.getMessage failure)))
+           interrupted? (Thread/interrupted)]
+       (is (= "cleanup" result))
+       (is interrupted?)))))
