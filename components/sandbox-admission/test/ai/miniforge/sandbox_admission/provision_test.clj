@@ -294,6 +294,48 @@
         (is (anomaly/anomaly? (run!)))
         (is (= 1 @launches))))))
 
+(deftest ^{:stratum 2} recover-without-a-live-session-or-grant-handle
+  (doseq [outcome [:lost :success :failed]]
+    (isolated
+      (fn [open directory]
+        (let [db (open)
+              id (:operation-id (admission/record-create! db fx/context fx/request))
+              record (:ledger/entry (first (store/entries (:ledger db))))
+              sample (live record)
+              ports #(assoc (open) :directory directory :clock (constantly epoch))
+              locator {:tenant fx/tenant :operation-id id :target (:target sample)}
+              never (fn [_] (is false "unexpected probe"))
+              recover! #(admission/recover-acquisition! (ports) %1 %2)
+              launches (atom 0)
+              evidence {:correlation (:correlation record) :target (:target sample)
+                        :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
+                                :lease/task-id (:environment-task record)
+                                :lease/environment-uid "demo-uid" :lease/generation 1}}
+              receipt (if (= :failed outcome)
+                        {:operation-id id :outcome :failed}
+                        {:operation-id id :outcome :acquired :observation evidence})]
+          (is (anomaly/anomaly? (recover! locator never)))
+          (let [prepared (admission/prepare-provision! (ports) sample)
+                launch! (fn [_] (swap! launches inc) (when-not (= :failed outcome) :handle))
+                result #(admission/commit-provision! (ports) prepared (fn [check!] (check! sample)) launch!
+                                                     (constantly (when (= :success outcome) evidence)))]
+            (is (anomaly/anomaly? (recover! locator never)))
+            (is (= ({:lost :unknown-outcome :success :succeeded :failed :failed} outcome) (:effect/state (result))))
+            (is (not (anomaly/anomaly? (grant/revoke-stored! directory (:grant-id prepared) :revocation/operator epoch)))))
+          (doseq [bad [nil {} (sorted-map "a" 1) (assoc locator :grant-id (random-uuid))
+                       (assoc locator :tenant (random-uuid)) (assoc locator :operation-id (random-uuid))
+                       (assoc locator :target (random-uuid))]]
+            (is (anomaly/anomaly? (recover! bad never))))
+          (is (anomaly/anomaly? (admission/recover-acquisition! (fx/unconfirmed (ports)) locator never)))
+          (when (= :lost outcome)
+            (is (anomaly/anomaly? (recover! locator (constantly nil))))
+            (is (anomaly/anomaly? (recover! locator (constantly (assoc evidence :target (random-uuid))))))
+            (is (= receipt (recover! locator (fn [proposal]
+                                                 (is (= record (:sandbox/intent proposal)))
+                                                 evidence)))))
+          (is (= receipt (recover! locator never)))
+          (is (= 1 @launches)))))))
+
 (deftest ^{:stratum 2} preparation-survives-lost-acknowledgments
   (doseq [stage [:pin :before-save :after-save :before-register :after-register]]
     (isolated
