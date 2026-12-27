@@ -17,7 +17,6 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.request
   "Construct an origin-form request for the enrolled local client."
-  (:require [ai.miniforge.caller-identity.interface :as caller])
   (:import (java.security MessageDigest)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,14 +39,14 @@
         nil)
     nil))
 
-(defn ^{:stratum 1} prepare [owner key stamp target body token snapshot?]
+(defn ^{:stratum 1} prepare [owner sign stamp target body token snapshot?]
   (let [{:keys [caller principal]} owner
         method (if token "POST" "GET")
         request (cond-> {:request/method method :request/target target :request/body-sha256 (digest body)}
                   token (assoc :request/idempotency-key token :request/content-type "application/json"))
         material {:material/caller-id caller :material/principal-id principal
                   :material/timestamp stamp :material/request request}
-        signature (caller/request-signature key material)]
+        signature (sign material)]
     (when (string? signature)
       {:method method :target target :body body
        :headers (cond-> [["X-Miniforge-Caller" caller] ["X-Miniforge-Principal" (str principal)]

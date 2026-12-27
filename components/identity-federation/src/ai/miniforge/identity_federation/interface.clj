@@ -16,9 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.identity-federation.interface
-  "API surface class 1 (internal EDN). Trusted local authentication and isolated Sandbox assignment qualification."
+  "API surface class 1 (internal EDN). Trusted local signing, authentication and isolated Sandbox assignment qualification."
   (:require
+   [ai.miniforge.caller-identity.interface :as caller]
    [ai.miniforge.identity-federation.core :as core]
+   [ai.miniforge.identity-federation.local :as local]
    [ai.miniforge.identity-federation.schema :as schema]
    [malli.core :as m]
    [slingshot.slingshot :refer [try+]]))
@@ -27,8 +29,13 @@
 
 (def ^{:private true :stratum 0} valid? (m/validator schema/Input))
 
+(def ^{:private true :stratum 0} unsigned? (m/validator caller/UnsignedMaterial))
+
 (defonce ^{:stratum 0 :doc "The single service process must hold this monitor throughout local key rotation."}
   local-credential-lock (Object.))
+
+(defn- ^{:stratum 0} ordinary? [m]
+  (and (map? m) (not (sorted? m)) (not (record? m))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -54,6 +61,20 @@
       (core/qualify enrollment (assoc observation :evaluation evaluation) assertions)
       (core/refused))
     (catch ClassCastException _ (core/refused))))
+
+(defn ^{:stratum 1} sign-local
+  "Trusted local client only. Sign its own constructed caller request under
+   a dedicated immutable enrollment. Never take the key path or signing
+   material from a remote caller. Keep signatures private. Use protected
+   ancestors and ACLs, coordinate replacement and reauthorize on delivery."
+  [owner path material]
+  (or (when (and (ordinary? owner) (= 3 (count owner)) (ordinary? (:identity/principal owner))
+                 (ordinary? (:identity/tenant owner)) (ordinary? material)
+                 (ordinary? (:material/request material)) (unsigned? material)
+                 (= (:identity/caller owner) (:material/caller-id material))
+                 (= (get-in owner [:identity/principal :principal/id]) (:material/principal-id material)))
+        (locking local-credential-lock (local/sign owner path material)))
+      (core/refused)))
 
 (comment
   (qualify (random-uuid) {} {} []))

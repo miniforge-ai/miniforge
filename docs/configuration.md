@@ -71,9 +71,8 @@ the execution tier. A role's model is the first of these that is set:
 4. None: the backend's own default. The `codex` CLI uses its built-in
    default model. Miniforge runs it with `--ignore-user-config`, ignoring the model in `~/.codex/config.toml`.
    Set `llm.model` instead.
-   The `cursor` CLI uses its own default and `ollama` uses `codellama`. The
-   `openai-api`, `gemini-api`, `openrouter` and `openai-compat` backends
-   need a model, so set `llm.model` for them.
+   `ollama` uses `codellama`. The `openai-api`, `gemini-api`, `openrouter`
+   and `openai-compat` backends need a model, so set `llm.model` for them.
 
 The shipped defaults set no model. An environment variable overrides the
 config file key it maps to. A blank setting counts as unset, and
@@ -81,10 +80,10 @@ config file key it maps to. A blank setting counts as unset, and
 take an `anthropic/...` id without the prefix.
 
 A setting naming a catalog model the backend does not serve is skipped.
-One warning on stderr names the key, model, and backend; the next source applies. Examples are `gpt-5.4` on `claude`, or
-a
-Claude id on `codex` or `gemini-api`. `opencode`, `openrouter`,
-`openai-compat` and `cursor` route to many providers and take any model.
+One warning on stderr names the key, model, and backend; the next source
+applies. Examples are `gpt-5.4` on `claude`, or a
+Claude id on `codex` or `gemini-api`. `opencode`, `openrouter` and
+`openai-compat` route to many providers and take any model.
 A model the catalog does not know is used as given, since it may be newer
 than the catalog.
 
