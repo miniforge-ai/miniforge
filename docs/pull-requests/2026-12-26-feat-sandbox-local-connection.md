@@ -28,6 +28,9 @@ Use disposable sockets and synthetic credentials. Exercise duplicate headers, an
 bad framing, blocked input and a deadline while waiting for authority. Disconnect during settings
 lookup and after dispatch. Check the CLI and handler together, lint, Polylith and the stable suite.
 
+Run the real deadline checks under the Sandbox project with `bb test:integration`.
+Discovery tracks every project test on disk. The integration alias keeps them off the build classpath.
+
 ## Deployment Plan
 
 The trusted host binds a protected socket, limits workers and supplies a private timer that removes

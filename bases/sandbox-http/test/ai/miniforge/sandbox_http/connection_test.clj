@@ -87,20 +87,6 @@
          (let [text (String. (.readNBytes (Channels/newInputStream client) 2048) "UTF-8")]
            (is (.startsWith text (if authorized? "HTTP/1.1 202 " "HTTP/1.1 401 ")))))))))
 
-(deftest ^{:stratum 1} expiry-while-waiting
-  (doseq [blocked? [true false]]
-    (fixture!
-     (fn [{:keys [fence] :as config} request client peer calls]
-       (let [cfg (assoc config :timeout-ms 200 :settings! (fn [] (is false "No authentication after timeout")))]
-         (when blocked? (write! client request))
-         (when blocked? (.lock fence))
-         (try
-           (let [task (future (connection/serve-one! cfg peer))]
-             (is (nil? (deref task 5000 :stalled)))
-             (is (not (.isOpen peer)))
-             (is (empty? @calls)))
-           (finally (when blocked? (.unlock fence)))))))))
-
 (deftest ^{:stratum 1} refuse-wrong-listener
   (fixture!
    (fn [config request client peer calls]
