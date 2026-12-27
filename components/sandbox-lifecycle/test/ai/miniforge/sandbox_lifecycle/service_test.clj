@@ -23,6 +23,7 @@
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-lifecycle.cursor-test :refer [context]]
    [ai.miniforge.sandbox-lifecycle.fixtures :as event]
+   [ai.miniforge.sandbox-lifecycle.interface.acquisition :as acquisition]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as op]
    [ai.miniforge.sandbox-lifecycle.window-test :as fixture]
    [cheshire.core :as json]
@@ -228,6 +229,69 @@
           (is (= [3 2 "refused"] ((juxt :position :operationRevision :state) snapshot)))
           (is (not (contains? snapshot :environmentId))))
         (is (= 2 (get-in (read! {:cursor nil}) [:events 2 "payload" "revision"])))))))
+
+(deftest ^{:stratum 1} a-transition-cannot-substitute-for-an-allow-decision
+  (with-store
+    (fn [ports]
+      (let [now (java.time.Instant/parse event/instant)
+            id (parse-uuid (:operation expected))
+            facts {:tenant (parse-uuid (:tenant expected)) :operation id
+                   :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
+                   :producer (:producer expected) :policy "policy-1"}
+            denied (assoc (event/sample "sandbox.decided") "position" 2 "eventId" (str (random-uuid)))
+            attempt (random-uuid)
+            step {:revision 1 :event (random-uuid) :attempt attempt :from "admitted" :to "provisioning" :at now}
+            result {:operation-id id :outcome :acquired :generation 1 :environment-id (random-uuid)}]
+        (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
+        (is (= {:ledger/revision 2} (op/append! ports expected 4096 (encode denied) initial)))
+        (is (= {:ledger/revision 3} (op/progress-create! ports facts step)))
+        (is (anomaly/anomaly? (acquisition/record! ports facts attempt result now)))
+        (is (= 3 (:position (op/read! ports context :snapshot fixture/allow))))))))
+
+(deftest ^{:stratum 1} publish-only-the-confirmed-acquisition
+  (doseq [acquired? [false true]]
+    (with-store
+      (fn [ports]
+        (let [now (java.time.Instant/parse event/instant)
+              later (.plusSeconds now 5)
+              id (parse-uuid (:operation expected))
+              facts {:tenant (parse-uuid (:tenant expected)) :operation id
+                     :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
+                     :producer (:producer expected) :policy "policy-1"}
+              attempt (random-uuid)
+              target (random-uuid)
+              allow (assoc (event/sample "sandbox.decided") "eventId" (str (random-uuid)) "position" 2
+                           "payload" {"decision" "allow" "decisionRef" (str id) "reasonCode" "authorized"})
+              step {:revision 1 :event (random-uuid) :attempt attempt :from "admitted" :to "provisioning" :at now}
+              success {:operation-id id :outcome :acquired :environment-id target :generation 1}
+              failure {:operation-id id :outcome :failed}
+              result (if acquired? success failure)
+              read! #(op/read! ports context % fixture/allow)
+              publish! #(acquisition/record! ports facts attempt %1 %2)]
+          (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
+          (is (anomaly/anomaly? (publish! result now)))
+          (is (= {:ledger/revision 2} (op/append! ports expected 4096 (encode allow) initial)))
+          (is (= {:ledger/revision 3} (op/progress-create! ports facts step)))
+          (doseq [bad [nil {} (sorted-map "foreign" 1) (assoc result :operation-id (random-uuid))
+                       (assoc success :generation 2) (dissoc success :environment-id)
+                       (assoc failure :environment-id target) (assoc failure :outcome :uncertain)]]
+            (is (anomaly/anomaly? (publish! bad now))))
+          (is (anomaly/anomaly? (acquisition/record! ports facts (random-uuid) result now)))
+          (is (anomaly/anomaly? (acquisition/record! ports (assoc facts :policy "other") attempt result now)))
+          (is (anomaly/anomaly? (publish! result (.minusSeconds now 1))))
+          (is (= 3 (:position (read! :snapshot))))
+          (is (anomaly/anomaly? (acquisition/record! (assoc ports :gate (Semaphore. 0)) facts attempt result now)))
+          (is (= {:ledger/revision 4} (publish! result now)))
+          (is (= {:ledger/revision 4} (publish! result later)))
+          (is (anomaly/anomaly? (publish! result (.minusSeconds now 1))))
+          (is (anomaly/anomaly? (publish! (if acquired? failure success) later)))
+          (is (anomaly/anomaly? (publish! (assoc success :environment-id (random-uuid)) later)))
+          (let [view (read! :snapshot)
+                item (get-in (read! {:cursor nil}) [:events 3])]
+            (is (= [4 3 (if acquired? "seeding" "failed") (str now)]
+                   ((juxt :position :operationRevision :state :changedAt) view)))
+            (is (= (when acquired? (str target)) (:environmentId view) (get item "environmentId")))
+            (is (= (when acquired? 1) (get item "leaseGeneration")))))))))
 
 (deftest ^{:stratum 1} retry-terminal-step-after-retention
   (with-store
