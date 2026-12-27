@@ -1,0 +1,160 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-management platform
+;; Author: Christopher Lester
+;; Line: christopher@miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire-test
+  "The model gateway of one OCI acquisition (N11-delta-2 §5.8.9), one
+   function at a time: the refusals before anything exists, the env-config
+   the gate checks, the record, the attach and the release result."
+  (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as sut]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.llm.interface :as llm]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
+
+(def ^{:stratum 0} attempt "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+
+(deftest ^{:stratum 0} test-the-image-wait-is-the-acquisitions-timeout
+  (testing "given an acquisition timeout → the image wait is that timeout"
+    (is (= 5000 (sut/image-wait-ms {:acquisition-timeout-ms 5000}))))
+  (testing "given a zero or absent timeout → a positive default, the same for both"
+    (is (pos? (sut/image-wait-ms {:acquisition-timeout-ms 0})))
+    (is (= (sut/image-wait-ms {}) (sut/image-wait-ms {:acquisition-timeout-ms nil})))))
+
+(deftest ^{:stratum 0} test-the-release-result-keeps-the-capsules-outcome-and-the-gateways-evidence
+  (let [capsule-ok  (result/ok {:released? true})
+        capsule-err (result/err :release-failed "no")
+        gw-ok       (result/ok {:released? true :evidence/model-gateway {:requests 1}})
+        gw-err      (result/err :egress/gateway-release-failed "kept" {:evidence/model-gateway {:requests 1}})]
+    (testing "given no gateway → the capsule's result as it is"
+      (is (= capsule-ok (sut/merged-release capsule-ok nil))))
+    (testing "given a released capsule → the gateway's evidence or its failure"
+      (is (= {:released? true :evidence/model-gateway {:requests 1}} (:data (sut/merged-release capsule-ok gw-ok))))
+      (is (= :egress/gateway-release-failed (fx/code (sut/merged-release capsule-ok gw-err)))))
+    (testing "given a capsule failure → that failure, carrying the gateway's result"
+      (is (= :release-failed (fx/code (sut/merged-release capsule-err gw-ok))))
+      (is (= {:released? true :evidence/model-gateway {:requests 1}}
+             (get-in (sut/merged-release capsule-err gw-ok) [:error :data :model-gateway])))
+      (is (= :egress/gateway-release-failed
+             (get-in (sut/merged-release capsule-err gw-err) [:error :data :model-gateway :code]))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} prepare
+  [gateways env-config process-env]
+  (with-redefs [llm/backends fx/backends]
+    (sut/prepare podman gateways "c" attempt env-config process-env)))
+
+(deftest ^{:stratum 1} test-start-records-the-gateway-under-the-capsules-name
+  (let [gateways (atom {})
+        seen     (atom nil)]
+    (with-redefs [sidecar/start! (fn [_ launch] (reset! seen launch) (result/ok {:sidecar "c-gateway"}))]
+      (testing "given no launch → ok, and no sidecar starts"
+        (is (= (result/ok nil) (sut/start! podman gateways nil 1000)))
+        (is (nil? @seen)))
+      (testing "given a launch → the sidecar starts with the image wait, recorded under the capsule's name"
+        (is (:ok? (sut/start! podman gateways {:container-name "c"} 1000)))
+        (is (= 1000 (:image-wait-ms @seen)))
+        (is (= {"c" {:sidecar "c-gateway"}} @gateways))))
+    (with-redefs [sidecar/start! (constantly (result/err :egress/gateway-start-failed "no"))]
+      (testing "given a sidecar that does not start → its failure, and nothing recorded"
+        (is (= :egress/gateway-start-failed (fx/code (sut/start! podman gateways {:container-name "d"} 1000))))
+        (is (not (contains? @gateways "d")))))))
+
+(deftest ^{:stratum 1} test-attach-joins-each-network-and-stops-at-the-first-failure
+  (let [joined (atom [])]
+    (with-redefs [network/connect! (fn [_ net c] (swap! joined conj [net c])
+                                     (if (= net "bad") (result/err :egress/network-attach-failed "no") (result/ok {})))]
+      (testing "given no gateway record or no record map → ok, nothing to join"
+        (is (= (result/ok nil) (sut/attach! podman (atom {}) "c")))
+        (is (= (result/ok nil) (sut/attach! podman nil "c"))))
+      (testing "given a record's networks → each joined in order, stopping at the first failure"
+        (is (:ok? (sut/attach! podman (atom {"c" {:capsule-attach ["c-net"]}}) "c")))
+        (is (= :egress/network-attach-failed
+               (fx/code (sut/attach! podman (atom {"c" {:capsule-attach ["bad" "never"]}}) "c"))))
+        (is (= [["c-net" "c"] ["bad" "c"]] @joined))))))
+
+(deftest ^{:stratum 1} test-release-forgets-only-a-released-gateway
+  (let [gateways (atom {"c" {:sidecar "c-gateway" :attempt attempt}})]
+    (testing "given another capsule's name or no record map → nothing to release"
+      (is (nil? (sut/release! podman gateways "other" nil)))
+      (is (nil? (sut/release! podman nil "c" nil))))
+    (with-redefs [sidecar/release! (constantly (result/err :egress/gateway-release-failed "no"))]
+      (testing "given a release that fails → its failure, and the record kept so a later release can retry"
+        (is (= :egress/gateway-release-failed (fx/code (sut/release! podman gateways "c" nil))))
+        (is (contains? @gateways "c"))))
+    (with-redefs [sidecar/release! (constantly (result/ok {:released? true}))]
+      (testing "given another launch attempt → that launch's gateway stays"
+        (is (nil? (sut/release! podman gateways "c" "another-attempt")))
+        (is (contains? @gateways "c")))
+      (testing "given the record's own attempt → released and forgotten"
+        (is (:ok? (sut/release! podman gateways "c" attempt)))
+        (is (empty? @gateways))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-launch-without-the-key-is-unchanged
+  (testing "given env-config without :model-gateway/backend → the same env-config and no launch"
+    (let [env-config (dissoc fx/governed :model-gateway/backend)]
+      (is (= {:env-config env-config} (:data (prepare nil env-config {})))))))
+
+(deftest ^{:stratum 2} test-refusals-name-their-cause
+  (testing "given an executor that keeps no gateway records → unrecorded"
+    (is (= :egress/gateway-unrecorded (fx/code (prepare nil fx/governed {})))))
+  (testing "given a backend or credential the gateway cannot serve → not substitutable"
+    (is (= :egress/credential-not-substitutable
+           (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex) {}))))
+    (is (= :egress/credential-not-substitutable
+           (fx/code (prepare (atom {}) (dissoc fx/governed :env) {"CLAUDE_CODE_OAUTH_TOKEN" "FAKE-oauth"})))))
+  (testing "given :restricted, :none or :full → each profile's own refusal"
+    (is (= :egress/capability-missing (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :restricted) {}))))
+    (is (= :egress/gateway-needs-network (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))
+    (is (= :egress/profile-forbidden (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :full) {})))))
+  (testing "given a refused launch → its refusal carries no credential value"
+    (is (not (fx/holds-value? (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))))
+
+(deftest ^{:stratum 2} test-the-gate-sees-the-token-and-the-gateway-not-the-value
+  (testing "given a governed launch → the plan names the gateway and the token, and no value"
+    (let [{:keys [env-config] launch-data :launch} (:data (prepare (atom {}) fx/governed {"NO_PROXY" "corp.example"}))
+          token (:token launch-data)
+          plan  (launch/build-launch-plan "sha256:abc" env-config {})]
+      (is (re-matches #"[A-Za-z0-9_-]{43}" token))
+      (is (= {"KEEP" "kept"} (:env env-config)) "env-config's :env loses the served credential")
+      (is (= "http://c-gateway:8790" (get-in plan [:env "ANTHROPIC_BASE_URL"])))
+      (is (= token (get-in plan [:env "ANTHROPIC_AUTH_TOKEN"])))
+      (is (not (contains? (:env plan) "ANTHROPIC_API_KEY")))
+      (is (= "corp.example,c-gateway" (get-in plan [:env "NO_PROXY"])))
+      (is (= ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_VERTEX"] (:model-gateway/provider-env env-config)))
+      (is (= {:attempt attempt :container-name "c"}
+             (select-keys launch-data [:attempt :container-name])))
+      (is (= (get-in fx/governed [:env "ANTHROPIC_API_KEY"]) ((get-in launch-data [:resolved :value])))
+          "the value stays in the resolved closure")
+      (is (not (fx/holds-value? env-config)))
+      (is (not (fx/holds-value? plan))))))
+
+(deftest ^{:stratum 2} test-each-acquisition-gets-its-own-token
+  (testing "given two acquisitions of the same launch → two different tokens"
+    (is (not= (get-in (prepare (atom {}) fx/governed {}) [:data :launch :token])
+              (get-in (prepare (atom {}) fx/governed {}) [:data :launch :token])))))

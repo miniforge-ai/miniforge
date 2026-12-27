@@ -147,6 +147,17 @@
               "--label" "ai.miniforge.launch-attempt=attempt-1" "n1-net"]
              argv)))))
 
+(deftest ^{:stratum 1} test-connect-attaches-the-container-and-names-a-failure
+  (testing "given a runtime that attaches → ok naming the network, one `network connect` call"
+    (let [[r calls] (run (constantly {}) #(network/connect! podman "c-net" "c"))]
+      (is (= {:network "c-net"} (result/unwrap r)))
+      (is (= [["network" "connect" "c-net" "c"]] calls))))
+  (testing "given a runtime that cannot attach → attach failure naming both, with the runtime's reason"
+    (let [[r _] (run (constantly {:exit 125 :err "no such network\n"}) #(network/connect! podman "c-net" "c"))]
+      (is (= :egress/network-attach-failed (get-in r [:error :code])))
+      (is (= {:network "c-net" :container "c"} (get-in r [:error :data])))
+      (is (str/includes? (get-in r [:error :message]) "no such network")))))
+
 (deftest ^{:stratum 1} test-a-network-replaced-after-the-listing-survives
   ;; Between the listing and `rm`, the listed network goes and another
   ;; acquisition creates one under the same name. Removal names only the
