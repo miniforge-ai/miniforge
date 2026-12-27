@@ -53,7 +53,15 @@
 
   (testing "throws on unknown backend"
     (is (thrown? clojure.lang.ExceptionInfo
-                 (llm/create-client {:backend :unknown})))))
+                 (llm/create-client {:backend :unknown}))))
+
+  (testing "a removed backend is not runnable, and its error is the reason it was removed"
+    (doseq [[backend reason] llm/removed-backends]
+      (is (not (contains? llm/backends backend)))
+      (is (= reason (try (llm/create-client {:backend backend})
+                         (catch clojure.lang.ExceptionInfo e (ex-message e)))))))
+  (testing "cursor's reason names it and what miniforge could not do with it"
+    (is (re-find #"no longer supports the Cursor backend.*cannot enforce" (:cursor llm/removed-backends)))))
 
 (deftest ^{:stratum 0} mock-client-test
   (testing "creates mock client with output"
@@ -1050,9 +1058,8 @@
         "claude must default to stdin to avoid POSIX ARG_MAX overflow")))
 
 (deftest ^{:stratum 0} cli-backends-declare-safe-prompt-delivery-test
-  (testing "Codex and OpenCode use stdin, Cursor and echo use arguments"
+  (testing "Codex and OpenCode use stdin, echo uses arguments"
     (is (= :stdin (:prompt-via (get impl/backends :codex))))
-    (is (= :argv (:prompt-via (get impl/backends :cursor))))
     (is (= :stdin (:prompt-via (get impl/backends :opencode))))
     (is (= :argv (:prompt-via (get impl/backends :echo))))))
 
