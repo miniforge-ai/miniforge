@@ -67,6 +67,7 @@
                         (result/ok {:attempt (:attempt l) :sidecar "x-gateway" :capsule-attach ["x-net"]}))
                       #'sidecar/release!
                       (step :sidecar-release (result/ok {:released? true :evidence/model-gateway {:requests 0}}))
+                      #'sidecar/check-unowned             (step :check-unowned nil)
                       #'network/connect!                  (step :connect (result/ok {}))
                       #'oci-ctr/create-container
                       (fn [_ c _ _ env _ _ & {:keys [execution-plan]}]
@@ -114,8 +115,28 @@
       (let [ex (executor)
             id (get-in (acquire! ex (dissoc fx/governed :model-gateway/backend)) [:data :environment-id])]
         (proto/release-environment! ex id)
-        (testing "given a launch without :model-gateway/backend → the image, the capsule's create, stop and remove"
-          (is (= [:build :create :stop :remove] (steps calls))))))))
+        (testing (str "given a launch without :model-gateway/backend → the image, the capsule's create, stop and"
+                      " remove, then the check for a gateway it has no record of")
+          (is (= [:build :create :stop :remove :check-unowned] (steps calls)))
+          (is (= [id [(str id "-gateway") (str id "-net")]] (subvec (last @calls) 2))))))))
+
+(deftest ^{:stratum 2} test-a-release-with-no-gateway-record-removes-the-capsule-and-names-what-remains
+  (let [unowned (result/err :egress/gateway-unowned "left" {:containers ["x-gateway"] :networks ["x-net"]})]
+    (with-fake-runtime {#'sidecar/check-unowned (fn [& _] unowned)}
+      (fn [calls]
+        (let [released (proto/release-environment! (executor) "miniforge-task-a1b2c3d4")]
+          (testing "given resources with the gateway's names and no record → :egress/gateway-unowned; the capsule removed"
+            (is (= :egress/gateway-unowned (fx/code released)))
+            (is (= ["x-gateway"] (get-in released [:error :data :containers])))
+            (is (= [:stop :remove] (steps calls)) "nothing of the gateway is stopped or removed")))))
+    (with-fake-runtime {}
+      (fn [calls]
+        (let [ex (executor)
+              id (get-in (acquire! ex fx/governed) [:data :environment-id])]
+          (proto/release-environment! ex id)
+          (testing "given a gateway already released → a second release checks its names and, none left, succeeds"
+            (is (:ok? (proto/release-environment! ex id)))
+            (is (= [:sidecar-release :stop :remove :check-unowned] (subvec (steps calls) 6)))))))))
 
 (deftest ^{:stratum 2} test-a-refused-gateway-creates-nothing
   (with-fake-runtime {}

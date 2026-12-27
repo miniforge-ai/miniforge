@@ -28,6 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
    [ai.miniforge.dag-executor.result :as result]
@@ -81,7 +82,8 @@
                      :git-remotes (atom {"c1" remote})})
           removed? (atom false)]
       (with-redefs [oci-ctr/stop-container   (fn [& _] {:exit 0})
-                    oci-ctr/remove-container (fn [& _] (result/ok {:released? @removed?}))]
+                    oci-ctr/remove-container (fn [& _] (result/ok {:released? @removed?}))
+                    gateway-sidecar/check-unowned (constantly nil)]
         (proto/release-environment! executor "c1")
         (is (= {"c1" remote} @(:git-remotes executor)))
         (reset! removed? true)
@@ -356,7 +358,8 @@
                     oci-ctr/stop-container         (fn [& _] {:exit 0})
                     oci-ctr/remove-container       (fn [_d id]
                                                      (deliver removed [id (.isInterrupted (Thread/currentThread))])
-                                                     (result/ok {:released? true}))]
+                                                     (result/ok {:released? true}))
+                    gateway-sidecar/check-unowned  (constantly nil)]
         (is (= :timeout
                (get-in (proto/acquire-environment! executor "abcd1234efgh"
                                                    {:repo-url "https://github.com/o/r.git"

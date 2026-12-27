@@ -166,4 +166,8 @@
   :gateway/sidecar-remove-failed
   "Could not remove the model gateway sidecar {sidecar}."
   :gateway/program-dir-remove-failed
-  "Could not remove the model gateway's program directory {dir}: {err}"}}
+  "Could not remove the model gateway's program directory {dir}: {err}"
+  :gateway/unowned
+  "Release has no record of the model gateway beside {capsule}, so it removed none of it. Still present under its names: {resources}. Remove them with the runtime's CLI."
+  :gateway/unowned-unlisted
+  "Release has no record of the model gateway beside {capsule} and could not list containers and networks to check that none of it is left."}}

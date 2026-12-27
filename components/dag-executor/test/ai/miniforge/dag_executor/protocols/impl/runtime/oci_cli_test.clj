@@ -32,6 +32,7 @@
             recorded-remote-executor supported-kinds-under-test token-in?]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
@@ -1317,6 +1318,7 @@
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
                     oci-ctr/stop-container    (fn [& _] {:exit 0})
                     oci-ctr/remove-container  (fn [& _] (result/ok {:released? true}))
+                    gateway-sidecar/check-unowned (constantly nil)
                     oci-ctr/exec-in-container
                     (fn [_d _id cmd opts _started]
                       (swap! calls conj [cmd opts])

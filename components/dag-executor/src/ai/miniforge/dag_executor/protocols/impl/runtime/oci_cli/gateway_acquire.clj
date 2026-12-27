@@ -97,11 +97,18 @@
    (`sidecar/release!`), and forgets the record once the sidecar is
    released, so a failed release can be retried. `attempt`, when not nil,
    limits it to that launch's gateway, so a failed acquire never releases
-   the gateway of another acquisition that holds the same name. nil when
-   none is recorded."
+   the gateway of another acquisition that holds the same name, and is
+   nil when that launch recorded none. With no record and no `attempt`, as
+   `release-environment!` calls it, it removes nothing of the gateway: nil
+   when no container or network has a name the gateway would have, else
+   `sidecar/check-unowned`'s failure (§5.8.9)."
   [descriptor gateways container-name attempt]
-  (when-let [record (some-> gateways deref (get container-name))]
-    (when (or (nil? attempt) (= attempt (:attempt record)))
+  (let [record (some-> gateways deref (get container-name))]
+    (cond
+      (and (nil? record) (nil? attempt))
+      (sidecar/check-unowned descriptor container-name (topology/expected-names container-name))
+
+      (and record (or (nil? attempt) (= attempt (:attempt record))))
       (let [r (sidecar/release! descriptor record)]
         (when (result/ok? r)
           (swap! gateways #(if (= record (get % container-name)) (dissoc % container-name) %)))
