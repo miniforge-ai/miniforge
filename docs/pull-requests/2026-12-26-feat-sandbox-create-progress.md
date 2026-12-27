@@ -22,7 +22,9 @@ API surface class 1 accepts the original admission facts and a step from the tru
 Each step includes a stable event ID, attempt reference, expected revision, timestamp and state change.
 Confirm the first request and require the current revision and prior state. Record one transition and projection.
 A retry of the exact latest transition confirms the existing revision. The transition payload carries
-the new operation revision. The event has its own consecutive position.
+the new operation revision. The event has its own consecutive position. After retention removes
+payloads, compare the original request and latest transition against their retained digests.
+An exact retry can confirm the existing record. It cannot restore expired data or append new steps.
 
 Cover provisioning, seeding, verification in progress, refusal and failure. Require a target from
 seeding onward. Preserve an assigned target through failure. Readiness, cancellation, lease effects

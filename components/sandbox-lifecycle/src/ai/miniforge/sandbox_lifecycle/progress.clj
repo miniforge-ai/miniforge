@@ -21,6 +21,7 @@
    [ai.miniforge.sandbox-lifecycle.recording :as audit]
    [ai.miniforge.sandbox-lifecycle.service :as service]
    [ai.miniforge.sandbox-lifecycle.start :as start]
+   [ai.miniforge.sandbox-lifecycle.window :as window]
    [malli.core :as m])
   (:import (java.time Instant)))
 
@@ -57,15 +58,17 @@
   (let [{:keys [state projection]} (:ledger/entry row)
         prior (:revision state)
         replay? (= (inc revision) prior)]
-    (when (and (step? step) (= 1 (:first state))
-               (= (start/requested scope facts (:requestedAt projection)) (first (:events state))))
+    ;; Reproduce the signed admission digest even after the payload expires.
+    (when (and state (step? step)
+               (= state (window/append state (start/requested scope facts (:requestedAt projection)))))
       (let [position (if replay? (:high state) (inc (:high state)))
             event (transition scope (:producer facts) position step)]
         (cond
-          (and replay? (= event (peek (:events state))) (= to (:state projection)))
+          ;; At the existing high position save! can only confirm the exact digest.
+          (and replay? (= to (:state projection)))
           (audit/save! db custody scope row event projection)
 
-          (and (= revision prior) (= from (:state projection)))
+          (and (= 1 (:first state)) (= revision prior) (= from (:state projection)))
           (let [view (cond-> (assoc projection :state to :changedAt (str at))
                        target (assoc :environmentId target))]
             (audit/save! db custody scope row event view)))))))

@@ -228,3 +228,27 @@
           (is (= [3 2 "refused"] ((juxt :position :operationRevision :state) snapshot)))
           (is (not (contains? snapshot :environmentId))))
         (is (= 2 (get-in (read! {:cursor nil}) [:events 2 "payload" "revision"])))))))
+
+(deftest ^{:stratum 1} retry-terminal-step-after-retention
+  (with-store
+    (fn [ports]
+      (let [now (java.time.Instant/parse event/instant)
+            facts {:tenant (parse-uuid (:tenant expected)) :operation (parse-uuid (:operation expected))
+                   :event (random-uuid) :request (random-uuid) :digest (apply str (repeat 64 "a"))
+                   :producer (:producer expected) :policy "policy-1"}
+            refusal {:event (random-uuid) :attempt (random-uuid) :revision 1
+                     :from "admitted" :to "refused" :at (.plusSeconds now 86400)}
+            advance! #(op/progress-create! ports %1 %2)
+            read! #(op/read! ports context % fixture/allow)]
+        (is (= {:ledger/revision 1} (op/start-create! ports facts now)))
+        (is (= {:ledger/revision 2} (advance! facts refusal)))
+        (let [snapshot (read! :snapshot)]
+          (doseq [[at revision oldest] [[fixture/expiry 3 2] [(.plusSeconds fixture/expiry 86400) 4 3]]]
+            (is (= {:ledger/revision revision} (op/expire! ports (:stream context) at fixture/release)))
+            (is (= {:expired oldest} (read! {:cursor nil})))
+            (is (= {:ledger/revision revision} (advance! facts refusal)))
+            (is (anomaly/anomaly? (advance! (assoc facts :request (random-uuid)) refusal)))
+            (is (anomaly/anomaly? (advance! (assoc facts :policy "other") refusal)))
+            (is (anomaly/anomaly? (advance! facts (assoc refusal :attempt (random-uuid)))))
+            (is (anomaly/anomaly? (advance! facts (assoc refusal :event (random-uuid)))))
+            (is (= snapshot (read! :snapshot)))))))))
