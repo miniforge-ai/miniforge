@@ -75,10 +75,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} blob-entries
-  "The blob entries of HEAD's tree in repo-root, each {:path :blob-sha
-   :size} (`git ls-tree -r -z --long HEAD`), or nil when git fails."
-  [repo-root]
-  (when-let [output (run-git-command repo-root ["ls-tree" "-r" "-z" "--long" "HEAD"])]
+  "The blob entries of TREE in repo-root, each {:path :blob-sha :size}
+   (`git ls-tree -r -z --long TREE`), or nil when git fails. The scan
+   passes the id `tree-sha` read, so the files it lists come from the
+   tree it records, even when HEAD moves between the two commands."
+  [repo-root tree]
+  (when-let [output (run-git-command repo-root ["ls-tree" "-r" "-z" "--long" tree])]
     (keep parse-ls-tree-line (str/split output #"\u0000"))))
 
 (defn ^{:stratum 2} tree-sha
@@ -88,6 +90,6 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (take 5 (blob-entries "."))
+  (take 5 (blob-entries "." (tree-sha ".")))
   (tree-sha ".")
   :leave-this-here)

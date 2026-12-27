@@ -34,7 +34,9 @@ The first commit moves the list and changes no behavior. The second is the fix.
 1. New component `components/git-env`, with no dependencies:
    1. `interface.clj`: `repository-env-vars`, the 16 names, moved from `release-executor.shell` with their
       docstring, and `without-repository-env`, which returns an environment (a map, or `System/getenv`) as a map
-      without them. Its namespace, `ai.miniforge.git-env.interface`, is its own.
+      without them. Its namespace, `ai.miniforge.git-env.interface`, is its own. API surface class 1 (internal
+      domain boundary, rule API-001), as its namespace docstring says: it is pure data and a pure function for
+      bricks of this workspace, with no wire format.
    2. `interface_test.clj` (below).
 2. `release-executor`: `shell.clj` drops its `repository-env-vars` and `without-repository-env` and calls
    `git-env/without-repository-env`. `interface.clj` re-exports git-env's two definitions under the same names,
@@ -54,6 +56,10 @@ The first commit moves the list and changes no behavior. The second is the fix.
 5. With a replacement ref for HEAD, the scan now lists HEAD's own tree, which is what a checkout made before the
    ref existed holds. A checkout made while the replacement was active holds the replacement's files instead;
    the scan reads those files' line counts from disk under HEAD's paths.
+6. After Copilot's review on #3365 (thread PRRT_kwDOQ8eOgc7JX8lC): `scan` read `HEAD^{tree}` and then listed
+   `HEAD` in a second git command. A HEAD that moved between them, and back before a caller checked it again,
+   gave an index whose files came from another tree than the id it records. `blob-entries` now takes the tree
+   id and lists that tree (`git ls-tree -r -z --long <tree>`), and `scan` passes it the id `tree-sha` read.
 
 ## Testing Plan
 
@@ -68,11 +74,14 @@ The first commit moves the list and changes no behavior. The second is the fix.
       environment: the index lists the given repository's files and tree.
    2. With a `refs/replace` ref for HEAD, which a plain `git ls-tree HEAD` follows: the index lists HEAD's own
       files. With that ref under `refs/other/` and GIT_REPLACE_REF_BASE=refs/other/ inherited: the same.
+   3. With HEAD checked out to another commit right after `tree-sha` reads its id: the index records that id
+      and lists that tree's files, not the new HEAD's.
 3. Mutants, each run against both new test namespaces:
    1. R1: the scanner clears only the three names it cleared before.
    2. R2: no `--no-replace-objects`.
    3. R3: both.
    4. G1: the list without GIT_COMMON_DIR.
+   5. T1: `blob-entries` lists `HEAD` again, not the tree it is given.
 4. The tests of the bricks that use the list: release-executor's 19 namespaces and its
    `push-objects-integration-test`, repo-index's 6, pr-lifecycle's fix-loop, bounded-git and policy-eval-responder
    tests, phase-software-factory's release-scan-git-env, task-base and release-resume-base tests, and the cli base's
@@ -97,6 +106,15 @@ On main ddba4adb29 with this change:
 6. `bb check:bb-classpaths` passes. With `components/git-env/src` taken out of the `miniforge` task's paths, it
    fails to load the task's entry namespace.
 7. stratum-lint: no finding after the relabels in Changes items 2 and 4. clj-kondo: no error or warning.
+8. After Copilot's review of 9070180a79, with Changes item 6 and the API class, on the tree merged with main
+   76e56f1ea0:
+   1. Item 4's tests, with the test namespaces of agent, compliance-scanner, context-pack and workflow that use
+      repo-index: 619 tests, 13,560 assertions, 0 failures. repo-index on its own classpath: 66 tests, 242
+      assertions.
+   2. The new integration test takes 424 ms and runs real git.
+   3. Mutants: R1 fails 4 assertions, R2 1, R3 6, G1 4 and T1 1. With the source restored, 0 failures.
+   4. `poly check`: exit 0; warning 207 is main's. stratum-lint: no finding, and its autofix changed nothing.
+      clj-kondo: no error or warning.
 
 ## Deployment Plan
 
@@ -108,9 +126,9 @@ Known limit, on main before this PR and unchanged by it: the scanner's git still
 ## Related Issues/PRs
 
 1. #3365's review (threads PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r) asked for this fix.
-2. A second PR, planned next, moves the other copies of the list to git-env: agent's
-   `artifact_session/cli_config`, bb-test-runner's `stable_derived` and semantic-analyzer's `selection`. It
-   compares each copy with git-env's list first.
+2. A second PR, planned next, moves the other copies of the list to git-env: bb-test-runner's `stable_derived`
+   and semantic-analyzer's `selection`. It compares each copy with git-env's list first. agent's copy, in
+   `artifact_session/cli_config`, went with #3545.
 
 ## Checklist
 

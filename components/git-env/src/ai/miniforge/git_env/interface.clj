@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.git-env.interface
-  "The environment variables that bind a git command to one repository,
+  "API surface class 1 (internal domain boundary). The environment
+   variables that bind a git command to one repository,
    and an environment without them. Pure data and one pure function with
    no dependencies, so every brick that starts git, babashka tasks
    included, reads the same list.")

@@ -19,7 +19,8 @@
   "The scanner's git reads the repository it is given, and the trees its
    commit ids name. An inherited variable that binds git to another
    repository, a refs/replace ref, and a ref under the namespace an
-   inherited GIT_REPLACE_REF_BASE names change nothing it lists. Real git
+   inherited GIT_REPLACE_REF_BASE names change nothing it lists, and
+   it lists the tree whose id it records. Real git
    in temp repositories, so it sits with the project's tests."
   (:require
    [ai.miniforge.git-env.interface :as git-env]
@@ -117,3 +118,20 @@
         (git! repo "replace" "-d" head)
         (git! repo "update-ref" (str "refs/other/" head) replacement)
         (is (= ["a.txt"] (paths (scan-with repo {"GIT_REPLACE_REF_BASE" "refs/other/"}))))))))
+
+(deftest ^{:stratum 2} test-the-files-listed-are-the-tree-recorded
+  (with-repos
+    (fn [{:keys [repo]}]
+      (testing "given HEAD moved to another commit after the scan reads its tree id
+                → the files of the tree whose id the index records"
+        (let [tree      (git! repo "rev-parse" "HEAD^{tree}")
+              read-tree scanner-git/tree-sha
+              index     (with-redefs [scanner-git/tree-sha
+                                      (fn [root]
+                                        (let [t (read-tree root)]
+                                          (git! repo "checkout" "-q" "side")
+                                          t))]
+                          (repo-index/build-index repo))]
+          (is (= "b.txt" (git! repo "ls-tree" "--name-only" "HEAD")))
+          (is (= tree (:tree-sha index)))
+          (is (= ["a.txt"] (paths index))))))))
