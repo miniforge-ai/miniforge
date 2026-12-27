@@ -240,8 +240,8 @@
         (is (= 940 (get-in result [:metrics :tokens])))
         (is (true? (get-in result [:metrics :cost-unavailable?])))))
     (testing "a refused recovery stays the refusal, with the first turn's spend; the curator returns it uncollected"
-      (let [result (invoke-with-turns primary {:success false :error {:type "cursor-allowlist-refused"}})]
-        (is (artifact-session/allowlist-refused? result) (pr-str (:error result)))
+      (let [result (invoke-with-turns primary {:success false :error {:type "session-files-refused"}})]
+        (is (artifact-session/session-refused? result) (pr-str (:error result)))
         (is (= 900 (get-in result [:metrics :tokens])))
         (is (close? 0.5 (get-in result [:metrics :cost-usd])))
         (is (not (contains? (:metrics result) :cost-unavailable?)) "the refused turn spent nothing")

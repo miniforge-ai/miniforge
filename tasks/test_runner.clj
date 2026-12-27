@@ -67,7 +67,8 @@
    "miniforge-core"     ["test"]
    "data-foundry"       ["test"]
    "agent-environments" ["test"]
-   "qualification"      ["test"]})
+   "qualification"      ["test"]
+   "sandbox"            ["test"]})
 
 (def ^{:stratum 0} ^:private kind-test-root
   "Opt-in tests that drive a real cluster, local kind or a named native

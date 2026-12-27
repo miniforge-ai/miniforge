@@ -181,7 +181,7 @@
   "Run body-fn with run-tests! mocked to return a passing result."
   [body-fn]
   (with-redefs-fn
-    {run-tests-var (fn [_ & _opts] {:passed? true :test-count 5 :assertion-count 10
+    {run-tests-var (fn [_ & _opts] {:passed? true :test-count 5 :pass-count 5 :assertion-count 10
                                     :fail-count 0 :error-count 0 :output "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors."})}
     body-fn))
 

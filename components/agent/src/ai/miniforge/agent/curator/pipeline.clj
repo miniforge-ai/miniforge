@@ -99,12 +99,12 @@
   "Dispatch implementation and merge-resolution checks on :curator/kind."
   (fn [input] (or (:curator/kind input) :implement)))
 
-;; An implementer result that is a Cursor allowlist refusal is returned as
-;; is, before any collection: Cursor never ran, so the working tree holds
-;; no work of that turn.
+;; An implementer result that is a session refusal is returned as is,
+;; before any collection: the agent CLI never ran, so the working tree
+;; holds no work of that turn.
 (defmethod ^{:stratum 2} curate :implement
   [{:keys [intent-scope spec-description llm-client implementer-result] :as input}]
-  (let [refused? (artifact-session/allowlist-refused? implementer-result)
+  (let [refused? (artifact-session/session-refused? implementer-result)
         {:keys [files diagnostic]} (when-not refused? (collect-files+diagnostic input))]
     (cond
       refused? implementer-result

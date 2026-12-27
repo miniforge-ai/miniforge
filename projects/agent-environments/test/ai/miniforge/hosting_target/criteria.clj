@@ -4,19 +4,13 @@
 (ns ai.miniforge.hosting-target.criteria
   "The cluster qualification gate has one row per fixture check. A missing,
    duplicated or unknown check cannot silently qualify a target."
-  (:require [ai.miniforge.hosting-target.messages :as msg]))
+  (:require [ai.miniforge.hosting-target.cluster-checks :as cluster-checks]
+            [ai.miniforge.hosting-target.gate-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} suites
-  {:cluster-refusal [:check/foreign-namespaces-refused :check/foreign-bindings-refused
-                     :check/foreign-pods-refused :check/host-access-refused
-                     :check/privileges-refused :check/probes-and-hooks-refused
-                     :check/runtime-class-refused :check/placement-refused
-                     :check/other-verbs-refused :check/named-grants-refused
-                     :check/other-principals-refused]
-   :cluster-egress [:check/egress-confined :check/receipts-valid-and-unqualified
-                    :check/cleanup-confirmed]})
+  (select-keys cluster-checks/suites [:cluster-refusal :cluster-egress]))
 
 (def ^{:private true :stratum 0} outcomes
   {:check/passed :status/pass :check/failed :status/fail :check/unrun :status/unrun})
@@ -43,14 +37,6 @@
       1 (get outcomes (:check/outcome (first matches)) :status/fail)
       :status/fail)))
 
-(defn- ^{:stratum 1} valid-results?
-  [expected results]
-  (and (vector? results)
-       (seq results)
-       (apply distinct? (map :check/id results))
-       (every? #(and (contains? (set expected) (:check/id %))
-                     (contains? outcomes (:check/outcome %))) results)))
-
 (defn ^{:stratum 1} gate []
   (let [ids (cons :target/configured
                   (for [[suite checks] suites, check (cons :fixture-results checks)]
@@ -74,7 +60,7 @@
   [suite scopes scoped-results observed]
   (let [expected (get suites suite)
         expected-results (into {} (map #(vector % (get scoped-results %))) scopes)
-        usable (update-vals expected-results #(valid-results? expected %))
+        usable (update-vals expected-results #(cluster-checks/usable? expected %))
         valid? (and (seq usable)
                     (= (set scopes) (set (keys scoped-results)))
                     (every? true? (vals usable))

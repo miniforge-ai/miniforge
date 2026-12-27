@@ -60,6 +60,23 @@
     store/ConfirmEntry
     (confirm-entry! [_ key row] (checked #(store/confirm-entry! ledger key row)))))
 
+(defn- ^{:stratum 1} with-replacement [base ledger checked]
+  (reify PinIdentity
+    (pin-of [_] (pin-of base))
+    store/LedgerStore
+    (read-entry [_ key] (store/read-entry base key))
+    (write-entry! [_ key revision entry] (store/write-entry! base key revision entry))
+    (entries [_] (store/entries base))
+    store/DurableLedger
+    (durable? [_] (store/durable? base))
+    store/PinnedStore
+    (store-identity! [_ create?] (store/store-identity! base create?))
+    (probe-pinned! [_] (store/probe-pinned! base))
+    store/ConfirmEntry
+    (confirm-entry! [_ key row] (store/confirm-entry! base key row))
+    store/ReplaceEntry
+    (replace-entry! [_ key row entry] (checked #(store/replace-entry! ledger key row entry)))))
+
 (defn- ^{:stratum 1} checked! [ledger expected operation]
   (if (= expected (store/store-identity! ledger false))
     (let [result (operation)]
@@ -76,6 +93,9 @@
         (let [checked (partial checked! ledger expected)
               base (guarded ledger expected checked)]
           (if (satisfies? store/ConfirmEntry ledger)
-            (with-confirmation base ledger checked)
+            (let [confirmed (with-confirmation base ledger checked)]
+              (if (satisfies? store/ReplaceEntry ledger)
+                (with-replacement confirmed ledger checked)
+                confirmed))
             base))))
     (unavailable)))

@@ -58,6 +58,11 @@
   (when (.exists file)
     (some-> (slurp file) str/trim not-empty parse-long)))
 
+(defn- ^{:stratum 0} env-entry
+  "[name value] of one `NAME=value` entry that `env -0` printed."
+  [entry]
+  (str/split entry #"=" 2))
+
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "run-test" (make-array FileAttribute 0))))
 
@@ -89,6 +94,11 @@
           (do (Thread/onSpinWait) (recur)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} printed-env
+  "The environment `env -0`, run here, printed, as a map."
+  [out]
+  (into {} (map env-entry) (remove str/blank? (str/split out #"\u0000"))))
 
 (defn- ^{:stratum 1} run-in-tmp
   "run-bounded `argv` in the temp directory with `opts` over defaults."
@@ -147,6 +157,18 @@
       (is (= 3 (:exit result)))
       (is (= "to-out" (str/trim (:out result))))
       (is (= "to-err" (str/trim (:err result)))))))
+
+(deftest ^{:stratum 2} test-without-env-the-command-inherits-this-process-environment
+  (testing "given no :env → the child's environment is this process's, entry for entry"
+    (let [result (run-in-tmp ["env" "-0"] {})]
+      (is (= :exited (:outcome result)))
+      (is (= (into {} (System/getenv)) (printed-env (:out result)))))))
+
+(deftest ^{:stratum 2} test-env-is-the-whole-environment-of-the-command
+  (testing "given :env → the child's environment is that map alone, keys by name and values by str"
+    (let [result (run-in-tmp ["env" "-0"] {:env {"MINIFORGE_RUN_TEST" "one" :MINIFORGE_RUN_COUNT 2}})]
+      (is (= :exited (:outcome result)))
+      (is (= {"MINIFORGE_RUN_TEST" "one" "MINIFORGE_RUN_COUNT" "2"} (printed-env (:out result)))))))
 
 (deftest ^{:stratum 2} test-a-command-reading-stdin-sees-end-of-file
   (testing "given a command that reads its input → it ends instead of waiting out the deadline"
