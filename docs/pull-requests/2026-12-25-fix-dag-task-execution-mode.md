@@ -68,6 +68,10 @@ executor and runtime config, rather than the run's. With a config that requires 
    2. A run with no mode or `:local`: its task builds the host worktree registry, `{:worktree {}}`, as before.
    3. With governed execution required, a governed run's task is not refused and goes on to build its registry.
       A local run's task is refused, `:anomalies/forbidden`, before any registry is built, as before.
+   4. After Copilot's review of 6195fa713a, the test reads a refusal with `try+` and a `map?` selector, not
+      `ex-data` on the exception that wraps it: the governed-required check throws it with `throw-anomaly!`.
+      Rule 211's globs cover source files only, so it does not require this in a test; the change follows its
+      intent. The test's assertions are unchanged.
 2. Mutants, each key dropped from `run-environment-option-keys` in turn:
    1. `:execution-mode`: 3 assertions fail. The task builds the worktree registry, and with governed execution
       required it is refused.
@@ -84,6 +88,10 @@ executor and runtime config, rather than the run's. With a config that requires 
 4. stratum-lint (`bb lint:stratum-files`, whose autofix runs in place): no finding. With the fixed clock, the
    autofix moved `dag_task_environment_test`'s two helpers to layer 1 and its tests to layer 2, since both helpers
    now use `now`. clj-kondo: no error or warning.
+5. After Copilot's review of 6195fa713a, with the `try+` change, on the tree merged with main ddba4adb29:
+   `dag_task_environment_test`, `runner_environment_governed_required_test`, `runner_environment_codex_network_test`
+   and the 23 DAG namespaces in `components/workflow` and `projects/miniforge`: 238 tests, 803 assertions, 0
+   failures. `poly check`: no error; warning 207 is main's. stratum-lint and clj-kondo: no finding.
 
 ## Deployment Plan
 

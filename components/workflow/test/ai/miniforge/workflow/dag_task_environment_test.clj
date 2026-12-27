@@ -28,7 +28,8 @@
    [ai.miniforge.workflow.dag-sub-workflow :as sut]
    [ai.miniforge.workflow.runner-defaults :as defaults]
    [ai.miniforge.workflow.runner-environment :as env]
-   [ai.miniforge.workflow.runner-preparation :as prep]))
+   [ai.miniforge.workflow.runner-preparation :as prep]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -72,11 +73,11 @@
                   config/user-config-requires-governed? (constantly governed-required?)
                   env/dag-executor-fns                  (constantly fns)
                   env/acquire-execution-environment!    (fn [id opts] (reset! given opts) (acquire! id opts))]
-      (let [refused (try
+      (let [refused (try+
                       (prep/acquire-environment {:workflow/id :task-a} {} sub-opts)
                       nil
-                      (catch clojure.lang.ExceptionInfo e
-                        (get (ex-data e) :anomaly/category)))]
+                      (catch map? anomaly
+                        (:anomaly/category anomaly)))]
         {:sub-opts sub-opts
          :registry @seen
          :repo-url (:repo-url @given)
