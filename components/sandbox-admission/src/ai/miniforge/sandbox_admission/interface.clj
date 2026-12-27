@@ -69,6 +69,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} provision-input!
+  "For the trusted issuer under the live authorization fence. Resolve
+   the original environment identifiers and request by operation ID.
+   Never return these fields to clients or use them as a grant."
+  [db context id]
+  (if (and (uuid? id) (context? context) (= :human (get-in context [:principal :principal/kind])))
+    (with-store! db #(lookup/provision-input! % context id))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} readable-create?
   "Recheck operation read access for the current authenticated principal.
    Hold the scope fence through delivery. Authorize event contents separately."
