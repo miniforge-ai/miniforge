@@ -90,6 +90,38 @@
          (is (= {:outcome :unavailable} (ops/invoke! config create))))
        (is (= (repeat 5 "/v1/capabilities") @seen))))))
 
+(deftest ^{:stratum 2} submit-at-most-once
+  (exercise!
+   (fn [settings]
+     (let [id (random-uuid)
+           ref {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)}
+           response (atom nil)
+           seen (atom [])
+           send! (fn [{:keys [target] :as request}]
+                   (swap! seen conj request)
+                   (if (= "/v1/capabilities" target)
+                     {:status 200 :body (data offer)}
+                     (@response)))
+           cfg (assoc settings :send! send!)]
+       (doseq [[reply expected]
+               [[(constantly nil) {:outcome :uncertain}]
+                [#(throw (ex-info "private" {})) {:outcome :uncertain}]
+                [(constantly {:status 202 :body (data ref)}) {:outcome :accepted :value ref}]
+                [(constantly {:status 503 :body (data ref)}) {:outcome :uncertain :operation-id id}]
+                [(constantly {:status 422 :body (data ref)}) {:outcome :failed :operation-id id}]
+                [(constantly {:status 202 :body (data (assoc ref "operationUrl" "/wrong"))}) {:outcome :uncertain}]
+                [(constantly {:status 401 :body (data ref)}) {:outcome :unauthenticated}]
+                [(constantly {:status 404 :body (data ref)}) {:outcome :missing}]
+                [(constantly {:status 409 :body (data ref)}) {:outcome :conflict}]
+                [(constantly {:status 202 :body (byte-array 4097)}) {:outcome :uncertain}]
+                [(constantly {:status 202 :extra true :body (data ref)}) {:outcome :uncertain}]]]
+         (reset! seen [])
+         (reset! response reply)
+         (is (= expected (ops/invoke! cfg create)))
+         (is (= ["/v1/capabilities" "/v1/environments"] (mapv :target @seen)))
+         (is (= ["Idempotency-Key" "intent"] (peek (:headers (last @seen)))))
+         (is (= (seq (peek create)) (seq (:body (last @seen))))))))))
+
 (deftest ^{:stratum 2} interruption-after-transport
   (exercise!
    (fn [settings]
@@ -98,3 +130,47 @@
            interrupted? (Thread/interrupted)]
        (is interrupted?)
        (is (= {:outcome :interrupted} result))))))
+
+(deftest ^{:stratum 2} require-a-bound-snapshot
+  (exercise!
+   (fn [settings]
+     (let [id (random-uuid)
+           path (str "/v1/operations/" id)
+           view {"operationId" (str id) "eventsUrl" (str path "/events")
+                 "operationRevision" 3 "position" 2 "cursor" "next" "cancellable" false
+                 "action" "create" "state" "admitted"
+                 "requestedAt" "2026-01-01T00:00:00Z" "changedAt" "2026-01-01T00:00:00Z"}
+           check (fn [body]
+                   (let [send! (fn [{:keys [target headers]}]
+                                 (if (= "/v1/capabilities" target)
+                                   {:status 200 :body (data offer)}
+                                   (do (is (= path target))
+                                       (is (= ["Sandbox-Event-Version" "1.0"] (peek headers)))
+                                       {:status 200 :body (data body)})))]
+                     (ops/invoke! (assoc settings :send! send!) [:status id])))
+           recovery {:operation-id id :cursor "next" :position 2}]
+       (is (= {:outcome :pending :value view} (check view)))
+       (is (= {:outcome :unavailable} (check (assoc view "operationId" (str (random-uuid))))))
+       (is (= (assoc recovery :outcome :failed) (check (assoc view "state" "failed"))))
+       (is (= (assoc recovery :outcome :uncertain) (check (assoc view "state" "ready"))))))))
+
+(deftest ^{:stratum 2} resume-only-after-the-watermark
+  (exercise!
+   (fn [settings]
+     (let [id (random-uuid)
+           path (str "/v1/operations/" id)
+           page {"events" [] "nextCursor" "next"}
+           check (fn [status body after]
+                   (let [send! (fn [{:keys [target]}]
+                                 (if (= "/v1/capabilities" target)
+                                   {:status 200 :body (data offer)}
+                                   (do (is (= (str path "/events?cursor=resume") target))
+                                       {:status status :body (data body)})))]
+                     (ops/invoke! (assoc settings :send! send!) [:events id "resume" after])))
+           expiry {"operationUrl" path "oldestAvailable" 6}
+           resync {:outcome :resync :operation-id id}]
+       (is (= {:outcome :read :value page} (check 200 page 5)))
+       (is (= resync (check 410 expiry 4)))
+       (is (= {:outcome :unavailable} (check 410 expiry 5)))
+       (is (= {:outcome :unavailable} (check 410 (assoc expiry "operationUrl" "/other") 4)))
+       (is (= resync (check 200 (assoc page "events" [{}]) 5)))))))
