@@ -31,12 +31,11 @@ frictionless.
 
 ### Phase 3: Multiple Backend Support ✅
 
-- **6 backends supported:**
+- **5 backends supported:**
   - `:claude` - Anthropic Claude via CLI (streaming)
   - `:codex` - OpenAI Codex via API (streaming)
   - `:openai` - OpenAI GPT-4 via API (streaming)
   - `:ollama` - Local models via Ollama (streaming)
-  - `:cursor` - Cursor AI via CLI
   - `:echo` - Testing backend (built-in)
 - HTTP API clients for OpenAI and Ollama backends
 - Automatic API key validation
@@ -85,11 +84,6 @@ Available LLM backends:
    Models: gpt-4-turbo, gpt-4, gpt-3.5-turbo
    Install: Set OPENAI_API_KEY environment variable
    Docs: https://platform.openai.com/api-keys
-
-❌ cursor (Cursor)
-   Cursor AI via CLI
-   Status: agent not found on PATH
-   Install: Install from https://cursor.sh
 ```
 
 ### Set Backend (with helpful error)
@@ -238,14 +232,6 @@ Configuration is merged from three sources (in order of precedence):
 - **Install**: `brew install ollama`
 - **Models**: codellama, llama2, mistral
 - **Endpoint**: http://localhost:11434/api/chat
-
-### Cursor (Cursor AI)
-
-- **Provider**: Cursor
-- **Type**: CLI-based (non-streaming)
-- **Requires**: `agent` installed
-- **Install**: https://cursor.sh
-- **Models**: cursor-default
 
 ### Echo (Testing)
 

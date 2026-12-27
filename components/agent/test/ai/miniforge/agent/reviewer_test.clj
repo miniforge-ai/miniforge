@@ -33,8 +33,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.response.interface :as response]
-   [babashka.fs :as fs]))
+   [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -654,26 +653,6 @@
           (is (= (* 2 unparseable-output-token-count)
                  (get-in result [:metrics :tokens]))
               "both calls' tokens"))))))
-
-(deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
-  (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"
-    (let [wt (str (fs/create-temp-dir))
-          out (str (fs/path (fs/create-temp-dir) "cli.json"))
-          calls (atom 0)
-          call! (fn [& _] (swap! calls inc) (mock-llm-response "{}"))]
-      (spit out "{}\n")
-      (fs/create-dirs (fs/path wt ".cursor"))
-      (fs/create-sym-link (fs/path wt ".cursor" "cli.json") out)
-      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                    llm/chat call!
-                    llm/chat-stream call!]
-        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend (llm/create-client {:backend :cursor})
-                                                             :gates []})
-                                  {:execution/worktree-path wt} sample-artifact)]
-          (is (zero? @calls))
-          (is (= :error (:status result)))
-          (is (str/includes? (get-in result [:error :message]) "cli.json"))
-          (is (= "{}\n" (slurp out))))))))
 
 ;; ============================================================================
 ;; LLM vs gate disagreement — observability for the 2026-05-18 dogfood
