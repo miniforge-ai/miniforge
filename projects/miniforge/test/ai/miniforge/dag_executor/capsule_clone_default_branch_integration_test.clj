@@ -162,8 +162,7 @@
                   a typed error, not \"main\""
           (let [r (bootstrap origin work {})]
             (is (= :capsule-default-branch-unresolved (get-in r [:error :code])))
-            (is (= (messages/t :oci/default-branch-unresolved {:repo (str origin)})
-                   (get-in r [:error :message]))))))
+            (is (= (messages/t :oci/default-branch-unresolved) (get-in r [:error :message]))))))
       (finally (delete-tree! root)))))
 
 (deftest ^{:stratum 2} test-a-remote-head-detached-at-a-branch-tip-clones-that-branch
@@ -205,7 +204,7 @@
                   typed error, not a failed rev-parse of an unborn HEAD"
           (let [r (bootstrap bare work {})]
             (is (= :capsule-default-branch-unresolved (get-in r [:error :code])))
-            (is (= {:repo (str bare)} (get-in r [:error :data]))))))
+            (is (not (contains? (:error r) :data))))))
       (finally (delete-tree! root)))))
 
 (deftest ^{:stratum 2} test-an-empty-remote-fails-the-bootstrap-with-the-typed-error
@@ -218,8 +217,7 @@
                   typed error with the catalog text, which covers an empty remote"
           (let [r (bootstrap empty-remote work {})]
             (is (= :capsule-default-branch-unresolved (get-in r [:error :code])))
-            (is (= (messages/t :oci/default-branch-unresolved {:repo (str empty-remote)})
-                   (get-in r [:error :message]))))))
+            (is (= (messages/t :oci/default-branch-unresolved) (get-in r [:error :message]))))))
       (finally (delete-tree! root)))))
 
 (use-fixtures :each with-isolated-git)

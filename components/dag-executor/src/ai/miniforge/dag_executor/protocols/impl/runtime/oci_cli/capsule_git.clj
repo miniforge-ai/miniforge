@@ -28,7 +28,6 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
     :refer [combine-git-env credential-git-check git-auth git-config-entries git-credential-env
             git-network-command? git-remote git-trace-off-env]]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.repo-address :refer [repo-name]]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
 
@@ -145,8 +144,9 @@
    is. A lookup that prints no branch has no base branch: the clone of a
    remote whose HEAD is detached at a commit no branch points to, or
    names a branch the remote does not have, or of an empty remote. That
-   is an error naming the repository by its `repo-name`, in its text and
-   its data. Only empty lines of the lookup's output are dropped, not
+   is an error, which names no address: no parse of a URL can know how
+   git's config or a remote helper will read it, so none can tell which
+   part of it a credential is in. Only empty lines of the lookup's output are dropped, not
    whitespace: git allows a branch name to end in non-ASCII whitespace,
    such as U+2003.
 
@@ -154,23 +154,19 @@
    `decode-replacement` in place of its bytes: a name the clone does not
    have. A valid name that holds U+FFFD itself reads the same. A
    looked-up name holding that character is refused either way, with an
-   error naming the repository and no part of the name; its text gives
-   the way out for each. A run that names its branch is not looked up."
-  [branch listed repo-url]
+   error naming no part of the name; its text gives the way out for
+   each. A run that names its branch is not looked up."
+  [branch listed]
   (let [checked-out (when (result/ok? listed)
-                      (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))
-        repo        (repo-name repo-url)]
+                      (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))]
     (cond
       branch               (result/ok (str branch))
       (result/err? listed) listed
       (some-> checked-out (str/includes? decode-replacement))
-      (result/err :capsule-default-branch-not-utf8
-                  (messages/t :oci/default-branch-not-utf8 {:repo repo})
-                  {:repo repo})
+      (result/err :capsule-default-branch-not-utf8 (messages/t :oci/default-branch-not-utf8))
       checked-out          (result/ok checked-out)
       :else                (result/err :capsule-default-branch-unresolved
-                                       (messages/t :oci/default-branch-unresolved {:repo repo})
-                                       {:repo repo}))))
+                                       (messages/t :oci/default-branch-unresolved)))))
 
 (defn ^{:stratum 1} workspace-exec-fn
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
@@ -218,7 +214,7 @@
    default (`clone-command`), and configures git identity. The result's
    :base-branch is that branch, read from the clone when none was named
    (`cloned-base-branch`), never a fixed \"main\". An error there names
-   the repository by the URL the clone used.
+   no address.
    Returns a result map with bootstrap metadata. No-op success when
    repo-url is nil (local mode / pre-existing workspace).
    Uses config-based token resolution (profile + env fallback) rather than
@@ -263,8 +259,7 @@
                      (chain-container-command
                       #(cloned-base-branch branch
                                            (when-not branch
-                                             (exec! (into ["git" "-C" workdir] checked-out-branch-command)))
-                                           clone-url)))
+                                             (exec! (into ["git" "-C" workdir] checked-out-branch-command))))))
           merged (chain-container-command
                   base
                   ;; The branch the clone checked out, its default included.

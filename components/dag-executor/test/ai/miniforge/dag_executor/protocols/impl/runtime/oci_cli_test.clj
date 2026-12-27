@@ -965,11 +965,11 @@
           (is (result/ok? r))
           (is (= expected (get-in r [:data :clone-url])) (str "token " (pr-str token))))))))
 
-(deftest ^{:stratum 1} test-a-default-branch-error-names-the-url-an-authenticated-clone-used
+(deftest ^{:stratum 1} test-a-default-branch-error-names-no-address
   (testing "given a token, an scp address whose path holds a query and a fragment,
             cloned as https, and a clone that checks out no branch or one not
-            UTF-8 → each error names the https URL's host and path, with no query
-            or fragment"
+            UTF-8 → each error has its code and catalog text, and no part of
+            the address"
     (doseq [[listed code] [["" :capsule-default-branch-unresolved]
                            ["caf\uFFFD\n" :capsule-default-branch-not-utf8]]]
       (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
@@ -983,8 +983,8 @@
         (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
                                                     {:repo-url "git@github.com:o/r.git?access_token=tok-4242#frag-4242"})]
           (is (= code (get-in r [:error :code])) (pr-str listed))
-          (is (= {:repo "github.com/o/r.git"} (get-in r [:error :data])) (pr-str listed))
-          (is (not (re-find #"4242" (pr-str r))) (pr-str listed)))))))
+          (is (not (contains? (:error r) :data)) (pr-str listed))
+          (is (not (re-find #"github|o/r|4242" (pr-str r))) (pr-str listed)))))))
 
 ;; ============================================================================
 ;; image-exists? (public)
