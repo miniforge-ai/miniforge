@@ -10,6 +10,8 @@
 ;;   :edited-forms  every finding inside a top-level form, or a namespace's or
 ;;                  record's part, or an EDN entry, that the change edits
 ;;                  blocks (gate.edited-forms)
+;;   :changed-files every finding in a changed file keeps its rule's enforcement;
+;;                  no finding is demoted for its place in the file
 ;;
 ;; Override in ~/.miniforge/config.edn:
 ;;   {:governance {:policy-judge {:policy-judge/finding-scope :edited-forms}}}

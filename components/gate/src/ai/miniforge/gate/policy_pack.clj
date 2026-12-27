@@ -56,7 +56,9 @@
    elsewhere in a touched file predate the change; they are recorded as
    warnings and do not block. So are findings inside an edited form whose
    quoted code sits only on lines the change leaves alone: the change did
-   not make them worse (`policy-pack.scope`).
+   not make them worse (`policy-pack.scope`). Under :changed-files no
+   finding is demoted for its place in a changed file: every finding in a
+   changed file keeps its rule's enforcement.
 
    Grading: the judge grades each finding :critical, :major or :minor. A
    :minor finding is recorded as a warning and does not block, whatever its

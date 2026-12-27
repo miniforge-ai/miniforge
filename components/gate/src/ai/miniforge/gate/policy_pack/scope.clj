@@ -24,10 +24,13 @@
    file holds it, on lines the change leaves alone: the base had it there
    already, and the change did not make it worse (`pre-existing?` has the
    conditions); the governance setting
-   [:policy-judge :policy-judge/finding-scope] turns that off (see
-   `finding-scope`). A form whose only change is its stratum label, as a
-   lint autofix rewrites it, is not edited, wherever the change moved it:
-   its code is the base's.
+   [:policy-judge :policy-judge/finding-scope] controls this (see
+   `finding-scope`): under :edited-lines (the default) both outside-change
+   and pre-existing findings are demoted; under :edited-forms only
+   outside-change findings are; under :changed-files no finding is demoted
+   for its place in a changed file. A form whose only change is its stratum
+   label, as a lint autofix rewrites it, is not edited, wherever the change
+   moved it: its code is the base's.
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line
@@ -173,31 +176,36 @@
 
 (defn- ^{:stratum 1} scope-entry
   "Judge violation ENTRY split by SCOPE, each finding first placed on the
-   line it quotes (`placed`): findings outside the change, then, when
-   FINDING-SCOPE demotes them, findings the change left as the base had
-   them (`pre-existing?`), are demoted to :warn copies whose messages say
-   so (`demotion/demote`). A quote that ends inside a longer token is about
-   the change on the lines its diff touches in the forms it edits, or, when
-   FINDING-SCOPE keeps the base's findings, on any line of such a form."
+   line it quotes (`placed`). When FINDING-SCOPE has :demote-outside? false
+   (see `finding-scope/configured`, e.g. :changed-files), all placed
+   findings are returned as-is and no position-based demotion runs.
+   Otherwise: findings outside the change, then, when FINDING-SCOPE demotes
+   them, findings the change left as the base had them (`pre-existing?`),
+   are demoted to :warn copies whose messages say so (`demotion/demote`). A
+   quote that ends inside a longer token is about the change on the lines
+   its diff touches in the forms it edits, or, when FINDING-SCOPE keeps the
+   base's findings, on any line of such a form."
   [scope finding-scope {:keys [violation] :as entry}]
-  (let [placed-entry  (assoc-in entry [:violation :violations]
-                                (mapv (partial placed scope) (:violations violation)))
-        demote-base?  (:demote-pre-existing? finding-scope)
-        outside       (partial outside-change? scope (if demote-base? :touched :edited))
-        pre-existing  (partial pre-existing? scope)]
-    (mapcat #(if (and demote-base? (demotion/acting-judge-entry? %))
-               (demotion/demote % pre-existing :policy-pack/pre-existing)
-               [%])
-            (demotion/demote placed-entry outside :policy-pack/outside-change))))
+  (let [placed-entry (assoc-in entry [:violation :violations]
+                               (mapv (partial placed scope) (:violations violation)))]
+    (if-not (:demote-outside? finding-scope)
+      [placed-entry]
+      (let [demote-base? (:demote-pre-existing? finding-scope)
+            outside      (partial outside-change? scope (if demote-base? :touched :edited))
+            pre-existing (partial pre-existing? scope)]
+        (mapcat #(if (and demote-base? (demotion/acting-judge-entry? %))
+                   (demotion/demote % pre-existing :policy-pack/pre-existing)
+                   [%])
+                (demotion/demote placed-entry outside :policy-pack/outside-change))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} scope-violations
-  "VIOLATIONS, compiled-rule entries for ARTIFACT, with each judge finding
-   outside the change's edited lines moved to a non-blocking :warn entry,
-   and so is each one the change left as the base had it when FINDING-SCOPE
-   (see `finding-scope/configured`) says so. Diffs the change only when the
-   judge found something."
+  "VIOLATIONS, compiled-rule entries for ARTIFACT, with the judge findings
+   that FINDING-SCOPE (see `finding-scope/configured`) demotes moved to
+   non-blocking :warn entries: those outside the change's edited lines, and
+   those the change left as the base had them. Diffs the change only when
+   the judge found something."
   [artifact ctx finding-scope violations]
   (if (some judge-entry? violations)
     (let [scope (change-scope artifact ctx)]
