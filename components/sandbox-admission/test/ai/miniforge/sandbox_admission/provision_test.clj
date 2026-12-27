@@ -335,3 +335,22 @@
                 (is (anomaly/anomaly?
                      (admission/commit-provision! (ports (open)) prepared #(% sample)
                                                   (fn [_] (is false "incomplete preparation")) identity)))))))))))
+
+(deftest ^{:stratum 2} issue-after-reopening-by-operation-id
+  (isolated
+    (fn [open dir]
+      (let [accept! #(-> (admission/accept-create! (open) fx/context %) :operation-id)
+            id (accept! fx/request)
+            other (accept! (assoc fx/request :key "other"))
+            load! #(admission/provision-input! (open) fx/context %)
+            original (load! id)
+            sample (-> (live original)
+                       (assoc :request (:request original))
+                       (update :environment merge (:scope original)))
+            prepare! #(admission/prepare-provision! (assoc (open) :directory dir :clock (constantly epoch)) %)]
+        (is (anomaly/anomaly? (prepare! (update sample :environment merge (:scope (load! other))))))
+        (let [issued (prepare! sample)]
+          (is (uuid? (:grant-id issued)))
+          (is (= id (:operation-id issued)))
+          (is (= original (load! id)))
+          (is (= issued (prepare! sample))))))))
