@@ -12,9 +12,11 @@ import sqlite3
 import sys
 from contextlib import closing
 from datetime import datetime
+from functools import partial
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from socket import socket
 from uuid import UUID
 
 Body = dict[str, object]
@@ -86,6 +88,25 @@ def _seed(db: sqlite3.Connection, body: Body) -> Reply:
     return 200, {"revision": 1}
 
 
+def _mutate(db: sqlite3.Connection, action: str, body: Body, revision: int) -> Reply:
+    if (
+        not _integer(body.get("revision"))
+        or body["revision"] != revision
+        or revision >= MAX_INTEGER
+    ):
+        return 409, {}
+    if action == "/reset" and set(body) == {"revision"}:
+        db.execute("UPDATE orders SET paid=0")
+    elif action == "/pay" and set(body) == {"revision", "order"} and _integer(body["order"]):
+        changed = db.execute("UPDATE orders SET paid=1 WHERE id=? AND paid=0", (body["order"],))
+        if changed.rowcount != 1:
+            return 409, {}
+    else:
+        return 400, {}
+    db.execute("UPDATE scope SET revision=revision+1")
+    return 200, {"revision": revision + 1}
+
+
 def _apply(db: sqlite3.Connection, action: str, body: Body) -> Reply:
     if action == "/seed":
         return _seed(db, body)
@@ -105,22 +126,7 @@ def _apply(db: sqlite3.Connection, action: str, body: Body) -> Reply:
             "revision": revision,
             "orders": [{"order": key, "customer": name, "due": due} for key, name, due in rows],
         }
-    if (
-        not _integer(body.get("revision"))
-        or body["revision"] != revision
-        or revision >= MAX_INTEGER
-    ):
-        return 409, {}
-    if action == "/reset" and set(body) == {"revision"}:
-        db.execute("UPDATE orders SET paid=0")
-    elif action == "/pay" and set(body) == {"revision", "order"} and _integer(body["order"]):
-        changed = db.execute("UPDATE orders SET paid=1 WHERE id=? AND paid=0", (body["order"],))
-        if changed.rowcount != 1:
-            return 409, {}
-    else:
-        return 400, {}
-    db.execute("UPDATE scope SET revision=revision+1")
-    return 200, {"revision": revision + 1}
+    return _mutate(db, action, body, revision)
 
 
 def transact(path: Path, action: str, body: Body) -> Reply:
@@ -168,60 +174,74 @@ def _forward(port: int, path: str, raw: bytes) -> Reply:
     return 503, {}
 
 
+class _Handler(BaseHTTPRequestHandler):
+    timeout = TIMEOUT
+
+    def __init__(
+        self,
+        request: socket,
+        client_address: tuple[str, int],
+        server: HTTPServer,
+        *,
+        digest: str,
+        backend: Path | int,
+    ) -> None:
+        self.digest = digest
+        self.backend = backend
+        super().__init__(request, client_address, server)
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Keep request lines and credentials out of diagnostics.
+        return
+
+    def _receive(self) -> Reply:
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.path not in ("/seed", "/read", "/pay", "/reset"):
+            return 404, {}
+        if "Transfer-Encoding" in self.headers or len(lengths) != 1:
+            return 400, {}
+        if not re.fullmatch("[1-9][0-9]{0,3}", lengths[0]) or int(lengths[0]) > BODY_LIMIT:
+            return 400, {}
+        size = int(lengths[0])
+        raw = self.rfile.read(size)
+        if len(raw) != size:
+            return 400, {}
+        request = json.loads(raw.decode(), object_pairs_hook=_unique)
+        if not isinstance(request, dict):
+            return 400, {}
+        proof = request.pop("proof", None)
+        if not isinstance(proof, str) or not HEX.fullmatch(proof):
+            return 403, {}
+        if not hmac.compare_digest(hashlib.sha256(proof.encode()).hexdigest(), self.digest):
+            return 403, {}
+        if isinstance(self.backend, Path):
+            return transact(self.backend, self.path, request)
+        try:
+            return _forward(self.backend, self.path, raw)
+        except (ValueError, RecursionError):
+            return 503, {}
+
+    def do_POST(self) -> None:
+        try:
+            status, body = self._receive()
+        except (ValueError, RecursionError):
+            status, body = 400, {}
+        except (HTTPException, OSError):
+            status, body = 503, {}
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
 def endpoint(port: int, digest: str, backend: Path | int) -> HTTPServer:
     """Bind the example to loopback. The API forwards to its paired database only."""
     if not HEX.fullmatch(digest):
         raise ValueError("Supply a private per-environment credential digest")
 
-    class Handler(BaseHTTPRequestHandler):
-        timeout = TIMEOUT
-
-        def log_message(self, format: str, *args: object) -> None:
-            # Keep request lines and credentials out of diagnostics.
-            return
-
-        def _receive(self) -> Reply:
-            lengths = self.headers.get_all("Content-Length", [])
-            if self.path not in ("/seed", "/read", "/pay", "/reset"):
-                return 404, {}
-            if "Transfer-Encoding" in self.headers or len(lengths) != 1:
-                return 400, {}
-            if not re.fullmatch("[1-9][0-9]{0,3}", lengths[0]) or int(lengths[0]) > BODY_LIMIT:
-                return 400, {}
-            size = int(lengths[0])
-            raw = self.rfile.read(size)
-            if len(raw) != size:
-                return 400, {}
-            request = json.loads(raw.decode(), object_pairs_hook=_unique)
-            if not isinstance(request, dict):
-                return 400, {}
-            proof = request.pop("proof", None)
-            if not isinstance(proof, str) or not HEX.fullmatch(proof):
-                return 403, {}
-            if not hmac.compare_digest(hashlib.sha256(proof.encode()).hexdigest(), digest):
-                return 403, {}
-            if isinstance(backend, Path):
-                return transact(backend, self.path, request)
-            try:
-                return _forward(backend, self.path, raw)
-            except (ValueError, RecursionError):
-                return 503, {}
-
-        def do_POST(self) -> None:
-            try:
-                status, body = self._receive()
-            except (ValueError, RecursionError):
-                status, body = 400, {}
-            except (HTTPException, OSError):
-                status, body = 503, {}
-            data = json.dumps(body).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-    return HTTPServer((LOOPBACK, port), Handler)
+    return HTTPServer((LOOPBACK, port), partial(_Handler, digest=digest, backend=backend))
 
 
 if __name__ == "__main__":
