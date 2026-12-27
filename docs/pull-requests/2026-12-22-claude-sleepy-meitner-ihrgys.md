@@ -22,7 +22,8 @@ together went over the SEC request budget.
   The HTTP request runs outside the lock.
 - `rate_limit_test.clj`: start six callers against a stubbed limiter that
   holds the first one in, and assert that the other five wait at the lock.
-  The test waits on thread states, not on a clock.
+  The test waits on thread states. A 10-second limit ends it if a broken
+  limiter never settles, and a caller that throws fails the test.
 
 ## Testing Plan
 
