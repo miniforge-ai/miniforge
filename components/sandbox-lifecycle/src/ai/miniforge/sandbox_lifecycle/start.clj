@@ -33,7 +33,7 @@
        [:producer ref-id] [:policy ref-id]
        [:digest [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]])))
 
-(defn- ^{:stratum 0} requested [scope {:keys [event request producer policy digest]} at]
+(defn ^{:stratum 0} requested [scope {:keys [event request producer policy digest]} at]
   (assoc scope "eventId" (str event) "type" "sandbox.requested" "position" 1
          "producer" producer "occurredAt" at "recordedAt" at
          "payload" {"action" "create" "requestRef" (str request)
