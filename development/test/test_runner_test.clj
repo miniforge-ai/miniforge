@@ -166,6 +166,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} discovers-sandbox-integration-tests
+  (let [tests (test-files-under "projects/sandbox/test")
+        deps (project-deps "sandbox")]
+    (is (seq tests))
+    (is (= tests (set (sut/discovered-project-tests "sandbox"))))
+    (is (some #{"test"} (get-in deps [:aliases :integration :extra-paths])))
+    (is (not-any? #{"test"} (:paths deps)))))
+
 (deftest ^{:stratum 1} discovers-every-miniforge-project-test-test
   (let [discovered (set (sut/discovered-project-tests "miniforge"))]
     (testing "the namespaces the hand-written list missed are discovered"

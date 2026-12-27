@@ -17,4 +17,5 @@
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
         ai.miniforge/sandbox-cli {:local/root "../../bases/sandbox-cli"}
         ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
-        ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}}
+        ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}
+ :aliases {:integration {:extra-paths ["test"]}}}
