@@ -29,10 +29,12 @@ but isn't yet a release blocker — please report issues.
 
 ## Babashka Version
 
-The CLI needs Babashka 1.12.215 or newer: `:min-bb-version` in `bb.edn`.
-An older Babashka prints `WARNING: this project requires babashka 1.12.215 or newer`
-at startup, and the CLI can then fail to load. Upgrade Babashka, or run the CLI on
-the JVM from a checkout: `clojure -M:dev -m ai.miniforge.cli.main --help`.
+The CLI needs Babashka 1.13.229 or newer: `:min-bb-version` in `bb.edn`.
+An older Babashka prints `WARNING: this project requires babashka 1.13.229 or newer`
+at startup, and the CLI can then fail to load. Before 1.13.221, Babashka starts
+Java to resolve `bb.edn`'s dependencies, again in each fresh checkout. Upgrade
+Babashka, or run the CLI on the JVM from a checkout:
+`clojure -M:dev -m ai.miniforge.cli.main --help`.
 
 CI loads every `bb` task's namespaces on that minimum and on the version pinned in
 `.github/tool-versions.json`. On the minimum it also starts `bb miniforge --help`.

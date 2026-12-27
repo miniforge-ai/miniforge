@@ -35,8 +35,7 @@
   "Run `invoke-implementer-session` on session `s` with `existing-files`,
    against a stubbed model."
   [s existing-files]
-  (with-redefs [session/cursor-allowlist-refusal (constantly nil)
-                llm/chat (fn [& _] {:success true :content ""})]
+  (with-redefs [llm/chat (fn [& _] {:success true :content ""})]
     (impl-session/invoke-implementer-session s nil "p" "s" {} {} nil existing-files nil)))
 
 (defn- ^{:stratum 0} seeded-cache

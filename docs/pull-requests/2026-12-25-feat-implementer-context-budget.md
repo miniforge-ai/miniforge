@@ -49,9 +49,8 @@ read the others whole before changing them.
    the file would drop the rest of it.
 6. A shed is only safe when the model can fetch what was shed. The HTTP
    backends (anthropic-api, openai-api, ollama and the rest) send message
-   text only, with no tool loop. `cli-args/cursor-args` says Cursor's MCP
-   server likely never loads, and opencode gets no MCP config. On those a
-   manifest names files the model cannot read.
+   text only, with no tool loop, and opencode gets no MCP config. On
+   those a manifest names files the model cannot read.
 7. The planner seeds its cache with the explored files, truncated ones
    included, and its context server saves the cache to the run's
    `.miniforge/context-cache.edn` for the next phase. The implementer's
@@ -141,8 +140,8 @@ read the others whole before changing them.
       `.miniforge/context-cache.edn` to `:tool/managed-config-paths`, as
       `.claude` and its files are listed. A session's file tools,
       `context_write` and `context_edit` (#3412, merged into this branch)
-      included, and its shell commands then refuse the cache file, OpenCode's edit rules deny it,
-      and Cursor's deny rules cover it. This is defense in depth: the
+      included, and its shell commands then refuse the cache file, and
+      OpenCode's edit rules deny it. This is defense in depth: the
       check at load (item 5.2) is what keeps an entry from being served
       unless it matches its file. The rest of `.miniforge/` stays
       editable.
@@ -319,9 +318,6 @@ What the implement phase does with the bail, unchanged here:
       `.miniforge/context-cache.edn`, and two shell commands that write
       it, and allows a shell write of another `.miniforge` file;
       OpenCode's edit rules deny the cache file. 0.3 ms.
-      `artifact_session_test.clj`: Cursor's deny rules cover the cache
-      file in each spelling, 174 rules in all, and add none for
-      `.miniforge/` as a whole.
    3. `prompts_test.clj`: no implementer text says every file is given
       in full; the prompt has a truncated or listed file read whole
       before a change, and lets that read come before the first write;
@@ -374,7 +370,15 @@ What the implement phase does with the bail, unchanged here:
       tree; mutant 14 ran only there. After the mtime order changed,
       mutants 1 (against the context server's test), 2, 3, 9 to 13 and
       20 to 22 ran again: 11 of 11 killed, and the four mcp-context-server
-      namespaces gave 69 tests, 313 assertions, 0 failures.
+      namespaces gave 69 tests, 313 assertions, 0 failures. After main's
+      Cursor removal (#3543 to #3546) was merged in, all 22 ran again
+      against the merged tree, mutant 1 against both tests: 23 of 23
+      killed. The wider set, without the Cursor deny tests main deleted and
+      with the context-budget, context-budget-roles,
+      session-refusal-terminal and artifact-session link tests and llm's
+      interface, backends-schema, backend-for-model and governed-client
+      tests added, gave 456 tests, 2667 assertions, 0 failures, and the
+      project set 7 tests, 36 assertions, 0 failures.
 8. `bb test:graalvm` passes.
 9. clj-kondo: 0 errors and 0 warnings on the changed Clojure files.
    stratum-lint passes on them.

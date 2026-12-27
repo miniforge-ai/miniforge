@@ -287,6 +287,23 @@
                      (assoc warnings-only :decisions decisions)))
             (pr-str decisions))))))
 
+(deftest ^{:stratum 0} test-only-an-approval-listing-a-blocker-is-overridden
+  (let [blocker {:severity :blocking :description "b"}
+        warning {:severity :warning :description "w"}]
+    (testing "given an approval or a conditional approval with a :blocking issue → true"
+      (doseq [decision [:approved :conditionally-approved]]
+        (is (true? (llm-response/blocking-approval? decision [warning blocker]))
+            (pr-str decision))))
+
+    (testing "given an approval whose issues are all warnings and nits → false"
+      (is (false? (llm-response/blocking-approval? :approved [warning])))
+      (is (false? (llm-response/blocking-approval? :approved []))))
+
+    (testing "given a rejection, or no decision, with a :blocking issue → false"
+      (doseq [decision [:changes-requested :rejected nil]]
+        (is (false? (llm-response/blocking-approval? decision [blocker]))
+            (pr-str decision))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;------------------------------------------------------------------------------ parse-review-response

@@ -91,10 +91,11 @@
  ;; session in the same worktree would load (settings, hooks, MCP servers),
  ;; the session directory miniforge writes inside a capsule, and the
  ;; context cache the context server saves for the next phase. miniforge
- ;; writes these itself. The rest of .claude/ and .cursor/ (skills,
- ;; commands, rules) stays editable: repositories track them as content.
- ;; The context server checks each cache entry against its file when it
- ;; loads the cache; refusing the file here is defense in depth.
+ ;; writes these itself, but for .cursor/'s: it runs no Cursor session, and
+ ;; the operator's own Cursor would load them. The rest of .claude/ and
+ ;; .cursor/ (skills, commands, rules) stays editable: repositories track
+ ;; them as content. The context server checks each cache entry against its
+ ;; file when it loads the cache; refusing the file here is defense in depth.
  :tool/protected-paths
  ["(?i)^\\.claude/settings(\\.local)?\\.json$"
   "(?i)^\\.mcp\\.json$"

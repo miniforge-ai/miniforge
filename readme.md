@@ -42,16 +42,15 @@ the pull request that added it, and lists the work in progress.
 
 1. By default an agent runs as your user, on your machine, with your files,
    network and credentials. In Claude Code and OpenCode its file tools are held
-   to the task's worktree, but a shell command can reach outside it. Cursor's
-   file tools are not held there, and Codex's sandbox holds only its writes
-   there. When Git cannot create the worktree, the run stops. After an
-   unexpected error it logs a warning and works in your own checkout instead.
+   to the task's worktree, but a shell command can reach outside it. Codex's
+   sandbox holds only its writes there. When Git cannot create the worktree,
+   the run stops. After an unexpected error it logs a warning and works in
+   your own checkout instead.
 2. `--execution-mode governed` cannot complete a run with an agent CLI yet.
    Miniforge refuses to start the CLI outside the container
    ([#2847](https://github.com/miniforge-ai/miniforge/pull/2847)), and cannot
    start it inside one yet.
-3. Codex gets no tool list from Miniforge and relies on its own sandbox. Cursor
-   gets a coarser list than Claude Code and OpenCode.
+3. Codex gets no tool list from Miniforge and relies on its own sandbox.
 4. Policy packs you add to a repository guide the agents. Only the pack that
    ships with Miniforge can stop a change.
 5. Pushing a branch and opening a pull request are recorded, but need no grant.

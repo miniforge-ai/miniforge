@@ -221,15 +221,6 @@
               :api-key-env "GEMINI_API_KEY"
               :probe-endpoint "https://generativelanguage.googleapis.com/"}
 
- :cursor {:cmd "agent"
-          :streaming? false
-          :description "Cursor AI via CLI"
-          :provider "Cursor"
-          :requires-cli? true
-          :credential-env ["CURSOR_API_KEY"]
-          :prompt-via :argv
-          :probe-endpoint "https://api2.cursor.sh/"}
-
  :opencode {:cmd "opencode"
             :streaming? false
             :description "OpenCode CLI provider wrapper"

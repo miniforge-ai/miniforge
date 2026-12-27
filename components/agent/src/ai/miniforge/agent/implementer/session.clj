@@ -154,13 +154,11 @@
                    working-dir (assoc :workdir working-dir)
                    resume-id   (assoc :resume resume-id)
                    monitor     (assoc :progress-monitor monitor))
-        refusal (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
-        result (cond
-                 refusal  refusal
-                 on-chunk (llm/chat-stream llm-client user-prompt on-chunk
-                                           (merge {:system effective-system-prompt} mcp-opts))
-                 :else    (llm/chat llm-client user-prompt
-                                    (merge {:system effective-system-prompt} mcp-opts)))]
+        result (if on-chunk
+                 (llm/chat-stream llm-client user-prompt on-chunk
+                                  (merge {:system effective-system-prompt} mcp-opts))
+                 (llm/chat llm-client user-prompt
+                           (merge {:system effective-system-prompt} mcp-opts)))]
     (when-let [new-session-id (:session-id result)]
       (write-session-checkpoint! working-dir new-session-id))
     result))

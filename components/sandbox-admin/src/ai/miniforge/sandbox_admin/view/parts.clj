@@ -24,6 +24,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} destructive-verbs #{"reset" "destroy"})
+
 (def ^{:private true :stratum 0} logo
   [:svg {:viewBox "0 0 24 24" :aria-hidden "true" :width 28 :height 28}
    [:path {:class "logo__spark" :d "M12 1.5 13.2 4 16 4.6 13.9 6.4 14.4 9.2 12 7.8 9.6 9.2 10.1 6.4 8 4.6 10.8 4Z"}]

@@ -151,7 +151,7 @@
         ;; A refused recovery session stays a refusal: the caller builds the
         ;; turn's error from it, so the refusal's type reaches the curator.
         (if (or (:structured-artifact recovered)
-                (artifact-session/allowlist-refused? recovery-response)
+                (artifact-session/session-refused? recovery-response)
                 (:parsed-content recovered)
                 (:derived-artifact recovered))
           (assoc recovered
@@ -200,9 +200,9 @@
         ;; guard the container-promotion precedence below would promote
         ;; the partial files on disk.
         cut-by-max-turns? (llm/max-turns-cut? response)
-        ;; A Cursor allowlist refusal is terminal: Cursor never ran, so
+        ;; A session refusal is terminal: the agent CLI never ran, so
         ;; nothing in the working tree is this turn's work to fall back on.
-        refused? (artifact-session/allowlist-refused? response)
+        refused? (artifact-session/session-refused? response)
         file-artifact (when-not refused?
                         (impl-collect/collect-session-artifact context
                                                                session-mode

@@ -119,6 +119,11 @@
   "Reviewer text letting several warnings justify :changes-requested."
   #"multiple warning")
 
+(def ^{:stratum 0} blocker-overrides-approval
+  "Reviewer text saying that an approval listing a blocking issue
+   requests changes."
+  #"An\s+`:approved` or `:conditionally-approved` decision that lists a `:blocking`\s+issue is treated as `:changes-requested`")
+
 (def ^{:stratum 0} layer-placement-left-to-lint
   "Reviewer text leaving a def's layer to the :lint gate in a file its
    declared stratum-lint covers."
@@ -244,9 +249,10 @@
                    (str/includes? context-budget/manifest-header))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
-  (testing "given the reviewer prompt → only :blocking issues block, and no rule lets warnings block"
+  (testing "given the reviewer prompt → only :blocking issues block, a :blocking issue blocks an approval, and no rule lets warnings block"
     (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
       (is (re-find warnings-never-block system))
+      (is (re-find blocker-overrides-approval system))
       (is (nil? (re-find warnings-block-rule system))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-leaves-layer-placement-to-lint

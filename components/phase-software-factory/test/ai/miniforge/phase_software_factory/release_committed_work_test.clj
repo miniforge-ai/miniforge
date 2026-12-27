@@ -30,6 +30,7 @@
    [clojure.string :as str]
    [babashka.fs :as fs]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-committed-work-support :refer [git! with-task-branch]]
    [ai.miniforge.phase-software-factory.release-scan :as release-scan]
@@ -89,7 +90,7 @@
   (testing "the host reader does not read a path whose target leaves the worktree"
     (with-task-branch "src/feature.clj"
       (fn [dir _base _head]
-        (let [{:keys [content failure]} ((release-scan/host-reader dir) "../outside.clj")]
+        (let [{:keys [content failure]} ((release-scan/host-reader dir) "../outside.clj" nil)]
           (is (nil? content))
           (is (str/includes? (:detail failure) "outside the worktree")))))))
 
@@ -102,8 +103,8 @@
                         (let [{:keys [exit out err]} (shell/sh "sh" "-c" command :dir workdir)]
                           {:ok? true :data {:exit-code exit :stdout out :stderr err}}))
               read    (release-scan/capsule-reader sh-exec :mock-executor "env-1" dir)]
-          (is (= "(ns feature)\n" (:content (read "src/feature.clj"))))
-          (is (some? (:failure (read "src/missing.clj")))))))))
+          (is (= {:content "(ns feature)\n" :byte-count 13} (read "src/feature.clj" 100)))
+          (is (some? (:failure (read "src/missing.clj" 100)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -273,7 +274,8 @@
                        (swap! workdirs conj workdir)
                        (if (str/starts-with? command "git status")
                          {:ok? true :data {:exit-code 0 :stdout "?? a.clj\u0000"}}
-                         {:ok? true :data {:exit-code 0 :stdout "(ns a)"}}))
+                         ;; "(ns a)" in base64, as the capsule reader's read returns it.
+                         {:ok? true :data {:exit-code 0 :stdout "KG5zIGEp"}}))
           ctx        (assoc (release-ctx "/host/worktree" :success {})
                             :execution/mode            :governed
                             :execution/executor        :mock-executor
@@ -337,11 +339,15 @@
     (let [dir (str (fs/create-temp-dir {:prefix "release-recorded-"}))]
       (try
         (spit (io/file dir "a.clj") "(ns a)")
-        (let [{:keys [prepared]} (enter-release
-                                  (assoc-in (capsule-ctx dir some-sha failing-diff)
-                                            [:execution/phase-results :implement :artifact]
-                                            {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
-          (is (= #{"a.clj"} (released-paths prepared))))
+        ;; The capsule's read of the recorded file is a slurp of the checkout
+        ;; here; the projects shell test runs the real reader.
+        (with-redefs [capsule-checkout/read-file-bytes (fn [{:keys [workdir]} path _max-bytes]
+                                                         (fs/read-all-bytes (io/file workdir path)))]
+          (let [{:keys [prepared]} (enter-release
+                                    (assoc-in (capsule-ctx dir some-sha failing-diff)
+                                              [:execution/phase-results :implement :artifact]
+                                              {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
+            (is (= #{"a.clj"} (released-paths prepared)))))
         (finally
           (fs/delete-tree dir))))))
 
