@@ -74,7 +74,7 @@ version, so a helper running an older git is refused.
 | `runtime/images.edn` | The `:git-helper` entry, marked `:sidecar? true`. |
 | `runtime/images.clj` | `buildable-images`, every entry but `:default`; `task-runner-images` leaves out the sidecars. Stratum metadata, and the lookups read the catalog directly. |
 | `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. |
-| `executor.clj` | `task-runner-images` is `images/task-runner-images`; `prepare-docker-executor!` refuses an `:image-type` outside it as `:unknown-image-key`. |
+| `executor.clj` | `task-runner-images` is `images/task-runner-images`. Behavior change: `prepare-docker-executor!` refuses an `:image-type` outside that list as `:unknown-image-key`, also with a custom `:image` or `:ensure-image? false`, where it used to return an executor; the default `:minimal` is in the list. |
 | `runtime/registry.edn` | Podman's `:private-pid` (`--pid=private`) and `:no-implicit-tmpfs` (`--read-only-tmpfs=false`) run options. |
 | `oci_cli/git_version.clj` | The `:bundle-fsck` floor, 2.56, the image's git; `version` and `at-least?`; `below?` reads `version`. |
 | `oci_cli/launch.clj` | `keep-alive-command` is public: the helper stops by the capsule's time limit. |
