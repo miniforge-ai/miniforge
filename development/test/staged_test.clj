@@ -197,6 +197,12 @@
           (spit (io/file repo "archive" "old.md") "# Old\n\nfixed\n")
           (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
             (is (zero? exit) err)))
+        (testing "and a clean, partly staged file whose name reads as an index stage, 1:<path> → the commit passes"
+          (spit (io/file repo "1:notes.md") "# Notes\n\nfirst\n")
+          (git! repo cfg "add" "--" ":(literal)1:notes.md")
+          (spit (io/file repo "1:notes.md") "# Notes\n\nfirst\n\nunstaged\n")
+          (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
+            (is (zero? exit) err)))
         (finally (delete-tree! tmp))))))
 
 (deftest ^{:stratum 2} test-a-fixed-file-is-restaged-by-its-literal-path

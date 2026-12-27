@@ -45,8 +45,8 @@
     (p/sh "git" "add" "--" (str ":(literal)" f))))
 
 (defn ^{:stratum 0} staged-copy!
-  "Write the staged content of FILES, `git show :<path>`, under DIR at
-   their own paths, beside copies of the files markdownlint reads from the
+  "Write the staged content of FILES, `git cat-file blob :0:<path>`, under
+   DIR at their own paths, beside copies of the files markdownlint reads from the
    directory it runs in: its ignore list, and its project config under
    each name it looks for. Returns the files git could not read."
   [dir files]
@@ -56,7 +56,7 @@
   (filterv (fn [f]
              (let [target (fs/file dir f)]
                (fs/create-dirs (fs/parent target))
-               (not (zero? (:exit (p/shell {:out target :continue true} "git" "show" (str ":" f)))))))
+               (not (zero? (:exit (p/shell {:out target :continue true} "git" "cat-file" "blob" (str ":0:" f)))))))
            files))
 
 ;------------------------------------------------------------------------------ Layer 1
