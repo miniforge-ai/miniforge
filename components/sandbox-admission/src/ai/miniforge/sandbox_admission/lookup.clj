@@ -64,3 +64,19 @@
              (= (:caller pointer) (get-in record [:actor :caller]))
              (= (:key pointer) (get-in record [:request :key]))
              (access/inspectable? context id record))))))
+
+(defn ^{:stratum 1} facts! [db context request id]
+  (let [index (registry/confirmed-read! db (address context id))
+        row (registry/confirmed-read! db (intent/key-for context request))
+        record (:ledger/entry row)]
+    (if (and (= {:ledger/revision 1 :ledger/entry {:caller (:caller context) :key (:key request)}} index)
+             (= 1 (:ledger/revision row))
+             (= request (:request record)) (= id (:operation-id record))
+             (access/readable? context record))
+      (let [tenant (get-in record [:actor :tenant])
+            ;; One name per admitted first position, independent of the retrying session.
+            event-name (str "sandbox/1.0/" tenant "/" id "/1")]
+        {:operation id :tenant tenant :event (java.util.UUID/nameUUIDFromBytes (.getBytes event-name "UTF-8"))
+         :request (:task-id record) :digest (:digest record) :producer "controller"
+         :policy (str "policy-" (:mapping-revision record) "-relations-" (:revision record))})
+      (registry/refusal :unavailable :unavailable))))

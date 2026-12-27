@@ -48,6 +48,7 @@
         (let [seen (atom nil)
               inspect (assoc different :checker (fn [& inputs] (reset! seen inputs) :allow))]
           (is (visible? inspect id))
+          (is (anomaly/anomaly? (admission/create-facts! (open) inspect request id)))
           (is (= [(:snapshot different) (:principal different) :sandbox/read
                   {:tenant fx/tenant :project fx/project :kind :sandbox/operation
                    :id id :creator [:tenant fx/person]}] @seen))
@@ -88,6 +89,7 @@
             injected (fx/instrument (assoc (open) :read! redirect) store/write-entry! (fn [_ _ row] row))]
         (is (not= id second-id))
         (is (false? (admission/readable-create? injected context id)))
+        (is (anomaly/anomaly? (admission/create-facts! injected context request id)))
         (is (= :unavailable (:anomaly/type (accept injected))))
         (is (= {:ledger/revision 2} (store/write-entry! (:ledger (open)) k 1 pointer)))
         (is (false? (admission/readable-create? (open) context id)))
@@ -119,6 +121,7 @@
                             (store/confirm-entry! backing k row)))
                 broken (fx/instrument db store/write-entry! confirm)]
             (is (false? (visible? broken)))
+            (is (anomaly/anomaly? (admission/create-facts! broken context request id)))
             (is (= :unavailable (:anomaly/type (admission/accept-create! broken context request))))))
         (is (= result (admission/accept-create! db context request)))))))
 
@@ -143,4 +146,36 @@
           (is (false? (admission/readable-create? (open) context id)))
           (is (= :not-found (:anomaly/type (admission/accept-create! (open) context request))))
           (is (= :not-found (:anomaly/type (admission/record-create! (open) context request))))
+          (is (anomaly/anomaly? (admission/create-facts! (open) context request id)))
           (is (= (if publish? 2 1) (count (store/entries db)))))))))
+
+(deftest ^{:stratum 0} recover-first-observation
+  (with-store
+    (fn [open]
+      (let [origin (assoc-in context [:snapshot :revision] 7)
+            accepted (admission/record-create! (open) origin request)
+            id (:operation-id accepted)
+            k [:sandbox/standalone fx/tenant (:caller origin) :sandbox/create (:key request)]
+            row (:ledger/entry (store/read-entry (:ledger (open)) k))
+            retry (-> context (dissoc :targets) (assoc :session (random-uuid) :snapshot (fx/snapshot ["status"])))
+            read! #(admission/create-facts! (open) retry request id)]
+        (is (anomaly/anomaly? (read!)))
+        (is (= accepted (admission/accept-create! (open) retry request)))
+        (let [facts (read!)]
+          (is (uuid? (:event facts)))
+          (is (= {:operation id :tenant fx/tenant :request (:task-id row)
+                  :digest (:digest row) :producer "controller" :policy "policy-1-relations-7"}
+                 (dissoc facts :event)))
+          (is (= facts (admission/create-facts! (open) origin request id)))
+          (doseq [[db actor intent op] [[(open) retry request (random-uuid)]
+                                        [(open) retry (assoc request :plan-ref "other") id]
+                                        [(open) (assoc retry :caller "other") request id]
+                                        [(fx/unconfirmed (open)) retry request id]
+                                        [(open) (assoc retry :snapshot (fx/snapshot [])) request id]
+                                        [(open) retry request (str id)]
+                                        [(open) retry (sorted-map "foreign" "") id]]]
+            (is (anomaly/anomaly? (admission/create-facts! db actor intent op))))
+          (let [other (assoc request :key "orders_2")
+                result (admission/accept-create! (open) context other)]
+            (is (not= (:event facts) (:event (admission/create-facts! (open) context other (:operation-id result))))))
+          (is (= facts (read!))))))))
