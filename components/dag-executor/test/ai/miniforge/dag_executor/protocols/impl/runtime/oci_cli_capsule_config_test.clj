@@ -137,6 +137,12 @@
   (result/ok {:exit-code failed-exit :stdout ""
               :stderr "fatal: detected dubious ownership in repository at '/tmp/mf-gh.x'\n"}))
 
+(def ^{:stratum 1} ^:private quoting-probe-failure
+  "`probe-argv`'s execute! result when git refuses a repository whose
+   path holds the phrase git's no-repository message has."
+  (result/ok {:exit-code failed-exit :stdout ""
+              :stderr "fatal: detected dubious ownership in repository at '/tmp/not a git repository'\n"}))
+
 (defn- ^{:stratum 1} listed
   "`listing-argv`'s execute! result for ENTRIES ([scope key value?])."
   [entries]
@@ -415,9 +421,11 @@
         (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])))
         (is (= [[cc/listing-argv workspace] [cc/listing-argv nested] [cc/probe-argv nested]] execs))))
     (testing "given git's check stopped by the deadline or an interrupt, or failing for another
-              reason → refused as a repository"
+              reason, also one whose message quotes the no-repository phrase in a path → refused
+              as a repository"
       (doseq [[label probed] [["timed out" timed-out-probe] ["interrupted" interrupted-probe]
-                              ["another failure" other-probe-failure] ["an error" (result/err :exec-failed "no")]]]
+                              ["another failure" other-probe-failure] ["the phrase quoted" quoting-probe-failure]
+                              ["an error" (result/err :exec-failed "no")]]]
         (let [[r] (run-in recorded {workspace cloned fresh no-repo} {fresh probed} fresh)]
           (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])) label))))
     (testing "given a command that names no workdir, so runs in the capsule's own → one listing, in

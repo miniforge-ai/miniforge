@@ -134,14 +134,16 @@
 (defn ^{:stratum 0} not-a-repository?
   "True when PROBED, `probe-argv`'s execute! result, is ok, git exited
    non-zero with neither the code of a call stopped by its deadline nor
-   that of an interrupt, and said the directory is not a git repository.
-   A success, a stop, or any other failure is false."
+   that of an interrupt, and its stderr begins with git's message that
+   the directory is not a git repository. A success, a stop, or any
+   other failure is false, also one whose message quotes that phrase,
+   as a path in a dubious-ownership refusal can."
   [probed]
   (let [{:keys [exit-code stderr]} (:data probed)]
     (boolean (and (result/ok? probed)
                   (int? exit-code)
                   (not (#{0 runtime-process/timeout-exit-code runtime-process/interrupted-exit-code} exit-code))
-                  (str/includes? (str stderr) "not a git repository")))))
+                  (str/starts-with? (str stderr) "fatal: not a git repository")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
