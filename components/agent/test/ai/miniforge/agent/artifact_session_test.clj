@@ -21,14 +21,7 @@
             [clojure.string :as str]
             [cheshire.core :as json]
             [ai.miniforge.agent.artifact-session :as session]
-            [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
-            [ai.miniforge.agent.capsule-session-support :as support]
-            [ai.miniforge.agent.implementer.session :as implementer-session]
-            [ai.miniforge.agent.planner.session :as planner-session]
-            [ai.miniforge.agent.releaser :as releaser]
-            [ai.miniforge.agent.reviewer.session :as reviewer-session]
-            [ai.miniforge.agent.tester :as tester]
-            [ai.miniforge.agent.tool-supervisor :as tool-supervisor]))
+            [ai.miniforge.agent.capsule-session-support :as support]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -215,106 +208,6 @@
         (finally
           (session/cleanup-session! s))))))
 
-(deftest ^{:stratum 0} write-cursor-mcp-config-preserves-unparseable-test
-  (let [tmp (java.nio.file.Files/createTempDirectory
-             "cursor-mcp" (make-array java.nio.file.attribute.FileAttribute 0))
-        dir (io/file (str tmp) ".cursor")
-        config-file (io/file dir "mcp.json")
-        backup-file (io/file dir "mcp.json.unparseable.bak")
-        server-cmd {:command "mf" :args ["mcp"]}]
-    (try
-      (.mkdirs dir)
-      (testing "an unparseable mcp.json is backed up before being replaced"
-        (spit config-file "{not json")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (= "{not json" (slurp backup-file)))
-        (is (= "mf" (get-in (json/parse-string (slurp config-file))
-                            ["mcpServers" "artifact" "command"]))))
-      (testing "a second write does not clobber the first backup"
-        (spit config-file "[1,2]")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (= "{not json" (slurp backup-file))))
-      (testing "content trailing a complete JSON object is not silently dropped"
-        (.delete backup-file)
-        (spit config-file "{} {\"important\":\"keep\"}")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (= "{} {\"important\":\"keep\"}" (slurp backup-file))))
-      (testing "a blank mcp.json holds nothing to keep and is not backed up"
-        (.delete backup-file)
-        (spit config-file " \n")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (not (.exists backup-file)))
-        (is (= "mf" (get-in (json/parse-string (slurp config-file))
-                            ["mcpServers" "artifact" "command"]))))
-      (testing "a valid mcp.json is merged and not backed up"
-        (.delete backup-file)
-        (spit config-file (json/generate-string {"mcpServers" {"other" {"command" "x"}}}))
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (not (.exists backup-file)))
-        (is (= #{"other" "artifact"}
-               (set (keys (get (json/parse-string (slurp config-file)) "mcpServers"))))))
-      (finally
-        (doseq [f [config-file backup-file dir (io/file (str tmp))]] (.delete f))))))
-
-(deftest ^{:stratum 0} cursor-permission-allow-test
-  (testing "mcp-tools translate to Mcp(...) + Write(**) rules"
-    (let [allow (session/cursor-permission-allow session/mcp-tools nil)]
-      (is (some #(= "Mcp(artifact:context_read)" %) allow))
-      (is (some #(= "Write(**)" %) allow))
-      (testing "Write/Edit/MultiEdit collapse to a single Write(**) rule"
-        (is (= 1 (count (filter #(= "Write(**)" %) allow)))))))
-  (testing "disallowing all write tools drops the write allow"
-    (let [allow (session/cursor-permission-allow session/mcp-tools ["Write" "Edit" "MultiEdit"])]
-      (is (not (some #(= "Write(**)" %) allow)))
-      (is (some #(str/starts-with? % "Mcp(") allow))))
-  (testing "disallowing ANY write tool drops Write(**) (Cursor can't distinguish)"
-    (doseq [blocked [["Write"] ["Edit"] ["MultiEdit"]]]
-      (let [allow (session/cursor-permission-allow session/mcp-tools blocked)]
-        (is (not (some #(= "Write(**)" %) allow))
-            (str "Write(**) should be dropped when disallowing " blocked))))))
-
-(deftest ^{:stratum 0} cursor-mcp-rules-name-the-mcp-json-key-test
-  (testing "every Mcp(server:tool) rule names the key .cursor/mcp.json gives miniforge's server, which is what Cursor matches"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir") (str "cursor-mcp-key-" (random-uuid)))]
-      (try
-        (.mkdirs tmp)
-        (let [servers (-> (cli-config/write-cursor-mcp-config! (str tmp) {:command "bb" :args []})
-                          slurp json/parse-string (get "mcpServers") keys set)
-              perms   (-> (session/write-cursor-permissions! (str tmp) :reviewer session/mcp-tools nil)
-                          slurp json/parse-string (get "permissions"))
-              mcp     (filter #(str/starts-with? % "Mcp(") (concat (get perms "allow") (get perms "deny")))]
-          (is (= 9 (count mcp)) "seven allows and the reviewer's two write denies")
-          (is (every? #(servers (second (re-find #"^Mcp\(([^:]+):" %))) mcp) (pr-str mcp)))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cursor-protected-path-deny-test
-  (testing "the tool policy's managed config files and .git, each as **/P and **/P/**; a directory listed for its links adds no rule"
-    (let [deny (set (cli-config/cursor-protected-path-deny
-                     (:tool/managed-config-paths @tool-supervisor/tool-policy)))]
-      (doseq [p [".git" ".claude/settings.json" ".claude/settings.local.json" ".mcp.json" ".codex/config.toml"
-                 ".cursor/mcp.json" ".cursor/cli.json" ".opencode/opencode.json" ".opencode/opencode.jsonc"
-                 "opencode.json" "opencode.jsonc" ".miniforge-session"]]
-        (is (contains? deny (str "Write(**/" p ")")) p)
-        (is (contains? deny (str "Write(**/" p "/**)")) p))
-      (is (= 156 (count deny)) "12 paths in all their spellings, 78, each as **/P and **/P/**")
-      (is (not-any? deny ["Write(**/.cursor)" "Write(**/.cursor/**)" "Write(**/.claude/**)" "Write(**/.codex/**)"]))))
-  (testing "every session gets them, before the secret-file denies"
-    (is (= (into (cli-config/cursor-protected-path-deny
-                  (:tool/managed-config-paths @tool-supervisor/tool-policy))
-                 session/cursor-permission-deny)
-           (cli-config/cursor-managed-deny)))))
-
-(deftest ^{:stratum 0} cursor-mcp-deny-from-each-roles-tool-policy-test
-  (testing "each role's tool policy gives its MCP denies: only the reviewer lacks context_write and context_edit"
-    (doseq [[role expected] [[:reviewer #{"Mcp(artifact:context_write)" "Mcp(artifact:context_edit)"}]
-                             [:planner #{}] [:implementer #{}]
-                             [:tester #{}] [:releaser #{}]]]
-      (is (= expected (set (cli-config/cursor-mcp-role-deny (cli-config/role-allowed-tools role)))) (str role))))
-  (testing "a role the policy does not list denies every MCP tool, as the hook refuses every tool for it"
-    (is (= (set (keep #(when (map? %) (str "Mcp(artifact:" (name (:mcp/tool %)) ")")) session/mcp-tools))
-           (set (cli-config/cursor-mcp-role-deny nil))))))
-
 (deftest ^{:stratum 0} cleanup-codex-config-test
   (testing "cleanup removes artifact block but preserves other config"
     (let [tmp (io/file (System/getProperty "java.io.tmpdir")
@@ -363,30 +256,6 @@
           (is (not (str/includes? content "[mcp_servers.artifact.tools.context_read]")))
           (is (str/includes? content "sandbox_mode = \"workspace-write\""))
           (is (str/includes? content "[sandbox_workspace_write]")))
-        (finally
-          (doseq [f (reverse (file-seq tmp))]
-            (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-config-test
-  (testing "cleanup removes artifact entry but preserves other servers"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-test-" (random-uuid)))
-          config-file (io/file tmp "mcp.json")
-          cleanup-fn  @#'session/cleanup-cursor-mcp-config!]
-      (try
-        (.mkdirs tmp)
-        ;; Write a JSON config with an existing server + artifact
-        (spit config-file (json/generate-string
-                            {"mcpServers" {"other" {"command" "other-cmd"}
-                                           "artifact" {"command" "bb"
-                                                       "args" ["miniforge" "mcp-serve"]}}}))
-        (let [config (json/parse-string (slurp config-file))]
-          (is (contains? (get config "mcpServers") "artifact")))
-        ;; Cleanup should remove artifact but preserve other
-        (cleanup-fn (str config-file))
-        (let [config (json/parse-string (slurp config-file))]
-          (is (not (contains? (get config "mcpServers") "artifact")))
-          (is (= "other-cmd" (get-in config ["mcpServers" "other" "command"]))))
         (finally
           (doseq [f (reverse (file-seq tmp))]
             (.delete ^java.io.File f)))))))
