@@ -38,7 +38,15 @@
       (is (contains? keys :minimal))
       (is (contains? keys :clojure))
       (is (contains? keys :gateway) "so the gateway image is built here and never pulled, like a task image")
-      (is (contains? keys :git-helper) "so the git helper image is built here and never pulled, like a task image"))))
+      (is (not (contains? keys :git-helper)) "a sidecar, which no task runs in"))))
+
+(deftest ^{:stratum 0} test-a-sidecar-image-is-built-here-but-is-no-tasks-image
+  (testing "given the git helper, marked :sidecar? → buildable, so built and never pulled, and not a task image"
+    (is (true? (:sidecar? (images/entry :git-helper))))
+    (is (contains? (images/buildable-images) :git-helper))
+    (is (not (contains? (images/task-runner-images) :git-helper))))
+  (testing "given the task images → each is buildable too"
+    (is (= (images/task-runner-images) (select-keys (images/buildable-images) (keys (images/task-runner-images)))))))
 
 (deftest ^{:stratum 0} images-image-lookup-test
   (testing "image lookup returns the registered reference"

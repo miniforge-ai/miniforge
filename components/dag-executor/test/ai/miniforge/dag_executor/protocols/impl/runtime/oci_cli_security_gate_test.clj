@@ -328,7 +328,7 @@
       (is (not (str/includes? message "Pull it yourself")))))
   (testing "for a task image's catalog reference the message says it is built
             locally and never pulled, and to rebuild it, not to pull it"
-    (let [catalog (:image (val (first oci-img/task-runner-images)))
+    (let [catalog (:image (val (first oci-img/buildable-images)))
           message (get-in (gate-check-without-image-env rootless-descriptor catalog base-env (fn [_ _] nil))
                           [:error :message])]
       (is (= (messages/t :oci/task-image-not-local {:image catalog}) message))
@@ -339,7 +339,7 @@
   (testing "for another tag or a digest in a task image's repository, which a
             rebuild does not make, the message names the catalog reference to
             use and does not say to rebuild or pull"
-    (let [catalog    (:image (val (first oci-img/task-runner-images)))
+    (let [catalog    (:image (val (first oci-img/buildable-images)))
           repository (oci-img/image-repository catalog)]
       (doseq [image [(str repository ":other") (str repository "@" valid-digest)]]
         (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))

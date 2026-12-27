@@ -121,7 +121,7 @@
 (defn- ^{:stratum 0} dockerfiles
   "Each bundled Dockerfile's image key and text."
   []
-  (for [[image-key {:keys [dockerfile]}] (images/task-runner-images)]
+  (for [[image-key {:keys [dockerfile]}] (images/buildable-images)]
     [image-key (slurp (io/resource dockerfile))]))
 
 (defn- ^{:stratum 0} unchecked?

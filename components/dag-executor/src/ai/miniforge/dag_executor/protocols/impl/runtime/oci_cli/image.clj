@@ -53,12 +53,13 @@
 ;; ============================================================================
 ;; Image Management
 ;; ============================================================================
-(def ^{:stratum 0} task-runner-images
-  "Pre-defined task runner images that can be built from bundled Dockerfiles.
-   Sourced from `runtime/images.edn` so image references stay
-   configuration-not-code. Resolved at namespace load and exposed as a map
-   for callers that expect map semantics."
-  (images/task-runner-images))
+(def ^{:stratum 0} buildable-images
+  "The images built here from bundled Dockerfiles and never pulled: the task
+   runners and the sidecars (`images/buildable-images`). Sourced from
+   `runtime/images.edn` so image references stay configuration-not-code.
+   Resolved at namespace load and exposed as a map for callers that expect
+   map semantics."
+  (images/buildable-images))
 
 (defn ^{:stratum 0} find-dockerfile-path
   "Find the Dockerfile resource on the classpath or filesystem.
@@ -180,20 +181,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} task-image-key
-  "The images.edn key of task image `image`, or nil when `image` is not a
-   task image. Task images are built here from their bundled Dockerfiles
-   (`ensure-image!`) and never pulled."
+  "The images.edn key of `image`, a task image or a sidecar's built here
+   (`buildable-images`), or nil when it is neither. Those images are built
+   from their bundled Dockerfiles (`ensure-image!`) and never pulled."
   [image]
-  (some (fn [[k spec]] (when (= image (:image spec)) k)) task-runner-images))
+  (some (fn [[k spec]] (when (= image (:image spec)) k)) buildable-images))
 
 (defn ^{:stratum 1} task-repository-image
-  "The images.edn reference of the task image whose repository `image`
-   names (`image-repository`), by any tag or digest, or nil. Task images are
-   built here and never pulled, so no reference to their repositories is
-   pulled either."
+  "The images.edn reference of the image built here (`buildable-images`)
+   whose repository `image` names (`image-repository`), by any tag or
+   digest, or nil. Those images are never pulled, so no reference to their
+   repositories is pulled either."
   [image]
   (let [repository (image-repository image)]
-    (some #(when (= repository (image-repository %)) %) (map :image (vals task-runner-images)))))
+    (some #(when (= repository (image-repository %)) %) (map :image (vals buildable-images)))))
 
 (defn ^{:stratum 1} pullable-reference?
   "True when `image` may be pulled: a plain, fully qualified
@@ -293,7 +294,7 @@
       (str/includes? image "@")        (build-by-digest-refusal image)
       (image-exists? descriptor image) (result/ok {:image image :existed? true})
       :else
-      (result/or-else (build-image! descriptor image (get-in task-runner-images [image-key :dockerfile]))
+      (result/or-else (build-image! descriptor image (get-in buildable-images [image-key :dockerfile]))
                       (fn [error]
                         (result/err :image-not-built
                                     (messages/t :oci/image-not-built {:image image})
@@ -304,13 +305,13 @@
 
    Arguments:
    - descriptor: Runtime descriptor
-   - image-key: Key from task-runner-images (:minimal or :clojure)
+   - image-key: Key from buildable-images (:minimal, :clojure or a sidecar's)
    - opts: {:force? bool} - force rebuild even if exists
 
    Returns result monad with image info. An entry given by digest is
    refused unbuilt (`build-by-digest-refusal`)."
   [descriptor image-key & {:keys [force?] :or {force? false}}]
-  (if-let [image-spec (get task-runner-images image-key)]
+  (if-let [image-spec (get buildable-images image-key)]
     (let [{:keys [image dockerfile]} image-spec]
       (cond
         (str/includes? image "@") (build-by-digest-refusal image)
@@ -321,4 +322,4 @@
                     :existed? true})
         :else (build-image! descriptor image dockerfile)))
     (result/err :unknown-image-key {:key image-key
-                                    :available (keys task-runner-images)})))
+                                    :available (keys buildable-images)})))

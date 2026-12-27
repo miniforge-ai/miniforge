@@ -37,6 +37,7 @@
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.selector :as selector]
@@ -147,9 +148,10 @@
 ;; OCI Image Management
 ;; ============================================================================
 (def ^{:stratum 0} task-runner-images
-  "Pre-defined task runner images that can be built from bundled Dockerfiles.
+  "Pre-defined task runner images that can be built from bundled Dockerfiles,
+   the ones a task runs in (`images/task-runner-images`): no sidecar's.
    Keys: :minimal (Alpine), :clojure (full tooling)"
-  oci-img/task-runner-images)
+  (images/task-runner-images))
 
 (def ^{:stratum 0} image-exists?
   "Check if a container image exists locally.
@@ -252,7 +254,9 @@
    - config: executor config
      {:runtime-kind - optional explicit runtime kind (:docker | :podman)
       :image - image to use for tasks (default: bundled task-runner image)
-      :image-type - which bundled image to ensure (:minimal or :clojure)
+      :image-type - which bundled image to ensure (:minimal or :clojure); a
+                    key that is not in task-runner-images, such as a
+                    sidecar's, is refused as :unknown-image-key
       :ensure-image? - whether to build image if missing (default: true)
       :executable - explicit path to the runtime CLI binary; requires an
                     explicit :runtime-kind (auto-probe cannot tell which
@@ -279,13 +283,19 @@
             executor      (create-oci-cli-executor
                            (assoc config :runtime-kind kind :image image))
             summary       (dissoc (get selection :data) :descriptor)]
-        (if ensure?
+        (cond
+          (not (contains? task-runner-images image-type))
+          (result/err :unknown-image-key {:key image-type :available (keys task-runner-images)})
+
+          ensure?
           (let [image-result (ensure-image! runtime image-type)]
             (if (result/ok? image-result)
               (result/ok {:executor executor
                           :image-result image-result
                           :runtime summary})
               image-result))
+
+          :else
           (result/ok {:executor executor
                       :image-result nil
                       :runtime summary}))))))

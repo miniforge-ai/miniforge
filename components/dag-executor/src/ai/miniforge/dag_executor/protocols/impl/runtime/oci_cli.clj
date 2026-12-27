@@ -51,8 +51,8 @@
             stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
-            task-runner-images]]
+    :refer [buildable-images container-image-digest ensure-image! ensure-task-image! image-env
+            resolve-image-digest!]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
@@ -66,7 +66,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} ensure-all-images!
-  "Ensure all task runner images are available.
+  "Ensure every image built here is available: the task runners and the
+   sidecars (`buildable-images`).
 
    Arguments:
    - descriptor: Runtime descriptor
@@ -75,7 +76,7 @@
    Returns map of image-key -> result."
   [descriptor & {:keys [force?] :or {force? false}}]
   (into {}
-        (for [image-key (keys task-runner-images)]
+        (for [image-key (keys buildable-images)]
           [image-key (ensure-image! descriptor image-key :force? force?)])))
 
 ;; ============================================================================
