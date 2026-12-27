@@ -28,7 +28,6 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
@@ -150,7 +149,6 @@
    plan added to LAUNCHED."
   [executor launched deadline-ms resolve! & [read-env!]]
   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                git-helper/launch!             (fn [& _] (result/ok nil))
                 oci-img/resolve-image-digest!  (fn [_ _] (resolve!))
                 oci-img/image-env              (fn [_ _] (some-> read-env! (apply [])) {})
                 oci-ctr/create-container       (fn [_d container-name _image _workdir
@@ -283,7 +281,6 @@
    returning `bootstrap-result`."
   [executor env-config bootstrap-result]
   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                git-helper/launch!             (fn [& _] (result/ok nil))
                 oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
                 oci-img/image-env              (fn [_ _] {})
                 oci-ctr/create-container       (fn [_d container-name & _]
@@ -512,7 +509,6 @@
                     {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                      :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?         (fn [_ _] true)
-                    git-helper/launch!            (fn [& _] (result/ok nil))
                     oci-img/resolve-image-digest! (fn [_ _] valid-digest)
                     oci-img/image-env             (fn [_ _] {})
                     oci-ctr/create-container      (fn [_d container-name & _]
@@ -535,7 +531,6 @@
                       {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                        :image      "task-runner:latest"})]
         (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                      git-helper/launch!             (fn [& _] (result/ok nil))
                       oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
                       oci-img/image-env              (fn [_ _] {})
                       oci-img/container-image-digest digest
@@ -559,7 +554,6 @@
                     {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                      :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                    git-helper/launch!             (fn [& _] (result/ok nil))
                     oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
                     oci-img/image-env              (fn [_ _] {})
                     oci-ctr/create-container       (fn [_d container-name & _]
@@ -589,7 +583,6 @@
                              {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                               :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?         (fn [_ _] true)
-                    git-helper/launch!            (fn [& _] (result/ok nil))
                     oci-img/resolve-image-digest! (fn [_ _] valid-digest)
                     oci-ctr/create-container      (fn [_d container-name & _]
                                                     (result/ok {:container-name container-name}))
@@ -650,7 +643,6 @@
                      :image      "task-runner:latest"
                      :network    nil})]
       (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                    git-helper/launch!             (fn [& _] (result/ok nil))
                     oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
                     oci-img/image-env              (fn [_ _] {})
                     oci-ctr/create-container       (fn [_d container-name image _workdir
@@ -746,66 +738,6 @@
     (let [r (acquire-stubbed (rootless-executor) (atom []) (dec (System/currentTimeMillis))
                              (fn [] (throw (ex-info "a step ran" {}))))]
       (is (= :timeout (get-in r [:error :code]))))))
-
-(deftest ^{:stratum 1} test-a-capsule-with-a-repository-gets-a-git-helper-released-with-it
-  (let [helper   {:container "miniforge-task-abcd1234-git" :network "miniforge-task-abcd1234-git-net" :attempt "a1"}
-        executor #(oci-cli/map->OciCliExecutor
-                   {:descriptor  {:runtime/kind :docker :runtime/capabilities #{:rootless}}
-                    :image       "task-runner:latest"
-                    :git-remotes (atom {})
-                    :git-helpers (atom {})})
-        launched (atom [])
-        removed  (atom [])
-        ;; As `acquire-with-bootstrap`, with the helper's launch and removal
-        ;; recorded rather than stubbed out.
-        acquire  (fn [ex env-config bootstrap-result]
-                   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                                 oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
-                                 oci-img/image-env              (fn [_ _] {})
-                                 oci-ctr/create-container       (fn [_d container-name & _]
-                                                                  (result/ok {:container-name container-name}))
-                                 cap-git/bootstrap-workspace!   (fn [& _] bootstrap-result)
-                                 oci-img/container-image-digest (fn [_ _] valid-digest)
-                                 git-helper/launch!             (fn [_ capsule attempt _ _]
-                                                                  (swap! launched conj [capsule attempt])
-                                                                  (result/ok helper))
-                                 git-helper/remove!             (fn [_ h] (swap! removed conj h)
-                                                                  (result/ok {:released? true}))]
-                     (proto/acquire-environment! ex "abcd1234efgh" env-config)))]
-    (testing "given a repository → the helper is launched for the capsule and recorded"
-      (let [ex (executor)
-            r  (acquire ex {:repo-url "https://github.com/o/r.git"} (result/ok {:base-branch "main"}))]
-        (is (result/ok? r))
-        (is (= "miniforge-task-abcd1234" (ffirst @launched)))
-        (is (string? (second (first @launched))))
-        (is (= {"miniforge-task-abcd1234" helper} @(:git-helpers ex)))))
-    (testing "given no repository → no helper"
-      (reset! launched [])
-      (let [ex (executor)]
-        (is (result/ok? (acquire ex {} (result/ok {}))))
-        (is (empty? @launched))
-        (is (= {} @(:git-helpers ex)))))
-    (testing "given a bootstrap that fails after the helper started → the helper is removed"
-      (reset! removed [])
-      (with-redefs [oci-ctr/remove-container (fn [& _] (result/ok {:released? true}))]
-        (is (result/err? (acquire (executor) {:repo-url "https://github.com/o/r.git"}
-                                  (result/err :container-command-failed "no branch")))))
-      (is (= [helper] @removed)))
-    (testing "given a release → the helper goes after the capsule, and stays recorded while it is not gone"
-      (let [ex      (executor)
-            helper? (atom false)]
-        (reset! (:git-helpers ex) {"c1" helper})
-        (with-redefs [oci-ctr/stop-container   (fn [& _] {:exit 0})
-                      oci-ctr/remove-container (fn [& _] (result/ok {:released? true}))
-                      git-helper/remove!       (fn [_ h] (is (= helper h))
-                                                 (if @helper?
-                                                   (result/ok {:released? true})
-                                                   (result/err :egress/network-in-use "in use")))]
-          (is (= :egress/network-in-use (get-in (proto/release-environment! ex "c1") [:error :code])))
-          (is (= {"c1" helper} @(:git-helpers ex)))
-          (reset! helper? true)
-          (is (result/ok? (proto/release-environment! ex "c1")))
-          (is (= {} @(:git-helpers ex))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

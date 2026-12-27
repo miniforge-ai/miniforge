@@ -22,12 +22,13 @@
    (`network/create-network!`), with no mount and no pid or ipc namespace
    shared with the capsule, a read-only root and only /tmp writable. It
    carries the capsule's launch-attempt label and is removed by it
-   (`remove!`), so a container a failed `run` left goes too. Acquire
-   launches it before the clone and removes it with the capsule.
+   (`remove!`), so a container a failed `run` left goes too. Nothing
+   launches it yet: the first change that runs a command in it wires it
+   into acquire and release.
 
    Its settings are `oci-cli.git-helper-settings`. At launch the helper's
    git must be at least `git-version/floors` :bundle-fsck, or the helper
-   is removed and the acquire fails."
+   is removed and `launch!` fails."
   (:require
    [ai.miniforge.dag-executor.plan-security :as plan-security]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]

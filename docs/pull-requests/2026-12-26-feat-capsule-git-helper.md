@@ -4,14 +4,17 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# feat(dag-executor): launch a git helper container next to each OCI capsule that has a repository
+# feat(dag-executor): a git helper container, its image, and its launch and removal
 
 ## Overview
 
-Acquire now launches a second container, the git helper, next to each
-OCI capsule whose env config has a `:repo-url`, before the clone. Later
-changes run the git and gh commands that use the repository credential
-in it; in this change it runs only its git version check.
+The git helper is a second container meant to run next to an OCI
+capsule that has a repository. Later changes run the git and gh
+commands that use the repository credential in it. This change adds its
+image, its settings, and `git-helper/launch!` and `git-helper/remove!`,
+with their tests. Nothing calls them yet: acquire and release are
+unchanged, and the first change that runs a command in the helper wires
+it into them.
 
 1. The helper runs from its own image, the `:git-helper` entry of
    `images.edn`, built from `Dockerfile.git-helper` and never pulled:
@@ -25,16 +28,14 @@ in it; in this change it runs only its git version check.
    mount, no pid or ipc namespace of another container, a read-only
    root, `--cap-drop=ALL`, no-new-privileges, and only a `noexec` /tmp
    writable. Its memory, CPU and process limits are its own.
-3. It carries the capsule's launch-attempt label and is removed by it,
-   then its network. Release removes it once the capsule is gone, and a
-   failed acquire after it started removes it too.
+3. It carries the capsule's launch-attempt label, and `remove!`
+   removes the containers with that label, then its network.
 4. Its git must be 2.56 or later (`git-version/floors` :bundle-fsck),
-   the git its image pins,
-   or the helper is removed and the acquire fails
+   the git its image pins, or `launch!` removes the helper and fails
    (`:git-helper/git-too-old`).
 5. Its settings are `config/dag-executor/runtime/git-helper.edn` over
    `git-helper-settings/default-settings`, checked against a malli
-   schema. A setting that does not match fails the acquire naming its
+   schema. A setting that does not match fails `launch!` naming its
    key, and a uid equal to the capsule's is refused.
 
 ## Motivation
@@ -60,12 +61,10 @@ version, so a helper running an older git is refused.
 | `runtime/images.edn` | The `:git-helper` entry. |
 | `oci_cli/git_version.clj` | The `:bundle-fsck` floor, 2.56, the image's git; `version` and `at-least?`; `below?` reads `version`. |
 | `oci_cli/launch.clj` | `keep-alive-command` is public: the helper stops by the capsule's time limit. |
-| `oci_cli.clj` | The record's `git-helpers` atom; acquire launches the helper for a repository, records it, and removes it when a later step fails; release removes it after the capsule. |
 | `runtime/messages/en-US.edn` | Six messages for the helper's refusals. |
 | `oci_cli_git_helper_test.clj` (new) | The helper's unit tests. |
 | `git_helper_runtime_version_test.clj` (new, project) | The runtime version check against a stand-in CLI, which starts a process per call. |
 | `git_helper_image_integration_test.clj` (new, project) | On Podman, the helper launched from the built image: its confinement, its packages, and its git refusing crafted bundles. |
-| `oci_cli_security_gate_test.clj` | Acquires with a repository stub `git-helper/launch!`; a new test covers acquire and release with the helper. |
 | `images_test.clj`, `dockerfile_pins_test.clj` | The `:git-helper` entry and its Dockerfile. |
 
 ### Known limits
@@ -73,7 +72,7 @@ version, so a helper running an older git is refused.
 1. On Podman the helper's network is created with the registry's
    `--opt isolate=strict` and `--interface-name`. These were run on
    Podman 5.8.3 only, the registry's `:isolated-network-qualified`
-   `:min-version`, so the acquire of a capsule with a repository refuses
+   `:min-version`, so `launch!` refuses
    an older Podman, or one whose `info` it cannot read, with
    `:git-helper/runtime-too-old` naming both versions, before anything
    is created. Docker gets a network with no options.
@@ -82,25 +81,26 @@ version, so a helper running an older git is refused.
    repository's main branch measures 34.4 MiB (36,077,452 bytes); the
    bundle cap the transfer adds is 256 MiB, and /tmp holds the bundle
    and the pack fetched from it.
-3. The Kubernetes executor launches no helper.
+3. Nothing launches the helper yet, and the Kubernetes executor has
+   none.
 
 ### Size
 
-The PR has 799 reportable lines, over the 600 budget:
+The PR has 650 reportable lines, over the 600 budget:
 
-1. Source, 369: `git_helper.clj` 182, `oci_cli.clj` 85,
-   `git_helper_settings.clj` 61, `git_version.clj` 39 and `launch.clj` 2.
-2. Tests, 379: `oci_cli_git_helper_test.clj` 164,
+1. Source, 285: `git_helper.clj` 183, `git_helper_settings.clj` 61,
+   `git_version.clj` 39 and `launch.clj` 2.
+2. Tests, 314: `oci_cli_git_helper_test.clj` 164,
    `git_helper_image_integration_test.clj` 90,
-   `oci_cli_security_gate_test.clj` 65, `git_helper_runtime_version_test.clj`
-   53, `images_test.clj` 5 and `dockerfile_pins_test.clj` 2.
+   `git_helper_runtime_version_test.clj` 53, `images_test.clj` 5 and
+   `dockerfile_pins_test.clj` 2.
 3. `Dockerfile.git-helper`, 51.
 
-The helper, its image and the executor's launch and release of it are
-one change. Without the wiring `launch!` has no caller; without the
-image the wiring has nothing to start.
+The helper's launch and its image are one change: the integration test
+launches the built image through `launch!` and removes it through
+`remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper, its image and its wiring are one change; 379 of the 799 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 314 of the 650 lines are tests.
 
 ## Testing Plan
 
@@ -122,17 +122,12 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    stand-in runtime CLI, Podman 5.7.2, or `info` output it cannot read,
    is refused before any network or container; 5.8.3 passes the check;
    Docker reads no version.
-3. `test-a-capsule-with-a-repository-gets-a-git-helper-released-with-it`
-   (new, `oci-cli-security-gate-test`): a repository's acquire launches
-   and records the helper, one with no repository launches none, a
-   failed bootstrap removes it, and release removes it after the
-   capsule and keeps it recorded while its removal fails.
-4. The dag-executor namespaces this touches: `oci-cli-git-version-test`,
-   `images-test`, `dockerfile-pins-test`, `oci-cli.network-test`,
-   `oci-cli-test`, `oci-cli-security-gate-test`,
+3. The dag-executor namespaces this touches and their neighbours:
+   `oci-cli-git-version-test`, `images-test`, `dockerfile-pins-test`,
+   `oci-cli.network-test`, `oci-cli-test`, `oci-cli-security-gate-test`,
    `oci-cli-fake-runtime-test`, `oci-cli-safe-workdir-test`,
    `registry-test`, `interface-test`, `capsule-merge-test`.
-5. `git-helper-image-integration-test` (new, project test), on Podman
+4. `git-helper-image-integration-test` (new, project test), on Podman
    against the built image, which it never builds or pulls: `launch!`
    starts the helper, which runs as 10001:10001 with no capability, a
    read-only root, private ipc and pid namespaces, no-new-privileges, no
@@ -142,8 +137,8 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    with `transfer.fsckObjects`, refuses a bundle with a tree entry named
    `.git` and one with a commit whose author has no email, fetching
    nothing, and fetches a plain one.
-6. Mutants, each run and restored in one JVM.
-7. clj-kondo reports nothing on the changed files, and
+5. Mutants, each run and restored in one JVM.
+6. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 ### Results
@@ -155,36 +150,36 @@ linux/arm64. Its ID is
 the final stage installed 19 packages, 26.2 MiB. In the image git is
 2.56.1, gh 2.107.0 and ssh OpenSSH_10.6p2, and curl is not installed.
 
-1. The first run of item 5 failed: `run-argv` spliced the `:no-pull`
-   flag, a string, into the argv as characters, and the run stopped
-   with "array element type mismatch". `run-argv` now passes it as one
-   argument, and item 1 checks that every argument is a string.
-2. Items 1 to 5: 222 tests over 14 namespaces, 1295 assertions, 0
+1. The first run of the built-image test (item 4) failed: `run-argv`
+   spliced the `:no-pull` flag, a string, into the argv as characters,
+   and the run stopped with "array element type mismatch". `run-argv`
+   now passes it as one argument, and item 1 checks that every argument
+   is a string.
+2. Items 1 to 4: 221 tests over 14 namespaces, 1280 assertions, 0
    failures, 0 errors: `oci-cli-test` 80, `oci-cli-security-gate-test`
-   38, `interface-test` 33, `capsule-merge-test` 14, `registry-test` 12,
+   37, `interface-test` 33, `capsule-merge-test` 14, `registry-test` 12,
    `oci-cli-git-helper-test` 10, `oci-cli.network-test` 9,
    `oci-cli-fake-runtime-test` 9, `images-test` 5,
    `dockerfile-pins-test` 5, `oci-cli-safe-workdir-test` 3,
    `oci-cli-git-version-test` 2, `git-helper-runtime-version-test` 1
    and `git-helper-image-integration-test` 1.
-3. The project tests take 12.8 s (item 5) and 909 ms (item 2); each
+3. The project tests take 14.5 s (item 4) and 1.2 s (item 2); each
    unit test takes 1 ms or less.
-4. Seventeen mutants, each caught and restored: the git floor ignored;
+4. Thirteen mutants, each caught and restored: the git floor ignored;
    output naming no version accepted; the runtime's minimum version
    ignored; the runtime version check skipped; the capsule's uid
    allowed; a failed start not removed; a thrown start not removed; the
    network removed while a container stays; ipc shared with the host;
-   the helper not recorded; the helper left after a failed acquire; the
-   helper forgotten while its removal fails; that failure hidden; the
-   floor at 2.53; the helper run with `--pid=host`; `--read-only`
+   the floor at 2.53; the helper run with `--pid=host`; `--read-only`
    removed; the `:no-pull` flag spliced into the argv.
-5. After item 5 no `mf-helper-it-` container or network was left.
+5. After item 4 no `mf-helper-it-` container or network was left.
 6. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
 
 ## Deployment Plan
 
-The first acquire of a capsule with a repository builds the helper
-image from its Dockerfile, as for the task images.
+None: nothing calls `launch!` yet. When a later change does, `launch!`
+builds the helper image from its Dockerfile when it is missing, as for
+the task images, and never pulls it.
 
 ## Related Issues/PRs
 
