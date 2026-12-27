@@ -19,8 +19,8 @@
   "Uniform tool-use supervision for inner LLM agents.
 
    Evaluates tool-use requests against policy. Today only Claude sessions
-   reach it, through the PreToolUse hook; Codex and Cursor sessions get
-   their own CLI permission configs (artifact-session) and no role policy.
+   reach it, through the PreToolUse hook; a Codex session gets its role's
+   grants on the command line (`codex-grants`).
 
    Default-deny: a role may call only the tools config/agent/tool-policy.edn
    lists for it. Any other tool is refused, every tool is refused when the

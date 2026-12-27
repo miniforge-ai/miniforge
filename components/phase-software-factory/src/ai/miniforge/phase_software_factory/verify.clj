@@ -393,8 +393,10 @@
    carrying `:interrupted? true` is returned.
 
    After the process exits, its output readers get `output-settle-ms`
-   between them, and the waits after an exit or a timeout end by
-   :deadline-ms, the run's deadline in epoch milliseconds, when given.
+   between them. Every wait ends by :deadline-ms, the run's deadline in
+   epoch milliseconds, when given: the wait for the tests too, since
+   time spent inferring the command and starting the process comes out
+   of a TIMEOUT-MS computed before them.
 
    Output past the subprocess capture limit on either stream stops the
    process tree, and the run fails with the start of the output
@@ -418,7 +420,7 @@
         ;; Plain `try`: this component has no slingshot dependency
         ;; (rule 211 exemption a).
         (try
-          (if (not= ::timeout (deref done-fut timeout-ms ::timeout))
+          (if (not= ::timeout (deref done-fut (wait-before-deadline-ms timeout-ms deadline-ms) ::timeout))
             (let [exit      (:exit @done-fut 1)
                   settle-ms (wait-before-deadline-ms output-settle-ms deadline-ms)
                   settled?  (drains-settled? drains settle-ms)]

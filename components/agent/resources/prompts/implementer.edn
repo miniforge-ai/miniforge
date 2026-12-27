@@ -66,8 +66,8 @@ Required delivery sequence:
 1. **Change the files in the working directory with the context server's two
    write tools.** Both refresh the cache, so a later
    `mcp__context__context_read` sees your change, and both are the reliable
-   path on Claude and Cursor. A Codex session has neither: write with Codex's
-   patch tool there.
+   path on Claude. A Codex session has neither: write with Codex's patch
+   tool there.
    - **Existing file: `mcp__context__context_edit`.** Pass the path, the exact
      text to replace and the text to put there; the rest of the file stays as
      it is. Make one call for each place you change. The text to replace must

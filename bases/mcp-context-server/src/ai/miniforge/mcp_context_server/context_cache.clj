@@ -28,10 +28,11 @@
    estimation, line slicing, glob matching, grep over one file), `state`
    (the cache atom, roots, recording and flushing misses, reads and
    answers, saving the cache file), `read-write` (read-through, loading
-   the cache, write paths) and `search` (grep and glob with shell
-   fallbacks). The aliases in Layer 0 keep the moved definitions' names
+   the cache, write paths), `protected` (the paths no write may change) and
+   `search` (grep and glob with shell fallbacks). The aliases in Layer 0 keep the moved definitions' names
    here for callers."
-  (:require [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]
+  (:require [ai.miniforge.mcp-context-server.context-cache.protected :as protected]
+            [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]
             [ai.miniforge.mcp-context-server.context-cache.search :as search]
             [ai.miniforge.mcp-context-server.context-cache.state :as state]
             [ai.miniforge.mcp-context-server.context-cache.text :as text]
@@ -163,15 +164,22 @@
 
 (defn- ^{:stratum 1} with-write-target
   "Call `f` with the file `path` names in the worktree (write-root) and return
-   its response. A path that leads out of the worktree is refused, and so is a
-   file with other hard links. An exception from `f` becomes an error response."
+   its response. A path that leads out of the worktree is refused, and so are
+   git metadata, the config files the tool policy protects
+   (`protected/protected?`) and a file with other hard links. An exception, from
+   those checks or from `f`, becomes an error response."
   [path f]
   (let [target (read-write/resolve-write-path path)]
     (if (read-write/within-write-root? target)
       (try
-        (if (read-write/hard-linked? target)
+        (cond
+          (protected/protected? (state/write-root) target)
+          (error-response (msg/t :context/write-protected {:path path}))
+
+          (read-write/hard-linked? target)
           (error-response (msg/t :context/write-hard-linked {:path path}))
-          (f (io/file target)))
+
+          :else (f (io/file target)))
         (catch Exception e
           (error-response (msg/t :context/write-failed
                                  {:path path :error (ex-message e)}))))
@@ -196,7 +204,7 @@
    worktree (write-root) and refreshes the cache so a later context_read returns
    the new content. Agent-agnostic edit path — works for any MCP client and,
    unlike native Write/Edit, needs no prior native Read of the file. Paths are
-   relative to the worktree; absolute paths and `..` escapes are rejected."
+   relative to the worktree; `with-write-target` says which are refused."
   [params]
   (let [path    (get params "path")
         content (get params "content")]

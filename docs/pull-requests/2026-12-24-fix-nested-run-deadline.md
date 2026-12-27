@@ -159,8 +159,8 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    new catalog text. The component now lists `clock` in its deps.
    `run-tests!` takes `:deadline-ms`, the run's deadline, from verify:
    `drains-settled?` gives the output readers one settle window between
-   them, and `wait-before-deadline-ms` ends that window, and the wait for
-   a timed-out process, by the deadline.
+   them, and `wait-before-deadline-ms` ends that window, the wait for
+   the tests, and the wait for a timed-out process, by the deadline.
 
 Its review of b8184f098f found one more, fixed here. `run-git` gave git
 the whole time left, and `run-bounded` then waited up to its 2 s grace
@@ -200,6 +200,18 @@ deadline checks (thread 5063647825). That wait is #3328's
 `await-resume!`, on main, and it holds a top-level run as well as a DAG
 task's, so its fix is in `fix/nested-run-deadline-bounds` with the other
 gaps on main.
+
+Its overview of e97e8cdf93 found that the "Bounds left on purpose" item
+on a merge's hooks did not match `run-git`. It now names the options
+`run-git` gives git.
+
+Its review of 6bac3ee1fc found one more, fixed here (thread
+5068337198). `run-tests!` waited for the tests for the whole
+`:timeout-ms`. `unless-run-ended` cuts that timeout to the time left as
+the tests start, before the command is inferred and the process
+started, so time spent there could carry the wait past the deadline.
+That wait now ends by the deadline too (`wait-before-deadline-ms`), as
+the later ones do.
 8. `workflow/dag_merge_git.clj`: `*deadline-ms*`, bound by
    `dag-sub-workflow/merge-parents` from the run's time limit. With it
    bound, `run-git` runs git through `subprocess/run-bounded`, and not at
@@ -400,10 +412,23 @@ After the review of c723e4ebaa:
    passes. It moved `run-git-by` to Layer 1 and `run-git` to Layer 2,
    since `run-git-by` now reads `stop-waits`.
 
+After the review of 6bac3ee1fc:
+
+1. In `projects/miniforge`, `verify-settle-deadline-integration-test`'s
+   new `test-a-run-whose-setup-took-time-waits-no-later-than-its-deadline`
+   gives `run-tests!` a 5 s timeout with 300 ms left before the deadline,
+   and checks that it returns the timeout within 2.5 s. It takes 305 ms
+   warm, best of three. The namespace passes 3 runs of 3.
+2. The mutant with the uncapped wait for the tests was caught, 1
+   failure. Restored, 0 failures.
+3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
 ### Size
 
-This PR is 990 reportable lines against main, over the 600-line
-budget. It was 912 before the review of c723e4ebaa, whose four fixes
+This PR is 1002 reportable lines against main, over the 600-line
+budget. It was 990 before the review of 6bac3ee1fc, whose fix and its
+test add 12. It was 912 before the review of c723e4ebaa, whose four fixes
 and their tests add 78. It was 834 before the review of b8184f098f,
 whose fix and its tests added 78. It was 698 before the review of 0d3103b8bf, whose two
 fixes and their tests added 136. It was 554 before the review of c273d40ab3, whose
