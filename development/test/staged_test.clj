@@ -123,6 +123,14 @@
         "bb" "--config" (.getAbsolutePath (io/file "bb.edn"))
         "-e" "(require 'fmt) (fmt/md-staged)"))
 
+(defn ^{:stratum 1} ^:private restage-at
+  "`stratum/restage!` of FILES run in DIR, in its own bb process on this
+   repository's bb.edn. Returns the process result."
+  [dir empty-config files]
+  (p/sh {:dir dir :out :string :err :string :env (hermetic-git-env empty-config)}
+        "bb" "--config" (.getAbsolutePath (io/file "bb.edn"))
+        "-e" (format "(require 'stratum) (stratum/restage! %s)" (pr-str (vec files)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-renamed-file-is-checked-under-its-new-name
@@ -260,6 +268,30 @@
         (let [{:keys [exit err]} (md-staged-at repo cfg bin)]
           (is (zero? exit) err))
         (is (= ["--fix -- --draft.md"] (str/split-lines (slurp log))))
+        (finally (delete-tree! tmp))))))
+
+(deftest ^{:stratum 2} test-a-renamed-clojure-file-is-restaged-by-its-literal-path
+  (testing "given a fully staged rename of a Clojure file to a glob name, and another file it matches with unstaged changes → stratum's restage stages only the renamed file"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-clj-glob" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "draft.clj") "(ns draft)\n(def a 1)\n")
+        (spit (io/file repo "draft-notes.clj") "(ns draft-notes)\n(def a 1)\n")
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (git! repo cfg "mv" "--" "draft.clj" "draft*.clj")
+        (spit (io/file repo "draft*.clj") "(ns draft)\n(def a 2)\n")
+        (spit (io/file repo "draft-notes.clj") "(ns draft-notes)\n(def a 3)\n")
+        (let [{:keys [exit err]} (restage-at repo cfg ["draft*.clj"])]
+          (is (zero? exit) err))
+        (is (= "(ns draft)\n(def a 2)\n" (:out (git! repo cfg "show" ":draft*.clj"))))
+        (is (= "(ns draft-notes)\n(def a 1)\n" (:out (git! repo cfg "show" ":draft-notes.clj"))))
+        (is (= #{"draft-notes.clj"} (listed-at repo cfg "(staged/unstaged)")))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

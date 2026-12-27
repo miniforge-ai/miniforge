@@ -47,6 +47,9 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    `1:notes.md` is read as that file. markdownlint's output is shown only for a file it fails, since for an
    ignored file it lints nothing and prints its usage. A finding fails the commit with a message naming the file, to
    stage it fully or fix the staged content by hand. The two messages are in the task catalog.
+4. `tasks/stratum.clj`, `restage!`: the stratum autofix restages each file by its literal path too. Renamed
+   Clojure files now reach it, so a rename to `draft*.clj` would otherwise also stage the unstaged edits in
+   `draft-notes.clj`.
 
 ## Testing Plan
 
@@ -70,7 +73,9 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
 4. `test-a-fixed-file-is-restaged-by-its-literal-path`: a fully staged `draft*.md` is restaged, and
    `draft-notes.md`'s unstaged edit stays unstaged. `test-a-fixed-file-named-like-an-option-is-passed-as-a-path`:
    a fully staged rename to `--draft.md` reaches `markdownlint --fix` after `--`. The stub, like markdownlint,
-   refuses an option it does not know.
+   refuses an option it does not know. `test-a-renamed-clojure-file-is-restaged-by-its-literal-path`: after a
+   fully staged rename to `draft*.clj`, `stratum/restage!` stages that file, and `draft-notes.clj`'s unstaged
+   edit stays unstaged.
 5. Run by hand with markdownlint-cli 0.47.0 in a scratch repository: a partly staged file with a staged MD009
    finding fails the commit and shows the finding, and the same finding in an ignored directory passes with no
    output. `markdownlint --fix --draft.md` fails with `unknown option`, and `markdownlint --fix -- --draft.md`
@@ -84,6 +89,7 @@ hook the same way. CI lints from a fresh cache, so it was not affected.
    6. The restage given a plain pathspec: 2.
    7. The staged content read as `git show :<path>`: 1, on `1:notes.md`.
    8. `markdownlint --fix` given the files with no `--`: 3.
+   9. `stratum/restage!` given a plain pathspec: 2.
 7. `lint-test` passes unchanged. `bb lint:clj`, `bb fmt:md`, `bb lint:stratum-files` and `bb commit-budget` run
    over this change's own staged files.
 
