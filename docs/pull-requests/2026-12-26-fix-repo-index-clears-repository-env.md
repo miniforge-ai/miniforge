@@ -103,6 +103,8 @@ On main ddba4adb29 with this change:
 Nothing needs setting. repo-index's scan ignores a repository variable it inherits, and reads HEAD's own tree
 when a replacement ref exists. release-executor's behavior is unchanged.
 
+Known limit, on main before this PR and unchanged by it: the scanner's git still runs with no deadline.
+
 ## Related Issues/PRs
 
 1. #3365's review (threads PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r) asked for this fix.
