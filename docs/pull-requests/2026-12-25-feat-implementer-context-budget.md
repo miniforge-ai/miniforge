@@ -398,11 +398,12 @@ at startup.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 762 of 600 lines; the last 277 fix three review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: 754 of 600 lines; the last 269 fix three review findings in this PR's own change.
 
-1. `bb pr-budget` counts 762 reportable lines. Before the three later
-   review threads the PR had 485.
-2. The 277 lines are the check at load of what an earlier phase cached
+1. `bb pr-budget` counts 754 reportable lines. Before the three later
+   review threads the PR had 485. Merging main's Cursor removal took out
+   8 lines: #3546 deleted the Cursor deny test this branch had extended.
+2. The 269 lines are the check at load of what an earlier phase cached
    and the tool policy's refusal of the cache file (Changes in Detail,
    items 5.2 and 5.4), with their tests in the context server, the agent
    and projects/miniforge, and the implementer prompt's re-read rule
