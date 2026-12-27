@@ -53,4 +53,10 @@
        (is (nil? (deref call 5000 :stalled)))
        (is (>= (- (System/nanoTime) start) 250000000))
        (.configureBlocking srv false)
-       (if-let [pending (.accept srv)] (.close pending) (is false "No deadline exercised"))))))
+       (if-let [pending (.accept srv)]
+         (with-open [peer pending]
+           (let [wire (String. (.readNBytes (Channels/newInputStream peer) 8193) "US-ASCII")]
+             (is (.startsWith wire "GET /v1/capabilities HTTP/1.1\r\n"))
+             (is (.endsWith wire "\r\n\r\n"))))
+         (is false "No deadline exercised"))
+       (is (nil? (.accept srv)))))))
