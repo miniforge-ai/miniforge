@@ -124,14 +124,6 @@
          (is (nil? (.accept srv)))
          (finally (Files/delete link)))))))
 
-(deftest ^{:stratum 1} deadline-without-a-reply
-  (fixture!
-   (fn [path srv]
-     (let [call (future (socket/exchange! path 250 512 (signed)))]
-       (is (nil? (deref call 5000 :stalled)))
-       (.configureBlocking srv false)
-       (if-let [pending (.accept srv)] (.close pending) (is false "No deadline exercised"))))))
-
 (deftest ^{:stratum 1} refuse-shared-directory
   (fixture!
    (fn [path srv]

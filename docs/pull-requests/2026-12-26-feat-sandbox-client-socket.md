@@ -28,6 +28,9 @@ Exercise real sockets with synthetic requests. Check exact reads and writes, inv
 aliases, timeout, malformed replies and refusal of redirects. Run the CLI and service against a
 private test listener. Check Polylith, default project isolation, lint and the stable test plan.
 
+Run the real deadline checks under the Sandbox project with `bb test:integration`.
+Discovery tracks every project test on disk. The integration alias keeps them off the build classpath.
+
 ## Deployment Plan
 
 Use only a trusted local installation under protected ancestors and ACLs with a short canonical path.
