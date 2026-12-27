@@ -21,9 +21,10 @@ no-dead-code (008).
    `specs/archived/operational-modes.spec`, an archived spec with no code
    behind it. The pr-lifecycle interface does not expose it, and no
    string-built require names it.
-2. The gh-output PR (fix/gh-output-out-of-errors) found it while listing
-   every place gh output is kept whole. Its ok result carried the output
-   as data, so it was not part of that leak, but it is dead code.
+2. #3392, which keeps gh output out of error data and logs, found it
+   while listing every place gh output is kept whole. Its ok result
+   carried gh's output as data, not in an error or a log, so #3392 left
+   it alone. It is dead code.
 
 ## Changes in Detail
 
@@ -36,9 +37,11 @@ no-dead-code (008).
 ## Testing Plan
 
 1. clj-kondo and stratum-lint on both files: 0 errors and 0 warnings.
-2. `git grep get-pr-status` after the change finds only the archived spec.
-3. ci-monitor-test, through the shared JVM lock on the base 6699b5b5a: 56
-   tests, 137 assertions, 0 failures.
+2. `git grep get-pr-status` after the change, outside
+   docs/pull-requests, finds only the archived spec.
+3. ci-monitor-test, ci-checks-gh-test, ci-monitor-property-test and
+   gh-output-test, through the shared JVM lock with main a20235cca4 merged
+   in: 83 tests, 1457 assertions, 0 failures.
 
 ## Deployment Plan
 
@@ -46,8 +49,8 @@ No migration. No caller changes.
 
 ## Related Issues/PRs
 
-1. The gh-output PR (fix/gh-output-out-of-errors) listed this function
-   among the places that keep gh output whole.
+1. #3392 listed this function among the places that keep gh output
+   whole.
 
 ## Checklist
 
