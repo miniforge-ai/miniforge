@@ -6,5 +6,6 @@
                          :arguments "Check the order ID for payment and use a positive revision for payment or reset."
                          :verification "Supply a positive revision and a trusted application reader."
                          :storage "Use an orders ledger with conditional replacement and confirmation for durable storage."
+                         :placement "Check the approved local orders plan, image, target and resource limits."
                          :recipe "The orders dataset does not match the pinned recipe."
                          :unavailable "The orders dataset is unavailable or has changed."}}
