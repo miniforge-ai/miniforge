@@ -56,6 +56,12 @@ between deadline checks, so a paused run, top-level or a DAG task's,
 could end a poll past its deadline. Each sleep is now cut to the time
 left.
 
+The same review found that a verify the deadline ended reported a count
+of failed tests; #3338 fixes that for its `:deadline-passed?` results.
+A verify that an interrupt ended, in the wait for a slot or during the
+tests, had the same gap on main, and its `:interrupted?` result now
+gives its own message too.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -126,6 +132,17 @@ finishes, outside that binding.
    the time left before the run's deadline (`time-limit/bound-wait-ms`),
    so a paused run leaves its wait at the deadline, not at the next
    poll. A run with no deadline polls as before.
+9. `verify/output.clj`: `verify-failure-message` gives an
+   `:interrupted?` result's own message, as it does for a timeout or a
+   passed deadline, not a count of failed tests.
+
+### Known limit
+
+A verify that a cancel stopped before its tests ran (`unless-run-ended`'s
+run-stopped branch, from main) still reports "Tests failed: 0
+failure(s), 1 error(s)": its result carries no flag that
+`verify-failure-message` could match. The cancel's message is in the
+test output.
 
 ## Testing Plan
 
@@ -262,10 +279,25 @@ For the paused run's wait:
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+For an interrupted verify:
+
+1. `verify-test`'s new `test-an-interrupted-verify-names-the-interrupt`
+   gives `enter-verify` a test run that an interrupt ended, and checks
+   that the phase's error is the interrupt's message. It takes under
+   0.3 ms. It, `verify-test-run-slot-test` and `verify-interrupt-test`
+   pass 3 runs of 3.
+2. The mutant leaving `:interrupted?` out of the message branch was
+   caught, 1 failure. Restored, 0 failures.
+3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
 ### Size
 
-This PR is 724 reportable lines against #3338, over the 600-line
-budget. It was 606 before the review of 5f5af20d0e. The restore's fixes
+This PR is 757 reportable lines against #3338, over the 600-line
+budget. It was 724 before the review of #3338's c723e4ebaa. A paused
+run's wait that ends at the deadline adds 17, and a verify that names
+its interrupt adds 16, each with its test. It was 606 before the review
+of 5f5af20d0e. The restore's fixes
 for that review add 118: directories checked one at a time, a read
 that fails, directory permissions, and their tests. It was 505 before
 the review of fb81b1443e, whose fixes added 101: the directories above

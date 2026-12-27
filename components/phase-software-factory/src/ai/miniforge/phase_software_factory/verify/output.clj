@@ -251,7 +251,8 @@
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond
-    (some results [:timed-out? :output-limit? :output-unsettled? :deadline-passed?]) (str (:output results))
+    (some results [:timed-out? :output-limit? :output-unsettled? :deadline-passed? :interrupted?])
+    (str (:output results))
     (:parse-error? results) (parse-error-message results)
     (and (:uncounted-error? results) (:exit-code results)) (uncounted-exit-message results)
     :else (failure-count-message results failures errors)))
