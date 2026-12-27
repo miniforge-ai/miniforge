@@ -207,6 +207,32 @@
     (io/make-parents f)
     (spit f content)))
 
+(def ^{:stratum 0} key-read
+  "A line that reads `:task/key`. The context_grep tests put it in a file
+   on disk, in the cache, or both."
+  "(:task/key m)")
+
+(def ^{:stratum 0} key-write
+  "A line that writes `:task/key`."
+  "{:task/key 1}")
+
+(def ^{:stratum 0} key-pattern
+  "The context_grep pattern that matches `key-read` and `key-write`."
+  ":task/key")
+
+(def ^{:stratum 0} reader-file
+  "A file the context_grep tests write `key-read` to."
+  "src/reader.clj")
+
+(def ^{:stratum 0} writer-file
+  "A file the context_grep tests write `key-write` to."
+  "src/writer.clj")
+
+(defn ^{:stratum 0} first-line-match
+  "The line context_grep returns for `text` on the first line of `path`."
+  [path text]
+  (str path ":1:" text))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} with-source-root
@@ -217,6 +243,13 @@
     (fn [dir]
       (swap! cache/cache-state assoc :source-root dir)
       (f dir))))
+
+(defn ^{:stratum 1} grep-lines
+  "The lines context_grep returns for `key-pattern`, with `args` naming a
+   path or a glob."
+  [args]
+  (str/split-lines
+   (read-text (cache/handle-context-grep (assoc args "pattern" key-pattern)))))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
@@ -512,36 +545,36 @@
   (testing "given a match in a cached file → a match in a file not yet cached is found too"
     (with-source-root
       (fn [dir]
-        (spit-file dir "src/reader.clj" "(:task/key m)")
-        (spit-file dir "src/writer.clj" "{:task/key 1}")
-        (swap! cache/cache-state assoc-in [:files "src/reader.clj"] "(:task/key m)")
-        (let [text (read-text (cache/handle-context-grep {"pattern" ":task/key"}))]
-          (is (str/includes? text "src/reader.clj:1:"))
-          (is (str/includes? text "src/writer.clj:1:"))
-          (is (contains? (:files @cache/cache-state) "src/writer.clj")
-              "the file the match came from is cached"))))))
+        (spit-file dir reader-file key-read)
+        (spit-file dir writer-file key-write)
+        (swap! cache/cache-state assoc-in [:files reader-file] key-read)
+        (is (= [(first-line-match reader-file key-read)
+                (first-line-match writer-file key-write)]
+               (grep-lines {})))
+        (is (contains? (:files @cache/cache-state) writer-file)
+            "the file the match came from is cached")))))
 
 (deftest ^{:stratum 2} handle-context-grep-searches-a-cached-file-in-the-cache-test
   (testing "given a file cached under its absolute path, with other lines on disk → its lines come from the cache, once"
     (with-source-root
       (fn [dir]
-        (let [absolute (str (io/file dir "src/reader.clj"))]
-          (spit-file dir "src/reader.clj" "\n\n(:task/key m)")
-          (swap! cache/cache-state assoc-in [:files absolute] "(:task/key m)")
-          (is (= [(str absolute ":1:(:task/key m)")]
-                 (str/split-lines (read-text (cache/handle-context-grep {"pattern" ":task/key"}))))))))))
+        (let [absolute (str (io/file dir reader-file))]
+          (spit-file dir reader-file (str "\n\n" key-read))
+          (swap! cache/cache-state assoc-in [:files absolute] key-read)
+          (is (= [(first-line-match absolute key-read)] (grep-lines {}))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-caps-its-matches-test
   (testing "given more matching lines than it returns → it returns that many and says how many there were"
     (with-source-root
       (fn [dir]
-        (let [total (inc search/max-grep-results)]
-          (spit-file dir "src/many.clj" (str/join "\n" (repeat total "(:task/key m)")))
-          (let [lines (str/split-lines (read-text (cache/handle-context-grep {"pattern" ":task/key"})))
+        (let [total  (inc search/max-grep-results)
+              prefix (str reader-file ":")]
+          (spit-file dir reader-file (str/join "\n" (repeat total key-read)))
+          (let [lines (grep-lines {})
                 note  (last lines)]
             (is (= search/max-grep-results (count (butlast lines))))
-            (is (every? #(str/starts-with? % "src/many.clj:") (butlast lines)))
-            (is (not (str/starts-with? note "src/many.clj:")) "the last line is about the rest")
+            (is (every? #(str/starts-with? % prefix) (butlast lines)))
+            (is (not (str/starts-with? note prefix)) "the last line is about the rest")
             (is (str/includes? note (str total)))))))))
 
 (use-fixtures :each with-clean-cache)
