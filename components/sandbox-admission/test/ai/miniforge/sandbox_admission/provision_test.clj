@@ -45,6 +45,12 @@
       (finally
         (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
+(defn- ^{:stratum 0} acquisition-evidence [record basis]
+  {:correlation (:correlation record) :target (:target basis)
+   :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
+           :lease/task-id (:environment-task record)
+           :lease/environment-uid "demo-uid" :lease/generation 1}})
+
 (defn ^{:stratum 0} scope [record]
   {:environment/tenant-id (get-in record [:actor :tenant])
    :environment/run-id (:environment-run record)
@@ -221,10 +227,7 @@
               start! (fn [proposal]
                        (swap! sent conj (get-in proposal [:sandbox/intent :correlation]))
                        {:id op})
-              evidence {:correlation (:correlation record) :target (:target sample)
-                        :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
-                                :lease/task-id (:environment-task record)
-                                :lease/environment-uid "demo-uid" :lease/generation 1}}
+              evidence (acquisition-evidence record sample)
               observe! (fn [handle]
                          (when (= op (:id handle))
                            (case scenario
@@ -266,10 +269,7 @@
             launches (atom 0)
             run! #(admission/commit-provision! (ports) prepared (fn [check!] (check! basis))
                                                (fn [_] (swap! launches inc)) (constantly nil))
-            evidence {:correlation (:correlation record) :target (:target basis)
-                      :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
-                              :lease/task-id (:environment-task record)
-                              :lease/environment-uid "demo-uid" :lease/generation 1}}
+            evidence (acquisition-evidence record basis)
             recover! #(admission/reconcile-provision! (ports) prepared (constantly %))]
         (is (= :unknown-outcome (:effect/state (run!))))
         (doseq [bad [nil {} (sorted-map "wrong" 1)
@@ -307,10 +307,7 @@
               never (fn [_] (is false "unexpected probe"))
               recover! #(admission/recover-acquisition! (ports) %1 %2)
               launches (atom 0)
-              evidence {:correlation (:correlation record) :target (:target sample)
-                        :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
-                                :lease/task-id (:environment-task record)
-                                :lease/environment-uid "demo-uid" :lease/generation 1}}
+              evidence (acquisition-evidence record sample)
               receipt (if (= :failed outcome)
                         {:operation-id id :outcome :failed}
                         {:operation-id id :outcome :acquired :observation evidence})]
