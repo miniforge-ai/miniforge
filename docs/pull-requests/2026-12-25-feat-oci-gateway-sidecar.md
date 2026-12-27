@@ -98,6 +98,8 @@ same name from another acquisition stays.
 4. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `start!` and `release!`,
    which call `ensure-image!`, `create-network!` and `remove-network!` and have no caller but tests, says
    `gateway_sidecar.clj` requires `gateway_gate.clj`, and says release reads the sidecar's output while it runs.
+   The naming and release bullet no longer says that `create-network!` and `remove-network!` have no caller and
+   that no code creates a sidecar.
 
 ## Testing Plan
 
