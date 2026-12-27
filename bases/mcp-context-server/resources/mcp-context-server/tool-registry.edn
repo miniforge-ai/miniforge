@@ -6,6 +6,7 @@
 ;;   :required-params — validation rules using keyword validators:
 ;;                      :non-empty  — value must be truthy and (seq value) truthy
 ;;                      :non-blank  — string must not be blank
+;;                      :string     — a string, which may be empty
 ;;   :handler         — keyword referencing the handler function
 
 ;; -------------------------------------------------------------------------- Context cache tools
@@ -59,7 +60,7 @@
  {:handler :context-write
   :tool-def
   {:name "context_write"
-   :description "Create or overwrite a file in the working directory with the full contents you provide, and refresh the context cache so a later context_read returns it. Use this to create new files AND to edit existing ones — it needs no prior read, so it is the reliable cross-agent way to modify existing files. Provide the COMPLETE file contents (no placeholders or 'rest unchanged' markers)."
+   :description "Create or overwrite a file in the working directory with the full contents you provide, and refresh the context cache so a later context_read returns it. Use this to create new files, or to replace one you are rewriting whole. To change part of an existing file use context_edit, which leaves the rest of the file alone. It needs no prior read. Provide the COMPLETE file contents (no placeholders or 'rest unchanged' markers)."
    :inputSchema
    {:type "object"
     :required ["path" "content"]
@@ -69,6 +70,23 @@
   :required-params
   {"path"    {:check :non-blank :msg "path is required"}
    "content" {:check :string    :msg "content is required (string)"}}}
+
+ "context_edit"
+ {:handler :context-edit
+  :tool-def
+  {:name "context_edit"
+   :description "Change part of an existing file in the working directory: replaces the one place old_string occurs with new_string, leaves the rest of the file as it is, and refreshes the context cache so a later context_read returns the new content. Copy old_string from context_read exactly, indentation included, with enough of the text around it that it occurs only once. If it does not occur, or occurs more than once, nothing is written and the answer says so. Needs no native Read."
+   :inputSchema
+   {:type "object"
+    :required ["path" "old_string" "new_string"]
+    :properties
+    {"path"       {:type "string" :description "File path relative to the working directory"}
+     "old_string" {:type "string" :description "The exact text to replace; it must occur once in the file"}
+     "new_string" {:type "string" :description "The text to put in its place; empty deletes old_string"}}}}
+  :required-params
+  {"path"       {:check :non-blank :msg "path is required"}
+   "old_string" {:check :string    :msg "old_string is required (string)"}
+   "new_string" {:check :string    :msg "new_string is required (string)"}}}
 
  ;; ------------------------------------------------------------------------- Thesium Codex
  "answer_peg"

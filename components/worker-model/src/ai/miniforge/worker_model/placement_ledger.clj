@@ -25,9 +25,11 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.worker-model.binding :as binding]
    [ai.miniforge.worker-model.control-ledger :as control]
+   [ai.miniforge.worker-model.readiness-settings :as readiness]
    [clojure.java.io :as io])
   (:import [java.nio.file Files LinkOption]
-           [java.nio.file.attribute BasicFileAttributes FileAttribute]))
+           [java.nio.file.attribute BasicFileAttributes FileAttribute]
+           [java.util.concurrent TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,12 +39,13 @@
   (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
 
 (defn- ^{:stratum 0} probe-result! [run!]
-  (let [deadline (+ (System/nanoTime) 750000000)]
+  (let [{:readiness/keys [retry-budget-ms retry-pause-ms]} @readiness/defaults
+        deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS retry-budget-ms))]
     (loop [answer (run!)]
       (if (and (contains? #{:anomalies.execution-grant/admission-busy :anomalies.agent-environment/ledger-conflict}
                           (anomaly/subtype answer))
                (< (System/nanoTime) deadline))
-        (do (Thread/sleep 25) (recur (run!)))
+        (do (Thread/sleep (long retry-pause-ms)) (recur (run!)))
         (true? answer)))))
 
 (defn- ^{:stratum 0} partition-identity [directory]
@@ -71,7 +74,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} bounded-probe [run!]
+(defn ^{:stratum 1} bounded-probe
+  "A function that says whether RUN! answers true. RUN! runs on its own
+   thread, one at a time: a call made while it runs waits for the same answer.
+   Each call waits at most WAIT-MS and answers false when none has come.
+   `hosted-authority` passes its `:readiness-wait-ms`, whose default is in
+   `config/worker-model/readiness.edn`."
+  [run! wait-ms]
   (let [flight (atom nil)]
     (fn []
       (let [answer (loop []
@@ -91,7 +100,7 @@
                                (.start))
                              started)
                            (recur)))))]
-        (true? (deref answer 1000 false))))))
+        (true? (deref answer wait-ms false))))))
 
 (defn- ^{:stratum 1} checked! [owner root-ledger directory expected run!]
   (grant/with-model-controls! owner

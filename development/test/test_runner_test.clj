@@ -41,7 +41,8 @@
    "../../components/dag-executor/test"
    "../../components/gate/test"
    "../../components/subprocess/test"
-   "../../components/llm/test"])
+   "../../components/llm/test"
+   "../../components/model-gateway/test"])
 
 (def ^{:stratum 0} previously-unrun
   "Project tests the hand-written list never named."
@@ -82,7 +83,8 @@
          (sut/discovered-project-tests "miniforge-core"))))
 
 (deftest ^{:stratum 0} discovers-qualification-project-test-test
-  (is (= ["ai.miniforge.hosting-target.local-target-integration-test"]
+  (is (= ["ai.miniforge.hosting-target.cluster-contract-integration-test"
+          "ai.miniforge.hosting-target.local-target-integration-test"]
          (sut/discovered-project-tests "qualification"))))
 
 (deftest ^{:stratum 0} external-tests-are-skipped-by-default-test
@@ -163,6 +165,14 @@
   result)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} discovers-sandbox-integration-tests
+  (let [tests (test-files-under "projects/sandbox/test")
+        deps (project-deps "sandbox")]
+    (is (seq tests))
+    (is (= tests (set (sut/discovered-project-tests "sandbox"))))
+    (is (some #{"test"} (get-in deps [:aliases :integration :extra-paths])))
+    (is (not-any? #{"test"} (:paths deps)))))
 
 (deftest ^{:stratum 1} discovers-every-miniforge-project-test-test
   (let [discovered (set (sut/discovered-project-tests "miniforge"))]

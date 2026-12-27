@@ -32,7 +32,8 @@
  :roles
  {;; Writes .miniforge/plan.edn. Web search stays until a cached
   ;; replacement ships (planner-disallowed-tools).
-  :planner     #{"mcp__context__context_write" "Write" "Edit" "MultiEdit"
+  :planner     #{"mcp__context__context_write" "mcp__context__context_edit"
+                 "Write" "Edit" "MultiEdit"
                  "WebSearch" "WebFetch"}
 
   ;; Edits the worktree and runs build and git steps. TaskStop and
@@ -40,11 +41,13 @@
   ;; (Claude Code before 2.1.277 reads that output with TaskOutput).
   ;; Monitor and PowerShell also run commands but skip the Bash checks, so
   ;; no role gets them.
-  :implementer #{"mcp__context__context_write" "Write" "Edit" "MultiEdit"
+  :implementer #{"mcp__context__context_write" "mcp__context__context_edit"
+                 "Write" "Edit" "MultiEdit"
                  "NotebookEdit" "Bash" "TaskStop" "TaskOutput"}
 
   ;; Writes test files and runs them.
-  :tester      #{"mcp__context__context_write" "Write" "Edit" "MultiEdit" "Bash"
+  :tester      #{"mcp__context__context_write" "mcp__context__context_edit"
+                 "Write" "Edit" "MultiEdit" "Bash"
                  "TaskStop" "TaskOutput"}
 
   ;; Inspects only: no write path, MCP or native, and no shell.
@@ -52,7 +55,8 @@
 
   ;; Writes .miniforge/release.edn. Its --disallowedTools list holds only
   ;; Bash, so it keeps the read tools.
-  :releaser    #{"mcp__context__context_write" "Write" "Read" "Glob" "Grep" "LS"}}
+  :releaser    #{"mcp__context__context_write" "mcp__context__context_edit"
+                 "Write" "Read" "Glob" "Grep" "LS"}}
 
  ;; For each tool that names a file system path: the tool_input keys
  ;; holding one. Each path must resolve inside the session's worktree (the
@@ -70,6 +74,7 @@
   "LS"                          [:path]
   "mcp__context__context_read"  [:path]
   "mcp__context__context_write" [:path]
+  "mcp__context__context_edit"  [:path]
   "mcp__context__context_grep"  [:path]
   "mcp__context__consider_situation" [:codex_path]}
 
@@ -85,8 +90,10 @@
  ;; relative to the worktree: the agent CLI and MCP config files a later
  ;; session in the same worktree would load (settings, hooks, MCP servers),
  ;; and the session directory miniforge writes inside a capsule. miniforge
- ;; writes these itself. The rest of .claude/ and .cursor/ (skills,
- ;; commands, rules) stays editable: repositories track them as content.
+ ;; writes these itself, but for .cursor/'s: it runs no Cursor session, and
+ ;; the operator's own Cursor would load them. The rest of .claude/ and
+ ;; .cursor/ (skills, commands, rules) stays editable: repositories track
+ ;; them as content.
  :tool/protected-paths
  ["(?i)^\\.claude/settings(\\.local)?\\.json$"
   "(?i)^\\.mcp\\.json$"
@@ -198,6 +205,7 @@
   "mcp__context__context_grep"  ["grep"]
   "mcp__context__context_glob"  ["glob" "list"]
   "mcp__context__context_write" ["edit"]
+  "mcp__context__context_edit"  ["edit"]
   "Read" ["read" "list"] "Glob" ["glob"] "Grep" ["grep"] "LS" ["list"]
   "Write" ["edit"] "Edit" ["edit"] "MultiEdit" ["edit"] "NotebookEdit" ["edit"]
   "Bash" ["bash"] "WebFetch" ["webfetch"] "WebSearch" ["websearch"]

@@ -474,7 +474,7 @@
 
 (deftest ^{:stratum 2} a-refused-fix-is-taken-back-test
   (doseq [[refused last-file] [[:by-a-gate {:path "src/new.clj" :content "(defn broken [" :action :create}]
-                               [:by-a-failed-write {:path "no-dir/x.clj" :content "(ns x)\n" :action :create}]]]
+                               [:by-a-failed-write {:path "src" :content "(ns x)\n" :action :create}]]]
     (testing (str "a fix refused " (name refused) " after it rewrote, deleted and created files and deleted a "
                   "directory, then made it a file: each is put back, the deleted file with its mode, nothing committed or pushed")
       (let [dir (doto (repo! {"src/a.clj" "(ns a)\n" "run.sh" "echo hi\n" "lib/f.clj" "(ns f)\n"})

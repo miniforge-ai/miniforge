@@ -361,9 +361,9 @@
   "Run the MCP context server (internal — spawned as subprocess by the agent).
 
    Reads JSON-RPC 2.0 from stdin, serves context_read/context_grep/context_glob
-   from a pre-populated cache with filesystem fallback, plus context_write which
-   writes to --workdir (the agent's worktree). Invoked automatically; not
-   intended for direct user use."
+   from a pre-populated cache with filesystem fallback, plus context_write and
+   context_edit, which change files in --workdir (the agent's worktree).
+   Invoked automatically; not intended for direct user use."
   [m]
   (let [{:keys [artifact-dir source-root workdir]} (util/get-opts m)]
     (mcp-context-server/start-server artifact-dir source-root workdir)))
@@ -722,7 +722,8 @@
     :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {} :fresh-after-id {}}}
 
    {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
-    :spec {:source {:require true} :request {:require true} :output {:require true}}}
+    :spec {:source {:require true} :request {:require true} :output {:require true}
+           :retry-id {:coerce :string} :proposal-sha {:coerce :string}}}
 
    {:cmds ["catalog" "publish"] :fn catalog/publish! :restrict true
     :spec {:state {:require true} :source {:require true} :id {:require true}

@@ -22,7 +22,8 @@
    canonical :spec/* format for the workflow engine."
   (:require
    [ai.miniforge.spec-parser.core :as core]
-   [ai.miniforge.spec-parser.schema :as schema]))
+   [ai.miniforge.spec-parser.schema :as schema]
+   [ai.miniforge.spec-parser.schema.fields :as fields]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,35 +49,35 @@
 (def ^{:stratum 0} SpecIntent
   "Malli `[:map ...]` schema for :spec/intent — the kind of work. Requires
    :type (one of `intent-types`); optional :scope is a vector of strings."
-  schema/SpecIntent)
+  fields/SpecIntent)
 
 (def ^{:stratum 0} SpecProvenance
   "Malli `[:map ...]` schema for :spec/provenance source metadata: requires
    :source-file (string), :source-format (one of `source-formats`),
    :loaded-at (inst), :file-size (int). Attached by `parse-spec-file`."
-  schema/SpecProvenance)
+  fields/SpecProvenance)
 
 (def ^{:stratum 0} PlanTask
   "Malli `[:map ...]` schema for one task within :spec/plan-tasks. Requires
    :task/id (keyword or uuid) and :task/description (string); optional
    :task/type (keyword) and :task/dependencies (vector of keyword/uuid)."
-  schema/PlanTask)
+  fields/PlanTask)
 
 (def ^{:stratum 0} CodeArtifact
   "Malli `[:map ...]` schema for a code artifact reference. Requires
    :code/id (string or uuid); optional :code/files is a vector of strings."
-  schema/CodeArtifact)
+  fields/CodeArtifact)
 
 ;; Enum values
 (def ^{:stratum 0} intent-types
   "Vector of valid :spec/intent :type keywords:
    [:refactor :feature :bugfix :general :chore :docs :test :performance]."
-  schema/intent-types)
+  fields/intent-types)
 
 (def ^{:stratum 0} source-formats
   "Vector of supported spec file format keywords:
    [:yaml :edn :json :markdown]."
-  schema/source-formats)
+  fields/source-formats)
 
 ;; Parsing
 (defn ^{:stratum 0} parse-spec-file

@@ -62,6 +62,10 @@
 
 (defn ^{:stratum 0} raw-delete? [{:keys [args]}] (= ["delete" "--raw"] (take 2 args)))
 
+(def ^{:stratum 0} provider-user
+  "The name of the user that `runner` calls as."
+  "system:serviceaccount:miniforge-agent-environment:provider")
+
 (defn- ^{:stratum 0} as-read [manifest] (json/parse-string (json/generate-string manifest) true))
 
 (defn- ^{:stratum 0} spec-of [pod] (update-in (:spec pod) [:containers 0] dissoc :resources))
@@ -123,6 +127,7 @@
           (dry-run? call) (change call (if (and manifest (providers-own? settings @made manifest)) admitted refused))
           (exec? call) (change call (if (str/includes? (nth args 2) (str "/" namespace "/")) missing refused))
           (= "config" (first args)) (fx/result 0 fx/server)
+          (= ["auth" "whoami"] (take 2 args)) (fx/result 0 provider-user)
           (= ["get" "runtimeclass"] (take 2 args)) (fx/result 0 (json/generate-string {:kind "RuntimeClass"}))
           (= "Namespace" kind) (do (reset! made {:name (:name metadata) :uid fx/uid :labels (:labels metadata)}) (fx/created fx/uid))
           (= "RoleBinding" kind) (let [result (change call admitted)]

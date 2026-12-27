@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.cli-args
-  "Argument builders for the agent CLI backends (Claude, Codex, Cursor,
-   OpenCode, echo)."
+  "Argument builders for the agent CLI backends (Claude, Codex, OpenCode,
+   echo)."
   (:require
    [clojure.string :as str]
    [cheshire.core :as json]
@@ -110,33 +110,6 @@
            ["enabled_tools" tools]
            ["default_tools_approval_mode" "approve"]
            ["required" true]]))
-
-(defn ^{:stratum 0} cursor-args
-  "Build CLI arguments for the Cursor backend (binary `agent`).
-
-   Flags follow https://cursor.com/docs/cli/reference/parameters:
-
-     -p / --print  non-interactive run with tool access
-     --force       the CLI approves every tool call that no `deny` rule
-                   blocks, shell commands, MCP calls, web search and
-                   fetch included, and skips its own protected-path
-                   checks (read from the installed CLI bundle,
-                   2026.01.23-916f423; not run live)
-
-   Tool restriction is enforced out-of-band by the `deny` rules in the
-   .cursor/cli.json the agent session writes (see
-   artifact-session/write-cursor-permissions!), not via CLI flags. Under
-   --force the file's `allow` list narrows nothing. We do not pass
-   --approve-mcps (which would blanket-approve every MCP server). Without
-   it the bundle skips an MCP server its approvals file does not list, so
-   the session's MCP server likely never loads (inferred, not run live).
-   Cursor exposes no system-prompt flag, so `system` is prepended to the
-   user prompt."
-  [{:keys [prompt system model]}]
-  (let [prompt (if system (str system "\n\n" prompt) prompt)]
-    (cond-> ["-p" "--force"]
-      model (into ["--model" model])
-      true  (conj prompt))))
 
 (def ^{:stratum 0} ^:private policy-agent
   "The OpenCode agent every call selects. Its permissions come from the
@@ -351,7 +324,7 @@
       (and (not isolate?) (some? tools)) (into ["--tools" (str/join "," tools)])
       ;; A session call's allow rules come from its settings file alone
       ;; (the role's tools); the shared list here would grant every role
-      ;; context_write if the hook ever let a call fall through.
+      ;; context_write and context_edit if the hook ever let a call fall through.
       (and isolate? (seq mcp-allowed-tools))
       (into ["--allowedTools" (claude-mcp-allowlist-string mcp-allowed-tools)])
       (seq disallowed-tools)       (into ["--disallowedTools" (str/join "," disallowed-tools)])

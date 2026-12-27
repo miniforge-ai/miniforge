@@ -21,7 +21,9 @@
    environment-deadline-integration-test."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as sut]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -50,6 +52,20 @@
         (Locale/setDefault (Locale/forLanguageTag "ar-EG"))
         (is (= "0.300" (sut/deadline-seconds 300)))
         (finally (Locale/setDefault before))))))
+
+(deftest ^{:stratum 0} mark-timed-out-test
+  (let [past    (System/nanoTime)
+        ahead   (deadline/after-ms 60000)
+        marked? (fn [exit close-at]
+                  (:timed-out? (sut/mark-timed-out {:ok? true :data {:exit-code exit}} close-at)))]
+    (testing "given the timeout code and a deadline that has passed → timed out"
+      (is (true? (marked? process/timeout-exit-code past))))
+    (testing "given the timeout code before the deadline, or with none → the command's own exit"
+      (is (nil? (marked? process/timeout-exit-code ahead)))
+      (is (nil? (marked? process/timeout-exit-code nil))))
+    (testing "given another code from a command that ended as its deadline passed → its own exit"
+      (is (nil? (marked? 0 past)))
+      (is (nil? (marked? 1 past))))))
 
 ;; The script is checked as text: a run that reached an unguarded `kill`
 ;; with pid 1 would signal every process the user owns.

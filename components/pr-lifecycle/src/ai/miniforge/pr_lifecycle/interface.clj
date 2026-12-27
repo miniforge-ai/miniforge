@@ -32,6 +32,7 @@
    through merge with minimal manual intervention. The PR monitor
    loop autonomously resolves reviewer comments after release."
   (:require
+   [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
    [ai.miniforge.pr-lifecycle.controller :as controller]
    [ai.miniforge.pr-lifecycle.ci-monitor :as ci]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
@@ -631,8 +632,10 @@
   merge/evaluate-merge-readiness)
 
 (def ^{:stratum 0} rebase-pr!
-  "Rebase a PR onto the latest base branch."
-  merge/rebase-pr!)
+  "Rebase a PR's branch onto the tip of its base branch and push it, while
+   the worktree has the branch checked out at origin's tip of it.
+   Args: [worktree-path branch base-branch]."
+  branch-rebase/rebase-pr!)
 
 (def ^{:stratum 0} attempt-merge
   "Attempt to merge a PR, handling common failure cases.

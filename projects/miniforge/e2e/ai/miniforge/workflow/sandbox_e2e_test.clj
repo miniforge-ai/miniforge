@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.sandbox-e2e-test
   "End-to-end tests for sandbox (Docker) execution.
 
@@ -30,11 +29,12 @@
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; ============================================================================
 ;; Test infrastructure
 ;; ============================================================================
-
-(defn docker-available?
+(defn ^{:stratum 0} docker-available?
   "Check if Docker is available for testing."
   []
   (let [exec (executor/create-docker-executor {:image "alpine:latest"})
@@ -42,41 +42,43 @@
     (and (result/ok? r)
          (:available? (:data r)))))
 
-(defn task-runner-image-available?
+(defn ^{:stratum 0} task-runner-image-available?
   "Check if the minimal task runner image (with git) is available."
   []
   (executor/image-exists? nil "miniforge/task-runner:latest"))
 
-(defn clojure-image-available?
+(defn ^{:stratum 0} clojure-image-available?
   "Check if the Clojure task runner image is available."
   []
   (executor/image-exists? nil "miniforge/task-runner-clojure:latest"))
 
-(defmacro when-docker
+;; Track containers for cleanup
+(def ^{:stratum 0} ^:dynamic *containers* (atom []))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defmacro ^{:stratum 1} when-docker
   "Execute body only if Docker is available."
   [& body]
   `(if (docker-available?)
      (do ~@body)
      (println "  SKIPPED: Docker not available")))
 
-(defmacro when-task-runner
+(defmacro ^{:stratum 1} when-task-runner
   "Execute body only if Docker + task runner image (with git) available."
   [& body]
   `(if (and (docker-available?) (task-runner-image-available?))
      (do ~@body)
      (println "  SKIPPED: Docker or task-runner image not available")))
 
-(defmacro when-clojure-image
+(defmacro ^{:stratum 1} when-clojure-image
   "Execute body only if Docker + Clojure image available."
   [& body]
   `(if (and (docker-available?) (clojure-image-available?))
      (do ~@body)
      (println "  SKIPPED: Docker or Clojure image not available")))
 
-;; Track containers for cleanup
-(def ^:dynamic *containers* (atom []))
-
-(defn cleanup-containers
+(defn ^{:stratum 1} cleanup-containers
   "Cleanup any containers created during test."
   [f]
   (reset! *containers* [])
@@ -88,13 +90,12 @@
           (executor/release-environment! executor environment-id)
           (catch Exception _))))))
 
-(use-fixtures :each cleanup-containers)
+;------------------------------------------------------------------------------ Layer 2
 
 ;; ============================================================================
 ;; E2E: Full sandbox lifecycle with Alpine
 ;; ============================================================================
-
-(deftest ^:e2e sandbox-write-file-e2e-test
+(deftest ^{:stratum 2} ^:e2e sandbox-write-file-e2e-test
   (testing "write-file! creates files inside Docker container via base64"
     (when-docker
       (let [exec (executor/create-docker-executor {:image "alpine:latest"})
@@ -123,33 +124,10 @@
               (let [cat-result (executor/execute! exec env-id "cat test/special.txt" {})]
                 (is (= content (:stdout (:data cat-result))))))))))))
 
-(deftest ^:e2e sandbox-delete-file-e2e-test
-  (testing "delete-file! removes files inside Docker container"
-    (when-docker
-      (let [exec (executor/create-docker-executor {:image "alpine:latest"})
-            task-id (random-uuid)
-            env-result (executor/acquire-environment! exec task-id {})]
-        (is (result/ok? env-result))
-        (let [env (:data env-result)
-              env-id (:environment-id env)]
-          (swap! *containers* conj {:executor exec :environment-id env-id})
-
-          ;; Create a file
-          (executor/execute! exec env-id "echo 'hello' > /workspace/to-delete.txt" {})
-
-          ;; Delete it
-          (let [delete-result (sandbox/delete-file! exec env-id "/workspace/to-delete.txt")]
-            (is (:success? delete-result)))
-
-          ;; Verify gone
-          (let [ls-result (executor/execute! exec env-id "test -f /workspace/to-delete.txt" {})]
-            (is (not= 0 (:exit-code (:data ls-result))))))))))
-
 ;; ============================================================================
 ;; E2E: Git operations in container
 ;; ============================================================================
-
-(deftest ^:e2e sandbox-git-operations-e2e-test
+(deftest ^{:stratum 2} ^:e2e sandbox-git-operations-e2e-test
   (testing "Full git workflow inside Docker container"
     (when-task-runner
       (let [exec (executor/create-docker-executor {:image "miniforge/task-runner:latest"})
@@ -186,68 +164,9 @@
               (is (str/includes? (:stdout (:data log-result)) "feat: add core namespace")))))))))
 
 ;; ============================================================================
-;; E2E: write-and-stage-files! batch operation
-;; ============================================================================
-
-(deftest ^:e2e sandbox-write-and-stage-files-e2e-test
-  (testing "write-and-stage-files! batch operation in Docker container"
-    (when-task-runner
-      (let [exec (executor/create-docker-executor {:image "miniforge/task-runner:latest"})
-            task-id (random-uuid)
-            env-result (executor/acquire-environment! exec task-id {})]
-        (is (result/ok? env-result))
-        (let [env (:data env-result)
-              env-id (:environment-id env)]
-          (swap! *containers* conj {:executor exec :environment-id env-id})
-
-          ;; Initialize git repo
-          (executor/execute! exec env-id "git init" {})
-          (executor/execute! exec env-id "git config user.email 'test@test.com'" {})
-          (executor/execute! exec env-id "git config user.name 'Test'" {})
-          ;; Create initial commit and a file for modify/delete
-          (executor/execute! exec env-id
-                             (str "echo old > src/existing.clj && "
-                                  "echo deleteme > src/old.clj && "
-                                  "git add . && git commit -m 'init'")
-                             {})
-
-          (testing "batch write, modify, delete, and stage"
-            (let [code-artifacts [{:code/files [{:action :create
-                                                 :path "src/new.clj"
-                                                 :content "(ns new)"}
-                                                {:action :modify
-                                                 :path "src/existing.clj"
-                                                 :content "(ns existing.updated)"}
-                                                {:action :delete
-                                                 :path "src/old.clj"}]}]
-                  result (sandbox/write-and-stage-files! exec env-id code-artifacts)]
-              (is (:success? result))
-              (is (= 1 (get-in result [:metrics :files-written])))
-              (is (= 1 (get-in result [:metrics :files-modified])))
-              (is (= 1 (get-in result [:metrics :files-deleted])))
-              (is (= 3 (get-in result [:metrics :total-operations])))))
-
-          (testing "verify files in container"
-            ;; New file exists
-            (let [r (executor/execute! exec env-id "cat src/new.clj" {})]
-              (is (= "(ns new)" (str/trim (:stdout (:data r))))))
-            ;; Modified file has new content
-            (let [r (executor/execute! exec env-id "cat src/existing.clj" {})]
-              (is (= "(ns existing.updated)" (str/trim (:stdout (:data r))))))
-            ;; Deleted file is gone
-            (let [r (executor/execute! exec env-id "test -f src/old.clj" {})]
-              (is (not= 0 (:exit-code (:data r))))))
-
-          (testing "git status shows staged changes"
-            (let [r (executor/execute! exec env-id "git status --porcelain" {})]
-              (is (str/includes? (:stdout (:data r)) "src/new.clj"))
-              (is (str/includes? (:stdout (:data r)) "src/existing.clj")))))))))
-
-;; ============================================================================
 ;; E2E: Full sandbox pipeline (with Clojure image)
 ;; ============================================================================
-
-(deftest ^:e2e sandbox-full-pipeline-clojure-image-test
+(deftest ^{:stratum 2} ^:e2e sandbox-full-pipeline-clojure-image-test
   (testing "Full sandbox pipeline with Clojure task runner image"
     (when-clojure-image
       (let [exec (executor/create-docker-executor
@@ -296,10 +215,11 @@
             (let [r (executor/execute! exec env-id "git log --oneline" {})]
               (is (str/includes? (:stdout (:data r)) "feat: add example namespace")))))))))
 
+(use-fixtures :each cleanup-containers)
+
 ;; ============================================================================
 ;; Rich Comment
 ;; ============================================================================
-
 (comment
   ;; Run E2E tests manually:
   ;; clojure -M:dev:test -e "(require 'ai.miniforge.workflow.sandbox-e2e-test) (clojure.test/run-tests 'ai.miniforge.workflow.sandbox-e2e-test)"

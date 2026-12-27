@@ -103,9 +103,8 @@
     (log/info logger :pr-lifecycle :merge/rebasing
               {:message (messages/system-t :merge/rebasing)}))
   (dag/when-let-ok
-   [branch-result ((:fetch-branch operations) worktree-path pr-number)
-    result ((:rebase-pr operations)
-            worktree-path (:branch (:data branch-result)))]
+   [{{:keys [branch base]} :data} ((:fetch-branch operations) worktree-path pr-number)
+    result ((:rebase-pr operations) worktree-path branch base)]
     (completed-rebase context (:new-sha (:data result)))))
 
 ;------------------------------------------------------------------------------ Layer 2

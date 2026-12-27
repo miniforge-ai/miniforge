@@ -146,7 +146,7 @@
    that found no login to ignore. Logged when there is a logger."
   [logger pr-number self-author results]
   (let [message (messages/system-t :review/poll-failed)
-        errors (into [] (keep :error) results)]
+        errors (into [] (comp (keep :error) (map #(select-keys % [:code :message]))) results)]
     (when logger
       (log/warn logger :pr-lifecycle :review/poll-failed
                 {:message message

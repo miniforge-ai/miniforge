@@ -46,8 +46,8 @@
    this: git will not track such a path, and a case-insensitive file
    system maps `.GIT` onto `.git`."
   (:require
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.release-executor.interface :as release]
-   [babashka.process :as process]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -131,7 +131,8 @@
 (defn ^{:stratum 1} metadata
   "Ask git, run in canonical `root`, where this worktree's metadata lives.
    Returns `{:dirs [...] :links [...]}` of canonical paths, or nil when git
-   cannot answer (not a repository, git missing, any other failure).
+   cannot answer (not a repository, git missing, no answer within
+   `bounded-git-config/timeout-ms`, any other failure).
    `:dirs` are `--absolute-git-dir`, `--git-common-dir` and
    `--git-path hooks` (which honours `core.hooksPath`). `:links` are the
    final targets of symlinks directly inside those that point elsewhere
@@ -139,9 +140,8 @@
   [root]
   (try+
    ;; One path per line, spaces kept: git treats them as part of the name.
-   (let [rev  (process/sh {:dir root :env (git-env)}
-                          "git" "rev-parse" "--absolute-git-dir"
-                          "--git-common-dir" "--git-path" "hooks")
+   (let [rev  (bounded-git/run root (git-env)
+                               ["rev-parse" "--absolute-git-dir" "--git-common-dir" "--git-path" "hooks"])
          dirs (when (zero? (:exit rev))
                 (mapv #(canonical-under root %) (str/split-lines (str (:out rev)))))]
      (when (= 3 (count dirs))
@@ -157,15 +157,16 @@
 (defn ^{:stratum 1} tracked-exactly?
   "True when git's index holds exactly canonical `path` of the worktree at
    canonical `root`; a tracked path below it does not count. False when
-   git cannot answer. ls-files reads the index, so it runs with
-   `hooks-disabled-args`: no fsmonitor runs."
+   git cannot answer, within `bounded-git-config/timeout-ms` or at all.
+   ls-files reads the index, so it runs with `hooks-disabled-args`: no
+   fsmonitor runs."
   [root path]
   (try+
    (let [rel (.relativize (java.nio.file.Paths/get (str root) (make-array String 0))
                           (java.nio.file.Paths/get (str path) (make-array String 0)))
-         {:keys [exit out]} (apply process/sh {:dir root :env (git-env)}
-                                   "git" (concat hooks-disabled-args
-                                                 ["--literal-pathspecs" "ls-files" "-z" "--" (str rel)]))]
+         {:keys [exit out]} (bounded-git/run root (git-env)
+                                             (concat hooks-disabled-args
+                                                     ["--literal-pathspecs" "ls-files" "-z" "--" (str rel)]))]
      (boolean (and (zero? exit)
                    (some #(= rel (java.nio.file.Paths/get (str %) (make-array String 0)))
                          (remove str/blank? (str/split (str out) #"\u0000"))))))

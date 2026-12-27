@@ -38,6 +38,7 @@
    ;; from this namespace.
    [ai.miniforge.phase.done]
    [ai.miniforge.phase.file-context :as file-context]
+   [ai.miniforge.phase.file-context-config :as file-context-config]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.phase.phase-result :as phase-result]
    [ai.miniforge.phase.registry :as registry]
@@ -185,6 +186,17 @@
 (def ^{:stratum 0} load-files-in-scope
   "Load file contents for a phase's configured in-scope paths."
   file-context/load-files-in-scope)
+
+(def ^{:stratum 0} load-files-with
+  "(load-files-with read-text files-in-scope opts): `load-files-in-scope`'s
+   limits and shape, each path read with READ-TEXT, a function of the
+   relative path returning its text or nil."
+  file-context/load-files-with)
+
+(def ^{:stratum 0} file-context-limits
+  "The limits `load-files-in-scope` reads with by default:
+   {:max-files :max-lines-per-file}, from `file-context-config/limits`."
+  file-context-config/limits)
 
 (def ^{:stratum 0} load-and-filter-behaviors
   "Load and filter rule-pack agent-behavior entries applicable to a phase.

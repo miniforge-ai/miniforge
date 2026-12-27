@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as sut]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -382,12 +383,12 @@
 (deftest ^{:stratum 0} step-create-pr-already-failed
   (testing "already-failed state passes through PR creation"
     (let [state {:failure {:type :prior :message "x"}}]
-      (is (= state (sut/step-create-pr state))))))
+      (is (= state (pipeline/step-create-pr state))))))
 
 (deftest ^{:stratum 0} step-create-pr-skipped-when-not-creating-pr
   (testing "PR creation is skipped when create-pr? is false"
     (let [state {:create-pr? false}
-          result (sut/step-create-pr state)]
+          result (pipeline/step-create-pr state)]
       (is (not (sut/failed? result))))))
 
 (deftest ^{:stratum 0} step-create-pr-uses-rich-pr-body-test
@@ -400,7 +401,7 @@
                       {:success? true
                        :pr-number 42
                        :pr-url "https://github.com/org/repo/pull/42"})]
-        (sut/step-create-pr
+        (pipeline/step-create-pr
          {:create-pr? true
           :base-branch "main"
           :executor :mock
@@ -857,7 +858,7 @@
   (testing "fails when :worktree-path is absent"
     (let [workflow-state (make-workflow-state [])
           context {:executor :some-executor :environment-id "env-1" :create-pr? false}
-          result (sut/execute-release-phase workflow-state context {})]
+          result (pipeline/execute-release-phase workflow-state context {})]
       (is (not (:success? result)))
       (is (= :missing-worktree-path (:type (first (:errors result))))))))
 
@@ -865,7 +866,7 @@
   (testing "fails when :executor is absent"
     (let [workflow-state (make-workflow-state [])
           context {:worktree-path "/tmp/wt" :environment-id "env-1" :create-pr? false}
-          result (sut/execute-release-phase workflow-state context {})]
+          result (pipeline/execute-release-phase workflow-state context {})]
       (is (not (:success? result)))
       (is (= :missing-executor (:type (first (:errors result))))))))
 
@@ -873,7 +874,7 @@
   (testing "fails when :environment-id is absent"
     (let [workflow-state (make-workflow-state [])
           context {:worktree-path "/tmp/wt" :executor :some-executor :create-pr? false}
-          result (sut/execute-release-phase workflow-state context {})]
+          result (pipeline/execute-release-phase workflow-state context {})]
       (is (not (:success? result)))
       (is (= :missing-environment-id (:type (first (:errors result))))))))
 
@@ -884,7 +885,7 @@
           exec (create-failing-mock-executor)
           context {:worktree-path "/tmp/wt" :executor exec
                    :environment-id "env-1" :create-pr? false}
-          result (sut/execute-release-phase workflow-state context
+          result (pipeline/execute-release-phase workflow-state context
                                            {:release-meta test-release-meta})]
       ;; Error should NOT be metadata-related — pre-provided meta was used
       (is (not= :metadata-generation-failed (:type (first (:errors result))))))))

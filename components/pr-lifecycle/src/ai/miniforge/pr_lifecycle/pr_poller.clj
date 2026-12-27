@@ -29,14 +29,18 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.messages :as msg]
    [ai.miniforge.pr-lifecycle.monitor-store :as store]
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.schema :as pr-schema]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import (java.io IOException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,6 +52,10 @@
 (def ^{:stratum 0} ^:private watermarks-file-name
   "watermarks.edn")
 
+(def ^{:stratum 0} ^:private pr-json-fields
+  "The fields `normalize-pr` reads, as gh's --json option takes them."
+  "number,url,title,headRefName,headRefOid,updatedAt")
+
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
   [repo-slug]
@@ -58,6 +66,39 @@
   (anomaly/anomaly :invalid-input
                    (msg/system-t :monitor-state/invalid-watermarks {:path (str file)})
                    {:monitor-state/path (str file)}))
+
+(defn- ^{:stratum 0} unknown-state
+  "The error for PR `pr-number`'s reply `output`, whose `state` is none of
+   OPEN, CLOSED and MERGED. It names the state's JSON type, not its text,
+   since the reply is gh output."
+  [pr-number output state]
+  (gh-output/unreadable output
+                        (msg/system-t :poller/unknown-pr-state {:pr-number pr-number})
+                        {:pr-number pr-number :found (gh-output/json-type state)}))
+
+(defn- ^{:stratum 0} unreadable-list
+  "The error for the PR list `output`: a :json-parse-error with the
+   parser's position when reading threw `e`, an IOException, else, `e` nil
+   included, JSON that is not a list of PRs. It describes the list without
+   quoting it."
+  [output e]
+  (if (instance? IOException e)
+    (gh-output/parse-failure output e :json-parse-error)
+    (gh-output/unreadable output (msg/system-t :poller/unusable-pr-list) {})))
+
+(defn- ^{:stratum 0} unreadable-reply
+  "The error for PR `pr-number`'s reply `output`, which reading threw
+   `thrown` on: the parser's position when it is not JSON, else a reply
+   that is not a PR. It describes the reply without quoting it. The JSON
+   parser's errors are IOExceptions; Babashka cannot resolve Jackson's own
+   exception class by name."
+  [pr-number output thrown]
+  (assoc-in (if (instance? IOException thrown)
+              (gh-output/parse-failure output thrown)
+              (gh-output/unreadable output
+                                    (msg/system-t :poller/unusable-pr-reply {:pr-number pr-number})
+                                    {}))
+            [:error :data :pr-number] pr-number))
 
 ;; GitHub CLI helpers
 (defn- ^{:stratum 0} run-gh
@@ -236,13 +277,15 @@
 
    Returns DAG result with :prs vector:
    [{:pr/number int :pr/url string :pr/title string
-     :pr/branch string :pr/sha string :pr/updated-at string}]"
+     :pr/branch string :pr/sha string :pr/updated-at string}]
+   Output that is not JSON gives a :json-parse-error, and JSON that is not
+   a list of PRs gives :gh-output-unparseable. Neither quotes the output."
   [worktree-path author]
   (let [result (run-gh
                 ["gh" "pr" "list"
                  "--author" author
                  "--state" "open"
-                 "--json" "number,url,title,headRefName,headRefOid,updatedAt"
+                 "--json" pr-json-fields
                  "--limit" "50"]
                 worktree-path)]
     (if (dag/ok? result)
@@ -250,11 +293,45 @@
         (let [raw (:output (:data result))
               prs (if (str/blank? raw)
                     []
-                    (json/parse-string raw true))]
-          (dag/ok {:prs (into [] (map normalize-pr) prs)}))
+                    (json/parse-string-strict raw true))]
+          (if (sequential? prs)
+            (dag/ok {:prs (into [] (map normalize-pr) prs)})
+            (unreadable-list raw nil)))
         (catch Exception e
-          (dag/err :json-parse-error (.getMessage e))))
+          (unreadable-list (:output (:data result)) e)))
       result)))
+
+(defn ^{:stratum 2} poll-prs
+  "Poll GitHub for the PRs numbered `pr-numbers`, one lookup each, so a PR
+   is found however many others are open.
+
+   Returns DAG result with :prs, the ones still open, in the shape
+   `poll-open-prs` returns. The first lookup that fails, or whose reply
+   cannot be read, is the result of the whole poll: a PR nobody could look
+   up is not a closed one. An Error or an interrupt while reading a reply
+   is thrown on, with the thread's interrupt flag set again."
+  [worktree-path pr-numbers]
+  (reduce
+   (fn [polled pr-number]
+     (let [result (run-gh ["gh" "pr" "view" (str pr-number)
+                           "--json" (str pr-json-fields ",state")]
+                          worktree-path)]
+       (if (dag/err? result)
+         (reduced result)
+         (try+
+           (let [reply (json/parse-string-strict (:output (:data result)) true)
+                 pr    (normalize-pr reply)
+                 state (:state reply)]
+             (case state
+               "OPEN"              (update-in polled [:data :prs] conj pr)
+               ("CLOSED" "MERGED") polled
+               (reduced (unknown-state pr-number (:output (:data result)) state))))
+           (catch Object _
+             (let [thrown (:throwable &throw-context)]
+               (when-let [fatal (cleanup/fatal-cause thrown)] (cleanup/propagate! fatal))
+               (reduced (unreadable-reply pr-number (:output (:data result)) thrown))))))))
+   (dag/ok {:prs []})
+   pr-numbers))
 
 ;; Orchestrated polling
 (defn ^{:stratum 2} poll-pr-for-new-comments
@@ -285,7 +362,9 @@
                          watermarks)]
         (when (and logger (seq new-comments))
           (log/info logger :pr-monitor :poller/new-comments
-                    {:message (str (count new-comments) " new comment(s) on PR #" pr-number)
+                    {:message (msg/system-t :poller/new-comments
+                                            {:count (count new-comments)
+                                             :pr-number pr-number})
                      :data {:pr-number pr-number
                             :count (count new-comments)}}))
         (dag/ok {:new-comments new-comments
@@ -294,9 +373,9 @@
       (do
         (when logger
           (log/warn logger :pr-monitor :poller/fetch-failed
-                    {:message "Failed to fetch comments"
+                    {:message (msg/system-t :poller/fetch-failed)
                      :data {:pr-number pr-number
-                            :error (:error result)}}))
+                            :error (select-keys (:error result) [:code :message])}}))
         result))))
 
 ;------------------------------------------------------------------------------ Rich Comment
@@ -308,6 +387,9 @@
   ;; Poll open PRs
   (poll-open-prs "/path/to/repo" "miniforge[bot]")
   ;; => {:success true :data {:prs [{:pr/number 123 ...}]}}
+
+  ;; Poll the PRs with these numbers that are still open
+  (poll-prs "/path/to/repo" #{101 102})
 
   ;; Fetch comments for a PR
   (fetch-pr-comments "/path/to/repo" 123)

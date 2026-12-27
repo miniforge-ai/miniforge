@@ -471,7 +471,9 @@
   "Resume a workflow from its last checkpoint.
 
    Reconstructs context via the workflow-resume component, trims the
-   pipeline to remaining phases, and re-runs via workflow/interface."
+   pipeline to remaining phases, and re-runs via workflow/interface.
+   `:backend` in `opts` is the LLM backend the resumed run uses in place
+   of the workflow's or config.edn's."
   [workflow-id opts]
   (let [_ (execution-mode/allowed-mode! opts :workflow-runner/governed-resume-unsupported)
         quiet (:quiet opts false)
@@ -608,7 +610,7 @@
             ;; alongside the supervisory snapshots.
             _correlator (correlator/attach! event-stream)
             control-state (es/create-control-state)
-            llm-client (context/create-llm-client workflow nil quiet)
+            llm-client (context/create-llm-client workflow nil quiet (:backend opts))
             ;; Called by run-pipeline once it holds the run's owner lock
             ;; (`:on-run-owned`): a resume the lock refuses publishes
             ;; nothing, and the saved sequence is read under the lock.
