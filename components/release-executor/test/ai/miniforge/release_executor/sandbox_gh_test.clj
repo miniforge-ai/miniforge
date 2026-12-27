@@ -152,6 +152,21 @@
       (is (not-any? #(str/includes? (first %) "--show-current") @calls))
       (is (str/ends-with? (ffirst (gh-calls @calls)) (str "--head o:" branch))))))
 
+(deftest ^{:stratum 2} test-a-pr-in-the-workspace-reuses-the-one-from-origin-s-push-repository
+  (testing "given gh saying the PR exists in the workspace → the open PR whose head is in the
+            repository origin pushes to is reused, not the base repository's of that branch name"
+    (let [calls (atom [])
+          ex    (sandbox-executor calls [[(joined pr-lookup/push-url-argv) (exit 0 "git@github.com:o/r-release.git\n")]
+                                         ["gh pr create" {:exit-code 1 :stdout ""
+                                                          :stderr (str "a pull request for branch \"" branch
+                                                                       "\" already exists")}]
+                                         ["gh pr list" (exit 0 (str "https://github.com/up/r/pull/3\tup\tr\tfalse\n"
+                                                                    "https://github.com/up/r/pull/8\to\tr-release\ttrue\n"))]])
+          r     (sandbox/create-pr! ex env-id (pr-opts :head-branch branch) token-env)]
+      (is (= 8 (:pr-number r)))
+      (is (= [(joined (pr-lookup/open-argv branch base))]
+             (map first (filter #(str/starts-with? (first %) "gh pr list") @calls)))))))
+
 (deftest ^{:stratum 2} test-each-gh-lookup-and-edit-runs-outside-the-workspace
   (testing "given opts outside the workspace → find-pr! and edit-pr-body! name the repository,
             check-gh-auth! does not, and each runs in its own directory, removed after"
