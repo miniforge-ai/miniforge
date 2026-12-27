@@ -1,0 +1,49 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(sandbox) — Admit local creates and read operation history
+
+## Overview
+
+Connect authenticated local requests to the admission ledger and the operation journal.
+
+## Motivation
+
+The caller can lose the reply after admission. The service must recover the same request
+without granting new access or exposing another operator's history.
+
+## Changes in Detail
+
+The API surface class 1 handler accepts commands from the enrolled request reader.
+Check the principal, tenant and caller against the current service context.
+Confirm admission and the first journal entry before returning an operation ID.
+Authorize reads again and bind cursors to the login and policy revisions.
+Check access to each item and the whole response. Report expired history to authorized readers.
+
+## Testing Plan
+
+Use private ledgers to exercise denial, a journal outage after admission, recovery, key reuse,
+permission changes and expiry. Send a signed create through the installed routes.
+Use the returned ID to read its snapshot and events. Withdraw the session and repeat the read.
+Run project integration tests, discovery, focused checks and the stable suite.
+
+## Deployment Plan
+
+Keep the service opt-in. Supply the current enrollment, policy epoch, object checks and clock.
+Serialize changes to authority through response delivery. Protect the ledgers and cursor keys.
+The handler queues work. Provider dispatch requires a separate grant and fresh checks.
+On rollback, stop accepting requests and keep both ledgers for reconciliation.
+
+## Related Issues/PRs
+
+- [Local service](https://github.com/miniforge-ai/miniforge/issues/3167)
+- [Standalone provision](https://github.com/miniforge-ai/miniforge/pull/3487)
+- [Create progress](https://github.com/miniforge-ai/miniforge/pull/3556)
+
+## Checklist
+
+- [x] Refuse mismatched enrollment before any write.
+- [x] Keep the integration tests outside the runtime classpath.

@@ -78,12 +78,18 @@
     (with-store! db #(lookup/provision-input! % context id))
     (registry/refusal :invalid-input :invalid)))
 
-(defn ^{:stratum 1} readable-create?
-  "Recheck operation read access for the current authenticated principal.
-   Hold the scope fence through delivery. Authorize event contents separately."
+(defn ^{:stratum 1} create-access!
+  "Only :readable authorizes a read. Keep missing and denied indistinguishable.
+   An unavailable store or failed pin is a retryable service failure."
   [db context id]
-  (and (uuid? id) (context? context)
-       (true? (with-store! db #(lookup/visible? % context id)))))
+  (if (and (uuid? id) (context? context))
+    (let [result (with-store! db
+                   (fn [pinned]
+                     (let [visible? (lookup/visible? pinned context id)]
+                       (when (= (:expected db) (store/store-identity! pinned false))
+                         (if (true? visible?) :readable :not-found)))))]
+      (if (#{:readable :not-found} result) result :unavailable))
+    :not-found))
 
 (defn ^{:stratum 1} check-execution!
   "Confirm the same live reservation at handoff. Hold the authority and
@@ -162,6 +168,12 @@
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} readable-create?
+  "Recheck operation read access for the current authenticated principal.
+   Hold the scope fence through delivery. Authorize event contents separately."
+  [db context id]
+  (= :readable (create-access! db context id)))
 
 (defn ^{:stratum 2} reserve!
   "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."
