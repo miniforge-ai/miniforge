@@ -64,6 +64,12 @@
    stopped at the deadline still removes its worktree's registration."
   [] (get @defaults :merge-cleanup-grace-ms 10000))
 
+(defn ^{:stratum 1} merge-git-stop-grace-ms
+  "How long a DAG merge's git step gets between SIGTERM and SIGKILL
+   (`dag-merge-git/run-git-by`), taken from the time left before the
+   run's deadline, at most half of it."
+  [] (get @defaults :merge-git-stop-grace-ms 2000))
+
 (defn ^{:stratum 1} backoff-base-ms      [] (get @defaults :backoff-base-ms 1000))
 
 (defn ^{:stratum 1} pause-poll-interval-ms [] (get @defaults :pause-poll-interval-ms 1000))

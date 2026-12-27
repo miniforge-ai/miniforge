@@ -30,6 +30,7 @@
    [clojure.string :as str]
    [babashka.fs :as fs]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-committed-work-support :refer [git! with-task-branch]]
    [ai.miniforge.phase-software-factory.release-scan :as release-scan]
@@ -337,11 +338,15 @@
     (let [dir (str (fs/create-temp-dir {:prefix "release-recorded-"}))]
       (try
         (spit (io/file dir "a.clj") "(ns a)")
-        (let [{:keys [prepared]} (enter-release
-                                  (assoc-in (capsule-ctx dir some-sha failing-diff)
-                                            [:execution/phase-results :implement :artifact]
-                                            {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
-          (is (= #{"a.clj"} (released-paths prepared))))
+        ;; The capsule's read of the recorded file is a slurp of the checkout
+        ;; here; the projects shell test runs the real reader.
+        (with-redefs [capsule-checkout/read-file-bytes (fn [{:keys [workdir]} path _max-bytes]
+                                                         (fs/read-all-bytes (io/file workdir path)))]
+          (let [{:keys [prepared]} (enter-release
+                                    (assoc-in (capsule-ctx dir some-sha failing-diff)
+                                              [:execution/phase-results :implement :artifact]
+                                              {:code/file-paths ["a.clj"] :code/file-actions [:create]}))]
+            (is (= #{"a.clj"} (released-paths prepared)))))
         (finally
           (fs/delete-tree dir))))))
 

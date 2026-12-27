@@ -26,6 +26,7 @@
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [clojure.java.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,15 +44,21 @@
   nil)
 
 (defn- ^{:stratum 0} run-git-by
-  "Git in `cwd` with `args`, stopped at DEADLINE-MS. Not started once it
-   has passed. Returns `{:exit :out :err}`, exit -1 when git did not exit
-   on its own."
+  "Git in `cwd` with `args`, stopped by DEADLINE-MS. Not started once it
+   has passed. The stop's grace between SIGTERM and SIGKILL
+   (`runner-defaults/merge-git-stop-grace-ms`, at most half the time left)
+   comes out of the time left, so git gets SIGTERM before the deadline,
+   time to remove its lock files, and SIGKILL at the deadline. At least
+   half the time left goes to git, so its timeout is never below 1 ms.
+   Returns `{:exit :out :err}`, exit -1 when git did not exit on its own."
   [deadline-ms cwd args]
   (let [left (- deadline-ms (clock/now-ms))]
     (if (<= left 0)
       {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
-      (let [{:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
-                                                                   {:timeout-ms left})]
+      (let [grace (min (runner-defaults/merge-git-stop-grace-ms) (quot left 2))
+            {:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
+                                                                   {:timeout-ms (- left grace)
+                                                                    :grace-ms   grace})]
         (case outcome
           :exited    {:exit exit :out out :err err}
           :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}

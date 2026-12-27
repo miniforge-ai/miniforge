@@ -36,6 +36,10 @@
   ;; `prune`) may run past the run's deadline, so a merge stopped at the
   ;; deadline does not leave its worktree registered.
   :merge-cleanup-grace-ms 10000
+  ;; How long a DAG merge's git step gets between SIGTERM and SIGKILL, to
+  ;; remove its lock files. It comes out of the time left before the
+  ;; run's deadline, at most half of it, so git is killed by the deadline.
+  :merge-git-stop-grace-ms 2000
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
   ;; Wall-clock limit of a governed run whose workflow sets no

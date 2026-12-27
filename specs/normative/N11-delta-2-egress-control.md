@@ -1128,11 +1128,12 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
    policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
    node's addresses or to a port served by a host-network pod.
-5. The task pod MUST set `automountServiceAccountToken: false` and MUST draw nothing from a Secret: no `secret`
-   volume, no projected volume with a `serviceAccountToken` or `secret` source, and no container, init container
-   or ephemeral container whose `env` uses `secretKeyRef` or whose `envFrom` uses `secretRef`. A service-account
-   token or other Secret value in the pod could be sent out through an allowed host and used against a public API
-   endpoint.
+5. The task pod MUST set `automountServiceAccountToken: false` and MUST draw nothing from a Secret. Its volumes MUST
+   be `emptyDir`, `configMap`, `downwardAPI` or `projected`, and a projected volume's sources MUST be `configMap`,
+   `downwardAPI` or `clusterTrustBundle`. No other volume type is allowed: a CSI driver, a host path, a claim or a
+   network file system can hold a credential without naming a Secret. No container, init container or ephemeral
+   container may use `secretKeyRef` in `env` or `secretRef` in `envFrom`. A service-account token or other Secret
+   value in the pod could be sent out through an allowed host and used against a public API endpoint.
 6. The proxy pod's ingress policy MUST admit only its task pod.
 7. The task pod's and the proxy pod's NetworkPolicies MUST exist before either pod is created. Teardown deletes the
    task pod, then the proxy pod, and MUST delete a NetworkPolicy only when no pod that the policy selects remains.
@@ -1742,7 +1743,7 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set
-  it and carry none of the token and Secret sources that §10 item 5 lists (`mount-disabled?`,
+  it and carry only what §10 item 5 allows (`mount-disabled?`,
   `protocols/impl/kubernetes_task_token.clj`), which meets that item. The Job spec carries no network restriction, and
   the executor creates no NetworkPolicy. The separate
   `components/agent-environment-kubernetes`, which `projects/agent-environments` and `projects/job-service` use,
