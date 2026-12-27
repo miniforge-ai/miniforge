@@ -196,6 +196,22 @@
         (finally
           (session/cleanup-session! s))))))
 
+(deftest ^{:stratum 0} a-session-leaves-cursor-files-alone-test
+  (testing "a worktree with its own .cursor/mcp.json and no .cursor/cli.json: a session changes neither, at its start or its cleanup"
+    (let [wt       (io/file (System/getProperty "java.io.tmpdir") (str "cursor-files-" (random-uuid)))
+          mcp      (io/file wt ".cursor" "mcp.json")
+          original "{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}"
+          files    #(into {} (for [^java.io.File f (.listFiles (io/file wt ".cursor"))] [(.getName f) (slurp f)]))]
+      (try
+        (io/make-parents mcp)
+        (spit mcp original)
+        (let [s (-> (session/create-session! {:workdir (str wt)}) session/write-mcp-config!)]
+          (is (= {"mcp.json" original} (files)) "after the start")
+          (session/cleanup-session! s))
+        (is (= {"mcp.json" original} (files)) "after the cleanup")
+        (finally
+          (doseq [^java.io.File f (reverse (file-seq wt))] (.delete f)))))))
+
 (deftest ^{:stratum 0} write-codex-mcp-config-test
   (testing "writes .codex/config.toml tracked in cleanup files"
     (let [s (-> (session/create-session!) session/write-mcp-config!)
