@@ -20,12 +20,13 @@ together went over the SEC request budget.
 
 - `impl.clj`: hold a lock on the shared timestamp from the read to the write.
   The HTTP request runs outside the lock.
-- `rate_limit_test.clj`: release six callers together against a stubbed
-  limiter and assert that only one is inside at a time.
+- `rate_limit_test.clj`: start six callers against a stubbed limiter that
+  holds the first one in, and assert that the other five wait at the lock.
+  The test waits on thread states, not on a clock.
 
 ## Testing Plan
 
-The new test fails on the old code with six overlapping callers and passes
+The new test fails on the old code with six callers inside at once and passes
 with the lock. CI runs the full suite.
 
 ## Deployment Plan

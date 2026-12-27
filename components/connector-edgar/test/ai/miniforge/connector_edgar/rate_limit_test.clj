@@ -28,32 +28,41 @@
 
 (def ^:private thread-count 6)
 
-(def ^:private overlap-window-ms
-  "Short hold inside the stubbed limiter so unserialized callers overlap."
-  2)
+(defn- settled?
+  "True once a caller can go no further by itself: held inside the limiter,
+   or blocked at the lock in front of it."
+  [^Thread thread]
+  (contains? #{Thread$State/WAITING Thread$State/BLOCKED} (.getState thread)))
 
-(defn- observed-overlap
-  "Highest number of callers simultaneously inside the limiter when
-   `thread-count` callers are released together. The limiter is stubbed so
-   the test needs no real rate-limit waiting."
-  []
-  (let [start   (promise)
-        active  (atom 0)
-        highest (atom 0)
-        acquire (fn [_rps last-ms]
-                  (swap! highest max (swap! active inc))
-                  (Thread/sleep overlap-window-ms)
-                  (swap! active dec)
-                  (inc (or last-ms 0)))]
-    (with-redefs [http/time-based-acquire! acquire]
-      (->> (repeatedly thread-count #(future @start (rate-limit! rps)))
-           doall
-           (#(do (deliver start true) %))
-           (run! deref)))
-    @highest))
+(defn- held-limiter
+  "A limiter that counts each caller it lets in, then holds it there until
+   `release` is delivered. It waits on no clock."
+  [inside release]
+  (fn [_rps last-ms]
+    (swap! inside inc)
+    (deref release)
+    (inc (or last-ms 0))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} concurrent-callers-are-serialized-test
+(defn- callers-let-in
+  "How many of `thread-count` concurrent callers get inside the limiter
+   while the first one in is still there."
+  []
+  (let [inside  (atom 0)
+        release (promise)
+        callers (vec (repeatedly thread-count #(Thread. (fn [] (rate-limit! rps)))))]
+    (with-redefs [http/time-based-acquire! (held-limiter inside release)]
+      (run! #(.start ^Thread %) callers)
+      (while (not (and (pos? @inside) (every? settled? callers)))
+        (Thread/onSpinWait))
+      (let [let-in @inside]
+        (deliver release true)
+        (run! #(.join ^Thread %) callers)
+        let-in))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} concurrent-callers-are-serialized-test
   (testing "only one caller at a time reads, waits on and updates the shared timestamp"
-    (is (= 1 (observed-overlap)))))
+    (is (= 1 (callers-let-in)))))
