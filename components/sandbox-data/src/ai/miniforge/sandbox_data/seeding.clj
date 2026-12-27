@@ -36,7 +36,7 @@
      [:and [:fn #(and (map? %) (not (record? %)) (not (sorted? %)))]
       [:map {:closed true}
        [:tenant :uuid] [:environment :uuid] [:generation [:and :int [:= 1]]]
-       [:uid [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]]
+       [:uid [:and [:string {:max 256}] [:re #"\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?\z"]]]
        [:target :uuid] [:run :uuid] [:operation :uuid] [:attempt :uuid] [:correlation :uuid]
        [:principal :uuid] [:session :uuid] [:intent-digest digest] [:plan-digest digest]]])))
 

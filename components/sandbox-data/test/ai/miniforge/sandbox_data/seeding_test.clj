@@ -129,3 +129,18 @@
                         {:revision 1}))]
         (is (anomaly/anomaly? (seed/deliver! (open) request sample/plan submit!)))
         (is (anomaly/anomaly? (seed/reconcile! (open) request sample/plan (fn [_] (is false)))))))))
+
+(deftest ^{:stratum 1} bind-both-parts-of-the-provider-identity
+  (with-store
+    (fn [open]
+      (let [cluster (random-uuid)
+            namespace-id (random-uuid)
+            request (assoc (ticket) :uid (str cluster "/" namespace-id))
+            submit! #(seed/deliver! (open) (assoc request :uid %) sample/plan (constantly {:revision 1}))
+            inspect! #(seed/reconcile! (open) (assoc request :uid %) sample/plan %2)]
+        (doseq [bad ["cluster/" "/namespace" "cluster//namespace" "a/b/c" "other\n"]]
+          (is (anomaly/anomaly? (submit! bad))))
+        (is (= {:revision 1} (submit! (:uid request))))
+        (doseq [other [(str (random-uuid) "/" namespace-id) (str cluster "/" (random-uuid))]]
+          (is (anomaly/anomaly? (inspect! other (fn [_] (is false))))))
+        (is (= 1 (:ledger/revision (inspect! (:uid request) (partial observed request)))))))))
