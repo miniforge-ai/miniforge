@@ -312,6 +312,18 @@
           (is (= :failed (:execution/status result)))
           (is (some? (timeout-error result))))))))
 
+(deftest ^{:stratum 2} test-a-paused-runs-wait-ends-at-the-deadline-not-the-next-poll
+  (testing "given a run paused with 50 ms left and a 10 s pause poll → it leaves the wait
+            at the deadline and fails with its timeout"
+    (let [left-ms 50
+          started (clock/now-ms)
+          limit   {:time-limit-ms left-ms :deadline-ms (+ started left-ms)}]
+      (with-redefs [defaults/pause-poll-interval-ms (constantly 10000)]
+        (let [result (iterate-once (test-context limit) (atom {:paused true :stopped false :adjustments {}}))]
+          (is (< (- (clock/now-ms) started) 5000))
+          (is (= :failed (:execution/status result)))
+          (is (some? (timeout-error result))))))))
+
 (deftest ^{:stratum 2} test-a-capsule-gets-the-runs-deadline
   (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
     (is (= (:deadline-ms run-limit) (outcome/capsule-deadline-ms run-limit))))

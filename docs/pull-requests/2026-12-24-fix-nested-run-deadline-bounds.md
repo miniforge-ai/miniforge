@@ -49,6 +49,13 @@ goes on with the rest, and returns it. A directory's permissions are
 recorded, and set again once what is under it is back. A directory that
 is still one is kept, not removed and made again.
 
+Copilot's review of #3338's c723e4ebaa found a third step on main
+outside the bound (thread 5063647825 on #3338). A paused run's wait,
+`await-resume!` from PR #3328, slept a whole `:pause-poll-interval-ms`
+between deadline checks, so a paused run, top-level or a DAG task's,
+could end a poll past its deadline. Each sleep is now cut to the time
+left.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -115,6 +122,10 @@ finishes, outside that binding.
    `test-a-worktree-gets-the-runs-deadline-only-when-the-run-has-one`:
    with a deadline, the worktree's env-config carries it; with none, it
    has no `:deadline-ms`.
+8. `runner-iteration/await-resume!` sleeps each pause poll for at most
+   the time left before the run's deadline (`time-limit/bound-wait-ms`),
+   so a paused run leaves its wait at the deadline, not at the next
+   poll. A run with no deadline polls as before.
 
 ## Testing Plan
 
@@ -235,6 +246,19 @@ After the restore fixes for the review of 5f5af20d0e:
    permissions, 2; no permissions pass, 5; `clear!` removing a directory
    that is still one, 1. The earlier mutants were caught again, and so
    were the three project mutants. With each restored, 0 failures.
+3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
+   changes no file.
+
+For the paused run's wait:
+
+1. `runner-time-limit-test`'s new
+   `test-a-paused-runs-wait-ends-at-the-deadline-not-the-next-poll`
+   pauses a run with 50 ms left and a 10 s pause poll, and checks that
+   it fails with its timeout within 5 s. Warm, best of three, it takes
+   60 ms. It, `runner-iteration-control-test` and `stop-signal-test` pass
+   3 runs of 3.
+2. The mutant sleeping the whole poll interval was caught, 1 failure.
+   Restored, 0 failures.
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
