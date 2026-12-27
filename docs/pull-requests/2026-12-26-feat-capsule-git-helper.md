@@ -40,10 +40,8 @@ it into them.
 
 ## Motivation
 
-Commands that use the repository credential are to run in a container
-that holds no checkout of the agent's and shares no namespace, mount or
-user with the capsule. The executor will move commits between the two
-as git bundles. A bundle's objects are checked on fetch only from git
+Later changes move commits between the capsule and the helper as git
+bundles. A bundle's objects are checked on fetch only from git
 2.53 here: on git 2.43.7 a fetch from a bundle holding a tree entry
 named `.git`, or a commit whose author has no email, succeeded with
 `transfer.fsckObjects` and `fetch.fsckObjects` set; 2.53.0 and 2.54.0
