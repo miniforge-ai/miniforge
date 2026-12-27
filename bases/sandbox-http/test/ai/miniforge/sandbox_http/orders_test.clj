@@ -47,6 +47,10 @@
         data (merge (select-keys config [:tenant :environment]) request {:revision 1 :orders []})
         read! #(orders/request! (assoc config :exec! (constantly (reply (json/generate-string %)))) :read request)]
     (is (= data (read! data)))
+    (doseq [order [100 4281]]
+      (let [row {:order order :customer "Example" :due "2025-12-31T00:00:00Z"}
+            expected (assoc data :orders [row])]
+        (is (= expected (read! expected)))))
     (doseq [changed [(assoc data :challenge (random-uuid)) (assoc data :tenant (random-uuid))
                      (assoc data :environment (random-uuid)) (assoc data :revision 1.0)
                      (assoc data :revision 0) (assoc data :secret (:proof config))
