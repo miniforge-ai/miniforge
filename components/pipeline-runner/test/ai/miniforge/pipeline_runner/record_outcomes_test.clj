@@ -48,6 +48,14 @@
     {:cancelled? #(deref ingested)
      :spawn-fns  {:ingested (fn [_records _config] (reset! ingested true) [])}}))
 
+(defn- ^{:stratum 0} spawning
+  "Stages whose ingest stage spawns one stage of `family` named `child-name`,
+   beside a validate stage Check and a publish stage Publish."
+  [child-name family]
+  [(stage "Ingest" :ingest {:stage/spawn-fn :one-child :child/name child-name :child/family family} [])
+   (stage "Check" :validate {:stage/pass-through? true} ["Ingest"])
+   (stage "Publish" :publish {} ["Check"])])
+
 (deftest ^{:stratum 0} test-outcomes-from-a-file-are-checked
   (let [outcome  {:record/id "a" :record/processing :processed :record/verdict :accepted
                   :record/deliveries {"Publish" :delivered}}
@@ -93,11 +101,7 @@
         (is (= [(assoc pending :record/id "a")] (:pipeline-run/record-outcomes finished)))))))
 
 (deftest ^{:stratum 1} test-a-spawned-publish-stage-has-its-own-name
-  (let [spawning (fn [child-name family]
-                   [(stage "Ingest" :ingest {:stage/spawn-fn :one-child :child/name child-name :child/family family} [])
-                    (stage "Check" :validate {:stage/pass-through? true} ["Ingest"])
-                    (stage "Publish" :publish {} ["Check"])])
-        finished #(run {:pipeline/record-id :id} (spawning %1 %2) [{:id "a"}] (sink-answering {}))]
+  (let [finished #(run {:pipeline/record-id :id} (spawning %1 %2) [{:id "a"}] (sink-answering {}))]
     (testing "a stage spawns a publish stage named as another → it fails, since one name would stand for two deliveries"
       (let [{:pipeline-run/keys [status stage-runs]} (finished "Publish" :publish)]
         (is (= :failed status))

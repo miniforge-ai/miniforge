@@ -51,18 +51,22 @@
      :records            (into [] (mapcat second) produced)
      :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
 
-(defn- ^{:stratum 0} naming-stages
-  "`context` with the names of the publish stages and of the validate
-   stages in `stage-map`, {family #{name}}, when records have ids: a spawned
-   stage of either family needs a name of its own then."
-  [context stage-map]
-  (let [names (-> (group-by :stage/family (vals stage-map))
-                  (select-keys [:publish :validate])
-                  (update-vals #(into #{} (map :stage/name) %)))]
-    (cond-> context
-      (:pipeline/record-id context) (assoc :pipeline/stage-names names))))
+(defn- ^{:stratum 0} names-by-family
+  "The names of the publish stages and of the validate stages in
+   `stage-map`, {family #{name}}."
+  [stage-map]
+  (-> (group-by :stage/family (vals stage-map))
+      (select-keys [:publish :validate])
+      (update-vals #(into #{} (map :stage/name) %))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} naming-stages
+  "`context` with those names, when records have ids: a spawned stage of
+   either family needs a name of its own then."
+  [context stage-map]
+  (cond-> context
+    (:pipeline/record-id context) (assoc :pipeline/stage-names (names-by-family stage-map))))
 
 (defn- ^{:stratum 1} apply-stage-result!
   "Update run-atom based on stage result. A stage that did not complete

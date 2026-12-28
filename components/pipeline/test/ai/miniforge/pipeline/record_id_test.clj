@@ -29,6 +29,21 @@
 
 (def ^{:stratum 0} ^:private dataset-id #uuid "2f3e4d5c-6b7a-4899-8a9b-0c1d2e3f4a5b")
 
+(defn- ^{:stratum 0} following
+  "A stage that takes `dataset` from the stage `upstream`: a publish stage
+   named `named`, or for [:validate name] a validate stage."
+  [dataset upstream named]
+  (let [[family stage-name] (if (vector? named) named [:publish named])
+        publish?            (= :publish family)
+        outputs             (if publish? [] [dataset])]
+    (cond-> {:stage/id              (random-uuid)
+             :stage/name            stage-name
+             :stage/family          family
+             :stage/input-datasets  [dataset]
+             :stage/output-datasets outputs
+             :stage/dependencies    [upstream]}
+      publish? (assoc :stage/connector-ref :sink))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validated
@@ -50,16 +65,7 @@
                                       :stage/input-datasets  []
                                       :stage/output-datasets [dataset-id]
                                       :stage/dependencies    []}]
-                                    (map (fn [named]
-                                           (let [[family stage-name] (if (vector? named) named [:publish named])
-                                                 publish?            (= :publish family)]
-                                             (cond-> {:stage/id              (random-uuid)
-                                                      :stage/name            stage-name
-                                                      :stage/family          family
-                                                      :stage/input-datasets  [dataset-id]
-                                                      :stage/output-datasets (if publish? [] [dataset-id])
-                                                      :stage/dependencies    [ingest-id]}
-                                               publish? (assoc :stage/connector-ref :sink)))))
+                                    (map (partial following dataset-id ingest-id))
                                     stages)
     :pipeline/input-datasets  []
     :pipeline/output-datasets []}))
