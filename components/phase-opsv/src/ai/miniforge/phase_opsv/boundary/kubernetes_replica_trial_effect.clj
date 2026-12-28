@@ -41,7 +41,6 @@
     (cond
       (handoff/defer-interruption! interrupted?) (outcome/trial-refused :replicas/preflight-interrupted)
       (keyword? launch!) (outcome/trial-refused launch!)
-      :else (try+ (launch! (partial permit! ctx record) defer!)
-                  (finally (handoff/defer-interruption! interrupted?))))))
+      :else (handoff/launch-interruptibly! launch! (partial permit! ctx record) defer! interrupted?))))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)

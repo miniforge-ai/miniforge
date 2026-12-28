@@ -25,20 +25,24 @@
           (throw+ error))))
 
 (defn- ^{:stratum 0} with-permit! [stage prepared permit!]
-  (let [owned (volatile! nil)
-        submit! #(when (compare-and-set! stage ::admitting ::starting)
-                   (let [handle (http/start! prepared)]
-                     (reset! stage (if handle ::submitted ::not-submitted))
-                     (vreset! owned handle)))]
-    (try+
-      (permit! submit!)
-      @owned
-      (catch Object _
-        (if-let [pending (::http/pending @owned)]
-          (cleanup/after-failure! (:throwable &throw-context) (partial transport/release! pending))
-          (throw+))))))
+  (let [owned (volatile! nil)]
+    (letfn [(submit! [] (when (compare-and-set! stage ::admitting ::starting)
+                          (let [handle (http/start! prepared)]
+                            (reset! stage (if handle ::submitted ::not-submitted))
+                            (vreset! owned handle))))]
+      (try+
+        (permit! submit!)
+        @owned
+        (catch Object _
+          (if-let [pending (::http/pending @owned)]
+            (cleanup/after-failure! (:throwable &throw-context) (partial transport/release! pending))
+            (throw+)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} launch-interruptibly! [launch! permit! defer! interrupted?]
+  (try+ (launch! permit! defer!)
+        (finally (defer-interruption! interrupted?))))
 
 (defn- ^{:stratum 1} launch! [stage settings record permit! defer!]
   ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.

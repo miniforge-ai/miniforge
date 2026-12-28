@@ -42,8 +42,7 @@
     (cond
       (handoff/defer-interruption! interrupted?) (outcome/refused :load/preflight-interrupted)
       (keyword? launch!) (outcome/refused launch!)
-      :else (try+ (launch! (partial permit! ctx record) defer!)
-                  (finally (handoff/defer-interruption! interrupted?))))))
+      :else (handoff/launch-interruptibly! launch! (partial permit! ctx record) defer! interrupted?))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

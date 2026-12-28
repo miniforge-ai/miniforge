@@ -35,8 +35,6 @@
     :expiry (swap! clock #(.plusSeconds % creation/beyond-grant-lifetime-seconds))
     :revoke (is (some? (:grant/revoked-at (creation/revoke-current-grant! fixture))))))
 
-(defn- ^{:stratum 0} interrupt! [& _] (throw (InterruptedException.)))
-
 (defn- ^{:stratum 0} final-read! [{:keys [host/clock] :as fixture}]
   (let [reads (atom 0)
         elapsed (atom 0)]
@@ -48,54 +46,32 @@
         (is (empty? (creation/posts calls)))
         (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))))))
 
-(deftest ^{:stratum 0} test-permit-close-disposes-of-pending-post-without-replay
-  (creation/with-creatable
-    (fn [fixture]
-      (let [pending (java.util.concurrent.CompletableFuture.)
-            permit! dispatch/launch-if-current!
-            fail! (fn [& args] (apply permit! args) (throw (java.io.IOException.)))]
-        (with-redefs [dispatch/launch-if-current! fail!]
-          (let [[result calls] (creation/execute-response fixture pending (constantly nil))]
-            (is (= 1 (count (creation/posts calls))))
-            (is (.isCancelled pending))
-            (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))))
+(defn- ^{:stratum 0} pending-post! [fixture]
+  (let [pending (java.util.concurrent.CompletableFuture.)
+        fail! (partial permit/fail-after! dispatch/launch-if-current! (java.io.IOException.))]
+    (with-redefs [dispatch/launch-if-current! fail!]
+      (let [[result calls] (creation/execute-response fixture pending (constantly nil))]
+        (is (= 1 (count (creation/posts calls))))
+        (is (.isCancelled pending))
+        (is (= :unknown-outcome (get-in result [:anomaly/data :effect/transaction :effect/state])))))))
 
-(deftest ^{:stratum 0} test-expired-start-stays-unsubmitted-when-permit-release-fails
-  (creation/with-creatable
-    (fn [{:keys [host/runtime] :as fixture}]
-      (let [permit! dispatch/launch-if-current!
-            start! http/start!
-            starts (atom 0)
-            fail! (fn [& args] (apply permit! args) (throw (java.io.IOException.)))]
-        (with-redefs [dispatch/launch-if-current! fail!
-                      http/start! (fn [prepared]
-                                    (swap! starts inc)
-                                    (start! (assoc prepared ::http/until (System/nanoTime))))]
-          (let [[result calls] (creation/execute fixture)
-                record (get-in result [:anomaly/data :effect/transaction])]
-            (is (= 1 @starts))
-            (is (empty? (creation/posts calls)))
-            (is (= :failed (:effect/state record)))
-            (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))))))))
+(defn- ^{:stratum 0} expire! [starts start! prepared]
+  (swap! starts inc)
+  (start! (assoc prepared ::http/until (System/nanoTime))))
 
-(deftest ^{:stratum 0} test-rejected-provider-never-enters-dispatch
-  (let [prepare! provider/prepare-handoff
-        rejected (constantly (admission/admit nil nil nil))
-        unavailable (fn [runtime record dispatch]
-                      (with-redefs [config/load-config-resource (fn [& _] (throw (java.io.IOException.)))]
-                        (is (= :invalid-input (:anomaly/type (provider/submit! nil runtime record dispatch))))
-                        (prepare! runtime record dispatch)))]
-    (doseq [[prepare reason] [[rejected :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
-      (creation/with-creatable
-        (fn [{:keys [host/runtime] :as fixture}]
-          (with-redefs [provider/prepare-handoff prepare]
-            (let [[result calls] (creation/execute fixture)
-                  record (get-in result [:anomaly/data :effect/transaction])]
-              (is (empty? (creation/posts calls)))
-              (is (= :failed (:effect/state record)))
-              (is (= (msg/ts reason) (:effect/failure record)))
-              (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
-              (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture)))))))))))
+(defn- ^{:stratum 0} unreadable [prepare! submit! runtime record dispatch]
+  (with-redefs [config/load-config-resource (fn [& _] (throw (java.io.IOException.)))]
+    (is (= :invalid-input (:anomaly/type (submit! nil runtime record dispatch))))
+    (prepare! runtime record dispatch)))
+
+(defn- ^{:stratum 0} check-rejection! [execute mutations reason {:keys [host/runtime] :as fixture}]
+  (let [[result calls] (execute fixture)
+        record (get-in result [:anomaly/data :effect/transaction])]
+    (is (empty? (mutations calls)))
+    (is (= :failed (:effect/state record)))
+    (is (= (msg/ts reason) (:effect/failure record)))
+    (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
+    (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))))
 
 (defn- ^{:stratum 0} not-submitted! [{:keys [host/runtime] :as fixture}]
   (let [fatal (AssertionError.)
@@ -138,7 +114,49 @@
     (is (= {:grant/revocation-failure :unconfirmed} (ex-data diagnostic)))
     (is (nil? (some-> diagnostic ex-cause)))))
 
+(defn- ^{:stratum 0} capture-stage! [stage fixture]
+  (letfn [(interrupt! [& _] (throw (InterruptedException.)))]
+    (with-redefs [admission/admit (if (= :admission stage) interrupt! admission/admit)
+                  http/prepare (if (= :prepare stage) interrupt! http/prepare)
+                  http/start! (if (= :start stage) interrupt! http/start!)
+                  http/observe! (if (= :observe stage) interrupt! http/observe!)]
+      (faults/capture-interruption! (partial creation/execute fixture)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} expired-start! [{:keys [host/runtime] :as fixture}]
+  (let [starts (atom 0)
+        fail! (partial permit/fail-after! dispatch/launch-if-current! (java.io.IOException.))]
+    (with-redefs [dispatch/launch-if-current! fail! http/start! (partial expire! starts http/start!)]
+      (let [[result calls] (creation/execute fixture)
+            record (get-in result [:anomaly/data :effect/transaction])]
+        (is (= 1 @starts))
+        (is (empty? (creation/posts calls)))
+        (is (= :failed (:effect/state record)))
+        (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))))))
+
+(deftest ^{:stratum 1} test-expiry-during-last-grant-read-refuses-creation
+  (creation/with-creatable final-read!))
+
+(defn- ^{:stratum 1} check-refusal! [execute mutations change {:keys [host/supervisor host/clock] :as fixture}]
+  (let [reached? (atom false)
+        change! (partial lose-authority! change fixture)]
+    (with-redefs [http/prepare (partial prepare-and-change! http/prepare change! reached?)]
+      (let [[result calls] (execute fixture)]
+        (is @reached?)
+        (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
+        (is (empty? (mutations calls)))
+        (is (true? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))))))
+
+(deftest ^{:stratum 1} test-permit-close-disposes-of-pending-post-without-replay
+  (creation/with-creatable pending-post!))
+
+(deftest ^{:stratum 1} test-rejected-provider-never-enters-dispatch
+  (let [reject (constantly (admission/admit nil nil nil))
+        unavailable (partial unreadable provider/prepare-handoff provider/submit!)]
+    (doseq [[prepare reason] [[reject :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
+      (with-redefs [provider/prepare-handoff prepare]
+        (creation/with-creatable (partial check-rejection! creation/execute creation/posts reason))))))
 
 (deftest ^{:stratum 1} test-fatal-release-after-known-non-submission-escapes
   (creation/with-creatable not-submitted!))
@@ -156,12 +174,7 @@
   (creation/with-creatable failed-revocation!))
 
 (defn- ^{:stratum 1} interrupted! [stage states posts {:keys [host/runtime] :as fixture}]
-  (let [[[result calls] restored?]
-        (with-redefs [admission/admit (if (= :admission stage) interrupt! admission/admit)
-                      http/prepare (if (= :prepare stage) interrupt! http/prepare)
-                      http/start! (if (= :start stage) interrupt! http/start!)
-                      http/observe! (if (= :observe stage) interrupt! http/observe!)]
-          (faults/capture-interruption! (partial creation/execute fixture)))
+  (let [[[result calls] restored?] (capture-stage! stage fixture)
         record (get-in result [:anomaly/data :effect/transaction])]
     (is restored?)
     (when (= :admission stage)
@@ -172,20 +185,10 @@
     (is (= states (mapv :opsv/effect-state (forward/dispositions fixture))))
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
-(deftest ^{:stratum 1} test-expiry-during-last-grant-read-refuses-creation
-  (creation/with-creatable final-read!))
-
-(defn- ^{:stratum 1} check-refusal! [execute mutations change {:keys [host/supervisor host/clock] :as fixture}]
-  (let [reached? (atom false)
-        change! (partial lose-authority! change fixture)]
-    (with-redefs [http/prepare (partial prepare-and-change! http/prepare change! reached?)]
-      (let [[result calls] (execute fixture)]
-        (is @reached?)
-        (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
-        (is (empty? (mutations calls)))
-        (is (true? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))))))
-
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-expired-start-stays-unsubmitted-when-permit-release-fails
+  (creation/with-creatable expired-start!))
 
 (deftest ^{:stratum 2} authority-loss-during-preparation-refuses-pod-creation
   (doseq [change [:stop :expiry :revoke :policy]]

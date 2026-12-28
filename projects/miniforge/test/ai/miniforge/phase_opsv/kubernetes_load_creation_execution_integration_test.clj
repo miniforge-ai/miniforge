@@ -23,7 +23,8 @@
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [cheshire.core :as json]
             [babashka.fs :as fs]
-            [clojure.test :refer [deftest is]])
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [try+]])
   (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -47,6 +48,10 @@
     (is (= :conflict (:anomaly/type result)))
     (is (= first-result (get-in result [:anomaly/data :effect/transaction])))
     (is (empty? calls))))
+
+(defn- ^{:stratum 0} ok-response [fixture]
+  (let [body (json/generate-string (native/native-response fixture))]
+    (wire/completed (wire/response body {:status transport/success-status}))))
 
 (defn- ^{:stratum 0} check-unknown [response {:keys [host/runtime] :as fixture}]
   (let [[result calls] (fixtures/execute-response fixture (response fixture) (constantly nil))
@@ -113,7 +118,7 @@
 (defn- ^{:stratum 0} stop-before-reply! [stop! ^CompletableFuture pending reply]
   (let [finished (promise)
         stopping (future (worker/run-until-finished! finished stop!))]
-    (try
+    (try+
       (let [report (deref stopping worker/timeout-ms ::timeout)]
         (is (true? (:cleanup-confirmed? report)))
         (is (false? (:effects-settled? report)))
@@ -147,7 +152,7 @@
     (with-redefs [dispatch/dispatch! (partial track-dispatch! returned? dispatch/dispatch!)
                   http/observe! (partial signal-observation! returned? observing http/observe!)]
       (let [creating (future (worker/run-until-finished! finished create!))]
-        (try
+        (try+
           (when (is (true? (deref observing worker/timeout-ms false)))
             (stop-before-reply! stop! pending reply)
             (check-settled! stop! creating))
@@ -174,10 +179,7 @@
   (fixtures/with-creatable (partial check-unknown (fn [_] (wire/failed-future (java.io.IOException.))))))
 
 (deftest ^{:stratum 1} valid-pod-without-created-status-is-not-a-creation-receipt
-  (let [ok-response (fn [fixture]
-                      (wire/completed (wire/response (json/generate-string (native/native-response fixture))
-                                                     {:status transport/success-status})))]
-    (fixtures/with-creatable (partial check-unknown ok-response))))
+  (fixtures/with-creatable (partial check-unknown ok-response)))
 
 (deftest ^{:stratum 1} created-pod-without-scheduling-gate-is-not-an-inert-creation-receipt
   (let [ungated #(native/response-for (update (native/native-response %) "spec" dissoc "schedulingGates"))]
