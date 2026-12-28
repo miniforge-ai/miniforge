@@ -58,13 +58,16 @@
   (or (first (filter #(= target-path (key %)) entries))
       (first (sort-by (juxt (comp count key) key) entries))))
 
-(defn- ^{:stratum 0} java-regex?
-  "Whether `pattern-str` is a string that compiles as a Java regex, which
-   the cached files are searched with. ripgrep reads some patterns Java
-   rejects, such as `(?P<name>...)`; compiling is the only way Java offers
-   to tell."
+(defn- ^{:stratum 0} cache-searchable?
+  "Whether the cached files can be searched for `pattern-str` with Java's
+   regex engine and find what ripgrep would. It must be a string Java
+   compiles: ripgrep reads some patterns Java rejects, such as
+   `(?P<name>...)`, and compiling is the only way Java offers to tell. It
+   must hold no POSIX class such as `[:digit:]`, which ripgrep reads inside
+   a bracket and Java reads as the characters it is spelled with."
   [pattern-str]
   (and (string? pattern-str)
+       (not (re-find #"\[:\^?[a-z]+:\]" pattern-str))
        (try
          (some? (re-pattern pattern-str))
          (catch java.util.regex.PatternSyntaxException _e false))))
@@ -200,8 +203,8 @@
    under the name the path gives when it is one of them, else under the
    shortest. A name `read-write/cache-stale?` proves out of date is left
    out, so a file that changed on disk since the cache recorded it is
-   searched there. A pattern Java's regex engine rejects is searched with
-   ripgrep alone, as the cached files cannot be.
+   searched there. A pattern `cache-searchable?` refuses is searched with
+   ripgrep alone.
    ripgrep skips hidden and git-ignored files. Returns
    {:matches :total}: at most `max-grep-results` matches, the cached files'
    first and then the others by path and line, and how many there were.
@@ -212,7 +215,7 @@
   (if (and target-path (nil? (state/resolve-source-path target-path)))
     {:matches [] :total 0}
     (let [files   (state/cached-files)
-          scoped  (if (java-regex? pattern-str)
+          scoped  (if (cache-searchable? pattern-str)
                     (->> (filter-cached-files files target-path glob-filter)
                          (remove (comp read-write/cache-stale? key))
                          (one-name-per-file target-path))

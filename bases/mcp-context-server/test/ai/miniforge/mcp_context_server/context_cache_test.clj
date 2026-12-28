@@ -257,6 +257,10 @@
   "What context_grep's reply holds when nothing matched."
   #"[Nn]o matches")
 
+(def ^{:stratum 0} blank-line
+  "The pattern that matches an empty line."
+  "^$")
+
 (defn ^{:stratum 0} first-line-match
   "The line context_grep returns for `text` on the first line of `path`."
   [path text]
@@ -297,6 +301,14 @@
            :mtimes {reader-file early-mtime
                     dot-name    (.lastModified (io/file dir reader-file))})
     dot-name))
+
+(deftest ^{:stratum 1} grep-file-reads-lines-as-ripgrep-does-test
+  (testing "given blank lines at the end of a file → each is a line, and the final newline starts none"
+    (is (= [{:path reader-file :line-number 2 :text ""}
+            {:path reader-file :line-number 3 :text ""}]
+           (cache/grep-file reader-file "(ns core)\n\n\n" blank-line))))
+  (testing "given an empty file → it has no line to match"
+    (is (empty? (cache/grep-file reader-file "" blank-line)))))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
@@ -665,17 +677,21 @@
                :files {reader-file other-read} :mtimes {reader-file early-mtime})
         (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))
 
-(deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-rejects-test
-  (testing "given a pattern ripgrep reads and Java's regex engine rejects → a repeated search finds the file the first one cached"
-    (with-source-root
-      (fn [dir]
-        (let [args     {"pattern" "(?P<key>:task/key)"}
-              expected [(first-line-match reader-file key-read)]]
-          (spit-file dir reader-file key-read)
-          (is (= expected (grep-lines args)))
-          (is (contains? (:files @cache/cache-state) reader-file)
-              "the first search cached the file")
-          (is (= expected (grep-lines args))))))))
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-only-ripgrep-reads-test
+  (doseq [[pattern java-reading] [["(?P<key>:task/key)" "rejects"]
+                                  ["^[[:punct:]]" "reads as other characters"]]]
+    (testing (str "given a pattern ripgrep reads and Java's regex engine " java-reading
+                  " → a repeated search finds the file the first one cached")
+      (cache/reset-state!)
+      (with-source-root
+        (fn [dir]
+          (let [args     {"pattern" pattern}
+                expected [(first-line-match reader-file key-read)]]
+            (spit-file dir reader-file key-read)
+            (is (= expected (grep-lines args)))
+            (is (contains? (:files @cache/cache-state) reader-file)
+                "the first search cached the file")
+            (is (= expected (grep-lines args)))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-without-a-pattern-test
   (testing "given no pattern → no matches, as before the cache was checked for Java patterns"

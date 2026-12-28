@@ -58,12 +58,15 @@
     (boolean (re-matches regex path))))
 
 (defn ^{:stratum 0} grep-file
-  "Search a file's content for a regex pattern.
+  "Search a file's content for a regex pattern, a line at a time as
+   ripgrep reads lines: a blank line at the end of the file is a line, and
+   the newline that ends the last line starts none.
    Returns vector of {:path :line-number :text} for matching lines."
   [path content pattern-str]
   (try
     (let [pattern (re-pattern pattern-str)
-          lines (str/split-lines content)]
+          parts   (str/split content #"\r?\n" -1)
+          lines   (cond-> parts (= "" (peek parts)) pop)]
       (->> lines
            (map-indexed (fn [idx line]
                           (when (re-find pattern line)
