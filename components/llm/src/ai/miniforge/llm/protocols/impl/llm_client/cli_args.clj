@@ -357,7 +357,9 @@
 
    The system prompt goes in `developer_instructions`, which Codex sends
    as a developer message after its own instructions. Codex exits at once
-   on a `-c` setting it does not know."
+   on a `-c` setting it does not know. On the host, a system prompt over
+   the OS's limit on one argument arrives in the prompt instead
+   (`system-prompt/call-with-system-prompt`)."
   [{:keys [prompt model system prompt-via network-access? effort]
     :or {prompt-via :stdin} :as request}]
   (let [stdin? (= prompt-via :stdin)]
