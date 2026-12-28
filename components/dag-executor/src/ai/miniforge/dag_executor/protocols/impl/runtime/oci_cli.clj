@@ -167,12 +167,19 @@
                                 (catch Object _
                                   (some-> session-dir session-files/delete-tree!)
                                   (throw+)))
+                  ;; Each rollback takes the capsule's removal, releases
+                  ;; the gateway, then deletes the directory once the
+                  ;; capsule is gone, so a directory that cannot be deleted
+                  ;; never keeps the gateway. It returns the gateway's
+                  ;; outcome, which the failure it follows keeps.
+                  rollback! (fn [capsule]
+                              (let [gateway (gateway-acquire/release! descriptor gateways container-name attempt)]
+                                (when (get-in capsule [:data :released?])
+                                  (some-> session-dir session-files/delete-tree!))
+                                gateway))
                   release-attempt! (fn []
                                      (without-interrupt
-                                      #(do (when (get-in (remove-attempt-containers descriptor attempt)
-                                                         [:data :released?])
-                                             (some-> session-dir session-files/delete-tree!))
-                                           (gateway-acquire/release! descriptor gateways container-name attempt))))
+                                      #(rollback! (remove-attempt-containers descriptor container-name attempt))))
                   create-result (if-not (result/ok? started)
                                   started
                                   (try+ (create-container descriptor
@@ -194,9 +201,7 @@
                 ;; and so its name's claim, is kept while the container is
                 ;; not gone, as in `release-environment!`.
                 (removing-unless-ok
-                 #(do (when (get-in (remove-container descriptor container-name) [:data :released?])
-                        (some-> session-dir session-files/delete-tree!))
-                      (gateway-acquire/release! descriptor gateways container-name attempt))
+                 #(rollback! (remove-container descriptor container-name))
                  (fn []
                    ;; The capsule joins its gateway's network, then bootstraps
                    ;; its workspace: clone repo into container if repo-url
@@ -232,9 +237,9 @@
                                      container-name (descriptor/kind descriptor) task-id workdir
                                      (cond-> (assoc env-config :metadata metadata)
                                        remote (assoc :repo-url (:repo-url remote))))))
-                       bootstrap-result))))
-                (do (release-attempt!)
-                    create-result))))))
+                       bootstrap-result)))
+                 gateway-acquire/merged-release)
+                (gateway-acquire/merged-release create-result (release-attempt!)))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it.
       #(when (result/ok? %)

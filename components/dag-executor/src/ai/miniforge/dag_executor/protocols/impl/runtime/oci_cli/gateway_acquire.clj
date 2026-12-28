@@ -58,8 +58,9 @@
 
 (defn ^{:stratum 0} merged-release
   "The release result of a capsule (`capsule`) whose gateway's release gave
-   `gateway`, nil when it had none. Both released: the capsule's data with
-   the gateway's evidence entry. A failed sidecar release is the result,
+   `gateway`, nil when it had none, or an acquire's failure (`capsule`)
+   with its rollback's release of the gateway. Both released: the
+   capsule's data with the gateway's evidence entry. A failed sidecar release is the result,
    its data holding the entry. A failed capsule release stays the result,
    with the gateway's outcome under `[:error :data :model-gateway]`."
   [capsule gateway]

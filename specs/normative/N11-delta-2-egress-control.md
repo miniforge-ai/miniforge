@@ -1767,10 +1767,11 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
-  UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
-  (`remove-attempt-containers`). The environment record keeps `:container-id` and `:container-name`, not the
-  launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule
-  by its name, then the gateway its acquisition recorded (`gateway-acquire/release!`). Only an acquisition with
+  UUID (`attempt-label`), and a create that fails or throws removes every container of the capsule's name with that
+  attempt's label (`remove-attempt-containers`). The environment record keeps `:container-id` and
+  `:container-name`, not the launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`)
+  stops and removes the capsule by its name, then the gateway its acquisition recorded
+  (`gateway-acquire/release!`). Only an acquisition with
   `:model-gateway/backend` creates a network or a sidecar: `gateway_sidecar.clj`'s `start!` and `release!` are the
   only callers of `create-network!` and `remove-network!` (`oci_cli/network.clj`).
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec

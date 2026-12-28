@@ -158,7 +158,7 @@
                                                  (result/ok {:launch-plan {:mounts (:mounts config)}}))
                   oci-ctr/stop-container (constantly (result/ok {}))
                   oci-ctr/remove-container (fn [_ container] (swap! removed conj container) (result/ok {:released? true}))
-                  oci-ctr/remove-attempt-containers (fn [_ attempt] (swap! attempts conj attempt) (result/ok {:released? true}))]
+                  oci-ctr/remove-attempt-containers (fn [_ _ attempt] (swap! attempts conj attempt) (result/ok {:released? true}))]
       (testing "given a create that fails or throws → its attempt's containers and its directory are removed"
         (with-redefs [oci-ctr/create-container (constantly (result/err :container-create-failed "no"))]
           (is (= :container-create-failed (get-in (acquire!) [:error :code])))
@@ -173,7 +173,7 @@
           (with-redefs [oci-ctr/create-container (fn [_ _ _ _ _ _ _ & {:keys [attempt]}]
                                                    (reset! launched attempt)
                                                    (result/err :container-create-failed "start failed"))
-                        oci-ctr/remove-attempt-containers (fn [_ attempt]
+                        oci-ctr/remove-attempt-containers (fn [_ _ attempt]
                                                             (reset! cleaned attempt)
                                                             (result/ok {:released? false}))]
             (is (= :container-create-failed (get-in (acquire!) [:error :code])))
@@ -186,7 +186,7 @@
           (with-redefs [oci-ctr/create-container (fn [& _]
                                                    (.interrupt (Thread/currentThread))
                                                    (result/err :container-create-failed "interrupted"))
-                        oci-ctr/remove-attempt-containers (fn [_ _]
+                        oci-ctr/remove-attempt-containers (fn [_ _ _]
                                                             (reset! cleanup-interrupted
                                                                     (.isInterrupted (Thread/currentThread)))
                                                             (result/ok {:released? true}))]
