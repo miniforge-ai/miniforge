@@ -53,9 +53,10 @@
   start. So `split-by-base` counts the lines as a new
   `finding/failure-key` reads them: without the directory of the line's
   own run, and without any UUID. The directory is left out as the run
-  was given it and, for a run on the host, as its real path: a program
-  told where it runs gets the path with relative parts and symbolic
-  links resolved. Nothing else is left out.
+  was given it, without a `/` at its end, and, for a run on the host, as
+  its real path: a program told where it runs gets the path with
+  relative parts and symbolic links resolved. A relative name and the
+  root are never taken out. Nothing else is left out.
 
   Two failures that print different lines need not share a cause. The
   change may break the linter's configuration on a host where the base

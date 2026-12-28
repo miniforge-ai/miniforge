@@ -213,6 +213,11 @@
         original #(assoc failed-run :out (task-failure % "0b6f8a1e-3c2d-4e5f-9a7b-1c2d3e4f5a6b"))]
     (testing "given failures that differ only in each run's directory and UUID → unfinished"
       (is (seq (:check/unfinished (first (:entries (compare-runs head (original base-tree))))))))
+    (testing "given a checkout named with a `/` at its end → unfinished"
+      (is (seq (:check/unfinished (first (:entries (compare-runs head (original base-tree) :checkout (str head-dir "/"))))))))
+    (testing "given a checkout at the root, whose run prints paths from there → unfinished"
+      (let [at-root (assoc failed-run :out (task-failure "" "6d458d64-97ee-4b84-aae5-7a31a715d1df"))]
+        (is (seq (:check/unfinished (first (:entries (compare-runs at-root (original base-tree) :checkout "/"))))))))
     (testing "given a base failure in a task file elsewhere in its tree → the plain error"
       (is (= [(plain-error head)]
              (:entries (compare-runs head (original (str base-tree "/vendor")))))))))

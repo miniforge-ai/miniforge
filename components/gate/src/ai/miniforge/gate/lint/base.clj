@@ -97,16 +97,17 @@
 
 (defn- ^{:stratum 0} run-dirs
   "The names a linter run in DIR may print for it, longest first: DIR as
-   given, and for a run on CTX's host its real path, with relative parts
-   and symbolic links resolved, which is what a program that asks where
-   it runs is told. Only a name that starts at the root is one: a
-   relative one is not what a program prints. A capsule's directory is
-   not the host's to resolve."
+   given, without a `/` at its end, and for a run on CTX's host its real
+   path, with relative parts and symbolic links resolved, which is what a
+   program that asks where it runs is told. Only a name that starts at
+   the root and is not the root is one: a relative name is not what a
+   program prints, and `/` alone is in every path. A capsule's directory
+   is not the host's to resolve."
   [ctx dir]
-  (let [given (str dir)
-        real  (when-not (get ctx :execution/execute-fn) (.getCanonicalPath (io/file given)))]
+  (let [given (str/replace (str dir) #"/+$" "")
+        real  (when-not (get ctx :execution/execute-fn) (.getCanonicalPath (io/file (str dir))))]
     (->> [given real]
-         (filter #(some-> % (str/starts-with? "/")))
+         (filter #(some->> % (re-matches #"/.+")))
          distinct
          (sort-by count >))))
 
