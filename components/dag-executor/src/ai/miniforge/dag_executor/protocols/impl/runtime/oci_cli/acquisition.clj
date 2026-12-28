@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -92,13 +93,15 @@
           (throw+))))
 
 (defn ^{:stratum 1} cleaning-up!
-  "Runs (cleanup!) after `t`, what a step of an acquire threw, and attaches
-   what it gave to `t`, which the caller then rethrows: its result
-   (`attach-outcome!`), or what it threw, suppressed. `t` stays the failure."
+  "Runs (cleanup!) after `t`, what a step of an acquire threw, and rethrows
+   through `cleanup/after-failure!`: what the cleanup throws is suppressed
+   onto the failure, an Error or an interrupt is rethrown in preference,
+   and no suppression cycle forms. The cleanup's result is attached
+   (`attach-outcome!`) to what is rethrown: `t`, or its fatal cause
+   (`cleanup/fatal-cause`), which `after-failure!` rethrows in its place."
   [^Throwable t cleanup!]
-  (try+ (attach-outcome! t (cleanup!))
-        (catch Object _
-          (.addSuppressed t (:throwable &throw-context)))))
+  (let [carrier (or (cleanup/fatal-cause t) t)]
+    (cleanup/after-failure! t #(attach-outcome! carrier (cleanup!)))))
 
 (defn- ^{:stratum 1} call-acquire-body
   [body-fn]
@@ -122,8 +125,7 @@
   [remove! f merge-removal]
   (let [r (try+ (f)
                 (catch Object _
-                  (cleaning-up! (:throwable &throw-context) #(without-interrupt remove!))
-                  (throw+)))]
+                  (cleaning-up! (:throwable &throw-context) #(without-interrupt remove!))))]
     (if (result/ok? r)
       r
       (merge-removal r (attaching-on-throw r #(without-interrupt remove!))))))

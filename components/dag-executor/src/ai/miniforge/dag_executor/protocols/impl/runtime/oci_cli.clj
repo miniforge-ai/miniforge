@@ -63,7 +63,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -184,8 +184,7 @@
                   started (try+ (gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
                                                         (gateway-acquire/image-wait-ms env-config))
                                 (catch Object _
-                                  (cleaning-up! (:throwable &throw-context) release-start!)
-                                  (throw+)))
+                                  (cleaning-up! (:throwable &throw-context) release-start!)))
                   create-result (if-not (result/ok? started)
                                   started
                                   (try+ (create-container descriptor
@@ -198,8 +197,7 @@
                                                           :attempt attempt
                                                           :execution-plan launch-plan)
                                         (catch Object _
-                                          (cleaning-up! (:throwable &throw-context) release-attempt!)
-                                          (throw+))))]
+                                          (cleaning-up! (:throwable &throw-context) release-attempt!))))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or

@@ -168,7 +168,8 @@
    Without the key: ok `{:env-config env-config}`, unchanged. With it,
    whatever its value, nil and false included: ok
    `{:env-config e :launch l}`, `e` the env-config the security gate
-   checks (`gateway-env-config`) and `l` what `start!` takes, with a new
+   checks (`gateway-env-config`), which names the agent backend prepare
+   checked under :agent-backend, and `l` what `start!` takes, with a new
    token; or the first refusal: a value that is not a backend's keyword,
    an agent backend (`launch/agent-backend`) other than it, whose CLI would
    read a credential the gateway does not serve, an executor that keeps no
@@ -203,7 +204,7 @@
       (or (first (remove result/ok? [named matched store resolved caps topo]))
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
-            (result/ok {:env-config (gateway-env-config env-config
+            (result/ok {:env-config (gateway-env-config (assoc env-config :agent-backend agent)
                                                         {:resolved (:data resolved) :sidecar sidecar :token token}
                                                         process-env)
                         :launch     {:attempt        attempt

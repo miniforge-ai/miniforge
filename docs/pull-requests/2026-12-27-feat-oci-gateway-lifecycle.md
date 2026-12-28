@@ -41,7 +41,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       gateway's (`:gateway/backend-mismatch`, naming both backends), an executor with no gateway records
       (`:egress/gateway-unrecorded`), `gateway/resolve-gateway`'s, the profile's
       capabilities, then its topology. On success, the env-config the security gate checks and what `start!` takes,
-      with a new token (§5.8.3 item 1). Without the key, the env-config unchanged.
+      with a new token (§5.8.3 item 1). The env-config names the agent backend `prepare` checked under
+      `:agent-backend`, so the gate and the launch plan use that backend. Without the key, the env-config unchanged.
    2. `gateway-env-config`: the keys `launch/build-launch-plan` reads (#3331): the credential names, the capsule's
       gateway URL and token, the sidecar's name for `NO_PROXY`, the runtime's own `NO_PROXY`, and the provider
       variables. Its `:env` loses every credential name the backend reads, so the env-config that the gate,
@@ -77,9 +78,11 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    attempt label, so a failed create's rollback leaves the sidecar, which carries the same label, to its own release.
 5. `oci-cli/acquisition`: `removing-unless-ok` takes `merge-removal`, which joins the cleanup's result to the failure
    it follows. A throw keeps what it would replace: `attach-outcome!` adds a result to the throw as a suppressed
-   ex-info, `attaching-on-throw` adds the failure or outcome in hand when a cleanup throws, and `cleaning-up!` adds
-   a cleanup's result, or what it threw, to the throw it follows. `acquire-failed-result` returns each attached
-   result under `:outcomes`. `removing-unless-ok` uses both and moves to stratum 2.
+   ex-info, `attaching-on-throw` adds the failure or outcome in hand when a cleanup throws, and `cleaning-up!` runs
+   a cleanup after a throw through `resource-cleanup`'s `after-failure!`, which suppresses the cleanup's own throw
+   onto the failure, rethrows an Error or an interrupt in preference and forms no suppression cycle. The cleanup's
+   result goes on what is rethrown. `acquire-failed-result` returns each attached result under `:outcomes`.
+   `removing-unless-ok` uses both and moves to stratum 2.
 6. `oci-cli/launch`: `agent-backend`, the agent backend `build-launch-plan` keeps credentials for, is shared with
    `prepare`.
 7. Messages `:network/attach-failed`, `:gateway/unrecorded`, `:gateway/backend-unnamed` and
@@ -135,7 +138,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    `start!` keeps, and the record a failed start leaves, returned or thrown, kept unless another holds the name; the
    networks `attach!` joins from this launch's record; which record `release!` releases and forgets;
    `merged-release`'s cases, a capsule the runtime did not remove included; a mismatched agent backend, given or
-   configured, refused by name; a credential-like string as the backend refused by its type, never copied.
+   configured, refused by name; a credential-like string as the backend refused by its type, never copied; the
+   env-config naming the agent backend `prepare` checked, which the launch plan then uses.
 2. `oci_cli_gateway_test.clj`, the executor's acquire and release, with the gate and the launch plan real and each
    runtime step faked. `gateway_fixtures.clj` holds what both files share:
    1. The order: task image, sidecar, capsule, attach, then at release the capsule, then the sidecar, with the
@@ -154,11 +158,12 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    7. A start that fails, returned or thrown, lists no capsule, releases its gateway once and deletes the session
       directory, with the release's outcome on the failure.
    8. A throw keeps the failure it replaced and the gateway's release under `:outcomes`: a returned failure, from a
-      create or an attach, whose directory delete then throws; a create that throws, whose rollback then throws; and
-      an attach that throws.
+      create or an attach, whose directory delete then throws; a create that throws, whose rollback then throws; an
+      attach that throws; a rollback that fails with an Error, which is rethrown with the create's exception
+      suppressed; and a create whose exception has an Error as its cause, which is rethrown with the outcome on it.
 3. `oci_cli_test.clj`: the rollback's listing names the attempt label and the capsule's name.
 4. `network_test.clj`: `connect!`'s argv and its failure.
-5. On this head, the 27 dag-executor namespaces this branch touches or relies on pass: 373 tests, 2140 assertions. The
+5. On this head, the 27 dag-executor namespaces this branch touches or relies on pass: 374 tests, 2150 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`) pass: 27 tests, 86 assertions. Tests that call a real runtime were not run, since they
    could build images. The slowest new test takes 30 ms. On 4fd7381ce1, eight mutants of the wiring were each caught:
@@ -169,10 +174,11 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    the gateway's release; the gateway's outcome dropped from either rollback; an attach from any record of the name, or
    by name; the key's value tested in place of its presence; the refusal of a value that names no backend dropped; the
    session mount made before the build; a failed start's record dropped, returned or thrown; and a left record replacing
-   another. On this head, eight more, for the review of 612de45e1e, are each caught: the agent backend refusal dropped;
-   a returned start failure listing capsules; a thrown start failure not releasing the gateway; the outcomes not read;
-   the create catch losing its own exception; `removing-unless-ok` not attaching its cleanup's result; the capsule's
-   data dropped from a failed sidecar release; and the refused value printed in the message.
+   another. On this head, ten more, for the review of 612de45e1e, are each caught: the agent backend refusal dropped; a
+   returned start failure listing capsules; a thrown start failure not releasing the gateway; the outcomes not read; the
+   create catch losing its own exception; `removing-unless-ok` not attaching its cleanup's result; the capsule's data
+   dropped from a failed sidecar release; the refused value printed in the message; the checked agent backend left out
+   of the env-config; and the outcome put on the wrapper when an Error cause is rethrown.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -195,7 +201,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed Copilot findings in this PR's own change.
 
-The PR is at 941 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 959 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).

@@ -172,6 +172,15 @@
       (testing (str "given no :agent-backend and a configured " configured " → the configured backend decides")
         (is (= ok? (:ok? (prepare (atom {}) (dissoc fx/governed :agent-backend) {}))))))))
 
+(deftest ^{:stratum 2} test-the-env-config-names-the-agent-backend-prepare-checked
+  (let [env-config (with-redefs [config/load-merged-config (constantly {:llm {:backend :claude}})]
+                     (get-in (prepare (atom {}) (dissoc fx/governed :agent-backend) {}) [:data :env-config]))]
+    (testing "given no :agent-backend and a configured :claude → the env-config names :claude"
+      (is (= :claude (:agent-backend env-config))))
+    (testing "given a config read after prepare that throws → the launch plan never reads it"
+      (with-redefs [config/load-merged-config (fn [] (throw (ex-info "the config was read again" {})))]
+        (is (= "sha256:abc" (:image-digest (launch/build-launch-plan "sha256:abc" env-config {}))))))))
+
 (deftest ^{:stratum 2} test-a-backend-that-is-not-a-keyword-is-named-by-its-type
   (let [given "sk-ant-api03-FAKE-BACKEND-VALUE-notarealkey0notarealkey0"
         r     (prepare (atom {}) (assoc fx/governed :model-gateway/backend given) {})]

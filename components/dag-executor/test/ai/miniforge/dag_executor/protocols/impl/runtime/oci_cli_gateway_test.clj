@@ -235,13 +235,20 @@
               "env file" []]
              ["an attach that throws"
               {#'network/connect! (fn [& _] (throw (java.io.IOException. "attach")))}
-              "attach" []]]]
+              "attach" []]
+             ["a create that throws, then a directory delete that fails with an Error"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'session-files/delete-tree! (fn [_] (throw (AssertionError. "disk")))}
+              "disk" []]
+             ["a create that throws with an Error as its cause"
+              {#'oci-ctr/create-container (fn [& _] (throw (ex-info "wrapped" {} (AssertionError. "fatal"))))}
+              "fatal" []]]]
       (let [root (session-files/root!)]
         (with-fake-runtime overrides
           (fn [_]
             (let [r (acquire! (assoc (executor) :session-root (delay root)) fx/governed)]
-              (testing (str "given " what " → the first throw's message, with the gateway's release and the failure"
-                            " it replaced")
+              (testing (str "given " what " → the rethrown failure's message, with the gateway's release and the"
+                            " failure it replaced")
                 (is (= :acquire-failed (fx/code r)))
                 (is (= message (get-in r [:error :message])))
                 (is (= [{:requests 0}] (released r)))
