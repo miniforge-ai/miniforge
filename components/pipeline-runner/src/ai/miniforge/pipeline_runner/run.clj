@@ -56,7 +56,7 @@
       (if earlier
         {:pipeline-run/recovers        (:pipeline-run/id earlier)
          :pipeline-run/record-outcomes (recovery/outcomes-after
-                                        (:pipeline-run/record-outcomes earlier) connectors dag-result outcomes)}
+                                        (:pipeline-run/record-outcomes earlier) connectors dag-result ids outcomes)}
         {:pipeline-run/record-outcomes outcomes}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag
@@ -118,7 +118,7 @@
         stage-map    (into {} (map (juxt :stage/id identity)) stages)
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
-                       (dag/create-dag-from-tasks (random-uuid) task-defs))
+                      (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)

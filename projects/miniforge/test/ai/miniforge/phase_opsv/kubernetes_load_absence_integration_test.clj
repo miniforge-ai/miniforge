@@ -29,7 +29,7 @@
 
 (defn- ^{:stratum 0} check-admission [fixture]
   (doseq [changed [(assoc-in fixture [:ctx :execution/opts :opsv/recovery-plan-admission
-                                     :recovery/approved-plan-hashes] #{})
+                                      :recovery/approved-plan-hashes] #{})
                    (assoc-in fixture [:request :ownership/runtime :provider :kubernetes/context] "foreign-context")
                    (assoc-in fixture [:request :approved?] true)
                    (assoc-in fixture [:request :recovery/artifact-ref] (random-uuid))]]

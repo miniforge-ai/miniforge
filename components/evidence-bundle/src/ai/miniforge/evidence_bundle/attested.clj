@@ -18,7 +18,7 @@
   (and (uuid? bundle-id) (= bundle-id (:evidence-bundle/id bundle))
        (= (:workflow/id expected) (:evidence-bundle/workflow-id bundle))
        (not-any? #(contains? bundle %) [:workflow/attempt-id :authority/fence-generation
-                                         :evidence/runtime-class :evidence/signature])))
+                                        :evidence/runtime-class :evidence/signature])))
 
 (defn- ^{:stratum 0} linked? [{:keys [verify-links?]} bundle]
   (and (fn? verify-links?) (true? (verify-links? bundle))))

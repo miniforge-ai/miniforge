@@ -44,10 +44,10 @@
 (defn- ^{:stratum 1} environment []
   (let [uid (handle/environment-uid fx/cluster-uid fx/uid)
         request (assoc fx/request :environment/contract-version env/contract-version
-                                  :environment/principal-id (random-uuid)
-                                  :environment/expires-at (java.time.Instant/now)
-                                  :environment/template-hash (format "%064x" 1)
-                                  :environment/policy-hash (format "%064x" 2))]
+                       :environment/principal-id (random-uuid)
+                       :environment/expires-at (java.time.Instant/now)
+                       :environment/template-hash (format "%064x" 1)
+                       :environment/policy-hash (format "%064x" 2))]
     {:environment/uid uid :environment/namespace fx/namespace-name
      :environment/workload-uid pod-uid :environment/request request
      :environment/lease {:lease/generation fx/generation :lease/environment-uid uid

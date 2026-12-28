@@ -20,8 +20,8 @@
 
 (defn ^{:stratum 1} readiness! [runtime input]
   (anomaly/let-ok [ctx (context/current! runtime)
-                  reference (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                  admitted (admission/admit! ctx (:recovery/input input))]
+                   reference (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
+                   admitted (admission/admit! ctx (:recovery/input input))]
     (if (and (allowing? (:recovery/plan-decision-envelope admitted))
              (= (:recovery/hash reference) (:recovery/hash admitted)))
       (readiness/admitted ctx (:recovery/plan-decision-envelope admitted) reference)

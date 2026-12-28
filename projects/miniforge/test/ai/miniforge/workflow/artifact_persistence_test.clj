@@ -107,8 +107,8 @@
     ;; Create context WITHOUT execution environment — verify should throw
     (let [ctx {:execution/id (random-uuid)
                :execution/input {:description "Test"
-                                :title "Test"
-                                :intent "testing"}
+                                 :title "Test"
+                                 :intent "testing"}
                :execution/metrics {:tokens 0 :duration-ms 0}
                :execution/phase-results {}
                :phase-config {:phase :verify}}
@@ -222,24 +222,24 @@
         ;; Execute plan phase
         plan-ctx {:execution/id (random-uuid)
                   :execution/input {:description "Test feature"
-                                   :title "Add feature"
-                                   :intent "testing"}
+                                    :title "Add feature"
+                                    :intent "testing"}
                   :execution/metrics {:tokens 0 :duration-ms 0}
                   :execution/phase-results {}
                   :execution/worktree-path *test-worktree-path*
                   :execution/environment-id "test-env-001"}
-        
+
         plan-interceptor (phase/get-phase-interceptor {:phase :plan})
         plan-result-ctx (-> plan-ctx
-                           (assoc :phase-config {:phase :plan})
-                           ((:enter plan-interceptor))
-                           ((:leave plan-interceptor)))
-        
+                            (assoc :phase-config {:phase :plan})
+                            ((:enter plan-interceptor))
+                            ((:leave plan-interceptor)))
+
         ;; Store plan result
-        plan-result-ctx (assoc-in plan-result-ctx 
-                                 [:execution/phase-results :plan]
-                                 (:phase plan-result-ctx))
-        
+        plan-result-ctx (assoc-in plan-result-ctx
+                                  [:execution/phase-results :plan]
+                                  (:phase plan-result-ctx))
+
         ;; Execute implement phase
         ;; In the environment model, the agent writes files directly to the worktree.
         ;; Simulate this by writing mock files before returning the response.
@@ -253,36 +253,36 @@
                                   (spit f content)))))
         impl-result-ctx (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                                       agent/invoke (or implement-agent-fn
-                                                      (fn [_ _ _]
-                                                        (write-mock-files!)
-                                                        (response/success mock-code-artifact
-                                                                        {:tokens 100 :duration-ms 500})))]
-                         (-> impl-ctx
-                             ((:enter impl-interceptor))
-                             ((:leave impl-interceptor))))
-        
+                                                       (fn [_ _ _]
+                                                         (write-mock-files!)
+                                                         (response/success mock-code-artifact
+                                                                           {:tokens 100 :duration-ms 500})))]
+                          (-> impl-ctx
+                              ((:enter impl-interceptor))
+                              ((:leave impl-interceptor))))
+
         ;; Store implement result
         impl-result-ctx (assoc-in impl-result-ctx
-                                 [:execution/phase-results :implement]
-                                 (:phase impl-result-ctx))
-        
+                                  [:execution/phase-results :implement]
+                                  (:phase impl-result-ctx))
+
         ;; Execute verify phase (optional)
         verify-result-ctx (when verify-agent-fn
-                           (let [verify-ctx (assoc impl-result-ctx :phase-config {:phase :verify})
-                                 verify-interceptor (phase/get-phase-interceptor {:phase :verify})]
-                             (with-redefs [agent/create-tester (fn [_] {:type :mock-tester})
-                                          agent/invoke verify-agent-fn]
-                               (-> verify-ctx
-                                   ((:enter verify-interceptor))
-                                   ((:leave verify-interceptor))))))
-        
+                            (let [verify-ctx (assoc impl-result-ctx :phase-config {:phase :verify})
+                                  verify-interceptor (phase/get-phase-interceptor {:phase :verify})]
+                              (with-redefs [agent/create-tester (fn [_] {:type :mock-tester})
+                                            agent/invoke verify-agent-fn]
+                                (-> verify-ctx
+                                    ((:enter verify-interceptor))
+                                    ((:leave verify-interceptor))))))
+
         ;; Execute release phase
         release-ctx (or verify-result-ctx impl-result-ctx)
-        release-ctx (assoc release-ctx 
-                          :phase-config {:phase :release}
-                          :worktree-path *test-worktree-path*)
+        release-ctx (assoc release-ctx
+                           :phase-config {:phase :release}
+                           :worktree-path *test-worktree-path*)
         release-interceptor (phase/get-phase-interceptor {:phase :release})]
-    
+
     (if release-opts
       ;; Custom release executor for testing
       ;; The stub stands in for prepare-release; leave-release then
@@ -308,72 +308,72 @@
   (testing "Complete workflow writes files to filesystem"
     (with-redefs [agent/create-planner (fn [_] {:type :mock-planner})
                   agent/invoke (fn [agent _ _]
-                                (if (= :mock-planner (:type agent))
-                                  (response/success mock-plan-result {:tokens 50 :duration-ms 200})
-                                  (response/success {:result :ok} {:tokens 0 :duration-ms 0})))]
-      
+                                 (if (= :mock-planner (:type agent))
+                                   (response/success mock-plan-result {:tokens 50 :duration-ms 200})
+                                   (response/success {:result :ok} {:tokens 0 :duration-ms 0})))]
+
       (let [initial-file-count (count-files-in-worktree)
-            
+
             ;; Execute full pipeline with direct file writing (no git staging)
             result-ctx (execute-phase-pipeline
-                       {:release-opts
-                        {:executor
-                         (fn [workflow-state exec-context _opts]
-                           (let [worktree (:worktree-path exec-context)
-                                 code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
-                                 files (mapcat :code/files code-artifacts)]
-                             (doseq [{:keys [path content]} files]
-                               (let [file (io/file worktree path)]
-                                 (io/make-parents file)
-                                 (spit file content)))
-                             {:success? true
-                              :artifacts [{:artifact/id (random-uuid)
-                                         :artifact/type :release
-                                         :artifact/content {:files-written (count files)
-                                                          :branch "test-branch"
-                                                          :commit-sha "abc123"}}]
-                              :metrics {:files-written (count files)}}))}})
-            
+                        {:release-opts
+                         {:executor
+                          (fn [workflow-state exec-context _opts]
+                            (let [worktree (:worktree-path exec-context)
+                                  code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
+                                  files (mapcat :code/files code-artifacts)]
+                              (doseq [{:keys [path content]} files]
+                                (let [file (io/file worktree path)]
+                                  (io/make-parents file)
+                                  (spit file content)))
+                              {:success? true
+                               :artifacts [{:artifact/id (random-uuid)
+                                            :artifact/type :release
+                                            :artifact/content {:files-written (count files)
+                                                               :branch "test-branch"
+                                                               :commit-sha "abc123"}}]
+                               :metrics {:files-written (count files)}}))}})
+
             final-file-count (count-files-in-worktree)]
-        
+
         ;; Verify files were written
         (is (> final-file-count initial-file-count)
             "Files should have been written to disk")
-        
+
         (is (file-exists-in-worktree? "src/feature.clj")
             "Source file should exist on filesystem")
-        
+
         (is (file-exists-in-worktree? "test/feature_test.clj")
             "Test file should exist on filesystem")
-        
+
         ;; Verify file contents
         (let [feature-content (read-worktree-file "src/feature.clj")]
           (is (some? feature-content)
               "Should be able to read written file")
           (is (str/includes? feature-content "new-feature")
               "File should contain expected content"))
-        
+
         ;; Verify phase completed successfully
         (is (= :completed (get-in result-ctx [:phase :status]))
             "Release phase should complete")
-        
+
         (is (= :success (get-in result-ctx [:phase :result :status]))
             "Release result should be success")))))
 
 (deftest ^{:stratum 2} test-release-fails-with-zero-files-written
   (testing "Release phase detects failure when release executor returns error"
     (let [result-ctx (execute-phase-pipeline
-                     {:release-opts
-                      {:executor
-                       (fn [workflow-state _exec-context _opts]
+                      {:release-opts
+                       {:executor
+                        (fn [workflow-state _exec-context _opts]
                          ;; Mock executor that reports failure
-                         (let [artifacts (:workflow/artifacts workflow-state)
-                               code-artifact (first artifacts)
-                               file-count (count (get-in code-artifact [:artifact/content :code/files]))]
-                           {:success? false
-                            :errors [{:type :persistence-failure
-                                     :message (str "Failed to write " file-count " files from artifact")}]
-                            :metrics {:files-written 0}}))}})]
+                          (let [artifacts (:workflow/artifacts workflow-state)
+                                code-artifact (first artifacts)
+                                file-count (count (get-in code-artifact [:artifact/content :code/files]))]
+                            {:success? false
+                             :errors [{:type :persistence-failure
+                                       :message (str "Failed to write " file-count " files from artifact")}]
+                             :metrics {:files-written 0}}))}})]
 
       ;; Release phase should detect executor failure
       (is (= :failed (get-in result-ctx [:phase :status]))
@@ -423,22 +423,22 @@
 (deftest ^{:stratum 2} test-artifact-content-verification
   (testing "Files written to disk have correct content"
     (let [_result-ctx (execute-phase-pipeline
-                      {:release-opts
-                       {:executor
-                        (fn [workflow-state exec-context _opts]
+                       {:release-opts
+                        {:executor
+                         (fn [workflow-state exec-context _opts]
                           ;; Direct file writing (no git staging)
-                          (let [worktree (:worktree-path exec-context)
-                                code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
-                                files (mapcat :code/files code-artifacts)]
-                            (doseq [{:keys [path content]} files]
-                              (let [file (io/file worktree path)]
-                                (io/make-parents file)
-                                (spit file content)))
-                            {:success? true
-                             :artifacts [{:artifact/id (random-uuid)
-                                        :artifact/type :release
-                                        :artifact/content {:files-written (count files)}}]
-                             :metrics {:files-written (count files)}}))}})
+                           (let [worktree (:worktree-path exec-context)
+                                 code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
+                                 files (mapcat :code/files code-artifacts)]
+                             (doseq [{:keys [path content]} files]
+                               (let [file (io/file worktree path)]
+                                 (io/make-parents file)
+                                 (spit file content)))
+                             {:success? true
+                              :artifacts [{:artifact/id (random-uuid)
+                                           :artifact/type :release
+                                           :artifact/content {:files-written (count files)}}]
+                              :metrics {:files-written (count files)}}))}})
           feature-content (read-worktree-file "src/feature.clj")
           test-content (read-worktree-file "test/feature_test.clj")]
 

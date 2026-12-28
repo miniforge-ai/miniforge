@@ -27,7 +27,7 @@
         other (qualification/qualify! alternate)]
     (is (= :created (:record/status (durability/operate-record! handle (record/request :reserve) fixture/budget))))
     (is (= :created (:record/status (durability/operate-record! other
-                                    (record/request :reserve {:record/content (record/content record/replacement)}) fixture/budget))))
+                                                                (record/request :reserve {:record/content (record/content record/replacement)}) fixture/budget))))
     {:race/root root
      :race/alternate alternate
      :race/retained retained

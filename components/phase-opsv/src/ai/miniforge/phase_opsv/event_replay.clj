@@ -49,7 +49,7 @@
     (let [digest (artifact/content-digest
                   (dissoc event :event/id :event/timestamp :event/sequence-number))]
       (if (anomaly/anomaly? digest) digest
-        (assoc event :event/id (UUID/nameUUIDFromBytes (.getBytes ^String digest StandardCharsets/UTF_8)))))))
+          (assoc event :event/id (UUID/nameUUIDFromBytes (.getBytes ^String digest StandardCharsets/UTF_8)))))))
 
 (defn ^{:stratum 2} publish! [ctx stream event]
   ;; Current publication owns indexed deduplication and retains the original receipt.

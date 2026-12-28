@@ -16,7 +16,7 @@
     (is (not (anomaly/anomaly? result)))
     (is (= (:runtime/target (fixtures/declaration)) (:runtime/target result)))
     (is (= [fixtures/namespace-path fixtures/deployment-path fixtures/replica-sets-path fixtures/pods-path
-             fixtures/namespace-path fixtures/deployment-path]
+            fixtures/namespace-path fixtures/deployment-path]
            (mapv wire/path calls)))
     (is (every? #(= :get (:method %)) calls))
     (is (= {:limit 998} (:query-params (nth calls 2))))
@@ -43,14 +43,14 @@
 
 (deftest ^{:stratum 0} recreated-root-identities-stop-before-namespace-inventory-reads-test
   (doseq [[path expected-calls] [[[fixtures/namespace-path "metadata" "uid"] 1]
-                                [[fixtures/deployment-path "metadata" "uid"] 2]]]
+                                 [[fixtures/deployment-path "metadata" "uid"] 2]]]
     (let [[result calls] (fixtures/capture! (assoc-in (fixtures/routes) path "recreated-uid") {})]
       (is (= :conflict (:anomaly/type result)))
       (is (= expected-calls (count calls))))))
 
 (deftest ^{:stratum 0} missing-required-roots-retain-typed-absence-and-requested-identity-before-any-inventory-lists-test
   (doseq [[path expected-calls] [[fixtures/namespace-path 1]
-                               [fixtures/deployment-path 2]]]
+                                 [fixtures/deployment-path 2]]]
     (let [routes (dissoc (fixtures/routes) path)
           [result calls] (fixtures/capture! routes {})
           resource (get (fixtures/routes) path)
@@ -122,7 +122,7 @@
   (let [routes (fixtures/routes)
         reference (fixtures/non-controller-rbac-reference)]
     (doseq [[path result-key] [[fixtures/replica-sets-path :kubernetes/replica-set-inventory]
-                              [fixtures/pods-path :kubernetes/pod-inventory]]]
+                               [fixtures/pods-path :kubernetes/pod-inventory]]]
       (let [changed (update-in routes [path "items" 0 "metadata" "ownerReferences"] conj reference)
             [result] (fixtures/capture! changed {})]
         (is (not (anomaly/anomaly? result)))

@@ -184,12 +184,14 @@ The finished run lists one outcome per record under
 | Key | Values |
 |-----|--------|
 | `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
-| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids` and the names of their stages under `:rule/stages`; `:unchecked` when none ran on it |
+| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids` and the same rules by the name of their validate stage under `:rule/stages`; `:unchecked` when none ran on it |
 | `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
 
-Deliveries are listed by stage name, so with a declaration each publish stage
-needs a name of its own. A pipeline in which two share one is refused, and a
-stage that spawns a publish stage with a taken name fails.
+Deliveries are listed by publish stage name and rejections by validate stage
+name, so with a declaration each publish stage needs a name that no other
+publish stage has, and each validate stage one that no other validate stage
+has. A pipeline in which two share one is refused, and a stage that spawns a
+stage with a taken name fails.
 
 When a stage's spawn function fails, the records it read are `:failed`. So are
 those that a stage produced beside a record without an id. The record without

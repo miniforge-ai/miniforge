@@ -35,18 +35,28 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} run-environment-option-keys
+  "The run's options (`:execution/opts`) a DAG task's sub-workflow takes as
+   its own, so it acquires its environment the way the run acquired its
+   own: the execution mode, the executor and runtime config that
+   `acquire-execution-environment!` builds the executor from, and the
+   repository URL a governed task's capsule clones its workspace from."
+  [:execution-mode :executor-config :runtime-config :repo-url])
+
 (defn- ^{:stratum 0} merge-parents
   "merge-parent-branches! for a multi-parent task, unless the run is
    stopped. The merge runs before the task's sub-workflow, so the run's
    cancel is bound here for the resolution agent's LLM calls
-   (`llm/call-with-cancel-signal`). Git steps run to their end. A merge
-   that ends under a stopped run is the task's stop: the cancel may have
-   cut its resolution short."
+   (`llm/call-with-cancel-signal`), and the run's deadline, when it has
+   one, for its git steps (`merge-git/*deadline-ms*`). A stop does not
+   end a git step. A merge that ends under a stopped run is the task's
+   stop: the cancel may have cut its resolution short."
   [context task-def]
   (let [control-state (:control-state context)
         stopped #(when (stop-signal/stopped? control-state)
@@ -54,7 +64,8 @@
     (or (stopped)
         (let [merged (llm/call-with-cancel-signal
                       #(stop-signal/stopped? control-state)
-                      #(dag-merge/merge-parent-branches! context task-def))]
+                      #(binding [merge-git/*deadline-ms* (get-in context [:execution/time-limit :deadline-ms])]
+                         (dag-merge/merge-parent-branches! context task-def)))]
           (if-let [stop (stopped)]
             ;; The merge's own failure, if any, is kept for the operator.
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
@@ -201,7 +212,9 @@
    the task runs through release and opens its PR after a cancel.
 
    Carries the run's `:dag/test-run-slots` the same way, so every task's
-   verify phase draws from the one limit on concurrent test runs.
+   verify phase draws from the one limit on concurrent test runs, and its
+   `:execution/time-limit` as `:run-time-limit`, so every task's run stops
+   at the parent's deadline.
 
    Carries the run's `:policy-packs` when it has the key, empty or not: the
    run can skip its own verify and review because the tasks' gates ran, so
@@ -237,7 +250,12 @@
    via run-pipeline's acquire-execution-environment!. This prevents:
    - Concurrent sub-workflows from writing to the same directory
    - Stale/broken files from previous runs polluting the release commit
-   - Pre-commit hooks picking up unrelated changes from sibling tasks"
+   - Pre-commit hooks picking up unrelated changes from sibling tasks
+   It does pass the run's `run-environment-option-keys`, so that
+   environment is of the run's execution mode and runtime config, and a
+   governed task's capsule clones the run's repository. A run whose opts
+   carry no `:repo-url` cloned from its input's
+   (`runner-preparation/acquire-environment`), so its task takes that one."
   ([context]
    (task-sub-opts context nil))
   ([context task-def]
@@ -269,11 +287,14 @@
          ;; phase keeps its default-branch behavior (no forced override/fetch).
          pr-base-branch (when task-def (resolve-task-pr-base-branch context task-def))
          repo-path (get-in context [:execution/opts :repo-path])
+         input-repo-url (when-not (contains? (:execution/opts context) :repo-url)
+                          (get-in context [:execution/input :repo-url]))
          merge-anomaly (when (merge-anomaly/merge-error? base-result) base-result)
-         base-opts {:disable-dag-execution true
-                    :skip-lifecycle-events true
-                    :quiet (boolean (get-in context [:execution/opts :quiet]))
-                    :create-pr? (run-opens-prs? context)}]
+         base-opts (merge (select-keys (:execution/opts context) run-environment-option-keys)
+                          {:disable-dag-execution true
+                           :skip-lifecycle-events true
+                           :quiet (boolean (get-in context [:execution/opts :quiet]))
+                           :create-pr? (run-opens-prs? context)})]
      (cond-> base-opts
        ;; Child runs checkpoint under the parent's root, not whatever the
        ;; merged config resolves in the child process — one run tree, one
@@ -287,9 +308,13 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
+       ;; The task's run inherits the parent's deadline (N11 §2.2), so it
+       ;; and any capsule it acquires stop no later than the parent.
+       (:execution/time-limit context) (assoc :run-time-limit (:execution/time-limit context))
        (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
        ;; Without it the task's worktree is cut from the process's working directory.
        repo-path       (assoc :repo-path repo-path)
+       input-repo-url  (assoc :repo-url input-repo-url)
        resolved-branch (assoc :branch resolved-branch)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))

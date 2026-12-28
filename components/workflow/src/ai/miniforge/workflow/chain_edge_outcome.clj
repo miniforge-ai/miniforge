@@ -36,11 +36,11 @@
 (defn ^{:stratum 1} completed! [opts edge report]
   (let [started (.getTime ^java.util.Date (:edge/started-at edge))
         completed (record/completed edge (:bindings report) (java.util.Date. (clock/now-ms))
-                                     (clock/elapsed-since started))
+                                    (clock/elapsed-since started))
         receipt (publication/completed! opts completed)]
     (if (outcome/failure-value? receipt)
       (publication-failure (failed-record completed (messages/t :chain/edge-completion-publication-failed))
-                            receipt (:bindings report))
+                           receipt (:bindings report))
       (assoc report :edges [completed]))))
 
 (comment

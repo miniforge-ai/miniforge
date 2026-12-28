@@ -158,8 +158,8 @@
    (let [current-phase (:execution/current-phase state)
          ;; Ensure workflow is running when transitioning phases
          state-with-status (if (= :pending (:execution/status state))
-                            (transition-status! state :start)
-                            state)]
+                             (transition-status! state :start)
+                             state)]
      (-> state-with-status
          (assoc :execution/current-phase phase-id)
          (record-phase-transition current-phase phase-id reason)))))
@@ -202,8 +202,8 @@
   [state]
   (let [;; Ensure workflow is running before completing
         state-with-running (if (= :pending (:execution/status state))
-                            (transition-status! state :start)
-                            state)]
+                             (transition-status! state :start)
+                             state)]
     (-> state-with-running
         (transition-status! :complete)
         (assoc :execution/completed-at (System/currentTimeMillis)))))
@@ -226,8 +226,8 @@
                     error)
         ;; Ensure workflow is running before failing
         state-with-running (if (= :pending (:execution/status state))
-                            (transition-status! state :start)
-                            state)]
+                             (transition-status! state :start)
+                             state)]
     (-> state-with-running
         (transition-status! :fail)
         (update :execution/errors conj error-map)

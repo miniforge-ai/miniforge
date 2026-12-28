@@ -186,9 +186,9 @@
         deployment (controller {"replicas" 2 "template" {"spec" spec}})
         unknown (kube/kube-resource "Other" (get pod "metadata") {"spec" {"arbitrary" "opaque-native-value"}})
         prepared (phase/prepare-kubernetes-reporting
-                   {:controller deployment
-                    :semantic {:kubernetes/pod-spec spec}
-                    :unknown unknown})]
+                  {:controller deployment
+                   :semantic {:kubernetes/pod-spec spec}
+                   :unknown unknown})]
     (is (evidence/valid-protected-artifact-content? prepared))
     (is (not (.contains (pr-str prepared) "opaque-native-value")))
     (is (= 2 (get-in prepared [:artifact/content :kubernetes/reporting :controller "spec" "replicas"])))

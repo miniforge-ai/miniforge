@@ -87,21 +87,21 @@
   [remaining-ms judge-fn]
   (let [call (future (judge-fn))]
     (try+
-     (let [result (deref call (max 0 remaining-ms) ::deadline)]
-       (when (= ::deadline result) (future-cancel call))
-       result)
-     (catch InterruptedException e
-       (future-cancel call)
-       (throw e))
-     (catch Object _
+      (let [result (deref call (max 0 remaining-ms) ::deadline)]
+        (when (= ::deadline result) (future-cancel call))
+        result)
+      (catch InterruptedException e
+        (future-cancel call)
+        (throw e))
+      (catch Object _
        ;; deref wraps what judge-fn threw in an ExecutionException, and try+
        ;; shows an ex-info inside one as its data: read the cause off it.
-       (let [thrown (:throwable &throw-context)
-             cause  (when (instance? java.util.concurrent.ExecutionException thrown)
-                      (.getCause ^Throwable thrown))]
-         (if (and (instance? Exception cause) (not (instance? InterruptedException cause)))
-           {::failed (or (ex-message cause) (.getName (class cause)))}
-           (throw (or cause thrown))))))))
+        (let [thrown (:throwable &throw-context)
+              cause  (when (instance? java.util.concurrent.ExecutionException thrown)
+                       (.getCause ^Throwable thrown))]
+          (if (and (instance? Exception cause) (not (instance? InterruptedException cause)))
+            {::failed (or (ex-message cause) (.getName (class cause)))}
+            (throw (or cause thrown))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

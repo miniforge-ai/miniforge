@@ -39,44 +39,44 @@
   ;; §2.6); a resolution is a terminal outcome and renders as one.
   (let [problem? (= type "problem")]
     (str/join "\n"
-      (concat
-        [(msg/t :render/landing-line
-                {:horizon (if problem?
-                            (or horizon (msg/t :render/unknown-horizon))
-                            (msg/t :render/resolution-tag))
-                 :id id :title title :confidence confidence})]
-        (when (seq escalations)
-          [(msg/t :render/escalation-line {:scars (str/join ", " escalations)})])
-        (for [{scar-id :id :keys [date cost cost-horizon]} scars]
-          (msg/t :render/scar-line
-                 {:id scar-id :date date :cost cost
-                  :cost-horizon (if cost-horizon
-                                  (msg/t :render/scar-cost-horizon {:value cost-horizon})
-                                  "")}))
-        (when (and problem? (empty? scars))
-          [(msg/t :render/unanchored-line)])
-        (map #(msg/t :render/open-line {:text %}) open)))))
+              (concat
+               [(msg/t :render/landing-line
+                       {:horizon (if problem?
+                                   (or horizon (msg/t :render/unknown-horizon))
+                                   (msg/t :render/resolution-tag))
+                        :id id :title title :confidence confidence})]
+               (when (seq escalations)
+                 [(msg/t :render/escalation-line {:scars (str/join ", " escalations)})])
+               (for [{scar-id :id :keys [date cost cost-horizon]} scars]
+                 (msg/t :render/scar-line
+                        {:id scar-id :date date :cost cost
+                         :cost-horizon (if cost-horizon
+                                         (msg/t :render/scar-cost-horizon {:value cost-horizon})
+                                         "")}))
+               (when (and problem? (empty? scars))
+                 [(msg/t :render/unanchored-line)])
+               (map #(msg/t :render/open-line {:text %}) open)))))
 
 (defn- ^{:stratum 0} render-coverage
   [{:keys [landing-count unanchored-count horizon-mix
            no-strategic-coverage? newest-scar-date] :as coverage}]
   (str/join "\n"
-    (concat
+            (concat
       ;; horizon mix rendered in the §7.6.1 order, not map order
-      [(msg/t :render/coverage-line
-              {:landing-count landing-count
-               :unanchored-count unanchored-count
-               :newest-scar-date (or newest-scar-date (msg/t :render/no-newest-scar))
-               :horizon-mix (str/join " · "
-                                     (for [h ["strategic" "operational" "tactical"]
-                                           :let [n (get horizon-mix h)]
-                                           :when n]
-                                       (str h " " n)))
+             [(msg/t :render/coverage-line
+                     {:landing-count landing-count
+                      :unanchored-count unanchored-count
+                      :newest-scar-date (or newest-scar-date (msg/t :render/no-newest-scar))
+                      :horizon-mix (str/join " · "
+                                             (for [h ["strategic" "operational" "tactical"]
+                                                   :let [n (get horizon-mix h)]
+                                                   :when n]
+                                               (str h " " n)))
                ;; a coverage map with no retirement slot predates the §7.7
                ;; telemetry and IS the untriggerable era — same report
-               :retirement (name (get coverage :retirement :untriggerable))})]
-      (when no-strategic-coverage?
-        [(msg/t :render/no-strategic-coverage)]))))
+                      :retirement (name (get coverage :retirement :untriggerable))})]
+             (when no-strategic-coverage?
+               [(msg/t :render/no-strategic-coverage)]))))
 
 (defn- ^{:stratum 0} render-peg
   "One presented peg: id, the question, and the answer vocabulary. The
@@ -91,17 +91,17 @@
 
 (defn ^{:stratum 0} render-anomaly [{:codex/keys [anomaly reason available matches]}]
   (str/join "\n"
-    (concat
-      [(msg/t :render/anomaly-line {:anomaly (name anomaly)})
-       reason]
-      (when (seq available)
-        (cons (msg/t :render/available-header)
-              (map (fn [[id title]] (msg/t :render/situation-item {:id id :title title}))
-                   available)))
-      (when (seq matches)
-        (cons (msg/t :render/ambiguous-header)
-              (map (fn [[id title]] (msg/t :render/situation-item {:id id :title title}))
-                   matches))))))
+            (concat
+             [(msg/t :render/anomaly-line {:anomaly (name anomaly)})
+              reason]
+             (when (seq available)
+               (cons (msg/t :render/available-header)
+                     (map (fn [[id title]] (msg/t :render/situation-item {:id id :title title}))
+                          available)))
+             (when (seq matches)
+               (cons (msg/t :render/ambiguous-header)
+                     (map (fn [[id title]] (msg/t :render/situation-item {:id id :title title}))
+                          matches))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -109,16 +109,16 @@
   (if (:codex/anomaly resp)
     (render-anomaly resp)
     (str/join "\n"
-      (concat
-        [(msg/t :render/situation-line {:id (:situation resp)
-                                        :title (:situation-title resp)})
-         (render-coverage (:coverage resp))
-         ""
-         (msg/t :render/landings-header)]
-        (map render-landing (:landings resp))
+              (concat
+               [(msg/t :render/situation-line {:id (:situation resp)
+                                               :title (:situation-title resp)})
+                (render-coverage (:coverage resp))
+                ""
+                (msg/t :render/landings-header)]
+               (map render-landing (:landings resp))
         ;; Pegs render AFTER the landings: the §7.7 answer channel needs
         ;; the questions in front of the consumer, and an answer given
         ;; after reading the landings is an informed one.
-        (when (seq (:pegs resp))
-          (cons (str "\n" (msg/t :render/pegs-header))
-                (map render-peg (:pegs resp))))))))
+               (when (seq (:pegs resp))
+                 (cons (str "\n" (msg/t :render/pegs-header))
+                       (map render-peg (:pegs resp))))))))

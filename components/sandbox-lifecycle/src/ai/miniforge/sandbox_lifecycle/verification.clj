@@ -44,9 +44,9 @@
                         "checkId" "orders-local-v1" "status" (name (:status proof))}
                      7 {"from" "verifying" "to" result "revision" 5 "attemptRef" (str attempt)})))
 
-(defn- ^{:stratum 0} view [{:keys [result target]} position stamps]
+(defn- ^{:stratum 0} view [{:keys [result target]} position stamps requested]
   (let [index (if (= 6 position) 4 (dec position))]
-    {:action "create" :environmentId target :requestedAt (first stamps) :changedAt (get stamps index)
+    {:action "create" :environmentId target :requestedAt requested :changedAt (get stamps index)
      :state (case position 4 "seeding" (5 6) "verifying" 7 result)}))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -61,7 +61,7 @@
   (let [high (count events)]
     (and (settlement/acquired? scope facts attempt receipt (:requestedAt projection) events)
          (every? (fn [i] (= (get events i) (event check (inc i) (get stamps i)))) (range 4 high))
-         (= projection (view check high stamps)))))
+         (= projection (view check high stamps (get-in events [0 "occurredAt"]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -82,7 +82,7 @@
                     (consistent? check (:projection entry) events stamps))
            (let [times (conj stamps (str now))
                  item (event check position (get times (dec position)))]
-             (audit/save! db custody scope row item (view check position times)))))))))
+             (audit/save! db custody scope row item (view check position times (get-in events [0 "occurredAt"]))))))))))
 
 (defn ^{:stratum 2} completed? [scope facts attempt receipt proof projection events]
   (let [stamps (mapv #(get % "recordedAt") events)

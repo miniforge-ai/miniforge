@@ -58,13 +58,13 @@
 
 (deftest ^{:stratum 2 :integration true} test-only-the-receipt-winner-can-publish
   (support/with-root
-   (fn [root]
-     (let [^Process child (native/launch! root entry [])
-           reader (io/reader (.getInputStream child))]
-       (try+
-         (let [ready (wire/decode (worker/read-line! reader))]
-           (is (= :record/ready ready))
-           (when (= :record/ready ready) (compete! root child reader)))
-         (finally (descriptor/release! root (:record/exit-timeout-ms call/budget) child)))))))
+    (fn [root]
+      (let [^Process child (native/launch! root entry [])
+            reader (io/reader (.getInputStream child))]
+        (try+
+          (let [ready (wire/decode (worker/read-line! reader))]
+            (is (= :record/ready ready))
+            (when (= :record/ready ready) (compete! root child reader)))
+          (finally (descriptor/release! root (:record/exit-timeout-ms call/budget) child)))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.first-publication-integration-test))

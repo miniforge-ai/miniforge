@@ -97,7 +97,7 @@
       (is (= :started (:start result)))
       (is (= :completed (:complete result)))
       (is (= [:publish-start :heartbeat-start :caller-start
-               :heartbeat-stop :publish-complete :caller-complete]
+              :heartbeat-stop :publish-complete :caller-complete]
              (:calls result))))))
 
 (comment ::phase-callback-admission)

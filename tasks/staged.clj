@@ -28,9 +28,12 @@
 (defn ^{:stratum 0} names
   "The paths `git diff --name-only` lists with ARGS. They are read
    NUL-separated (`-z`), so a name git would quote, such as one with a
-   non-ASCII letter, comes back as it is, the same in every list."
+   non-ASCII letter, comes back as it is, the same in every list.
+   Throws when git fails: an empty list would pass every check, and
+   would pass a partly staged file off as fully staged, so fixing and
+   restaging it would commit its unstaged changes."
   [& args]
-  (-> (apply p/sh "git" "diff" (concat args ["--name-only" "-z"]))
+  (-> (apply p/shell {:out :string} "git" "diff" (concat args ["--name-only" "-z"]))
       :out
       (str/split #"\u0000")
       (->> (remove str/blank?))))

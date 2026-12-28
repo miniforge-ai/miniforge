@@ -99,18 +99,18 @@
       (is (= "updated_at" (get params "order_by")))
       (is (= "desc" (get params "sort"))))))
 
-  (testing "includes cursor for incremental"
-    (let [resource-def (resources/get-resource :merge-requests)
-          cursor {:cursor/type :timestamp-watermark :cursor/value "2026-01-01T00:00:00Z"}
-          params (resources/build-query-params resource-def cursor {})]
-      (is (= "2026-01-01T00:00:00Z" (get params "updated_after")))))
+(testing "includes cursor for incremental"
+  (let [resource-def (resources/get-resource :merge-requests)
+        cursor {:cursor/type :timestamp-watermark :cursor/value "2026-01-01T00:00:00Z"}
+        params (resources/build-query-params resource-def cursor {})]
+    (is (= "2026-01-01T00:00:00Z" (get params "updated_after")))))
 
-  (testing "boards omit incremental params"
-    (let [resource-def (resources/get-resource :boards)
-          cursor {:cursor/type :offset :cursor/value 100}
-          params (resources/build-query-params resource-def cursor {})]
-      (is (nil? (get params "updated_after")))
-      (is (= 100 (get params "per_page")))))
+(testing "boards omit incremental params"
+  (let [resource-def (resources/get-resource :boards)
+        cursor {:cursor/type :offset :cursor/value 100}
+        params (resources/build-query-params resource-def cursor {})]
+    (is (nil? (get params "updated_after")))
+    (is (= 100 (get params "per_page")))))
 
 (deftest connect-validates-config-test
   (testing "do-connect requires project-id or project-path"

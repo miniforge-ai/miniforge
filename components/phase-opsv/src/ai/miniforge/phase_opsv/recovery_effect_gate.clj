@@ -15,7 +15,7 @@
         remediation {:action :review-exact-recovery-admission
                      :summary message}]
     (response/error message {:data {:reason-code :recovery/effect-admission-required
-                                   :remediation remediation}})))
+                                    :remediation remediation}})))
 
 (defn- ^{:stratum 0} exact-restoration? [proposal plan]
   (let [scope (:opsv/experiment proposal)

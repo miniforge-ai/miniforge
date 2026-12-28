@@ -46,5 +46,5 @@
 
 (defn ^{:stratum 1} handle-stream [workflow-id req]
   (http/as-channel req
-    {:on-open (partial on-open workflow-id)
-     :on-close (partial registry/on-close workflow-id)}))
+                   {:on-open (partial on-open workflow-id)
+                    :on-close (partial registry/on-close workflow-id)}))

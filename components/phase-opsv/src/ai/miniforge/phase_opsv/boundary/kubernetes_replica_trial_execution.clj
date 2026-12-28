@@ -39,7 +39,7 @@
         permit! (partial dispatch/launch-if-current! runtime)
         trial (assoc operation :native (partial native/patch! interrupted? permit!))]
     (try+ (execution/execute-forward! trial runtime input)
-      (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
+          (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
 
 (comment
   (apply! {} {}))

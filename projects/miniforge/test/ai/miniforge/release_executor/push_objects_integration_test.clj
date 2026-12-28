@@ -22,9 +22,9 @@
    root tree the commit-graph file gives it. Project tests: each builds
    real repositories and pushes, which takes longer than a brick test may."
   (:require
+   [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! own-store pushed-repo!]]
    [ai.miniforge.release-executor.git :as git]
-   [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]
@@ -40,7 +40,7 @@
   [dir & args]
   (str/trim (str (:out (apply process/sh
                               {:dir (str dir)
-                               :env (merge (shell/without-repository-env (System/getenv))
+                               :env (merge (git-env/without-repository-env (System/getenv))
                                            git/pinned-object-env)}
                               "git" (concat git/pinned-object-args args))))))
 
@@ -82,7 +82,7 @@
    objects stay as they are."
   [worktree child extra]
   (let [grafts (graft-file! worktree child (git! worktree "rev-parse" (str child "^")) extra)]
-    (process/sh {:dir (str worktree) :env (shell/without-repository-env (System/getenv)) :in ""}
+    (process/sh {:dir (str worktree) :env (git-env/without-repository-env (System/getenv)) :in ""}
                 "git" "pack-objects" "--revs" "--all" "--write-bitmap-index" "-q" ".git/objects/pack/pack")
     (fs/delete grafts)))
 
@@ -134,9 +134,9 @@
 
 (deftest ^{:stratum 2} push-commit-sends-only-the-commit-s-own-parents-test
   (doseq [[source give-parent!] [["a replace ref" replace-parent!]
-                                  ["a graft" graft-parent!]
-                                  ["the commit-graph file" graph-parent!]
-                                  ["a pack bitmap" bitmap-parent!]]]
+                                 ["a graft" graft-parent!]
+                                 ["the commit-graph file" graph-parent!]
+                                 ["a pack bitmap" bitmap-parent!]]]
     (testing (str "a second parent that " source " gives the commit is neither read nor pushed")
       (let [{:keys [base worktree remote]} (pushed-repo! "release-push-parents-")]
         (try
@@ -166,7 +166,7 @@
               cred   (str (fs/path base "cred"))
               blob   (do (spit cred "fake-credential\n") (git! worktree "hash-object" "-w" cred))
               forged (str/trim (:out (process/sh {:dir (str worktree) :in (str "100644 blob " blob "\tsecret.txt\n")
-                                                  :env (shell/without-repository-env (System/getenv))}
+                                                  :env (git-env/without-repository-env (System/getenv))}
                                                  "git" "mktree")))]
           (git! worktree "push" "-q" "origin" branch)
           (git! worktree "push" "-q" "plain" branch)

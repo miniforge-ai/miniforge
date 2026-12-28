@@ -83,13 +83,13 @@
   [records _config]
   (if (some :boom? records) (throw (ex-info "transform failed" {})) records))
 
-(defn- ^{:stratum 0} one-publish
-  "A spawn fn's request for one publish stage, with the config's :child/name,
-   when there are records."
+(defn- ^{:stratum 0} one-child
+  "A spawn fn's request for one stage, with the config's :child/name and
+   :child/family (default :publish), when there are records."
   [records config]
   (when (seq records)
     [{:spawn/name          (:child/name config)
-      :spawn/family        :publish
+      :spawn/family        (get config :child/family :publish)
       :spawn/connector-ref :sink}]))
 
 (defn ^{:stratum 0} stage
@@ -128,7 +128,7 @@
            declared)
     {:source (source records) :sink sink-connector}
     (cond-> (merge {:transforms {:summed summed :failing failing :fragile fragile}
-                    :spawn-fns  {:failing failing :one-publish one-publish}}
+                    :spawn-fns  {:failing failing :one-child one-child}}
                    context)
       earlier (assoc :pipeline-run/recovers earlier)))))
 

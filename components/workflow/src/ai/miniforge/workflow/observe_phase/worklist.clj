@@ -52,11 +52,11 @@
   [worktree-path]
   (when-not (str/blank? worktree-path)
     (try+
-     (let [proc @(process/process ["git" "config" "--get" "remote.origin.url"]
-                                  {:dir worktree-path :out :string :err :string :throw false})]
-       (when (zero? (:exit proc))
-         (str/trim (:out proc))))
-     (catch Object _ nil))))
+      (let [proc @(process/process ["git" "config" "--get" "remote.origin.url"]
+                                   {:dir worktree-path :out :string :err :string :throw false})]
+        (when (zero? (:exit proc))
+          (str/trim (:out proc))))
+      (catch Object _ nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -105,22 +105,22 @@
         remote-url     (remote-origin-url worktree-path)]
     (when remote-url
       (try+
-       (let [rkey    (pr-lifecycle/worklist-repo-key remote-url)
-             path    (pr-lifecycle/worklist-path (config/miniforge-home) rkey)
-             entries (keep #(pr-info->worklist-entry % poll-ms abandon-hours now) pr-infos)
-             entry   {:worklist/repo-key   rkey
-                      :worklist/prs        (vec entries)
-                      :worklist/updated-at now}
-             result  (pr-lifecycle/persist-worklist! path entry)]
-         (when (and logger (schema/failed? result))
-           (log/warn logger :observe :observe/worklist-persist-failed
-                     {:data {:path path :remote-url remote-url :result result}})))
-       (catch Object e
-         (when logger
-           (log/warn logger :observe :observe/worklist-persist-failed
-                     {:data {:error (str e)
-                             :worktree-path worktree-path
-                             :remote-url remote-url}})))))))
+        (let [rkey    (pr-lifecycle/worklist-repo-key remote-url)
+              path    (pr-lifecycle/worklist-path (config/miniforge-home) rkey)
+              entries (keep #(pr-info->worklist-entry % poll-ms abandon-hours now) pr-infos)
+              entry   {:worklist/repo-key   rkey
+                       :worklist/prs        (vec entries)
+                       :worklist/updated-at now}
+              result  (pr-lifecycle/persist-worklist! path entry)]
+          (when (and logger (schema/failed? result))
+            (log/warn logger :observe :observe/worklist-persist-failed
+                      {:data {:path path :remote-url remote-url :result result}})))
+        (catch Object e
+          (when logger
+            (log/warn logger :observe :observe/worklist-persist-failed
+                      {:data {:error (str e)
+                              :worktree-path worktree-path
+                              :remote-url remote-url}})))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

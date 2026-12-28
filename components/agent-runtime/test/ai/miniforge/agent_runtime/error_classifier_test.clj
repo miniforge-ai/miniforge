@@ -41,7 +41,7 @@
 (deftest ^{:stratum 0} test-agent-backend-classification
   (testing "Agent backend error patterns"
     (are [error-msg] (= :agent-backend
-                       (:type (classifier/classify-error error-msg nil)))
+                        (:type (classifier/classify-error error-msg nil)))
       "classifyHandoffIfNeeded is not defined"
       "ReferenceError: agentCleanup is not defined"
       "TypeError: agent.handoff is not a function"
@@ -53,7 +53,7 @@
 (deftest ^{:stratum 0} test-task-code-classification
   (testing "Task code error patterns"
     (are [error-msg] (= :task-code
-                       (:type (classifier/classify-error error-msg nil)))
+                        (:type (classifier/classify-error error-msg nil)))
       "Syntax error in components/foo.clj:42"
       "Compilation failed with 5 errors"
       "linting took 100ms, errors: 3"
@@ -66,7 +66,7 @@
 (deftest ^{:stratum 0} test-external-classification
   (testing "External service error patterns"
     (are [error-msg] (= :external
-                       (:type (classifier/classify-error error-msg nil)))
+                        (:type (classifier/classify-error error-msg nil)))
       "ECONNREFUSED: Connection refused to github.com"
       "Network error: timeout after 30000ms"
       "GitHub API rate limit exceeded"

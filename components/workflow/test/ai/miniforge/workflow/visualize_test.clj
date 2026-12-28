@@ -41,9 +41,9 @@
   (testing "a workflow whose phases name no :on-fail draws its plain edges
             and no redirect-counting one"
     (let [machine (fsm/compile-execution-machine
-                    {:workflow/id :plain
-                     :workflow/pipeline [{:phase :plan}
-                                         {:phase :done}]})
+                   {:workflow/id :plain
+                    :workflow/pipeline [{:phase :plan}
+                                        {:phase :done}]})
           out     (visualize/machine->mermaid machine)]
       (is (str/includes? out "plan --> ")
           ":phase-0-plan name is sanitized to 'plan' family")

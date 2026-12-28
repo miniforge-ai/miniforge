@@ -22,8 +22,8 @@
   (let [bundle (retained/restore! ctx record)]
     (if (nil? bundle)
       (evidence/finalize-opsv-evidence!
-        (:opsv/evidence-assembly-store ctx) (:evidence-bundle/id record)
-        (config/base-bundle ctx output) (model/evidence-section record output) (:opsv/artifact-refs record))
+       (:opsv/evidence-assembly-store ctx) (:evidence-bundle/id record)
+       (config/base-bundle ctx output) (model/evidence-section record output) (:opsv/artifact-refs record))
       bundle)))
 
 (defn ^{:stratum 0} assembly [ctx]
@@ -69,7 +69,7 @@
 
 (defn- ^{:stratum 1} confirmed-output? [ctx output refs]
   (let [materials (mapcat #(material/materials % output)
-                       [:opsv/discover :opsv/execute :opsv/converge :opsv/verify :opsv/actuate])]
+                          [:opsv/discover :opsv/execute :opsv/converge :opsv/verify :opsv/actuate])]
     (every? (partial confirmed-record? ctx output (set refs)) materials)))
 
 (defn- ^{:stratum 1} publish-bundle! [ctx output bundle]

@@ -167,6 +167,6 @@
   []
   {:states supervision-states
    :transitions (vec (map (fn [[[from event] to]]
-                           {:from from :event event :to to})
-                         supervision-transitions))
+                            {:from from :event event :to to})
+                          supervision-transitions))
    :terminal-states terminal-states})

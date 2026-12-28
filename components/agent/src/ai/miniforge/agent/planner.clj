@@ -177,41 +177,41 @@
                    :tokens 0}))
                 (let [{:keys [llm-result artifact worktree-artifacts context-misses
                               context-reads codex-answers codex-answer-log]}
-                  (artifact-session/with-session context
-                    #(planner-session/invoke-planner-session % llm-client user-prompt
-                                             effective-system config context
-                                             on-chunk existing-files))
-                  llm-response llm-result
-                  normalized (planner-session/normalize-planner-result llm-response worktree-artifacts artifact)
-                  submitted-plan (:structured-artifact normalized)
-                  response-content (:content normalized)
-                  parsed-plan (when-not submitted-plan
-                                (:parsed-content normalized))
-                  retry-result (when (planner-session/planner-submission-retry? llm-response
-                                                                submitted-plan
-                                                                parsed-plan
-                                                                response-content)
-                                 (log/info logger :planner :planner/submission-retry
-                                           {:data {:reason :missing-plan-submission
-                                                   :llm-success? (llm/success? llm-response)
-                                                   :content-length (count response-content)}})
-                                 (planner-session/recover-submitted-plan llm-client spec-text
-                                                         effective-system
-                                                         config context on-chunk
-                                                         response-content))
-                  final-llm-response   (or (:llm-response retry-result) llm-response)
-                  final-normalized     (or (:normalized retry-result) normalized)
-                  final-submitted-plan (or (:submitted-plan retry-result) submitted-plan)
-                  final-parsed-plan    (or (:parsed-plan retry-result) parsed-plan)
+                      (artifact-session/with-session context
+                        #(planner-session/invoke-planner-session % llm-client user-prompt
+                                                                 effective-system config context
+                                                                 on-chunk existing-files))
+                      llm-response llm-result
+                      normalized (planner-session/normalize-planner-result llm-response worktree-artifacts artifact)
+                      submitted-plan (:structured-artifact normalized)
+                      response-content (:content normalized)
+                      parsed-plan (when-not submitted-plan
+                                    (:parsed-content normalized))
+                      retry-result (when (planner-session/planner-submission-retry? llm-response
+                                                                                    submitted-plan
+                                                                                    parsed-plan
+                                                                                    response-content)
+                                     (log/info logger :planner :planner/submission-retry
+                                               {:data {:reason :missing-plan-submission
+                                                       :llm-success? (llm/success? llm-response)
+                                                       :content-length (count response-content)}})
+                                     (planner-session/recover-submitted-plan llm-client spec-text
+                                                                             effective-system
+                                                                             config context on-chunk
+                                                                             response-content))
+                      final-llm-response   (or (:llm-response retry-result) llm-response)
+                      final-normalized     (or (:normalized retry-result) normalized)
+                      final-submitted-plan (or (:submitted-plan retry-result) submitted-plan)
+                      final-parsed-plan    (or (:parsed-plan retry-result) parsed-plan)
                   ;; What both turns spent, whichever of them the result
                   ;; comes from.
-                  {:keys [tokens] :as spent} (usage/total [normalized (:normalized retry-result)])]
-              (when (seq context-misses)
-                (log/info logger :planner :planner/context-cache-misses
-                          {:data {:miss-count (count context-misses)
-                                  :misses context-misses}}))
-              (log/info logger :planner :planner/llm-called
-                        {:data (planner-log-data final-llm-response on-chunk final-normalized)})
+                      {:keys [tokens] :as spent} (usage/total [normalized (:normalized retry-result)])]
+                  (when (seq context-misses)
+                    (log/info logger :planner :planner/context-cache-misses
+                              {:data {:miss-count (count context-misses)
+                                      :misses context-misses}}))
+                  (log/info logger :planner :planner/llm-called
+                            {:data (planner-log-data final-llm-response on-chunk final-normalized)})
               ;; Container-promotion preempts CLI error classification:
               ;; if the agent wrote a valid plan.edn into the worktree,
               ;; or submitted a plan through the MCP artifact path,
@@ -221,50 +221,50 @@
               ;; successful Write — the plan existed, but the old
               ;; success-branch-only logic ignored it because the LLM
               ;; response was classified as failure.
-              (cond->
-               (if (result-boundary/usable-content? final-normalized)
-                (let [stop-reason (:stop-reason final-llm-response)
-                      num-turns   (:num-turns final-llm-response)
-                      plan-or-anom (planner-session/parsed-plan-or-anomaly final-submitted-plan
-                                                           final-parsed-plan
-                                                           final-llm-response)]
-                  (if (anomaly/anomaly? plan-or-anom)
+                  (cond->
+                   (if (result-boundary/usable-content? final-normalized)
+                     (let [stop-reason (:stop-reason final-llm-response)
+                           num-turns   (:num-turns final-llm-response)
+                           plan-or-anom (planner-session/parsed-plan-or-anomaly final-submitted-plan
+                                                                                final-parsed-plan
+                                                                                final-llm-response)]
+                       (if (anomaly/anomaly? plan-or-anom)
                     ;; Carry the spent-token count into the anomaly data so the
                     ;; failure path still reports cost. A failed plan turn still
                     ;; SPENT tokens; dropping them made summaries read $0.0000.
-                    (anomaly->response-error
-                     :anomalies.agent/invoke-failed
-                     plan-or-anom
-                     {:data {:tokens tokens}
-                      :tokens tokens})
-                    (let [plan-final (planner-plan/finalize-plan plan-or-anom)]
+                         (anomaly->response-error
+                          :anomalies.agent/invoke-failed
+                          plan-or-anom
+                          {:data {:tokens tokens}
+                           :tokens tokens})
+                         (let [plan-final (planner-plan/finalize-plan plan-or-anom)]
                       ;; Check for already-satisfied response
-                      (if (= :already-satisfied (:plan/status plan-final))
-                        (let [validation (planner-plan/validate-already-satisfied
-                                          plan-final (:task/acceptance-criteria input))]
-                          (if (:valid? validation)
-                            (let [output {:plan/id (random-uuid)
-                                          :plan/name "already-satisfied"
-                                          :plan/tasks []
-                                          :plan/summary (:plan/summary plan-final)
-                                          :plan/evidence (get plan-final :plan/evidence [])}]
-                              (assoc (response/success output {:tokens tokens})
-                                     :status :already-satisfied))
+                           (if (= :already-satisfied (:plan/status plan-final))
+                             (let [validation (planner-plan/validate-already-satisfied
+                                               plan-final (:task/acceptance-criteria input))]
+                               (if (:valid? validation)
+                                 (let [output {:plan/id (random-uuid)
+                                               :plan/name "already-satisfied"
+                                               :plan/tasks []
+                                               :plan/summary (:plan/summary plan-final)
+                                               :plan/evidence (get plan-final :plan/evidence [])}]
+                                   (assoc (response/success output {:tokens tokens})
+                                          :status :already-satisfied))
                             ;; Reject false already-satisfied — force planning
-                            (do
-                              (log/info logger :planner :planner/already-satisfied-rejected
-                                        {:data {:reason (:reason validation)}})
-                              (response/error (str "Already-satisfied claim rejected: "
-                                                   (:reason validation))
-                                              {:tokens tokens
-                                               :metrics {:tokens tokens}}))))
-                        (response/success plan-final
-                                          {:tokens tokens
-                                           :metrics (cond-> {:tasks-created (count (:plan/tasks plan-final))
-                                                             :complexity (:plan/estimated-complexity plan-final)
-                                                         :tokens tokens}
-                                                  stop-reason (assoc :stop-reason stop-reason)
-                                                  num-turns   (assoc :num-turns num-turns))})))))
+                                 (do
+                                   (log/info logger :planner :planner/already-satisfied-rejected
+                                             {:data {:reason (:reason validation)}})
+                                   (response/error (str "Already-satisfied claim rejected: "
+                                                        (:reason validation))
+                                                   {:tokens tokens
+                                                    :metrics {:tokens tokens}}))))
+                             (response/success plan-final
+                                               {:tokens tokens
+                                                :metrics (cond-> {:tasks-created (count (:plan/tasks plan-final))
+                                                                  :complexity (:plan/estimated-complexity plan-final)
+                                                                  :tokens tokens}
+                                                           stop-reason (assoc :stop-reason stop-reason)
+                                                           num-turns   (assoc :num-turns num-turns))})))))
                 ;; LLM call failed — preserve the full llm-error shape
                 ;; into :data so the phase-completed event carries
                 ;; :type (e.g. "cli_error" / "adaptive_timeout"),
@@ -272,7 +272,7 @@
                 ;; post-mortem. Iters 11-12 lost this context and
                 ;; produced undiagnosable \"Unknown error\" / bare
                 ;; \"Process timed out\" phase errors.
-                (result-boundary/error-response final-normalized "LLM call failed"))
+                     (result-boundary/error-response final-normalized "LLM call failed"))
                ;; §7.7.2 explicit answers: recorded peg answers (and the
                ;; lost-vs-unanswered answer-log marker) ride the planner
                ;; result so plan.clj can hand them to the consultation
@@ -283,22 +283,22 @@
                ;; the retry) and a torn log in either session wins the
                ;; marker.
                ;; §7.4.2: a pin read in either session counts; absent from both stays absent (unknown).
-               (or (some? context-reads)
-                   (some? (:context-reads retry-result)))
-               (assoc :context-reads
-                      (vec (concat context-reads (:context-reads retry-result))))
-               (or (some? codex-answers)
-                   (some? (:codex-answers retry-result)))
-               (assoc :codex-answers
-                      (vec (concat codex-answers (:codex-answers retry-result))))
-               (or (some? codex-answer-log)
-                   (some? (:codex-answer-log retry-result)))
-               (assoc :codex-answer-log
-                      (artifact-session/merge-answer-logs
-                       (keep identity [codex-answer-log
-                                       (:codex-answer-log retry-result)])))
-               true
-               (update :metrics usage/with-spend spent))))))))
+                    (or (some? context-reads)
+                        (some? (:context-reads retry-result)))
+                    (assoc :context-reads
+                           (vec (concat context-reads (:context-reads retry-result))))
+                    (or (some? codex-answers)
+                        (some? (:codex-answers retry-result)))
+                    (assoc :codex-answers
+                           (vec (concat codex-answers (:codex-answers retry-result))))
+                    (or (some? codex-answer-log)
+                        (some? (:codex-answer-log retry-result)))
+                    (assoc :codex-answer-log
+                           (artifact-session/merge-answer-logs
+                            (keep identity [codex-answer-log
+                                            (:codex-answer-log retry-result)])))
+                    true
+                    (update :metrics usage/with-spend spent))))))))
 
       :validate-fn planner-plan/validate-plan
 
@@ -311,8 +311,8 @@
 
   ;; Invoke with a specification
   (specialized/invoke planner
-               {:codebase {:has-tests? true}}
-               "As a user, I want to log in with my email so that I can access my account.")
+                      {:codebase {:has-tests? true}}
+                      "As a user, I want to log in with my email so that I can access my account.")
   ;; => {:status :success, :output {:plan/id ..., :plan/tasks [...], ...}}
 
   :leave-this-here)

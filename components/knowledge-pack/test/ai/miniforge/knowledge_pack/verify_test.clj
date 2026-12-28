@@ -103,7 +103,7 @@
           pack (kp/build-pack "p" "Pack" "1.0.0" [z1 z2])
           ;; z1 missing; z2 digest tampered.
           tampered-z2 (assoc z2 :zettel/digest
-                              "0000000000000000000000000000000000000000000000000000000000000000")
+                             "0000000000000000000000000000000000000000000000000000000000000000")
           result (kp/verify-pack pack (lookup-from (store-of [tampered-z2])))]
       (is (false? (:valid? result)))
       (is (= 2 (count (:ref/discrepancies result))))

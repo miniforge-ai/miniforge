@@ -63,8 +63,10 @@
   (let [read (:read command)]
     (cond
       (or (not= (:principal command) (get-in owner [:identity/principal :principal/id]))
+          (not= (:tenant command) (get-in owner [:identity/tenant :tenant/id]))
+          (not= (:caller command) (:identity/caller owner))
           (not (true? (current? owner)))) {:status 401}
-      (not= 2 (count command)) {:status 400}
+      (not= 4 (count command)) {:status 400}
       (or (= read {:path "/v1/capabilities"}) (= read {:path "/v1/capabilities" :version "1.0"}))
       {:status 200 :projection doc}
       :else (if-let [run! (get routes (operation command))]

@@ -32,7 +32,7 @@
 
 (def ^{:stratum 0} private-file-attributes
   (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
-                             (PosixFilePermissions/fromString "rw-------"))]))
+                              (PosixFilePermissions/fromString "rw-------"))]))
 
 (defn ^{:stratum 0} protected! [^File file]
   (let [path (.toPath file)

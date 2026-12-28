@@ -22,7 +22,7 @@
   {["projected" "sources" 0 "serviceAccountToken" "path"] "token"
    ["projected" "sources" 1 "configMap" "name"] "kube-root-ca.crt"
    ["projected" "sources" 1 "configMap" "items"] [{"key" "ca.crt"
-                                                    "path" "ca.crt"}]
+                                                   "path" "ca.crt"}]
    ["projected" "sources" 2 "downwardAPI" "items"]
    [{"path" "namespace"
      "fieldRef" {"apiVersion" "v1"

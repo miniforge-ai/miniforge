@@ -383,9 +383,9 @@
           (log-phase logger :info :outer/workflow-completed :outer-loop (loop-messages/t :outer/completed)
                      {:artifacts (keys (:loop/artifacts state))})
           (response/success {:phase (:loop/phase state)
-                            :artifacts (:loop/artifacts state)
-                            :history (:loop/history state)
-                            :final-state state}))
+                             :artifacts (:loop/artifacts state)
+                             :history (:loop/history state)
+                             :final-state state}))
         ;; Run current phase and advance
         (let [result (run-phase state context)
               result-data (get result :output result)]

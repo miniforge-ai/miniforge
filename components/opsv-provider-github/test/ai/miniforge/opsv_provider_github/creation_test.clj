@@ -68,7 +68,7 @@
         runtime (f/runtime calls [(f/head-response)])
         refusal {:effect/outcome :failed :effect/failure "refused"}
         result (provider/create-pr! runtime (f/transaction :committing) f/payload
-                                   #(do (reset! retained %) refusal))]
+                                    #(do (reset! retained %) refusal))]
     (is (= refusal result))
     (is (nil? (@retained)))
     (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls)))))
@@ -77,7 +77,7 @@
   (let [calls (atom [])
         runtime (f/runtime calls [(f/head-response)])
         result (provider/create-pr! runtime (f/transaction :committing) f/payload
-                                   (fn [operation] @(future (operation))))]
+                                    (fn [operation] @(future (operation))))]
     (is (= :failed (:effect/outcome result)))
     (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls)))))
 

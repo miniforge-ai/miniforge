@@ -92,7 +92,7 @@
 (comment
   (diagnose
    [{:correlation/signals [{:signal/type :recurring-failure
-                             :signal/evidence {:failure-class :failure.class/timeout :count 5}}]
+                            :signal/evidence {:failure-class :failure.class/timeout :count 5}}]
      :correlation/type :failure-pattern
      :correlation/confidence 0.6
      :correlation/hypothesis "Recurring timeout failures"}])

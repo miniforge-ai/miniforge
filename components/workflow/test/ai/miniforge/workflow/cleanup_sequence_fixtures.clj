@@ -30,6 +30,6 @@
                 cleanup/promote-mature-learnings! (partial record! calls failures :promote)
                 environment/release-execution-environment! (partial release! calls failures)]
     (try+ (cleanup/post-workflow-cleanup! {} nil {} nil (acquired))
-      (catch Object _ (:throwable &throw-context)))))
+          (catch Object _ (:throwable &throw-context)))))
 
 (comment ::interruptible-cleanup-fixtures)

@@ -21,7 +21,7 @@
         measure (partial fixtures/measure calls directory (fixtures/observations baseline))]
     (doseq [configured [ctx (update ctx :execution/opts dissoc :opsv/verification-environment)]]
       (let [configured (assoc-in configured [:execution/phase-results :opsv/synthesize :result :output
-                                            :opsv/candidate-drivers] [opaque])
+                                             :opsv/candidate-drivers] [opaque])
             result (fixtures/verify configured prepare measure)]
         (is (anomaly/anomaly? result))
         (is (= {} (:anomaly/data result)))
@@ -31,7 +31,7 @@
 (defn- ^{:stratum 0} verify-sensitive-legacy-drift [ctx _directory baseline]
   (let [ctx (update ctx :execution/opts dissoc :opsv/verification-environment)
         measurements (assoc support/verification-measurements :environment-fingerprint
-                             (assoc baseline :config-hash "DB_PASSWORD=fake-test-password"))
+                            (assoc baseline :config-hash "DB_PASSWORD=fake-test-password"))
         result (fixtures/verify ctx identity #(phase/verification-receipt % measurements))]
     (is (= :conflict (:anomaly/type result)))
     (is (map? (get-in result [:anomaly/data :opsv/environment-drift])))

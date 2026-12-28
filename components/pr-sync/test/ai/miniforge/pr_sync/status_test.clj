@@ -27,47 +27,47 @@
 (deftest pr-status-from-provider-test
   (testing "Open non-draft PR"
     (is (= :open (status/pr-status-from-provider
-                   {:state "OPEN" :isDraft false :reviewDecision nil}))))
+                  {:state "OPEN" :isDraft false :reviewDecision nil}))))
 
   (testing "Draft PR"
     (is (= :draft (status/pr-status-from-provider
-                    {:state "OPEN" :isDraft true :reviewDecision nil}))))
+                   {:state "OPEN" :isDraft true :reviewDecision nil}))))
 
   (testing "Approved PR"
     (is (= :approved (status/pr-status-from-provider
-                       {:state "OPEN" :isDraft false :reviewDecision "APPROVED"}))))
+                      {:state "OPEN" :isDraft false :reviewDecision "APPROVED"}))))
 
   (testing "Changes requested"
     (is (= :changes-requested (status/pr-status-from-provider
-                                {:state "OPEN" :isDraft false :reviewDecision "CHANGES_REQUESTED"}))))
+                               {:state "OPEN" :isDraft false :reviewDecision "CHANGES_REQUESTED"}))))
 
   (testing "Review required"
     (is (= :reviewing (status/pr-status-from-provider
-                        {:state "OPEN" :isDraft false :reviewDecision "REVIEW_REQUIRED"}))))
+                       {:state "OPEN" :isDraft false :reviewDecision "REVIEW_REQUIRED"}))))
 
   (testing "Merged PR"
     (is (= :merged (status/pr-status-from-provider
-                     {:state "MERGED" :isDraft false :reviewDecision nil})))
+                    {:state "MERGED" :isDraft false :reviewDecision nil})))
     (is (= :merged (status/pr-status-from-provider
-                     {:state "CLOSED" :mergedAt "2026-03-06T00:00:00Z"
-                      :isDraft false :reviewDecision nil}))))
+                    {:state "CLOSED" :mergedAt "2026-03-06T00:00:00Z"
+                     :isDraft false :reviewDecision nil}))))
 
   (testing "Closed PR"
     (is (= :closed (status/pr-status-from-provider
-                     {:state "CLOSED" :isDraft false :reviewDecision nil})))))
+                    {:state "CLOSED" :isDraft false :reviewDecision nil})))))
 
 (deftest check-rollup->ci-status-test
   (testing "All passed"
     (is (= :passed (status/check-rollup->ci-status
-                     [{:conclusion "SUCCESS"} {:conclusion "SUCCESS"}]))))
+                    [{:conclusion "SUCCESS"} {:conclusion "SUCCESS"}]))))
 
   (testing "Any failed"
     (is (= :failed (status/check-rollup->ci-status
-                     [{:conclusion "SUCCESS"} {:conclusion "FAILURE"}]))))
+                    [{:conclusion "SUCCESS"} {:conclusion "FAILURE"}]))))
 
   (testing "Running checks"
     (is (= :running (status/check-rollup->ci-status
-                      [{:conclusion "SUCCESS"} {:status "IN_PROGRESS"}]))))
+                     [{:conclusion "SUCCESS"} {:status "IN_PROGRESS"}]))))
 
   (testing "Nil rollup"
     (is (= :pending (status/check-rollup->ci-status nil))))

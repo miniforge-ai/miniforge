@@ -54,7 +54,7 @@
 
 (defn- ^{:stratum 0} assert-invalid-host-evidence [ctx _]
   (doseq [base [nil :invalid {} (assoc (get-in (f/configured ctx) [:execution/opts :opsv/evidence-base])
-                                      :evidence-bundle/workflow-id (random-uuid))]]
+                                       :evidence-bundle/workflow-id (random-uuid))]]
     (let [calls (atom 0)
           interceptor (lifecycle/interceptor {} :opsv/execute (fn [_] (swap! calls inc)))
           result ((:enter interceptor) (assoc-in ctx [:execution/opts :opsv/evidence-base] base))]
@@ -79,13 +79,13 @@
         missing (with-redefs [artifact/read-published (constantly nil)]
                   (finalization/finalize! configured-ctx output))
         changed (finalization/finalize! configured-ctx
-                  (assoc-in output [:opsv/actuation-record :pr-refs] ["invented-pr"]))]
+                                        (assoc-in output [:opsv/actuation-record :pr-refs] ["invented-pr"]))]
     (is (anomaly/anomaly? missing))
     (is (anomaly/anomaly? changed))
     (is (= output (get-in missing [:anomaly/data :opsv/phase-output])))
     (is (= :assembling (:opsv.assembly/status
-                       (evidence/get-opsv-assembly (:opsv/evidence-assembly-store completed)
-                         (get-in completed [:execution/input :opsv/evidence-bundle-id])))))))
+                        (evidence/get-opsv-assembly (:opsv/evidence-assembly-store completed)
+                                                    (get-in completed [:execution/input :opsv/evidence-bundle-id])))))))
 
 (defn- ^{:stratum 0} assert-replay-refused [ctx _]
   (let [completed (reduce f/step (f/configured ctx) support/handlers)
@@ -140,18 +140,18 @@
 
 (defn- ^{:stratum 1} assert-interrupted-publication [ctx _]
   (doseq [[failure expected-interrupted?] [[interrupt-publication true] [structured-publication-failure false]]]
-   (let [ready (reduce f/step (f/configured ctx) (butlast support/handlers))
-        publish (partial publish-unless-bundle artifact/publish! failure)
-        completed (actuate-with-publisher ready publish)
-        interrupted? (Thread/interrupted)]
-    (is (= expected-interrupted? interrupted?))
-    (is (= (if expected-interrupted? :fault :unavailable)
-           (get-in completed [:phase :result :output :anomaly/type])))
-    (is (= :error (get-in completed [:phase :result :status])))
-    (is (= :finalized (get-in completed [:execution/input :opsv/evidence-assembly :opsv.assembly/status])))
-    (is (map? (get-in completed [:phase :result :output :anomaly/data :opsv/phase-output
-                                 :opsv/actuation-record])))
-    (is (not (anomaly/anomaly? (opsv/publish-finalized-evidence! completed)))))))
+    (let [ready (reduce f/step (f/configured ctx) (butlast support/handlers))
+          publish (partial publish-unless-bundle artifact/publish! failure)
+          completed (actuate-with-publisher ready publish)
+          interrupted? (Thread/interrupted)]
+      (is (= expected-interrupted? interrupted?))
+      (is (= (if expected-interrupted? :fault :unavailable)
+             (get-in completed [:phase :result :output :anomaly/type])))
+      (is (= :error (get-in completed [:phase :result :status])))
+      (is (= :finalized (get-in completed [:execution/input :opsv/evidence-assembly :opsv.assembly/status])))
+      (is (map? (get-in completed [:phase :result :output :anomaly/data :opsv/phase-output
+                                   :opsv/actuation-record])))
+      (is (not (anomaly/anomaly? (opsv/publish-finalized-evidence! completed)))))))
 
 (deftest ^{:stratum 1} lifecycle-finalizes-real-n6-and-publishes-preallocated-id-test
   (f/with-context assert-finalized-evidence))

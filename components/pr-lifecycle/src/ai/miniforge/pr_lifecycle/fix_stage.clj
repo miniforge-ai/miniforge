@@ -167,7 +167,7 @@
                ["rm" "--cached" "--quiet" "--ignore-unmatch" "--" path]
                ["add" "--" path])
         r    (bounded-git/run worktree-path (git-env environment index)
-                             (concat fix-git-args ["--literal-pathspecs"] args))]
+                              (concat fix-git-args ["--literal-pathspecs"] args))]
     (when-not (zero? (:exit r))
       (str path ": " (str/trim (str (:err r)))))))
 
@@ -177,14 +177,14 @@
    an error message (the lock is then deleted)."
   [{:keys [index lock] :as staged}]
   (try+
-   (java.nio.file.Files/move (.toPath (io/file lock)) (.toPath (io/file index))
-                             (into-array java.nio.file.CopyOption
-                                         [java.nio.file.StandardCopyOption/REPLACE_EXISTING
-                                          java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
-   nil
-   (catch Exception e
-     (discard-index! staged)
-     (error-text e))))
+    (java.nio.file.Files/move (.toPath (io/file lock)) (.toPath (io/file index))
+                              (into-array java.nio.file.CopyOption
+                                          [java.nio.file.StandardCopyOption/REPLACE_EXISTING
+                                           java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
+    nil
+    (catch Exception e
+      (discard-index! staged)
+      (error-text e))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -202,54 +202,54 @@
    (stage-files! worktree-path files (System/getenv)))
   ([worktree-path files environment]
    (try+
-    (if-let [{:keys [index lock] :as paths} (index-paths worktree-path environment)]
-      (cond
-        (not (.exists (io/file index)))
-        {:error "the worktree has no index"}
+     (if-let [{:keys [index lock] :as paths} (index-paths worktree-path environment)]
+       (cond
+         (not (.exists (io/file index)))
+         {:error "the worktree has no index"}
 
-        (not (try+ (java.nio.file.Files/createFile (.toPath (io/file lock))
-                                                   (make-array java.nio.file.attribute.FileAttribute 0))
-                   true
-                   (catch java.nio.file.FileAlreadyExistsException _ false)))
-        {:error (str lock " exists: another git process is using the index")}
+         (not (try+ (java.nio.file.Files/createFile (.toPath (io/file lock))
+                                                    (make-array java.nio.file.attribute.FileAttribute 0))
+                    true
+                    (catch java.nio.file.FileAlreadyExistsException _ false)))
+         {:error (str lock " exists: another git process is using the index")}
 
-        :else
-        (try+
-         (let [git   (partial git-result worktree-path environment index)
-               head  (dag/unwrap-or (git "rev-parse" "--verify" "HEAD^{commit}") nil)
-               diff  (when head
-                       (git-exit worktree-path environment index ["diff-index" "--cached" "--quiet" head "--"]))
-               error (cond
-                       (nil? head)
-                       (messages/system-t :fix/stage-head-unreadable)
+         :else
+         (try+
+           (let [git   (partial git-result worktree-path environment index)
+                 head  (dag/unwrap-or (git "rev-parse" "--verify" "HEAD^{commit}") nil)
+                 diff  (when head
+                         (git-exit worktree-path environment index ["diff-index" "--cached" "--quiet" head "--"]))
+                 error (cond
+                         (nil? head)
+                         (messages/system-t :fix/stage-head-unreadable)
 
-                       (= 1 diff)
-                       (str "the index already has staged changes; the fix loop commits only"
-                            " its own files and will not include or discard them")
+                         (= 1 diff)
+                         (str "the index already has staged changes; the fix loop commits only"
+                              " its own files and will not include or discard them")
 
-                       (not (zero? diff))
-                       (messages/system-t :fix/index-uncompared)
+                         (not (zero? diff))
+                         (messages/system-t :fix/index-uncompared)
 
-                       :else
-                       (do (io/copy (io/file index) (io/file lock))
-                           (if (zero? (git-exit worktree-path environment lock ["read-tree" head]))
-                             (some #(stage-file! worktree-path environment lock %) files)
-                             (messages/system-t :fix/index-unfilled))))]
-           (if error
-             (do (discard-index! paths)
-                 {:error error})
-             (assoc paths :head head)))
-         (catch Exception e
-           (discard-index! paths)
-           {:error (error-text e)})
-         (catch map? _
-           (discard-index! paths)
-           {:error (error-text (:throwable &throw-context))})))
-      {:error "git cannot locate the worktree's git dir"})
-    (catch Exception e
-      {:error (error-text e)})
-    (catch map? _
-      {:error (error-text (:throwable &throw-context))}))))
+                         :else
+                         (do (io/copy (io/file index) (io/file lock))
+                             (if (zero? (git-exit worktree-path environment lock ["read-tree" head]))
+                               (some #(stage-file! worktree-path environment lock %) files)
+                               (messages/system-t :fix/index-unfilled))))]
+             (if error
+               (do (discard-index! paths)
+                   {:error error})
+               (assoc paths :head head)))
+           (catch Exception e
+             (discard-index! paths)
+             {:error (error-text e)})
+           (catch map? _
+             (discard-index! paths)
+             {:error (error-text (:throwable &throw-context))})))
+       {:error "git cannot locate the worktree's git dir"})
+     (catch Exception e
+       {:error (error-text e)})
+     (catch map? _
+       {:error (error-text (:throwable &throw-context))}))))
 
 (defn ^{:stratum 2} commit-tree!
   "Build one commit from the lock file of a `stage-files!` result on its
@@ -272,31 +272,31 @@
    Returns dag/ok {:commit-sha :parent}, or dag/err :commit-failed."
   [worktree-path environment {:keys [lock head]} message]
   (try+
-   (let [git        (partial git-result worktree-path environment lock)
-         refreshed  (git "update-index" "-q" "--refresh")
-         written    (git "write-tree")
-         tree       (dag/unwrap-or written nil)
-         signing    (git "config" "--type=bool" "--default" "false" "--get" "commit.gpgsign")
-         sign       (when (= "true" (dag/unwrap-or signing nil)) ["-S"])
-         head-read  (git "rev-parse" "--verify" (str head "^{tree}"))
-         head-tree  (dag/unwrap-or head-read nil)
-         tree-error (some failure-text (remove dag/ok? [refreshed written head-read]))]
-     (cond
-       tree-error
-       (dag/err :commit-failed (messages/system-t :fix/tree-unwritable {:error tree-error}))
+    (let [git        (partial git-result worktree-path environment lock)
+          refreshed  (git "update-index" "-q" "--refresh")
+          written    (git "write-tree")
+          tree       (dag/unwrap-or written nil)
+          signing    (git "config" "--type=bool" "--default" "false" "--get" "commit.gpgsign")
+          sign       (when (= "true" (dag/unwrap-or signing nil)) ["-S"])
+          head-read  (git "rev-parse" "--verify" (str head "^{tree}"))
+          head-tree  (dag/unwrap-or head-read nil)
+          tree-error (some failure-text (remove dag/ok? [refreshed written head-read]))]
+      (cond
+        tree-error
+        (dag/err :commit-failed (messages/system-t :fix/tree-unwritable {:error tree-error}))
 
-       (dag/err? signing)
-       (dag/err :commit-failed (messages/system-t :fix/signing-unreadable {:error (failure-text signing)}))
+        (dag/err? signing)
+        (dag/err :commit-failed (messages/system-t :fix/signing-unreadable {:error (failure-text signing)}))
 
-       (= tree head-tree)
-       (dag/err :commit-failed (messages/system-t :fix/nothing-to-commit))
+        (= tree head-tree)
+        (dag/err :commit-failed (messages/system-t :fix/nothing-to-commit))
 
-       :else
-       (commit-object git tree head sign (redaction/redact message))))
-   (catch Exception e
-     (dag/err :commit-failed (error-text e)))
-   (catch map? _
-     (dag/err :commit-failed (error-text (:throwable &throw-context))))))
+        :else
+        (commit-object git tree head sign (redaction/redact message))))
+    (catch Exception e
+      (dag/err :commit-failed (error-text e)))
+    (catch map? _
+      (dag/err :commit-failed (error-text (:throwable &throw-context))))))
 
 (defn ^{:stratum 2} move-head!
   "Point HEAD (the branch it names, or HEAD itself when detached) at the
@@ -306,14 +306,14 @@
    :commit-failed with git's own error when HEAD moved or git failed."
   [worktree-path environment {:keys [commit-sha parent] :as built}]
   (try+
-   (let [moved (git-result worktree-path environment nil
-                           "update-ref" "-m" (messages/system-t :fix/head-reflog)
-                           "HEAD" commit-sha parent)]
-     (if (dag/ok? moved)
-       (dag/ok built)
-       (dag/err :commit-failed (messages/system-t :fix/head-not-recorded
-                                                  {:parent parent :sha commit-sha :error (failure-text moved)}))))
-   (catch Exception e
-     (dag/err :commit-failed (error-text e)))
-   (catch map? _
-     (dag/err :commit-failed (error-text (:throwable &throw-context))))))
+    (let [moved (git-result worktree-path environment nil
+                            "update-ref" "-m" (messages/system-t :fix/head-reflog)
+                            "HEAD" commit-sha parent)]
+      (if (dag/ok? moved)
+        (dag/ok built)
+        (dag/err :commit-failed (messages/system-t :fix/head-not-recorded
+                                                   {:parent parent :sha commit-sha :error (failure-text moved)}))))
+    (catch Exception e
+      (dag/err :commit-failed (error-text e)))
+    (catch map? _
+      (dag/err :commit-failed (error-text (:throwable &throw-context))))))

@@ -194,11 +194,11 @@
           stderr (atom "")
           stdin-thread (write-process-stdin! process stdin)
           stdout-thread (read-process-stream! "llm-stdout-reader"
-                                             (.getInputStream process)
-                                             stdout)
+                                              (.getInputStream process)
+                                              stdout)
           stderr-thread (read-process-stream! "llm-stderr-reader"
-                                             (.getErrorStream process)
-                                             stderr)]
+                                              (.getErrorStream process)
+                                              stderr)]
       {:process process
        :stdout stdout
        :stderr stderr

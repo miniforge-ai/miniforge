@@ -126,12 +126,12 @@
   [artifact]
   (let [errors (-> []
                    (add-error (not (map? artifact))
-                             "Artifact must be a map")
+                              "Artifact must be a map")
                    (add-error (and (map? artifact)
                                    (not (contains? artifact :code/files)))
-                             "Missing :code/files")
+                              "Missing :code/files")
                    (add-error (and (map? artifact)
                                    (contains? artifact :code/files)
                                    (not (vector? (:code/files artifact))))
-                             ":code/files must be a vector"))]
+                              ":code/files must be a vector"))]
     (response/validation-result errors)))

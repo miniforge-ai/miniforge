@@ -160,7 +160,7 @@
 (deftest ^{:stratum 1} test-simple-workflow-execution
   (testing "Execute simple workflow with mock LLM"
     (let [mock-llm (agent/create-mock-llm {:content "(defn hello [] \"world\")"
-                                            :usage {:input-tokens 50 :output-tokens 25}})
+                                           :usage {:input-tokens 50 :output-tokens 25}})
           input {:task "Create a greeting function"}
           context {:llm-backend mock-llm}
           result (configurable/run-configurable-workflow simple-workflow input context)]
