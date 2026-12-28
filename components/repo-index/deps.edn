@@ -1,6 +1,7 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/git-env {:local/root "../git-env"}
         ai.miniforge/logging {:local/root "../logging"}
-        ai.miniforge/messages {:local/root "../messages"}}
+        ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}}
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {}}}}
