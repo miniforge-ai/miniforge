@@ -45,7 +45,7 @@
 
  :spec/constraints
  ["No change in components/pr-lifecycle: `poll-prs` and the monitor loop's handling of :pr-numbers are used as they are"
-  "ObserveMonitorConfig in observe_phase.clj stays as it is: it is an open map, so a config with :pr-numbers already satisfies it"
+  "ObserveMonitorConfig (ai.miniforge.workflow.observe-phase.config) stays as it is: it is an open map, so a config with :pr-numbers already satisfies it"
   "The skip reasons enter-observe returns come from the workflow message catalog (config/workflow/messages/en-US.edn, through ai.miniforge.workflow.messages/t), the two it has now as well as the new one"
   "Nothing in the tests shells gh or reaches the network"
   "The observe-phase tests this adds go in a new file, observe_phase_pr_numbers_test.clj; observe_phase_test.clj is left alone"
@@ -61,7 +61,7 @@
   :theme :dogfood-resilience
   :rationale "A run's monitor can fix and push to PRs it never opened, including other sessions' PRs under the same account."
   :blocks []
-  :blocked-by ["observe-phase-layer-budget.spec.edn"]}
+  :blocked-by []}
 
  :normative-refs
  {:primary "specs/normative/N5-delta-4-automation-edge-correlator.md §4.2.1"
