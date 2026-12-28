@@ -116,6 +116,13 @@
         (doseq [[argv env] calls]
           (is (= "" (get env "GH_TOKEN")) (str argv))
           (is (= "" (get env "GITHUB_TOKEN")) (str argv)))))
+    (testing "given a hook repointing origin to a URL whose authority is another host, with github.com after
+              its ? and @ → each of them runs with GH_TOKEN and GITHUB_TOKEN empty"
+      (let [[_ calls] (scoped-then-run #(reset! % "https://tenant.ghe.com?@github.com/me/r.git"))]
+        (is (= 4 (count calls)))
+        (doseq [[argv env] calls]
+          (is (= "" (get env "GH_TOKEN")) (str argv))
+          (is (= "" (get env "GITHUB_TOKEN")) (str argv)))))
     (testing "given origin left on github.com → each of them carries the token"
       (let [[_ calls] (scoped-then-run (constantly nil))]
         (is (= 4 (count calls)))

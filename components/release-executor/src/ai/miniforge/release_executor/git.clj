@@ -99,10 +99,13 @@
    `push-auth/retry-plan` env, or `push-auth/withheld-token-env`) is
    merged in last. A call
    carrying a token runs with git's tracing variables removed
-   (`shell/trace-env-var?`), so a trace cannot log the credential."
+   (`shell/trace-env-var?`), so a trace cannot log the credential. An
+   :extra-env bound in `babashka.process/*defaults*` adds nothing
+   (:ignore-defaults-env?)."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
   ([worktree-path github-token extra-env]
-   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/token-env github-token) extra-env)}
+   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/token-env github-token) extra-env)
+            :ignore-defaults-env? true}
      worktree-path (assoc :dir (str worktree-path))
      github-token  (assoc :no-trace? true))))
 
@@ -417,10 +420,11 @@
    that reads config, which a FIFO can hold with no end: a call past the
    deadline is killed and fails with :timed-out? and its anomaly. An
    interrupt kills it too and fails with :interrupted?, the thread's
-   interrupt flag set."
+   interrupt flag set. An :extra-env bound in `babashka.process/*defaults*`
+   adds nothing (:ignore-defaults-env?), as for the commands it checks."
   [worktree-path args timeout-ms]
   (try
-    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms})
+    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms :ignore-defaults-env? true})
           out (str/trim (get r :out ""))]
       (if (zero? (:exit r))
         (result/shell-success {:output out})
@@ -792,11 +796,15 @@
    push result those keys say the push may have reached origin, and this
    refusal comes before any push. A hook the config defines can run
    whatever core.hooksPath says, during a push as well
-   (reference-transaction, when the push updates the remote-tracking ref)."
+   (reference-transaction, when the push updates the remote-tracking ref).
+   The listing reads the config the push does: an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing to either
+   (:ignore-defaults-env?)."
   [worktree-path git-args]
   (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
     (try
-      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
+      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms
+                                            :ignore-defaults-env? true})
             found  (repository-hook-keys (:out listed))]
         (cond
           (:timed-out? listed)

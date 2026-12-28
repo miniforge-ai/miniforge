@@ -164,7 +164,9 @@
                (not (re-find #"^[A-Za-z0-9][A-Za-z0-9+.-]*::" (str url))))
       host)))
 
-(defn ^{:stratum 1} retry-plan
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} retry-plan
   "Decide whether origin may get the token, for the push retry and, read
    again right before it, for each command that would carry it
    (`git/origin-token-plan`). `configured` are origin's push targets
@@ -175,7 +177,10 @@
    `inherited-env-config?`.
 
    Returns {:env <environment>} for the plain case, else {:skip <message
-   key>} naming why no credential is sent. The env clears inherited
+   key>} naming why no credential is sent. The plain case has one target,
+   on github.com as both `https-url` and `url-host` read it: the first push
+   goes to the URL as written, so a host they read differently, as in
+   https://a.example?@github.com/o/r, gets nothing. The env clears inherited
    http.<url>.extraHeader values for the exact push URL, adds the token
    header there, and for an SSH URL adds a rule sending that one configured
    URL over HTTPS (pushInsteadOf for a url, insteadOf for a pushurl, which
@@ -191,7 +196,7 @@
           (not= target (first configured))
           (some #(str/starts-with? target %) (rewrite-prefixes config)))
       {:skip :push/token-retry-rewritten}
-      (not= trusted-host host)                      {:skip :push/token-retry-untrusted-host}
+      (not= trusted-host host (url-host target))    {:skip :push/token-retry-untrusted-host}
       :else
       (let [entries (cond-> [[(str "http." https ".extraHeader") ""]
                              [(str "http." https ".extraHeader") (basic-auth-header token)]]
@@ -202,22 +207,21 @@
                          {"GIT_CONFIG_COUNT" (str (count entries))}
                          entries)}))))
 
-;------------------------------------------------------------------------------ Layer 2
-
 (defn ^{:stratum 2} url-repository
   "The repository URL names, in gh's `<host>/<owner>/<repo>` form, or nil.
    The host is `url-host`'s as `login-host` maps it: ssh.github.com is
    github.com, and an SSH address on another host gives nil. The path is
    the one `https-url` reads, or an scp-like `host:path`'s, and must be
    `<owner>/<repo>` with an optional .git and /: the owner letters,
-   digits and -, starting with a letter or digit; the repository letters,
+   digits, - and _ (a managed user's login holds one), starting with a
+   letter or digit; the repository letters,
    digits and . _ -, and not . or .., which name no repository."
   [url]
   (let [host (some->> (url-host url) (login-host url))
         path (if-let [[_ https] (https-url url)]
                (second (re-matches #"https://[^/]+/(.*)" https))
                (second (re-matches #"[^@/:\\]{2,}:(?!//)/?(.*)" (str url))))]
-    (when-let [[_ owner repo] (and host (re-matches #"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?"
+    (when-let [[_ owner repo] (and host (re-matches #"([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?"
                                                     (str path)))]
       (when-not (#{"." ".."} repo)
         (str host "/" owner "/" repo)))))

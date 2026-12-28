@@ -269,9 +269,11 @@
 
    opts: :dir, :env (the environment the child starts from; default
    `parent-env` without `repository-env-vars`), :extra-env (merged over
-   `non-interactive-env`; the child's whole environment is passed as :env
-   with an empty :extra-env, so an :extra-env bound in
-   `babashka.process/*defaults*` adds nothing), :in (stdin text, bytes or file; default empty), :out
+   `non-interactive-env`), :ignore-defaults-env? (pass an empty :extra-env
+   with the child's whole :env, so an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing; release's own git and gh
+   calls set it. Without it that binding is merged over :env, as a caller
+   that binds GH_REPO and GH_HOST there expects), :in (stdin text, bytes or file; default empty), :out
    (:string, the default, or :bytes for stdout as bytes; at the deadline
    :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
    :no-trace? (drop `trace-env-var?` variables from the child's
@@ -291,7 +293,7 @@
    flag set, so the caller's next bounded call starts nothing either. A
    process that cannot be started throws, as `process/shell` does;
    callers already catch that."
-  [args {:keys [dir env extra-env in out timeout-ms no-trace?]}]
+  [args {:keys [dir env extra-env in out timeout-ms no-trace? ignore-defaults-env?]}]
   (let [timeout-ms (or timeout-ms default-timeout-ms)
         label      (command-label args)
         stdin      (or in "")
@@ -304,8 +306,8 @@
                             (cond-> {:in  stdin
                                      :out stdout
                                      :err :string
-                                     :env (merge base-env non-interactive-env extra-env)
-                                     :extra-env {}}
+                                     :env (merge base-env non-interactive-env extra-env)}
+                              ignore-defaults-env? (assoc :extra-env {})
                               dir (assoc :dir (str dir)))
                             args)
             ;; bb's process record has no timed deref, so wait on a future.
