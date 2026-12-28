@@ -102,7 +102,7 @@
   "Create orchestrator with real LLM backend for integration tests.
 
    Options:
-   - :backend - CLI backend (:claude, :cursor) - default :claude
+   - :backend - CLI backend (:claude, :codex) - default :claude
    - :budget  - Budget tier keyword or custom map
    - :logger  - Optional logger instance
    - :with-operator? - Include operator for meta-loop (default false)"
@@ -241,10 +241,7 @@
 (defn cli-available?
   "Check if a CLI backend is available."
   [backend]
-  (let [cmd (case backend
-              :claude "claude"
-              :cursor "cursor"
-              (name backend))]
+  (let [cmd (name backend)]
     (try
       (zero? (:exit (shell/sh "which" cmd)))
       (catch Exception _ false))))
@@ -336,7 +333,7 @@
 
   ;; Check CLI availability
   (cli-available? :claude)  ;; => true
-  (cli-available? :cursor)  ;; => true
+  (cli-available? :codex)  ;; => true
 
   ;; Run simple completion test
   (run-simple-completion :claude)

@@ -1,6 +1,20 @@
-;; Deadlines for the gates' reads, in milliseconds. Every key is required.
+;; Deadlines for the gates' commands, in milliseconds. Every key is required.
 {;; One read of a file in a governed run's capsule checkout
  ;; (`git-change/capsule-file-head`). Such a read takes milliseconds; the
  ;; deadline ends one held by a FIFO that a process the agent left running
  ;; swapped in, before the executor's own bound.
- :gate/capsule-read-timeout-ms 60000}
+ :gate/capsule-read-timeout-ms 60000
+
+ ;; One command a gate runs on the host or in the capsule to read the change
+ ;; (`git-change/run`: git, plus the cat, cp and rm around it). Most such
+ ;; calls read a few objects or files and take milliseconds; the lint gate's
+ ;; export of the base tree takes seconds for a large repository. A minute
+ ;; leaves room for that and a loaded machine, and still ends a read of a
+ ;; FIFO no process writes.
+ :gate/git-timeout-ms 60000
+
+ ;; One cleanup command a gate runs after its reads, such as the lint gate's
+ ;; removal of the base export (`git-change/cleanup!`). A cleanup that does
+ ;; not finish within it is logged and left; it never changes the gate's
+ ;; verdict.
+ :gate/cleanup-timeout-ms 60000}

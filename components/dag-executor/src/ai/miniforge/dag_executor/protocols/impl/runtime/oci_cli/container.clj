@@ -279,12 +279,15 @@
    `attempt-label`, or by LABEL when given. A `run -d` that fails can
    leave the container it created, since the runtime removes one whose
    start failed only with `--rm`. A container of the same name that
-   another attempt made has another label and is left in place. :released? is true when the runtime lists none or
-   removes each it lists, false when the list or a removal fails."
+   another attempt made has another label and is left in place. The list
+   gives full ids, and each removal names one. :released? is true when
+   the runtime lists none or removes each it lists, false when the list
+   or a removal fails."
   ([descriptor attempt] (remove-attempt-containers descriptor attempt attempt-label))
   ([descriptor attempt label]
    (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                   "ps" "-a" "-q" "--filter" (str "label=" label "=" attempt))
+                                   "ps" "-a" "-q" "--no-trunc"
+                                   "--filter" (str "label=" label "=" attempt))
          ids    (remove str/blank? (str/split-lines (get listed :out "")))]
      (result/ok {:released? (and (zero? (:exit listed))
                                  (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms

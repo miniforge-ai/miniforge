@@ -439,11 +439,11 @@
 (deftest ^{:stratum 1} build-launch-plan-keeps-agent-backend-credentials-test
   (testing "an :untrusted plan keeps the credential the agent backend reads,
             named by :agent-backend or else the configured [:llm :backend]"
-    (let [env {:OPENAI_API_KEY "o" :CURSOR_API_KEY "c" :GH_TOKEN "t"}]
+    (let [env {:OPENAI_API_KEY "o" :GEMINI_API_KEY "g" :GH_TOKEN "t"}]
       (is (= {"OPENAI_API_KEY" "o"}
              (set-env (oci-gate/build-launch-plan valid-digest {:env env :agent-backend :codex}))))
-      (with-redefs [config/load-merged-config (constantly {:llm {:backend :cursor}})]
-        (is (= {"CURSOR_API_KEY" "c"}
+      (with-redefs [config/load-merged-config (constantly {:llm {:backend :gemini-api}})]
+        (is (= {"GEMINI_API_KEY" "g"}
                (set-env (oci-gate/build-launch-plan valid-digest {:env env})))))))
   (testing "an OAuth-only :claude agent keeps its CLAUDE_CODE_OAUTH_TOKEN"
     (is (= {"CLAUDE_CODE_OAUTH_TOKEN" "a"}

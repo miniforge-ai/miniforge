@@ -33,6 +33,7 @@
    [ai.miniforge.pr-lifecycle.pr-reviews :as pr-reviews]
    [ai.miniforge.pr-lifecycle.review-monitor :as review-monitor]
    [ai.miniforge.pr-lifecycle.review-scheduler :as review-scheduler]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -245,7 +246,10 @@
 
 (deftest ^{:stratum 2} test-github-replies-the-parser-refuses-are-described-not-quoted
   (let [size {:bytes (count not-json-object)}]
-    (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json-object :err ""})]
+    ;; graphql-query and reply-to-comment run gh through release/run-bounded
+    ;; (github/run-gh-command); post-review! runs it through process/shell.
+    (with-redefs [release/run-bounded (fn [_args _opts] {:exit 0 :out not-json-object :err ""})
+                  process/shell (fn [_opts & _] {:exit 0 :out not-json-object :err ""})]
       (testing "given a GraphQL reply the parser refuses → its size and position, without the text"
         (let [result (github/graphql-query "query { viewer { login } }" "/wt")]
           (is (= :json-parse-error (get-in result [:error :code])))
@@ -279,7 +283,7 @@
 (deftest ^{:stratum 2} test-a-failed-reply-is-logged-without-the-output
   (testing "given a comment reply's response the parser refuses → neither the error nor the warn holds the text"
     (let [[logger entries] (log/collecting-logger {:min-level :trace})]
-      (with-redefs [process/shell (fn [_opts & _] {:exit 0 :out not-json-object :err ""})]
+      (with-redefs [release/run-bounded (fn [_args _opts] {:exit 0 :out not-json-object :err ""})]
         (let [result (conversation/link-fix-pr-to-comment "/wt" 7 42 9 logger)]
           (is (= :reply-failed (get-in result [:error :code])))
           (is (not (mentions-marker? result)))))

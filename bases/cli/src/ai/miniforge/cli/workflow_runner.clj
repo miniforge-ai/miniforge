@@ -346,7 +346,8 @@
         (control/register-workflow-control! workflow-id control-state event-stream)
         (attach-meta-loop-feed! event-stream sli-subscriber)
         (when-not quiet
-          (display/print-workflow-header (keyword (str "adhoc-" (hash spec))) "adhoc" quiet))
+          ;; The registered id, so the operator can pass it to `workflow cancel`.
+          (display/print-workflow-header (str workflow-id) "adhoc" quiet))
         (dashboard/print-dashboard-status! quiet)
         (assert-runtime-alignment! spec context)
         (provenance/print-runtime-provenance! quiet context)
