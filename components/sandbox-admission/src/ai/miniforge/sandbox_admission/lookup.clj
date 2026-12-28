@@ -49,17 +49,19 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} indexed! [db context id]
-  ;; Preserve a failed confirmation at either key. No other value permits a partial lookup.
-  (anomaly/let-ok [{pointer :ledger/entry revision :ledger/revision}
-                   (registry/confirmed-read! db (address context id))]
+  ;; Check current read authority before a row-specific confirmation can reveal the operation.
+  (anomaly/let-ok [{pointer :ledger/entry revision :ledger/revision :as index}
+                   (store/read-entry db (address context id))]
     (when (and (= 1 revision) (pointer? pointer))
-      (let [author (assoc context :caller (:caller pointer))]
-        (anomaly/let-ok [{record :ledger/entry version :ledger/revision}
-                         (registry/confirmed-read! db (intent/key-for author pointer))]
+      (let [k (intent/key-for (assoc context :caller (:caller pointer)) pointer)]
+        (anomaly/let-ok [{record :ledger/entry version :ledger/revision :as row} (store/read-entry db k)]
           (when (and (= 1 version) (= id (:operation-id record))
                      (= (:caller pointer) (get-in record [:actor :caller]))
-                     (= (:key pointer) (get-in record [:request :key])))
-            record))))))
+                     (= (:key pointer) (get-in record [:request :key]))
+                     (access/inspectable? context id record))
+            (anomaly/let-ok [pointer-row (store/confirm-entry! db (address context id) index)
+                             admission (store/confirm-entry! db k row)]
+              (if (= [index row] [pointer-row admission]) record (registry/refusal :unavailable :unavailable)))))))))
 
 (defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
   (if (and (uuid? operation-id)
@@ -78,16 +80,17 @@
       (let [tenant (get-in record [:actor :tenant])
             ;; One name per admitted first position, independent of the retrying session.
             event-name (str "sandbox/1.0/" tenant "/" id "/1")]
-        {:operation id :tenant tenant :event (java.util.UUID/nameUUIDFromBytes (.getBytes event-name "UTF-8"))
-         :request (:task-id record) :digest (:digest record) :producer "controller"
-         :policy (str "policy-" (:mapping-revision record) "-relations-" (:revision record))})
+        {:requested-at (:requested-at record)
+         :facts {:operation id :tenant tenant :event (java.util.UUID/nameUUIDFromBytes (.getBytes event-name "UTF-8"))
+                 :request (:task-id record) :digest (:digest record) :producer "controller"
+                 :policy (str "policy-" (:mapping-revision record) "-relations-" (:revision record))}})
       (registry/refusal :unavailable :unavailable))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} visible? [db context id]
-  (when-let [record (indexed! db context id)]
-    (access/inspectable? context id record)))
+(defn ^{:stratum 2} view! [db context id]
+  (anomaly/let-ok [record (indexed! db context id)]
+    (when record (select-keys record [:operation-id :requested-at]))))
 
 (defn ^{:stratum 2} provision-input! [db context id]
   (let [r (indexed! db context id)]

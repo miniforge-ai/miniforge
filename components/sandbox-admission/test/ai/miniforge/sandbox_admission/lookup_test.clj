@@ -157,7 +157,8 @@
 (deftest ^{:stratum 0} recover-first-observation
   (with-store
     (fn [open]
-      (let [origin (assoc-in context [:snapshot :revision] 7)
+      (let [now (java.time.Instant/parse "2026-12-27T10:00:00Z")
+            origin (assoc-in (assoc context :requested-at now) [:snapshot :revision] 7)
             accepted (admission/record-create! (open) origin request)
             id (:operation-id accepted)
             k [:sandbox/standalone fx/tenant (:caller origin) :sandbox/create (:key request)]
@@ -168,6 +169,7 @@
         (is (= accepted (admission/accept-create! (open) retry request)))
         (let [facts (read!)]
           (is (uuid? (:event facts)))
+          (is (= {:facts facts :requested-at (str now)} (admission/create-observation! (open) retry request id)))
           (is (= {:operation id :tenant fx/tenant :request (:task-id row)
                   :digest (:digest row) :producer "controller" :policy "policy-1-relations-7"}
                  (dissoc facts :event)))
