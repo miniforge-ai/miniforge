@@ -137,16 +137,19 @@ the testing standard's names:
 
 ### Size
 
-The PR has 812 reportable lines, over the 600 budget. It had 577
+The PR has 815 reportable lines, over the 600 budget. It had 577
 before review. The fix for Copilot's thread 5058763981 added
 `stopped-listing` and its tests (621). The fixes for threads
 5059902830, 5059902858 and 5059902869, and the config's schema, added
 92. The trusted `PATH` and its tests, for thread 5061819885, added 99.
+The merge with main 20dee4998b added 3: `oci_cli_test_support.clj`
+holds this PR's `after-clean-listing` and main's capture-limit helpers,
+and `oci_cli_test.clj` refers to both.
 It is one change: the config check, its locks, and a test for each
 config it refuses. Moving the tests or the review fixes to another PR
 would leave this one's code untested or with the findings open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes took it from 577 to 812.
+MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes took it to 812, and the merge with main to 815.
 
 ## Testing Plan
 
@@ -384,6 +387,16 @@ assertions). The first run failed item 4's test once, on the `PATH`
 it asserted was absent. The Podman test takes 6548 ms over both images
 and leaves no `mf-capsule-path-` container; the unit test under 1 ms.
 The mutant was caught by both new tests, 8 failures.
+
+On the merge with main 20dee4998b: `oci-cli-test` 80,
+`release-executor.sandbox-test` 48, `oci-cli-security-gate-test` 37,
+`release-executor.git-test` 32, `environment-deadline-integration-test`
+24, `oci-cli-capsule-config-test` 20, `oci-cli-fake-runtime-test` 9,
+`session-mount-test` 7, `release-executor.pr-lookup-test` 6,
+`oci-cli-safe-workdir-test` 3, `keep-alive-path-integration-test` 1 and
+`task-image-healthcheck-integration-test` 1: 268 tests, 1333
+assertions, 0 failures, 0 errors. No test in this set needs a task
+image.
 
 ## Deployment Plan
 
