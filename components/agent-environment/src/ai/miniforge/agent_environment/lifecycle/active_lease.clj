@@ -18,12 +18,13 @@
 (ns ai.miniforge.agent-environment.lifecycle.active-lease
   "Confirm the provider identity and read the current active lease."
   (:require
-   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -33,6 +34,15 @@
       (anomaly/anomaly? refusal) refusal
       refusal nil
       :else entry)))
+
+(defn- ^{:stratum 0} checked [k result]
+  (if (anomaly/anomaly? result) (ledger/store-failure result k) result))
+
+(defn- ^{:stratum 0} confirm! [db k row]
+  ;; A second read alone can still see an interrupted file publication.
+  (cond
+    (satisfies? store/ConfirmEntry db) (store/confirm-entry! db k row)
+    (not (ledger/durable? db)) (store/read-entry db k)))
 
 (defn- ^{:stratum 0} original-token [entry grant-id request]
   (let [token (lease/current-lease entry)]
@@ -68,12 +78,15 @@
              (not (contains? request :environment/namespace-key?))
              (= (:acting/tenant-id acting) (:environment/tenant-id request))
              (= (:acting/principal-id acting) (:environment/principal-id request)))
-    (let [k (lease/request-key request)]
-      (anomaly/let-ok [entry (controller/entry c k)]
-        (when-let [token (original-token entry grant-id request)]
-          (anomaly/let-ok [live (active-lease c acting token)
-                           current (controller/entry c k)]
-            (when (and (= token (:environment/lease live)) (= entry current))
-              (select-keys (:entry/environment entry) [:environment/lease :environment/workload-uid]))))))))
+    (let [k (lease/request-key request)
+          db (:controller/ledger c)]
+      (anomaly/let-ok [row (checked k (store/read-entry db k))
+                       entry (:ledger/entry row)]
+        (when-let [token (and (pos-int? (:ledger/revision row)) (original-token entry grant-id request))]
+          (anomaly/let-ok [live (active-lease c acting token)]
+            (when (= token (:environment/lease live))
+              (anomaly/let-ok [confirmed (checked k (confirm! db k row))]
+                (when (= row confirmed)
+                  (select-keys (:entry/environment entry) [:environment/lease :environment/workload-uid]))))))))))
 
 (comment ::active-lease)

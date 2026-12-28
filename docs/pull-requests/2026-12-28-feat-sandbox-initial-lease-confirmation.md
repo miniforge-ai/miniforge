@@ -22,13 +22,15 @@ the placement tag for dedicated workers with a separate network policy.
 Match the acting tenant and principal, the protected grant ID, the exact
 request and its recorded digest. Exclude tagged requests and namespace keys.
 Require generation one on the entry and lease. Check the active lease,
-including provider identity and grant status. Reread the ledger before
-returning the result. Keep the hosted placement lookup unchanged.
+including provider identity and grant status. Confirm the complete
+row and revision before returning the result. A durable adapter must
+support exact confirmation. A test memory store can reread the row. Keep the hosted placement lookup unchanged.
 
 ## Testing Plan
 
 Reject a different actor, request, grant or generation. Revoke the grant,
-replace the provider UID and release during the final read. Confirm a
+replace the provider UID and release during the final read. Simulate
+confirmation failure, a revision change and a changed record. Confirm a
 matching lookup does not perform another acquisition.
 
 ## Deployment Plan
