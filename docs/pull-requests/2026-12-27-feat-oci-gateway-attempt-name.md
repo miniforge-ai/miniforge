@@ -79,9 +79,9 @@ limit:
    2. `oci-cli-gateway-test/test-a-late-release-of-an-earlier-acquisition-leaves-a-later-one`: two acquisitions of
       one task get different capsule names. A second release of the earlier one, after the later one acquired, makes
       no runtime call naming the later capsule and leaves the later gateway's record.
-2. 27 dag-executor test namespaces, #3582's 26 and `environment-deadline-test`: COUNTS, 0 failures. The project
-   tests `environment-deadline` and `oci-output`, on fake runtimes: PROJECT, 0 failures. The slowest new test
-   takes SLOWEST ms.
+2. 27 dag-executor test namespaces, #3582's 26 and `environment-deadline-test`: 374 tests, 2126 assertions,
+   0 failures. The project tests `environment-deadline` and `oci-output`, on fake runtimes: 27 tests, 86 assertions,
+   0 failures. The slowest new test takes 4 ms.
 3. Mutant: the attempt left out of `container-name-for`, so two acquisitions share the name. Three tests fail.
 4. No live runtime check. The local Podman store has no gateway image, and none is built or pulled for this PR.
 
