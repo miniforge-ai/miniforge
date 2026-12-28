@@ -16,12 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.commit-source-integration-test
-  "The commit source's batch with real git: it reads a blob larger than a
-   pipe buffer whole, gives nothing for a blob git cannot give, and ends
-   its process and watcher on every exit."
+  "The commit source with real git: it reads the commit's blobs and
+   nothing on disk, gives no index for a blob git cannot give and fetches
+   none, and ends its batch on every exit. The default index keeps the
+   values the scanner gave before."
   (:require
    [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.repo-index.blob-content :as blob-content]
+   [ai.miniforge.repo-index.interface :as repo-index]
    [ai.miniforge.repo-index.scanner-git :as scanner-git]
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
@@ -44,6 +46,11 @@
     (when-not (zero? exit) (throw (ex-info err {:args args})))
     (str/trim out)))
 
+(defn- ^{:stratum 0} lines-by-path
+  "Each file INDEX lists, with its line count."
+  [index]
+  (into {} (map (juxt :path :lines)) (:files index)))
+
 (defn- ^{:stratum 0} watcher-alive?
   "True when PROC's `scanner-git/watch!` thread still runs."
   [^Process proc]
@@ -62,6 +69,12 @@
   "A start-batch that runs SCRIPT under `sh -c` in place of git."
   [script]
   (fn [_repo-root] (.start (ProcessBuilder. ^java.util.List ["sh" "-c" script]))))
+
+(defn- ^{:stratum 0} git-at-least?
+  "True when the git on PATH is MAJOR.MINOR or later."
+  [major minor]
+  (let [[_ a b] (re-find #"(\d+)\.(\d+)" (:out (shell/sh "git" "--version")))]
+    (>= (compare [(parse-long a) (parse-long b)] [major minor]) 0)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -92,7 +105,63 @@
       (finally
         (fs/delete-tree base)))))
 
+(deftest ^{:stratum 1} test-the-commit-source-fetches-nothing-a-partial-clone-lacks
+  (if-not (git-at-least? 2 45)
+    (println "skipped: GIT_NO_LAZY_FETCH needs git 2.45 or later")
+    (let [base (fs/create-temp-dir {:prefix "commit-source-promisor-"})]
+      (try
+        (let [src (str (fs/path base "src"))
+              dst (str (fs/path base "dst"))]
+          (fs/create-dirs src)
+          (git! src {} "init" "-q" "--template=")
+          (spit (str (fs/path src "a.clj")) "(ns a)\n")
+          (git! src {} "add" "a.clj")
+          (git! src {} "commit" "-q" "-m" "a")
+          (git! src {} "config" "uploadpack.allowFilter" "true")
+          (git! base {} "clone" "-q" "--no-local" "--filter=blob:none" "--no-checkout" "--template="
+                (str "file://" src) dst)
+          (let [blob    (git! src {} "rev-parse" "HEAD:a.clj")
+                absent? #(not (zero? (:exit (shell/sh "git" "cat-file" "-e" blob :dir dst
+                                                      :env (merge (git-env/without-repository-env (System/getenv))
+                                                                  {"GIT_NO_LAZY_FETCH" "1"})))))]
+            (testing "given a blob-less partial clone → no index, no batch read, and the blob still absent"
+              (is (absent?))
+              (is (nil? (repo-index/build-index dst {:source :commit})))
+              (is (nil? (scanner-git/read-blobs! dst [blob] blob-content/line-count)))
+              (is (absent?)))))
+        (finally
+          (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-default-index-gives-what-the-scanner-gave-before
+  (with-repo
+    (fn [{:keys [repo]}]
+      (testing "given an edited and a deleted file, a link and a submodule → the disk's counts, the link skipped
+                and no submodule, as the scanner gave before the commit source"
+        (let [index (repo-index/build-index repo)]
+          (is (nil? (:source index)))
+          (is (= {"src/a.clj" 5 "src/b.clj" 0 "docs/c.md" 3} (lines-by-path index)))
+          (is (= [{:path "link.clj" :reason :symlink}] (:files-skipped index)))
+          (is (= "(ns a)\n1\n2\n3\n4" (:content (repo-index/get-file index "src/a.clj"))))
+          (is (nil? (repo-index/get-file index "src/b.clj"))))))))
+
+(deftest ^{:stratum 2} test-a-commit-index-reads-the-commit-s-blobs-and-nothing-on-disk
+  (with-repo
+    (fn [{:keys [repo]}]
+      (let [index (repo-index/build-index repo {:source :commit})]
+        (testing "given the same repository → the commit's counts, the link and the submodule skipped"
+          (is (= :commit (:source index)))
+          (is (= {"src/a.clj" 2 "src/b.clj" 1 "docs/c.md" 3} (lines-by-path index)))
+          (is (= #{{:path "link.clj" :reason :symlink} {:path "sub" :reason :submodule}} (set (:files-skipped index))))
+          (is (= {:path "src/a.clj" :content "(ns a)\n(def x 1)" :lines 2 :truncated? false}
+                 (repo-index/get-file index "src/a.clj")))
+          (is (= "(ns b)" (:content (repo-index/get-file index "src/b.clj")))))
+        (testing "given every working-tree file deleted → the same index and the same file"
+          (doseq [path ["src" "docs" "link.clj"]] (fs/delete-tree (fs/path repo path)))
+          (let [again (repo-index/build-index repo {:source :commit})]
+            (is (= (dissoc index :indexed-at) (dissoc again :indexed-at)))
+            (is (= "(ns b)" (:content (repo-index/get-file again "src/b.clj"))))))))))
 
 (deftest ^{:stratum 2} test-a-blob-larger-than-a-pipe-buffer-reads-whole
   (with-repo
@@ -115,7 +184,12 @@
             (is (nil? result))
             (is (= 1 (count procs)))
             (is (not-any? #(.isAlive ^Process %) procs))
-            (is (not-any? watcher-alive? procs))))))))
+            (is (not-any? watcher-alive? procs))))
+        (testing "given a tree whose blob the repository lacks → no index"
+          (git! repo {} "update-index" "--add" "--cacheinfo" (str "100644," missing ",ghost.clj"))
+          (let [tree (git! repo {} "write-tree" "--missing-ok")]
+            (git! repo {} "update-ref" "HEAD" (git! repo {} "commit-tree" tree "-p" "HEAD" "-m" "ghost")))
+          (is (nil? (repo-index/build-index repo {:source :commit}))))))))
 
 (deftest ^{:stratum 2} test-each-early-exit-ends-the-batch
   (with-repo

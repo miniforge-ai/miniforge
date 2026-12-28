@@ -17,9 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.commit-source-test
   "The commit source's parts that run no git: blob reads give what the
-   disk reads give for the same bytes, the batch header, tree records and
-   the search index's anomaly. The integration test in projects/miniforge
-   runs git."
+   disk reads give for the same bytes, and the batch header, the scan's
+   skips and the search index's anomaly. The integration test in
+   projects/miniforge runs git."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.repo-index.blob-content :as blob-content]
             [ai.miniforge.repo-index.factory :as factory]
@@ -90,6 +90,15 @@
       (is (= ["blob" "commit"] (map (comp :type record) [(str "100644 blob " sha " 2") (str "160000 commit " sha " -")]))))
     (testing "given a blob with `-` or `BAD`, or a submodule with digits → nil, as main's parser gave"
       (is (every? nil? (map record [(str "100644 blob " sha " -") (str "100644 blob " sha " BAD") (str "160000 commit " sha " 2")]))))))
+
+(deftest ^{:stratum 0} test-the-commit-scan-skips-by-the-tree-s-own-data
+  (testing "given a link, a submodule, a path outside the tree and a file → their reasons, and none for the file"
+    (is (= [:symlink :submodule :outside-tree nil]
+           (map #'scanner/commit-skip-reason
+                [{:path "l" :type "blob" :mode "120000"}
+                 {:path "sub" :type "commit" :mode "160000"}
+                 {:path "a/../b" :type "blob" :mode "100644"}
+                 {:path "src/a.clj" :type "blob" :mode "100644"}])))))
 
 (deftest ^{:stratum 0} test-a-commit-index-has-an-anomaly-in-place-of-a-search-index
   (let [index (factory/->repo-index "abc1234" "/no/such/repo" [] {})]
