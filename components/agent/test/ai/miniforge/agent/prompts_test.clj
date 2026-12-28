@@ -170,6 +170,12 @@
    writer."
   #"A default such as `\(or \(:k m\) fallback\)` keeps the read:\s+the fix writes the value or removes the read\.")
 
+(def ^{:stratum 0} second-copy-of-a-decision-blocks
+  "Reviewer text making a new decision that can disagree with the
+   repository's existing one a blocking issue, fixed by calling the
+   existing function."
+  #"find that function with\s+`context_grep` and check that the new code calls it\.[\s\S]+?Name an input on which the two give different answers: that\s+is `:blocking`[\s\S]+?The fix calls the existing function, or derives both answers from one\s+place\.")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -286,6 +292,11 @@
                  (:prompt/system (prompts/load-prompt-data :reviewer)))))
   (testing "given the reviewer prompt → a fallback default does not fix a read with no writer"
     (is (re-find default-keeps-the-read
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-reviewer-prompt-blocks-a-second-copy-of-a-decision
+  (testing "given the reviewer prompt → a new decision that can disagree with an existing one is a blocking issue, fixed by calling the existing function"
+    (is (re-find second-copy-of-a-decision-blocks
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
