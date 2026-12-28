@@ -63,7 +63,7 @@
    Returns:
    - PackManifest"
   [id name description author & {:keys [version license rules]
-                                  :or {rules []}}]
+                                 :or {rules []}}]
   (let [now (java.time.Instant/now)
         version (or version
                     (let [date (java.time.LocalDate/now)]

@@ -58,10 +58,10 @@
   "Append a complete directory group to the render accumulator."
   [acc group-text group-tokens group-entry-count]
   (factory/render-acc-with
-    (str (:text acc) "\n" group-text)
-    (+ (:tokens acc) group-tokens)
-    (+ (:shown acc) group-entry-count)
-    false))
+   (str (:text acc) "\n" group-text)
+   (+ (:tokens acc) group-tokens)
+   (+ (:shown acc) group-entry-count)
+   false))
 
 ;; Public API
 (def ^{:stratum 0} default-token-budget 500)
@@ -104,14 +104,14 @@
    Returns {:rows [...] :row-tokens n}."
   [tokens header-tokens group-entries remaining-budget]
   (reduce
-    (fn [{:keys [row-tokens] :as acc} entry]
-      (let [row (format-entry entry)
-            rt (+ row-tokens (estimate-tokens row) 1)]
-        (if (> (+ tokens header-tokens rt) remaining-budget)
-          (reduced acc)
-          (-> acc (update :rows conj row) (assoc :row-tokens rt)))))
-    {:rows [] :row-tokens 0}
-    group-entries))
+   (fn [{:keys [row-tokens] :as acc} entry]
+     (let [row (format-entry entry)
+           rt (+ row-tokens (estimate-tokens row) 1)]
+       (if (> (+ tokens header-tokens rt) remaining-budget)
+         (reduced acc)
+         (-> acc (update :rows conj row) (assoc :row-tokens rt)))))
+   {:rows [] :row-tokens 0}
+   group-entries))
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -124,10 +124,10 @@
                                                      group-entries remaining-budget)]
     (if (seq rows)
       (factory/render-acc-with
-        (str (:text acc) "\n" group-header "\n" (str/join "\n" rows))
-        (+ tokens header-tokens row-tokens)
-        (+ shown (count rows))
-        true)
+       (str (:text acc) "\n" group-header "\n" (str/join "\n" rows))
+       (+ tokens header-tokens row-tokens)
+       (+ shown (count rows))
+       true)
       (assoc acc :truncated? true))))
 
 ;------------------------------------------------------------------------------ Layer 4

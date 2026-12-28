@@ -162,6 +162,44 @@
                      (assoc-in [2 :cursor] "after1"))]]
       (is (not (check bad))))))
 
+(deftest ^{:stratum 1} retain-a-late-first-write-for-its-full-recording-year
+  (with-store
+    (fn [ports]
+      (let [{:keys [facts attempt receipt now proof] :as trial} (example (:stream context) :passed)
+            admitted (Instant/parse "2026-12-25T12:00:00Z")
+            read! #(op/read! ports context % (constantly true))
+            encode #(.getBytes ^String (json/generate-string %) "UTF-8")
+            expire! #(op/expire! ports (:stream context) (Instant/parse %)
+                                 {:terminal? true :hold? false :reconciling? false})]
+        (is (anomaly/anomaly? (op/start-create! ports facts now admitted)))
+        (is (= :missing (read! :snapshot)))
+        (is (= {:ledger/revision 1} (op/start-create! ports facts admitted now)))
+        (let [earlier (.minusSeconds admitted 1)
+              retry! #(op/start-create! ports %1 %2 earlier)
+              before (read! {:cursor nil})]
+          (is (= {:ledger/revision 1} (retry! facts admitted)))
+          (is (anomaly/anomaly? (retry! facts earlier)))
+          (is (anomaly/anomaly? (retry! (assoc facts :request (random-uuid)) admitted)))
+          (is (anomaly/anomaly? (retry! facts (str admitted))))
+          (is (= before (read! {:cursor nil}))))
+        (is (anomaly/anomaly? (op/record-provision-allow! ports facts attempt admitted)))
+        (provision! ports trial)
+        (checkpoint! ports trial)
+        (is (= {:ledger/revision 7} (verification/record! ports facts attempt receipt :finish proof now)))
+        (is (= {:ledger/revision 7} (expire! "2027-12-27T11:59:59Z")))
+        (let [view (read! :snapshot)
+              page (read! {:cursor nil})
+              event (first (:events page))]
+          (is (= (str admitted) (:requestedAt view) (get event "occurredAt")))
+          (is (= (str now) (get event "recordedAt")))
+          (is (verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode view) (encode page))))
+        (is (= {:ledger/revision 8} (expire! "2027-12-28T00:00:00Z")))
+        (is (= {:expired 8} (read! {:cursor nil})))
+        (is (= {:ledger/revision 8} (op/start-create! ports facts admitted (.minusSeconds admitted 1))))
+        (let [later (Instant/parse "2028-01-01T00:00:00Z")]
+          (is (= {:ledger/revision 8} (op/start-create! ports facts admitted later)))
+          (is (anomaly/anomaly? (op/start-create! ports facts now later))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} bind-a-ready-snapshot-to-the-entire-operation
@@ -188,31 +226,3 @@
               (is (not (matches? view (assoc-in page (into [:events] path) "other")))))
             (doseq [i (range 1 7)]
               (is (not (matches? view (assoc-in page [:events i "eventId"] (str (random-uuid)))))))))))))
-
-(deftest ^{:stratum 1} retain-a-late-first-write-for-its-full-recording-year
-  (with-store
-    (fn [ports]
-      (let [{:keys [facts attempt receipt now proof] :as trial} (example (:stream context) :passed)
-            admitted (Instant/parse "2026-12-25T12:00:00Z")
-            read! #(op/read! ports context % (constantly true))
-            encode #(.getBytes ^String (json/generate-string %) "UTF-8")
-            expire! #(op/expire! ports (:stream context) (Instant/parse %)
-                                 {:terminal? true :hold? false :reconciling? false})]
-        (is (anomaly/anomaly? (op/start-create! ports facts now admitted)))
-        (is (= {:ledger/revision 1} (op/start-create! ports facts admitted now)))
-        (is (anomaly/anomaly? (op/record-provision-allow! ports facts attempt admitted)))
-        (provision! ports trial)
-        (checkpoint! ports trial)
-        (is (= {:ledger/revision 7} (verification/record! ports facts attempt receipt :finish proof now)))
-        (is (= {:ledger/revision 7} (expire! "2027-12-27T11:59:59Z")))
-        (let [view (read! :snapshot)
-              page (read! {:cursor nil})
-              event (first (:events page))]
-          (is (= (str admitted) (:requestedAt view) (get event "occurredAt")))
-          (is (= (str now) (get event "recordedAt")))
-          (is (verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode view) (encode page))))
-        (is (= {:ledger/revision 8} (expire! "2027-12-28T00:00:00Z")))
-        (is (= {:expired 8} (read! {:cursor nil})))
-        (let [later (Instant/parse "2028-01-01T00:00:00Z")]
-          (is (= {:ledger/revision 8} (op/start-create! ports facts admitted later)))
-          (is (anomaly/anomaly? (op/start-create! ports facts now later))))))))

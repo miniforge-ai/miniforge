@@ -233,6 +233,6 @@
                              now)
               envelope (fx/sign-envelope
                         (gate/decide classification deployment-policy-pins
-                                      authorization))]
+                                     authorization))]
           (authority-record request classification grant-record authorization
                             envelope preflight))))))

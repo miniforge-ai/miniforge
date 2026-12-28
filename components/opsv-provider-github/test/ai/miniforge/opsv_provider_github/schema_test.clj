@@ -14,7 +14,7 @@
     (doseq [field (keys runtime)]
       (is (not (m/validate provider/ProviderRuntime (dissoc runtime field)))))
     (doseq [host ["" " " "https://github.com" "-bad" "github.example.com"
-                 "github.com.evil.example" "github.com\n"]]
+                  "github.com.evil.example" "github.com\n"]]
       (is (not (m/validate provider/ProviderRuntime (assoc runtime :hostname host)))))))
 
 (comment

@@ -55,13 +55,13 @@
            (pos-int? response-limit) (< response-limit Integer/MAX_VALUE)
            (fn? settings!)))))
 
-(defn- ^{:stratum 0} protected-reply! [{:keys [request-limit settings!]} raw remaining]
+(defn- ^{:stratum 0} protected-reply! [{:keys [request-limit response-limit settings!]} raw remaining]
   (when (pos? (remaining))
     (let [settings (settings!)
           perform! (when (response/plain? settings) (:perform! settings))]
       (when (and (fn? perform!) (pos? (remaining)))
         (handler/handle
-         (assoc settings :limit request-limit
+         (assoc settings :limit request-limit :response-limit response-limit
                 :perform! (fn [command]
                             (when (pos? (remaining))
                               (perform! command))))

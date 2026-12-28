@@ -83,24 +83,24 @@
         _ (knowledge/initialize-knowledge-store!
            k-store
            {:on-progress (fn [info]
-                          (case (:phase info)
-                            :rules (case (:event info)
-                                    :start (println "📚 Loading rules from" (:dir info) "...")
-                                    :complete (do
-                                               (println "  ✅ Loaded" (:loaded info) "rules")
-                                               (when (pos? (:failed info))
-                                                 (println "  ⚠️  Failed to load" (:failed info) "rules")))
-                                    nil)
-                            :docs (case (:event info)
-                                   :start (println "📖 Loading project documentation from" (:dir info) "...")
-                                   :complete (do
-                                              (when (pos? (:loaded info))
-                                                (println "  ✅ Loaded" (:loaded info) "documentation files:" (str/join ", " (:files info))))
-                                              (when (zero? (:loaded info))
-                                                (println "  ℹ️  No documentation files found")))
-                                   nil)
-                            :complete (println "🎉 Knowledge store initialized with" (:total info) "zettels")
-                            nil))})
+                           (case (:phase info)
+                             :rules (case (:event info)
+                                      :start (println "📚 Loading rules from" (:dir info) "...")
+                                      :complete (do
+                                                  (println "  ✅ Loaded" (:loaded info) "rules")
+                                                  (when (pos? (:failed info))
+                                                    (println "  ⚠️  Failed to load" (:failed info) "rules")))
+                                      nil)
+                             :docs (case (:event info)
+                                     :start (println "📖 Loading project documentation from" (:dir info) "...")
+                                     :complete (do
+                                                 (when (pos? (:loaded info))
+                                                   (println "  ✅ Loaded" (:loaded info) "documentation files:" (str/join ", " (:files info))))
+                                                 (when (zero? (:loaded info))
+                                                   (println "  ℹ️  No documentation files found")))
+                                     nil)
+                             :complete (println "🎉 Knowledge store initialized with" (:total info) "zettels")
+                             nil))})
 
         a-store-dir (str artifact-dir "/datalevin-" (System/currentTimeMillis))
         _ (fs/create-dirs a-store-dir)
@@ -117,8 +117,8 @@
 
         ;; Create orchestrator
         orchestrator (orch/create-orchestrator llm-client k-store a-store
-                                                {:logger logger
-                                                 :operator op})]
+                                               {:logger logger
+                                                :operator op})]
 
     {:orchestrator orchestrator
      :llm-client llm-client

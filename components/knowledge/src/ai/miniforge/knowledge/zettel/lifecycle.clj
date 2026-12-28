@@ -32,13 +32,13 @@
       :or {author "user"}}]
   (let [now (java.util.Date.)
         zettel (cond-> {:zettel/id (random-uuid)
-                         :zettel/uid uid
-                         :zettel/title title
-                         :zettel/content content
-                         :zettel/type type
-                         :zettel/created now
-                         :zettel/author author
-                         :zettel/trust-level :untrusted}
+                        :zettel/uid uid
+                        :zettel/title title
+                        :zettel/content content
+                        :zettel/type type
+                        :zettel/created now
+                        :zettel/author author
+                        :zettel/trust-level :untrusted}
                  dewey (assoc :zettel/dewey dewey)
                  (seq tags) (assoc :zettel/tags (vec tags))
                  (seq links) (assoc :zettel/links (vec links))

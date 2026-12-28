@@ -74,12 +74,12 @@
   (anomaly/let-ok [existing (current dir id)]
     (if existing
       (lock/call! dir id true :verify-publication
-        (fn [_]
-          (anomaly/let-ok [latest (current dir id)]
-            (cond
-              (nil? latest) (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id})
-              (:grant/revoked-at latest) (storage/confirm! dir latest :revocation)
-              :else (persist-revocation! dir latest reason now)))))
+                  (fn [_]
+                    (anomaly/let-ok [latest (current dir id)]
+                      (cond
+                        (nil? latest) (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id})
+                        (:grant/revoked-at latest) (storage/confirm! dir latest :revocation)
+                        :else (persist-revocation! dir latest reason now)))))
       (anomaly/anomaly :not-found (msg/t :store/not-found) {:grant/id id}))))
 
 (comment

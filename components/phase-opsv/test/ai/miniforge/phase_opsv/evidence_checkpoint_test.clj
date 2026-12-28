@@ -23,30 +23,30 @@
   (throw (AssertionError. "Live assembly must not decode a checkpoint")))
 
 (defn- ^{:stratum 0} assert-corruption-rejected [ctx _directory]
-      (let [completed (f/step ctx (first support/handlers))
-            detached (dissoc completed :opsv/evidence-assembly-store)
-            corrupt (assoc-in detached [:execution/input :opsv/evidence-snapshot] "corrupt")
-            wrong-run (assoc detached :execution/id (random-uuid))
-            wrong-bundle (assoc-in detached [:execution/input :opsv/evidence-bundle-id] (random-uuid))
-            encoded (get-in detached [:execution/input :opsv/evidence-snapshot])]
-        (is (anomaly/anomaly? (runtime/ensure-assembly corrupt)))
-        (is (anomaly/anomaly? (runtime/ensure-assembly wrong-run)))
-        (is (anomaly/anomaly? (runtime/ensure-assembly wrong-bundle)))
-        (is (anomaly/anomaly? (snapshot/decode detached :wrong-material-kind encoded)))
-        (is (not (anomaly/anomaly? (runtime/ensure-assembly detached))))))
+  (let [completed (f/step ctx (first support/handlers))
+        detached (dissoc completed :opsv/evidence-assembly-store)
+        corrupt (assoc-in detached [:execution/input :opsv/evidence-snapshot] "corrupt")
+        wrong-run (assoc detached :execution/id (random-uuid))
+        wrong-bundle (assoc-in detached [:execution/input :opsv/evidence-bundle-id] (random-uuid))
+        encoded (get-in detached [:execution/input :opsv/evidence-snapshot])]
+    (is (anomaly/anomaly? (runtime/ensure-assembly corrupt)))
+    (is (anomaly/anomaly? (runtime/ensure-assembly wrong-run)))
+    (is (anomaly/anomaly? (runtime/ensure-assembly wrong-bundle)))
+    (is (anomaly/anomaly? (snapshot/decode detached :wrong-material-kind encoded)))
+    (is (not (anomaly/anomaly? (runtime/ensure-assembly detached))))))
 
 (defn- ^{:stratum 0} assert-encoding-failure [ctx _directory]
   (doseq [[boundary failure] [[#'artifact/encode-snapshot (anomaly/anomaly :unavailable "snapshot unavailable" {})]
-                             [#'evidence/accumulate-opsv-evidence! (response/make-anomaly :anomalies/conflict "sealed")]]]
-      (let [[phase-key transform] (first support/handlers)
-            interceptor (lifecycle/interceptor {} phase-key transform)
-            entered ((:enter interceptor) ctx)
-            unavailable (constantly failure)
-            completed (with-redefs-fn {boundary unavailable} (partial (:leave interceptor) entered))]
-        (is (= :failed (get-in completed [:phase :status])))
-        (is (= :error (get-in completed [:phase :result :status])))
-        (is (map? (get-in completed [:phase :result :output :anomaly/data :opsv/phase-output])))
-        (is (= failure (get-in completed [:execution/input :opsv/evidence-snapshot]))))))
+                              [#'evidence/accumulate-opsv-evidence! (response/make-anomaly :anomalies/conflict "sealed")]]]
+    (let [[phase-key transform] (first support/handlers)
+          interceptor (lifecycle/interceptor {} phase-key transform)
+          entered ((:enter interceptor) ctx)
+          unavailable (constantly failure)
+          completed (with-redefs-fn {boundary unavailable} (partial (:leave interceptor) entered))]
+      (is (= :failed (get-in completed [:phase :status])))
+      (is (= :error (get-in completed [:phase :result :status])))
+      (is (map? (get-in completed [:phase :result :output :anomaly/data :opsv/phase-output])))
+      (is (= failure (get-in completed [:execution/input :opsv/evidence-snapshot]))))))
 
 (defn- ^{:stratum 0} assert-publication-retry [ctx _directory]
   (loop [ready ctx handlers (butlast support/handlers)]
@@ -64,8 +64,8 @@
         (let [original (base/bundle failed)
               persisted (runtime/persist failed)
               restored (runtime/ensure-assembly
-                         (assoc (dissoc persisted :opsv/evidence-assembly-store)
-                                :event-stream (events/create-event-stream {:sinks []})))]
+                        (assoc (dissoc persisted :opsv/evidence-assembly-store)
+                               :event-stream (events/create-event-stream {:sinks []})))]
           (is (or (nil? (:evidence/event-links original))
                   (= (count before) (get-in original [:evidence/event-links 0 :event-links/event-count]))))
           (is (= (:evidence/event-links original) (:evidence/event-links (base/bundle restored)))))
@@ -82,7 +82,7 @@
     (is (= :critical (get-in captured [:evidence/outcome :outcome/tier])))
     (doseq [tier [:standard nil]]
       (is (= :critical (get-in (base/bundle (assoc-in ctx [:execution/opts :opsv/evidence-base :evidence/outcome :outcome/tier] tier))
-                              [:evidence/outcome :outcome/tier]))))))
+                               [:evidence/outcome :outcome/tier]))))))
 
 (deftest ^{:stratum 0} sparse-acknowledgements-cannot-produce-an-n6-link
   (let [id (random-uuid)

@@ -115,7 +115,7 @@
   (fs/with-temp-dir [directory {}]
     (let [marker (str (fs/path directory "unexpected"))]
       (is (= :deadline (:reason (command/run! (System/nanoTime)
-                                             (shell-command marker-script marker)))))
+                                              (shell-command marker-script marker)))))
       (is (not (fs/exists? marker))))))
 
 (deftest ^{:stratum 2} test-overflow-is-not-returned-as-complete-output

@@ -45,8 +45,8 @@
                                              :mcp-config (shell/turn-file dir "mcp.json")
                                              :tools (:native/allowed-tools settings))
     (= :codex (:native/backend settings)) (assoc :supervision {:codex {:abilities (if (:native/governed-base-url settings)
-                                                                                       governed/abilities
-                                                                                       llm/codex-abilities)}})
+                                                                                    governed/abilities
+                                                                                    llm/codex-abilities)}})
     native-id (assoc :resume native-id)))
 
 (def ^{:stratum 0} no-mcp-servers

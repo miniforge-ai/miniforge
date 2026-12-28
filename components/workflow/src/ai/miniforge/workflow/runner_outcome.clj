@@ -109,7 +109,7 @@
     (let [ctx' (-> final-ctx
                    (update :execution/errors conj
                            (make-execution-error :empty-completion
-                                                (messages/t :status/empty-completion))))]
+                                                 (messages/t :status/empty-completion))))]
       (if (:execution/fsm-machine ctx')
         (-> ctx'
             (assoc :execution/completed-with-warnings? true)

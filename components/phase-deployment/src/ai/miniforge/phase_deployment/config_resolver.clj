@@ -162,7 +162,7 @@
           client-class (Class/forName "com.google.cloud.secretmanager.v1.SecretManagerServiceClient")
           create-fn    (.getMethod client-class "create" (into-array Class []))
           access-fn    (.getMethod client-class "accessSecretVersion"
-                                  (into-array Class [String]))
+                                   (into-array Class [String]))
           ;; Build the secret version name
           version-name (str "projects/" gcp-project "/secrets/" secret-name "/versions/latest")
           ;; Access the secret

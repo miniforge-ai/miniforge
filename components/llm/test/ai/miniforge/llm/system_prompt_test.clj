@@ -52,8 +52,8 @@
   "A `capsule-exec-fn` whose executor records each command it is given."
   [calls]
   (llm/capsule-exec-fn {:execute! (fn [_executor _env-id cmd _opts]
-                                   (swap! calls conj cmd)
-                                   {:ok? true :data {:stdout "ok" :exit-code 0}})
+                                    (swap! calls conj cmd)
+                                    {:ok? true :data {:stdout "ok" :exit-code 0}})
                         :copy-to! (fn [& _] {:ok? true :data {}})
                         :executor :executor :env-id "env-1" :workdir "/workspace"}))
 
@@ -105,7 +105,7 @@
 (deftest ^{:stratum 1} claude-call-sends-a-long-system-prompt-by-file-test
   (doseq [[label call!] [["complete" #(llm/complete % {:prompt "p" :system long-system-prompt})]
                          ["complete-stream" #(llm/complete-stream % {:prompt "p" :system long-system-prompt}
-                                                                 (constantly nil))]]]
+                                                                  (constantly nil))]]]
     (testing (str "given " label " with a system prompt past 128 KiB → the CLI reads it from a file")
       (let [calls (atom [])
             _ (call! (recording-claude-client calls))

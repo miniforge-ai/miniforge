@@ -164,17 +164,17 @@
                                                              :content (String. ^bytes bytes StandardCharsets/UTF_8)})
                                                     (update :left - n)))))]
     (or
-      (too-many-files capsule-reads/reads (count paths))
+     (too-many-files capsule-reads/reads (count paths))
       ;; Built only once the count is accepted, so a refused change maps no path.
-      (let [action-by-path (zipmap paths (or actions (repeat :modify)))
-            {:keys [entries unread refusal]} (reduce (partial read-entry action-by-path)
-                                                     {:entries [] :unread [] :left max-total-bytes} paths)]
-        (cond
-          (seq unread) (anomaly/anomaly :unavailable
-                                        (messages/t :capsule/unreadable-files {:paths (quoted-paths unread)})
-                                        {:paths unread})
-          refusal      refusal
-          :else        entries)))))
+     (let [action-by-path (zipmap paths (or actions (repeat :modify)))
+           {:keys [entries unread refusal]} (reduce (partial read-entry action-by-path)
+                                                    {:entries [] :unread [] :left max-total-bytes} paths)]
+       (cond
+         (seq unread) (anomaly/anomaly :unavailable
+                                       (messages/t :capsule/unreadable-files {:paths (quoted-paths unread)})
+                                       {:paths unread})
+         refusal      refusal
+         :else        entries)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

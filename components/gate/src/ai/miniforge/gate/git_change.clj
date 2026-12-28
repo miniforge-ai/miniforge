@@ -130,8 +130,8 @@
   (let [wd (get ctx :execution/capsule-workdir)
         r  (try+
              ((get ctx :execution/execute-fn) (get ctx :execution/executor) (get ctx :execution/environment-id)
-              command
-              (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))
+                                              command
+                                              (cond-> {:timeout-ms timeout-ms} wd (assoc :workdir wd)))
              ;; Object, not Exception: try+ hands a thrown ex-info's data map to
              ;; the selectors, which an Exception selector does not match.
              (catch Object _

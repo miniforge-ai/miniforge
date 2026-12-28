@@ -52,7 +52,7 @@
    [:action/justification schema/NonBlankString]
    [:action/approval [:and [:map {:closed true} [:approval-status [:= :approved]]
                             [:required-approvers nat-int?] [:approvers [:vector vote]]]
-                       [:fn enough-votes?]]]])
+                      [:fn enough-votes?]]]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

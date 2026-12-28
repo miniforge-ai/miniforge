@@ -48,7 +48,7 @@
         (is (= record (opsv/validate-actuation record)))
         (is (= :not-required (get-in record [:rollback :status])))
         (doseq [field [:governed-effects :pr-refs :apply-refs
-                      :postcondition-artifact-refs]]
+                       :postcondition-artifact-refs]]
           (is (= [] (get record field))))))))
 
 (deftest ^{:stratum 2} invalid-decision-still-fails-closed-test

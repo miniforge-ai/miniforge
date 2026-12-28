@@ -21,10 +21,10 @@
 
 (defn- ^{:stratum 0} manifests []
   (concat [(io/file "deps.edn") (io/file "bb.edn")]
-        (for [root ["components" "bases" "projects"]
-              file (file-seq (io/file root))
-              :when (#{"deps.edn" "bb.edn"} (.getName ^java.io.File file))]
-          file)))
+          (for [root ["components" "bases" "projects"]
+                file (file-seq (io/file root))
+                :when (#{"deps.edn" "bb.edn"} (.getName ^java.io.File file))]
+            file)))
 
 (deftest ^{:stratum 0} classifier-artifacts-are-not-the-verified-artifact
   (doseq [library '[org.clojure/data.json$sources org.clojure/data.json$tests]

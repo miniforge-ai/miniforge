@@ -190,16 +190,16 @@
   (let [live     (sinks/live-dir base-dir)
         archived (sinks/archived-dir base-dir)]
     (vec
-      (concat
-        (for [^File d (when (.isDirectory live) (.listFiles live))
-              :when (.isDirectory d)
-              :let [m (manifest/load-manifest d)]
-              :when (and m (= :archiving (:archive_status m)))]
-          {:workflow-id (.getName d) :state :archiving-in-live})
-        (for [^File d (when (.isDirectory archived) (.listFiles archived))
-              :when (.isDirectory d)
-              :when (not (.exists (marker-path d)))]
-          {:workflow-id (.getName d) :state :archived-no-marker})))))
+     (concat
+      (for [^File d (when (.isDirectory live) (.listFiles live))
+            :when (.isDirectory d)
+            :let [m (manifest/load-manifest d)]
+            :when (and m (= :archiving (:archive_status m)))]
+        {:workflow-id (.getName d) :state :archiving-in-live})
+      (for [^File d (when (.isDirectory archived) (.listFiles archived))
+            :when (.isDirectory d)
+            :when (not (.exists (marker-path d)))]
+        {:workflow-id (.getName d) :state :archived-no-marker})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -303,7 +303,7 @@
   [base-dir]
   (let [result (reduce (fn [recovered {:keys [workflow-id]}]
                          (let [next-result (recover-incomplete-archive!
-                                             base-dir workflow-id)]
+                                            base-dir workflow-id)]
                            (if (anomaly/anomaly? next-result)
                              (reduced next-result)
                              (conj recovered workflow-id))))

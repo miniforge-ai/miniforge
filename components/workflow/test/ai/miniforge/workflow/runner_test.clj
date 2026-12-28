@@ -226,21 +226,21 @@
 (deftest ^{:stratum 0} run-pipeline-persists-final-terminal-snapshot-test
   (testing "terminal failures produced after the loop overwrite the running checkpoint"
     (checkpoint-test-support/call-with-temp-checkpoint-root
-      (fn [checkpoint-root]
-        (let [workflow {:workflow/id :empty-test
-                        :workflow/version "1.0.0"
-                        :workflow/pipeline []}
-              result (runner/run-pipeline workflow {:task "Test"}
-                                          {:checkpoint/root checkpoint-root
-                                           :skip-lifecycle-events true})
-              checkpoint-data (checkpoint-store/load-checkpoint-data
-                               (:execution/id result)
-                               {:checkpoint/root checkpoint-root})]
-          (is (= :failed (:execution/status result)))
-          (is (= :failed (get-in checkpoint-data
-                                 [:machine-snapshot :execution/status])))
-          (is (seq (get-in checkpoint-data
-                           [:machine-snapshot :execution/errors]))))))))
+     (fn [checkpoint-root]
+       (let [workflow {:workflow/id :empty-test
+                       :workflow/version "1.0.0"
+                       :workflow/pipeline []}
+             result (runner/run-pipeline workflow {:task "Test"}
+                                         {:checkpoint/root checkpoint-root
+                                          :skip-lifecycle-events true})
+             checkpoint-data (checkpoint-store/load-checkpoint-data
+                              (:execution/id result)
+                              {:checkpoint/root checkpoint-root})]
+         (is (= :failed (:execution/status result)))
+         (is (= :failed (get-in checkpoint-data
+                                [:machine-snapshot :execution/status])))
+         (is (seq (get-in checkpoint-data
+                          [:machine-snapshot :execution/errors]))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -352,40 +352,40 @@
 
 (deftest ^{:stratum 1} run-pipeline-persists-machine-snapshot-test
   (checkpoint-test-support/call-with-temp-checkpoint-root
-    (fn [checkpoint-root]
-      (let [workflow {:workflow/id :test
-                      :workflow/version "1.0.0"
-                      :workflow/pipeline [{:phase test-done-phase}]}
-            result (runner/run-pipeline workflow {:task "Test"}
-                                        {:checkpoint/root checkpoint-root})
-            checkpoint-data (checkpoint-store/load-checkpoint-data
-                             (:execution/id result)
-                             {:checkpoint/root checkpoint-root})]
-        (is (= :completed (:execution/status result)))
-        (is (= (:execution/id result)
-               (get-in checkpoint-data [:machine-snapshot :execution/id])))
-        (is (= [test-done-phase]
-               (get-in checkpoint-data [:manifest :workflow/phases-completed])))))))
+   (fn [checkpoint-root]
+     (let [workflow {:workflow/id :test
+                     :workflow/version "1.0.0"
+                     :workflow/pipeline [{:phase test-done-phase}]}
+           result (runner/run-pipeline workflow {:task "Test"}
+                                       {:checkpoint/root checkpoint-root})
+           checkpoint-data (checkpoint-store/load-checkpoint-data
+                            (:execution/id result)
+                            {:checkpoint/root checkpoint-root})]
+       (is (= :completed (:execution/status result)))
+       (is (= (:execution/id result)
+              (get-in checkpoint-data [:machine-snapshot :execution/id])))
+       (is (= [test-done-phase]
+              (get-in checkpoint-data [:manifest :workflow/phases-completed])))))))
 
 (deftest ^{:stratum 1} a-resume-checkpoints-the-results-it-starts-with-test
   (testing "a resume under a new run id can itself be resumed: with a snapshot or without (a rewind)"
     (checkpoint-test-support/call-with-temp-checkpoint-root
-      (fn [checkpoint-root]
-        (let [workflow {:workflow/id :test
-                        :workflow/version "1.0.0"
-                        :workflow/pipeline [{:phase test-done-phase}]}
-              restored {test-plan-phase {:status :completed :summary "plan, from the earlier attempt"}
-                        test-implement-phase {:status :completed :summary "implement, from it too"}}
-              snapshot (checkpoint-records/build-machine-snapshot
-                    (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/mode :local))]
-          (doseq [opts [{:resume-machine-snapshot snapshot} {:workflow-id (random-uuid)}]]
-            (let [result (runner/run-pipeline workflow {:task "Test"}
-                                              (assoc opts
-                                                     :checkpoint/root checkpoint-root
-                                                     :resume-phase-results restored))]
-              (is (= restored (select-keys (:phase-results (checkpoint-store/load-checkpoint-data
-                                                            (:execution/id result) {:checkpoint/root checkpoint-root}))
-                                           (keys restored)))))))))))
+     (fn [checkpoint-root]
+       (let [workflow {:workflow/id :test
+                       :workflow/version "1.0.0"
+                       :workflow/pipeline [{:phase test-done-phase}]}
+             restored {test-plan-phase {:status :completed :summary "plan, from the earlier attempt"}
+                       test-implement-phase {:status :completed :summary "implement, from it too"}}
+             snapshot (checkpoint-records/build-machine-snapshot
+                       (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/mode :local))]
+         (doseq [opts [{:resume-machine-snapshot snapshot} {:workflow-id (random-uuid)}]]
+           (let [result (runner/run-pipeline workflow {:task "Test"}
+                                             (assoc opts
+                                                    :checkpoint/root checkpoint-root
+                                                    :resume-phase-results restored))]
+             (is (= restored (select-keys (:phase-results (checkpoint-store/load-checkpoint-data
+                                                           (:execution/id result) {:checkpoint/root checkpoint-root}))
+                                          (keys restored)))))))))))
 
 (deftest ^{:stratum 1} run-pipeline-callbacks-test
   (testing "run-pipeline invokes callbacks"
@@ -395,14 +395,14 @@
           started (atom [])
           completed (atom [])
           result (runner/run-pipeline workflow {:task "Test"}
-                                       {:on-phase-start
-                                        (fn [_ctx ic]
-                                          (swap! started conj
-                                                 (get-in ic [:config :phase])))
-                                        :on-phase-complete
-                                        (fn [_ctx ic _res]
-                                          (swap! completed conj
-                                                 (get-in ic [:config :phase])))})]
+                                      {:on-phase-start
+                                       (fn [_ctx ic]
+                                         (swap! started conj
+                                                (get-in ic [:config :phase])))
+                                       :on-phase-complete
+                                       (fn [_ctx ic _res]
+                                         (swap! completed conj
+                                                (get-in ic [:config :phase])))})]
       (is (= :completed (:execution/status result)))
       (is (= [test-done-phase] @started))
       (is (= [test-done-phase] @completed)))))

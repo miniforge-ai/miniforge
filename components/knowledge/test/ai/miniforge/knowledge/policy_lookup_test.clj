@@ -87,20 +87,20 @@
   []
   (doto (make-store)
     (store/put-zettel (rule-zettel "210-clojure-ns"
-                                  "Clojure Namespace Conventions"
-                                  "Follow Polylith conventions for namespace naming."
-                                  :zettel/dewey "210"
-                                  :zettel/tags [:clojure :namespace]))
+                                   "Clojure Namespace Conventions"
+                                   "Follow Polylith conventions for namespace naming."
+                                   :zettel/dewey "210"
+                                   :zettel/tags [:clojure :namespace]))
     (store/put-zettel (rule-zettel "001-stratified-design"
-                                  "Stratified Design"
-                                  "Use a single-direction DAG for code dependencies."
-                                  :zettel/dewey "001"
-                                  :zettel/tags [:architecture :design]))
+                                   "Stratified Design"
+                                   "Use a single-direction DAG for code dependencies."
+                                   :zettel/dewey "001"
+                                   :zettel/tags [:architecture :design]))
     (store/put-zettel (rule-zettel "211-exception-handling"
-                                  "Clojure Exception Handling"
-                                  "Prefer slingshot try+ over plain try."
-                                  :zettel/dewey "211"
-                                  :zettel/tags [:clojure :exceptions]))
+                                   "Clojure Exception Handling"
+                                   "Prefer slingshot try+ over plain try."
+                                   :zettel/dewey "211"
+                                   :zettel/tags [:clojure :exceptions]))
     (store/put-zettel (non-rule-zettel "learning-42" "A captured learning"))))
 
 (deftest ^{:stratum 1} test-empty-store-returns-empty-vector

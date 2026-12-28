@@ -65,7 +65,7 @@
       (str/blank? id) (contains? #{"no_candidate" "daily_budget"} status)
       (not= 1 (count matches)) false
       (= "tabled" (:status record)) (contains? #{"factory_reported_already_satisfied" "baseline_already_satisfied"}
-                                              (:reason record))
+                                               (:reason record))
       (= "adopted" (:status record)) (and (true? (:experiment_passed record)) (not (str/blank? (:merge_commit record))))
       (= "pr_open" (:status record)) (true? (:experiment_passed record))
       :else false)))
@@ -128,7 +128,7 @@
   (command! "." "git" "--no-lazy-fetch" "rev-parse" "--verify" "HEAD")
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
-               (str "opencode-ai@" (:opencode versions)))
+              (str "opencode-ai@" (:opencode versions)))
     (search/prepare! (:catalog/ripgrep (isolation/load-policy isolation/resource))
                      (System/getenv "NPM_CONFIG_PREFIX"))
     (process/shell {:out :string :err :inherit

@@ -45,7 +45,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} reconcile-and-report! [svc {:keys [authorize! reconcile-control! report!]}
-                                          {:keys [scope run-id control-id running?] :as candidate}]
+                                           {:keys [scope run-id control-id running?] :as candidate}]
   (let [answer (cond
                  control-id {:recovery/run-id run-id :recovery/control-id control-id
                              :recovery/result (control-result! svc reconcile-control! candidate)}

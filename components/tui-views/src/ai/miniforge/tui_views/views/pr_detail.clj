@@ -37,30 +37,30 @@
 
 (defn ^{:stratum 0} render-title-bar [pr [cols rows]]
   (layout/text [cols rows]
-    (str (msg/t :detail/title-prefix)
-         (get pr :pr/title (msg/t :detail/title-fallback)))
-    {:fg palette/status-info :bold? true}))
+               (str (msg/t :detail/title-prefix)
+                    (get pr :pr/title (msg/t :detail/title-fallback)))
+               {:fg palette/status-info :bold? true}))
 
 (defn ^{:stratum 0} render-footer [[cols rows]]
   (layout/text [cols rows]
-    (msg/t :detail/footer)
-    {:fg :default}))
+               (msg/t :detail/footer)
+               {:fg :default}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} render-info-panel [pr [cols rows]]
   (layout/box [cols rows]
-    {:title (msg/t :detail/panel-title) :border :single :fg :default
-     :content-fn
-     (fn [[ic ir]]
-       (let [none (msg/t :detail/value-none)
-             lines [(msg/t :detail/line-title {:value (get pr :pr/title none)})
-                    (msg/t :detail/line-repo {:value (get pr :pr/repo none)})
-                    (msg/t :detail/line-readiness {:pct (int (* 100 (get pr :pr/readiness 0)))})
-                    (msg/t :detail/line-risk {:value (status-label (:pr/risk pr))})
-                    (msg/t :detail/line-ci {:value (status-label (:pr/ci-status pr))})
-                    (msg/t :detail/line-author {:value (get pr :pr/author none)})]]
-         (layout/text [ic ir] (str/join "\n" lines))))}))
+              {:title (msg/t :detail/panel-title) :border :single :fg :default
+               :content-fn
+               (fn [[ic ir]]
+                 (let [none (msg/t :detail/value-none)
+                       lines [(msg/t :detail/line-title {:value (get pr :pr/title none)})
+                              (msg/t :detail/line-repo {:value (get pr :pr/repo none)})
+                              (msg/t :detail/line-readiness {:pct (int (* 100 (get pr :pr/readiness 0)))})
+                              (msg/t :detail/line-risk {:value (status-label (:pr/risk pr))})
+                              (msg/t :detail/line-ci {:value (status-label (:pr/ci-status pr))})
+                              (msg/t :detail/line-author {:value (get pr :pr/author none)})]]
+                   (layout/text [ic ir] (str/join "\n" lines))))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -71,8 +71,8 @@
   [model [cols rows]]
   (let [pr (get-in model [:detail :selected-pr])]
     (layout/split-v [cols rows] (/ 2.0 rows)
-      (fn [size] (render-title-bar pr size))
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
-          (fn [size] (render-info-panel pr size))
-          render-footer)))))
+                    (fn [size] (render-title-bar pr size))
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
+                                      (fn [size] (render-info-panel pr size))
+                                      render-footer)))))

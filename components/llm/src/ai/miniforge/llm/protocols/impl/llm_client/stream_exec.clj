@@ -165,11 +165,11 @@
           (reset! timeout-reason t)
           (let [{:keys [done? timeout anomaly]}
                 (stream-reader/process-stream-signal (stream-reader/stream-poll-signal line-queue)
-                                       out-lines
-                                       dump-writer
-                                       on-line
-                                       last-line-at
-                                       line-timeout-ms)]
+                                                     out-lines
+                                                     dump-writer
+                                                     on-line
+                                                     last-line-at
+                                                     line-timeout-ms)]
             (cond
               anomaly (reset! stream-anomaly anomaly)
               done? nil
@@ -245,18 +245,18 @@
                ;; knobs (:probe-interval-ms, :failure-threshold, :probe-fn)
                ;; still flow through.
                (nnm/start-network-monitor!
-                 (merge network-monitor-opts
-                        {:backend-key backend-key
-                         :probe-url   (backend-registry/probe-endpoint-for backend-key)
-                         :on-drop     (fn [diag]
-                                        (compare-and-set! network-drop-reason nil
-                                                          (network-drop-timeout diag))
+                (merge network-monitor-opts
+                       {:backend-key backend-key
+                        :probe-url   (backend-registry/probe-endpoint-for backend-key)
+                        :on-drop     (fn [diag]
+                                       (compare-and-set! network-drop-reason nil
+                                                         (network-drop-timeout diag))
                                         ;; Kill the subprocess tree so the
                                         ;; consumer's reader sees EOF (no
                                         ;; child left holding stdout) and
                                         ;; the loop exits. stop-stream-process!
                                         ;; kills again; that is a no-op.
-                                        (subprocess/destroy-process-tree! process))})))
+                                       (subprocess/destroy-process-tree! process))})))
              {:keys [lines timeout anomaly]}
              (try
                (process-stream-lines out-reader monitor on-line)

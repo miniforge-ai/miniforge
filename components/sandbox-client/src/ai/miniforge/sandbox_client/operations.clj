@@ -16,11 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.operations
-  "One negotiated exchange with the enrolled local Sandbox service."
+  "Negotiated operations with the enrolled local Sandbox service."
   (:require
+   [ai.miniforge.sandbox-client.completion :as completion]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
-   [ai.miniforge.sandbox-lifecycle.interface.polling :as poll])
+   [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
+   [ai.miniforge.sandbox-lifecycle.interface.verification :as verification])
   (:import (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,13 +53,17 @@
       {:outcome (if (= 422 status) :failed :uncertain) :operation-id (parse-uuid (ref "operationId"))})
     {:outcome (if (= 422 status) :failed :uncertain)}))
 
-(defn- ^{:stratum 0} snapshot [id limit data]
+(defn- ^{:stratum 0} snapshot [{:keys [limit] :as settings} fetch! id data]
   (if-let [view (poll/snapshot id "1.0" limit data)]
     (let [recovery {:operation-id id :cursor (view "cursor") :position (view "position")}]
       (case (view "state")
         ("admitted" "provisioning" "seeding" "verifying") {:outcome :pending :value view}
         ("failed" "cancelled") (assoc recovery :outcome :failed)
         "refused" {:outcome :refused}
+        "ready" (if (and (= "create" (view "action")) (view "environmentId")
+                         (= verification/create-length (view "position")))
+                  (completion/verify! settings fetch! id view data)
+                  (assoc recovery :outcome :uncertain))
         (assoc recovery :outcome :uncertain)))
     {:outcome :unavailable}))
 
@@ -73,7 +79,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} interpret [{:keys [limit pins]} [verb id _ after] {:keys [status body]}]
+(defn- ^{:stratum 1} interpret [{:keys [limit pins] :as settings} [verb id _ after] {:keys [status body]}]
   (cond
     (#{400 413 415} status) {:outcome :invalid}
     (= 401 status) {:outcome :unauthenticated}
@@ -81,7 +87,8 @@
     (= 404 status) {:outcome :missing}
     (= 409 status) {:outcome :conflict}
     (= :create verb) (accepted status limit body)
-    (and (= :status verb) (= 200 status)) (snapshot id limit body)
+    (and (= :status verb) (= 200 status))
+    (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
     (and (= :events verb) (#{200 410} status)) (events (:tenant pins) id (or after 0) status limit body)
     :else {:outcome :unavailable}))
 

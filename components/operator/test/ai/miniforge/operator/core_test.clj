@@ -210,13 +210,13 @@
 (deftest ^{:stratum 1} create-llm-pattern-detector-direct-constructor-test
   (testing "LLM pattern detector construction uses the direct component namespace"
     (let [detector (sut/create-llm-pattern-detector*
-                    (->FakeLLMClient {:success true :content "[]" }))]
+                    (->FakeLLMClient {:success true :content "[]"}))]
       (is (satisfies? proto/PatternDetector detector)))))
 
 (deftest ^{:stratum 1} create-llm-improvement-generator-direct-constructor-test
   (testing "LLM improvement generator construction uses the direct component namespace"
     (let [generator (sut/create-llm-improvement-generator*
-                     (->FakeLLMClient {:success true :content "[]" }))]
+                     (->FakeLLMClient {:success true :content "[]"}))]
       (is (satisfies? proto/ImprovementGenerator generator)))))
 
 ;------------------------------------------------------------------------------ Layer 2

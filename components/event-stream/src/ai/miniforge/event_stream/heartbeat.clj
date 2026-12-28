@@ -41,11 +41,11 @@
             gap-ms (- now @last-tick)
             seq-n  (swap! seq-num inc)
             event  (-> (core/phase-heartbeat
-                         event-stream workflow-id phase-id
-                         {:phase/active-since            active-since
-                          :phase/events-emitted          seq-n
-                          :phase/gap-since-last-event-ms gap-ms
-                          :phase/last-event-at           (java.util.Date. ^long @last-tick)})
+                        event-stream workflow-id phase-id
+                        {:phase/active-since            active-since
+                         :phase/events-emitted          seq-n
+                         :phase/gap-since-last-event-ms gap-ms
+                         :phase/last-event-at           (java.util.Date. ^long @last-tick)})
                        (assoc :heartbeat/phase-id              phase-id
                               :heartbeat/seq-in-phase           seq-n
                               :heartbeat/gap-since-last-event-ms gap-ms))]
@@ -95,5 +95,5 @@
                                             active-since seq-num last-tick)
            resources (scheduler/start! phase-id interval-ms task)]
        (assoc resources :heartbeat/phase-id phase-id
-                        :heartbeat/last-tick last-tick
-                        :heartbeat/seq-num seq-num)))))
+              :heartbeat/last-tick last-tick
+              :heartbeat/seq-num seq-num)))))

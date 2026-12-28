@@ -40,7 +40,7 @@
    [:prompt [:and :string [:fn seq]]]])
 
 (defn- ^{:stratum 0} run-legacy! [{:keys [environment authority] :as runtime}
-                                     {:keys [acting] :as plan} id lease workflow run-id inputs]
+                                  {:keys [acting] :as plan} id lease workflow run-id inputs]
   (let [credential-id (volatile! nil)
         cleaned? (volatile! false)
         outcome (try
@@ -64,7 +64,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-in-lease! [{:keys [environment authority recover-plan! continuation-plan!] :as runtime}
-                                     {:keys [acting] :as plan} id lease workflow run-id inputs]
+                                    {:keys [acting] :as plan} id lease workflow run-id inputs]
   (if recover-plan!
     (let [credential-id (volatile! nil)
           started (launch/start-placed! runtime plan lease id credential-id)]
@@ -101,10 +101,10 @@
                   (or (nil? expected-attempt) (= expected-attempt attempt)))
        :failed
        (let [{:placement/keys [id request]} (or handoff
-                                               (if (:recover-plan! runtime)
-                                                 ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                                                  {:prompt (:prompt plan) :profile model-profile :gateway-url gateway-url})
-                                                 ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))))]
+                                                (if (:recover-plan! runtime)
+                                                  ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
+                                                                                            {:prompt (:prompt plan) :profile model-profile :gateway-url gateway-url})
+                                                  ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))))]
          (if-not (and (string? id) (m/validate env/Request request))
            (if (:recover-plan! runtime) :pending :failed)
            (let [placed (env/acquire! environment acting provision-grant request)

@@ -27,7 +27,7 @@
   (loop []
     (when-not (deadline/expired? until)
       (let [outcome (try+ (wait-once! child until)
-                         (catch InterruptedException _ ::interrupted))]
+                          (catch InterruptedException _ ::interrupted))]
         (when (= ::interrupted outcome)
           (vreset! interrupted true)
           (recur))))))

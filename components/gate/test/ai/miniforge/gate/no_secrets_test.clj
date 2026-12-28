@@ -266,12 +266,12 @@
     (spit (str dir "/src/app.py") (str "import os\npassword = \"" opaque "\"\n"))
     (sh! dir "commit" "-qam" "task checkpoint")
     (let [head (str/trim (:out (sh! dir "rev-parse" "HEAD")))]
-    (testing "a credential committed after the task base is still found, in the file and its commit"
-      (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
-             (locations {:code/files [] :code/base-refs [base]} dir))))
-    (testing "a resumed workspace's A...HEAD range resolves to the merge base"
-      (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
-             (locations {:code/files [] :code/base-refs [(str base "...HEAD")]} dir)))))
+      (testing "a credential committed after the task base is still found, in the file and its commit"
+        (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
+               (locations {:code/files [] :code/base-refs [base]} dir))))
+      (testing "a resumed workspace's A...HEAD range resolves to the merge base"
+        (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
+               (locations {:code/files [] :code/base-refs [(str base "...HEAD")]} dir)))))
     (testing "with no task base the gate falls back to HEAD, which already holds it"
       (is (= #{} (locations {:code/files []} dir))))))
 

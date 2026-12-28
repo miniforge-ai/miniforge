@@ -77,9 +77,9 @@
    implement phase can complete and expose the environment-id plumbing."
   [_input]
   (response/success
-    {:code/files [{:path "src/feature.clj" :action :create}]
-     :code/summary "test fixture wrote feature.clj"}
-    {:metrics {:tokens 0 :duration-ms 0}}))
+   {:code/files [{:path "src/feature.clj" :action :create}]
+    :code/summary "test fixture wrote feature.clj"}
+   {:metrics {:tokens 0 :duration-ms 0}}))
 
 (def ^{:stratum 0} ^:private env-promotion-phase-defaults
   {:agent :workflow-tester

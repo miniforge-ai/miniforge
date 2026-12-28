@@ -194,9 +194,9 @@
   ;; `mf run --sandbox` acquires its capsule before the run, so the run's
   ;; own acquisition, which warns, never runs.
   (doseq [[metadata log-event message status] [[{:egress/open? true} :workflow/capsule-open-egress
-                                                 :env/open-egress :open]
-                                                [nil :workflow/capsule-egress-unconfirmed
-                                                 :env/egress-unconfirmed :unconfirmed]]]
+                                                :env/open-egress :open]
+                                               [nil :workflow/capsule-egress-unconfirmed
+                                                :env/egress-unconfirmed :unconfirmed]]]
     (let [{:keys [run-id acquired logs events]} (pre-acquired-notices :governed metadata)]
       (is (nil? acquired) "nothing more is acquired")
       (is (= [[log-event (messages/t message {:capsule "capsule"})]] (mapv (juxt :log/event :log/message) logs))

@@ -173,12 +173,12 @@
     (when (>= idx 0)
       (let [workaround (nth workarounds idx)
             updated (-> workaround
-                       (update (if success? :success-count :failure-count) inc)
-                       (assoc :last-used (str (java.time.Instant/now))))
+                        (update (if success? :success-count :failure-count) inc)
+                        (assoc :last-used (str (java.time.Instant/now))))
             total (+ (:success-count updated) (:failure-count updated))
             confidence (if (> total 0)
-                        (double (/ (:success-count updated) total))
-                        0.0)
+                         (double (/ (:success-count updated) total))
+                         0.0)
             updated (assoc updated :confidence confidence)
             new-workarounds (assoc (vec workarounds) idx updated)]
         (save-workarounds! (assoc registry :workarounds new-workarounds))

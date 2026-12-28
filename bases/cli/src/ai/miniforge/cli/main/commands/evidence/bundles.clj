@@ -95,7 +95,7 @@
           workflow-id (:evidence-bundle/workflow-id bundle)
           status (canonical-status bundle)]
       (println (messages/t :evidence/bundle-entry
-                          {:id id :workflow-id workflow-id :status status})))))
+                           {:id id :workflow-id workflow-id :status status})))))
 
 ;; Display helpers
 (defn ^{:stratum 1} bundle-detail-spec []

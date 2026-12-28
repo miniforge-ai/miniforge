@@ -53,12 +53,12 @@
   (let [calls (atom [])]
     (with-redefs [exec/sh-with-timeout (recording-shell calls)]
       (kustomize/kubectl-apply! manifest-bytes
-                                 :namespace "production"
-                                 :context "cluster-1"
-                                 :server-dry-run? true)
+                                :namespace "production"
+                                :context "cluster-1"
+                                :server-dry-run? true)
       (kustomize/kubectl-apply! manifest-bytes
-                                 :namespace "production"
-                                 :context "cluster-1"))
+                                :namespace "production"
+                                :context "cluster-1"))
     (let [[dry-run apply-call] @calls]
       (is (= [manifest-bytes manifest-bytes]
              (mapv #(get-in % [:options :in]) @calls)))
