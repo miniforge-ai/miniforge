@@ -3,6 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.conformance.core
   "Running a fixture's checks, one result each, and racing callers."
+  (:require
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup])
   (:import
    [java.util.concurrent CountDownLatch TimeUnit]))
 
@@ -65,13 +67,20 @@
 
 (defn- ^{:stratum 1} checked
   "Check `id`, run by `check`: its result. A broken `assert` or
-   pre-condition throws an AssertionError, which is not an Exception."
+   pre-condition throws an AssertionError, which is not an Exception. An
+   interrupt or any other Error is thrown on, also out of what holds it:
+   it is for the run, and says nothing of the check."
   [id check]
-  (let [thrown #(result id :check/failed {:thrown (.getName (class %))})]
+  (let [thrown (fn [failure]
+                 (resource-cleanup/propagate-stop! failure)
+                 (result id :check/failed {:thrown (.getName (class failure))}))]
     (try
-      (if-let [[passed? detail] (check)]
-        (result id (if passed? :check/passed :check/failed) detail)
-        (result id :check/unrun {}))
+      (let [found (check)]
+        ;; A port can answer an interrupt with a value, and leave the thread's flag set.
+        (resource-cleanup/propagate-interrupt!)
+        (if-let [[passed? detail] found]
+          (result id (if passed? :check/passed :check/failed) detail)
+          (result id :check/unrun {})))
       (catch Exception e (thrown e))
       (catch AssertionError e (thrown e)))))
 
