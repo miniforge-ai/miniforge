@@ -59,6 +59,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} original? [{:keys [db ticket scope]}]
+  (let [seed (store/read-entry db seed-key)
+        original (some-> seed :ledger/entry :ticket dataset/normalize)
+        binding [:tenant :environment :generation :uid :target :run :plan-digest]]
+    (and (ticket? original)
+         (not= (:operation ticket) (:operation original))
+         (= (select-keys original binding) (select-keys ticket binding))
+         (= {:ledger/revision 1
+             :ledger/entry {:action :seed :expected-revision 0 :ticket original :fingerprint (:fingerprint scope)}}
+            seed)
+         (= seed (store/confirm-entry! db seed-key seed)))))
+
 (defn- ^{:stratum 1} confirmed? [{:keys [db claim] :as job}]
   (and (= claim (store/read-entry db seed-key))
        (= claim (store/confirm-entry! db seed-key claim)) (permitted? job)))

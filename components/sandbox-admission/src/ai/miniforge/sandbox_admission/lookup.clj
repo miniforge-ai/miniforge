@@ -49,17 +49,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} indexed! [db context id]
-  (let [index (registry/confirmed-read! db (address context id))
-        pointer (:ledger/entry index)]
-    (when (and (= 1 (:ledger/revision index)) (pointer? pointer))
-      (let [author (assoc context :caller (:caller pointer))
-            row (registry/confirmed-read! db (intent/key-for author pointer))
-            record (:ledger/entry row)]
-        (when (and (= 1 (:ledger/revision row))
-                   (= id (:operation-id record))
-                   (= (:caller pointer) (get-in record [:actor :caller]))
-                   (= (:key pointer) (get-in record [:request :key])))
-          record)))))
+  ;; Preserve a failed confirmation at either key. No other value permits a partial lookup.
+  (anomaly/let-ok [{pointer :ledger/entry revision :ledger/revision}
+                   (registry/confirmed-read! db (address context id))]
+    (when (and (= 1 revision) (pointer? pointer))
+      (let [author (assoc context :caller (:caller pointer))]
+        (anomaly/let-ok [{record :ledger/entry version :ledger/revision}
+                         (registry/confirmed-read! db (intent/key-for author pointer))]
+          (when (and (= 1 version) (= id (:operation-id record))
+                     (= (:caller pointer) (get-in record [:actor :caller]))
+                     (= (:key pointer) (get-in record [:request :key])))
+            record))))))
 
 (defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
   (if (and (uuid? operation-id)
@@ -93,9 +93,11 @@
 
 (defn ^{:stratum 2} provision-input! [db context id]
   (let [r (indexed! db context id)]
-    (if (and r (= (:actor r) (intent/actor context))
-             (= (:revision r) (get-in context [:snapshot :revision]))
-             (= (:mapping-revision r) (get-in context [:snapshot :mapping-revision]))
-             (access/creatable? context r))
+    (cond
+      (anomaly/anomaly? r) (registry/refusal :unavailable :unavailable)
+      (and r (= (:actor r) (intent/actor context))
+           (= (:revision r) (get-in context [:snapshot :revision]))
+           (= (:mapping-revision r) (get-in context [:snapshot :mapping-revision]))
+           (access/creatable? context r))
       (assoc (select-keys r [:operation-id :request :correlation]) :scope (provision/scope r))
-      (registry/refusal :not-found :refused))))
+      :else (registry/refusal :not-found :refused))))

@@ -75,6 +75,19 @@
     (is (= {:ledger/revision 6} (submit! :observe proof)))
     (is (anomaly/anomaly? (submit! :observe (assoc proof :verifier (random-uuid)))))))
 
+(def ^{:private true :stratum 0} small-reply
+  "The smallest supported response budget forces the history onto multiple pages."
+  1024)
+
+(defn- ^{:stratum 0} encode [data]
+  (.getBytes ^String (json/generate-string data) "UTF-8"))
+
+(defn- ^{:stratum 0} single-event [encode-body view event]
+  (let [position (get event "position")
+        previous (when (> position 1) (str "after" (dec position)))
+        token (if (= position (:position view)) (:cursor view) (str "after" position))]
+    {:cursor previous :body (encode-body {:events [event] :nextCursor token})}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} only-the-observed-result-can-complete-this-create
@@ -130,30 +143,24 @@
         (is (anomaly/anomaly? (verification/record! ports facts attempt receipt :begin nil now)))
         (is (= 4 (:position (op/read! ports context :snapshot (constantly true)))))))))
 
-(deftest ^{:stratum 1} bind-a-ready-snapshot-to-the-entire-operation
-  (with-store
-    (fn [ports]
-      (let [{:keys [facts attempt receipt now proof] :as trial} (example (:stream context) :passed)
-            read! #(op/read! ports context % (constantly true))
-            encode #(.getBytes ^String (json/generate-string %) "UTF-8")
-            matches? #(verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode %1) (encode %2))]
-        (provision! ports trial)
-        (checkpoint! ports trial)
-        (let [pending (read! :snapshot)]
-          (is (= {:ledger/revision 7} (verification/record! ports facts attempt receipt :finish proof now)))
-          (let [view (read! :snapshot)
-                page (read! {:cursor nil})]
-            (is (matches? view page))
-            (doseq [bad [pending (assoc view :environmentId (str (random-uuid)))
-                         (assoc view :position 6) (assoc view :operationRevision 7)
-                         (assoc view :cursor "other") (assoc view :action "reset")]]
-              (is (not (matches? bad page))))
-            (doseq [path [[1 "payload" "decision"] [2 "payload" "attemptRef"] [3 "leaseGeneration"]
-                          [4 "environmentId"] [5 "payload" "checkId"] [5 "payload" "status"]
-                          [5 "payload" "verifierRef"] [5 "payload" "evidenceRef"] [6 "payload" "to"]]]
-              (is (not (matches? view (assoc-in page (into [:events] path) "other")))))
-            (doseq [i (range 1 7)]
-              (is (not (matches? view (assoc-in page [:events i "eventId"] (str (random-uuid)))))))))))))
+(defn- ^{:stratum 1} check-pages [{:keys [tenant operation]} view {:keys [events] :as page}]
+  (let [check (partial verification/confirmed? tenant operation small-reply (encode view))
+        frames (mapv (partial single-event encode view) events)
+        replace-body #(assoc-in frames [%1 :body] (encode %2))
+        repeat-id (assoc (second events) "eventId" (get (first events) "eventId"))]
+    (is (not (check (encode page))))
+    (is (check frames))
+    (doseq [bad [nil [] (pop frames) (subvec frames 1) (conj frames (peek frames))
+                 (assoc frames 1 (first frames)) (assoc-in frames [3 :cursor] "wrong")
+                 (update frames 0 dissoc :cursor) (assoc-in frames [0 :cursor] "foreign")
+                 (assoc-in frames [0 :extra] true) (assoc-in frames [4 :body] (byte-array (inc small-reply)))
+                 (replace-body 1 {:events [] :nextCursor "after2"})
+                 (replace-body 1 {:events [repeat-id] :nextCursor "after2"})
+                 (replace-body 2 {:events [(first events)] :nextCursor "after3"})
+                 (replace-body 6 {:events [(peek events)] :nextCursor "stale"})
+                 (-> (replace-body 1 {:events [(second events)] :nextCursor "after1"})
+                     (assoc-in [2 :cursor] "after1"))]]
+      (is (not (check bad))))))
 
 (deftest ^{:stratum 1} retain-a-late-first-write-for-its-full-recording-year
   (with-store
@@ -165,7 +172,16 @@
             expire! #(op/expire! ports (:stream context) (Instant/parse %)
                                  {:terminal? true :hold? false :reconciling? false})]
         (is (anomaly/anomaly? (op/start-create! ports facts now admitted)))
+        (is (= :missing (read! :snapshot)))
         (is (= {:ledger/revision 1} (op/start-create! ports facts admitted now)))
+        (let [earlier (.minusSeconds admitted 1)
+              retry! #(op/start-create! ports %1 %2 earlier)
+              before (read! {:cursor nil})]
+          (is (= {:ledger/revision 1} (retry! facts admitted)))
+          (is (anomaly/anomaly? (retry! facts earlier)))
+          (is (anomaly/anomaly? (retry! (assoc facts :request (random-uuid)) admitted)))
+          (is (anomaly/anomaly? (retry! facts (str admitted))))
+          (is (= before (read! {:cursor nil}))))
         (is (anomaly/anomaly? (op/record-provision-allow! ports facts attempt admitted)))
         (provision! ports trial)
         (checkpoint! ports trial)
@@ -179,6 +195,34 @@
           (is (verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode view) (encode page))))
         (is (= {:ledger/revision 8} (expire! "2027-12-28T00:00:00Z")))
         (is (= {:expired 8} (read! {:cursor nil})))
+        (is (= {:ledger/revision 8} (op/start-create! ports facts admitted (.minusSeconds admitted 1))))
         (let [later (Instant/parse "2028-01-01T00:00:00Z")]
           (is (= {:ledger/revision 8} (op/start-create! ports facts admitted later)))
           (is (anomaly/anomaly? (op/start-create! ports facts now later))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} bind-a-ready-snapshot-to-the-entire-operation
+  (with-store
+    (fn [ports]
+      (let [{:keys [facts attempt receipt now proof] :as trial} (example (:stream context) :passed)
+            read! #(op/read! ports context % (constantly true))
+            matches? #(verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode %1) (encode %2))]
+        (provision! ports trial)
+        (checkpoint! ports trial)
+        (let [pending (read! :snapshot)]
+          (is (= {:ledger/revision 7} (verification/record! ports facts attempt receipt :finish proof now)))
+          (let [view (read! :snapshot)
+                page (read! {:cursor nil})]
+            (is (matches? view page))
+            (check-pages facts view page)
+            (doseq [bad [pending (assoc view :environmentId (str (random-uuid)))
+                         (assoc view :position 6) (assoc view :operationRevision 7)
+                         (assoc view :cursor "other") (assoc view :action "reset")]]
+              (is (not (matches? bad page))))
+            (doseq [path [[1 "payload" "decision"] [2 "payload" "attemptRef"] [3 "leaseGeneration"]
+                          [4 "environmentId"] [5 "payload" "checkId"] [5 "payload" "status"]
+                          [5 "payload" "verifierRef"] [5 "payload" "evidenceRef"] [6 "payload" "to"]]]
+              (is (not (matches? view (assoc-in page (into [:events] path) "other")))))
+            (doseq [i (range 1 7)]
+              (is (not (matches? view (assoc-in page [:events i "eventId"] (str (random-uuid)))))))))))))

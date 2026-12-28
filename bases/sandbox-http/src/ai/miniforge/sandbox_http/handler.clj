@@ -61,9 +61,11 @@
    A 503 may follow an accepted mutation. Never dispatch an implicit retry."
   [settings raw]
   (try+
-    (let [{:keys [owner path limit perform!]} (when (response/plain? settings) settings)]
+    (let [{:keys [owner path limit response-limit perform!]} (when (response/plain? settings) settings)]
       (if (and (response/plain? owner) (instance? Path path)
-               (pos-int? limit) (< limit Integer/MAX_VALUE) (fn? perform!))
+               (pos-int? limit) (< limit Integer/MAX_VALUE) (fn? perform!)
+               (or (not (contains? settings :response-limit))
+                   (and (pos-int? response-limit) (< response-limit Integer/MAX_VALUE))))
         (dispatch! settings raw)
         (response/empty-reply 503)))
     (catch InterruptedException _

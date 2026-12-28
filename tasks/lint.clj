@@ -51,6 +51,14 @@
    a linted file's calls against."
   ["components/*/src" "bases/*/src" "projects/*/src" "development/src" "tasks"])
 
+(defn ^{:stratum 0} path-arg
+  "FILE as an argument clj-kondo reads as a path. clj-kondo takes an
+   argument after `--lint` that starts with `--` for an option and skips
+   it without linting, and `--` does not end its options, so a name that
+   starts with a dash gets `./` before it."
+  [file]
+  (if (str/starts-with? file "-") (str "./" file) file))
+
 (defn ^{:stratum 0} staged-by-ext [ext]
   (->> (staged/files)
        (filter (fn [f] (str/ends-with? f ext)))))
@@ -79,7 +87,7 @@
       (let [_ (println "🔍 Linting" (count clj-files) "Clojure file(s)...")
             _ (println "Files:" (str/join ", " clj-files))
             {:keys [exit out err]} (apply p/sh {:out :string :err :string}
-                                         "clj-kondo" "--cache" "true" "--lint" clj-files)]
+                                         "clj-kondo" "--cache" "true" "--lint" (map path-arg clj-files))]
         (when-not (str/blank? out) (println out))
         (when-not (str/blank? err) (binding [*out* *err*] (println err)))
         ;; Exit 0 = success, 2 = warnings only, 3 = errors
@@ -138,7 +146,8 @@
    command in .miniforge/config.edn. A kept cache holds the arities an
    earlier run saw, so it denies a correct call into a namespace changed
    since; no cache misses a wrong-arity call into a namespace FILES leave
-   alone. Returns clj-kondo's exit."
+   alone. Each file is passed as a path (`path-arg`). Returns clj-kondo's
+   exit."
   [files]
   (if (empty? files)
     0
@@ -147,5 +156,5 @@
         (apply p/shell "clj-kondo" "--parallel" "--dependencies" "--cache-dir" cache
                "--lint" (kondo-cache-dirs))
         (:exit (apply p/shell {:continue true} "clj-kondo" "--cache-dir" cache
-                      "--fail-level" "error" "--lint" files))
+                      "--fail-level" "error" "--lint" (map path-arg files)))
         (finally (fs/delete-tree cache))))))

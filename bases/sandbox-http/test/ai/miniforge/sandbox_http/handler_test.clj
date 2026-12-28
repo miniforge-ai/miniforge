@@ -59,6 +59,8 @@
        (is (= [401 {}] (send! (update raw :headers conj ["IDEMPOTENCY-KEY" "other"]))))
        (is (= [401 {}] (send! (assoc raw :target "/v1/plans"))))
        (is (= [400 {}] (send! (sign (assoc request :body (.getBytes "{}" "UTF-8"))))))
+       (doseq [invalid [nil false 0 -1 "32" Integer/MAX_VALUE]]
+         (is (= [503 {}] (invoke! (assoc settings :response-limit invalid) raw #(swap! calls conj %)))))
        (is (empty? @calls))
        (is (= [202 {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)}] (send! raw)))
        (is (= [(fixture/enrolled-view request)] @calls))
@@ -67,6 +69,26 @@
          (is (= 413 (:status reply)))
          (is (= 1023 (.available in)))
          (is (= 1 (count @calls))))))))
+
+(deftest ^{:stratum 1} forward-response-limit-only-to-event-reads
+  (enrolled
+   (fn [settings sign]
+     (let [path (str "/v1/operations/" (random-uuid))
+           events (view/get-view (str path "/events?cursor=old"))
+           snapshot (view/get-view path)
+           environment (view/get-view "/v1/environments/events")
+           history (view/get-view "/v1/environments/events/events")
+           mutation (view/create-view)
+           calls (atom [])
+           capture! (fn [cmd] (swap! calls conj cmd) {:status 404})]
+       (doseq [request [events snapshot environment history mutation]]
+         (is (= [404 {}] (invoke! (assoc settings :response-limit 2371) (sign request) capture!))))
+       (is (= [(assoc-in (fixture/enrolled-view events) [:read :response-limit] 2371)
+               (fixture/enrolled-view snapshot)
+               (fixture/enrolled-view environment)
+               (assoc-in (fixture/enrolled-view history) [:read :response-limit] 2371)
+               (fixture/enrolled-view mutation)]
+              @calls))))))
 
 (deftest ^{:stratum 1} only-project-authorized-results
   (enrolled
