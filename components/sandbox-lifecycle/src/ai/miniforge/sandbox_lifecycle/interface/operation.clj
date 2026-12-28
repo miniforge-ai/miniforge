@@ -55,11 +55,12 @@
   "Record the first authorized request under the transition fence.
    Supply immutable admission facts, a unique event UUID retained across
    retries and trusted recording time. Supply the original admission
-   instant when available. Never use this result to authorize dispatch."
+   instant when available. A first write cannot predate admission. A retry
+   uses the recorded observation. Never use this result to authorize dispatch."
   ([ports facts now] (start-create! ports facts nil now))
   ([ports facts admitted now]
    (if (and (instance? Instant now) (start/valid? facts)
-            (or (nil? admitted) (and (instance? Instant admitted) (not (.isAfter ^Instant admitted now)))))
+            (or (nil? admitted) (instance? Instant admitted)))
      (start/create! ports facts admitted now)
      (anomaly/anomaly :invalid-input (translate :invalid) {}))))
 
