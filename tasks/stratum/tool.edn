@@ -1,0 +1,3 @@
+;; Read in place of the workspace's bb.edn when stratum-lint starts: the tool
+;; needs nothing of the workspace.
+{}

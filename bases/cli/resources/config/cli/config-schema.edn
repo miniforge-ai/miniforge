@@ -42,6 +42,7 @@
 
   [:workflow :checkpoint-root]                      :string
   [:workflow :max-concurrent-test-runs]             :integer
+  [:workflow :meta-loop-cycle-wait-ms]              :integer
   [:workflow/worktree-root]                         :string
 
   [:dashboard :port]                                :port
@@ -69,6 +70,7 @@
   [:governance :risk]                               :map
   [:governance :tiers]                              :map
   [:governance :knowledge-safety]                   :map
+  [:governance :policy-judge :policy-judge/finding-scope] :keyword
 
   [:policy-packs :extra-search-paths]               :vector
   [:policy-packs :disabled-pack-ids]                :vector

@@ -1,0 +1,7 @@
+;; Deadline for one local git call on the fix path (`bounded-git/run`), in
+;; milliseconds. Such a call reads or writes a few objects, index entries or
+;; config values and takes milliseconds; a minute leaves room for a loaded
+;; machine and a large file, and still ends a read of a FIFO no process
+;; writes. A commit that a signing program signs (commit.gpgSign) fails when
+;; that program waits longer, for a passphrase or a key touch.
+{:pr-lifecycle/local-git-timeout-ms 60000}

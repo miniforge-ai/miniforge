@@ -203,15 +203,19 @@
         _ (phase/emit-milestone-started! ctx :review)
         reviewer-agent (agent/create-reviewer
                         (select-keys ctx [:llm-backend]))
-        {:keys [task rules-manifest codex-outcome]} (review-task/build-review-task ctx)
+        {:keys [task rules-manifest codex-outcome refusal]} (review-task/build-review-task ctx)
         on-chunk (create-streaming-callback ctx :review)
         agent-ctx (cond-> ctx on-chunk (assoc :on-chunk on-chunk))
 
         ;; Emit agent-started telemetry event
         _ (phase/emit-agent-started! agent-ctx :review :reviewer)
 
+        ;; A refusal (the change could not be read whole) is the result;
+        ;; the reviewer is not run on part of it.
         result (try
-                 (agent/invoke reviewer-agent task agent-ctx)
+                 (if refusal
+                   (response/failure (:anomaly/message refusal) {:data (:anomaly/data refusal)})
+                   (agent/invoke reviewer-agent task agent-ctx))
                  (catch Exception e
                    (response/failure e)))
 
@@ -244,6 +248,7 @@
   (let [merged (phase/merge-with-defaults config)]
     {:name ::review
      :config merged
+     :refuse-input review-task/unscoped-input-refusal
      :enter (fn [ctx]
               (enter-review (assoc ctx :phase-config merged)))
      :leave leave-review

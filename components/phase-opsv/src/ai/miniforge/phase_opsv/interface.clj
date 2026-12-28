@@ -43,6 +43,7 @@
    [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-identity :as recovery-identity]
    [ai.miniforge.phase-opsv.kubernetes-preparation-schema :as native-preparation-schema]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-request :as native-replica-request]
+   [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as native-replica-provider]
    [ai.miniforge.phase-opsv.boundary.experiment-preflight :as experiment-preflight]
    [ai.miniforge.phase-opsv.boundary.retained-preparation :as retained-preparation]
@@ -77,6 +78,8 @@
    [ai.miniforge.phase-opsv.boundary.measurement :as measurement]
    [ai.miniforge.phase-opsv.boundary.prometheus-client :as prometheus]
    [ai.miniforge.phase-opsv.boundary.prometheus-criteria :as prometheus-criteria]
+   [ai.miniforge.phase-opsv.experiment-context :as experiment-context]
+   [ai.miniforge.phase-opsv.run-attempt :as run-attempt]
    [ai.miniforge.phase-opsv.run-control :as run-control]
    [ai.miniforge.phase-opsv.run-control-boundary :as control-boundary]
    [ai.miniforge.phase-opsv.run-control-state :as control-state]
@@ -188,7 +191,7 @@
    Runtime is closed context/restoration input; record must be a granted committing restore-baseline transaction.
    Requires current N4/N8 recovery admission, exact independent authority, an issued pin and synchronous dispatch.
    Returns outcome or anomaly. An acknowledged replica patch does not prove restored runtime invariants."
-  native-baseline-restoration/restore!)
+  (partial native-baseline-restoration/invoke! handoff/synchronous!))
 
 (def ^{:stratum 0} prepare-kubernetes-load-cleanup-proposal!
   "Prepare an exact UID/revision-pinned deletion request from current retained recovery intent.
@@ -209,7 +212,7 @@
    Runtime carries context and the retained recovery-reference input; record must be granted and committing.
    Requires current N4/N8 effect admission, separate exact forward authority and an independently pinned commit.
    Returns outcome or anomaly. Gate-release acknowledgement proves neither actual traffic nor verified SLOs."
-  native-load-start-provider/patch!)
+  (partial native-load-start-provider/submit! handoff/synchronous!))
 
 (def ^{:stratum 0} stop-kubernetes-load-pod!
   "Execute one exact deadline patch through a required trusted synchronous dispatch callback.
@@ -424,7 +427,7 @@
    Send one canonical, scheduling-gated Pod creation request; never retry uncertain creation.
    A creation receipt supplies provider-assigned UID/revision, not permission to start traffic.
    No runtime activation, approved recovery plan, gate release, reconciliation or termination proof."
-  native-load-provider/create!)
+  (partial native-load-provider/submit! handoff/synchronous!))
 
 (def ^{:stratum 0} apply-kubernetes-replica-request!
   "Trusted-runtime provider callback: settings, exact committing transaction and required dispatch.
@@ -433,7 +436,7 @@
    No permissive dispatch default, retries, credential discovery or experiment activation.
    Report only an exact native API confirmation, otherwise retain uncertainty for reconciliation.
    Provider confirmation is not rollout readiness or verified original-baseline recovery."
-  native-replica-provider/patch!)
+  (partial native-replica-provider/submit! handoff/synchronous!))
 
 (def ^{:stratum 0} evaluate-experiment-preflight
   "Evaluate temporary staging N4 gates from trusted runtime opt-in and prepared baseline.
@@ -497,11 +500,41 @@
   "Create a host-owned OPSV stop domain. Stopping it cannot be reversed."
   [] (control-state/create))
 
+(def ^{:stratum 0} create-experiment-context
+  "Class 1: create one trusted context source for this run. Put :current-context
+   in the host runtime and keep :update-context! with the policy publisher.
+   Publish all changes through that port using a pure update function. Calling
+   the reader with no arguments returns a snapshot. With a callback, it holds
+   publication through one synchronous handoff, never through response I/O.
+   Neither port grants consent, authenticates operators or replaces durable fencing."
+  experiment-context/create)
+
 (defn ^{:stratum 0} register-run-control!
   "Register a run before execution. Returns runtime control/fence handles or an anomaly.
    request-abort! must acknowledge scheduling a safe-boundary load abort with true."
   [supervisor workflow-id authority-directory request-abort!]
   (run-control/register! supervisor workflow-id authority-directory request-abort!))
+
+(defn ^{:stratum 0} register-attempt-control!
+  "Class 1: retain an already authenticated owner and qualified root in the
+   host supervisor. Keep the root live until all work and cleanup settle.
+   Registration checks current ownership, not caller identity or grant scope."
+  [supervisor root owner authority-directory request-abort!]
+  (run-attempt/register! supervisor root owner authority-directory request-abort!))
+
+(defn ^{:stratum 0} retained-attempt-control
+  "Class 1: recover a missing registration reply from the same host supervisor.
+   Requires the already authenticated owner, original live root and directory.
+   This is a view of existing state, never a fresh registration or authority."
+  [supervisor root owner directory]
+  (run-attempt/retained supervisor root owner directory))
+
+(defn ^{:stratum 0} fence-attempt-control!
+  "Class 1: after run-scoped full-stop authorization, close local forward and
+   recovery admission for the verified UUID and digest. No cleanup I/O, durable
+   stop, external termination or authority to perform any of those actions."
+  [handle id digest]
+  (run-attempt/fence! handle id digest))
 
 (defn ^{:stratum 0} stop-supervised-runs!
   "Close shared mutation admission first, then request aborts and revoke tracked grants.

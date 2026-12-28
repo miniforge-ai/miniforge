@@ -40,7 +40,9 @@
    [:target-repo :string] [:source-branch :string] [:state-branch :string]
    [:paths [:map-of :keyword :string]]
    [:policy [:map [:efforts [:set :string]] [:modes [:set :string]]]]
-   [:template :map]
+   [:template [:map
+               [:baseline-guidance [:re #"(?s).*\{baseline_commit\}.*"]]
+               [:retry-guidance {:optional true} [:string {:min 1}]]]]
    [:required-checks [:set :string]]
    [:copilot-approval-marker [:string {:min 1}]]
    [:max-new-attempts-per-day pos-int?]
@@ -130,5 +132,5 @@
     (atomic-json! path ledger)
     (execute! root "git" "add" "--" (get-in config [:paths :ledger]))
     (when (seq (execute! root "git" "diff" "--cached" "--name-only"))
-      (execute! root "git" "commit" "-m" (messages/t :catalog/checkpoint-message)))
+      (execute! "." "bb" "catalog:sign" (str root) "state" (messages/t :catalog/checkpoint-message)))
     (execute! root "git" "push" "origin" (str "HEAD:" (:state-branch config)))))

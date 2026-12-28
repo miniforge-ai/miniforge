@@ -113,14 +113,22 @@
   (settings/client-default [:stream :post-kill-join-timeout-ms]))
 
 (defn- ^{:stratum 0} start-stream-process!
-  [cmd {:keys [workdir stdin]}]
-  (let [builder (ProcessBuilder. ^java.util.List cmd)]
-    (subprocess/apply-process-env! builder (subprocess/agent-env))
+  "Start `cmd` with the agent environment, writing `stdin` to it.
+   `runtime-exec` names the container runtime binary a task executor
+   resolved. Only a `cmd` that runs that binary is its exec process: it
+   keeps this process's environment, as the executor's own calls do, and
+   nothing is written to its stdin, which stays open until it ends. Any
+   other `cmd` gets the agent environment, whatever the option says."
+  [cmd {:keys [workdir stdin runtime-exec]}]
+  (let [runtime-exec? (boolean (and runtime-exec (= runtime-exec (first cmd))))
+        builder (ProcessBuilder. ^java.util.List cmd)]
+    (when-not runtime-exec?
+      (subprocess/apply-process-env! builder (subprocess/agent-env)))
     (when workdir
       (.directory builder (io/file workdir)))
     (let [process (agent-processes/start! builder)
           stderr (atom "")
-          stdin-thread (subprocess/write-process-stdin! process stdin)
+          stdin-thread (when-not runtime-exec? (subprocess/write-process-stdin! process stdin))
           stderr-thread (subprocess/read-process-stderr! process stderr)]
       {:process process
        :stderr stderr
@@ -183,7 +191,8 @@
    Options:
    - `:progress-monitor`  — caller-supplied progress monitor; defaults
                             to a fresh `default-progress-monitor`.
-   - `:workdir`, `:stdin` — passed through to `start-stream-process!`.
+   - `:workdir`, `:stdin`, `:runtime-exec` — passed through to
+                            `start-stream-process!`.
    - `:backend-key`       — when set, starts the network-drop monitor
                             against the corresponding provider endpoint
                             (PR-B). Disabled when omitted so legacy
@@ -201,11 +210,12 @@
    is restored before the InterruptedException is rethrown."
   ([cmd on-line]
    (stream-exec-fn cmd on-line {}))
-  ([cmd on-line {:keys [progress-monitor workdir stdin backend-key
+  ([cmd on-line {:keys [progress-monitor workdir stdin runtime-exec backend-key
                         network-monitor-opts]}]
    (let [monitor (or progress-monitor (default-progress-monitor))
          stream-process (start-stream-process! cmd {:workdir workdir
-                                                    :stdin stdin})
+                                                    :stdin stdin
+                                                    :runtime-exec runtime-exec})
          process (:process stream-process)]
      ;; The implement watchdog stops a stalled agent by interrupting this
      ;; thread. Unless the agent CLI dies here it keeps running, MCP

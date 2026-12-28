@@ -54,6 +54,10 @@
   (and (satisfies? protocol/ResourceLimits runner)
        (true? (invoke :resource-limits? protocol/resource-limits? runner []))))
 
+(defn ^{:stratum 1} write-ready? [runner]
+  (or (not (satisfies? protocol/WriteReadiness runner))
+      (true? (invoke :write-ready? protocol/write-ready? runner []))))
+
 (defn- ^{:stratum 1} call [port args-schema output-ok? f adapter args]
   (let [valid? (m/validate args-schema args)
         output (when valid? (invoke port f adapter args))]
@@ -66,11 +70,22 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start! [runner launch]
-  (call :start! [:tuple schema/Launch] queued?
+  (call :start! [:tuple [:and schema/Launch [:fn #(not (contains? % :launch/recovery-attempt))]]] queued?
         (fn [adapter request]
           (if (and (seq (:launch/resources request)) (not (resource-limits? adapter)))
             (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
             (protocol/start! adapter request)))
+        runner [launch]))
+
+(defn ^{:stratum 2} recover! [runner launch]
+  (call :recover! [:tuple [:and schema/Launch [:fn #(and (:launch/recovery-attempt %) (not (contains? % :launch/attempt)))]]] queued?
+        (fn [adapter request]
+          (cond
+            (not (satisfies? protocol/RunningRecovery adapter))
+            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-recovery {})
+            (and (seq (:launch/resources request)) (not (resource-limits? adapter)))
+            (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
+            :else (protocol/recover! adapter request)))
         runner [launch]))
 
 (defn ^{:stratum 2} shutdown! [runner]

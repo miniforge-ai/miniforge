@@ -19,8 +19,8 @@
   "Uniform tool-use supervision for inner LLM agents.
 
    Evaluates tool-use requests against policy. Today only Claude sessions
-   reach it, through the PreToolUse hook; Codex and Cursor sessions get
-   their own CLI permission configs (artifact-session) and no role policy.
+   reach it, through the PreToolUse hook; a Codex session gets its role's
+   grants on the command line (`codex-grants`).
 
    Default-deny: a role may call only the tools config/agent/tool-policy.edn
    lists for it. Any other tool is refused, every tool is refused when the
@@ -133,6 +133,13 @@
    passes it to the llm client, which hands it to OpenCode."
   [role]
   (tool-policy/opencode-permission @tool-policy role))
+
+(defn ^{:stratum 1} codex-grants
+  "What a Codex session of `role` gets under the shipped tool policy
+   (`tool-policy/codex-grants`). An artifact session passes it to the llm
+   client, which starts Codex with everything else turned off."
+  [role]
+  (tool-policy/codex-grants @tool-policy role))
 
 ;; Core evaluation function
 (defn ^{:stratum 1} evaluate-tool-use

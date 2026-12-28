@@ -68,10 +68,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} run-launch! [state driver {:launch/keys [run-id] :as launch}]
+(defn- ^{:stratum 1} run-launch! [state driver {:launch/keys [run-id recovery-attempt] :as launch}]
   (when (take! state run-id)
     (try+
-     (work/run-claimed! driver launch)
+     (if-let [with-run! (:with-run! driver)]
+       (with-run! run-id recovery-attempt #(work/run-claimed! driver launch))
+       (work/run-claimed! driver launch))
      (finally
        (locking state
          (swap! state update :running disj run-id))))))
@@ -95,8 +97,15 @@
           (refusal/refusal :unsupported :anomalies.job-runner/unsupported-resource-limits {})
           (admit! state executor capacity run-id #(run-launch! state driver launch))))
       (shutdown! [_] (stop! state executor shutdown-wait-ms))
+      protocol/RunningRecovery
+      (recover! [_ {:launch/keys [run-id] :as launch}]
+        (if (:recover-workflow! driver)
+          (admit! state executor capacity run-id #(run-launch! state driver launch))
+          (refusal/refusal :unsupported :anomalies.job-runner/unsupported-recovery {})))
       protocol/ResourceLimits
-      (resource-limits? [_] (some? (:run-limited-workflow! driver))))))
+      (resource-limits? [_] (some? (:run-limited-workflow! driver)))
+      protocol/WriteReadiness
+      (write-ready? [_] (if-let [probe (:write-ready? driver)] (true? (probe)) true)))))
 
 (comment
   (protocol/shutdown! (runner {} {:concurrency 1 :capacity 2 :shutdown-wait-ms 1000})))

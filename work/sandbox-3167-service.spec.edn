@@ -1,0 +1,38 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3167
+{:spec/id #uuid "d1428a24-7b0d-5c90-b3ee-372cf260d04d"
+ :spec/title "Compose the standalone Sandbox service and client"
+ :spec/description "Parent #3162. N16 §§1,3–6. Use the protected local enrollment from #3164, admission and plan contracts. Server rollout remains separate. Reuse #2734 and #3155. The first real lifecycle needs independently verified admission, data and teardown on one provider."
+ :spec/intent {:type :feature :scope ["projects/sandbox/**" "bases/sandbox-http/**" "bases/sandbox-cli/**" "components/sandbox-client/**" "components/sandbox-lifecycle/**" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["The opt-in Sandbox project composes thin HTTP and CLI bases without changing default project dependencies."
+  "Dependency traversal from each default project excludes all Sandbox-only bricks."
+  "An authenticated local owner runs the orders scenario without mf, Fleet or a federated provider."
+  "An unauthenticated startup attempt cannot provision resources."
+  "Independent observation verifies Kubernetes placement, isolation and applied limits before privileged use."
+  "Create, seed, verify, clone and release use separate credentials, storage and leases for each environment."
+  "A failed create can replay its typed events without an environment ID after a lost response."
+  "Negotiation rejects an unsupported stream version and a cursor from a different profile."
+  "Reset and release observations identify the target. Clone observations distinguish authorized source and allocated destination."
+  "Replay rejects conflicting duplicates and hides foreign cursors under N3D.SB.1."
+  "Redaction cannot yield a partial envelope, position gap or unauthorized watermark."
+  "A controlled clock proves audit retention and delayed prefix expiry through reconciliation and holds."
+  "Recording failure blocks dispatch or leaves an uncertain effect for reconciliation without consuming a position."
+  "Expired cursors recover from a consistent authorized operation snapshot without skipping events."
+  "Lost replies and controller restart recover one durable operation without duplicate allocation."
+  "Cancellation, expiry and stale generations prevent further writes."
+  "During an audit outage preauthorized fences withdraw execution and preview access without permitting deletion or reporting success."
+  "Independent inventory distinguishes confirmed removal from unknown cleanup."
+  "The frozen N6 inventory rejects duplicate, foreign, missing or unrun evidence."
+  "Qualification rejects an unknown report version, altered EDN bytes and mismatched evidence references."
+  "Separate synthetic and real-local reports retain missing checks and failed attempts."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :blocker
+                 :axes #{:correctness :observation}
+                 :theme :sandbox
+                 :rationale "The first real lifecycle needs independently verified admission, data and teardown on one provider."
+                 :blocks ["sandbox-3168-admin.spec.edn" "sandbox-3169-tools.spec.edn" "sandbox-3170-distribution.spec.edn" "sandbox-3171-incus.spec.edn"]
+                 :blocked-by ["sandbox-3164-federation.spec.edn" "sandbox-3165-authority.spec.edn" "sandbox-3166-definitions.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}

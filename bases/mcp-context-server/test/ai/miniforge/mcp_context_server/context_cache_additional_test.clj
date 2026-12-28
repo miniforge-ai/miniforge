@@ -106,13 +106,6 @@
   (testing "double star at start matches any depth"
     (is (cache/glob-matches? "**/test.clj" "a/b/c/test.clj"))))
 
-(deftest ^{:stratum 0} grep-file-multiple-matches-test
-  (testing "returns all matching lines"
-    (let [content "def foo\ndef bar\nlet x = 1\ndef baz"
-          results (cache/grep-file "test.clj" content "def")]
-      (is (= 3 (count results)))
-      (is (= [1 2 4] (mapv :line-number results))))))
-
 ;; Tool handler edge cases
 (deftest ^{:stratum 0} handle-context-read-empty-file-test
   (testing "empty cached file returns empty string"

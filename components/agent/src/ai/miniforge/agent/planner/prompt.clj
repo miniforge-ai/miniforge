@@ -19,6 +19,7 @@
   "The planner's prompt data and the user prompts built from it: the spec
    turn, with existing files inlined or listed, and the submission retry."
   (:require
+   [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.prompts :as prompts]
    [clojure.string :as str]))
 
@@ -50,29 +51,18 @@
   "Shared `{{key}}` template renderer (single source in the prompts ns)."
   prompts/render-template)
 
-(defn ^{:stratum 0} format-existing-files-manifest
-  "Compact manifest of in-scope files for the shed path (N12 §6): paths and
-   size only, not bodies. Keeps the planner aware the files exist and tells
-   it to fetch them on demand via context_read."
-  [files]
-  (when (seq files)
-    (str "_Bodies omitted to fit the context window — fetch any on demand "
-         "with `context_read`:_\n"
-         (->> files
-              (map (fn [{:keys [path lines content]}]
-                     (str "- " path
-                          (cond lines   (str " (" lines " lines)")
-                                content (str " (" (count content) " chars)")
-                                :else   ""))))
-              (str/join "\n")))))
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} planner-window
+  "The planner's context-window reserve and inline cap from planner.edn,
+   checked against `context-budget/WindowConfig` when this namespace loads."
+  (context-budget/window-config @planner-prompt-data))
 
 (defn ^{:stratum 1} format-existing-files-shed
   "Shed-path file list: `:keep-inline?` bodies (the codex pin) stay inlined."
   [files]
   (let [{kept true shed false} (group-by #(boolean (:keep-inline? %)) files)]
-    (->> [(format-existing-files kept) (format-existing-files-manifest shed)]
+    (->> [(format-existing-files kept) (context-budget/format-manifest shed)]
          (remove nil?)
          (str/join "\n\n"))))
 

@@ -14,7 +14,7 @@ on:
         description: Refresh the catalog or record a review decision
       card_key:
         type: string
-        description: Card key for a decision
+        description: Card key for a decision or optional inspection focus on refresh
       decision:
         type: choice
         options: [table, adopt, reopen]
@@ -36,10 +36,10 @@ jobs:
   contracts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -65,14 +65,23 @@ jobs:
       OSS_DECISION: ${{ inputs.decision }}
       OSS_REASON: ${{ inputs.reason }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Verify worker contracts
         run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+      - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: ${{ steps.tools.outputs.babashka }}
+          # This job can write, so it downloads the tools instead of
+          # restoring them from a cache.
+          invalidate-cache: true
       - name: Check model credential availability
         if: inputs.action != 'decide'
         env:
@@ -81,39 +90,41 @@ jobs:
           test -n "$OPENROUTER_API_KEY" || { echo 'Grant this repository access to OSS_DISCOVERY_OPENROUTER_API_KEY or OPENROUTER_API_KEY.'; exit 1; }
       - name: Checkout durable catalog state
         id: state
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: oss-catalog-state
           path: .oss-state
+          persist-credentials: false
       - name: Refresh or record a decision
         id: refresh
         env:
           GH_TOKEN: ${{ github.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
           CATALOG_ACTION: ${{ inputs.action || 'refresh' }}
+          OSS_DISCOVERY_TARGET: ${{ github.sha }}
         run: python3 eval/oss-adoption/discovery/catalog.py .oss-state --action "$CATALOG_ACTION"
-      - name: Persist checkpoints and completed results
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         if: ${{ !cancelled() && steps.state.outcome == 'success' }}
+        id: app
+        with:
+          client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OSS_IMPROVEMENT_APP_PRIVATE_KEY || secrets.CI_BOT_WRITE_PEM }}
+          owner: miniforge-ai
+          repositories: miniforge
+          permission-contents: write
+      - name: Persist checkpoints and completed results
+        id: persist
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_CATALOG_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
-        working-directory: .oss-state
-        run: |
-          git config user.name 'Miniforge catalog'
-          git config user.email 'catalog@miniforge.ai'
-          test ! -d cache || git add cache
-          if [ "$REFRESH_OUTCOME" = success ]; then
-            git add site
-            test ! -d history || git add history
-          fi
-          if ! git diff --cached --quiet; then
-            git commit -m "Refresh catalog state for run $OSS_DISCOVERY_RUN"
-            git push origin HEAD:oss-catalog-state
-          fi
+        run: bb catalog:checkpoint-discovery "$GITHUB_WORKSPACE/.oss-state" "$REFRESH_OUTCOME" "$OSS_DISCOVERY_RUN"
       - name: Publish run summary
         run: cat .oss-state/site/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: .oss-state/site
       - name: Deploy catalog
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

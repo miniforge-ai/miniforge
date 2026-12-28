@@ -1,0 +1,56 @@
+{:spec/title "without-interrupt reads the pending interrupt without Boolean/valueOf, so it runs under babashka"
+
+ :spec/description
+ "`ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition/without-interrupt`
+  starts its loop with `(Boolean/valueOf (Thread/interrupted))`. Under
+  babashka (v1.12.217) that call picks the `valueOf(String)` overload and
+  throws ClassCastException on every call (issue #3058). By then the future
+  that runs (f) has already started, so in `removing-unless-ok` the
+  container's removal runs on that future's thread while the caller goes on,
+  and the caller gets `:acquire-failed` carrying the ClassCastException.
+  Under babashka `oci-cli-test/without-interrupt-returns-or-throws-what-f-did-test`
+  errors every time, and `oci-cli-security-gate-test`'s
+  `acquire-removes-container-when-bootstrap-fails-test` and
+  `acquire-removes-container-when-bootstrap-throws-test` fail about one run
+  in five, because the removal has not happened when they look.
+
+  The JVM is not affected, but the boxing is there for the JVM:
+  `(loop [interrupted? (Thread/interrupted)] ... (recur true))` does not
+  compile there (\"recur arg for primitive local: interrupted_QMARK_ is not
+  matching primitive, had: java.lang.Boolean, needed: boolean\"). Two forms
+  that compile on the JVM and run under babashka were checked by hand:
+  binding the loop local to `(identity (Thread/interrupted))`, or keeping
+  the primitive local and recurring with `(boolean true)`.
+
+  Change: `without-interrupt` reads and carries the pending-interrupt flag
+  without calling a `java.lang.Boolean` method. Its contract is unchanged:
+  (f) runs on its own thread, this thread's pending interrupt and any that
+  arrives while it waits are set again afterwards, and it returns (f)'s
+  value or throws what (f) threw."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/dag-executor/src/ai/miniforge/dag_executor/protocols/impl/runtime/oci_cli/acquisition.clj"
+          "components/dag-executor/test/ai/miniforge/dag_executor/protocols/impl/runtime/oci_cli_test.clj"]}
+
+ :spec/constraints
+ ["without-interrupt calls no java.lang.Boolean method; the flag stays a plain boolean value"
+  "The namespace compiles on the JVM with no reflection warning and no recur type error"
+  "No babashka-only code path: no reader conditional, platform check or try around the flag read"
+  "without-interrupt's contract and its callers (removing-unless-ok, with-acquisition-timeout, oci-cli) are unchanged"]
+
+ :spec/acceptance-criteria
+ ["without-interrupt-returns-or-throws-what-f-did-test passes: (f)'s value is returned, its ex-info is rethrown, (f) does not see a pending interrupt, and the interrupt is set again after"
+  "A new test: an interrupt delivered to the waiting thread while (f) runs does not reach (f), which finishes, and is set on the waiting thread again when without-interrupt returns (the loop's recur path, which no test covers today)"
+  "acquisition.clj contains no Boolean/valueOf"
+  "oci-cli-security-gate-test passes unchanged"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness}
+  :theme :dogfood-resilience
+  :rationale "Agents run brick tests under babashka when the shared JVM slots are busy; this error and the flake it causes send them after a bug that is not theirs."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

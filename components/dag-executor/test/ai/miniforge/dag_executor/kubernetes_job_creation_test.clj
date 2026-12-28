@@ -13,7 +13,7 @@
             [cheshire.core :as json]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -54,10 +54,12 @@
     (some? exit-code) (assoc :exit-code exit-code)))
 
 (defn- ^{:stratum 0} capture-request! [submitted timeout-ms budget & args]
-  (swap! submitted conj (get-in (fixtures/requested args) [:spec :activeDeadlineSeconds]))
+  (let [spec (:spec (fixtures/requested args))]
+    (swap! submitted conj (:activeDeadlineSeconds spec))
+    (is (= budget (:activeDeadlineSeconds spec)))
+    (is (false? (get-in spec [:template :spec :automountServiceAccountToken]))))
   (is (= "create" (second (second args))))
   (is (some #{(str "--request-timeout=" timeout-ms "ms")} (second args)))
-  (is (= budget (get-in (fixtures/requested args) [:spec :activeDeadlineSeconds])))
   (apply fixtures/response identity args))
 
 (defn- ^{:stratum 0} capture-budget! [submitted & args]
@@ -129,6 +131,30 @@
           (is interrupted?))
         (finally (Thread/interrupted))))))
 
+(deftest ^{:stratum 1} test-a-task-with-parents-to-merge-is-refused-before-provider-io
+  (with-redefs [shell/sh reject-io! command/run! reject-io! client/wait-for-pod-ready reject-io!]
+    (let [parents [{:branch "task/p1" :commit-sha (apply str (repeat 40 "a"))}
+                   {:branch "task/p2" :commit-sha (apply str (repeat 40 "b"))}]
+          error (:error (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                                       {:branch "task/p1" :workspace/merge-parents parents}))]
+      (is (= :merge-parents-unsupported (:code error)))
+      (is (= parents (get-in error [:data :merge/parents])))
+      (is (= :merge-parents-unsupported
+             (get-in (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                                    {:workspace/merge-parents :task})
+                     [:error :code]))
+          "a value that is not a list is refused too, not thrown on"))))
+
+(deftest ^{:stratum 1} test-a-task-with-a-repository-to-clone-is-refused-before-provider-io
+  (testing "given a :repo-url → refused as :repo-url-unsupported before any Job is created or the cluster is
+            called, and the URL is not echoed"
+    (with-redefs [shell/sh reject-io! command/run! reject-io! client/wait-for-pod-ready reject-io!]
+      (let [r (executor/acquire-environment! (kubernetes/create-kubernetes-executor {}) (random-uuid)
+                                             {:repo-url "https://x-access-token:fixture@github.com/o/r.git"
+                                              :branch "task/x"})]
+        (is (= :repo-url-unsupported (get-in r [:error :code])))
+        (is (not (str/includes? (pr-str r) "fixture@github.com")))))))
+
 (deftest ^{:stratum 1} test-invalid-settings-disable-the-executor-without-provider-io
   (with-redefs [shell/sh reject-io! command/run! reject-io! client/cluster-info reject-io!]
     (doseq [options [[] false "" (capsule-resources 0)]
@@ -179,6 +205,9 @@
                    #(assoc-in % [:metadata :name] "another-job")
                    #(assoc-in % [:metadata :namespace] "another-namespace")
                    #(assoc-in % [:spec :activeDeadlineSeconds] (:default capsule-budgets))
+                   #(update-in % [:spec :template :spec] dissoc :automountServiceAccountToken)
+                   #(assoc-in % [:spec :template :spec :automountServiceAccountToken] true)
+                   #(update-in % [:spec :template :spec :volumes] conj (pods/token-volume))
                    #(assoc % :kind "Pod")]]
     (with-redefs [shell/sh reject-io! client/wait-for-pod-ready reject-io! kubernetes/delete-job reject-io!]
       (doseq [reply (concat (map (fn [altered] (partial fixtures/response altered)) mutations)
@@ -186,6 +215,18 @@
                              (constantly (fixtures/provider-reply 0 "not-json"))])]
         (with-redefs [command/run! reply]
           (is (result/err? (executor/acquire-environment! instance (random-uuid) {}))))))))
+
+(deftest ^{:stratum 1} test-a-job-whose-returned-template-draws-on-a-secret-is-never-adopted
+  (let [instance (kubernetes/create-kubernetes-executor
+                  (assoc (capsule-resources (:executor capsule-budgets)) :namespace "capsules"))]
+    (with-redefs [shell/sh reject-io! client/wait-for-pod-ready reject-io! kubernetes/delete-job reject-io!]
+      (doseq [[key items] pods/secret-placements]
+        (testing (str "given the returned template with " (pr-str items) " added to " key " → unconfirmed")
+          (with-redefs [command/run! (partial fixtures/response
+                                              #(update-in % [:spec :template :spec (keyword key)] (fnil into []) items))]
+            (let [acquired (executor/acquire-environment! instance (random-uuid) {})]
+              (is (= :job-creation-unconfirmed (get-in acquired [:error :code])))
+              (is (= :receipt-mismatch (get-in acquired [:error :data :reason]))))))))))
 
 (deftest ^{:stratum 1} test-executor-transport-budgets-reach-their-own-boundaries
   (let [settings transport-settings

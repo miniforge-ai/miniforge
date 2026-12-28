@@ -47,6 +47,17 @@
    :workflow/version "1.0.0"
    :workflow/pipeline [{:phase :implement :on-fail :implement}]})
 
+(def ^{:stratum 0} company-workflow
+  "A company's own phases: a failed check goes back to the draft, and a
+   failed publish goes on to an undo phase that never returns."
+  {:workflow/id :redirect-cap-company-test
+   :workflow/version "1.0.0"
+   :workflow/pipeline [{:phase :acme/draft}
+                       {:phase :acme/check :on-fail :acme/draft}
+                       {:phase :acme/publish :on-fail :acme/undo :on-success :done}
+                       {:phase :acme/undo}
+                       {:phase :done}]})
+
 (defn- ^{:stratum 0} execution-ctx
   "Execution context at the start of WORKFLOW."
   [workflow]
@@ -76,12 +87,37 @@
   [n]
   (reduce apply-event (execution-ctx self-repair-workflow) (repeat n repair-requested)))
 
+(defn- ^{:stratum 1} reject-drafts
+  "Draft N times in WORKFLOW, each rejected by the check, from a fresh context.
+   The check's failure carries no verdict: a phase need not know them."
+  [workflow n]
+  (reduce apply-event (execution-ctx workflow)
+          (mapcat (constantly [:phase/succeed :phase/fail]) (range n))))
+
 (deftest ^{:stratum 1} test-terminal-verdict-is-not-reported-as-the-cap
   (testing "given a work-terminal verdict → the run fails on its own guard without the cap's error"
     (let [out (apply-event (execution-ctx self-repair-workflow) stagnated)]
       (is (= :failed (fsm-state-id out)))
       (is (nil? (:redirects-spent? (fsm/context (:execution/fsm-state out)))))
       (is (empty? (:execution/errors out))))))
+
+(deftest ^{:stratum 1} test-a-company-phase-can-retry-itself
+  (testing "given :on-fail names the phase itself → the failure is a counted redirect, not an invalid transition"
+    (let [workflow (assoc company-workflow :workflow/pipeline
+                          [{:phase :acme/draft :on-fail :acme/draft}])
+          out (apply-event (execution-ctx workflow) :phase/fail)]
+      (is (= :phase-0-draft (fsm-state-id out)))
+      (is (= 1 (:execution/redirect-count out)))
+      (is (empty? (:execution/errors out))))))
+
+(deftest ^{:stratum 1} test-a-company-phase-can-use-the-failure-verdicts
+  (let [at-check (apply-event (execution-ctx company-workflow) :phase/succeed)]
+    (testing "given a terminal verdict → the run ends instead of going back"
+      (is (= :failed (fsm-state-id (apply-event at-check stagnated)))))
+    (testing "given an infrastructure verdict → the same phase runs again, outside the redirect budget"
+      (let [out (apply-event at-check {:type :phase/fail :phase/verdict :phase/timeout})]
+        (is (= :phase-1-check (fsm-state-id out)))
+        (is (= 0 (:execution/redirect-count out)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -120,6 +156,31 @@
       (is (not= :failed (fsm-state-id out)))
       (is (empty? (:execution/errors out)))
       (is (response/succeeded? (:execution/response-chain out))))))
+
+(deftest ^{:stratum 2} test-company-phases-have-the-same-limit
+  (let [max-redirects (runner-defaults/max-redirects)]
+    (testing "given a company's phase fails within the budget → the run goes back to its draft"
+      (let [out (reject-drafts company-workflow max-redirects)]
+        (is (= :phase-0-draft (fsm-state-id out)))
+        (is (= max-redirects (:execution/redirect-count out)))
+        (is (empty? (:execution/errors out)))))
+    (testing "given one failure past the budget → the run fails and says why"
+      (let [out (reject-drafts company-workflow (inc max-redirects))]
+        (is (= :failed (fsm-state-id out)))
+        (is (= [:max-redirects-exceeded] (mapv :type (:execution/errors out))))))))
+
+(deftest ^{:stratum 2} test-a-final-undo-phase-always-runs
+  (testing "given a redirect that cannot come back → neither a spent budget nor a terminal verdict skips it"
+    (doseq [publish [:acme/publish :release]
+            failure [:phase/fail repair-requested stagnated]]
+      (let [workflow (assoc-in company-workflow [:workflow/pipeline 2 :phase] publish)
+            at-publish (reduce apply-event
+                               (reject-drafts workflow (runner-defaults/max-redirects))
+                               [:phase/succeed :phase/succeed])
+            out (apply-event at-publish failure)]
+        (is (= :phase-3-undo (fsm-state-id out)) (pr-str publish failure))
+        (is (= (runner-defaults/max-redirects) (:execution/redirect-count out)))
+        (is (empty? (:execution/errors out)))))))
 
 (comment
   (fail-after-redirects (inc (runner-defaults/max-redirects))))

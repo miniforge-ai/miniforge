@@ -16,11 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.execution-grant.interrupt-test
-  "Cancellation must propagate through the local authority store rather
-   than be reported as an ordinary write or read failure."
+  "A cancelled thread stays cancelled across the local authority store.
+   Neither path throws `InterruptedException`, and both leave the interrupt
+   flag set: an interrupted publish reports a failure, and a read, whose
+   stream is not interruptible, completes."
   (:require [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
-            [ai.miniforge.file-durability.interface :as durability]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is]])
   (:import [java.nio.file Files]
@@ -30,31 +31,47 @@
 
 (def ^{:stratum 0} on-error (constantly :error))
 
+(def ^{:stratum 0} record
+  "An empty record; its encoded form reads back under a nil identity."
+  {})
+
 (defn- ^{:stratum 0} tmp-file [name]
   (io/file (.getCanonicalPath (.toFile (Files/createTempDirectory "grant-interrupt" (into-array FileAttribute [])))) name))
 
-(defn- ^{:stratum 0} interrupted! [& _] (throw (InterruptedException. "cancelled")))
-
 (defn- ^{:stratum 0} outcome-and-flag
-  "Run `f`, then read the interrupt flag before any assertion can touch it."
+  "Interrupt this thread, run `f`, then read the interrupt flag before any
+   assertion can touch it. The read also clears the flag for later tests."
   [f]
-  (let [outcome (try (f) :returned (catch InterruptedException _ :interrupted))]
+  (.interrupt (Thread/currentThread))
+  (let [outcome (try (f) (catch InterruptedException _ :interrupted))]
     [outcome (Thread/interrupted)]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} publication-preserves-interrupt-test
-  (let [target (tmp-file "g.grant.edn")]
-    (with-redefs [durability/write-new-text! interrupted!]
-      (is (= [:interrupted true]
-             (outcome-and-flag #(publication/publish-with-exception-handling! target "{}" {} on-error on-error)))))))
+(defn- ^{:stratum 1} publish! [target]
+  (publication/publish-with-exception-handling! target (pr-str record) record on-error on-error))
 
-(deftest ^{:stratum 1} read-preserves-interrupt-test
+(defn- ^{:stratum 1} read! [target]
+  (reader/read-record target :grant/id nil :any on-error))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} publication-keeps-a-pending-interrupt-test
   (let [target (tmp-file "g.grant.edn")]
-    (spit target "{}")
-    (with-redefs [slurp interrupted!]
-      (is (= [:interrupted true]
-             (outcome-and-flag #(reader/read-record target :grant/id (random-uuid) :any on-error)))))))
+    (is (= [:error true] (outcome-and-flag #(publish! target)))
+        "an interrupted publish reports the failure and leaves the flag set")
+    (is (not (.exists target))
+        "nothing is published")
+    (is (= record (publish! target))
+        "control: the same publish succeeds on a thread that is not interrupted")))
+
+(deftest ^{:stratum 2} read-keeps-a-pending-interrupt-test
+  (let [target (tmp-file "g.grant.edn")]
+    (publish! target)
+    (is (= record (read! target))
+        "control: the record reads back on a thread that is not interrupted")
+    (is (= [record true] (outcome-and-flag #(read! target)))
+        "a pending interrupt does not stop the read and stays set")))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

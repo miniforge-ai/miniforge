@@ -68,7 +68,7 @@
 
 (deftest ^{:stratum 1} codex-args-network-override-test
   (testing "network access adds the override and keeps the sandbox and approval flags"
-    (let [args (cli-args/codex-args {:prompt "p" :network-access? true})]
+    (let [args (cli-args/codex-args {:prompt "p" :network-access? true :supervision {:codex {:abilities #{:shell :write}}}})]
       (is (contains-run? args network-override))
       (is (some #{"--sandbox=workspace-write"} args))
       (is (contains-run? args ["-c" "approval_policy=never"]))

@@ -64,7 +64,25 @@
       @(:future handle)
       (subprocess/drained-bytes handle))))
 
+(defn ^{:stratum 0} mark-ending
+  "`result`, an `execute!` result, with what the transport's `reply` says
+   of a call it ended: `:output-limit? true` when the output passed the
+   capture limit, and the `:captured` output of one stopped at its
+   deadline. The exit code alone could be the command's or the runtime
+   CLI's own."
+  [result {:keys [reason captured]}]
+  (cond-> result
+    (= :output-limit reason) (assoc :output-limit? true)
+    captured                 (assoc :captured captured)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} captured
+  "What a call's `drain-stream` handles, stdout's then stderr's, have read
+   so far. Safe to call while they run."
+  [[stdout stderr]]
+  {:stdout (drained-text stdout)
+   :stderr (drained-text stderr)})
 
 (defn ^{:stratum 1} settle-drains!
   "For a child that has exited: wait for each `subprocess/drain-stream`
@@ -86,9 +104,11 @@
 (defn ^{:stratum 1} destroy-process-tree!
   "Signal snapshotted descendants and the owned direct child, leaf first.
    Defer cancellation through forced termination and bounded exit waits,
-   then restore the interrupt flag."
-  [^Process process]
-  (shutdown/stop! process graceful-shutdown-ms))
+   then restore the interrupt flag. GRACE-MS, `graceful-shutdown-ms` by
+   default, is the wait for an exit after each signal."
+  ([^Process process] (destroy-process-tree! process graceful-shutdown-ms))
+  ([^Process process grace-ms]
+   (shutdown/stop! process grace-ms)))
 
 (comment
   (let [capture (drain-stream (java.io.ByteArrayInputStream. (byte-array 0)) {})]

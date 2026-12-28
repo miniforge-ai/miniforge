@@ -46,8 +46,8 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as session])
   (:import
-   [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute PosixFilePermissions]))
+   [java.nio.file CopyOption Files]
+   [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -522,27 +522,36 @@
   (testing "a role file in a .miniforge/ that cannot be searched is not the session's"
     ;; File.exists is false for a file in a directory without search
     ;; permission. Read as missing, an earlier session's implement.edn
-    ;; would count as written once the session restored the permission.
-    (let [workdir   (make-temp-workdir)
-          dir       (io/file workdir ".miniforge")
-          f         (io/file dir "implement.edn")
-          ctx       {:execution/worktree-path workdir}
-          set-mode! #(Files/setPosixFilePermissions (.toPath dir) (PosixFilePermissions/fromString %))
-          err       (java.io.StringWriter.)]
+    ;; would count as written once the directory could be searched again.
+    ;; A .miniforge that is a plain file cannot be searched by any user,
+    ;; root included, so the session body puts the earlier session's
+    ;; directory in its place.
+    (let [workdir (make-temp-workdir)
+          earlier (make-temp-workdir)
+          dir     (io/file workdir ".miniforge")
+          parked  (io/file earlier ".miniforge")
+          f       (io/file dir "implement.edn")
+          ctx     {:execution/worktree-path workdir}
+          unpark! (fn [_session]
+                    (io/delete-file dir)
+                    (Files/move (.toPath parked) (.toPath dir) (make-array CopyOption 0))
+                    :wrote-nothing)
+          err     (java.io.StringWriter.)]
       (try
-        (.mkdirs dir)
-        (spit f "{:code/summary \"an earlier session's\" :code/files []}")
-        (set-mode! "rw-------")
-        (is (not (.exists f)) "precondition: the test does not run as root")
+        (.mkdirs parked)
+        (spit (io/file parked "implement.edn") "{:code/summary \"an earlier session's\" :code/files []}")
+        (spit dir "")
+        (is (not (.exists f)) "File.exists reads the role file as missing")
         (let [result (binding [*err* err]
-                       (session/with-session ctx (fn [_session] (set-mode! "rwx------") :wrote-nothing)))]
+                       (session/with-session ctx unpark!))]
+          (is (.exists f) "the session body put the earlier session's file in place")
           (is (not (contains? (:worktree-artifacts result) :implement))
               "without a baseline, the unchanged file is not the session's output")
           (is (str/includes? (str err) "WARN: could not read role file")
               "the failed read is logged"))
         (finally
-          (set-mode! "rwx------")
-          (cleanup-dir! workdir)))))
+          (cleanup-dir! workdir)
+          (cleanup-dir! earlier)))))
 
   (testing "a role file the session rewrites is reported with its new content"
     (let [workdir (make-temp-workdir)

@@ -3,8 +3,11 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.conformance.interface-test
   (:require
+   [ai.miniforge.conformance.core :as core]
    [ai.miniforge.conformance.interface :as sut]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,3 +39,44 @@
            (map (juxt :check/id :check/outcome)
                 (sut/run [[:a (constantly [true {}])] [:b (constantly nil)]]
                          #(throw (ex-info "down" {}))))))))
+
+(defn- ^{:stratum 0} waiting-for
+  "Caller `n`: it counts down `others`, then gives `n` and whether all the
+   others counted down within a second."
+  [^CountDownLatch others n]
+  (fn []
+    (.countDown others)
+    [n (.await others 1 TimeUnit/SECONDS)]))
+
+(deftest ^{:stratum 0} a-caller-that-does-not-return-is-interrupted-test
+  (let [stopped (promise)
+        stuck (fn [] (try @(promise) (catch InterruptedException _ (deliver stopped :stopped))))]
+    (is (= [nil :answer] (deref (future (sut/at-once [stuck (constantly :answer)] 20)) 2000 :waiting)))
+    (is (= :stopped (deref stopped 5000 :running)))))
+
+(deftest ^{:stratum 0} a-wait-is-rounded-up-to-whole-milliseconds-test
+  (testing "given nanoseconds left → enough whole milliseconds to reach the deadline"
+    (is (= [0 0 1 1 2 20] (mapv (partial core/ms-left 0) [-5 0 1 1000000 1000001 20000000])))))
+
+(defn- ^{:stratum 0} returned-after-any-deadline
+  "`core/timed` for a caller that answers at once and is recorded as
+   returning after every deadline: an answer the collector reaches in time,
+   though it came too late."
+  [f]
+  [(f) Long/MAX_VALUE])
+
+(deftest ^{:stratum 0} a-caller-that-throws-makes-the-race-throw-test
+  (is (thrown? java.util.concurrent.ExecutionException
+               (sut/at-once [(constantly :answer) #(throw (ex-info "down" {}))] 1000))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} an-answer-after-the-deadline-is-not-taken-test
+  (testing "given an answer collected in time that returned after the deadline → nil"
+    (with-redefs [core/timed returned-after-any-deadline]
+      (is (= [nil] (sut/at-once [(constantly :late)] 10000))))))
+
+(deftest ^{:stratum 1} callers-run-at-the-same-time-test
+  (testing "given callers that each wait for all the others → none waits in vain, and results keep their order"
+    (let [others (CountDownLatch. 3)]
+      (is (= [[0 true] [1 true] [2 true]] (sut/at-once (map (partial waiting-for others) (range 3)) 5000))))))

@@ -19,10 +19,8 @@ assembled without the cost and time of real API calls.
 ## Running Integration Tests
 
 ```bash
-# From repo root:
-clojure -M:dev:test -e \
-  "(require 'ai.miniforge.workflow.meta-agent-test) \
-   (clojure.test/run-tests 'ai.miniforge.workflow.meta-agent-test)"
+# From repo root: every project's integration tests
+bb test:integration
 ```
 
 ## Test Organization
@@ -33,10 +31,9 @@ Structure mirrors the main codebase:
 integration/
   ai/
     miniforge/
-      workflow/
-        meta_agent_test.clj       - Meta-agent infrastructure tests
-      agent/
-        <integration tests for agents>
+      dag_executor/
+        capsule_git_workdir_test.clj    - A Podman capsule clones a repo and runs git
+        capsule_session_mount_test.clj  - A Podman capsule reads its session files
 ```
 
 ## What to Test Here

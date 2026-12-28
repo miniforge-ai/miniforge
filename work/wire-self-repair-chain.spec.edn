@@ -23,12 +23,16 @@
   pipeline. Currently these components are implemented but disconnected:
 
   1. Phase interceptors define :error handlers (error-implement, error-release,
-     etc.) with retry/redirect logic, but execution.clj never invokes them
-     on phase failure.
-  2. The workaround detector (self-healing/workaround_detector.clj) is loaded
-     but never triggered when phases fail — it should match error patterns
-     to known workarounds before propagating failure.
-  3. DAG sub-workflows (dag_orchestrator.clj task-sub-opts) don't forward
+     etc.) with retry/redirect logic. execute-enter
+     (workflow/execution_lifecycle.clj) invokes the handler when :enter
+     throws; execute-leave does not, so an exception in :leave is recorded
+     but the handler never runs.
+  2. The workaround detector (self-healing/workaround_detector.clj) is tried
+     when an agent call throws (try-self-healing-on-failure in the agent
+     component's core namespace), but no workflow namespace calls it when a
+     phase fails — it should match error patterns to known workarounds
+     before propagating failure.
+  3. DAG sub-workflows (dag_sub_workflow.clj task-sub-opts) don't forward
      repair context, so sub-task failures can't self-repair.
   4. The inner loop state machine (loop/inner.clj) runs within agents but
      the outer generate→validate→repair cycle isn't connected to the
@@ -44,7 +48,8 @@
  {:type :feature
   :scope ["components/workflow/src/ai/miniforge/workflow/execution.clj"
           "components/workflow/src/ai/miniforge/workflow/runner.clj"
-          "components/workflow/src/ai/miniforge/workflow/dag_orchestrator.clj"
+          "components/workflow/src/ai/miniforge/workflow/execution_lifecycle.clj"
+          "components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj"
           "components/self-healing/src/ai/miniforge/self_healing"
           "components/loop/src/ai/miniforge/loop"
           "components/phase/src/ai/miniforge/phase"]}
@@ -64,24 +69,31 @@
  :plan/tasks
  [{:task/id :invoke-phase-error-handlers
    :task/description
-   "Wire phase interceptor :error handlers into workflow/execution.clj.
+   "Wire the phase interceptor's :error handler into execute-leave in
+    workflow/execution_lifecycle.clj.
 
-    Currently execute-enter catches exceptions and records errors but never
-    calls the interceptor's :error function. The :error handler has retry
-    logic (e.g. error-implement sets :status :retrying when within budget).
+    execute-enter already does this: when :enter throws, it records the
+    error in :execution/errors and the response chain, then calls
+    (:error interceptor) through execution-error-handler/invoke, and
+    transitions the run to failed only when the interceptor has no :error
+    handler. execute-leave records a :leave-error and a leave-failed
+    response-chain failure, but never calls (:error interceptor). The
+    :error handler has retry logic (e.g. error-implement sets
+    :status :retrying when within budget).
 
-    Changes needed in execution.clj:
-    - In execute-enter's catch block, call (:error interceptor) before
-      falling through to the default error recording
-    - In execute-leave's catch block, same pattern
-    - Respect the :retrying status returned by error handlers — if the
-      phase wants to retry, determine-next-index already handles it
-      (returns current-index for :retrying status)
+    Changes needed in execute-leave:
+    - In its catch block, after recording the error, call the interceptor's
+      :error handler the way execute-enter does; an interceptor with no
+      :error handler keeps today's behaviour
+    - Keep a :retrying status the handler returns: recorded-result in
+      execution_step.clj keeps :retrying, so the phase does not advance and
+      its gates run again on the next attempt
 
     Add tests verifying:
-    - Phase error handler is called on exception
+    - The :error handler is called when :leave throws
     - Retry budget is respected (retries N times then fails)
-    - on-fail redirect works when budget exhausted"
+    - on-fail redirect works when budget exhausted
+    - An interceptor with no :error handler records the leave error as before"
    :task/type :implement
    :task/dependencies []}
 
@@ -96,8 +108,10 @@
     - Before the workflow records the phase as :failed
     - Only if the error handler didn't already resolve the issue
 
-    Integration point: workflow/runner.clj between-phase boundary or
-    execution.clj phase-result processing.
+    Integration point: the runner's between-phase boundary
+    (workflow/runner.clj) or process-phase-result in
+    workflow/execution_lifecycle.clj. The detector is reached through
+    self-healing.interface/detect-and-apply-workaround.
 
     Add tests verifying:
     - Known error pattern triggers workaround
@@ -108,12 +122,14 @@
 
   {:task/id :forward-repair-context-to-dag-sub-workflows
    :task/description
-   "Update dag_orchestrator.clj task-sub-opts to forward repair-relevant
-    context to sub-workflows so they can self-repair.
+   "Update task-sub-opts in workflow/dag_sub_workflow.clj to forward
+    repair-relevant context to sub-workflows so they can self-repair.
 
-    Currently task-sub-opts forwards: llm-backend, event-stream, executor,
-    environment-id, sandbox-workdir, worktree-path. Missing: any repair
-    config, workaround registry, error budget.
+    Currently task-sub-opts forwards the LLM backend, event stream, control
+    state, test-run slots, checkpoint root, repo path and base branch. It
+    deliberately does not forward the parent's executor, environment-id or
+    worktree-path: each sub-workflow acquires its own environment. Missing:
+    any repair config, workaround registry, error budget.
 
     Add to forwarded context:
     - :repair-budget (subset of parent budget for sub-tasks)

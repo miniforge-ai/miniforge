@@ -1,0 +1,101 @@
+;; =============================================================================
+;; Spec: An already-done claim names its tests, and verify runs those tests
+;; =============================================================================
+;;
+;; Why this exists: an implementer can report a task :already-implemented
+;; (or :already-satisfied) and write no code. Verify then accepts the claim
+;; when the change-aware test command ran at least one test and none failed
+;; (`:already-done-claim?` in phase_software_factory/verify.clj, judged by
+;; `check-phase-test-result` in gate/test.clj). Nothing ties the tests
+;; that ran to the acceptance criteria, so a claim can pass on tests for
+;; unrelated code while a criterion is unmet. A claim is only verified
+;; when the tests that show each criterion holds are named and pass.
+
+{:spec/title "Already-done claims name a test per acceptance criterion, and verify runs exactly those tests"
+
+ :spec/description
+ "Make an already-done claim carry its evidence, and make verify check that
+  evidence instead of whatever the change-aware runner picked.
+
+  1. Claim shape. The implementer prompt's Already-Implemented Response
+     (components/agent/resources/prompts/implementer.edn) asks for
+     `:tests`, a vector of maps `{:criterion <acceptance-criterion text>
+     :test <fully-qualified test var symbol>}`, one or more per
+     acceptance criterion. `build-already-implemented-response` in
+     agent/implementer/response.clj carries the vector into the
+     implement output (for example as `:code/claimed-tests`). The inline
+     fallback parser in agent/implementer/code.clj reads the same key.
+
+  2. Running the named tests. Verify, when the implement result's status
+     is in `already-done-statuses`, runs the claim's test vars instead of
+     the change-aware test command, in the same place the test command
+     runs (host worktree or capsule). Add a babashka task that takes
+     fully-qualified var symbols, requires their namespaces on the
+     `-M:test:dev` classpath and runs `clojure.test/test-vars`, printing
+     the standard clojure.test summary that verify's output parser reads.
+     tasks/test_runner.clj `precommit-smoke` is the pattern to follow.
+     Every symbol is checked against a qualified-symbol token pattern
+     before it is put on the command line, as
+     `valid-namespace-token?` checks namespaces; nothing from the claim is
+     evaluated as code.
+
+  3. Judging the claim. The :tests-pass gate (gate/test.clj
+     `check-phase-test-result`) fails an already-done claim, with a
+     message that names what is missing, when: the claim names no tests;
+     an acceptance criterion of the task has no named test; a named test
+     var does not resolve; a named test did not run; or any named test
+     failed or errored. A claim passes only when every named test ran and
+     passed. Messages go in the gate message catalog
+     (components/gate/resources/config/gate/messages/en-US.edn).
+
+  Matching a named test to a criterion uses the criterion text the claim
+  gives; a criterion with no claim entry is reported by its text.
+
+  Scope: Clojure worktrees, the ones verify's `infer-test-command` gives
+  its Clojure command because it finds neither Cargo.toml nor
+  package.json. In a Cargo or npm worktree the claim's tests are not
+  clojure.test vars, so verify keeps today's check there (gate/test.clj
+  `check-phase-test-result`): verify runs that worktree's test command
+  (`cargo test --workspace` or `npm test`), and the claim passes when at
+  least one test ran and none failed. Native named-test runners for those
+  targets are a later spec; npm has no single way to run named tests
+  (jest -t, vitest -t and mocha --grep differ)."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/agent/resources/prompts/implementer.edn"
+          "components/agent/src/ai/miniforge/agent/implementer/"
+          "components/agent/test/ai/miniforge/agent/implementer/"
+          "components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj"
+          "components/phase-software-factory/test/ai/miniforge/phase_software_factory/"
+          "components/gate/src/ai/miniforge/gate/test.clj"
+          "components/gate/resources/config/gate/messages/"
+          "components/gate/test/ai/miniforge/gate/"
+          "tasks/test_runner.clj"
+          "bb.edn"]}
+
+ :spec/constraints
+ ["Nothing from a claim is evaluated as code: test names are qualified symbols checked against a token pattern before they reach a command line"
+  "Named tests run where verify's test command runs (host worktree or capsule), not in the miniforge process"
+  "A task that is not reported already done keeps today's verify behaviour"
+  "Named-test verification covers Clojure worktrees only; Cargo and npm worktrees keep today's already-done check"
+  "User-facing gate messages come from the gate message catalog"]
+
+ :spec/acceptance-criteria
+ ["An already-done claim with no :tests fails the :tests-pass gate with a message saying the claim names no tests"
+  "An already-done claim whose :tests cover some but not all of the task's acceptance criteria fails, and the message quotes each uncovered criterion"
+  "An already-done claim naming a test var that does not resolve fails, and the message names the var"
+  "An already-done claim whose named tests all pass passes the :tests-pass gate, and verify ran only those vars"
+  "An already-done claim with one failing named test fails the :tests-pass gate and lists that test among the failures"
+  "A claimed test name that is not a qualified symbol is rejected before any command runs"
+  "In a worktree with Cargo.toml or package.json, an already-done claim is judged as today: verify runs that worktree's test command, and the claim passes when at least one test ran and none failed"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "An already-done claim ends a task with no code written; today it can pass on tests that do not exercise the criteria, so an unmet criterion ships as done."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

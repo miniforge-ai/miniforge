@@ -19,10 +19,9 @@
   "Keeps self-healing tests out of the developer's ~/.miniforge.
 
    The workaround registry and the backend-health store resolve their files
-   from `user.home`, and the approval file from `config/miniforge-home`. A test
-   that reaches one of their writers through a path fn it did not redefine
-   writes the real file: workaround-detector-test redefined the approval path
-   only, so its full-flow test wrote a :mock-pattern entry into
+   from `user.home`. A test that reaches one of their writers through a path
+   fn it did not redefine writes the real file: workaround-detector-test's
+   full-flow test once wrote a :mock-pattern entry into
    ~/.miniforge/known_workarounds.edn on every run, with or without
    MINIFORGE_HOME.
 
@@ -31,7 +30,6 @@
    namespace still resolves outside it, and deletes the directory afterwards."
   (:require
    [ai.miniforge.self-healing.backend-health :as backend-health]
-   [ai.miniforge.self-healing.workaround-detector :as detector]
    [ai.miniforge.self-healing.workaround-registry :as registry]
    [babashka.fs :as fs]
    [clojure.string :as str]))
@@ -41,7 +39,6 @@
 (def ^{:stratum 0} state-files
   "Each self-healing state-file path fn, and its file name in a test's temp dir."
   {#'backend-health/backend-health-path "backend_health.edn"
-   #'detector/approval-file-path        "workaround_approvals.edn"
    #'registry/workaround-registry-path  "known_workarounds.edn"})
 
 (defn ^{:stratum 0} inside?

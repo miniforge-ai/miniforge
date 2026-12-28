@@ -59,8 +59,18 @@
       (:pr/url pr-info)))
 
 (defn- ^{:stratum 0} workflow-pr-infos
+  "The pull requests RESULT's run opened. A DAG that does not succeed ends
+   the run, and the PRs its finished tasks opened stay on its result only:
+   `:execution/dag-pr-infos` tells later phases, and a resumed run, that
+   the tasks delivered their work. They are read from there only when the
+   run itself failed or was cancelled, so a resumed run that restored that
+   result and then completed does not list the earlier attempt's PRs. A
+   DAG that succeeded has the same PRs in `:execution/dag-pr-infos`, and
+   `extract-pr-urls` lists each URL once."
   [result]
   (concat (get result :execution/dag-pr-infos [])
+          (when (contains? #{:failed :cancelled} (:execution/status result))
+            (get-in result [:execution/dag-result :pr-infos]))
           (when-let [pr-info (:workflow/pr-info result)]
             [pr-info])))
 
@@ -77,8 +87,10 @@
   "Extract PR URLs from workflow-owned PR info.
 
   Reads the canonical workflow context producers for PR info:
-  `:execution/dag-pr-infos` for DAG runs and `:workflow/pr-info` for the
-  release phase's single-PR path. Returns a vec of URL strings, or nil."
+  `:execution/dag-pr-infos` for DAG runs, the DAG result's `:pr-infos`
+  for a failed or cancelled run, and
+  `:workflow/pr-info` for the release phase's single-PR path. Returns a
+  vec of URL strings, or nil."
   [result]
   (when (map? result)
     (let [all (distinct (keep pr-info-url (workflow-pr-infos result)))]

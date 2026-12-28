@@ -52,7 +52,8 @@
   [:map
    [:workers [:map-of :keyword [:fn worker?]]]
    [:environment env/Controller]
-   [:clock fn?]])
+   [:clock fn?]
+   [:with-record! {:optional true} fn?]])
 
 (defn- ^{:stratum 1} pair-failure
   [[schema value]]

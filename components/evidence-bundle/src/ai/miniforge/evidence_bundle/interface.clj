@@ -443,7 +443,6 @@
   [content]
   (content-hash/content-hash content))
 
-;------------------------------------------------------------------------------ Layer 7b
 ;; Chain Evidence
 (defn ^{:stratum 0} create-chain-evidence
   "Project a run-chain result into chain evidence, retaining admitted identity/snapshot and child UUIDs.

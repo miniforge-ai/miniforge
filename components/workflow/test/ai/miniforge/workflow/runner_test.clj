@@ -30,11 +30,13 @@
    [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
    [ai.miniforge.workflow.checkpoint-store-records :as checkpoint-records]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
+   [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
    [ai.miniforge.workflow.fsm :as workflow-fsm]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-environment :as runner-environment]
-   [ai.miniforge.workflow.context :as ctx]))
+   [ai.miniforge.workflow.context :as ctx]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -57,6 +59,30 @@
   (with-redefs-fn {#'runner-environment/acquire-execution-environment!
                    (fn [& _] nil)}
     f))
+
+(defn- ^{:stratum 0} with-persist-log
+  "Call (f worktree) with `worktree` a temp directory of its own, and with
+   the boundary persist's log entries collected. Returns the events logged.
+   The directory is not a repository, so the persist's secrets scan finds
+   it uninspectable at once and holds the push; these tests are about
+   run-pipeline's handling of the executor, not persistence."
+  [f]
+  (let [worktree (isolation/temp-root!)
+        sink (atom [])]
+    (try+
+      (with-redefs-fn {#'runner-environment/env-logger
+                       (log/create-logger {:min-level :debug
+                                           :output #(swap! sink conj %)})}
+        #(f worktree))
+      (mapv :log/event @sink)
+      (finally (isolation/delete-tree! worktree)))))
+
+(defn- ^{:stratum 0} persisted-clean?
+  "True when EVENTS hold the boundary persist's no-changes report, which
+   only the executor's own persist answer produces, and no failed persist."
+  [events]
+  (and (some #{:workflow/persist-no-changes} events)
+       (not-any? #{:workflow/persist-failed} events)))
 
 (def ^{:stratum 0} test-plan-phase
   phase-test-support/runner-test-plan)
@@ -82,10 +108,6 @@
       (is (= :test (:execution/workflow-id ctx)))
       (is (= :running (:execution/status ctx)))
       (is (= {:task "Test"} (:execution/input ctx)))
-      (is (contains? ctx :execution/supervision-runtime))
-      (is (contains? ctx :execution/meta-coordinator))
-      (is (identical? (:execution/supervision-runtime ctx)
-                      (:execution/meta-coordinator ctx)))
       (is (vector? (:execution/artifacts ctx)))
       (is (number? (:execution/started-at ctx))))))
 
@@ -354,7 +376,8 @@
                         :workflow/pipeline [{:phase test-done-phase}]}
               restored {test-plan-phase {:status :completed :summary "plan, from the earlier attempt"}
                         test-implement-phase {:status :completed :summary "implement, from it too"}}
-              snapshot (checkpoint-records/build-machine-snapshot (ctx/create-context workflow {:task "Test"} {}))]
+              snapshot (checkpoint-records/build-machine-snapshot
+                    (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/mode :local))]
           (doseq [opts [{:resume-machine-snapshot snapshot} {:workflow-id (random-uuid)}]]
             (let [result (runner/run-pipeline workflow {:task "Test"}
                                               (assoc opts
@@ -398,7 +421,7 @@
     (let [workflow {:workflow/id :test
                     :workflow/version "1.0.0"
                     :workflow/pipeline [{:phase test-done-phase}]}
-          resume-ctx (ctx/create-context workflow {:task "Test"} {})
+          resume-ctx (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/mode :local)
           result (runner/run-pipeline workflow
                                       {:task "Ignored"}
                                       {:resume-machine-snapshot
@@ -433,6 +456,7 @@
           plan-state (workflow-fsm/start-execution machine initial-state)
           fsm-at-implement (workflow-fsm/transition-execution machine plan-state :phase/succeed)
           mid-snapshot {:execution/id (random-uuid)
+                        :execution/mode :local
                         :execution/workflow-id (:workflow/id workflow)
                         :execution/workflow-version (:workflow/version workflow)
                         :execution/input {:task "Original"}
@@ -503,7 +527,9 @@
                     :workflow/pipeline [{:phase test-done-phase}]}
           result (runner/run-pipeline workflow {:task "Test"} {})]
       (is (= :completed (:execution/status result)))
-      (is (= :completed (:_state (:execution/fsm-state result))))))
+      (is (= :completed (:_state (:execution/fsm-state result))))
+      (is (response/succeeded? (:execution/response-chain result)))
+      (is (vector? (:execution/artifacts result)))))
 
   (testing "FSM state transitions on failure"
     (let [workflow {:workflow/pipeline []}
@@ -542,6 +568,8 @@
       (is (= :completed (:execution/status result)))
       (is (some? (:execution/output result))
           ":execution/output should be present after run-pipeline")
+      (is (not (contains? result :execution/judge-verdicts))
+          "the judge's verdict cache, holding whole file revisions, stays inside the run")
       (let [output (:execution/output result)]
         (is (= :completed (:status output)))
         (is (vector? (:artifacts output)))
@@ -552,62 +580,76 @@
 ;; ============================================================================
 ;; Execution environment tests
 ;; ============================================================================
-(deftest ^{:stratum 1} run-pipeline-uses-pre-acquired-executor-test
-  (testing "pre-acquired executor/environment-id in opts lands in initial context"
-    (let [env-id (random-uuid)
-          workflow {:workflow/id :test
-                    :workflow/version "1.0.0"
-                    :workflow/pipeline [{:phase test-done-phase}]}
-          result (runner/run-pipeline workflow {:task "Test"}
-                                       {:executor       ::stub-executor
-                                        :environment-id env-id
-                                        :worktree-path  "/tmp/worktree"})]
-      (is (= :completed (:execution/status result)))
-      (is (= env-id (:execution/environment-id result)))
-      (is (= "/tmp/worktree" (:execution/worktree-path result))))))
+(deftest ^{:stratum 1} test-a-pre-acquired-executor-lands-in-the-context-and-persists
+  (let [env-id (random-uuid)
+        workflow {:workflow/id :test
+                  :workflow/version "1.0.0"
+                  :workflow/pipeline [{:phase test-done-phase}]}
+        result (atom nil)
+        events (with-persist-log
+                 (fn [worktree]
+                   (reset! result (runner/run-pipeline workflow {:task "Test"}
+                                                       {:executor       (env-fixtures/task-executor :worktree)
+                                                        :environment-id env-id
+                                                        :worktree-path  worktree}))))]
+    (testing "given a pre-acquired executor and environment id → both in the run's context"
+      (is (= :completed (:execution/status @result)))
+      (is (= env-id (:execution/environment-id @result)))
+      (is (string? (:execution/worktree-path @result))))
+    (testing "given the executor → the boundary persist reaches it and reports its no-changes answer, and none failed"
+      (is (persisted-clean? events) (pr-str events)))))
 
-(deftest ^{:stratum 1} run-pipeline-threads-acquired-default-branch-test
-  (testing "the branch used to acquire a worktree is kept in execution opts"
-    (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)]
-      (with-redefs-fn
-        {acquire-var (fn [_workflow-id env-config]
-                       {:executor ::stub-executor
-                        :environment-id "task-branch-test"
-                        :worktree-path "/tmp/task-branch-test"
-                        :execution-mode :local
-                        :environment-metadata {:base-branch (:branch env-config)}})}
-        (fn []
-          (let [workflow {:workflow/id :test
-                          :workflow/version "1.0.0"
-                          :workflow/pipeline [{:phase test-done-phase}]}
-                result (runner/run-pipeline workflow {:task "Test"} {})]
-            (is (= "main" (get-in result [:execution/opts :branch])))
-            (is (= {:base-branch "main"}
-                   (:execution/environment-metadata result)))))))))
+(deftest ^{:stratum 1} test-the-branch-a-worktree-is-acquired-from-is-kept
+  (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)
+        result (atom nil)
+        events (with-persist-log
+                 (fn [worktree]
+                   (with-redefs-fn
+                     {acquire-var (fn [_workflow-id env-config]
+                                    {:executor (env-fixtures/task-executor :worktree)
+                                     :environment-id "task-branch-test"
+                                     :worktree-path worktree
+                                     :execution-mode :local
+                                     :environment-metadata {:base-branch (:branch env-config)}})}
+                     (fn []
+                       (let [workflow {:workflow/id :test
+                                       :workflow/version "1.0.0"
+                                       :workflow/pipeline [{:phase test-done-phase}]}]
+                         (reset! result (runner/run-pipeline workflow {:task "Test"} {})))))))]
+    (testing "given no branch → the default the worktree was acquired from, in the opts and metadata"
+      (is (= "main" (get-in @result [:execution/opts :branch])))
+      (is (= {:base-branch "main"} (:execution/environment-metadata @result))))
+    (testing "given the executor → the boundary persist reaches it and reports its no-changes answer, and none failed"
+      (is (persisted-clean? events) (pr-str events)))))
 
-(deftest ^{:stratum 1} run-pipeline-threads-resume-workspace-to-acquisition-test
-  (testing "resume workspace checkpoint reaches environment acquisition"
-    (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)
-          env-config-seen (atom nil)
-          resume-workspace {:branch "task-resume"
-                            :bundle-path "/tmp/task-resume.bundle"}]
-      (with-redefs-fn
-        {acquire-var (fn [_workflow-id env-config]
-                       (reset! env-config-seen env-config)
-                       {:executor ::stub-executor
-                        :environment-id "task-resume"
-                        :worktree-path "/tmp/task-resume"
-                        :execution-mode :local
-                        :environment-metadata {:base-branch (:branch env-config)}})}
-        (fn []
-          (let [workflow {:workflow/id :test
-                          :workflow/version "1.0.0"
-                          :workflow/pipeline [{:phase test-done-phase}]}
-                result (runner/run-pipeline workflow
-                                            {:task "Test"}
-                                            {:resume-workspace resume-workspace})]
-            (is (= resume-workspace (:resume-workspace @env-config-seen)))
-            (is (= :completed (:execution/status result)))))))))
+(deftest ^{:stratum 1} test-a-resume-workspace-reaches-environment-acquisition
+  (let [acquire-var (resolve 'ai.miniforge.workflow.runner-environment/acquire-execution-environment!)
+        env-config-seen (atom nil)
+        resume-workspace {:branch "task-resume"
+                          :bundle-path "task-resume.bundle"}
+        result (atom nil)
+        events (with-persist-log
+                 (fn [worktree]
+                   (with-redefs-fn
+                     {acquire-var (fn [_workflow-id env-config]
+                                    (reset! env-config-seen env-config)
+                                    {:executor (env-fixtures/task-executor :worktree)
+                                     :environment-id "task-resume"
+                                     :worktree-path worktree
+                                     :execution-mode :local
+                                     :environment-metadata {:base-branch (:branch env-config)}})}
+                     (fn []
+                       (let [workflow {:workflow/id :test
+                                       :workflow/version "1.0.0"
+                                       :workflow/pipeline [{:phase test-done-phase}]}]
+                         (reset! result (runner/run-pipeline workflow
+                                                             {:task "Test"}
+                                                             {:resume-workspace resume-workspace})))))))]
+    (testing "given a resume workspace → acquisition is handed it, and the run completes"
+      (is (= resume-workspace (:resume-workspace @env-config-seen)))
+      (is (= :completed (:execution/status @result))))
+    (testing "given the executor → the boundary persist reaches it and reports its no-changes answer, and none failed"
+      (is (persisted-clean? events) (pr-str events)))))
 
 (deftest ^{:stratum 1} run-pipeline-resume-preserves-checkpoint-metadata-test
   (testing "resume keeps checkpoint metadata when no fresh environment metadata is supplied"
@@ -617,6 +659,7 @@
                     :workflow/pipeline [{:phase test-done-phase}]}
           metadata {:base-branch "trunk"}
           resume-ctx (assoc (ctx/create-context workflow {:task "Test"} {})
+                            :execution/mode :local
                             :execution/environment-metadata metadata)]
       (with-redefs-fn
         {acquire-var (fn [& _] nil)}

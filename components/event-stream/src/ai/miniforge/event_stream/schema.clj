@@ -120,6 +120,9 @@
    ;; so it stays out of externally visible event logs.
    :workflow/phase-heartbeat   :internal
    :workspace/persisted :public
+   ;; An operator-facing security alert, like an SLO breach — :public, so
+   ;; audit logs carry it.
+   :capsule/open-egress :public
    :agent/started    :internal
    :agent/completed  :internal
    :agent/failed     :internal

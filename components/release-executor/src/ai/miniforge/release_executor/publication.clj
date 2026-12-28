@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.publication
   "Publish a frozen prepared commit without a post-push amend."
-  (:require [ai.miniforge.release-executor.core :as core]))
+  (:require [ai.miniforge.release-executor.core :as core]
+            [ai.miniforge.release-executor.pipeline :as pipeline]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -26,8 +27,8 @@
       core/step-validate-inputs
       core/step-verify-prepared
       core/step-push
-      core/step-create-pr
-      core/step-update-pr-body
+      pipeline/step-create-pr
+      pipeline/step-update-pr-body
       core/step-build-artifact
       core/step-save-artifact
       core/pipeline->result))

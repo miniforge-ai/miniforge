@@ -40,9 +40,13 @@
      false `:rejected`.
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
-     the LLM once when a rejection lands without inline blockers"
-  (:require [ai.miniforge.agent.artifact-session :as artifact-session]
-            [ai.miniforge.agent.edn-response :as edn-response]
+     the LLM once when a rejection lands without inline blockers
+   - `warnings-only-rejection?` — a rejection whose issues are all
+     warnings and nits is a conditional approval: only :blocking issues
+     block
+   - `blocking-approval?` — an approval that lists an in-scope :blocking
+     issue requests changes: a :blocking issue blocks"
+  (:require [ai.miniforge.agent.edn-response :as edn-response]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.issues :as issues]
@@ -125,6 +129,31 @@
        (not (issues/review-has-blocking? llm-issues))
        (empty? gate-blocking)))
 
+(defn ^{:stratum 0} warnings-only-rejection?
+  "True when a review rejects although it grades every issue below
+   :blocking: LLM-DECISION is a rejection, LLM-ISSUES lists at least one
+   issue and none is :blocking, BLOCKING (the gates' blocking issues and
+   the review's :review/blocking-issues strings) is empty, and every
+   reviewer session gave a ReviewArtifact decision in DECISIONS. Only a
+   :blocking issue blocks, so such a review is a conditional approval; a
+   reviewer that wants a warning fixed grades it :blocking.
+
+   A rejection that lists no issue, or whose session gave no decision, is
+   not one: the enumeration retry asks for its blockers, and the
+   rejection stands if it names none."
+  [{:keys [llm-decision decisions llm-issues blocking]}]
+  (boolean
+   (and (contains? issues/rejection-decisions llm-decision)
+        (seq decisions)
+        (every? #(contains? issues/valid-decisions %) decisions)
+        (seq llm-issues)
+        (not (issues/review-has-blocking? llm-issues))
+        (empty? blocking))))
+
+(def ^{:stratum 0} ^:private approval-decisions
+  "Review decisions that let the change proceed."
+  #{:approved :conditionally-approved})
+
 (defn ^{:stratum 0} well-formed-recovery?
   "True when a re-reviewed ReviewArtifact resolves the malformed-rejection
    case: either it now enumerates :blocking findings, OR it correctly
@@ -152,6 +181,18 @@
   6)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} blocking-approval?
+  "True when a review approves although it lists a :blocking issue:
+   LLM-DECISION is :approved or :conditionally-approved and LLM-ISSUES,
+   the review's in-scope issues, holds a :blocking one. A :blocking issue
+   blocks whatever verdict sits beside it, so such a review requests
+   changes. An issue on a file outside the review's scope is advisory and
+   is not in LLM-ISSUES."
+  [llm-decision llm-issues]
+  (boolean
+   (and (contains? approval-decisions llm-decision)
+        (issues/review-has-blocking? llm-issues))))
 
 (defn ^{:stratum 1} timeout-only-review?
   "True when the reviewer's outcome reflects the reviewer backend's own
@@ -216,10 +257,9 @@
                             (get @reviewer-prompts/reviewer-prompt-data
                                  :prompt/enumeration-retry-max-turns
                                  default-enumeration-retry-max-turns))
-        response     (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
-                         (if on-chunk
-                           (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-                           (llm/chat llm-client retry-prompt retry-opts)))]
+        response     (if on-chunk
+                       (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+                       (llm/chat llm-client retry-prompt retry-opts))]
     (only-well-formed
      (result-boundary/normalize-llm-result
       {:response response :parse-response parse-review-response}))))

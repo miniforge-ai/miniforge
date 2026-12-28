@@ -17,18 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.artifact-session.cli-config
   "Agent CLI config an artifact session writes: the miniforge and MCP
-   server commands, the Claude PreToolUse hook settings, the Codex MCP
-   block, and the Cursor MCP config and permission allowlist, with their
-   cleanup. Every file written in the worktree goes to a temp file moved
-   over it (`readers/replace-file!`): a hard link there to a file outside
-   is replaced, never written through."
+   server commands, the Claude PreToolUse hook settings, and the Codex MCP
+   block, with its cleanup. Every file written in the worktree goes to a
+   temp file moved over it (`readers/replace-file!`): a hard link there to
+   a file outside is replaced, never written through."
   (:require
+   [ai.miniforge.agent.artifact-session.own-checkout :as own-checkout]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -41,42 +40,11 @@
   [cmd]
   (boolean (some-> cmd fs/which)))
 
-(defn- ^{:stratum 0} find-bb-root
-  "Find the nearest ancestor directory whose bb.edn is miniforge's own: its
-   :tasks define the `miniforge` and `mcp-context-server` tasks that the
-   MCP server and PreToolUse hook commands run.
-
-   Any other bb.edn (a user repository's own, or one that does not parse)
-   is skipped. Taking it would point both commands at tasks that do not
-   exist there: the MCP server would not start, and the PreToolUse hook
-   would fail and so block every tool (`hook-eval-command`)."
-  []
-  (loop [dir (.getCanonicalFile (io/file (System/getProperty "user.dir")))]
-    (let [bb-file (io/file dir "bb.edn")
-          tasks   (when (.isFile bb-file)
-                    (try+
-                     (:tasks (edn/read-string {:default tagged-literal}
-                                              (slurp bb-file)))
-                     (catch Exception _ nil)))]
-      (cond
-        (and (map? tasks)
-             (contains? tasks 'miniforge)
-             (contains? tasks 'mcp-context-server))
-        (.getPath dir)
-
-        (nil? (.getParentFile dir)) nil
-        :else (recur (.getParentFile dir))))))
-
 (def ^{:stratum 0} ^:private codex-artifact-table-pattern
   #"^\[mcp_servers\.artifact(?:\..+)?\]\s*$")
 
 (def ^{:stratum 0} ^:private toml-table-pattern
   #"^\[[^]]+\]\s*$")
-
-(def ^{:stratum 0} ^:private cursor-mcp-unparseable-backup-suffix
-  "Suffix of the copy kept of a .cursor/mcp.json that is not a JSON object,
-   so replacing it never destroys the user's only copy."
-  ".unparseable.bak")
 
 (defn ^{:stratum 0} codex-config-file
   "The Codex project config under `config-root` (default: the process's
@@ -84,98 +52,16 @@
   [config-root]
   (io/file (or config-root (System/getProperty "user.dir")) ".codex" "config.toml"))
 
-(defn ^{:stratum 0} cursor-mcp-file
-  "The Cursor MCP config under `config-root` (default: the process's
-   working directory)."
-  [config-root]
-  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "mcp.json"))
-
-(defn ^{:stratum 0} cursor-permissions-file
-  "The Cursor permission allowlist under `config-root` (default: the
-   process's working directory)."
-  [config-root]
-  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "cli.json"))
-
 (defn ^{:stratum 0} file-bytes
   "The bytes of the file at `path`, or nil when there is no such file."
   [path]
   (when (fs/regular-file? path)
     (fs/read-all-bytes path)))
 
-(defn ^{:stratum 0} cleanup-cursor-permissions!
-  "Put .cursor/cli.json at `path` back as it was before the session,
-   whatever the session left in it: its pre-session bytes `original`,
-   kept in memory (`:mcp-config-restore`), written to a temp file moved
-   over `path` (`readers/replace-file!`), or no file when `original` is
-   nil. User and project rules come back byte for byte, even where they
-   overlap a managed rule. The caller first checks the path for a link
-   (`artifact-session/linked-config?`); the move replaces a link and never
-   writes through it."
-  [path original]
-  (try+
-   (if original
-     (readers/replace-file! path original)
-     (fs/delete-if-exists path))
-   (catch Exception _ nil)))
-
-(defn- ^{:stratum 0} read-cursor-mcp-config
-  "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
-   a blank file, or nil when the content is not a JSON object (unparseable
-   or another JSON type)."
-  [^java.io.File config-file]
-  (let [text   (slurp config-file)
-        ;; `parse-string` stops after the first value and ignores what follows,
-        ;; so a file like `{} {"keep": 1}` would read as `{}`. `parsed-seq`
-        ;; yields every top-level value; exactly one object is the only
-        ;; content safe to merge into.
-        values (try+
-                (doall (json/parsed-seq (java.io.StringReader. text)))
-                (catch Exception _ nil))]
-    (cond
-      (str/blank? text)                         {}
-      (and (= 1 (count values)) (map? (first values))) (first values))))
-
-(defn- ^{:stratum 0} mcp-tool->cursor-permission
-  "Translate one agent-agnostic `mcp-tools` entry into a Cursor permission
-   rule string (https://cursor.com/docs/cli/reference/permissions).
-
-     {:mcp/server S :mcp/tool T} -> \"Mcp(S:T)\"
-     :Write / :Edit / :MultiEdit -> \"Write(**)\"  (Cursor models all edits
-                                                    as writes; no Edit primitive)
-     :Bash                       -> \"Shell(*)\"
-     :Read                       -> \"Read(**)\"
-
-   Returns nil for entries with no Cursor analog, such as :Grep, :Glob,
-   :LS, :WebSearch and :WebFetch."
-  [tool]
-  (cond
-    (map? tool)
-    (format "Mcp(%s:%s)" (name (:mcp/server tool)) (name (:mcp/tool tool)))
-
-    (#{:Write :Edit :MultiEdit} tool)
-    "Write(**)"
-
-    (= :Bash tool) "Shell(*)"
-    (= :Read tool) "Read(**)"
-
-    :else nil))
-
-(def ^{:stratum 0} cursor-permission-deny
-  "Hard denials applied regardless of the allowlist. Deny takes precedence
-   over allow in Cursor, so these block secret writes even when Write(**) is
-   allowed. Globs follow Cursor's documented Write(pathOrGlob) form."
-  ["Write(**/.env*)" "Write(**/*.key)" "Write(**/*.pem)"])
-
-(def ^{:stratum 0} ^:private cursor-write-tools
-  "Native tools that Cursor collapses into the single Write(**) permission.
-   Cursor cannot express a partial write restriction, so disallowing any one
-   of these drops the whole write permission."
-  #{:Write :Edit :MultiEdit})
-
 (def ^{:stratum 0} mcp-tools
   "Tools the inner agent is auto-approved to call, as generic data.
 
-   Each backend adapter (claude, codex, cursor-agent, …) translates
+   Each backend adapter (claude, codex, …) translates
    this into the allowlist / approval shape its CLI expects. Keep
    agent-CLI-agnostic — the structured form is the source of truth.
 
@@ -186,8 +72,7 @@
 
    Example wire formats per backend:
      claude  → --allowedTools \"mcp__context__context_read,Write,...\"
-     cursor  → --approve-mcps  (blanket approve; no names needed)
-     codex   → (currently unused; codex uses its own MCP config)
+     codex   → (unused; codex gets the role's own tools, `codex-supervision`)
 
    Iter-10 failure — bare names like `context_read` were passed to
    --allowedTools without the `mcp__<server>__` prefix, so every MCP
@@ -216,11 +101,12 @@
    ;; The explicit half of the §7.7 answer channel: records the agent's
    ;; answer to a presented peg (answers.edn beside context-reads.edn).
    {:mcp/server :context :mcp/tool :answer_peg}
-   ;; Agent-agnostic edit path: writes to the worktree + refreshes the cache,
-   ;; needs no prior native Read. The reliable way to modify EXISTING files
-   ;; across Claude/Codex/Cursor (native Write/Edit require a prior Read, which
-   ;; the implementer disallows to force the cache).
+   ;; Agent-agnostic write path: writes to the worktree + refreshes the cache,
+   ;; needs no prior native Read (native Write/Edit require one, which the
+   ;; implementer disallows to force the cache). context_write takes a whole
+   ;; file, context_edit replaces one place in a file that exists.
    {:mcp/server :context :mcp/tool :context_write}
+   {:mcp/server :context :mcp/tool :context_edit}
    ;; Native write tools: implementer needs all three patch shapes.
    ;; `Write` for full-file rewrites (planner's plan.edn, implementer
    ;; new files, releaser PR drafts). `Edit` for single-region patches.
@@ -229,23 +115,6 @@
    :Write
    :Edit
    :MultiEdit])
-
-(defn ^{:stratum 0} cleanup-cursor-mcp-config!
-  "Remove artifact key from .cursor/mcp.json.
-   Deletes the file if mcpServers becomes empty."
-  [path]
-  (let [f (io/file path)]
-    (when (.exists f)
-      (try
-        (let [config (json/parse-string (slurp f))
-              servers (dissoc (get config "mcpServers" {}) "artifact")
-              config' (if (empty? servers)
-                        (dissoc config "mcpServers")
-                        (assoc config "mcpServers" servers))]
-          (if (empty? config')
-            (.delete f)
-            (readers/replace-file! f (.getBytes ^String (json/generate-string config' {:pretty true}) "UTF-8"))))
-        (catch Exception _ nil)))))
 
 (defn ^{:stratum 0} hook-eval-command
   "The PreToolUse hook command for a session of `role` in the worktree
@@ -301,6 +170,13 @@
                                        "command" hook-cmd
                                        "onFailure" "block"}]}]}})
 
+(def ^{:stratum 0} ^:private codex-server-env-vars
+  "The variables Codex must hand on to the context server it starts: it
+   gives an MCP server only the ones named, besides a few such as PATH and
+   HOME. The server reads the first; the miniforge CLI, when it runs the
+   server, reads the second. Codex skips one that is not set."
+  ["MINIFORGE_CODEX_PATH" "MINIFORGE_HOME"])
+
 (defn ^{:stratum 0} role-allowed-tools
   "The tools `role` may call under the shipped tool policy, or none for a
    role it does not list."
@@ -309,29 +185,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} write-cursor-mcp-config!
-  "Write or update .cursor/mcp.json with mcpServers.artifact entry.
-
-   If the file exists, merges into existing JSON. Creates .cursor/ dir if needed.
-   An existing file that is not a JSON object is copied to
-   `mcp.json.unparseable.bak` (never overwriting an earlier copy) before it is
-   replaced, so the user's content is not silently lost.
-
-   Returns the path to the config file."
-  [config-root server-cmd]
-  (let [{:keys [command args]} server-cmd
-        config-file (cursor-mcp-file config-root)
-        dir (.getParentFile config-file)
-        backup-file (io/file dir (str "mcp.json" cursor-mcp-unparseable-backup-suffix))
-        entry {"command" command "args" args}
-        existing (when (.exists config-file)
-                   (read-cursor-mcp-config config-file))
-        config (assoc-in (or existing {}) ["mcpServers" "artifact"] entry)]
-    (when (and (.exists config-file) (nil? existing) (not (.exists backup-file)))
-      (fs/copy config-file backup-file {:copy-attributes true}))
-    (.mkdirs dir)
-    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
-    (str config-file)))
+(defn ^{:stratum 1} codex-supervision
+  "What the llm client starts a Codex session of `role` with: the role's
+   grants (`tool-supervisor/codex-grants`) and, as `:context-server`, how
+   Codex starts miniforge's context server (`server-cmd`, with the
+   variables it hands on). It goes on the command line because Codex does
+   not load an untrusted project's .codex/config.toml."
+  [role server-cmd]
+  (assoc (tool-supervisor/codex-grants role)
+         :context-server (assoc server-cmd :env-vars codex-server-env-vars)))
 
 (defn ^{:stratum 1} resolve-miniforge-command
   "Resolve the miniforge command to use for spawning subprocesses.
@@ -344,7 +206,7 @@
    4. \"miniforge\" on PATH (full binary name)
    5. [\"bb\" \"miniforge\"] as a final fallback"
   []
-  (let [bb-root (find-bb-root)]
+  (let [bb-root (own-checkout/find-root)]
     (cond
       ;; 1. Explicit override
       (System/getenv "MINIFORGE_CMD")
@@ -401,30 +263,31 @@
 
    Resolution order:
    1. MINIFORGE_MCP_CMD env var (explicit override)
-   2. bb task (dev mode — miniforge's own bb.edn in an ancestor directory)
+   2. bb task (dev mode — miniforge's own checkout in an ancestor directory)
    3. mf context-server (production — bundled in the miniforge binary)
    4. miniforge context-server (fallback binary name)
 
    The server reads context-cache.edn from artifact-dir on startup and serves
-   context_read/context_grep/context_glob and context_write to the inner LLM
-   agent. `workdir` (the agent's worktree) is the context_write target."
+   context_read/context_grep/context_glob, context_write and context_edit to
+   the inner LLM agent. `workdir` (the agent's worktree) is what those two
+   write to."
   ([artifact-dir source-root] (server-command artifact-dir source-root nil))
   ([artifact-dir source-root workdir]
    (let [mcp-args (cond-> ["--artifact-dir" artifact-dir]
                     source-root (into ["--source-root" source-root])
-                    ;; Write target for context_write — the agent's worktree.
-                    ;; Embedded in every backend's MCP config (claude/codex/
-                    ;; cursor all launch the server via this same command).
+                    ;; Where context_write and context_edit write — the agent's
+                    ;; worktree.
+                    ;; Embedded in every backend's MCP config (claude and
+                    ;; codex launch the server via this same command).
                     workdir     (into ["--workdir" workdir]))
-         bb-root  (find-bb-root)]
+         bb-root  (own-checkout/find-root)]
     (cond
       (System/getenv "MINIFORGE_MCP_CMD")
       {:command (System/getenv "MINIFORGE_MCP_CMD") :args mcp-args}
 
       bb-root
       {:command "bb"
-       :args (into ["--config" (str bb-root "/bb.edn")
-                    "--deps-root" bb-root
+       :args (into ["--config" (str bb-root "/" own-checkout/context-server-config)
                     "mcp-context-server"]
                    mcp-args)}
 
@@ -433,53 +296,6 @@
 
       :else
       {:command "miniforge" :args (into ["context-server"] mcp-args)}))))
-
-(defn ^{:stratum 1} cursor-permission-allow
-  "Cursor `allow` rules for a session: the auto-approved `mcp-tools`, minus
-   any native tool the role disallows, translated to Cursor rule strings.
-
-   Leaving a tool out of this list restricts nothing: under `--force`, which
-   `cli-args/cursor-args` passes, the Cursor CLI approves every tool call no
-   `deny` rule blocks. A role's restrictions are `cursor-permission-role-deny`.
-
-   Cursor maps Write/Edit/MultiEdit onto one Write(**) rule, so disallowing
-   ANY of them drops Write(**) entirely (a finer-grained Claude distinction
-   like 'Edit-but-not-Write' cannot be represented here)."
-  [allowed-tools disallowed-tools]
-  (let [disallowed     (set (map name disallowed-tools))
-        write-blocked? (some #(contains? disallowed (name %)) cursor-write-tools)
-        keep?          (fn [tool]
-                         (cond
-                           (map? tool)               true
-                           (cursor-write-tools tool) (not write-blocked?)
-                           :else                     (not (contains? disallowed (name tool)))))]
-    (->> allowed-tools
-         (filter keep?)
-         (keep mcp-tool->cursor-permission)
-         distinct
-         vec)))
-
-(defn ^{:stratum 1} cursor-permission-role-deny
-  "Cursor `deny` rules for the native tools a role drops: each of
-   `disallowed-tools` through `mcp-tool->cursor-permission`, the mapping
-   `cursor-permission-allow` uses. A dropped tool with no Cursor rule form
-   adds no rule.
-
-   `Read(**)` is denied only to a role that `Write(**)` is denied to.
-   Cursor's edit tool can fail on a read denial (its `EditResult` has a
-   `read_permission_denied` case), so the deny would likely stop a writing
-   role's edits. And a role that can write a file can already read it: a
-   delete sends the file's content to Cursor's server, and Cursor's grep
-   returns its lines."
-  [disallowed-tools]
-  (let [deny (->> disallowed-tools
-                  (map (comp keyword name))
-                  (keep mcp-tool->cursor-permission)
-                  distinct
-                  vec)]
-    (if (some #{"Write(**)"} deny)
-      deny
-      (filterv #(not= "Read(**)" %) deny))))
 
 (defn ^{:stratum 1} restore-config!
   "Put a project config file the session wrote back as it was before the
@@ -537,44 +353,6 @@
                                                     (str preserved "\n\n" block)))
                                                 block)
                                       "UTF-8"))
-    (str config-file)))
-
-(defn ^{:stratum 2} write-cursor-permissions!
-  "Write .cursor/cli.json with the role's permission rules.
-
-   `allowed-tools` is the agent-agnostic auto-approve set (`mcp-tools`);
-   `disallowed-tools` names native tools the role must not call.
-
-   Cursor runs with `--force`, which approves every tool call no `deny`
-   rule blocks, so a role's restrictions are deny rules: one for each
-   tool it drops (`cursor-permission-role-deny`), next to the project's
-   deny rules and the managed ones. A rewrite keeps the denies already in
-   the file, so within a session they only grow. The allow list is the
-   role's set only; the project's allows are not carried in.
-
-   The file holds `permissions` and nothing else: the Cursor CLI accepts
-   no other key from a project file and exits when it finds one, so
-   another project key would stop the session, and a key a later CLI
-   accepts cannot widen it. The session keeps the exact pre-session bytes
-   in memory (`:mcp-config-restore`) and cleanup puts them back
-   (`cleanup-cursor-permissions!`), so the project's file comes back
-   byte-for-byte. Returns the path to the config file."
-  [config-root allowed-tools disallowed-tools]
-  (let [root          (or config-root (System/getProperty "user.dir"))
-        dir           (io/file root ".cursor")
-        config-file   (io/file dir "cli.json")
-        allow         (cursor-permission-allow allowed-tools disallowed-tools)
-        role-deny     (cursor-permission-role-deny disallowed-tools)
-        managed-deny  (set cursor-permission-deny)
-        existing      (when (.exists config-file)
-                        (try (json/parse-string (slurp config-file))
-                             (catch Exception _ {})))
-        user-deny     (remove managed-deny (get-in existing ["permissions" "deny"] []))
-        config        {"permissions" {"allow" allow
-                                      "deny" (vec (distinct (concat user-deny role-deny
-                                                                    cursor-permission-deny)))}}]
-    (.mkdirs dir)
-    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-claude-settings!

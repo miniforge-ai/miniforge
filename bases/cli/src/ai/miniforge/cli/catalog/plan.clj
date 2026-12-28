@@ -38,7 +38,14 @@
 (defn ^{:stratum 0} work-spec [config candidate record evidence]
   (let [template (:template config)
         {:keys [card assessment]} candidate
-        description (str (:description template) "\n\n" evidence)
+        ;; The preliminary branch description has no checkout yet. A worker
+        ;; must use the validated attempt commit even after a local gate failure.
+        baseline (when-let [sha (:baseline_commit record)]
+                   (str/replace (:baseline-guidance template) "{baseline_commit}" sha))
+        ;; Only the trusted template supplies retry instructions. Prior output stays data.
+        guidance (when (seq (:retry_history record)) (:retry-guidance template))
+        proposal (when (and guidance (:proposal candidate)) (:proposal-guidance template))
+        description (str/join "\n\n" (remove nil? [(:description template) baseline guidance proposal evidence]))
         criteria (conj (:acceptance-criteria template) (:experiment assessment))]
     {:spec/title (:title card)
      :spec/description description

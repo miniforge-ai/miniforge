@@ -36,27 +36,36 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} execute!
-  [{:keys [load-workflow run-workflow! run-limited-workflow!]} {:launch/keys [workflow run-id inputs resources]}]
-  (let [loaded (load-workflow workflow)]
-    (if (and loaded (not (anomaly/anomaly? loaded)))
-      (get outcomes (if (seq resources)
-                      (run-limited-workflow! loaded run-id inputs resources)
-                      (run-workflow! loaded run-id inputs))
-           :failed)
-      :failed)))
+  [{:keys [load-workflow run-workflow! run-limited-workflow! run-claimed-workflow! recover-workflow!]}
+   {:launch/keys [workflow run-id inputs resources attempt recovery-attempt]}]
+  (if recovery-attempt
+    (get outcomes (recover-workflow! #(load-workflow workflow) run-id inputs resources recovery-attempt) :pending)
+    (let [loaded (try+ (load-workflow workflow)
+                       (catch Object _
+                         (refusal/on-throw &throw-context (constantly nil))))]
+      (if (and loaded (not (anomaly/anomaly? loaded)))
+        (let [answer (cond
+                       run-claimed-workflow! (if attempt
+                                              (run-claimed-workflow! loaded run-id inputs resources attempt)
+                                              :failed)
+                       (seq resources) (run-limited-workflow! loaded run-id inputs resources)
+                       :else (run-workflow! loaded run-id inputs))]
+          (if (and recover-workflow! (= :pending answer)) :pending (get outcomes answer :failed)))
+        :failed))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-claimed!
-  "Run only after the claim holds. Attempt the outcome callback once, including on a workflow throw."
-  [driver {:launch/keys [claim! finish!] :as launch}]
+  "Run only after the claim holds. Report a terminal outcome once, or leave
+   an uncertain recovery-capable attempt for a later supervisor pass."
+  [driver {:launch/keys [claim! finish! recovery-attempt] :as launch}]
   (when (claimed? claim!)
-    (let [outcome (volatile! :failed)]
+    (let [outcome (volatile! (if (or recovery-attempt (:recover-workflow! driver)) :pending :failed))]
       (try+
        (vreset! outcome (execute! driver launch))
        (catch Object _
          (refusal/on-throw &throw-context (constantly nil)))
-       (finally (finish! @outcome))))))
+       (finally (when (contains? outcomes @outcome) (finish! @outcome)))))))
 
 (comment
   (run-claimed! {} {:launch/claim! (constantly false)}))

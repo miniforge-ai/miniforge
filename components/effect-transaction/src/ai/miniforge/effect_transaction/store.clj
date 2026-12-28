@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
-   [ai.miniforge.effect-transaction.persistence :as persistence]))
+   [ai.miniforge.effect-transaction.persistence :as persistence]
+   [ai.miniforge.file-durability.interface :as durability]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -89,6 +90,15 @@
       :else (persistence/replace! dir replacement))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} confirm-exact!
+  "Confirm the published bytes and verify that they are the expected record.
+   The caller holds the hosted ownership lock throughout confirmation."
+  [dir expected]
+  (let [id (:effect/id expected)]
+    (anomaly/let-ok [_ (durability/confirm! (record-file dir id))
+                     current (read-record dir id)]
+      (if (= expected current) current (transition-conflict expected current)))))
 
 (defn ^{:stratum 2} transition!
   "Replace `expected` only when it is still the exact durable record."

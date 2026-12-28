@@ -39,15 +39,16 @@
   (fn [_signal] (swap! counter inc)))
 
 (defn- ^{:stratum 0} one-completed-workflow
-  "Metrics as the meta loop holds them after one completed run: only
-   record-workflow-outcome! feeds it."
+  "Metrics as the meta loop holds them after one completed run with no
+   gate events: the agent's meta.sli-feed/process-event gives one
+   :workflow-metrics entry for its :workflow/completed event."
   []
   {:workflow-metrics [{:status :completed :timestamp (java.util.Date.)}]})
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} compute-cycle-leaves-out-slis-with-no-observations
-  ;; Only a workflow outcome is recorded, as in the meta loop. Read as 0.0,
+  ;; Only a workflow outcome is recorded, as after a run with no gate events. Read as 0.0,
   ;; the SLIs with no observations would exhaust the critical budgets of
   ;; SLI-3 and SLI-5 and send the manager to safe-mode, calling its hook.
   (let [event-stream (stream/create-event-stream {:sinks []})

@@ -40,7 +40,7 @@
         (assoc-in [:rule :rule/enforcement :action] :warn)
         (update :violation assoc :violations (vec findings) :message message))))
 
-(defn- ^{:stratum 0} acting-judge-entry?
+(defn ^{:stratum 0} acting-judge-entry?
   "True for an entry from the LLM judge that its rule still acts on: one
    already demoted to :warn is left as it is."
   [entry]

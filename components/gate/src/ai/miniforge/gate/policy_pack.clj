@@ -54,11 +54,18 @@
    Change scope: the judge sees each changed file whole, but only its
    findings inside the top-level forms the change edits block. Findings
    elsewhere in a touched file predate the change; they are recorded as
-   warnings and do not block (`policy-pack.scope`).
+   warnings and do not block. So are findings inside an edited form whose
+   quoted code sits only on lines the change leaves alone: the change did
+   not make them worse (`policy-pack.scope`).
 
    Grading: the judge grades each finding :critical, :major or :minor. A
    :minor finding is recorded as a warning and does not block, whatever its
    rule's enforcement (`policy-pack.demotion`); one with no grade blocks.
+
+   Consistency: the judge can answer the same question differently each time,
+   so the run keeps its verdicts (`ctx :execution/judge-verdicts`). A file
+   that has not changed since an earlier round or phase is judged only by the
+   rules it has not been judged by.
 
    Fail-safe: a check that throws is converted to a failed gate by
    `gate.interface/check-gate` — never a silent pass."

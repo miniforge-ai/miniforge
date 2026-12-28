@@ -53,7 +53,15 @@
 
   (testing "throws on unknown backend"
     (is (thrown? clojure.lang.ExceptionInfo
-                 (llm/create-client {:backend :unknown})))))
+                 (llm/create-client {:backend :unknown}))))
+
+  (testing "a removed backend is not runnable, and its error is the reason it was removed"
+    (doseq [[backend reason] llm/removed-backends]
+      (is (not (contains? llm/backends backend)))
+      (is (= reason (try (llm/create-client {:backend backend})
+                         (catch clojure.lang.ExceptionInfo e (:anomaly/message (ex-data e))))))))
+  (testing "cursor's reason names it and what miniforge could not do with it"
+    (is (re-find #"no longer supports the Cursor backend.*cannot enforce" (:cursor llm/removed-backends)))))
 
 (deftest ^{:stratum 0} mock-client-test
   (testing "creates mock client with output"
@@ -1050,16 +1058,15 @@
         "claude must default to stdin to avoid POSIX ARG_MAX overflow")))
 
 (deftest ^{:stratum 0} cli-backends-declare-safe-prompt-delivery-test
-  (testing "codex uses stdin; other non-Claude CLI backends remain argv"
+  (testing "Codex and OpenCode use stdin, echo uses arguments"
     (is (= :stdin (:prompt-via (get impl/backends :codex))))
-    (is (= :argv (:prompt-via (get impl/backends :cursor))))
-    (is (= :argv (:prompt-via (get impl/backends :opencode))))
+    (is (= :stdin (:prompt-via (get impl/backends :opencode))))
     (is (= :argv (:prompt-via (get impl/backends :echo))))))
 
 (deftest ^{:stratum 0} backend-prompt-via-test
   (testing "reads the declared delivery mode for callers building a backend command themselves"
     (is (= :stdin (llm/backend-prompt-via (get llm/backends :codex))))
-    (is (= :argv (llm/backend-prompt-via (get llm/backends :opencode)))))
+    (is (= :stdin (llm/backend-prompt-via (get llm/backends :opencode)))))
 
   (testing "an undeclared mode falls back to argv"
     (is (= :argv (llm/backend-prompt-via {:cmd "some-cli"})))))
@@ -1672,6 +1679,21 @@
       (is (= {:input-tokens 2400 :output-tokens 100} @accumulated-usage)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-opencode-large-prompt-transport
+  (testing "a planner prompt larger than a Linux argument reaches stdin exactly once"
+    (let [planner-chars (* 256 1024)
+          large-prompt (str "--command\n" (.repeat "π" planner-chars) "\n")
+          seen (atom [])
+          record! (fn [cmd opts] (swap! seen conj [cmd opts]) {:out mock-response :err "" :exit 0})
+          client (llm/create-client {:backend :opencode :exec-fn record!})
+          response (llm/complete client {:prompt large-prompt})
+          [cmd opts] (first @seen)]
+      (is (llm/success? response))
+      (is (= 1 (count @seen)))
+      (is (true? (= large-prompt (:stdin opts))))
+      (is (true? (not-any? #(str/includes? % "π") cmd)))
+      (is (contains? (:env opts) "OPENCODE_CONFIG_CONTENT")))))
 
 (deftest ^{:stratum 1} streaming-limit-notice-after-answer-text-test
   (testing "the CLI's own limit notice after earlier answer text is a rate limit"

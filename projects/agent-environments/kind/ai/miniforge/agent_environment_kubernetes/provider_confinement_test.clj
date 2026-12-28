@@ -29,7 +29,9 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [cheshire.core :as json]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing use-fixtures]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -134,7 +136,7 @@
 
 (defn- ^{:stratum 1} probe-pod [isolation]
   (let [{:keys [settings env]} *confined*]
-    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation))
+    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation) (Instant/now))
         (assoc-in [:metadata :name] "confinement-probe"))))
 
 (defn- ^{:stratum 1} check-pod
@@ -199,6 +201,27 @@
         (is (admitted? (as-account ["get" "pods" "-n" (get-in *confined* [:env :target/namespace]) "-o" "name"] nil)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-refusal-checks-pass-for-the-providers-account
+  (when kind-cluster
+    (let [checked #(kubernetes/run-refusal-checks (:settings *confined*) (partial cluster-target/as-provider admin)
+                                                  {:other-class other-class :other-principals {"another" %}})
+          stranger (fn [run-settings args stdin]
+                     (admin run-settings (into ["--as=system:serviceaccount:default:stranger"] args) stdin))]
+      (testing "given the provider's access installed, and an account granted nothing → every refusal check passes"
+        (let [results (checked stranger)]
+          (is (= 11 (count results)))
+          (is (= [] (remove #(= :check/passed (:check/outcome %)) results)))))
+      (testing "given the administrator as the other principal → all is admitted, so no request is refused for its form"
+        (let [{:check/keys [outcome detail]} (peek (vec (checked admin)))
+              unlisted (into {} (for [place ["environment" "account" "cluster"] verb ["patch" "update"]]
+                                  [["another" "rebind" place "unlisted" verb] :answer/unknown]))
+              probed (apply dissoc (:wrong-answers detail) (keys unlisted))]
+          (is (= :check/failed outcome))
+          (testing "and a binding no probe names is unknown, as one to a role it may bind may exist"
+            (is (= unlisted (select-keys (:wrong-answers detail) (keys unlisted)))))
+          (is (< 100 (count probed)))
+          (is (= #{:answer/admitted} (set (vals probed)))))))))
 
 (defn- ^{:stratum 2} with-confined-provider
   "Around `f`: make the classes, install the access for `settings`, wait for

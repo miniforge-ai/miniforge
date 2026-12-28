@@ -14,6 +14,7 @@
 ;; distributed under the License is distributed on an "AS IS" BASIS,
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.agent-environments.fixture-shop-repo-test
   "Integration test, real files and git: fixture-shop written as a git
    repository gives the same files, tree hash and commit SHA from every

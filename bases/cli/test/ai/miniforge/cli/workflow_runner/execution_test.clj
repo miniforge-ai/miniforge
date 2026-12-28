@@ -30,6 +30,7 @@
    call closes it, so every exit path — completion, sandbox failure,
    throw — must release it here."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.display :as display]
@@ -39,15 +40,42 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.workflow.interface :as workflow]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private sandbox-error-message
   "Message carried by the fixture sandbox failure."
   "container runtime unreachable")
+
+(def ^{:stratum 0} ^:private stalled-socket-message
+  "Message of the exception the fixture pipeline throws."
+  "Socket stalled")
+
+(def ^{:stratum 0} ^:private interrupted-message
+  "Message of the interruption the fixture pipeline throws when its run
+   is cancelled."
+  "sleep interrupted")
+
+(def ^{:stratum 0} ^:private owner-busy-message
+  "Message of the fixture run-owner conflict. It names no concurrency
+   pattern the classifier matches on, so only the anomaly's type can
+   classify it."
+  "Run is already owned by pid 4242")
+
+(def ^{:stratum 0} ^:private backend-fault-message
+  "Message of the fixture fault anomaly made from a socket timeout. It
+   names no timeout pattern the classifier matches on, so only the class
+   the anomaly preserved can classify it."
+  "Backend call did not complete")
+
+(def ^{:stratum 0} ^:private lock-interrupted-message
+  "Message of the fixture anomaly the run-owner lock throws when taking
+   the lock is interrupted."
+  "Cannot take the run's owner lock: interrupted")
 
 (defn- ^{:stratum 0} run-sandbox-failure
   "Drive `execute-with-events` down the sandbox-failure branch against a
@@ -67,6 +95,23 @@
                                  :workflow-id (random-uuid)
                                  :opts opts})))]
       {:result @result :events @captured :out out})))
+
+(defn- ^{:stratum 0} run-throwing-pipeline
+  "Drive `execute-with-events` with a pipeline that throws THROWN, a
+   Throwable or a `throw+` value, against a real event stream. Returns
+   the events it published."
+  [thrown]
+  (let [stream (es/create-event-stream {:sinks []})
+        captured (atom [])]
+    (es/subscribe! stream :execution-test (fn [event] (swap! captured conj event)))
+    (try+
+      (sut/execute-with-events {:run-pipeline (fn [& _] (throw+ thrown))
+                                :context {}
+                                :event-stream stream
+                                :workflow-id (random-uuid)
+                                :opts {:quiet true}})
+      (catch Object _ nil))
+    @captured))
 
 (defn- ^{:stratum 0} ledger-with [& token-counts]
   (let [ledger (llm/create-usage-ledger)]
@@ -95,7 +140,7 @@
                                                           (swap! closed conj store)
                                                           nil)
                                  #'lifecycle/publish-completion-event (fn [_stream _id _result] nil)
-                                 #'lifecycle/publish-failure-event! (fn [_stream _id _type _msg] nil)
+                                 #'lifecycle/publish-failure-event! (fn [_stream _id _type _msg _class] nil)
                                  #'display/print-result (fn [_result _opts] nil)}
                   (fn []
                     (try+
@@ -152,6 +197,48 @@
       (is (some? thrown))
       (is (= [::sentinel-store] closed)))))
 
+(deftest ^{:stratum 1} a-pipeline-throw-publishes-a-classified-failure-test
+  (testing "the :interrupted failure event carries the thrown exception's failure class"
+    (let [[event & more] (run-throwing-pipeline
+                          (java.net.SocketTimeoutException. stalled-socket-message))]
+      (is (nil? more) "one terminal event")
+      (is (= :workflow/failed (:event/type event)))
+      (is (= :failure.class/timeout (:failure/class event))))))
+
+(deftest ^{:stratum 1} an-interrupted-run-publishes-no-failure-class-test
+  (testing "an interruption is a cancellation: its failed event carries no class"
+    (let [[event & more] (run-throwing-pipeline (InterruptedException. interrupted-message))]
+      (is (nil? more) "one terminal event")
+      (is (= :workflow/failed (:event/type event)))
+      (is (not (contains? event :failure/class))))))
+
+(deftest ^{:stratum 1} an-interrupted-lock-acquisition-publishes-no-failure-class-test
+  (testing "given the anomaly an interrupted owner-lock acquisition throws → its failed event carries no class"
+    (doseq [interruption [(InterruptedException. interrupted-message)
+                          (java.nio.channels.ClosedByInterruptException.)]]
+      (let [[event & more] (run-throwing-pipeline
+                            (anomaly/exception-anomaly :unavailable lock-interrupted-message
+                                                       {} interruption))]
+        (is (nil? more) "one terminal event")
+        (is (= :workflow/failed (:event/type event)))
+        (is (not (contains? event :failure/class)))))))
+
+(deftest ^{:stratum 1} a-thrown-anomaly-is-classified-by-its-type-test
+  (testing "a run-owner conflict thrown with throw+ is classified by its anomaly type"
+    (let [[event & more] (run-throwing-pipeline
+                          (anomaly/anomaly :conflict owner-busy-message {}))]
+      (is (nil? more) "one terminal event")
+      (is (= :failure.class/concurrency (:failure/class event))))))
+
+(deftest ^{:stratum 1} a-thrown-fault-is-classified-by-its-preserved-class-test
+  (testing "given a :fault anomaly made from a socket timeout → its failed event carries :failure.class/timeout"
+    (let [[event & more] (run-throwing-pipeline
+                          (anomaly/exception-anomaly
+                           :fault backend-fault-message {}
+                           (java.net.SocketTimeoutException. stalled-socket-message)))]
+      (is (nil? more) "one terminal event")
+      (is (= :failure.class/timeout (:failure/class event))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} sandbox-failure-result-uses-canonical-execution-keys
@@ -195,6 +282,13 @@
       (is (= sandbox-error-message (:workflow/failure-reason (first failed)))
           "the sandbox message reaches the event, not
            'Workflow ended with status: unknown'"))))
+
+(deftest ^{:stratum 2} sandbox-failure-event-carries-the-runner-failure-class
+  (testing "the failed event's class is the one the workflow runner gives the same result"
+    (let [{:keys [result events]} (run-sandbox-failure (sandbox-error-context) {:quiet true})
+          failure-class (:failure/class (first events))]
+      (is (some? failure-class))
+      (is (= (workflow/failure-class result) failure-class)))))
 
 (deftest ^{:stratum 2} sandbox-failure-prints-the-error-in-the-pretty-summary
   (testing "the pretty summary lists the sandbox error"

@@ -40,7 +40,7 @@
                :anomalies.agent-worker/native-session-unknown :anomalies.agent-worker/spend-unknown
                :anomalies.agent-worker/budget-exhausted :anomalies.agent-worker/turn-uncertain}
    :unavailable #{:anomalies.agent-worker/worker-unavailable :anomalies.agent-worker/worker-preflight-failed
-                  :anomalies.agent-worker/environment-not-ready}
+                  :anomalies.agent-worker/environment-not-ready :anomalies.agent-worker/record-unavailable}
    :unsupported #{:anomalies.agent-worker/steering-unsupported}})
 
 ;------------------------------------------------------------------------------ Layer 1

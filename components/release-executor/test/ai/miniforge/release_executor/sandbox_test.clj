@@ -27,7 +27,8 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.shell :as shell]
-   [ai.miniforge.release-executor.sandbox.commands :as commands]))
+   [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -146,6 +147,13 @@
                  (environment-status [_ _] (dag/ok {:status :running})))]
       (sandbox/remote-branch-sha! exec "env-1" "feat/test" {:workdir "/repo"})
       (is (= ["/repo" "/repo" "/repo"] @seen)))))
+
+;; ============================================================================
+;; remote-branch-sha! tests
+;; ============================================================================
+(def ^{:stratum 0} ^:private origin-url-response
+  "What the get-url checks of `remote-branch-sha!` read: one origin URL."
+  {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -287,6 +295,25 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} remote-branch-sha-reads-the-exact-ref-test
+  (testing "a decoy ref listed before the branch: the branch's own sha"
+    (let [[exec _] (create-mock-executor
+                    :responses {"ls-remote" {:exit-code 0 :stderr ""
+                                             :stdout (str "decoy\trefs/heads/a/refs/heads/main\n"
+                                                          "real\trefs/heads/main\n")}}
+                    :default-response origin-url-response)
+          r (sandbox/remote-branch-sha! exec "env-1" "main" {})]
+      (is (:success? r))
+      (is (= "real" (:sha r)))))
+  (testing "only a decoy ref: the branch does not exist"
+    (let [[exec _] (create-mock-executor
+                    :responses {"ls-remote" {:exit-code 0 :stderr ""
+                                             :stdout "decoy\trefs/heads/a/refs/heads/main\n"}}
+                    :default-response origin-url-response)
+          r (sandbox/remote-branch-sha! exec "env-1" "main" {})]
+      (is (:success? r))
+      (is (nil? (:sha r))))))
+
 ;; ============================================================================
 ;; check-gh-auth! tests
 ;; ============================================================================
@@ -406,16 +433,6 @@
         (is (clojure.string/includes? cmd "base64 -d"))))))
 
 ;; ============================================================================
-;; delete-file! tests
-;; ============================================================================
-(deftest ^{:stratum 2} delete-file-command-test
-  (testing "delete-file! issues rm -f command"
-    (let [[exec cmds] (create-mock-executor)]
-      (sandbox/delete-file! exec "env-1" "src/old.clj")
-      (is (= 1 (count @cmds)))
-      (is (clojure.string/includes? (first @cmds) "rm -f")))))
-
-;; ============================================================================
 ;; stage-files! tests
 ;; ============================================================================
 (deftest ^{:stratum 2} stage-all-files-test
@@ -515,6 +532,40 @@
         (is (clojure.string/includes? cmd "--title"))
         (is (clojure.string/includes? cmd "--base main"))))))
 
+(deftest ^{:stratum 2} find-pr-takes-only-the-push-repositorys-pr-test
+  (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n"
+        gh?    #(clojure.string/includes? (cmd-str %) "gh pr list")
+        find!  (fn [url-reply]
+                 (let [[exec cmds] (create-mock-executor
+                                    :responses {(cmd-str pr-lookup/push-url-argv) url-reply
+                                                "gh pr list" (exit-0 listed)})]
+                   [(sandbox/find-pr! exec "env-1" "mf/x" {}) @cmds]))]
+    (testing "given a newer PR from another fork's branch of that name → the push repository's"
+      (is (= 7 (get-in (first (find! (exit-0 "git@github.com:o/r.git\n"))) [:pr :pr-number])))
+      (is (= 9 (get-in (first (find! (exit-0 "git@github.com:forker/r.git\n"))) [:pr :pr-number]))))
+    (testing "given no push URL to read → the base repository's"
+      (is (= 7 (get-in (first (find! {:exit-code 2 :stdout "" :stderr "error: No such remote"})) [:pr :pr-number]))))
+    (testing "given a push URL lookup stopped at its deadline → that failure, gh not run"
+      (let [[r cmds] (find! {:exit-code 124 :stdout "" :stderr "timed out"})]
+        (is (not (:success? r)))
+        (is (:timed-out? r))
+        (is (not-any? gh? cmds))))))
+
+(deftest ^{:stratum 2} find-pr-bounds-its-read-of-origin-test
+  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
+        run   (fn [exec-opts]
+                (let [calls (atom {})]
+                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
+                                                 (swap! calls assoc command opts)
+                                                 {:success? true :output ""})]
+                    (sandbox/find-pr! nil "env-1" "mf/x" exec-opts))
+                  (get @calls pr-lookup/push-url-argv)))]
+    (testing "the read of origin has the config deadline, and no token"
+      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
+        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
+    (testing "a shorter deadline of the caller's stands"
+      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
+
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
   (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))
         open    (fn [branch-reply]
@@ -600,35 +651,6 @@
           "error surfaces the gh pr view resolution failure, not the create error"))))
 
 ;; ============================================================================
-;; write-and-stage-files! tests
-;; ============================================================================
-(deftest ^{:stratum 2} write-and-stage-files-success-test
-  (testing "write-and-stage-files! processes all code artifacts"
-    (let [[exec cmds] (create-mock-executor)
-          code-artifacts [{:code/files [{:action :create :path "src/a.clj" :content "(ns a)"}
-                                        {:action :modify :path "src/b.clj" :content "(ns b)"}
-                                        {:action :delete :path "src/old.clj"}]}]
-          result (sandbox/write-and-stage-files! exec "env-1" code-artifacts)]
-      (is (:success? result))
-      (is (= 1 (get-in result [:metrics :files-written])))
-      (is (= 1 (get-in result [:metrics :files-modified])))
-      (is (= 1 (get-in result [:metrics :files-deleted])))
-      (is (= 3 (get-in result [:metrics :total-operations])))
-      ;; Should have: write, write, delete, stage = 4 commands
-      (is (= 4 (count @cmds)))
-      ;; Last command should be path-specific git add
-      (is (= "git add 'src/a.clj' 'src/b.clj' 'src/old.clj'" (last @cmds))))))
-
-(deftest ^{:stratum 2} write-and-stage-files-failure-test
-  (testing "write-and-stage-files! reports errors from failed operations"
-    (let [[exec _cmds] (create-mock-executor
-                        :default-response {:exit-code 1 :stdout "" :stderr "permission denied"})
-          code-artifacts [{:code/files [{:action :create :path "src/a.clj" :content "(ns a)"}]}]
-          result (sandbox/write-and-stage-files! exec "env-1" code-artifacts)]
-      (is (not (:success? result)))
-      (is (seq (:errors result))))))
-
-;; ============================================================================
 ;; push-branch! HTTPS fallback tests
 ;; ============================================================================
 (deftest ^{:stratum 2} push-branch-success-test
@@ -686,22 +708,6 @@
     (let [[exec _cmds] (create-mock-executor)]
       (assert-rejected-path
        (sandbox/write-file! exec "env-1" "src/a;rm -rf /;b.clj" "evil")
-       :shell-injection
-       #"Shell injection rejected"))))
-
-(deftest ^{:stratum 2} delete-file-rejects-path-traversal-test
-  (testing "delete-file! returns failure on path containing .. segment"
-    (let [[exec _cmds] (create-mock-executor)]
-      (assert-rejected-path
-       (sandbox/delete-file! exec "env-1" "../etc/shadow")
-       :path-traversal
-       #"Path traversal rejected"))))
-
-(deftest ^{:stratum 2} delete-file-rejects-single-quote-injection-test
-  (testing "delete-file! returns failure on path containing single-quote (shell injection)"
-    (let [[exec _cmds] (create-mock-executor)]
-      (assert-rejected-path
-       (sandbox/delete-file! exec "env-1" "src/a' || rm -rf /;b.clj")
        :shell-injection
        #"Shell injection rejected"))))
 

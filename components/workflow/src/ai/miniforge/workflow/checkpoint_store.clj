@@ -134,12 +134,6 @@
                              data
                              e))
 
-(defn- ^{:stratum 0} interrupted-anomaly?
-  "True when `result` is an anomaly the checkpoint lock made of an
-   interrupt: its wait consumed the interrupt flag."
-  [result]
-  (= (.getName InterruptedException) (get-in result [:anomaly/data :anomaly/ex-class])))
-
 (defn- ^{:stratum 0} write-edn-atomically!
   [target-path data]
   (checkpoint-file/write! target-path data))
@@ -360,7 +354,7 @@
                                manifest (read-checkpoint-file path)]
                            (when (and (map? manifest) (not (anomaly/anomaly? manifest)))
                              (write-edn-atomically! path (assoc manifest :workflow/spec-path (str spec-path)))))))]
-         (when (interrupted-anomaly? recorded)
+         (when (checkpoint-lock/interrupted-result? recorded)
            (.interrupt (Thread/currentThread)))
          recorded)
        (catch InterruptedException e
@@ -502,7 +496,7 @@
                                   :checkpoint/phase-path phase-path))))))))]
           ;; The lock wait turns an interrupt into its anomaly, clearing
           ;; the flag: set it again so the cancel is not lost.
-          (when (interrupted-anomaly? written)
+          (when (checkpoint-lock/interrupted-result? written)
             (.interrupt (Thread/currentThread)))
           (if (anomaly/anomaly? written)
             (assoc-in written [:anomaly/data :phase/name] phase-name)

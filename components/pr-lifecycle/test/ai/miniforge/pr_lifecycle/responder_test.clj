@@ -28,7 +28,8 @@
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [ai.miniforge.pr-lifecycle.responder :as responder]
    [ai.miniforge.pr-lifecycle.responder-comments :as review-comments]
-   [ai.miniforge.pr-lifecycle.responder-fix :as comment-fix]))
+   [ai.miniforge.pr-lifecycle.responder-fix :as comment-fix]
+   [babashka.process :as process]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,6 +59,12 @@
    :comment/path "src/foo.clj"
    :comment/line 42
    :comment/type :review-comment})
+
+(defn- ^{:stratum 0} gh-pr-diff-fails
+  "Stand-in for `process/sh`, whose only caller on this path is the PR diff
+   fetch. It answers as a failed `gh pr diff`, so these tests start no process."
+  [& _args]
+  {:exit 1 :out "" :err "gh pr diff is stubbed in this test"})
 
 (def ^{:stratum 0} bot-comment
   {:comment/id 456
@@ -185,7 +192,8 @@
 (deftest ^{:stratum 1} respond-to-comments-with-comments-test
   (testing "processes comments, runs fix, and reports results"
     (let [fix-calls (atom [])]
-      (with-redefs [poller/fetch-pr-comments
+      (with-redefs [process/sh gh-pr-diff-fails
+                    poller/fetch-pr-comments
                     (fn [_ _] (dag/ok {:comments [review-comment]}))
                     github/reply-to-comment
                     (fn [_ _ _ _] (dag/ok {:reply-id 1}))
@@ -211,7 +219,8 @@
 
 (deftest ^{:stratum 1} respond-to-comments-fix-failure-test
   (testing "reports failure and skips reply when fix fails"
-    (with-redefs [poller/fetch-pr-comments
+    (with-redefs [process/sh gh-pr-diff-fails
+                  poller/fetch-pr-comments
                   (fn [_ _] (dag/ok {:comments [review-comment]}))]
       (let [result (responder/respond-to-comments!
                     "https://github.com/org/repo/pull/1"
@@ -226,7 +235,8 @@
 
 (deftest ^{:stratum 1} respond-to-comments-cancelled-fix-test
   (testing "a fix run the operator cancelled is no fix: no reply, no push"
-    (with-redefs [poller/fetch-pr-comments
+    (with-redefs [process/sh gh-pr-diff-fails
+                  poller/fetch-pr-comments
                   (fn [_ _] (dag/ok {:comments [review-comment]}))
                   github/reply-to-comment
                   (fn [_ _ _ _] (dag/ok {:reply-id 1}))
@@ -246,7 +256,8 @@
 
 (deftest ^{:stratum 1} respond-to-comments-partial-success-test
   (testing "treats DAG partial success (failed status but PRs produced) as success"
-    (with-redefs [poller/fetch-pr-comments
+    (with-redefs [process/sh gh-pr-diff-fails
+                  poller/fetch-pr-comments
                   (fn [_ _] (dag/ok {:comments [review-comment]}))
                   github/reply-to-comment
                   (fn [_ _ _ _] (dag/ok {:reply-id 1}))
@@ -267,7 +278,8 @@
 
 (deftest ^{:stratum 1} respond-to-comments-cancelled-dag-with-prs-test
   (testing "a cancelled DAG that opened PRs for completed tasks is a partial fix, as a failed one is"
-    (with-redefs [poller/fetch-pr-comments
+    (with-redefs [process/sh gh-pr-diff-fails
+                  poller/fetch-pr-comments
                   (fn [_ _] (dag/ok {:comments [review-comment]}))
                   github/reply-to-comment
                   (fn [_ _ _ _] (dag/ok {:reply-id 1}))
@@ -287,7 +299,8 @@
 
 (deftest ^{:stratum 1} respond-to-comments-total-failure-test
   (testing "treats DAG failure with no PRs as failure"
-    (with-redefs [poller/fetch-pr-comments
+    (with-redefs [process/sh gh-pr-diff-fails
+                  poller/fetch-pr-comments
                   (fn [_ _] (dag/ok {:comments [review-comment]}))]
       (let [result (responder/respond-to-comments!
                     "https://github.com/org/repo/pull/1"

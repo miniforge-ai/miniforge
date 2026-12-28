@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.visualize-test
   "Phase 6 of the FSM RFC: tests for the Mermaid printer. Light
    coverage — the printer is structurally simple. Goal here is to pin
@@ -27,7 +26,9 @@
    [ai.miniforge.workflow.fsm :as fsm]
    [ai.miniforge.workflow.visualize :as visualize]))
 
-(defn- production-workflow []
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} production-workflow []
   {:workflow/id :phase6-mermaid-test
    :workflow/pipeline [{:phase :plan}
                        {:phase :implement :on-fail :plan}
@@ -36,7 +37,22 @@
                        {:phase :release   :on-fail :implement}
                        {:phase :done}]})
 
-(deftest emits-stateDiagram-v2-header-test
+(deftest ^{:stratum 0} phases-without-on-fail-have-no-redirect-edge-test
+  (testing "a workflow whose phases name no :on-fail draws its plain edges
+            and no redirect-counting one"
+    (let [machine (fsm/compile-execution-machine
+                    {:workflow/id :plain
+                     :workflow/pipeline [{:phase :plan}
+                                         {:phase :done}]})
+          out     (visualize/machine->mermaid machine)]
+      (is (str/includes? out "plan --> ")
+          ":phase-0-plan name is sanitized to 'plan' family")
+      (is (not (str/includes? out "{:redirect/inc-count}"))
+          "nothing redirects, so nothing is counted"))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} emits-stateDiagram-v2-header-test
   (testing "the output is a Mermaid stateDiagram-v2 block — the first
             line names the diagram kind so any Markdown renderer
             recognizes it"
@@ -46,7 +62,7 @@
       (is (str/includes? out "[*] --> pending")
           "initial pseudo-state arrow points at :pending"))))
 
-(deftest emits-guarded-fail-array-branches-as-separate-edges-test
+(deftest ^{:stratum 1} emits-guarded-fail-array-branches-as-separate-edges-test
   (testing "each guarded :phase/fail branch becomes its own edge with
             its guard / action keyword in the label — the whole point
             of the Phase 6 export, since pre-Phase-2b machines had a
@@ -61,7 +77,7 @@
       (is (str/includes? out "{:redirect/inc-count}")
           "redirect counter action surfaces in its edge label"))))
 
-(deftest emits-terminal-state-arrows-test
+(deftest ^{:stratum 1} emits-terminal-state-arrows-test
   (testing "final states (:completed, :failed, :cancelled) get an arrow
             out to [*] so the renderer marks them as terminal"
     (let [machine (fsm/compile-execution-machine (production-workflow))
@@ -69,20 +85,3 @@
       (is (str/includes? out "completed --> [*]"))
       (is (str/includes? out "failed --> [*]"))
       (is (str/includes? out "cancelled --> [*]")))))
-
-(deftest tolerates-plain-flat-transitions-test
-  (testing "non-guarded phases (Phase 4 didn't migrate :plan or :done)
-            still produce single edges for :phase/fail rather than
-            multiple branches — bare-keyword transition shape"
-    (let [;; Trim down to a workflow with only non-guarded phases so the
-          ;; guarded-array branches don't dominate the output.
-          machine (fsm/compile-execution-machine
-                    {:workflow/id :plain
-                     :workflow/pipeline [{:phase :plan}
-                                         {:phase :done}]})
-          out     (visualize/machine->mermaid machine)]
-      (is (str/includes? out "plan --> ")
-          ":phase-0-plan name is sanitized to 'plan' family")
-      ;; The guarded-array-only token must NOT appear for plain phases
-      (is (not (str/includes? out "{:redirect/inc-count}"))
-          "non-guarded phase machines emit no redirect-counting edge"))))
