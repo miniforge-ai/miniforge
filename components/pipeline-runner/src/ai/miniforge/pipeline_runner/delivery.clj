@@ -51,6 +51,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} deliveries
+  "One delivery for each of `ids`, by the sink's `receipts`, then the `kept` ones."
+  [receipts ids kept]
+  (into (mapv (comp receipt->delivery receipts) ids) kept))
+
 (defn ^{:stratum 1} accounted
   "The outcome of publish stage `stage-name` with one delivery for each of
    its records: :completed when the sink has them all, or some of them under
@@ -85,8 +90,7 @@
         (anomaly/anomaly? receipts)    (unaccounted ids kept {:error-message (:anomaly/message receipts)
                                                               :error-kind    :receipts
                                                               :anomaly       receipts})
-        :else                          (accounted stage-name policy
-                                                  (into (mapv (comp receipt->delivery receipts) ids) kept))))
+        :else                          (accounted stage-name policy (deliveries receipts ids kept))))
     (catch Exception e
       (unaccounted ids kept (exception-context e)))))
 

@@ -31,6 +31,16 @@
                  :rule/severity :error
                  :rule/check-fn (fn [record] {:valid? (not (false? (:ok? record))) :message "not ok"})}]})
 
+(defn- ^{:stratum 0} ok-unless-boom
+  "A rule's verdict: not valid when :ok? is false. It throws on :boom?, as
+   a validator does that gives no answer."
+  [{:keys [ok? boom?]}]
+  (when boom? (throw (ex-info "no answer" {})))
+  {:valid? (not (false? ok?)) :message "not ok"})
+
+(defn- ^{:stratum 0} valid [_record]
+  {:valid? true})
+
 (def ^{:stratum 0} allow-partial
   "What a pipeline declares to publish while it leaves records out."
   {:pipeline/record-id :id :pipeline/publication :allow-partial})
@@ -83,6 +93,11 @@
   [records _config]
   (if (some :boom? records) (throw (ex-info "transform failed" {})) records))
 
+(defn- ^{:stratum 0} unskipped
+  "The records without those that have :skip?."
+  [records _config]
+  (into [] (remove :skip?) records))
+
 (defn- ^{:stratum 0} one-child
   "A spawn fn's request for one stage, with the config's :child/name and
    :child/family (default :publish), when there are records."
@@ -127,10 +142,21 @@
             :pipeline/output-datasets []}
            declared)
     {:source (source records) :sink sink-connector}
-    (cond-> (merge {:transforms {:summed summed :failing failing :fragile fragile}
+    (cond-> (merge {:transforms {:summed summed :failing failing :fragile fragile :unskipped unskipped}
                     :spawn-fns  {:failing failing :one-child one-child}}
                    context)
       earlier (assoc :pipeline-run/recovers earlier)))))
+
+(def ^{:stratum 1} fragile-pack
+  "Keeps out a record whose :ok? is false, and gives no answer on one with
+   :boom?."
+  {:pack/id    :fragile-pack
+   :pack/rules [{:rule/id :must-be-ok :rule/severity :error :rule/check-fn ok-unless-boom}]})
+
+(def ^{:stratum 1} lenient-pack
+  "Keeps no record out."
+  {:pack/id    :lenient-pack
+   :pack/rules [{:rule/id :anything-goes :rule/severity :error :rule/check-fn valid}]})
 
 (def ^{:stratum 1} checked-stages
   "Ingest, a quality check and a publish."
