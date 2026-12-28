@@ -58,9 +58,10 @@
 
 (def ^{:stratum 0} regular-file-cat
   "A POSIX sh script printing $1 only when it is a regular file, following
-   links; anything else exits nonzero unopened. A FIFO blocks its reader
-   until a writer comes, and a device such as /dev/zero never ends."
-  "test -f \"$1\" && exec cat -- \"$1\"")
+   links; anything else exits 3 unopened, and a read that fails exits as
+   cat does. A FIFO blocks its reader until a writer comes, and a device
+   such as /dev/zero never ends."
+  "test -f \"$1\" || exit 3; exec cat -- \"$1\"")
 
 (defn ^{:stratum 0} checkout-file-script
   "A POSIX sh script running READ, a command given the file as its last
@@ -293,21 +294,30 @@
 
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range
-   `A...B` (a resumed workspace) resolves to the merge base of A and B.
-   Each read runs and is noted as `run` runs it. One that ends without
-   exiting (`watch/unfinished-outcomes`) ends the search with nil, so no
-   later candidate, another commit, becomes the base."
+   `A...B` (a resumed workspace) resolves to the merge base of A and B,
+   once each side names a commit. Each read runs and is noted as `run`
+   runs it, exit 1 being an answer: no such commit, or no merge base. One
+   that ends without exiting (`watch/unfinished-outcomes`) ends the search
+   with nil, so no later candidate, another commit, becomes the base."
   [ctx candidates]
   (reduce (fn [_ ref]
             (let [[a b] (str/split ref #"\.\.\." 2)
-                  argv  (if b
-                          (git-argv "merge-base" a b)
-                          (git-argv "rev-parse" "--verify" "--quiet" (str ref "^{commit}")))
-                  r     (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))
-                  sha   (when (= 0 (:exit r)) (not-empty (str/trim (str (:out r)))))]
+                  answer (fn [argv]
+                           (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))]
+                             (if (contains? watch/unfinished-outcomes (:outcome r))
+                               ::stopped
+                               (when (= 0 (:exit r)) (not-empty (str/trim (str (:out r))))))))
+                  commit #(answer (git-argv "rev-parse" "--verify" "--quiet" (str % "^{commit}")))
+                  sha    (if b
+                           (let [from (commit a)
+                                 to   (when (string? from) (commit b))]
+                             (cond
+                               (some #{::stopped} [from to]) ::stopped
+                               (string? to)                  (answer (git-argv "merge-base" from to))))
+                           (commit ref))]
               (cond
-                sha                                                (reduced sha)
-                (contains? watch/unfinished-outcomes (:outcome r)) (reduced nil))))
+                (= ::stopped sha) (reduced nil)
+                sha               (reduced sha))))
           nil
           (filter #(and (string? %) (not (str/blank? %))) candidates)))
 

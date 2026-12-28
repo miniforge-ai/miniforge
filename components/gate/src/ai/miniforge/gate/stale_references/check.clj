@@ -70,7 +70,7 @@
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
-        git-ok? (and worktree (some? (repo/git ctx worktree "rev-parse" "--git-dir")))
+        git-ok? (and worktree (some? (repo/git ctx worktree #{0} "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree

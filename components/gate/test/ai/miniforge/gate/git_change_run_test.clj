@@ -149,7 +149,7 @@
                       :execution/worktree-path "/elsewhere")]
       (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
                     subprocess/run-bounded   (recording seen printed-host)]
-        (is (= "host" (repo/git ctx "/w" "rev-parse" "--git-dir"))))
+        (is (= "host" (repo/git ctx "/w" #{0} "rev-parse" "--git-dir"))))
       (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
 
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied

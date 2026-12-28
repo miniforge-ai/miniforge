@@ -30,11 +30,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} git
-  "Stdout of a git command in `dir`, untrimmed, or nil on any failure. It
-   runs in this process's directory under `git-change/run`'s deadline and
-   interrupt handling, watched by CTX (`git-change/watch-only`)."
-  [ctx dir & args]
-  (git-change/run (git-change/watch-only ctx) (into ["git" "-C" (str dir)] args)))
+  "Stdout of a git command in `dir`, untrimmed, or nil when it exits
+   outside `answers`, the exits its caller reads as answers, or gives no
+   answer otherwise. It runs in this process's directory under
+   `git-change/run`'s deadline and interrupt handling, watched by CTX
+   (`git-change/watch-only`)."
+  [ctx dir answers & args]
+  (git-change/run (git-change/watch-only ctx) (into ["git" "-C" (str dir)] args) answers))
 
 (defn- ^{:stratum 0} grep-hit
   [path line]
@@ -66,9 +68,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} before-content
-  "The content of `path` at `base`, or nil when the file is new."
+  "The content of `path` at `base`, or nil when `base` holds no file
+   there: `git ls-tree` lists it first, so a new file is an answer, not a
+   failed read."
   [ctx worktree base path]
-  (git ctx worktree "show" (str base ":" path)))
+  (when (some (fn [entry]
+                (let [[meta file] (str/split entry #"\t" 2)]
+                  (and (= path file) (= "blob" (second (str/split meta #" "))))))
+              (some-> (git ctx worktree #{0} "--literal-pathspecs" "ls-tree" "-z" base "--" path)
+                      (str/split #"\u0000")))
+    (git ctx worktree #{0} "show" (str base ":" path))))
 
 (defn ^{:stratum 1} worktree-changed-paths
   "Every path the worktree has changed against `base`: committed and
@@ -77,8 +86,8 @@
    attempt left. NUL-delimited and untrimmed, so a name git would quote
    (non-ASCII, a quote, a leading space) is listed as it is on disk."
   [ctx worktree base]
-  (let [tracked (str (git ctx worktree "diff" "-z" "--name-only" base "--"))
-        untracked (str (git ctx worktree "ls-files" "-z" "--others" "--exclude-standard"))]
+  (let [tracked (str (git ctx worktree #{0} "diff" "-z" "--name-only" base "--"))
+        untracked (str (git ctx worktree #{0} "ls-files" "-z" "--others" "--exclude-standard"))]
     (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
          (remove empty?)
          distinct
@@ -93,7 +102,7 @@
   [ctx worktree changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git ctx worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+  (when-let [out (git ctx worktree #{0 1} "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
     (->> (str/split out #"\u0000")
          (remove empty?)
          (remove (set changed-paths))
@@ -104,7 +113,7 @@
    `token` (`refs/token-referenced?`) -- the evidence an implementer can act
    on without re-running the search. Nil when no line does."
   [ctx worktree token path]
-  (when-let [out (git ctx worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+  (when-let [out (git ctx worktree #{0 1} "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
                      "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)
