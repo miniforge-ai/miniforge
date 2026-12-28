@@ -158,7 +158,17 @@
 (def ^{:stratum 0} plan-names-the-writer
   "Planner text naming the writer of a value a criterion reads, or planning
    one when nothing writes it."
-  #"find the code\s+outside tests that writes it with `context_grep` and name it in the\s+criterion\. If nothing writes it, the read never gets a value outside its\s+tests: add a task that writes it, and make the reading task depend on it")
+  #"find the code\s+outside tests that writes it with `context_grep` and name it in the\s+criterion\.[\s\S]+?If nothing writes it, the read never gets a\s+value outside its tests: add a task that writes it, and make the reading\s+task depend on it")
+
+(def ^{:stratum 0} writer-runs-outside-tests
+  "Planner and reviewer text following a writer that runs only on input
+   nothing outside tests produces back to that input's producer."
+  #"A writer counts\s+only when it runs outside tests: if it runs\s+only on an event or key\s+that nothing outside tests produces, search for\s+that producer the\s+same way\.")
+
+(def ^{:stratum 0} default-keeps-the-read
+  "Reviewer text refusing a fallback default as the fix for a read with no
+   writer."
+  #"A default such as `\(or \(:k m\) fallback\)` keeps the read:\s+the fix writes the value or removes the read\.")
 
 (defn- ^{:stratum 0} fault-anomaly
   [f]
@@ -268,7 +278,15 @@
                  (:prompt/system (prompts/load-prompt-data :reviewer)))))
   (testing "given the planner prompt → a criterion that reads a value names its writer, or a task adds one"
     (is (re-find plan-names-the-writer
-                 (:prompt/system (prompts/load-prompt-data :planner))))))
+                 (:prompt/system (prompts/load-prompt-data :planner)))))
+  (testing "given the planner and reviewer prompts → a writer fed only by input nothing produces is traced back to that input"
+    (is (re-find writer-runs-outside-tests
+                 (:prompt/system (prompts/load-prompt-data :planner))))
+    (is (re-find writer-runs-outside-tests
+                 (:prompt/system (prompts/load-prompt-data :reviewer)))))
+  (testing "given the reviewer prompt → a fallback default does not fix a read with no writer"
+    (is (re-find default-keeps-the-read
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
   (testing "given the reviewer prompt → only :blocking issues block, a :blocking issue blocks an approval, and no rule lets warnings block"
