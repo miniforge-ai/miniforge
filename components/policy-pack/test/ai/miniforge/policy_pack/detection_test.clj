@@ -251,6 +251,15 @@
     (let [{:keys [unknown]} (detection/classify-violations [{:rule {}}])]
       (is (= 1 (count unknown))))))
 
+(deftest ^{:stratum 0} preserve-judgement-availability-per-site
+  (let [hits [{:file "a" :line 10} {:file "b" :semantic/judge-failure :call-failed}]
+        error (detection/violation->error {:rule {:rule/id :std/example}
+                                           :violation {:type :semantic :violations hits}})]
+    (is (= [nil true] (mapv :semantic/judge-failure (get-in error [:location :matches]))))
+    (is (not (contains? error :check/unfinished)))
+    (is (true? (:semantic/judge-failure
+                (detection/violation->error {:violation {:type :semantic-error}}))))))
+
 (deftest ^{:stratum 0} violation-conversion-test
   (testing "Converts violation to error"
     (let [violation {:rule {:rule/id :test-rule

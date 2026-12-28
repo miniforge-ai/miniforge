@@ -459,8 +459,9 @@
    finding names concrete sites like the mechanical detectors do."
   [violation]
   (if-let [hits (seq (:violations violation))]
-    {:matches (mapv #(-> (select-keys % [:file :line :current :rationale])
-                         (update :line normalize-line))
+    {:matches (mapv #(cond-> (-> (select-keys % [:file :line :current :rationale])
+                                 (update :line normalize-line))
+                       (:semantic/judge-failure %) (assoc :semantic/judge-failure true))
                     hits)
      :path    (:file (first hits))}
     {:matches (:matches violation)
@@ -552,7 +553,8 @@
           :severity (:rule/severity rule)
           :location (violation-location violation)
           :remediation (get-in rule [:rule/enforcement :remediation])}
-         (select-keys violation [:check/unfinished])))
+         (cond-> (select-keys violation [:check/unfinished])
+           (= :semantic-error (:type violation)) (assoc :semantic/judge-failure true))))
 
 (defn ^{:stratum 2} violation->warning
   [{:keys [rule violation]}]
