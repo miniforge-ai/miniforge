@@ -41,7 +41,9 @@
    executor error, the deadline, the capture limit or an interrupt reads
    as nil. Findings beat unreadability: any secret found anywhere fails
    the gate with every finding; only when none is found and something
-   could not be read is the result :worktree-uninspectable.
+   could not be read is the result :worktree-uninspectable, marked
+   :check/from-failed-read. The registered gate wraps this check in
+   `git-change/failing-closed`; `gate/outgoing-secrets` calls it directly.
 
    The base is `git-change/base-or-head`: the first resolvable of
    `git-change/base-candidates`, then HEAD. With neither an executor nor a
@@ -136,7 +138,8 @@
                    (run ctx (with-index "add" "-A")))
           (some-> (run ctx (with-index "write-tree")) str/trim not-empty))
         (finally
-          (resource-cleanup/holding-interrupt (partial run ctx ["rm" "-f" "--" index (str index ".lock")])))))))
+          (resource-cleanup/holding-interrupt
+           (partial git-change/cleanup! ctx ["rm" "-f" "--" index (str index ".lock")])))))))
 
 (defn- ^{:stratum 1} artifact-version-findings
   "Findings in TEXT, the artifact's version of PATH, against PATH's blob
@@ -207,8 +210,9 @@
 
       (some :unreadable? parts)
       {:passed? false
-       :errors [{:type    :worktree-uninspectable
-                 :message (msg/t :no-secrets/uninspectable {:path (git-change/checkout-path ctx)})}]}
+       :errors [{:type                   :worktree-uninspectable
+                 :message                (msg/t :no-secrets/uninspectable {:path (git-change/checkout-path ctx)})
+                 :check/from-failed-read true}]}
 
       :else {:passed? true})))
 

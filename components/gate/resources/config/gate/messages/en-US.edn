@@ -15,6 +15,10 @@
   :no-secrets/in-history
   "Findings marked with a commit id were committed after the task base; those commits must be rewritten or dropped, since a push sends history."
 
+  ;; No-secrets gate — a git command it runs ended without an answer
+  :no-secrets/git-unfinished
+  "A git command the secrets check runs did not finish or failed ({reasons}), so whether this change adds a secret is unknown."
+
   ;; No-secrets gate — a supplied worktree could not be read
   :no-secrets/uninspectable
   "Could not inspect the worktree at {path} (base commit, changed files or history unreadable); the change is unchecked."
@@ -507,6 +511,10 @@
   ;; Syntax gate — a changed file could not be read
   :syntax/file-unreadable
   "Could not read the changed file {path}; its syntax is unchecked."
+
+  ;; Syntax gate — a git command it runs ended without an answer
+  :syntax/git-unfinished
+  "A git command the syntax check runs did not finish or failed ({reasons}), so whether the changed files read is unknown."
 
   ;; Syntax gate — a supplied worktree could not be read
   :syntax/uninspectable

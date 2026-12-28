@@ -373,15 +373,23 @@
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
-   cannot read it. A CTX holding :execution/base-texts (path -> text),
-   the base contents its caller read and checked itself, is answered
-   from that map alone, nil for a path it does not hold: git shows
-   whatever is stored under an id, which need not be what the id names."
+   cannot read it. `git ls-tree -z` lists PATH first and prints nothing
+   for a path BASE does not hold, so a new file is an answer, not a
+   failed read; only a blob listed under PATH itself is read. Nil, with
+   no git run, for a path that is not `relative-path?`. A CTX holding
+   :execution/base-texts (path -> text), the base contents its caller
+   read and checked itself, is answered from that map alone, nil for a
+   path it does not hold: git shows whatever is stored under an id,
+   which need not be what the id names."
   [ctx base path]
   (when (and base path)
     (if (contains? ctx :execution/base-texts)
       (get-in ctx [:execution/base-texts path])
-      (run ctx (git-argv "cat-file" "blob" (str base ":" path))))))
+      (when (and (relative-path? path)
+                 (some #(let [[meta listed] (str/split % #"\t" 2)]
+                          (and (= path listed) (str/includes? meta " blob ")))
+                       (some-> (run ctx (git-argv "ls-tree" "-z" base "--" path)) (str/split #"\u0000"))))
+        (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))))
 
 (defn ^{:stratum 1} cleanup!
   "Run ARGV, a cleanup command such as a removal, where CTX's checkout is,

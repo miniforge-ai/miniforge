@@ -22,7 +22,10 @@
    against the task base). An artifact naming one file under :artifact/path,
    as a policy rule's per-file input does, is that file alone: the checkout
    is not read for it. A checkout it cannot list or a changed file it cannot
-   read fails the gate, as does having neither content nor checkout."
+   read fails the gate, as does having neither content nor checkout. The
+   registered check is `git-change/failing-closed`: when a git call gives
+   no answer, the gate denies as unfinished, keeping only the errors a
+   completed read found."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
             [ai.miniforge.gate.git-change :as git-change]
@@ -86,8 +89,9 @@
 
 (defn- ^{:stratum 0} uninspectable-error
   [ctx]
-  {:type    :worktree-uninspectable
-   :message (messages/t :syntax/uninspectable {:path (git-change/checkout-path ctx)})})
+  {:type                   :worktree-uninspectable
+   :message                (messages/t :syntax/uninspectable {:path (git-change/checkout-path ctx)})
+   :check/from-failed-read true})
 
 (defn- ^{:stratum 0} nothing-to-check-error
   []
@@ -118,7 +122,8 @@
         checkout   (when checkout? (checkout-sources artifact ctx))
         sources    (filter clojure-source? (concat carried (:sources checkout)))
         textless   (when (and file (empty? carried) (edited-forms/form-file? file)) [file])
-        unreadable (map unreadable-error (concat (:unreadable checkout) textless))
+        failed     (map #(assoc (unreadable-error %) :check/from-failed-read true) (:unreadable checkout))
+        unreadable (concat failed (map unreadable-error textless))
         unlisted   (when (and checkout? (nil? checkout)) [(uninspectable-error ctx)])
         nothing    (when-not (or file checkout? (seq carried)) [(nothing-to-check-error)])
         errors     (distinct (concat (keep read-error sources) unreadable unlisted nothing))]
@@ -132,7 +137,7 @@
   [_]
   {:name :syntax
    :description (messages/t :syntax/description)
-   :check check-syntax
+   :check (git-change/failing-closed check-syntax :syntax-git-unfinished :syntax/git-unfinished)
    :repair repair-syntax})
 
 (registry/register-gate! :syntax)
