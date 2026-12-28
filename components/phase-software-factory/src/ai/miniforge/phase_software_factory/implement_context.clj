@@ -298,6 +298,25 @@
    file mode or a submodule's commit included, as in the capsule."
   (replace {"--untracked-files=normal" "--untracked-files=no"} checkout/status-args))
 
+(defn ^{:stratum 0} hidden-count-command
+  "A command line that runs LISTING, a `git-command` of
+   `checkout/index-args`, in the capsule and prints one number in place of
+   the listing, so the listing does not cross the transport. grep counts the
+   entries marked assume-unchanged (a lower-case letter) or skip-worktree
+   (S), as `checkout/hides-file?` reads them, in the C locale, where [a-z]
+   is only the lower-case letters. Each argument is quoted. What each
+   outcome gives `capsule-head`:
+   1. 0: no hidden entry, so the capsule's status decides.
+   2. A number above 0: a hidden entry, so no commit and no map.
+   3. A git that exits non-zero, after part of the listing too: a line
+      `! git failed` is counted, so the number is above 0, and no map.
+   4. A grep that is missing or fails (exit 2 or above): `test` fails, the
+      command exits non-zero, `capsule-git` gives nil, and no map."
+  [listing]
+  (str "{ " listing " || echo " (agent/shell-quote "! git failed") "; }"
+       " | LC_ALL=C grep -c -e " (agent/shell-quote "^[a-zS] ") " -e " (agent/shell-quote "^! ")
+       "; test $? -le 1"))
+
 (defn ^{:stratum 0} clean-commit
   "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
    names, or nil when it lists a change, names no commit (`(initial)`, or
@@ -316,9 +335,10 @@
    two probes cannot pair one commit with another's status. Its options
    (`checkout/status-args`) keep the capsule's config from hiding a change,
    and an index entry marked skip-worktree or assume-unchanged, whose edits
-   status does not report, counts as one."
+   status does not report, counts as one: status runs only when the
+   capsule counts none (`hidden-count-command`)."
   [capsule]
-  (when (false? (some-> (capsule-git capsule (git-command checkout/index-args)) checkout/hides-file?))
+  (when (= "0" (capsule-git capsule (hidden-count-command (git-command checkout/index-args))))
     (clean-commit (capsule-git capsule (git-command checkout/status-args)))))
 
 (defn ^{:stratum 1} host-head
@@ -334,13 +354,13 @@
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
-   same bytes in the host worktree at `worktree-path` as in the capsule
-   the governed CTX runs in. Both sides run `git hash-object
-   --no-filters`, so the ids are of the bytes on disk, whatever either
-   side's checkout filters did. A pack with no files matches; a git that
-   fails on either side, for a missing file too, does not. The host is
-   hashed only once the capsule gave its ids, so a capsule that failed
-   adds no host deadline."
+   same bytes in the host worktree at `worktree-path`, which it reads again
+   at the time of this check, as in the capsule the governed CTX runs in.
+   Both sides run `git hash-object --no-filters`, so the ids are of the
+   bytes on disk, whatever either side's checkout filters did. A pack with
+   no files matches; a git that fails on either side, for a missing file
+   too, does not. The host is hashed only once the capsule gave its ids, so
+   a capsule that failed adds no host deadline."
   [ctx worktree-path pack-ctx]
   (let [paths (pack-paths pack-ctx)]
     (or (empty? paths)

@@ -32,6 +32,7 @@
    [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.release-executor.shell :as release-shell]
    [ai.miniforge.repo-index.scanner-git :as scanner-git]
+   [ai.miniforge.workflow.interface.checkout :as checkout]
    [ai.miniforge.workflow.isolation-support :as isolation])
   (:import
    (java.nio.file Files LinkOption)
@@ -64,8 +65,9 @@
 
 (defn- ^{:stratum 0} capsule
   "A fake capsule exec at commit `head` whose git status reads clean and
-   whose index lists no flag, as a checkout filter can leave it whatever
-   its files hold. Any other command, `git hash-object` included, and
+   whose index probe counts no flag (`impl-context/hidden-count-command`
+   prints 0), as a checkout filter can leave it whatever its files hold.
+   Any other command, `git hash-object` included, and
    every command for a nil `head`, runs with `sh -c` in the opts' workdir,
    as the OCI and Kubernetes executors run it in a capsule, without a git
    hook's GIT_DIR, which no capsule has. It answers as
@@ -77,11 +79,37 @@
       (and head (str/includes? command "'status'"))
       {:ok? true :data {:exit-code 0 :stdout (str "# branch.oid " head "\n# branch.head main\n")}}
       (and head (str/includes? command "'ls-files'"))
-      {:ok? true :data {:exit-code 0 :stdout "H src/a.clj\nH src/b.clj\n"}}
+      {:ok? true :data {:exit-code 0 :stdout "0\n"}}
       :else
       (let [{:keys [exit out]} (shell/sh "sh" "-c" command
                                          :dir workdir :env (release-executor/local-git-env))]
         {:ok? true :data {:exit-code exit :stdout out}}))))
+
+(defn- ^{:stratum 0} capsule-on-path
+  "A fake capsule exec whose every command runs with `sh -c` in `dir`, as
+   `capsule`'s does, with PATH set to `path`."
+  [dir path]
+  {:executor ::capsule
+   :env-id   "capsule-env"
+   :workdir  dir
+   :execute-fn (fn [_executor _env-id command {:keys [workdir]}]
+                 (let [{:keys [exit out]} (shell/sh "/bin/sh" "-c" command :dir workdir
+                                                    :env (assoc (release-executor/local-git-env) "PATH" path))]
+                   {:ok? true :data {:exit-code exit :stdout out}}))})
+
+(defn- ^{:stratum 0} git-wrapper!
+  "Write `bin`/git, a script that runs `script`, then the git on the test's
+   PATH with the same arguments."
+  [bin script]
+  (let [real-git (str/trim (:out (shell/sh "sh" "-c" "command -v git")))
+        wrapper  (io/file bin "git")]
+    (spit wrapper (str "#!/bin/sh\n" script "exec '" real-git "' \"$@\"\n"))
+    (.setExecutable wrapper true)))
+
+(defn- ^{:stratum 0} hidden-count
+  "What the capsule's index probe prints in `target`'s checkout."
+  [target]
+  (impl-context/capsule-git target (impl-context/hidden-count-command (impl-context/git-command checkout/index-args))))
 
 (defn- ^{:stratum 0} link?
   "True when PATH is a symbolic link."
@@ -170,6 +198,33 @@
           (is (nil? (impl-context/capsule-head target)))))
       (finally
         (isolation/delete-tree! dir)))))
+
+(deftest ^{:stratum 1} test-the-capsule-counts-its-index-and-a-count-it-cannot-make-gives-no-commit
+  (let [dir     (temp-dir)
+        failing (temp-dir)
+        plain   (temp-dir)
+        path    (System/getenv "PATH")]
+    (try
+      (io/make-parents (io/file dir "src" "a.clj"))
+      (doseq [file ["a" "b"]] (spit (io/file dir "src" (str file ".clj")) (str "(ns " file ")")))
+      (git! dir "init" "-q" "--template=")
+      (git! dir "add" ".")
+      (git! dir "commit" "-q" "-m" "capsule")
+      (git-wrapper! failing "case \" $* \" in *' ls-files '*) echo 'H src/a.clj'; exit 1;; esac\n")
+      (git-wrapper! plain "")
+      (testing "given a clean checkout → the index probe prints 0, not the listing, and the commit"
+        (is (= "0" (hidden-count (capsule-on-path dir path))))
+        (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head (capsule-on-path dir (str plain ":" path))))))
+      (testing "given a git that lists part of the index and then fails → no commit"
+        (is (nil? (impl-context/capsule-head (capsule-on-path dir (str failing ":" path))))))
+      (testing "given a capsule with no grep → no commit"
+        (is (nil? (impl-context/capsule-head (capsule-on-path dir plain)))))
+      (testing "given one entry marked skip-worktree and one assume-unchanged → the probe prints 2"
+        (git! dir "update-index" "--skip-worktree" "src/a.clj")
+        (git! dir "update-index" "--assume-unchanged" "src/b.clj")
+        (is (= "2" (hidden-count (capsule-on-path dir path)))))
+      (finally
+        (run! isolation/delete-tree! [dir failing plain])))))
 
 (deftest ^{:stratum 1} test-a-core-worktree-elsewhere-does-not-hide-a-change
   (let [dir   (temp-dir)

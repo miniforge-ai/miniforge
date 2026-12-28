@@ -88,17 +88,19 @@
 
 (defn- ^{:stratum 0} capsule
   "A fake capsule exec at commit `head`, whose status lists `entries`
-   (`status-at`), whose `ls-files -v` prints `index`, and `blobs` the ids
-   its files hash to, src/a.clj's by default. A nil `head` makes status
-   fail, and a nil `blobs` hash-object. Records each command in `calls`.
-   It answers as `dag-executor/execute!` does: an ok result with the exit
+   (`status-at`), whose `ls-files -v` would print `index`, and `blobs` the
+   ids its files hash to, src/a.clj's by default. Its index probe prints
+   what `impl-context/hidden-count-command` prints for that listing: the
+   number of its entries the index hides. A nil `head` makes status fail,
+   and a nil `blobs` hash-object. Records each command in `calls`. It
+   answers as `dag-executor/execute!` does: an ok result with the exit
    code and output."
   [calls head entries & {:keys [blobs index] :or {blobs blob-a index "H src/a.clj"}}]
   (fn [_executor _env-id command _opts]
     (swap! calls conj command)
     (cond
       (str/includes? command "'ls-files'")
-      {:ok? true :data {:exit-code 0 :stdout (str index "\n")}}
+      {:ok? true :data {:exit-code 0 :stdout (str (count (re-seq #"(?m)^[a-zS] " index)) "\n")}}
 
       (str/includes? command "'status'")
       (if head
@@ -277,8 +279,11 @@
         (is (= :worktree (impl-context/context-source ctx "/host/worktree")))
         (is (true? (impl-context/pack-matches-capsule? ctx "/host/worktree" host-pack))))
       (is (= 3 (count @calls)))
-      (is (every? #(str/starts-with? % "git '--no-optional-locks' '--no-replace-objects' '--work-tree=.' ") @calls)
+      (is (every? #(re-find #"^(\{ )?git '--no-optional-locks' '--no-replace-objects' '--work-tree=.' " %) @calls)
           (pr-str @calls))
+      (testing "given the index probe → the listing is counted in the capsule, so one number comes back"
+        (is (str/starts-with? (first @calls) "{ git "))
+        (is (str/includes? (first @calls) " | LC_ALL=C grep -c ")))
       (testing "given the capsule's config → its status forces the host's options"
         (let [status (first (filter #(str/includes? % "'status'") @calls))]
           (doseq [option ["core.symlinks=true" "core.trustctime=true" "core.checkStat=default"]]

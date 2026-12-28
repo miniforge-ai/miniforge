@@ -185,6 +185,17 @@ checked against the capsule file by file before it is used.
    2. `host-head` no longer checks for replacement refs, and `replace-ref-base` and `process-env` are removed. A
       replacement ref, under `refs/replace/` or under an inherited `GIT_REPLACE_REF_BASE`, changes nothing the
       pack reads. This replaces items 6.4 and 7.5.
+10. After Copilot's review of 0f6a278c21 (review on that head, threads PRRT_kwDOQ8eOgc7JlnmJ and
+    PRRT_kwDOQ8eOgc7Jlnmo):
+    1. `capsule-head` counts the capsule's hidden index entries in the capsule. `hidden-count-command` (new) pipes
+       the `ls-files -v` listing through `grep -c` there, so one number comes back and the listing does not cross
+       the transport. Status runs only when that number is 0. A git that exits non-zero, after part of the listing
+       too, adds a counted line, and a grep that is missing or fails makes the command exit non-zero, so neither
+       gives a map. `host-head`'s listing is unchanged: the host runs its git directly.
+    2. Every task image has a grep that takes `-c` and `-e`: busybox's in the Alpine images (`:default` and
+       `:minimal`), GNU grep in `:clojure`, which is Ubuntu-based. No image was run to check this.
+    3. `pack-matches-capsule?`'s docstring says what it compares: the host files' bytes, read again at the time of
+       the check, with the capsule's ids.
 
 A governed run whose host worktree and capsule are at different commits has no repository map in implement. A
 context pack built inside the capsule is the follow-up that restores it.
@@ -220,7 +231,8 @@ branch comes first.
       fails; a capsule with a changed file or an untracked one; a capsule exec that throws; a host worktree whose
       status shows a changed tracked file. The capsule's status runs with `--untracked-files=normal`.
    8. A file the index hides: a capsule entry marked `S` (skip-worktree) or `h` (assume-unchanged), a host entry
-      marked `S`, and a host listing that fails each give `:capsule`.
+      marked `S`, and a host listing that fails each give `:capsule`. The fake capsule answers the index probe
+      with the count `hidden-count-command` prints.
    9. A capsule probe that gives no commit: `:capsule`, and no host git runs.
    10. A capsule probe that the executor stopped at its deadline (exit 124, `:timed-out?`) gives `:capsule`, and
        every probe passed `:timeout-ms` equal to the configured deadline. A host git `run-bounded` stopped at its
@@ -291,6 +303,10 @@ branch comes first.
        checkout: `capsule-head` and `host-head` give nil.
    10. Through `build-implement-task`: a host commit made while the pack is built, of the same tree, gives a pack
        built and not used.
+   11. A capsule repository run through `sh -c` with a set PATH: the index probe prints `0` when clean, and
+       `capsule-head` gives the commit through a git wrapper that passes every call on. It gives nil through a
+       wrapper that prints one listing line and exits 1 for `ls-files`, and with no grep on the PATH. With one
+       entry marked skip-worktree and one assume-unchanged, the probe prints `2`.
 4. JVM, `projects/miniforge`, main's `dag_combined_output_integration_test`, one new test for the landing check:
    with `core.trustctime=false` and an edit to README.md that keeps its size and modification time, the task's
    work lands unmarked.
@@ -350,6 +366,10 @@ branch comes first.
    52. The host not probed after the scan.
    53. The capsule not probed after the scan.
    54. No `--no-replace-objects` in the host's git.
+   55. No `|| echo '! git failed'` in the count command.
+   56. No `test $? -le 1` in the count command.
+   57. Only `S` counted, not the lower-case letters assume-unchanged gives.
+   58. `capsule-head` takes any count, not only `0`.
 6. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test`,
    `capsule_checkout_shell_integration_test` and `implement_round_files_test`, from #3486.
@@ -459,6 +479,15 @@ On the tree merged with main c9aa09b48a:
       0 failures. Mutants 38, 39 and 45 are not run: Changes item 9 removes their code.
    4. `poly check`: no error; warning 207 is main's. `bb check:bb-classpaths` passes.
    5. stratum-lint: no finding and no relabel. clj-kondo: no finding. The pre-commit hook passed on 1cb934180b.
+10. After Copilot's review of 0f6a278c21, on 0f6a278c21 with Changes item 10:
+    1. The 44 `components/phase-software-factory` test namespaces, the three integration namespaces,
+       `dag_delivered_run_test` and `dag_combined_output_integration_test`, 49 namespaces: 493 tests, 2575
+       assertions, no failure. The three new namespaces: 28 tests, 185 assertions.
+    2. In three runs in one JVM, the new count test takes 597–695 ms and spawns git and `sh`, so it is in
+       `projects/miniforge`. Two unchanged integration tests that now run the count command in a real shell, the
+       index hook's and the index flags', take 163–192 ms and 247–253 ms.
+    3. Mutants 55–58 each fail tests: 55, 1 failure; 56, 4; 57, 1; 58, 4. With the source restored, 0 failures.
+    4. stratum-lint: no finding and no relabel. clj-kondo: no finding.
 
 ## Deployment Plan
 
@@ -476,7 +505,7 @@ unmarked. On a filesystem without links, any checkout with a tracked link lands 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 1088 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 1163 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -497,7 +526,8 @@ of them integration tests that run real git: the fixture's link-safe delete and 
 checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM). After the merge with main 91a379cf0d, Changes item 9
 lowers the count from 1107 to 1088: `--no-replace-objects` in the host's git replaces the replacement-ref check
 and its tests (PRRT_kwDOQ8eOgc7JKi1r and PRRT_kwDOQ8eOgc7JMIMW). The merges with main 95763cf77b and 0674a64f7b
-change no line of this PR.
+change no line of this PR. Then its findings on 0f6a278c21, 75 lines with their tests: the capsule's index entries
+counted in the capsule (PRRT_kwDOQ8eOgc7JlnmJ), and what the byte check compares (PRRT_kwDOQ8eOgc7Jlnmo).
 
 ## Related Issues/PRs
 
