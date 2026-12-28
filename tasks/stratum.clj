@@ -53,10 +53,12 @@
 
 (defn ^{:stratum 0} restage!
   "Re-stage `files` after autofix; fails the commit if `git add` itself
-   fails, rather than silently leaving the fixed content unstaged."
+   fails, rather than silently leaving the fixed content unstaged. Each
+   path is literal (`:(literal)`), so a name holding a glob character
+   stages only that file, not another one it matches."
   [files]
   (doseq [f files]
-    (let [{:keys [exit err]} (p/sh "git" "add" "--" f)]
+    (let [{:keys [exit err]} (p/sh "git" "add" "--" (str ":(literal)" f))]
       (when-not (zero? exit)
         (println (msg/t :severity/error) (msg/t :stratum/restage-failed {:file f}) err)
         (System/exit exit)))))
