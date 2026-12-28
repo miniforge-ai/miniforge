@@ -72,7 +72,7 @@
   (let [file (doto (File/createTempFile "directory" ".edn") (.deleteOnExit))]
     (spit file (pr-str s/scenario))
     (is (= "app-a" (:identity/caller (ci/authenticate (ci/load-reference-adapter file)
-                                             (material "app-a" (s/id "alice"))))))
+                                                      (material "app-a" (s/id "alice"))))))
     (is (= :anomalies.caller-identity/unreadable-directory
            (anomaly/subtype (ci/load-reference-adapter (File. file "missing.edn")))))
     (is (= :anomalies.caller-identity/invalid-directory

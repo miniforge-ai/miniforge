@@ -60,7 +60,7 @@
         _hop (fs/create-sym-link (fs/path root "hop") sticky)
         alias (fs/create-sym-link (fs/path root "alias") (fs/path "hop"))]
     (java.nio.file.Files/setAttribute sticky "unix:mode" (int sticky-world-writable-mode)
-                                     (make-array java.nio.file.LinkOption 0))
+                                      (make-array java.nio.file.LinkOption 0))
     (is (= (fs/path (fs/real-path sticky) "private")
            (directory/prepare! (fs/path alias "private"))))
     (is (= (fs/path (fs/real-path sticky) "private")
@@ -89,7 +89,7 @@
         requested (fs/path alias "unused" ".." "private")
         expected (fs/path (fs/real-path sticky) "private")]
     (java.nio.file.Files/setAttribute sticky "unix:mode" (int sticky-world-writable-mode)
-                                     (make-array java.nio.file.LinkOption 0))
+                                      (make-array java.nio.file.LinkOption 0))
     (is (= expected (directory/prepare! requested)))
     (is (= expected (directory/existing! requested)))))
 

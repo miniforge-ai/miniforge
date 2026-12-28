@@ -112,7 +112,7 @@
         (resilience/emit-dag-paused! event-stream workflow-id new-completed
                                      (:reason decision))
         (emit-resume-hint! event-stream workflow-id reset-at auto-resume?
-                          new-completed (:wait-ms decision))
+                           new-completed (:wait-ms decision))
         (log-checkpoint-info logger auto-resume? reset-at
                              (:wait-ms decision 0) (count new-completed))
         {:action :pause

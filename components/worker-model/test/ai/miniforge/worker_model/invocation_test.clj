@@ -77,7 +77,7 @@
                                  :grant-id (:grant/id grant-record) :envelope-id (:envelope/id allowed)
                                  :envelope allowed :proposal proposal} now)
         ports {:effect-directory dir :authenticate! (fn [credential id]
-                                                        (when (= [:fixture-credential effect-id] [credential id]) auth))
+                                                      (when (= [:fixture-credential effect-id] [credential id]) auth))
                :clock (constantly now) :current-lease! (constantly lease)
                :current-grant! (constantly grant-record)
                :authorize! (fn [effect-scope input]
@@ -123,7 +123,7 @@
         (doseq [changed [(assoc request :model/input "altered") (assoc request :model/effect-id (random-uuid))]]
           (is (= :unauthorized (:anomaly/type (invoke ports profile :fixture-credential changed)))))
         (is (= :invalid-input (:anomaly/type (invoke ports (assoc profile :model/destination :other)
-                                                    :fixture-credential request))))
+                                                     :fixture-credential request))))
         (is (= :unauthorized (:anomaly/type (invoke ports (assoc profile :model/policy-revision "later")
                                                     :fixture-credential request))))
         (is (= :unauthorized (:anomaly/type (invoke ports profile :copied-credential request))))
@@ -188,8 +188,8 @@
               current-lease (atom (assoc lease :model/expires-at (.plusSeconds now 240)))
               time (atom now)
               changed (assoc ports :authorize! (fn [_ _] (deliver entered true) (deref release 5000 false))
-                                   :current-grant! (fn [_] @current) :current-lease! (fn [_] @current-lease)
-                                   :clock (fn [] @time))
+                             :current-grant! (fn [_] @current) :current-lease! (fn [_] @current-lease)
+                             :clock (fn [] @time))
               outcome (future (model/invoke! changed profile :fixture-credential request))]
           (try
             (is (true? (deref entered 5000 false)))
@@ -231,7 +231,7 @@
     (fn [dir]
       (let [{:keys [ports request]} (fixture dir)
             changed (assoc ports :generate! (constantly {:model/provider-id (str (char 0xD800))
-                                                        :model/output "fixture text"}))
+                                                         :model/output "fixture text"}))
             answer (model/invoke! changed profile :fixture-credential request)]
         (is (= :unknown-outcome (:effect/state answer)))
         (is (nil? (:effect/observed answer)))

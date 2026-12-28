@@ -42,7 +42,7 @@
 (defn- ^{:stratum 0} warn-announcement! [context written error]
   (let [phase (some-> (:checkpoint/phase written) name)
         message (messages/t :warn/checkpoint-announce-failed {:phase phase
-                                                           :error error})]
+                                                              :error error})]
     (log/warn (:execution/logger context) :system :workflow/checkpoint-written {:message message})))
 
 (defn- ^{:stratum 0} refusal-message [receipt]

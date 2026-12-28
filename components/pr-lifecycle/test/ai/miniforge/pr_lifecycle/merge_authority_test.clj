@@ -111,7 +111,7 @@
                     (swap! merge-calls inc)
                     (dag/ok {:merged? true :method :squash}))]
       {:result (merge/attempt-merge "/tmp" 123
-                                   merge/default-merge-policy context)
+                                    merge/default-merge-policy context)
        :merge-calls @merge-calls})))
 
 (deftest ^{:stratum 1} unreadable-head-never-invokes-merge-test
@@ -160,7 +160,7 @@
                   (fn [_ _]
                     (dag/ok {:output "{\"state\":\"MERGED\",\"mergeCommit\":{\"oid\":\"real-squash-sha\"}}"}))]
       (let [result (merge/attempt-merge "/tmp" 123
-                                       merge/default-merge-policy context)]
+                                        merge/default-merge-policy context)]
         (is (dag/ok? result))
         (is (= "real-squash-sha" (get-in result [:data :merge/sha])))
         (is (= :committing (:effect/state @at-command)))
@@ -189,8 +189,8 @@
                 (fn [_ _]
                   (dag/ok {:output "{\"state\":\"OPEN\",\"mergeCommit\":null}"}))]
     (let [result (merge/attempt-merge "/tmp" 123
-                                     merge/default-merge-policy
-                                     (merge-context))]
+                                      merge/default-merge-policy
+                                      (merge-context))]
       (is (dag/ok? result))
       (is (false? (get-in result [:data :merged?])))
       (is (true? (get-in result [:data :auto-merge/enabled?])))
@@ -203,8 +203,8 @@
                 merge/merge-pr!
                 (fn [_ _ & _] (throw (ex-info "provider disconnected" {})))]
     (let [result (merge/attempt-merge "/tmp" 123
-                                     merge/default-merge-policy
-                                     (merge-context))]
+                                      merge/default-merge-policy
+                                      (merge-context))]
       (is (dag/err? result))
       (is (= :merge-outcome-unknown (get-in result [:error :code])))
       (is (= :unknown-outcome

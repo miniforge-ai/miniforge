@@ -436,112 +436,112 @@
 
           ;; Step 2: CI/Review loop
           (loop []
-        (let [status (:status @controller)]
-          (case status
+            (let [status (:status @controller)]
+              (case status
             ;; Start CI monitoring
-            (:creating-pr :monitoring-ci)
-            (do
-              (when (= status :creating-pr)
-                (start-ci-monitoring! controller))
-              (let [ci-monitor (:ci-monitor @controller)
-                    ci-result (ci/run-ci-monitor
-                               ci-monitor logger
-                               :on-poll (fn [poll]
-                                          (when on-event
-                                            (on-event {:type :ci-poll :data poll}))))]
-                (case (:status ci-result)
-                  :success
-                  (do
+                (:creating-pr :monitoring-ci)
+                (do
+                  (when (= status :creating-pr)
+                    (start-ci-monitoring! controller))
+                  (let [ci-monitor (:ci-monitor @controller)
+                        ci-result (ci/run-ci-monitor
+                                   ci-monitor logger
+                                   :on-poll (fn [poll]
+                                              (when on-event
+                                                (on-event {:type :ci-poll :data poll}))))]
+                    (case (:status ci-result)
+                      :success
+                      (do
                     ;; CI passed - move to review monitoring
-                    (start-review-monitoring! controller)
-                    (recur))
-
-                  (:failure :timed-out)
-                  ;; CI failed - run fix loop
-                  (let [fix-result (handle-ci-failure! controller (:ci/logs ci-result))]
-                    (if (schema/succeeded? fix-result)
-                      (do
-                        ;; Fix pushed - restart CI monitoring
-                        (start-ci-monitoring! controller)
+                        (start-review-monitoring! controller)
                         (recur))
-                      (do
+
+                      (:failure :timed-out)
+                  ;; CI failed - run fix loop
+                      (let [fix-result (handle-ci-failure! controller (:ci/logs ci-result))]
+                        (if (schema/succeeded? fix-result)
+                          (do
+                        ;; Fix pushed - restart CI monitoring
+                            (start-ci-monitoring! controller)
+                            (recur))
+                          (do
                         ;; Fix failed
-                        (update-status! controller state/failed-status)
-                        {:status state/failed-status :reason :fix-failed})))
+                            (update-status! controller state/failed-status)
+                            {:status state/failed-status :reason :fix-failed})))
 
                   ;; Unknown status
-                  (do
-                    (update-status! controller state/failed-status)
-                    {:status state/failed-status :reason :unknown-ci-status}))))
+                      (do
+                        (update-status! controller state/failed-status)
+                        {:status state/failed-status :reason :unknown-ci-status}))))
 
             ;; Review monitoring
-            :monitoring-review
-            (let [review-monitor (:review-monitor @controller)
-                  review-result (review/run-review-monitor
-                                 review-monitor logger
-                                 :on-poll (fn [poll]
-                                            (when on-event
-                                              (on-event {:type :review-poll :data poll})))
-                                 :stop-on-status #{:approved :changes-requested})]
-              (case (:status review-result)
-                :approved
+                :monitoring-review
+                (let [review-monitor (:review-monitor @controller)
+                      review-result (review/run-review-monitor
+                                     review-monitor logger
+                                     :on-poll (fn [poll]
+                                                (when on-event
+                                                  (on-event {:type :review-poll :data poll})))
+                                     :stop-on-status #{:approved :changes-requested})]
+                  (case (:status review-result)
+                    :approved
                 ;; Ready to merge
-                (let [merge-result (attempt-merge! controller)]
-                  (if (and (dag/ok? merge-result) (:merged? (:data merge-result)))
-                    {:status :merged}
-                    (cond
-                      (:rebased? (:data merge-result))
+                    (let [merge-result (attempt-merge! controller)]
+                      (if (and (dag/ok? merge-result) (:merged? (:data merge-result)))
+                        {:status :merged}
+                        (cond
+                          (:rebased? (:data merge-result))
                       ;; Rebased - need to wait for CI again
-                      (do
-                        (start-ci-monitoring! controller)
-                        (recur))
+                          (do
+                            (start-ci-monitoring! controller)
+                            (recur))
 
                       ;; Auto-merge accepted, merge not yet observed.
                       ;; Reporting this as :blocked would tell the
                       ;; operator something is wrong when nothing is —
                       ;; the merge is in GitHub's hands and the record
                       ;; is reconcilable.
-                      (:auto-merge/enabled? (:data merge-result))
-                      {:status :merge-pending
-                       :effect/id (:effect/id (:data merge-result))}
+                          (:auto-merge/enabled? (:data merge-result))
+                          {:status :merge-pending
+                           :effect/id (:effect/id (:data merge-result))}
 
-                      :else
-                      {:status :blocked :reason :merge-blocked})))
+                          :else
+                          {:status :blocked :reason :merge-blocked})))
 
-                :changes-requested
+                    :changes-requested
                 ;; Run fix loop for review feedback
-                (let [fix-result (handle-review-feedback!
-                                  controller (:actionable-comments review-result))]
-                  (if (schema/succeeded? fix-result)
-                    (do
+                    (let [fix-result (handle-review-feedback!
+                                      controller (:actionable-comments review-result))]
+                      (if (schema/succeeded? fix-result)
+                        (do
                       ;; Fix pushed - restart CI monitoring
-                      (start-ci-monitoring! controller)
-                      (recur))
-                    (do
+                          (start-ci-monitoring! controller)
+                          (recur))
+                        (do
                       ;; Fix failed
-                      (update-status! controller state/failed-status)
-                      {:status state/failed-status :reason :fix-failed})))
+                          (update-status! controller state/failed-status)
+                          {:status state/failed-status :reason :fix-failed})))
 
                 ;; Unknown/timeout
-                {:status :pending :waiting-for :review}))
+                    {:status :pending :waiting-for :review}))
 
             ;; Fixing in progress
-            :fixing
-            (do
-              (Thread/sleep lifecycle-loop-sleep-ms)
-              (recur))
+                :fixing
+                (do
+                  (Thread/sleep lifecycle-loop-sleep-ms)
+                  (recur))
 
             ;; Terminal states
-            :merged
-            {:status :merged}
+                :merged
+                {:status :merged}
 
-            :failed
-            {:status state/failed-status :history (:history @controller)}
+                :failed
+                {:status state/failed-status :history (:history @controller)}
 
             ;; Default
-            (do
-              (Thread/sleep lifecycle-loop-sleep-ms)
-              (recur)))))))
+                (do
+                  (Thread/sleep lifecycle-loop-sleep-ms)
+                  (recur)))))))
 
       (catch Exception e
         (let [final-status (if (= state/failed-status (:status @controller))
@@ -551,12 +551,12 @@
                                state/failed-status
                                (catch clojure.lang.ExceptionInfo _
                                  (:status @controller))))]
-        (add-history! controller :exception {:message (.getMessage e)})
-        (when logger
-          (log/error logger :pr-lifecycle :controller/exception
-                     {:message (messages/t :controller/exception)
-                      :data {:error (.getMessage e)}}))
-        {:status final-status :error (.getMessage e)})))))
+          (add-history! controller :exception {:message (.getMessage e)})
+          (when logger
+            (log/error logger :pr-lifecycle :controller/exception
+                       {:message (messages/t :controller/exception)
+                        :data {:error (.getMessage e)}}))
+          {:status final-status :error (.getMessage e)})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

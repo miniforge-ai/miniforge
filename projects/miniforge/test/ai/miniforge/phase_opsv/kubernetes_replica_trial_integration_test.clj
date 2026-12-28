@@ -53,9 +53,9 @@
 
 (deftest ^{:stratum 1} candidate-state-unrelated-drift-and-foreign-physical-targets-are-not-a-new-trial-baseline-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "replicas"] replicas/trial-count]
-                       [[inventory/deployment-path "spec" "template" "metadata" "labels" "unrelated"] "drift"]
-                       [[native/cluster-path "metadata" "uid"] "foreign-cluster"]
-                       [[inventory/namespace-path "metadata" "uid"] "foreign-namespace"]]]
+                        [[inventory/deployment-path "spec" "template" "metadata" "labels" "unrelated"] "drift"]
+                        [[native/cluster-path "metadata" "uid"] "foreign-cluster"]
+                        [[inventory/namespace-path "metadata" "uid"] "foreign-namespace"]]]
     (fixtures/with-input (partial check-refused #(assoc-in % (into [:trial/routes] path) value) true))))
 
 (deftest ^{:stratum 1} trial-uses-actual-fresh-uid-revision-and-only-the-bounded-replica-field-test

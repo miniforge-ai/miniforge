@@ -15,8 +15,8 @@
 
 (defn- ^{:stratum 0} open-session! [parent prefix]
   (let [root (fs/create-temp-dir {:dir parent
-                                 :prefix prefix
-                                 :posix-file-permissions directory/private-permissions})
+                                  :prefix prefix
+                                  :posix-file-permissions directory/private-permissions})
         child (volatile! nil)
         result (volatile! nil)
         primary (volatile! nil)

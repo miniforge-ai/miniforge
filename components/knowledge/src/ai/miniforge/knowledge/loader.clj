@@ -63,8 +63,8 @@
        :zettel/tags [:documentation :project]
        :zettel/links []
        :zettel/source {:type :migration
-                      :origin origin
-                      :confidence 1.0}
+                       :origin origin
+                       :confidence 1.0}
        :zettel/author "system"
        :zettel/created (java.util.Date.)
        :zettel/metadata {}})
@@ -148,8 +148,8 @@
          _ (when-not skip-rules?
              (on-progress {:phase :rules :event :start :dir rules-dir}))
          rules-result (if skip-rules?
-                       {:loaded 0 :failed 0}
-                       (load-rules knowledge-store rules-dir))
+                        {:loaded 0 :failed 0}
+                        (load-rules knowledge-store rules-dir))
          _ (when-not skip-rules?
              (on-progress (assoc rules-result :phase :rules :event :complete)))
 
@@ -157,8 +157,8 @@
          _ (when-not skip-docs?
              (on-progress {:phase :docs :event :start :dir project-root}))
          docs-result (if skip-docs?
-                      {:loaded 0 :failed 0 :files []}
-                      (load-project-docs knowledge-store project-root))
+                       {:loaded 0 :failed 0 :files []}
+                       (load-project-docs knowledge-store project-root))
          _ (when-not skip-docs?
              (on-progress (assoc docs-result :phase :docs :event :complete)))
 
@@ -189,9 +189,9 @@
    {:on-progress (fn [info]
                    (case (:phase info)
                      :rules (when (= :complete (:event info))
-                             (println "Loaded" (:loaded info) "rules"))
+                              (println "Loaded" (:loaded info) "rules"))
                      :docs (when (= :complete (:event info))
-                            (println "Loaded" (:loaded info) "docs:" (:files info)))
+                             (println "Loaded" (:loaded info) "docs:" (:files info)))
                      :complete (println "Total:" (:total info) "zettels")
                      nil))})
 

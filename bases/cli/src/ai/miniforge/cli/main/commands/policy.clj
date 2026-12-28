@@ -167,8 +167,8 @@
         (if-not pack
           (do (display/print-error
                (messages/t :policy/not-found
-                          {:id pack-id
-                           :command (app-config/command-string "policy list")}))
+                           {:id pack-id
+                            :command (app-config/command-string "policy list")}))
               (shared/exit! 1))
           (do
             (display/render-detail
@@ -188,7 +188,7 @@
                   (println (str "  • " (display/style (str id) :foreground :bold)
                                 (when always?
                                   (display/style (messages/t :policy/show-always-tag)
-                                                :foreground :yellow))
+                                                 :foreground :yellow))
                                 (when desc (str "\n    " desc)))))))
             (println)))))))
 

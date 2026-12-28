@@ -78,7 +78,7 @@
         api {:workload/name "api" :workload/kind "deployment" :workload/desired 1 :workload/ready 0 :workload/pods []}
         tick! (fn [ms] (swap! time #(.plusMillis ^Instant % ms)))]
     (env/fake-provider {:fake/observed-fn #(do (tick! 100) (cond-> % (.isBefore ^Instant @time ready-at)
-                                                            (assoc :observed/workloads [api])))
+                                                                   (assoc :observed/workloads [api])))
                         :fake/exec-fn (fn [_] (tick! 300) {:exec/exit 0 :exec/stdout "" :exec/stderr ""})})))
 
 (defn- ^{:stratum 0} kept
@@ -446,7 +446,7 @@
             :receipted :outcome/applied :then [false :reason/dependency-unready 84]
             :make-provider (constantly (unready-for 3600))
             :make-options #(hash-map :sleep! (once-then (fn [ms] (deliver % true) (controller/pause ms))
-                                                         (constantly false)))}]]
+                                                        (constantly false)))}]]
     (testing (str "given a " (name kind) " ledger and " label " interrupted → " expected
                   ", settled and receipted, the flag set, the ledger still usable")
       (let [waiting (promise)
@@ -614,7 +614,7 @@
   (let [timed latency/timed
         interrupted-in (fn [options closing]
                          (let [w (leased-world (unready-for 1) (merge {:judge {:judge/retry-interval-seconds 1 :judge/max-attempts 2}
-                                                                           :sleep! controller/pause} options))
+                                                                       :sleep! controller/pause} options))
                                verdict (with-redefs [latency/timed (fn [clock keep! failed! fields thunk]
                                                                      (timed clock (closing fields keep!) failed! fields thunk))]
                                          (judge w (declaration 60 :a)))]

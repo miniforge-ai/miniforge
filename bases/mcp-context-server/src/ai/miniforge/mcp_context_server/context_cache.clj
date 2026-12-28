@@ -132,9 +132,9 @@
    a no-matches message when empty."
   [results]
   (text-response
-    (if (seq results)
-      (text/format-grep-results results)
-      (msg/t :context/no-grep-matches))))
+   (if (seq results)
+     (text/format-grep-results results)
+     (msg/t :context/no-grep-matches))))
 
 ;; `handle-submit` (the artifact.edn metadata channel) removed: the artifact is
 ;; the worktree/container diff (promotion); the curator derives the summary.
@@ -158,9 +158,9 @@
   [params]
   (let [matches (search/glob-with-union (get params "pattern"))]
     (text-response
-      (if (seq matches)
-        (str/join "\n" matches)
-        (msg/t :context/no-glob-matches)))))
+     (if (seq matches)
+       (str/join "\n" matches)
+       (msg/t :context/no-glob-matches)))))
 
 (defn- ^{:stratum 1} with-write-target
   "Call `f` with the file `path` names in the worktree (write-root) and return
@@ -242,6 +242,6 @@
   "Handler for context_grep MCP tool."
   [params]
   (grep-response
-    (search/grep-with-fallback (get params "pattern")
-                        (get params "path")
-                        (get params "glob"))))
+   (search/grep-with-fallback (get params "pattern")
+                              (get params "path")
+                              (get params "glob"))))

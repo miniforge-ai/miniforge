@@ -155,7 +155,7 @@
                            (reset! state (if-let [s @state]
                                            (poll-once! s events-dir on-event now)
                                            (some-> (initial-state events-dir now window-ms)
-                                                  (assoc :logger logger)))))
+                                                   (assoc :logger logger)))))
                          (Thread/sleep (long poll-ms))
                          (catch InterruptedException _
                            (reset! running false))

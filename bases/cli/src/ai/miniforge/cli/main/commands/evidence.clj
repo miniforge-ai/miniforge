@@ -30,8 +30,8 @@
 
 (defn- ^{:stratum 0} show-not-found! [id]
   (display/print-error
-    (messages/t :evidence/not-found
-                {:id id :command (app-config/command-string "evidence list")}))
+   (messages/t :evidence/not-found
+               {:id id :command (app-config/command-string "evidence list")}))
   (shared/exit! 1))
 
 (defn- ^{:stratum 0} normalize-bundle-detail

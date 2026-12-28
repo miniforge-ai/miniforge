@@ -458,13 +458,13 @@
           ;; and records the usage it reported, before rethrowing.
           result (try+
                    (stream-fn
-                     full-cmd
-                     (stream-with-parser observed-parser on-chunk progress-monitor
-                                         accumulated-content accumulated-usage
-                                         accumulated-cost accumulated-tools
-                                         accumulated-session-id
-                                         accumulated-stop-reason accumulated-turns)
-                     stream-opts)
+                    full-cmd
+                    (stream-with-parser observed-parser on-chunk progress-monitor
+                                        accumulated-content accumulated-usage
+                                        accumulated-cost accumulated-tools
+                                        accumulated-session-id
+                                        accumulated-stop-reason accumulated-turns)
+                    stream-opts)
                    (catch Object _
                      (cli-output/log-parse-anomalies! logger backend @parse-anomalies)
                      (record-own! (interrupted-stream-response @accumulated-usage @final-usage

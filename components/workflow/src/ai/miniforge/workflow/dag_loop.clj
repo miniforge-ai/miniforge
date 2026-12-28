@@ -299,9 +299,9 @@
           ;; No more work — finalize, with what the tasks built together
           (empty? ready-tasks)
           (dag-combined/with-combined-output
-           (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
-                                      sub-workflow-ids iteration logger)
-           context tasks-map completed-ids)
+            (dag-finalize/finalize-dag tasks-map completed-ids all-failed all-results
+                                       sub-workflow-ids iteration logger)
+            context tasks-map completed-ids)
 
           ;; Safety valve
           (> iteration 100)

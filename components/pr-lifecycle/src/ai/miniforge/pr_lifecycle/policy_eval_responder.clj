@@ -139,7 +139,7 @@
       ;; err result; success body builds the summary.
       (dag/when-let-ok
        [push-r (git/commit-and-push! worktree-path applied)]
-       (let [git-data (:data push-r)
-             replies  (reply/reply-and-resolve-fixed!
-                       worktree-path pr-number (:commit-sha git-data) applied)]
-         (summary buckets plan-result git-data replies))))))
+        (let [git-data (:data push-r)
+              replies  (reply/reply-and-resolve-fixed!
+                        worktree-path pr-number (:commit-sha git-data) applied)]
+          (summary buckets plan-result git-data replies))))))

@@ -220,7 +220,7 @@
 
 (deftest ^{:stratum 1} relative-directory-is-not-a-durability-root-test
   (let [root (.toFile (Files/createTempDirectory (.toPath (io/file ".")) "artifact-relative-"
-                                                (make-array FileAttribute 0)))]
+                                                 (make-array FileAttribute 0)))]
     (try
       (is (not (files/safe-directory? (.getName root))))
       (is (= :invalid-input (:anomaly/type (artifact/publish! (.getName root) (record)))))

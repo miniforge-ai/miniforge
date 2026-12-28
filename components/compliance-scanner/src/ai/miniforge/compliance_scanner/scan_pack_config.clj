@@ -136,13 +136,13 @@
     (when (= :content-scan (get detection :type))
       (or (policy-pack/scope-glob-anomaly rule)
           (cond->
-            {:rule/id       (get rule :rule/id)
-             :rule/category (get rule :rule/category)
-             :title         (get rule :rule/title)
-             :pattern       (re-pattern (get detection :pattern))
-             :file-pred     #(policy-pack/path-in-scope? applies-to %)
-             :suggest-fn    (build-suggest-fn detection remediation)
-             :detect-mode   (get detection :mode :positive)}
+           {:rule/id       (get rule :rule/id)
+            :rule/category (get rule :rule/category)
+            :title         (get rule :rule/title)
+            :pattern       (re-pattern (get detection :pattern))
+            :file-pred     #(policy-pack/path-in-scope? applies-to %)
+            :suggest-fn    (build-suggest-fn detection remediation)
+            :detect-mode   (get detection :mode :positive)}
 
             (get detection :email-pattern)
             (assoc :email-pattern (re-pattern (get detection :email-pattern)))

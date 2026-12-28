@@ -134,9 +134,9 @@
    [:loop/spec {:optional true} [:map [:spec/id :id/uuid]]]
    [:loop/artifacts {:optional true} [:map-of keyword? :id/uuid]]
    [:loop/history {:optional true} [:vector [:map
-                                              [:phase keyword?]
-                                              [:timestamp :common/timestamp]
-                                              [:outcome keyword?]]]]
+                                             [:phase keyword?]
+                                             [:timestamp :common/timestamp]
+                                             [:outcome keyword?]]]]
    [:loop/config {:optional true} [:map-of keyword? any?]]
    [:loop/created-at {:optional true} :common/timestamp]
    [:loop/updated-at {:optional true} :common/timestamp]])

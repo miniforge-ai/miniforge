@@ -810,8 +810,8 @@
             created (when (and mgr (nil? existing))
                       (try+
                         (some-> (repo-dag/create-dag
-                                  mgr external-dag-name
-                                  "Externally discovered repositories and PR trains")
+                                 mgr external-dag-name
+                                 "Externally discovered repositories and PR trains")
                                 :dag/id)
                         (catch Object _ nil)))
             dag-id (or existing created (random-uuid))]
@@ -823,9 +823,9 @@
 (defn ^{:stratum 4} fetch-open-prs
   [repo]
   (let [{:keys [success? out err]} (run-gh "pr" "list"
-                                            "--repo" repo
-                                            "--state" "open"
-                                            "--json" "number,title,url,state,headRefName,isDraft,reviewDecision,statusCheckRollup,mergeStateStatus")]
+                                           "--repo" repo
+                                           "--state" "open"
+                                           "--json" "number,title,url,state,headRefName,isDraft,reviewDecision,statusCheckRollup,mergeStateStatus")]
     (if-not success?
       (result-failure
        (gh-error-message out err)

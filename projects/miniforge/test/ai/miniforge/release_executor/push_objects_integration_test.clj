@@ -134,9 +134,9 @@
 
 (deftest ^{:stratum 2} push-commit-sends-only-the-commit-s-own-parents-test
   (doseq [[source give-parent!] [["a replace ref" replace-parent!]
-                                  ["a graft" graft-parent!]
-                                  ["the commit-graph file" graph-parent!]
-                                  ["a pack bitmap" bitmap-parent!]]]
+                                 ["a graft" graft-parent!]
+                                 ["the commit-graph file" graph-parent!]
+                                 ["a pack bitmap" bitmap-parent!]]]
     (testing (str "a second parent that " source " gives the commit is neither read nor pushed")
       (let [{:keys [base worktree remote]} (pushed-repo! "release-push-parents-")]
         (try

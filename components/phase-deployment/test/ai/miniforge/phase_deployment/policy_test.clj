@@ -89,7 +89,7 @@
             the :custom-fn key + registration + artifact-content adapter work"
     (let [packs   (sut/deployment-policy-packs)
           preview (json/generate-string {:steps (vec (repeat 25 {:op "create"
-                                                                  :type "gcp:compute:Instance"}))})
+                                                                 :type "gcp:compute:Instance"}))})
           result  (pp/check-artifact packs
                                      {:artifact/content preview :artifact/path "preview.json"}
                                      {:phase :provision})]

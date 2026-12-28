@@ -36,12 +36,12 @@
 ;; `Object` also matches ex-info under try+; an Error is left to propagate.
 (defn- ^{:stratum 0} invoke [port f adapter args]
   (try+
-   (apply f adapter args)
-   (catch Error _ (throw+))
-   (catch Object _
-     (let [message (ex-message (:throwable &throw-context))]
-       (refusal/refusal :fault :anomalies.caller-identity/adapter-failed
-                        {:port port :message message})))))
+    (apply f adapter args)
+    (catch Error _ (throw+))
+    (catch Object _
+      (let [message (ex-message (:throwable &throw-context))]
+        (refusal/refusal :fault :anomalies.caller-identity/adapter-failed
+                         {:port port :message message})))))
 
 (defn- ^{:stratum 0} authenticated?
   "A valid answer, for the principal the material asserted, placed in that principal's tenant."

@@ -61,17 +61,17 @@
                    glob-filter (into ["--glob" glob-filter])
                    true        (conj "--" (or target-path ".")))
             {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]))]
-      (when-not (str/blank? out)
-        (->> (str/split-lines out)
-             (map (fn [line]
-                    (let [[file-part & rest-parts] (str/split line #":" 3)]
-                      (when (>= (count rest-parts) 1)
-                        {:path (str/replace-first file-part #"^\./" "")
-                         :line-number (try (Integer/parseInt (first rest-parts))
-                                           (catch Exception _ 0))
-                         :text (str/join ":" (rest rest-parts))}))))
-             (filter some?)
-             vec))))
+        (when-not (str/blank? out)
+          (->> (str/split-lines out)
+               (map (fn [line]
+                      (let [[file-part & rest-parts] (str/split line #":" 3)]
+                        (when (>= (count rest-parts) 1)
+                          {:path (str/replace-first file-part #"^\./" "")
+                           :line-number (try (Integer/parseInt (first rest-parts))
+                                             (catch Exception _ 0))
+                           :text (str/join ":" (rest rest-parts))}))))
+               (filter some?)
+               vec))))
     (catch Exception _e nil)))
 
 (defn ^{:stratum 0} shell-glob
@@ -109,7 +109,7 @@
       (let [content (slurp (state/resolve-source-path path))]
         (read-write/cache-put! path content)
         (state/record-miss! "context_grep" {:path path :pattern pattern-str}
-                      (text/estimate-tokens content)))
+                            (text/estimate-tokens content)))
       (catch Exception _ nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -126,8 +126,8 @@
         new-from-fs   (remove cache-set fs-matches)]
     (when (seq new-from-fs)
       (state/record-miss! "context_glob"
-                    {:pattern pattern :fs-only-count (count new-from-fs)}
-                    0))
+                          {:pattern pattern :fs-only-count (count new-from-fs)}
+                          0))
     (concat cache-matches new-from-fs)))
 
 (defn ^{:stratum 1} grep-with-fallback
@@ -150,7 +150,7 @@
           (do (cache-new-files! rg-results pattern-str files)
               rg-results)
           (do (state/record-miss! "context_grep"
-                            {:pattern pattern-str :path target-path
-                             :glob glob-filter :hit false}
-                            0)
+                                  {:pattern pattern-str :path target-path
+                                   :glob glob-filter :hit false}
+                                  0)
               []))))))

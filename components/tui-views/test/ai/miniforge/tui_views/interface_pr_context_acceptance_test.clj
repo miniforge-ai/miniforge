@@ -36,87 +36,87 @@
 (deftest ^{:stratum 0} pr-context-str-includes-provider-detection-test
   (testing "GitHub provider detected for standard repo slug"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "acme/app" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open})]
+               {:pr/repo "acme/app" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open})]
       (is (str/includes? ctx "GitHub"))))
 
   (testing "GitLab provider detected for gitlab: prefix"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "gitlab:group/project" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open})]
+               {:pr/repo "gitlab:group/project" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open})]
       (is (str/includes? ctx "GitLab"))))
 
   (testing "GitHub is default for non-gitlab repos"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "bitbucket:org/repo" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open})]
+               {:pr/repo "bitbucket:org/repo" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open})]
       (is (str/includes? ctx "GitHub")))))
 
 (deftest ^{:stratum 0} pr-context-str-risk-factors-rendering-test
   (testing "multiple risk factors are each rendered on a separate line"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/risk {:risk/level :high
-                           :risk/score 0.9
-                           :risk/factors [{:explanation "Large PR"}
-                                          {:explanation "No tests"}
-                                          {:explanation "Core module"}]}})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/risk {:risk/level :high
+                          :risk/score 0.9
+                          :risk/factors [{:explanation "Large PR"}
+                                         {:explanation "No tests"}
+                                         {:explanation "Core module"}]}})]
       (is (str/includes? ctx "Large PR"))
       (is (str/includes? ctx "No tests"))
       (is (str/includes? ctx "Core module"))))
 
   (testing "no risk factors section when factors list is empty"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/risk {:risk/level :low :risk/factors []}})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/risk {:risk/level :low :risk/factors []}})]
       (is (not (str/includes? ctx "Risk factors"))))))
 
 (deftest ^{:stratum 0} pr-context-str-readiness-rendering-test
   (testing "readiness without ready? flag omits (ready) suffix"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/readiness {:readiness/score 50 :readiness/ready? false}})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/readiness {:readiness/score 50 :readiness/ready? false}})]
       (is (str/includes? ctx "Readiness score: 50"))
       (is (not (str/includes? ctx "(ready)"))))))
 
 (deftest ^{:stratum 0} pr-context-str-change-size-with-files-count-test
   (testing "includes file count when changed-files-count is positive"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/additions 100 :pr/deletions 20
-                 :pr/changed-files-count 8})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/additions 100 :pr/deletions 20
+                :pr/changed-files-count 8})]
       (is (str/includes? ctx "+100/-20"))
       (is (str/includes? ctx "120 total lines"))
       (is (str/includes? ctx "8 files"))))
 
   (testing "omits file count when changed-files-count is zero"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/additions 5 :pr/deletions 3
-                 :pr/changed-files-count 0})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/additions 5 :pr/deletions 3
+                :pr/changed-files-count 0})]
       (is (str/includes? ctx "+5/-3"))
       (is (not (str/includes? ctx "files"))))))
 
 (deftest ^{:stratum 0} pr-context-str-policy-packs-rendering-test
   (testing "shows pack names when packs-applied is present"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/policy {:evaluation/passed? true
-                             :evaluation/packs-applied ["security" "performance"]}})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/policy {:evaluation/passed? true
+                            :evaluation/packs-applied ["security" "performance"]}})]
       (is (str/includes? ctx "security"))
       (is (str/includes? ctx "performance"))))
 
   (testing "omits pack names when packs-applied is nil"
     (let [ctx (iface/build-pr-context-str
-                {:pr/repo "r" :pr/number 1 :pr/title "T"
-                 :pr/branch "b" :pr/status :open
-                 :pr/policy {:evaluation/passed? false}})]
+               {:pr/repo "r" :pr/number 1 :pr/title "T"
+                :pr/branch "b" :pr/status :open
+                :pr/policy {:evaluation/passed? false}})]
       (is (str/includes? ctx "Policy: FAILED"))
       (is (not (str/includes? ctx "packs:"))))))
 
@@ -142,7 +142,7 @@
 (deftest ^{:stratum 0} parse-actions-trims-whitespace-test
   (testing "labels and descriptions are trimmed"
     (let [[_ actions] (iface/parse-actions
-                        "[ACTION: sync |  Refresh PRs  |  Reload from disk  ]")]
+                       "[ACTION: sync |  Refresh PRs  |  Reload from disk  ]")]
       (is (= 1 (count actions)))
       (is (= "Refresh PRs" (:label (first actions))))
       (is (= "Reload from disk" (:description (first actions)))))))

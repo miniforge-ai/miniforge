@@ -65,10 +65,10 @@
   (let [logger  (get-in @monitor [:config :logger])
         summary (budget/budget-summary pr-budget)]
     (state/emit! monitor (mevents/budget-exhausted pr-number
-                           (assoc summary :exhausted-by exhausted)))
+                                                   (assoc summary :exhausted-by exhausted)))
     (state/emit! monitor (mevents/escalated pr-number :budget-exhausted
-                           {:comment-id comment-id
-                            :budget-summary summary}))
+                                            {:comment-id comment-id
+                                             :budget-summary summary}))
     (when logger
       (log/warn logger :pr-monitor :handler/budget-exhausted
                 {:message (str "Budget exhausted for PR #" pr-number ": "

@@ -115,7 +115,7 @@
 
 (deftest ^{:stratum 0} refuse-missing-ephemeral-or-partial-storage
   (let [partial-store (reify store/DurableLedger (durable? [_] true)
-                             store/ConfirmEntry (confirm-entry! [_ _ row] row))]
+                        store/ConfirmEntry (confirm-entry! [_ _ row] row))]
     (doseq [backend [nil (ledger/memory-ledger) partial-store]
             :let [db {:ledger backend :expected {:ledger/kind :file} :gate (java.util.concurrent.Semaphore. 1)}]]
       (is (= :invalid-input (:anomaly/type (admission/record-create! db context request)))))))

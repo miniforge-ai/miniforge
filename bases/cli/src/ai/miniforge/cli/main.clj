@@ -379,7 +379,7 @@
     (catch Error fatal (throw fatal))
     (catch Object failure
       (display/print-error (messages/t :status/read-failed
-                            {:message (util/caught-message failure (:throwable &throw-context))}))
+                                       {:message (util/caught-message failure (:throwable &throw-context))}))
       (cmd-shared/exit! 1))))
 
 (defn ^{:stratum 0} version-cmd [_m] (version/print!))
@@ -775,7 +775,7 @@
    tui-launcher))
 
 (when-let [start-fleet-tui! (util/optional-composition-var 'ai.miniforge.tui-views.interface
-                                                      'start-fleet-tui!)]
+                                                           'start-fleet-tui!)]
   (cmd-shared/register-optional-fn!
    'ai.miniforge.tui-views.interface/start-fleet-tui!
    start-fleet-tui!))

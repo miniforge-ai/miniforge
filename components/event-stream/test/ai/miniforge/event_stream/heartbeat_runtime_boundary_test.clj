@@ -39,10 +39,10 @@
         future (:heartbeat/future handle)
         executor (:heartbeat/executor handle)]
     (try+ (is (nil? (events/stop-heartbeat! handle)))
-      (is (.isCancelled ^java.util.concurrent.ScheduledFuture future))
-      (is (.isShutdown ^java.util.concurrent.ScheduledExecutorService executor))
-      (is (zero? (events/heartbeat-dropped-count handle)))
-      (finally (events/stop-heartbeat! handle)))))
+          (is (.isCancelled ^java.util.concurrent.ScheduledFuture future))
+          (is (.isShutdown ^java.util.concurrent.ScheduledExecutorService executor))
+          (is (zero? (events/heartbeat-dropped-count handle)))
+          (finally (events/stop-heartbeat! handle)))))
 
 (deftest ^{:stratum 0} malformed-handles-return-anomalies-not-fabricated-counters
   (doseq [handle [nil {} {:heartbeat/current? true :heartbeat/state (atom {})}]]
@@ -58,8 +58,8 @@
       (is (identical? failure (fixture/start stream (random-uuid) :unknown))))
     (with-redefs [scheduler/start! (partial throw-failure fatal)]
       (try+ (fixture/start stream (random-uuid) :unknown)
-        (is false "fatal scheduling errors must propagate")
-        (catch Error caught (is (identical? fatal caught)))))))
+            (is false "fatal scheduling errors must propagate")
+            (catch Error caught (is (identical? fatal caught)))))))
 
 (defn- ^{:stratum 1} verify-cancellation-failure [stream _]
   (let [handle (events/start-heartbeat! stream (random-uuid) :opsv/execute {:interval-ms 60000})

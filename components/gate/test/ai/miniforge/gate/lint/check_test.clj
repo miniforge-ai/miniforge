@@ -246,21 +246,21 @@
    closing summary whose number changes each run."
   {".miniforge/config.edn" (declaration-edn ["sh" "lint.sh"])
    "lint.sh"               (str "status=0\n"
-                               "for f in \"$@\"; do\n"
-                               "  case \"$f\" in\n"
-                               "    -*) exit 0;;\n"
-                               "    *.md) echo \"$f: not a Clojure file\"; status=2;;\n"
-                               "    *wide*) echo \"$f:40:1: " sl003-finding "\"; status=1;;\n"
-                               "    *debt*) for n in $(grep -n bad \"$f\" | cut -d: -f1); do\n"
-                               "      echo \"$f:$n:1: " debt-finding "\"; status=1; done\n"
-                               "      if grep -q stray \"$f\"; then echo \"elsewhere.clj:1:1: " debt-finding "\"; status=1; fi\n"
-                               "      if grep -q fatal \"$f\"; then echo \"fatal: cannot check $f\"; status=1; fi\n"
-                               "      if grep -q scan \"$f\"; then for w in src/*wide*; do echo \"$w:40:1: " sl003-finding "\"; status=1; done; fi\n"
-                               "      if grep -q killed \"$f\"; then kill -9 $$; fi;;\n"
-                               "  esac\n"
-                               "done\n"
-                               "echo \"linted in $$ms\"\n"
-                               "exit $status\n")
+                                "for f in \"$@\"; do\n"
+                                "  case \"$f\" in\n"
+                                "    -*) exit 0;;\n"
+                                "    *.md) echo \"$f: not a Clojure file\"; status=2;;\n"
+                                "    *wide*) echo \"$f:40:1: " sl003-finding "\"; status=1;;\n"
+                                "    *debt*) for n in $(grep -n bad \"$f\" | cut -d: -f1); do\n"
+                                "      echo \"$f:$n:1: " debt-finding "\"; status=1; done\n"
+                                "      if grep -q stray \"$f\"; then echo \"elsewhere.clj:1:1: " debt-finding "\"; status=1; fi\n"
+                                "      if grep -q fatal \"$f\"; then echo \"fatal: cannot check $f\"; status=1; fi\n"
+                                "      if grep -q scan \"$f\"; then for w in src/*wide*; do echo \"$w:40:1: " sl003-finding "\"; status=1; done; fi\n"
+                                "      if grep -q killed \"$f\"; then kill -9 $$; fi;;\n"
+                                "  esac\n"
+                                "done\n"
+                                "echo \"linted in $$ms\"\n"
+                                "exit $status\n")
    "src/narrow.clj"        "(ns narrow)\n"})
 
 (def ^{:stratum 1} repository-base
@@ -272,11 +272,11 @@
    then SIGKILLs itself."
   {".miniforge/config.edn" (declaration-edn ["sh" "repo.sh"] :scope :repository)
    "repo.sh"               (str "status=0\n"
-                               "if [ -e " broken-marker " ]; then echo \"" broken-prefix "$(cat " broken-marker ")\"; status=1; fi\n"
-                               "if [ -e " worse-marker " ]; then echo \"" worse-line "\"; status=1; fi\n"
-                               "if [ ! -e " required-file " ]; then echo \"" required-missing-line "\"; status=1; fi\n"
-                               "if [ -e " killed-marker " ]; then kill -9 $$; fi\n"
-                               "exit $status\n")
+                                "if [ -e " broken-marker " ]; then echo \"" broken-prefix "$(cat " broken-marker ")\"; status=1; fi\n"
+                                "if [ -e " worse-marker " ]; then echo \"" worse-line "\"; status=1; fi\n"
+                                "if [ ! -e " required-file " ]; then echo \"" required-missing-line "\"; status=1; fi\n"
+                                "if [ -e " killed-marker " ]; then kill -9 $$; fi\n"
+                                "exit $status\n")
    required-file           "(ns narrow)\n"})
 
 (deftest ^{:stratum 1} test-a-capsule-without-the-linter-denies-as-unfinished

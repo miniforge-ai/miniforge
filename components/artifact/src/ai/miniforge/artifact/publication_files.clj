@@ -33,7 +33,7 @@
 
 (defn ^{:stratum 0} read-bytes [^File file]
   (with-open [channel (FileChannel/open (.toPath file)
-                      (into-array OpenOption [StandardOpenOption/READ LinkOption/NOFOLLOW_LINKS]))]
+                                        (into-array OpenOption [StandardOpenOption/READ LinkOption/NOFOLLOW_LINKS]))]
     (let [size (.size channel)]
       (when (<= 0 size codec/maximum-bytes)
         (let [buffer (ByteBuffer/allocate (int size))]

@@ -119,8 +119,8 @@
                               (fmt/write-dataset-records format dir run-id datasets))
             records-file    (fmt/write-records format dir run-id records)
             manifest-result (write-and-validate-manifest! handle-state dir run-id
-                                                           (:publish/schema-name opts) records-file
-                                                           (count records) dataset-files)]
+                                                          (:publish/schema-name opts) records-file
+                                                          (count records) dataset-files)]
         (if (response/anomaly-map? manifest-result)
           manifest-result
           (connector/acknowledge-all (:publish/record-ids opts)))))))

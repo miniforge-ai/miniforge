@@ -319,14 +319,14 @@
                   (acc/apply-event (merge (ev :workflow/started {:workflow/id wf-id})
                                           {:event/timestamp t0}))
                   (acc/apply-event (merge (ev :agent/chunk
-                                             {:workflow/id wf-id
-                                              :agent/id :reviewer
-                                              :chunk/delta "working"})
+                                              {:workflow/id wf-id
+                                               :agent/id :reviewer
+                                               :chunk/delta "working"})
                                           {:event/timestamp t1}))
                   (acc/apply-event (merge (ev :tool/completed
-                                             {:workflow/id wf-id
-                                              :agent/id :reviewer
-                                              :tool/id :read_file})
+                                              {:workflow/id wf-id
+                                               :agent/id :reviewer
+                                               :tool/id :read_file})
                                           {:event/timestamp t2})))]
     (is (= t2 (get-in table [:workflows wf-id :workflow-run/updated-at])))))
 
@@ -853,9 +853,9 @@
   (let [intervention-id (random-uuid)
         table (-> schema/empty-table
                   (acc/apply-event (intervention-requested-event intervention-id
-                                                                :pause
-                                                                :workflow
-                                                                (random-uuid)))
+                                                                 :pause
+                                                                 :workflow
+                                                                 (random-uuid)))
                   (acc/apply-event (intervention-state-changed-event
                                     intervention-id
                                     :applied

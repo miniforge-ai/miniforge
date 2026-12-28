@@ -39,9 +39,9 @@
   [buf model theme [cols rows]]
   (if (not= :normal (:mode model))
     (let [cmd-bar (layout/text [cols 1] (:command-buf model)
-                    {:fg (get theme :command-fg :white)
-                     :bg (get theme :command-bg :default)
-                     :bold? true})]
+                               {:fg (get theme :command-fg :white)
+                                :bg (get theme :command-bg :default)
+                                :bold? true})]
       (layout/blit buf cmd-bar 0 (dec rows)))
     buf))
 
@@ -58,24 +58,24 @@
           popup-h (+ 2 (count visible))
           y-off (max 0 (- rows 1 popup-h))
           popup (layout/box [popup-w popup-h]
-                  {:border :single
-                   :fg (get theme :border-focus (get theme :border :default))
-                   :content-fn
-                   (fn [[ic ir]]
-                     (reduce
-                       (fn [b [i item]]
-                         (let [selected? (= i idx)
-                               label (subs item 0 (min (count item) ic))]
-                           (layout/buf-put-string b 1 i label
-                             {:fg (if selected?
-                                    (get theme :selected-fg :white)
-                                    (get theme :fg :default))
-                              :bg (if selected?
-                                    (get theme :selected-bg :blue)
-                                    :default)
-                              :bold? selected?})))
-                       (layout/make-buffer [ic ir])
-                       (map-indexed vector visible)))})]
+                            {:border :single
+                             :fg (get theme :border-focus (get theme :border :default))
+                             :content-fn
+                             (fn [[ic ir]]
+                               (reduce
+                                (fn [b [i item]]
+                                  (let [selected? (= i idx)
+                                        label (subs item 0 (min (count item) ic))]
+                                    (layout/buf-put-string b 1 i label
+                                                           {:fg (if selected?
+                                                                  (get theme :selected-fg :white)
+                                                                  (get theme :fg :default))
+                                                            :bg (if selected?
+                                                                  (get theme :selected-bg :blue)
+                                                                  :default)
+                                                            :bold? selected?})))
+                                (layout/make-buffer [ic ir])
+                                (map-indexed vector visible)))})]
       (layout/blit buf popup 0 y-off))
     buf))
 
@@ -121,27 +121,27 @@
           y-off (max 0 (quot (- rows box-h) 2))
           content-h (- box-h 2) ;; inside borders
           overlay (layout/box [box-w box-h]
-                    {:title (str " " (name action) " ")
-                     :border :single
-                     :fg palette/status-warning
-                     :content-fn
-                     (fn [[ic _ir]]
-                       (let [cbuf (layout/make-buffer [ic content-h])
-                             cbuf (layout/buf-put-string cbuf 1 0 header
-                                    {:fg :default :bg :default :bold? true})
-                             cbuf (reduce (fn [b [i lbl]]
-                                            (layout/buf-put-string b 1 (inc i) lbl
-                                              {:fg :default :bg :default :bold? false}))
-                                          cbuf
-                                          (map-indexed vector shown))
-                             trunc-row (inc (count shown))
-                             cbuf (if truncated?
-                                    (layout/buf-put-string cbuf 1 trunc-row
-                                      (str "  ... and " (- (count id-list) max-show) " more")
-                                      {:fg :default :bg :default :bold? false})
-                                    cbuf)
-                             hint-row (dec content-h)]
-                         (layout/buf-put-string cbuf 1 hint-row hint
-                           {:fg :default :bg :default :bold? false})))})]
+                              {:title (str " " (name action) " ")
+                               :border :single
+                               :fg palette/status-warning
+                               :content-fn
+                               (fn [[ic _ir]]
+                                 (let [cbuf (layout/make-buffer [ic content-h])
+                                       cbuf (layout/buf-put-string cbuf 1 0 header
+                                                                   {:fg :default :bg :default :bold? true})
+                                       cbuf (reduce (fn [b [i lbl]]
+                                                      (layout/buf-put-string b 1 (inc i) lbl
+                                                                             {:fg :default :bg :default :bold? false}))
+                                                    cbuf
+                                                    (map-indexed vector shown))
+                                       trunc-row (inc (count shown))
+                                       cbuf (if truncated?
+                                              (layout/buf-put-string cbuf 1 trunc-row
+                                                                     (str "  ... and " (- (count id-list) max-show) " more")
+                                                                     {:fg :default :bg :default :bold? false})
+                                              cbuf)
+                                       hint-row (dec content-h)]
+                                   (layout/buf-put-string cbuf 1 hint-row hint
+                                                          {:fg :default :bg :default :bold? false})))})]
       (layout/blit buf overlay x-off y-off))
     buf))

@@ -73,7 +73,7 @@
    Returns: Map of filter-id -> {value count}"
   [items pane]
   (let [applicable-specs (filter #(contains? (:filter/applicable-to %) pane)
-                                (specs/get-filter-specs))]
+                                 (specs/get-filter-specs))]
     (into {}
           (map (fn [spec]
                  [(:filter/id spec)

@@ -34,11 +34,11 @@
 (def ^{:stratum 1} Expectation
   [:and
    (mu/merge CountFields
-     [:map {:closed true}
-      [:replica/target target/Target]
-      [:replica/template-hash opsv/PolicyHash]
-      [:replica/node-pools [:vector {:min 1} fingerprint/Text]]
-      [:replica/image-digests fingerprint/Images]])
+             [:map {:closed true}
+              [:replica/target target/Target]
+              [:replica/template-hash opsv/PolicyHash]
+              [:replica/node-pools [:vector {:min 1} fingerprint/Text]]
+              [:replica/image-digests fingerprint/Images]])
    [:fn ordered-count-bounds?]])
 
 ;------------------------------------------------------------------------------ Layer 2

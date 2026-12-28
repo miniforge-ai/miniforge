@@ -28,7 +28,7 @@
    Every check states the violation it found rather than returning a
    bare false: `delegate` reports which axis was widened, so a refused
    delegation is diagnosable."
-   (:require
+  (:require
    [ai.miniforge.execution-grant.messages :as msg]
    [ai.miniforge.execution-grant.schema :as schema]
    [ai.miniforge.execution-grant.temporal :as temporal]))

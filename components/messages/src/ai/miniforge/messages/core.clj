@@ -77,8 +77,8 @@
   (let [[before _] (swap-vals! warned-keys conj k)]
     (when-not (contains? before k)
       (binding [*out* *err*]
-      (println (str "WARN messages: no catalog entry for " k
-                    " -- rendering the key name; check the catalog resource is on the classpath"))))))
+        (println (str "WARN messages: no catalog entry for " k
+                      " -- rendering the key name; check the catalog resource is on the classpath"))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

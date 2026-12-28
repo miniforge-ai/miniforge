@@ -21,7 +21,7 @@
                      (get (:execution/workflow ctx) :workflow/tier :standard))
         links (linkage/links ctx)]
     (cond-> (assoc base :evidence-bundle/id id :evidence/policy-checks []
-                       :evidence/outcome {:outcome/success true :outcome/tier tier})
+                   :evidence/outcome {:outcome/success true :outcome/tier tier})
       links (assoc :evidence/event-links links))))
 
 (comment

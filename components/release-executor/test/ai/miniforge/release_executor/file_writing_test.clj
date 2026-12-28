@@ -57,7 +57,7 @@
   "Create a temporary directory for testing."
   []
   (let [temp-dir (io/file (System/getProperty "java.io.tmpdir")
-                           (str "release-test-" (random-uuid)))]
+                          (str "release-test-" (random-uuid)))]
     (.mkdirs temp-dir)
     (.getPath temp-dir)))
 

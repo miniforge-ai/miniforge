@@ -32,7 +32,7 @@
 
 (defn ^{:stratum 2} admit! [fence]
   (let [[before _] (swap-vals! (state fence)
-                              #(if (:stopped? %) % (update % :in-flight inc)))]
+                               #(if (:stopped? %) % (update % :in-flight inc)))]
     (not (:stopped? before))))
 
 (defn ^{:stratum 2} release! [fence]

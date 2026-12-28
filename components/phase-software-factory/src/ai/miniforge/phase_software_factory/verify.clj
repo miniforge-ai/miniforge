@@ -309,8 +309,8 @@
                                   :rate-limited?       rate-limited?
                                   :check-unfinished?   (some? unfinished-reason)})
         termination (phase-terminal/derive-termination-reason
-                      result {:stalled?      timeout?
-                              :rate-limited? rate-limited?})
+                     result {:stalled?      timeout?
+                             :rate-limited? rate-limited?})
         updated-ctx (-> ctx
                         (assoc-in [:phase :ended-at] end-time)
                         (assoc-in [:phase :duration-ms] duration-ms)
@@ -345,10 +345,10 @@
     ;; honest: no codex board addresses a failing-verify loop yet.
     (gap-wiring/record-phase-misses! next-ctx :verify)
     (phase/emit-phase-milestone! next-ctx :verify
-      (merge {:outcome     (phase/outcome result (= :completed phase-status))
-              :duration-ms duration-ms
-              :tokens      (get metrics :tokens 0)}
-             termination))
+                                 (merge {:outcome     (phase/outcome result (= :completed phase-status))
+                                         :duration-ms duration-ms
+                                         :tokens      (get metrics :tokens 0)}
+                                        termination))
     next-ctx))
 
 (defn ^{:stratum 1} run-tests!
@@ -378,8 +378,8 @@
       ;; deadline; process/shell only returns after the child exits and
       ;; would block here indefinitely on a hung test command.
       (let [proc     (process/process
-                       {:dir (str worktree-path) :continue true}
-                       "sh" "-c" cmd)
+                      {:dir (str worktree-path) :continue true}
+                      "sh" "-c" cmd)
             stop!    (partial destroy-process-tree! (:proc proc))
             drains   [(subprocess/drain-stream (:out proc) {:on-overflow stop!})
                       (subprocess/drain-stream (:err proc) {:on-overflow stop!})]
@@ -405,8 +405,8 @@
               (when (= ::timeout (deref done-fut 5000 ::timeout))
                 (future-cancel done-fut))
               (assoc (test-error-result
-                       (messages/t :verify/timed-out
-                                   {:timeout-ms timeout-ms :test-cmd cmd}))
+                      (messages/t :verify/timed-out
+                                  {:timeout-ms timeout-ms :test-cmd cmd}))
                      :timed-out? true)))
           (catch InterruptedException _
             ;; The phase thread was interrupted mid-run. Kill the test
@@ -418,7 +418,7 @@
             (future-cancel done-fut)
             (.interrupt (Thread/currentThread))
             (assoc (test-error-result
-                     (messages/t :verify/interrupted {:test-cmd cmd}))
+                    (messages/t :verify/interrupted {:test-cmd cmd}))
                    :interrupted? true))))
       (catch Exception e
         (test-error-result (.getMessage e))))))
@@ -531,7 +531,7 @@
                              :test-cmd test-cmd
                              :timeout-ms timeout-ms))
         test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
-                                         (partial unless-run-stopped ctx run-tests))
+                       (partial unless-run-stopped ctx run-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.
@@ -544,8 +544,8 @@
         ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
         fail-count (if (:uncounted-error? test-results) 0 (+ raw-fails raw-errors))
         metrics    (cond-> (phase/test-metrics pass-count
-                                                fail-count
-                                                (get test-results :output ""))
+                                               fail-count
+                                               (get test-results :output ""))
                      ;; Packages that passed without a count of their tests.
                      (:package-count test-results)
                      (assoc :package-count (:package-count test-results))

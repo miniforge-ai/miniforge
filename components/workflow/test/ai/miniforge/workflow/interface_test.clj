@@ -61,10 +61,10 @@
 
       ;; Advance with success
       (let [new-state (wf/advance workflow workflow-id
-                                   {:success? true
-                                    :artifacts [{:type :plan :content "plan"}]
-                                    :errors []
-                                    :metrics {:tokens 100}})]
+                                  {:success? true
+                                   :artifacts [{:type :plan :content "plan"}]
+                                   :errors []
+                                   :metrics {:tokens 100}})]
         (is (= :plan (:workflow/phase new-state)))
         (is (= 1 (count (:workflow/artifacts new-state))))))))
 

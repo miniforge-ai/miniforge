@@ -211,8 +211,8 @@
 
   ;; Register an agent
   (def agent (register-agent! reg {:agent/vendor :claude-code
-                                    :agent/external-id "session-123"
-                                    :agent/name "PR Review Agent"}))
+                                   :agent/external-id "session-123"
+                                   :agent/name "PR Review Agent"}))
 
   ;; Agent sends heartbeat with status
   (record-heartbeat! reg (:agent/id agent) {:status :running :task "Reviewing PR #42"})

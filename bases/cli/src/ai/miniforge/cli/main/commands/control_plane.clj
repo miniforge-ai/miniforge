@@ -141,7 +141,7 @@
                                        {:status status-str
                                         :name   (get a :agent/name (messages/t :cp/unnamed-agent))
                                         :vendor (get a :agent/vendor fallback)}))))))
-            (println))))))
+          (println))))))
 
 (defn ^{:stratum 2} decisions-cmd
   "Show pending decisions."
