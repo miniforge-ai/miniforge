@@ -42,7 +42,7 @@
     (or (= delivered (reduce + (vals counts)))
         (and (= :allow-partial policy) (pos? delivered)))))
 
-(defn- ^{:stratum 0} unfinished?
+(defn ^{:stratum 0} unfinished?
   "Whether no stage finished with the record: one that had it failed, or
    one that was due it did not start. In a run whose stages all completed,
    only a recovery has such a record, kept from the run it recovers."
