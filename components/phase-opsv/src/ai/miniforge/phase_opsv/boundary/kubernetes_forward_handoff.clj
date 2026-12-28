@@ -10,12 +10,15 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} unconfirmed! [fatal reason]
+(defn- ^{:stratum 0} unconfirmed!
+  "Return true only when the deferred fatal error owns this diagnostic."
+  [fatal reason]
   (when-let [error @fatal]
     (let [message (case reason
                     :opsv/audit-failure :effect/audit-unconfirmed
                     :grant/revocation-failure :effect/revocation-unconfirmed)]
-      (.addSuppressed ^Throwable error (ex-info (msg/ts message) {reason :unconfirmed})))))
+      (.addSuppressed ^Throwable error (ex-info (msg/ts message) {reason :unconfirmed}))
+      true)))
 
 (defn- ^{:stratum 0} account! [operation runtime input fatal]
   (try+ (execution/execute-forward! operation runtime input)

@@ -89,16 +89,9 @@
     (is (= [:proposed :committing :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
-(defn- ^{:stratum 0} check-creation! [interruption fixture]
-  (let [id (get-in fixture [:input :load :limits :effect/id])
-        [suppressed current] (permit/submitted! phase/execute-kubernetes-load-creation! creation/posts id interruption fixture)]
+(defn- ^{:stratum 0} confirmed! [execute! mutations path interruption fixture]
+  (let [[suppressed current] (permit/submitted! execute! mutations (get-in fixture path) interruption fixture)]
     (is (= (if interruption [interruption] []) suppressed))
-    (is (some? (:grant/revoked-at current)))))
-
-(defn- ^{:stratum 0} check-replica! [fixture]
-  (let [id (get-in fixture [:request :effect/id])
-        [suppressed current] (permit/submitted! phase/execute-kubernetes-replica-trial! trial/mutations id nil fixture)]
-    (is (empty? suppressed))
     (is (some? (:grant/revoked-at current)))))
 
 (defn- ^{:stratum 0} revoke! [mode attempts failure original & args]
@@ -120,17 +113,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} failed-revocation! [mode audit? fixture]
+(def ^{:stratum 1} ^:private check-creation!
+  (partial confirmed! phase/execute-kubernetes-load-creation! creation/posts [:input :load :limits :effect/id]))
+
+(defn- ^{:stratum 1} failed-revocation! [mode audit fixture]
   (let [id (get-in fixture [:input :load :limits :effect/id])
         failure (anomaly/anomaly :unavailable "private message" {:private "provider data"})
-        submit! (partial permit/submitted! phase/execute-kubernetes-load-creation! creation/posts id (when audit? failure))
+        audit? (= :return audit)
+        interrupted (when (= :interrupt audit) (InterruptedException.))
+        submit! (partial permit/submitted! phase/execute-kubernetes-load-creation! creation/posts id (if audit? failure interrupted))
         attempts (atom 0)
         revoke (partial revoke! mode attempts failure grant/revoke-stored!)
-        [suppressed current] (with-redefs [grant/revoke-stored! revoke] (submit! fixture))
+        [errors current] (with-redefs [grant/revoke-stored! revoke] (submit! fixture))
+        suppressed (if interrupted (pop errors) errors)
         revoked? (= :retry-success mode)
         keys (cond-> [] audit? (conj :opsv/audit-failure) (not revoked?) (conj :grant/revocation-failure))]
     (is (some? (:grant/id current)))
     (is (= revoked? (some? (:grant/revoked-at current))))
+    (when interrupted
+      (is (identical? interrupted (peek errors)))
+      (is (empty? (.getSuppressed interrupted))))
     (is (= (if (= :return mode) 1 2) @attempts))
     (is (= (mapv #(hash-map % :unconfirmed) keys) (mapv ex-data suppressed)))
     (when audit? (is (= (msg/ts :effect/audit-unconfirmed) (some-> suppressed first ex-message))))
@@ -174,14 +176,8 @@
 (deftest ^{:stratum 1} test-fatal-release-after-known-non-submission-escapes
   (creation/with-creatable not-submitted!))
 
-(deftest ^{:stratum 1} test-fatal-release-escapes-after-disposal-audit-and-revocation
-  (creation/with-creatable (partial check-creation! nil)))
-
-(deftest ^{:stratum 1} test-interrupted-audit-cannot-mask-fatal-release
-  (creation/with-creatable (partial check-creation! (InterruptedException.))))
-
 (deftest ^{:stratum 1} test-fatal-release-after-replica-patch
-  (trial/with-executable check-replica!))
+  (trial/with-executable (partial confirmed! phase/execute-kubernetes-replica-trial! trial/mutations [:request :effect/id] nil)))
 
 (defn- ^{:stratum 1} interrupted! [stage states posts {:keys [host/runtime] :as fixture}]
   (let [[[result calls] restored?] (capture-stage! stage fixture)
@@ -197,9 +193,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-fatal-release-escapes-after-disposal-audit-and-revocation
+  (creation/with-creatable (partial check-creation! nil)))
+
+(deftest ^{:stratum 2} test-interrupted-audit-cannot-mask-fatal-release
+  (creation/with-creatable (partial check-creation! (InterruptedException.))))
+
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
-  (doseq [mode [:return :retry-throw :retry-return :retry-success] audit? [false true]]
-    (creation/with-creatable (partial failed-revocation! mode audit?))))
+  (doseq [mode [:return :retry-throw :retry-return :retry-success] audit [nil :return]]
+    (creation/with-creatable (partial failed-revocation! mode audit)))
+  (creation/with-creatable (partial failed-revocation! :return :interrupt)))
 
 (deftest ^{:stratum 2} test-expired-start-stays-unsubmitted-when-permit-release-fails
   (creation/with-creatable expired-start!))

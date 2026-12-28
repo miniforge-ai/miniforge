@@ -21,10 +21,10 @@
     (state/close-forward! (state/record (:control runtime)))))
 
 (defn- ^{:stratum 0} revoke! [runtime issued now unconfirmed!]
-  (try+
-    (let [revoked (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)]
-      (when (anomaly/anomaly? revoked) (throw+ revoked)))
-    (catch Object _ (unconfirmed! :grant/revocation-failure) (throw+))))
+  (let [revoked (try+ (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)
+                      (catch Object _ (unconfirmed! :grant/revocation-failure) (throw+)))]
+    (when (and (anomaly/anomaly? revoked) (not (unconfirmed! :grant/revocation-failure)))
+      (throw+ revoked))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

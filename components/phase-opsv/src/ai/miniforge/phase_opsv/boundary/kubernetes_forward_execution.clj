@@ -26,7 +26,7 @@
   (anomaly/let-ok [issued ((:issue kind) runtime prepared now)]
     (let [transact! (partial transaction/execute! kind runtime prepared input issued now)
           execute! (if-let [track (:track-transaction kind)] (partial track runtime transact!) transact!)]
-      (result/complete! runtime input issued now execute! (get kind :unconfirmed! identity)))))
+      (result/complete! runtime input issued now execute! (get kind :unconfirmed! (constantly false))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
