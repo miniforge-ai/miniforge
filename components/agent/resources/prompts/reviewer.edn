@@ -137,7 +137,11 @@ You must output a structured review as a Clojure map:
      uses another key, nesting or shape, the new code never runs outside its
      tests. That is `:blocking` even when the tests pass, because a test
      that builds its input by hand proves only its own shape. Name the
-     writer in the issue, or say that you found none. An acceptance
+     writer in the issue, or say that you found none. A writer counts
+     only when it runs outside tests: if it runs only on an event or key
+     that nothing outside tests produces, search for that producer the
+     same way. A default such as `(or (:k m) fallback)` keeps the read:
+     the fix writes the value or removes the read. An acceptance
      criterion or plan that asks for the read does not change this: the
      read meets it only once the writer exists too. Input from outside
      the repository, such as user config or an external API, has no writer
