@@ -35,8 +35,9 @@ way; the prefix covers both forms, so the rule stays one check.
    holding an unresolved symbol, `lint/clj-staged` exits 3 and its output names `./--bad.clj`.
 2. `test-the-lint-gate-lints-a-file-named-like-an-option`: `lint/kondo-files` given `ok.clj` and `--bad.clj` exits 3
    and its output names `./--bad.clj`.
-3. Mutant: `path-arg` returning the name unchanged fails both tests (4 failures). Restored, `staged-test` passes: 8
-   tests, 27 assertions, 0 failures.
+3. Mutant: `path-arg` returning the name unchanged fails both tests (4 failures). Restored, `staged-test` passes: 9
+   tests, 30 assertions, 0 failures. That count is on the tree with main merged in; #3600 added one test to the same
+   file.
 4. End to end: in this checkout, `bb --config tasks/lint/bb.edn lint:kondo-files --zz-dash-check.clj`, the gate's
    command, exits 3 on a file of that name holding an unresolved symbol, and 0 without this change.
 5. clj-kondo: 0 errors, 0 warnings on both changed files.
