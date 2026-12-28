@@ -179,7 +179,8 @@ On main 7d81a24c64 with this PR's changes, in one JVM, with git 2.48.1:
    `tree-sha` received two arguments, because `tree-sha`'s one-argument form called its two-argument form through
    the var. Changes item 2.9 is the fix; main's test is unchanged.
 6. For each of the four commits, on main's files in a scratch repository: clj-kondo, stratum-lint and the cljfmt
-   check find nothing, and the reportable lines are 117, 176, 181 and 170. The PR is 597.
+   check find nothing. The pre-commit hook passed on each and counted 117, 158, 179 and 165 reportable lines.
+   `bb pr-budget` counts 597.
 
 ## Deployment Plan
 
