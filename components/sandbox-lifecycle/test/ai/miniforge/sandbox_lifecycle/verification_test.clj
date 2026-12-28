@@ -75,6 +75,19 @@
     (is (= {:ledger/revision 6} (submit! :observe proof)))
     (is (anomaly/anomaly? (submit! :observe (assoc proof :verifier (random-uuid)))))))
 
+(def ^{:private true :stratum 0} small-reply
+  "The smallest supported response budget forces the history onto multiple pages."
+  1024)
+
+(defn- ^{:stratum 0} encode [data]
+  (.getBytes ^String (json/generate-string data) "UTF-8"))
+
+(defn- ^{:stratum 0} single-event [encode-body view event]
+  (let [position (get event "position")
+        previous (when (> position 1) (str "after" (dec position)))
+        token (if (= position (:position view)) (:cursor view) (str "after" position))]
+    {:cursor previous :body (encode-body {:events [event] :nextCursor token})}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} only-the-observed-result-can-complete-this-create
@@ -130,12 +143,32 @@
         (is (anomaly/anomaly? (verification/record! ports facts attempt receipt :begin nil now)))
         (is (= 4 (:position (op/read! ports context :snapshot (constantly true)))))))))
 
-(deftest ^{:stratum 1} bind-a-ready-snapshot-to-the-entire-operation
+(defn- ^{:stratum 1} check-pages [{:keys [tenant operation]} view {:keys [events] :as page}]
+  (let [check (partial verification/confirmed? tenant operation small-reply (encode view))
+        frames (mapv (partial single-event encode view) events)
+        replace-body #(assoc-in frames [%1 :body] (encode %2))
+        repeat-id (assoc (second events) "eventId" (get (first events) "eventId"))]
+    (is (not (check (encode page))))
+    (is (check frames))
+    (doseq [bad [nil [] (pop frames) (subvec frames 1) (conj frames (peek frames))
+                 (assoc frames 1 (first frames)) (assoc-in frames [3 :cursor] "wrong")
+                 (update frames 0 dissoc :cursor) (assoc-in frames [0 :cursor] "foreign")
+                 (assoc-in frames [0 :extra] true) (assoc-in frames [4 :body] (byte-array (inc small-reply)))
+                 (replace-body 1 {:events [] :nextCursor "after2"})
+                 (replace-body 1 {:events [repeat-id] :nextCursor "after2"})
+                 (replace-body 2 {:events [(first events)] :nextCursor "after3"})
+                 (replace-body 6 {:events [(peek events)] :nextCursor "stale"})
+                 (-> (replace-body 1 {:events [(second events)] :nextCursor "after1"})
+                     (assoc-in [2 :cursor] "after1"))]]
+      (is (not (check bad))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} bind-a-ready-snapshot-to-the-entire-operation
   (with-store
     (fn [ports]
       (let [{:keys [facts attempt receipt now proof] :as trial} (example (:stream context) :passed)
             read! #(op/read! ports context % (constantly true))
-            encode #(.getBytes ^String (json/generate-string %) "UTF-8")
             matches? #(verification/confirmed? (:tenant facts) (:operation facts) 8192 (encode %1) (encode %2))]
         (provision! ports trial)
         (checkpoint! ports trial)
@@ -144,6 +177,7 @@
           (let [view (read! :snapshot)
                 page (read! {:cursor nil})]
             (is (matches? view page))
+            (check-pages facts view page)
             (doseq [bad [pending (assoc view :environmentId (str (random-uuid)))
                          (assoc view :position 6) (assoc view :operationRevision 7)
                          (assoc view :cursor "other") (assoc view :action "reset")]]
