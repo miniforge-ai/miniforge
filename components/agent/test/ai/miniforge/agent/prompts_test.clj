@@ -106,6 +106,14 @@
   "Releaser text leaving the changed-files list to the release executor."
   #"Do not add a `## Files Changed` section: the release executor appends\s+the list of changed files from every code artifact")
 
+(def ^{:stratum 0} first-example-pr-description
+  "The PR description of a prompt's first release-artifact example."
+  #"(?s):release/pr-description \"(.*?)\"\s*\n\s*:release/files-summary")
+
+(def ^{:stratum 0} markdown-heading
+  "A `## <heading>` line, capturing the heading text."
+  #"(?m)^##\s+(.+?)\s*$")
+
 (def ^{:stratum 0} blocker-overrides-approval
   "Reviewer text saying that an approval listing a blocking issue
    requests changes."
@@ -244,3 +252,12 @@
     (let [system (:prompt/system (prompts/load-prompt-data :releaser))]
       (is (nil? (re-find files-changed-template-heading system)))
       (is (re-find files-list-left-to-executor system)))))
+
+(deftest ^{:stratum 1} test-releaser-example-description-has-the-required-sections
+  (testing "given the releaser prompt's output-format example → its PR description has Summary, Why and Test plan, in that order"
+    (let [system (:prompt/system (prompts/load-prompt-data :releaser))]
+      (is (= ["Summary" "Why" "Test plan"]
+             (some->> (re-find first-example-pr-description system)
+                      second
+                      (re-seq markdown-heading)
+                      (mapv second)))))))
