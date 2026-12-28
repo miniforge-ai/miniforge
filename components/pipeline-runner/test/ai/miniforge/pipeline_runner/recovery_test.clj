@@ -40,6 +40,10 @@
   "The same two, when the second makes a fragile check or transform throw."
   [{:id "a"} {:id "b" :boom? true}])
 
+(def ^{:stratum 0} ^:private all-delivered
+  "The deliveries of `records` once every accepted one is delivered."
+  {"a" {"Publish" :delivered} "b" {} "c" {"Publish" :delivered} "d" {"Publish" :delivered}})
+
 (def ^{:stratum 0} ^:private require-complete
   "What a pipeline declares to give its records ids. It then publishes only
    when it leaves none out: the policy when it names no other."
@@ -265,18 +269,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-only-open-deliveries-are-sent-again
-  (testing "one record delivered, one rejected, one failed and one unknown → only the failed one is sent, and the rest stand"
+  (testing "one record delivered, one rejected, one failed, one unknown → only the failed one is sent; the rest stand"
     (let [[finished given] (go-on @left-open allow-partial checked-stages records {})]
       (is (= [["c"]] given))
       (is (= :partial (:pipeline-run/status finished)))
       (is (= (:pipeline-run/id @left-open) (:pipeline-run/recovers finished)))
-      (is (= {"a" {"Publish" :delivered} "b" {} "c" {"Publish" :delivered} "d" {"Publish" :unknown}}
-             (column :record/deliveries finished)))
+      (is (= (assoc all-delivered "d" {"Publish" :unknown}) (column :record/deliveries finished)))
       (is (= (column :record/verdict @left-open) (column :record/verdict finished)))))
   (testing "a stage that says a repeat does no harm → the unknown one is sent too"
     (let [[finished given] (go-on @left-open allow-partial (publishing-as {:publish/repeatable? true}) records {})]
       (is (= [["c" "d"]] given))
-      (is (= {"Publish" :delivered} (get (column :record/deliveries finished) "d"))))))
+      (is (= all-delivered (column :record/deliveries finished))))))
 
 (deftest ^{:stratum 2} test-a-recovery-can-be-recovered
   (testing "the sink fails the same record again, then takes it → sent once each time, and the confirmed one never"
@@ -288,41 +291,38 @@
       (is (= :delivered (get-in (column :record/deliveries last) ["a" "Publish"]))))))
 
 (deftest ^{:stratum 2} test-earlier-deliveries-outlive-a-recovery-that-fails
-  (testing "the sink cannot be reached this time → the run fails, and what the earlier run delivered is still delivered"
+  (testing "the sink cannot be reached this time → the run fails, and what the earlier run delivered stays delivered"
     (let [finished (:pipeline-run (result-after @left-open allow-partial checked-stages records (unreachable-sink)))]
       (is (= :failed (:pipeline-run/status finished)))
       (is (= (column :record/deliveries @left-open) (column :record/deliveries finished))))))
 
 (deftest ^{:stratum 2} test-a-rejected-record-that-is-gone-is-still-accounted-for
   (testing "the source no longer returns the record a rule rejected → its outcome stays, and the run is :partial"
-    (let [read-now       (into [] (remove (comp #{"b"} :id)) records)
+    (let [read-now          (into [] (remove (comp #{"b"} :id)) records)
           [finished _given] (go-on @left-open allow-partial checked-stages read-now {})]
       (is (= :partial (:pipeline-run/status finished)))
       (is (= (column :record/verdict @left-open) (column :record/verdict finished)))))
   (testing "its only delivery was to a target that is now written again without it → no outcome"
-    (let [stages           (publishing-as {:publish-mode :overwrite})
+    (let [stages            (publishing-as {:publish-mode :overwrite})
           [finished _given] (go-on @left-open allow-partial stages (pop records) {})]
       (is (= #{"a" "b" "c"} (set (keys (column :record/verdict finished)))))))
   (testing "a rule on another branch had rejected it → the rejection stays, and the run is :partial"
-    (let [stages  [(stage "Ingest" :ingest {} [])
-                   (stage "Publish" :publish {:publish-mode :overwrite} ["Ingest"])
-                   (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])]
-          earlier (run allow-partial stages (take 2 records) (sink (atom []) {}))
-          [finished _given] (go-on earlier allow-partial stages (take 1 records) {})]
+    (let [stages            (side-checked {:publish-mode :overwrite})
+          earlier           (run allow-partial stages one-rejected (sink (atom []) {}))
+          [finished _given] (go-on earlier allow-partial stages [{:id "a"}] {})
+          last-outcome      (peek (:pipeline-run/record-outcomes finished))]
       (is (= :partial (:pipeline-run/status finished)))
-      (is (= ["b" :rejected {}] (-> (:pipeline-run/record-outcomes finished)
-                                    peek
-                                    ((juxt :record/id :record/verdict :record/deliveries))))))))
+      (is (= ["b" :rejected {}] ((juxt :record/id :record/verdict :record/deliveries) last-outcome))))))
 
 (deftest ^{:stratum 2} test-a-target-that-was-not-written-again-keeps-what-it-had
-  (testing "the stage overwrites its target but its sink cannot be reached → what the earlier run delivered is still there"
+  (testing "the stage overwrites its target but its sink cannot be reached → what the earlier run delivered stays"
     (let [stages   (publishing-as {:publish-mode :overwrite})
           finished (:pipeline-run (result-after @left-open allow-partial stages (pop records) (unreachable-sink)))]
       (is (= :failed (:pipeline-run/status finished)))
       (is (= (column :record/deliveries @left-open) (column :record/deliveries finished)))))
   (testing "a rejected record stops the stage before it calls its sink → the same"
-    (let [stages   (publishing-as {:publish-mode :overwrite})
-          finished (:pipeline-run (result-after @left-open {:pipeline/record-id :id} stages records (sink (atom []) {})))]
+    (let [stages       (publishing-as {:publish-mode :overwrite})
+          [finished _] (go-on @left-open require-complete stages records {})]
       (is (= :failed (:pipeline-run/status finished)))
       (is (= (column :record/deliveries @left-open) (column :record/deliveries finished))))))
 
@@ -337,44 +337,35 @@
     (let [stages           (publishing-as {:publish-mode :overwrite})
           [finished given] (go-on @left-open allow-partial stages records {})]
       (is (= [["a" "c" "d"]] given))
-      (is (= {:delivered 3} (frequencies (mapcat vals (vals (column :record/deliveries finished))))))))
-  (testing "the stage says nothing, but its sink writes a whole output each time → every accepted record is sent"
+      (is (= all-delivered (column :record/deliveries finished)))))
+  (testing "its sink, not the stage, says it writes a whole output each time → every accepted record is sent"
     (let [given  (atom [])
-          whole  (->WholeSink given)
-          result (result-after @left-open allow-partial checked-stages records whole)]
+          result (result-after @left-open allow-partial checked-stages records (->WholeSink given))]
       (is (= [["a" "c" "d"]] @given))
-      (is (= {:delivered 3}
-             (frequencies (mapcat vals (vals (column :record/deliveries (:pipeline-run result))))))))))
+      (is (= all-delivered (column :record/deliveries (:pipeline-run result)))))))
 
 (deftest ^{:stratum 2} test-datasets-hold-only-what-is-due
   (testing "a sink that reads :publish/datasets → its dataset has only the records it is asked to write"
-    (let [seen    (atom nil)
-          reading (reify
-                    conn/Connector
-                    (connect [_ _config _auth] {:connection/handle :sink :connector/status :connected})
-                    (close [_ _handle] {:connector/status :closed})
-                    conn/SinkConnector
-                    (publish [_ _handle _schema-name records {:publish/keys [record-ids datasets]}]
-                      (reset! seen [records datasets])
-                      (conn/acknowledge-all record-ids)))]
-      (result-after @left-open allow-partial checked-stages records reading)
+    (let [seen (atom nil)]
+      (result-after @left-open allow-partial checked-stages records (->ReadingSink seen))
       (is (= [[{:id "c"}] {"Check" [{:id "c"}]}] @seen)))))
 
 (deftest ^{:stratum 2} test-a-run-that-cannot-be-recovered-is-refused
-  (let [damaged (fn [f] (update @left-open :pipeline-run/record-outcomes f))]
-    (doseq [[label earlier declared] [["another pipeline" (assoc @left-open :pipeline-run/pipeline-id (random-uuid)) allow-partial]
-                                      ["another version" @left-open (assoc allow-partial :pipeline/version "2.0.0")]
-                                      ["no record id" @left-open {}]
-                                      ["no outcomes" (dissoc @left-open :pipeline-run/record-outcomes) allow-partial]
-                                      ["an empty list of outcomes" (damaged (constantly [])) allow-partial]
-                                      ["outcomes that are no list" (damaged (constantly 42)) allow-partial]
-                                      ["an outcome that says nothing" (damaged (constantly [{}])) allow-partial]
-                                      ["an outcome that is no map" (damaged (constantly ["a"])) allow-partial]
-                                      ["two outcomes for a record" (damaged #(conj % (first %))) allow-partial]
-                                      ["a rejection that names no stage"
-                                       (damaged #(update % 1 dissoc :rule/stages)) allow-partial]
-                                      ["a delivery state that does not exist"
-                                       (damaged #(assoc-in % [0 :record/deliveries "Publish"] :sent)) allow-partial]]]
+  (let [damaged (fn [f] (update @left-open :pipeline-run/record-outcomes f))
+        another (assoc @left-open :pipeline-run/pipeline-id (random-uuid))]
+    (doseq [[label earlier declared]
+            [["another pipeline" another allow-partial]
+             ["another version" @left-open (assoc allow-partial :pipeline/version "2.0.0")]
+             ["no record id" @left-open {}]
+             ["no outcomes" (dissoc @left-open :pipeline-run/record-outcomes) allow-partial]
+             ["an empty list of outcomes" (damaged (constantly [])) allow-partial]
+             ["outcomes that are no list" (damaged (constantly :none)) allow-partial]
+             ["an outcome that says nothing" (damaged (constantly [{}])) allow-partial]
+             ["an outcome that is no map" (damaged (constantly ["a"])) allow-partial]
+             ["two outcomes for a record" (damaged #(conj % (first %))) allow-partial]
+             ["a rejection that names no stage" (damaged #(update % 1 dissoc :rule/stages)) allow-partial]
+             ["a delivery state that does not exist"
+              (damaged #(assoc-in % [0 :record/deliveries "Publish"] :sent)) allow-partial]]]
       (testing (str label " → refused before any stage, so no run")
         (let [given  (atom [])
               result (result-after earlier declared checked-stages records (sink given {}))]
