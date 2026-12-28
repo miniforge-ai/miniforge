@@ -1402,6 +1402,39 @@
     (.interrupt caller)
     (deref caught body-start-wait-ms [:no-result false])))
 
+(defn- ^{:stratum 1} interrupted-as-the-body-returns
+  "Run `with-acquisition-timeout` on a thread of its own with a body that
+   interrupts that thread, waits until it has taken the interrupt or the
+   body is cancelled, and returns RESULT. Returns {:got [:returned value]
+   or [:interrupted flag-set?], :abandoned every value abandon! was given,
+   :cancelled? true when the caller cancelled the body (it changed the
+   state first)}."
+  [result]
+  (let [caller-of (promise)
+        got       (promise)
+        abandoned (promise)
+        given     (atom [])
+        cancels   (atom 0)
+        cancel    future-cancel
+        body      (fn []
+                    (let [^Thread caller @caller-of
+                          until (+ (System/nanoTime) (* body-start-wait-ms 1000000))]
+                      (.interrupt caller)
+                      (while (and (.isInterrupted caller) (not (.isInterrupted (Thread/currentThread)))
+                                  (< (System/nanoTime) until)))
+                      result))
+        abandon!  (fn [r] (swap! given conj r) (deliver abandoned true))
+        caller    (Thread. (fn []
+                             (try+ (deliver got [:returned (oci-acq/with-acquisition-timeout 60000 body abandon!)])
+                                   (catch InterruptedException _
+                                     (deliver got [:interrupted (.isInterrupted (Thread/currentThread))])))))]
+    (with-redefs [future-cancel (fn [f] (swap! cancels inc) (cancel f))]
+      (deliver caller-of caller)
+      (.start caller)
+      (let [outcome (deref got body-start-wait-ms [:no-result])]
+        (when (= :interrupted (first outcome)) (deref abandoned body-start-wait-ms nil))
+        {:got outcome :abandoned @given :cancelled? (pos? @cancels)}))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-refused-token-fails-a-credentialed-command-before-it-runs
@@ -1498,12 +1531,22 @@
                          started
                          (fn []
                            (deliver started true)
-                           (try (Thread/sleep 5000) (catch InterruptedException _))
+                           (try+ (Thread/sleep 5000) (catch InterruptedException _))
                            late)
                          #(deliver abandoned %))]
       (is (instance? InterruptedException thrown))
       (is (true? flag))
-      (is (= late (deref abandoned 5000 :not-abandoned))))))
+      (is (= late (deref abandoned 5000 :not-abandoned)))))
+  (testing "given the caller interrupted as the body returns, 50 times → the result reaches exactly one of the
+            caller and abandon!, and a caller that got the InterruptedException has its flag set"
+    (let [late {:ok? true :data {:environment-id "raced"}}]
+      (dotimes [_ 50]
+        (let [{:keys [got abandoned] :as run} (interrupted-as-the-body-returns late)]
+          (is (case (first got)
+                :returned    (and (= late (second got)) (empty? abandoned))
+                :interrupted (and (true? (second got)) (= [late] abandoned))
+                false)
+              (pr-str run)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

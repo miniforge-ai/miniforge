@@ -32,7 +32,7 @@ on, and a result it returned was not handed to `abandon!`.
 | File | Change |
 |------|--------|
 | `runtime/oci_cli/acquisition.clj` | `with-acquisition-timeout` catches InterruptedException around its wait; the docstring says what an interrupt does. |
-| `oci_cli_test.clj` | New `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helper `interrupted-caller`. |
+| `oci_cli_test.clj` | New `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`. |
 
 ## Testing Plan
 
@@ -45,19 +45,30 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    InterruptedException with its flag set, the command returns exit 130
    well before 10 s, and that result reaches `abandon!`. A body that
    ignores the interrupt and returns an ok result later has that result
-   handed to `abandon!`.
+   handed to `abandon!`. A third block covers Overview item 2: 50 times,
+   the body interrupts the caller, waits until the caller has taken the
+   interrupt, and returns. Each time the result reaches exactly one of
+   the caller and `abandon!`, and a caller that got the
+   InterruptedException has its flag set.
 2. `oci-cli-test` and `oci-cli-security-gate-test`.
 3. Mutants, each run and restored in one JVM: the cancel dropped; the
-   state change dropped; the flag not set again.
+   state change dropped; the flag not set again; the hand-off to
+   `abandon!` dropped when the body returned first.
 4. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 ### Results
 
 `oci-cli-test` 81 and `oci-cli-security-gate-test` 37 ran 118 tests and
-495 assertions, with 0 failures and 0 errors. The new test takes 5 ms,
-warm best of three. Each of the three mutants failed the new test and
-was restored.
+545 assertions, with 0 failures and 0 errors. The new test takes 62 ms,
+warm best of three (274, 203 and 62 ms on a loaded host). In a separate
+run of 50 races, the body changed the state first 49 times, the branch
+of Overview item 2, and once the caller's wait returned the body's
+result with no InterruptedException. The caller changed the state first
+in none; the first two blocks cover that branch. Each mutant failed the
+new test and was restored: the cancel dropped, 3 failures; the state
+change dropped, 52; the flag not set again, 52; the hand-off dropped,
+48.
 
 ## Deployment Plan
 
