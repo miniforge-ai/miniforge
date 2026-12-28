@@ -582,8 +582,11 @@
                              worktree-path
                              :test-cmd test-cmd
                              :timeout-ms)
+                    ;; The command is inferred here, before the slot wait and
+                    ;; `unless-run-ended`'s deadline check, so a deadline that
+                    ;; passes while it is inferred starts no tests.
                     (partial run-tests! worktree-path
-                             :test-cmd test-cmd
+                             :test-cmd (or test-cmd (infer-test-command worktree-path))
                              :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
         test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])

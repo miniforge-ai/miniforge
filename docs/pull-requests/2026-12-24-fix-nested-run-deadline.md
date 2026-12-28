@@ -163,6 +163,8 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    the tests, and the wait for a timed-out process, by the deadline. A
    wait for the tests that the deadline cut below the timeout, and that
    ended, gives a `:deadline-passed?` result, not `:timed-out?`.
+   `enter-verify` infers the host test command before the slot wait, so
+   `unless-run-ended`'s deadline check comes after the inference.
 
 Its review of b8184f098f found one more, fixed here. `run-git` gave git
 the whole time left, and `run-bounded` then waited up to its 2 s grace
@@ -217,6 +219,15 @@ the later ones do. When the deadline is what stops the tests, the result
 is a `:deadline-passed?` one (`:verify/deadline-passed-running`), as
 verify's other deadline paths give, not a timeout of a `:timeout-ms` the
 tests never ran for.
+
+Its review of 4e396d5cac found the command inferred after the deadline
+check (thread 5071490072). `unless-run-ended` checked the deadline, and
+then `run-tests!` inferred the command and started the process, so a
+deadline that passed while the command was inferred still started the
+tests, which the zero-length wait then stopped. `enter-verify` now
+infers the host test command before the slot wait and that check, so a
+deadline that passes while it is inferred starts no tests. Between the
+check and the start of the process, nothing reads a file.
 8. `workflow/dag_merge_git.clj`: `*deadline-ms*`, bound by
    `dag-sub-workflow/merge-parents` from the run's time limit. With it
    bound, `run-git` runs git through `subprocess/run-bounded`, and not at
@@ -435,10 +446,25 @@ After the review of 6bac3ee1fc:
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+After the review of 4e396d5cac:
+
+1. `verify-test-run-slot-test`'s new
+   `test-a-deadline-that-passes-while-the-command-is-inferred-runs-no-tests`
+   gives verify a minute before the deadline and a command inference
+   that moves the clock on two minutes. Verify runs no tests and reports
+   `:verify/deadline-passed`. With no deadline, `run-tests!` gets the
+   inferred command. It takes under 3 ms.
+2. The mutant inferring the command in `run-tests!` again, after the
+   check, fails it, 3 failures. Restored, 0 failures.
+3. `verify-test-run-slot-test`, `verify-test`, `verify-interrupt-test`
+   and `verify-failure-modes-test` pass 3 runs of 3. clj-kondo: 0
+   errors, 0 warnings.
+
 ### Size
 
-This PR is 1021 reportable lines against main, over the 600-line
-budget. It was 990 before the review of 6bac3ee1fc, whose fix, its
+This PR is 1042 reportable lines against main, over the 600-line
+budget. It was 1021 before the review of 4e396d5cac, whose fix and its
+test add 21. It was 990 before the review of 6bac3ee1fc, whose fix, its
 deadline result and their tests add 31. It was 912 before the review of c723e4ebaa, whose four fixes
 and their tests add 78. It was 834 before the review of b8184f098f,
 whose fix and its tests added 78. It was 698 before the review of 0d3103b8bf, whose two
