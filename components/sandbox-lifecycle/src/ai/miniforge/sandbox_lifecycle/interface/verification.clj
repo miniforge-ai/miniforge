@@ -33,6 +33,10 @@
 (def ^{:private true :stratum 0} translate
   (messages/create-translator "config/sandbox-lifecycle/messages/system.edn" :sandbox-lifecycle/messages))
 
+(def ^{:stratum 0} create-length
+  "The final event position for the initial local create. Bound its replay to this many advancing pages."
+  confirmation/create-length)
+
 (defn ^{:stratum 0} confirmed?
   "Supply a bounded authenticated snapshot and history from the same authorized
    local session. Pass one page of bytes or a vector of {:cursor request-token
