@@ -30,35 +30,45 @@
 (defn ^{:stratum 0} url-parts
   "{:scheme :host :port :path} of `address`, as git reads it. An https://
    or ssh:// URL, or the scp-like [user@]host:path that git reaches by ssh,
-   has a lowercase :host and a numeric :port, or nil when it names none. A
-   file:// URL or a path has scheme \"file\" and a :path. Any other address
-   has only the :scheme it names: a remote helper's name before ::, or the
+   has a lowercase :host and a numeric :port, or nil when it names none.
+   An authority, which runs to the first / (to the : for scp-like), names
+   no host when it holds a ?, #, backslash, whitespace or control
+   character, nor a :// one with two @: no address needs them, and git,
+   curl and ssh do not read them alike (curl ends an authority at a ? or
+   #). A file://
+   URL or a path has scheme \"file\" and a :path. Any other address has
+   only the :scheme it names: a remote helper's name before ::, or the
    scheme before ://."
   [address]
   (if-let [[_ helper] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)::.*" address)]
     {:scheme (str/lower-case helper)}
     (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)://(.*)" address)]
       (let [scheme (str/lower-case scheme)
-            [_ host port path] (re-matches #"(?s)(?:[^@/]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)(?::(\d*))?(/.*)?" rest)]
+            [_ authority path] (re-matches #"(?s)([^/]*)(/.*)?" rest)
+            [_ host port] (when-not (re-find #"[?#\\\s\p{Cntrl}]" authority)
+                            (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
         (case scheme
           ("https" "ssh") (cond-> {:scheme scheme}
                             host (assoc :host (str/lower-case host) :port (some-> (not-empty port) parse-long)
                                         :path (or path "")))
           "file" {:scheme "file" :path rest}
           {:scheme scheme}))
-      (if-let [[_ host path] (re-matches #"(?s)(?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+):(.*)" address)]
-        {:scheme "ssh" :host (str/lower-case host) :port nil :path path}
+      (if-let [[_ authority host path] (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address)]
+        (cond-> {:scheme "ssh"}
+          (not (re-find #"[?#\\\s\p{Cntrl}]" authority)) (assoc :host (str/lower-case host) :port nil :path path))
         {:scheme "file" :path address}))))
 
 (defn ^{:stratum 0} repository
   "What two addresses' `url-parts` share when they are of one repository:
-   a file address's path without trailing slashes; else the host and the
+   a file address's path without trailing slashes; else the host, with a
+   port other than `ports` gives its transport ({scheme port}), and the
    path without leading or trailing slashes or a trailing .git. Nil when
    the parts have neither."
-  [{:keys [scheme host path]}]
+  [{:keys [scheme host port path]} ports]
   (cond
     (= "file" scheme) [:file (str/replace path #"(?<=.)/+\z" "")]
-    host [host (-> path (str/replace #"\A/+|/+\z" "") (str/replace #"\.git\z" ""))]))
+    host [(cond-> host (and port (not= port (get ports scheme))) (str ":" port))
+          (-> path (str/replace #"\A/+|/+\z" "") (str/replace #"\.git\z" ""))]))
 
 (defn ^{:stratum 0} rewrite-rules
   "The url rules of `listing` (`fix-helpers/parse-listing`) for `variable`,

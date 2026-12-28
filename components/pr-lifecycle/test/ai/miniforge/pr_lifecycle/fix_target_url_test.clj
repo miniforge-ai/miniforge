@@ -20,6 +20,7 @@
    parts of an address the fix loop compares."
   (:require
    [ai.miniforge.pr-lifecycle.fix-target-url :as sut]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,6 +29,10 @@
   "A local-scope listing entry of `key` = `value`."
   [key value]
   {:scope "local" :origin "file:.git/config" :key key :value value})
+
+(def ^{:stratum 0} ports
+  "The port of each transport, as the fix-target rules' defaults give them."
+  {"https" 443 "ssh" 22})
 
 (deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
   (testing "given https, ssh, scp-like, file, path, remote helper and other addresses → their transport, and for https, ssh and scp-like a lowercase host, the port and the path"
@@ -44,17 +49,31 @@
                              ["git+ssh://github.com/o/r" {:scheme "git+ssh"}]]]
       (is (= parts (sut/url-parts address)) address))))
 
-(deftest ^{:stratum 0} test-two-addresses-are-of-one-repository-when-host-and-path-match
+(deftest ^{:stratum 0} test-an-authority-git-and-curl-read-apart-names-no-host
+  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash, whitespace or control character, or a :// one with two @ → its transport and no host"
+    (doseq [address ["https://evil?@github.com/o/r" "https://evil#@github.com/o/r" "https://evil\\@github.com/o/r"
+                     "https://ev il@github.com/o/r" "https://evil\u0001@github.com/o/r" "https://a@b@github.com/o/r"
+                     "https://github.com?/o/r" "ssh://evil?@github.com/o/r" "evil?@github.com:o/r" "evil#x@github.com:o/r"]]
+      (is (= {:scheme (if (str/starts-with? address "https") "https" "ssh")} (sut/url-parts address)) address)))
+  (testing "given a percent-encoded ? in the user → the host after the @, as curl reads it"
+    (is (= "github.com" (:host (sut/url-parts "https://evil%3F@github.com/o/r"))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-two-addresses-are-of-one-repository-when-host-and-path-match
   (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path → another; file addresses compare paths; a helper's → nil"
-    (let [repo (comp sut/repository sut/url-parts)]
+    (let [repo #(sut/repository (sut/url-parts %) ports)]
       (is (= (repo "https://github.com/o/r") (repo "git@github.com:o/r.git") (repo "ssh://git@GITHUB.com/o/r/")))
       (is (not= (repo "https://github.com/o/r") (repo "https://github.com/o/r2")))
       (is (not= (repo "https://github.com/o/r") (repo "https://gitlab.com/o/r")))
       (is (= (repo "file:///srv/r") (repo "/srv/r/")))
       (is (not= (repo "/srv/r.git") (repo "/srv/r")))
-      (is (nil? (repo "ext::sh -c true"))))))
-
-;------------------------------------------------------------------------------ Layer 1
+      (is (nil? (repo "ext::sh -c true")))))
+  (testing "given the transport's own port named → the same repository; another port → another"
+    (let [repo #(sut/repository (sut/url-parts %) ports)]
+      (is (= (repo "https://github.com/o/r") (repo "https://github.com:443/o/r") (repo "ssh://git@github.com:22/o/r")))
+      (is (not= (repo "https://github.com/o/r") (repo "https://github.com:8443/o/r")))
+      (is (not= (repo "https://github.com/o/r") (repo "ssh://git@github.com:2222/o/r"))))))
 
 (deftest ^{:stratum 1} test-the-longest-prefix-rule-applies-and-the-first-base-wins-a-tie
   (testing "given insteadOf rules → the longest prefix's base; on a tie, the base whose first value came first; a dotted base; no prefix → the URL unchanged; a key without a value → ignored"

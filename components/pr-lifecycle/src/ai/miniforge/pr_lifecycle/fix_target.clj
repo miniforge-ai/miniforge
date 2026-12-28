@@ -80,20 +80,23 @@
   "The message key and params that say why `rules` refuse `address`,
    which `listing`'s url rules make of the PR repository's `url` for
    `direction` :fetch or :push, or nil: a transport other than the rules'
-   (or file, on the operator's protocol.file.allow), another repository or
-   none it can name, a port other than the transport's default, or an address the url rules
+   (or file, on the operator's protocol.file.allow), a port other than the
+   one the rules give the transport, no host (`fix-target-url/url-parts`),
+   another repository or none it can name, or an address the url rules
    would rewrite again, for a push by either rule."
   [rules listing url address direction]
   (let [{:keys [scheme host port] :as parts} (target-url/url-parts address)
-        repository (target-url/repository parts)
-        schemes (:fix-target/schemes rules)]
+        schemes (:fix-target/schemes rules)
+        repository (target-url/repository parts schemes)]
     (cond
       (not (or (contains? schemes scheme) (and (= "file" scheme) (file-allowed? listing))))
       [:fix/target-scheme {:scheme scheme}]
-      (or (nil? repository) (not= repository (target-url/repository (target-url/url-parts url))))
-      [:fix/target-elsewhere {:host (or host "this machine")}]
       (and port (not= port (get schemes scheme)))
       [:fix/target-port {:port port :scheme scheme :default (get schemes scheme)}]
+      (and (not= "file" scheme) (nil? host))
+      [:fix/target-no-host {}]
+      (or (nil? repository) (not= repository (target-url/repository (target-url/url-parts url) schemes)))
+      [:fix/target-elsewhere {:host (or host "this machine")}]
       (or (not= address (target-url/fetch-url listing address))
           (and (= :push direction) (not= address (target-url/push-url listing address))))
       [:fix/target-not-fixed {}])))

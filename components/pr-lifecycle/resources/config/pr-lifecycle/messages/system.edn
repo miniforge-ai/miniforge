@@ -240,6 +240,8 @@
   "the address uses the {scheme} transport; the fix loop uses https or ssh, or file when the operator's global or system config sets protocol.file.allow"
   :fix/target-elsewhere
   "the config's url rules give an address of another repository, on {host}"
+  :fix/target-no-host
+  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, or holds a ?, #, backslash, whitespace or control character"
   :fix/target-port
   "the address names port {port}, and the fix loop uses only {scheme}'s default port, {default}"
   :fix/target-not-fixed
