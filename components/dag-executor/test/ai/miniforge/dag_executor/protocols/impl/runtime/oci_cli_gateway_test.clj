@@ -57,6 +57,8 @@
 
 (defn- ^{:stratum 0} steps [calls] (mapv first @calls))
 
+(defn- ^{:stratum 0} empty-root? [root] (empty? (.list (java.io.File. ^String root))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-fake-runtime
@@ -182,6 +184,68 @@
             (testing (str "given " what " and a directory delete that throws → the acquire fails; its gateway released")
               (is (= :acquire-failed (fx/code (acquire! (assoc (executor) :session-root (delay root)) fx/governed))))
               (is (some #{:sidecar-release} (steps calls))))))
+        (delete root)))))
+
+(deftest ^{:stratum 2} test-a-failed-start-lists-no-capsule-and-retries-its-gateway-once
+  (let [delete session-files/delete-tree!
+        left   (fn [l] {:attempt (:attempt l) :sidecar "x-gateway"})]
+    (doseq [[what start! code released-at]
+            [["returns its failure"
+              (fn [l] (assoc-in (result/err :egress/gateway-start-failed "no") [:error :data :release-record] (left l)))
+              :egress/gateway-start-failed
+              #(get-in % [:error :data :model-gateway :evidence/model-gateway])]
+             ["throws"
+              (fn [l] (throw (doto (ex-info "interrupted" {}) (.addSuppressed (ex-info "no" {:release-record (left l)})))))
+              :acquire-failed
+              #(some :evidence/model-gateway (map :data (get-in % [:error :data :outcomes])))]]]
+      (let [root   (session-files/root!)
+            listed (atom 0)]
+        (with-fake-runtime {#'sidecar/start!                    (fn [_ l] (start! l))
+                            #'oci-ctr/remove-attempt-containers (fn [& _] (swap! listed inc) (result/ok {:released? false}))}
+          (fn [calls]
+            (let [ex (assoc (executor) :session-root (delay root))
+                  r  (acquire! ex fx/governed)]
+              (testing (str "given a start that " what " and left its record → its failure; its gateway released once,"
+                            " no capsule listed, the directory deleted")
+                (is (= code (fx/code r)))
+                (is (= [:build :sidecar-release] (steps calls)))
+                (is (= {:requests 0} (released-at r)) "the release's outcome stays with the failure")
+                (is (zero? @listed))
+                (is (empty? @(:gateways ex)))
+                (is (empty-root? root))))))
+        (delete root)))))
+
+(deftest ^{:stratum 2} test-a-throw-keeps-the-failure-it-replaced-and-the-gateways-release
+  (let [delete   session-files/delete-tree!
+        busy     (fn [_] (throw (java.io.IOException. "busy")))
+        released #(keep (fn [o] (get-in o [:data :evidence/model-gateway])) (get-in % [:error :data :outcomes]))
+        replaced #(keep (fn [o] (get-in o [:error :code])) (get-in % [:error :data :outcomes]))]
+    (doseq [[what overrides message failures]
+            [["a create that fails, then a directory delete that throws"
+              {#'oci-ctr/create-container (constantly (result/err :container-create-failed "no"))
+               #'session-files/delete-tree! busy}
+              "busy" [:container-create-failed]]
+             ["an attach that fails, then a directory delete that throws"
+              {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
+               #'session-files/delete-tree! busy}
+              "busy" [:egress/network-attach-failed]]
+             ["a create that throws, then a directory delete that throws"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'session-files/delete-tree! busy}
+              "env file" []]
+             ["an attach that throws"
+              {#'network/connect! (fn [& _] (throw (java.io.IOException. "attach")))}
+              "attach" []]]]
+      (let [root (session-files/root!)]
+        (with-fake-runtime overrides
+          (fn [_]
+            (let [r (acquire! (assoc (executor) :session-root (delay root)) fx/governed)]
+              (testing (str "given " what " → the first throw's message, with the gateway's release and the failure"
+                            " it replaced")
+                (is (= :acquire-failed (fx/code r)))
+                (is (= message (get-in r [:error :message])))
+                (is (= [{:requests 0}] (released r)))
+                (is (= failures (replaced r)))))))
         (delete root)))))
 
 (deftest ^{:stratum 2} test-a-launch-without-the-key-never-joins-a-record-left-under-its-name

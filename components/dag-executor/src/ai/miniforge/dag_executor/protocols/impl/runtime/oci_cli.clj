@@ -41,7 +41,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [default-acquisition-timeout-ms removing-unless-ok with-acquisition-timeout without-interrupt]]
+    :refer [attaching-on-throw cleaning-up! default-acquisition-timeout-ms removing-unless-ok
+            with-acquisition-timeout without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
             with-git-credentials workspace-exec-fn workspace-opts]]
@@ -163,24 +164,28 @@
                   ;; so a later acquire of this name can claim it. The
                   ;; model gateway's sidecar starts, and is recorded, before
                   ;; the capsule (§5.8.9), and is released after it.
-                  started (try+ (gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
-                                                        (gateway-acquire/image-wait-ms env-config))
-                                (catch Object _
-                                  (some-> session-dir session-files/delete-tree!)
-                                  (throw+)))
                   ;; Each rollback takes the capsule's removal, releases
                   ;; the gateway, then deletes the directory once the
                   ;; capsule is gone, so a directory that cannot be deleted
                   ;; never keeps the gateway. It returns the gateway's
-                  ;; outcome, which the failure it follows keeps.
+                  ;; outcome, which the failure it follows keeps; a delete
+                  ;; that throws carries that outcome.
                   rollback! (fn [capsule]
                               (let [gateway (gateway-acquire/release! descriptor gateways container-name attempt)]
                                 (when (get-in capsule [:data :released?])
-                                  (some-> session-dir session-files/delete-tree!))
+                                  (attaching-on-throw gateway #(some-> session-dir session-files/delete-tree!)))
                                 gateway))
+                  ;; A start that fails, returned or thrown, created no
+                  ;; capsule, so its rollback lists none.
+                  release-start! (fn [] (without-interrupt #(rollback! (result/ok {:released? true}))))
                   release-attempt! (fn []
                                      (without-interrupt
                                       #(rollback! (remove-attempt-containers descriptor container-name attempt))))
+                  started (try+ (gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
+                                                        (gateway-acquire/image-wait-ms env-config))
+                                (catch Object _
+                                  (cleaning-up! (:throwable &throw-context) release-start!)
+                                  (throw+)))
                   create-result (if-not (result/ok? started)
                                   started
                                   (try+ (create-container descriptor
@@ -193,7 +198,7 @@
                                                           :attempt attempt
                                                           :execution-plan launch-plan)
                                         (catch Object _
-                                          (release-attempt!)
+                                          (cleaning-up! (:throwable &throw-context) release-attempt!)
                                           (throw+))))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
@@ -241,7 +246,9 @@
                                        remote (assoc :repo-url (:repo-url remote))))))
                        bootstrap-result)))
                  gateway-acquire/merged-release)
-                (gateway-acquire/merged-release create-result (release-attempt!)))))))
+                (gateway-acquire/merged-release
+                 create-result
+                 (attaching-on-throw create-result (if (result/ok? started) release-attempt! release-start!))))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it.
       #(when (result/ok? %)
