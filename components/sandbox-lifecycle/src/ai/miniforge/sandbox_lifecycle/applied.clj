@@ -22,18 +22,28 @@
 
 (def ^{:private true :stratum 0} roles #{:workload :api :db})
 
-(defn- ^{:stratum 0} exact? [budgets {:keys [name requests limits quota-us period-us memory-bytes]}]
-  (and (= (get budgets name) requests limits)
-       (= (*' 1000 quota-us) (*' period-us (:limits/cpu-millicores limits)))
-       (= memory-bytes (*' 1048576 (:limits/memory-mib limits)))))
+(def ^{:private true :stratum 0} millicores-per-core
+  "CPU quota divided by period is in cores. Cross-multiply to compare exact millicores."
+  1000)
+
+(def ^{:private true :stratum 0} bytes-per-mib
+  "The approved memory budget uses binary mebibytes and the runtime reports bytes."
+  (* 1024 1024))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} matches? [expected actual]
-  (and (= (:scope expected) (:scope actual))
-       (let [budgets (:limits expected)
-             inventory (:containers actual)]
-         (and (= (:total expected) (apply merge-with +' (vals budgets)))
-              (= roles (set (map :name inventory)))
-              (= 3 (count (set (map :id inventory))))
-              (every? (partial exact? budgets) inventory)))))
+(defn- ^{:stratum 1} exact? [budgets {:keys [name requests limits quota-us period-us memory-bytes]}]
+  (and (= (get budgets name) requests limits)
+       (= (*' millicores-per-core quota-us) (*' period-us (:limits/cpu-millicores limits)))
+       (= memory-bytes (*' bytes-per-mib (:limits/memory-mib limits)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} matches? [expected actual]
+  (let [budgets (:limits expected)
+        inventory (:containers actual)]
+    (and (= (:scope expected) (:scope actual))
+         (= (:total expected) (apply merge-with +' (vals budgets)))
+         (= roles (set (map :name inventory)))
+         (= (count roles) (count (set (map :id inventory))))
+         (every? (partial exact? budgets) inventory))))
