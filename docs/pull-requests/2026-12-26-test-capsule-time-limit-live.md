@@ -45,7 +45,9 @@ Copilot's review of ca688c1fe3 found two more (threads 5062892596 and 5062892632
    The test now also reads how long PID 1 ran from the runtime's own record (`StartedAt` to `FinishedAt` in
    `podman inspect`). PID 1 started before acquisition returned, so a capsule that reached its deadline ran at
    least from then to the deadline. The test compares durations, not times, so it does not depend on the Podman
-   machine's clock matching the host's.
+   machine's clock matching the host's. That bound compares PID 1's run time with the time from the end of
+   acquisition to the deadline, so an exit earlier than the deadline by less than the time acquisition took after the
+   container started still passes it; the poll's lower bound is the other check.
 
 ## Changes in Detail
 
@@ -87,9 +89,12 @@ Copilot's review of ca688c1fe3 found two more (threads 5062892596 and 5062892632
    test takes 524 ms and the failed-command test 63 ms. Each mutant was caught: the poll starting an inspect past its
    deadline, 1 failure; each inspect given the whole command timeout, not the time left, 1; a stalled or unstarted
    command keeping its own exit, 1; a failed inspect read as a stop, 2; a failed ps read as no containers, 1. With
-   each restored, 0 failures. Still to come: a live run against real Podman, which checks the runtime's record of how
-   long PID 1 ran.
-5. clj-kondo reports nothing on the new file, and `bb lint:stratum-files` passes on it.
+   each restored, 0 failures.
+5. On 2026-12-28, run live under the mutation runner against Podman 5.8.3 (client 5.8.2) and the minimal image
+   99532fb8cf6b: 4 runs with 0 failures and 0 errors, and no `SKIP` line. Warm, best of three, the capsule test takes
+   3.08 s, the stalled-inspect test 519 ms and the failed-command test 36 ms. No container was there before or after
+   the runs, and nothing was pulled or built.
+6. clj-kondo reports nothing on the new file, and `bb lint:stratum-files` passes on it.
 
 ## Deployment Plan
 
