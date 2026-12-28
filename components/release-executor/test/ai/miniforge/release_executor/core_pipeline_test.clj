@@ -56,6 +56,25 @@
    :release/pr-description "## Summary\nTest change"
    :release/pr-body "## Summary\nTest change"})
 
+(def ^{:stratum 0} agent-release-meta
+  "Release metadata as the releaser agent returns it: its PR description has
+   the sections the releaser prompt asks for (Summary, Why and Test plan, in
+   that order)."
+  {:release/pr-title       "feat: add y"
+   :release/commit-message "feat: add y"
+   :release/pr-description "## Summary\n\n- Adds Y\n\n## Why\n\nBecause X.\n\n## Test plan\n\n- [x] ran tests"})
+
+(def ^{:stratum 0} two-code-artifacts
+  "The code artifacts of a release from two tasks: one creates src/y.clj,
+   the other modifies src/z.clj. The releaser agent sees only the first."
+  [{:code/files [{:path "src/y.clj" :action :create}]}
+   {:code/files [{:path "src/z.clj" :action :modify}]}])
+
+(defn ^{:stratum 0} heading-count
+  "How many `## <heading>` lines `md` has."
+  [heading md]
+  (count (re-seq (re-pattern (str "(?m)^##\\s+" heading "\\b")) md)))
+
 (defn ^{:stratum 0} make-code-artifact
   "Create a minimal code artifact with files."
   [files]
@@ -903,3 +922,23 @@
           result (sut/step-build-artifact state)]
       (is (not (sut/failed? result)))
       (is (some? (:release-artifact result))))))
+
+(deftest ^{:stratum 1} test-pr-body-lists-every-artifacts-files-once
+  (testing "given an agent description and two code artifacts → the PR body has one ## Files Changed listing both artifacts' files"
+    (let [body (#'sut/render-pr-body-fallback agent-release-meta two-code-artifacts {})]
+      (is (= 1 (heading-count "Summary" body)))
+      (is (= 1 (heading-count "Files Changed" body)))
+      (is (str/includes? body "- `src/y.clj` (create)"))
+      (is (str/includes? body "- `src/z.clj` (modify)")))))
+
+(deftest ^{:stratum 1} test-pr-doc-keeps-the-agents-summary-once
+  (testing "given an agent description that opens with ## Summary → the PR doc has one ## Summary, and one ## Files Changed listing both artifacts' files"
+    (let [doc (#'sut/render-pr-doc-full agent-release-meta
+                                        {:pr-number 42 :pr-url nil :branch "mf/feat-add-y"}
+                                        two-code-artifacts
+                                        {})]
+      (is (= 1 (heading-count "Summary" doc)))
+      (is (= 1 (heading-count "Files Changed" doc)))
+      (is (str/includes? doc "## Why"))
+      (is (str/includes? doc "- `src/y.clj` (create)"))
+      (is (str/includes? doc "- `src/z.clj` (modify)")))))
