@@ -6,6 +6,20 @@
 Define the N2 source, admission, replay, disclosure and authority boundaries. Keep N14 activations stateless and N15
 experiments unchanged.
 
+## Product decision
+
+The product owner requested episodic memory for Miniforge agents across
+retries, phase transitions and recovery. The decision carries forward
+[N14](../../specs/normative/N14-shared-deliberation-workspace.md)'s separation
+of evidence from permission. Remembering an observation grants no authority
+to act. The owner prioritized showing operational value in Miniforge and
+keeping controlled trials, baselines and negative results separate from
+[N15](../../specs/normative/N15-collective-cognition-harness.md).
+
+The 32 retained observations, three displayed observations and 512-character
+limit are proposed engineering bounds for this local trial. The decision
+does not authorize deployment, governed disclosure or a shared schema change.
+
 ## Motivation
 
 The latest verification can replace an earlier result. A restart can also

@@ -4,6 +4,10 @@
 
 **Spec ID** N2D.RM · **Version** 0.1.0-draft · **Date** 2026-12-28
 
+The [product decision](../../docs/pull-requests/2026-12-28-feat-episodic-evidence.md#product-decision)
+sets the durability and authority requirements. This draft proposes the
+local limits under the [N2 checkpoint contract](N2-delta-phase-checkpoint-and-resume.md).
+
 Scope is the local Miniforge software factory's implement, verify and review
 loop. This amendment specializes N1 evidence and N2 phase checkpoints. It
 adds no N3 event, N4 policy, N5 interface or N6 export. Core workflows
