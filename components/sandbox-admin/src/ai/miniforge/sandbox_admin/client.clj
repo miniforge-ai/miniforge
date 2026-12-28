@@ -46,3 +46,12 @@
 
 (defn ^{:stratum 1} create! [session key arguments]
   (wire/submit! session "/v1/environments" Accepted key {:arguments arguments}))
+
+(defn ^{:stratum 1} act!
+  "Request `verb` on environment `id` at the revision, and for a fenced verb
+   the lease, that the person reviewed."
+  [session key id verb fence arguments]
+  (wire/submit! session (str "/v1/environments/" id "/actions/" verb) Accepted key (assoc fence :arguments arguments)))
+
+(defn ^{:stratum 1} cancel! [session key id revision]
+  (wire/submit! session (str "/v1/operations/" id "/cancel") Accepted key {:arguments {:operationRevision revision}}))

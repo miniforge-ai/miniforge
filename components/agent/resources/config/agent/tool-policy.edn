@@ -90,8 +90,10 @@
  ;; relative to the worktree: the agent CLI and MCP config files a later
  ;; session in the same worktree would load (settings, hooks, MCP servers),
  ;; and the session directory miniforge writes inside a capsule. miniforge
- ;; writes these itself. The rest of .claude/ and .cursor/ (skills,
- ;; commands, rules) stays editable: repositories track them as content.
+ ;; writes these itself, but for .cursor/'s: it runs no Cursor session, and
+ ;; the operator's own Cursor would load them. The rest of .claude/ and
+ ;; .cursor/ (skills, commands, rules) stays editable: repositories track
+ ;; them as content.
  :tool/protected-paths
  ["(?i)^\\.claude/settings(\\.local)?\\.json$"
   "(?i)^\\.mcp\\.json$"

@@ -18,7 +18,7 @@
 (ns ai.miniforge.llm.protocols.records.llm-client
   "Record that implements LLMClient protocol.
 
-   CLIClient - LLM client using CLI backends (claude, cursor, etc.)"
+   CLIClient - LLM client using CLI backends (claude, codex, etc.)"
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
@@ -68,7 +68,7 @@
 
    Options:
    - :backend - Backend keyword - default :codex. CLI backends:
-                :opencode, :codex, :claude, :cursor, :echo. HTTP
+                :opencode, :codex, :claude, :echo. HTTP
                 backends: :ollama, :anthropic-api, :openai-api,
                 :gemini-api, :openai-compat, :openrouter.
    - :model   - Optional model id passed through to the backend
@@ -106,7 +106,6 @@
    Example:
      (create-client)  ; uses codex CLI
      (create-client {:backend :opencode})
-     (create-client {:backend :cursor})
      (create-client {:backend :claude :logger my-logger})
      (create-client {:backend :anthropic-api :model \"claude-opus-4-8\"})"
   ([] (create-client {}))
@@ -115,7 +114,7 @@
      :or {backend :codex}}]
    (when-not (contains? impl/backends backend)
      (response/throw-anomaly! :anomalies/incorrect
-                             (str "Unknown backend: " backend)
+                             (get impl/removed-backends backend (str "Unknown backend: " backend))
                              {:backend backend
                               :available (keys impl/backends)}))
    (when-not (or (not network-access?)

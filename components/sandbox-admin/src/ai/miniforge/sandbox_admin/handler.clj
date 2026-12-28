@@ -74,6 +74,7 @@
         form (when (= :post request-method) (request/form req (:form/max-bytes settings)))
         context (merge (timing clock settings)
                        {:session session :csrf (:csrf-token session) :caller (caller-of scope) :new-key new-key :scope (when-not (client/problem scope) scope)
+                        :preview-minutes {:default (:preview/default-minutes settings) :max (:preview/max-minutes settings)}
                         :query (request/fields query-string) :form form})
         [respond params] (routes/route request-method uri)
         again (pending origin req form)]

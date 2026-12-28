@@ -164,7 +164,7 @@
 (defn ^{:stratum 2} released!
   "Release under the recorded cleanup intent. Once deletion is confirmed,
    a retry checks only whether the model admissions have drained."
-  [c lease target]
+  [c lease target permitted?]
   (let [now (support/now c)
         fresh (intent (random-uuid) (:lease/environment-uid lease) (:lease/generation lease) now)]
     (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now fresh))]
@@ -172,7 +172,10 @@
             verified? (verified-cleanup? entry lease)
             cleanup (if verified? (:entry/cleanup entry) fresh)]
         (anomaly/let-ok [_ (unowned cleanup changed lease now)]
-          (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup) cleanup)
+          (let [{:keys [steps applied? verified?]}
+                (if (or verified? (true? (permitted?)))
+                  (deleted c target (:cleanup/uid cleanup) cleanup)
+                  {:steps [support/unreported-step] :applied? false :verified? false})
                 recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
                                                     (ended-model-calls c entry)))
                 settled (or (superseded cleanup recorded) recorded)
