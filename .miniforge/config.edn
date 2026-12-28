@@ -36,11 +36,13 @@
 ;; cover, such as a new component the CLI loads, breaks that task under
 ;; Babashka while the JVM tests pass, and CI was the only other place this
 ;; check ran. Its report lists only the tasks that fail, each with Babashka's
-;; message and the :extra-paths entries that hold a missing namespace. It
-;; loads bb.edn's own :deps, so like stratum-lint it needs GitHub access or
-;; a cached copy where the checkout is. Its :scope :repository says the
-;; report names no changed file: a failure the base commit's run prints
-;; line for line does not block the change.
+;; message and, for a namespace it cannot locate, a line saying what the
+;; task's :extra-paths need, the same whether a brick holds it yet;
+;; `bb check:bb-classpaths` names the entries. It loads bb.edn's own :deps,
+;; so like stratum-lint it needs GitHub access or a cached copy where the
+;; checkout is. Its :scope :repository says the report names no changed
+;; file: a failure the base commit's run prints line for line does not
+;; block the change.
 ;;
 ;; All three start through tasks/lint/bb.edn, which declares no
 ;; dependencies, so the linter itself resolves none. The processes

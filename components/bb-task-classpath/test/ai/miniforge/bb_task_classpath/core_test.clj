@@ -119,6 +119,11 @@
   "The remedy line for failed-task in bb-edn-file, up to the entries it names."
   "Task miniforge in bb.edn needs these in its :extra-paths, each with its brick's resources directory if it has one: ")
 
+(def ^{:stratum 0} hint-line
+  "The line the :findings report prints for failed-task in bb-edn-file
+   when its check cannot locate a namespace, whether a brick holds it."
+  "Task miniforge in bb.edn needs in its :extra-paths the src directory of each brick holding a namespace it could not locate, with the brick's resources directory if it has one; `bb check:bb-classpaths` lists them")
+
 (def ^{:stratum 0} absent-namespace
   "A namespace no directory of a check-repo! holds, and how Babashka's
    message for a require of it starts."
@@ -148,10 +153,11 @@
      :source    source}))
 
 (def ^{:stratum 0} divided-file
-  "A source file whose load throws an exception with no data, so the
-   exception names no file of its own: its namespace, its path under
-   check-src, the exception's message, and its content."
-  {:ns 'a.divided :path "a/divided.clj" :message "Divide by zero" :source "(ns a.divided)\n(/ 1 0)\n"})
+  "A source file whose load prints to stderr with no line end, then throws
+   an exception with no data, so the exception names no file of its own:
+   its namespace, its path under check-src, the message, and its content."
+  {:ns 'a.divided :path "a/divided.clj" :message "Divide by zero"
+   :source "(ns a.divided)\n(binding [*out* *err*] (print \"no line end\") (flush))\n(/ 1 0)\n"})
 
 (defn ^{:stratum 0} failure-output
   "What a check's child prints to stderr for a failure whose exception
@@ -283,6 +289,7 @@
   (let [holding-file (str holding-src "/" missing-resource-path ".clj")
         root         (brick-tree! [holding-file] [holding-resources])
         bare-root    (brick-tree! [holding-file] [])
+        no-brick     (brick-tree! [] [])
         remedy-line  (str remedy-prefix (pr-str holding-src))
         findings-for #(sut/failure-lines :findings root bb-edn-file
                                          {:task failed-task :exit 1 :out "" :err %1 :paths %2})
@@ -294,8 +301,8 @@
       (is (= [failed-header cause-line remedy-line]
              (sut/failure-lines :full root bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error}))))
-    (testing "under :findings, the message the child printed, after the task's name"
-      (is (= [failed-header (task-cause cause-line) remedy-line]
+    (testing "under :findings, the message the child printed, after the task's name, then what to add"
+      (is (= [failed-header (task-cause cause-line) hint-line]
              (findings-of missing-namespace-error)
              (findings-of after-other))))
     (testing "the full report keeps the child's other output, with the failure line shown as its cause lines"
@@ -310,15 +317,19 @@
     (testing "under :findings, output with no failure line is shown whole, each line after the task's name"
       (is (= [failed-header (task-cause startup-error)] (findings-of startup-error)))
       (is (changes? startup-error other-startup-error)))
-    (testing "while the task lacks the src directory, the base's line, whether the task or the brick has a resources directory"
+    (testing "under :findings, the same lines whether a brick holds the namespace, has a resources directory, or is listed"
       (is (= (findings-of missing-namespace-error)
-             (findings-for missing-namespace-error [holding-resources])))
+             (findings-for missing-namespace-error [holding-resources])
+             (findings-for missing-namespace-error [holding-src])))
       (is (= (findings-of missing-namespace-error)
              (sut/failure-lines :findings bare-root bb-edn-file
+                                {:task failed-task :exit 1 :out "" :err missing-namespace-error})
+             (sut/failure-lines :findings no-brick bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error}))))
-    (testing "no remedy line once the task lists the src directory"
-      (is (= (butlast (findings-of missing-namespace-error))
-             (findings-for missing-namespace-error [holding-src]))))
+    (testing "the full report drops the remedy line once the task lists the src directory"
+      (is (= [failed-header cause-line]
+             (sut/failure-lines :full root bb-edn-file
+                                {:task failed-task :exit 1 :out "" :err missing-namespace-error :paths [holding-src]}))))
     (testing "the header and output alone when no brick holds the namespace"
       (is (= [failed-header unnamed-failure]
              (sut/failure-lines :full root bb-edn-file {:task failed-task :exit 1 :out unnamed-failure :err ""}))))
@@ -327,6 +338,7 @@
         (is (= cli-main-file
                (second (sut/failure-lines :full root bb-edn-file
                                           {:task failed-task :exit 1 :out "" :err err}))))))
+    (delete-tree! no-brick)
     (delete-tree! bare-root)
     (delete-tree! root)))
 
@@ -359,7 +371,7 @@
         (is (str/includes? findings (task-cause (pr-str [(:message object-file) (str check-src "/" (:path object-file))]))))))
     (delete-tree! missing)
     (delete-tree! unreadable)
-    (testing "and of an exception with no data, naming the file that threw it, so the error moved to another file changes the line"
+    (testing "and of an exception with no data, after output with no line end, naming the file that threw it, so the error moved to another file changes the line"
       (is (str/includes? (findings-of no-data) (task-cause (pr-str [(:message divided-file) (str check-src "/" (:path divided-file))])))))
     (delete-tree! object-data)
     (delete-tree! no-data)))

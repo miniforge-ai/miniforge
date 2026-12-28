@@ -25,8 +25,9 @@
    (third occurrence: PR #1640, after #1626 and the mcp-context-server
    additions). This check reconstructs each such task's classpath in a
    fresh Babashka process and requires its entry namespaces — load
-   only, no task execution. A failure names the :extra-paths entries
-   that hold a namespace the classpath lacks (see the remedy namespace).
+   only, no task execution. The full report names the :extra-paths
+   entries that hold a namespace the classpath lacks (see the remedy
+   namespace).
 
    Layer 0: spec extraction, child-program generation, the lines a
             failed check prints, and the exit of a check a signal ended
@@ -66,7 +67,8 @@
   "Program for a fresh bb process: reconstruct the task's classpath,
    then require its entry namespaces. The path separator is resolved
    in the child so the program is portable across platforms. When a
-   step throws, the child prints to stderr one EDN map under
+   step throws, the child prints to stderr a line break, so output a
+   require left unended does not run into it, then one EDN map under
    failure/failure-key, each exception's message and its data's file as
    text (a java.io.File prints as a tag EDN cannot read), and exits 1.
    The :sci/error catch makes Babashka name the file of the form that
@@ -86,6 +88,7 @@
                   (chain-data# [e#] (mapv cause-data# (take-while some? (iterate ex-cause e#))))]
             (binding [*out*                  *err*
                       *print-namespace-maps* false]
+              (println)
               (prn {~failure/failure-key (chain-data# failure#)}))
             (System/exit 1)))))))
 
@@ -99,12 +102,14 @@
    REPO-ROOT's path, the child's failure line shown as its cause-lines;
    under :findings, those cause-lines alone if there are any, else every
    output line, each after the task's name so two tasks' causes differ;
-   and a line naming the src directory of each brick that holds a missing
-   namespace, when the task's :extra-paths lack one."
+   and for a missing namespace, a line naming the src directory of each
+   brick that holds it when the task's :extra-paths lack one, or under
+   :findings one saying what to add, the same whether a brick holds it."
   [report repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
-  (let [paths     (some->> (remedy/missing-resource (str out "\n" err))
-                           (remedy/extra-paths-for repo-root))
+  (let [missing   (remedy/missing-resource (str out "\n" err))
+        paths     (some->> missing (remedy/extra-paths-for repo-root))
         lacking?  (some (complement (set listed)) paths)
+        findings? (= :findings report)
         path-list (str/join " " (map pr-str paths))
         lines-of  #(->> (remedy/without-root repo-root %)
                         str/split-lines
@@ -114,13 +119,14 @@
         output    (concat (lines-of out) err-lines causes)
         cause     #(msg/system :log/entry-namespaces-cause {:task task :cause %})
         shown     (cond
-                    (not= :findings report) output
-                    causes                  (map cause causes)
-                    :else                   (map cause output))]
+                    (not findings?) output
+                    causes          (map cause causes)
+                    :else           (map cause output))]
     (cond-> (into [(msg/system :log/entry-namespaces-failed {:task task :exit exit})]
                   shown)
-      lacking? (conj (msg/system :log/extra-paths-remedy
-                                 {:task task :file bb-edn-path :paths path-list})))))
+      (and findings? missing)        (conj (msg/system :log/extra-paths-hint {:task task :file bb-edn-path}))
+      (and lacking? (not findings?)) (conj (msg/system :log/extra-paths-remedy
+                                                       {:task task :file bb-edn-path :paths path-list})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

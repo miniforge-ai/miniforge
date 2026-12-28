@@ -4,15 +4,16 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(lint): the lint gate checks bb task classpaths and names the entries to add
+# fix(lint): the lint gate checks bb task classpaths and says what to add
 
 ## Overview
 
 `bb check:bb-classpaths` loads the entry namespaces of every `bb.edn` task that
 declares `:extra-paths`. Until now only CI ran it, so a miniforge run never saw
 it. A run started with `--no-pr` opens no pull request for CI to check. The
-`:lint` gate now runs it. When a namespace is missing, the report names the
-`:extra-paths` entries that would put it on the task's classpath.
+`:lint` gate now runs it. When a namespace is missing, the gate's report says
+what the task's `:extra-paths` need. `bb check:bb-classpaths` names the
+entries that would put it on the classpath.
 
 It builds on #3482, merged, which lets a linter declare that it checks the
 whole repository and gives such a linter its own base comparison. It also
@@ -51,15 +52,24 @@ On the round where the doctor command still required the component directly,
    which is below the minimum `bb.edn` declares.
 2. **`tasks/lint/bb.edn`** gets the `lint:bb-classpaths` task and puts the
    component's `src` and `resources` on its `:paths`.
-3. **The report names the entry to add.** A new `remedy` namespace reads the
-   classpath path Babashka could not locate and finds the brick under
-   `components/` or `bases/` whose `src` holds it. `failure-lines` then adds
-   `Task <task> in bb.edn needs these in its :extra-paths, each with its
-   brick's resources directory if it has one: "<brick>/src"`. The line names
-   `src` alone, the entry the missing namespace needs. A `resources`
-   directory added to the brick or the task then prints the same line as the
-   base, so the gate does not deny it. Once the task lists `src`, the line is
-   left out.
+3. **The full report names the entry to add; the gate's report says what to
+   add.** A new `remedy` namespace reads the classpath path Babashka could not
+   locate and finds the brick under `components/` or `bases/` whose `src`
+   holds it.
+   - In `bb check:bb-classpaths`, `failure-lines` adds the catalog's
+     `:log/extra-paths-remedy` line. It names `"<brick>/src"`, the entry the
+     missing namespace needs, and says to add the brick's `resources`
+     directory with it if there is one. Once the task lists `src`, the line
+     is left out.
+   - In the gate's report, it adds the `:log/extra-paths-hint` line instead.
+     That line names no directory. It says to add the `src` and `resources`
+     directories of each brick holding the namespace, and that
+     `bb check:bb-classpaths` lists them.
+   - The gate denies any line the base's run did not print. A line that named
+     the brick would change when a change adds the brick, a `resources`
+     directory or the task's `src` entry. A change that adds the brick but not
+     the entry would then be denied although it broke nothing new. The hint
+     reads the same in each case, so only the cause lines decide.
 4. **Paths in the report are relative to the checkout.** Babashka prints
    absolute file paths. The gate compares the report with the base tree's run
    (#3482), and the base tree is a different directory. So the checkout's
@@ -67,16 +77,17 @@ On the round where the doctor command still required the component directly,
    cause before the cause is escaped onto one line. A message that names a
    file then reads the same whatever backslashes the checkout's path holds,
    as a Windows path does.
-5. **Two report lines join the system-locale catalog.** The component's
-   `system.edn` gets the cause line and the remedy line.
+5. **Three report lines join the system-locale catalog.** The component's
+   `system.edn` gets the cause line, the remedy line and the hint line.
 6. **The gate's report lists only what fails.** `check-all!` takes
    `:report :findings`, which `lint:bb-classpaths` passes. A task that loads
-   prints nothing. A failed task prints its header, its cause lines and the
-   remedy line.
+   prints nothing. A failed task prints its header, its cause lines and, for
+   a namespace it cannot locate, the hint of item 3.
    - The cause lines come from data, not from Babashka's printed report. The
-     child runs its steps in one `try`. Its `catch` prints the exception and
-     each of its causes to stderr as one EDN map under
-     `:bb-task-classpath/failure`, then exits 1.
+     child runs its steps in one `try`. Its `catch` prints a line break, so
+     output a require left without a line end does not run into the map. It
+     then prints the exception and each of its causes to stderr as one EDN
+     map under `:bb-task-classpath/failure`, and exits 1.
    - Each cause in that map is its message and, as text, the `:file` its data
      names. A file held as an object, such as a `java.io.File`, would print
      as a tagged literal that EDN cannot read.
@@ -93,9 +104,9 @@ On the round where the doctor command still required the component directly,
      then differ from the base run's.
    - A read error's data names the file it is in, so the same message from
      another file is another failure.
-   - A namespace no classpath entry holds has no file in its data. Babashka
-     names the requiring file only in its top-level report, which the
-     `catch` replaces. The remedy is the same whichever file asked.
+   - For a namespace no classpath entry holds, the first cause names the file
+     whose require failed, which the `:sci/error` catch has Babashka add. The
+     cause under it names no file.
    - The child can fail before its program runs and print no failure map.
      Each non-blank output line is then shown instead, so two such failures
      are never taken for the same one.
@@ -113,7 +124,7 @@ On the round where the doctor command still required the component directly,
    a warning.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
-same remedy line.
+remedy line of item 3.
 
 ## Testing Plan
 
@@ -124,16 +135,17 @@ same remedy line.
   - the missing-namespace pattern
   - the brick search: a component's `src` without its `resources`, any
     extension, a base, an absent namespace
-  - the remedy line, a task that lists `resources` or `src`, and a brick
-    without `resources`
+  - the full report's remedy line, left out once the task lists `src`
+  - the gate's hint line, the same when the task lists `resources` or `src`,
+    the brick lacks `resources`, or no brick holds the namespace
   - relative paths, and a message that names a file under a checkout path
     holding a backslash
   - the child program's single `try`
   - the `:findings` report's lines for a failed task, and two tasks with the
     same cause
   - a read error's message and the file its data names
-  - the failure map among other output or printed twice, and output with no
-    failure map
+  - the failure map among other output, printed twice, or after output a
+    require left without a line end, and output with no failure map
   - a message that spans lines or spells out a `\n` on one line
   - message lines that read like a report section rule or a `Data:` or
     `Location:` field, with a change after or inside them
@@ -154,17 +166,22 @@ same remedy line.
   - the child's `:file` printed as it is rather than as text
   - the remedy kept once the task lists `src`
   - the failure map ignored
+  - the line break before the failure map removed
+  - the gate's report naming the brick's `src` again
 - The failing round's tree with this change applied: `lint:bb-classpaths`
-  exits 1. Its remedy line names `"components/tech-version-predicates/src"`,
-  and the output holds no absolute paths. With only the `resources` entry
-  added to that tree's `bb.edn`, it prints the same output byte for byte.
-  With only the `src` entry added, or both, it exits 0.
+  exits 1. It prints the `miniforge` task's header, two cause lines and the
+  hint line. `bb check:bb-classpaths` names
+  `"components/tech-version-predicates/src"` in its remedy line. Neither
+  output holds an absolute path. With only the `resources` entry added to
+  that tree's `bb.edn`, the gate's output is the same byte for byte. With
+  only the `src` entry added, or both, it exits 0.
 - A copy of this branch's tree whose `cli/color.clj` requires a namespace no
-  brick holds: `lint:bb-classpaths` exits 1. It prints two lines: the
-  `miniforge` task's header, and the message after the task's name. It
-  prints no line for the tasks that load. `bb check:bb-classpaths` prints the
-  header and the message.
-- A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 6.6 s.
+  brick holds: `lint:bb-classpaths` exits 1. It prints four lines: the
+  `miniforge` task's header, two cause lines after the task's name, the
+  first naming `color.clj`, and the hint line. It prints no line for the
+  tasks that load. `bb check:bb-classpaths` prints the header and the two
+  cause lines, with no remedy line.
+- A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 5.0 s.
 - After the merge of main, the component tests, the `failure` tests and
   `lint_gate_commands_test` pass under the JVM: 11 tests, 64 assertions.
 - `bb check:bb-classpaths` in the workspace exits 0.
@@ -205,8 +222,12 @@ change. Run miniforge from a checkout that includes #3482.
 ## Checklist
 
 - [x] Linter entry and lint task
-- [x] Remedy line naming the brick's `src`, unchanged when the task or the
-      brick gains `resources`, left out once the task lists `src`
+- [x] Full report's remedy line naming the brick's `src`, left out once the
+      task lists `src`
+- [x] Gate hint that reads the same whether a brick holds the namespace,
+      with regression tests
+- [x] Failure map on its own line after output with no line end, with a
+      regression test
 - [x] Paths relative to the checkout
 - [x] Report lines from the system catalog
 - [x] Gate report of failures only, compared line for line, with regression

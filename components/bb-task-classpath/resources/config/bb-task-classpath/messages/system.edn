@@ -5,4 +5,5 @@
  {:log/entry-namespaces-loaded "✓ {task}"
   :log/entry-namespaces-failed "✗ {task} — entry namespaces failed to load (exit {exit})"
   :log/entry-namespaces-cause "{task}: {cause}"
-  :log/extra-paths-remedy "Task {task} in {file} needs these in its :extra-paths, each with its brick's resources directory if it has one: {paths}"}}
+  :log/extra-paths-remedy "Task {task} in {file} needs these in its :extra-paths, each with its brick's resources directory if it has one: {paths}"
+  :log/extra-paths-hint "Task {task} in {file} needs in its :extra-paths the src directory of each brick holding a namespace it could not locate, with the brick's resources directory if it has one; `bb check:bb-classpaths` lists them"}}
