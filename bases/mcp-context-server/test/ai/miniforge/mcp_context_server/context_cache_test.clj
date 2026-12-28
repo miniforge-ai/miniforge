@@ -208,8 +208,7 @@
     (spit f content)))
 
 (def ^{:stratum 0} key-read
-  "A line that reads `:task/key`. The context_grep tests put it in a file
-   on disk, in the cache, or both."
+  "A line that reads `:task/key`, which tests put on disk, in the cache or both."
   "(:task/key m)")
 
 (def ^{:stratum 0} key-write
@@ -229,28 +228,23 @@
   "src/writer.clj")
 
 (def ^{:stratum 0} nested-reader-dir
-  "A directory two levels down, so that `clj-glob` matches its files on
-   disk but not by their whole path."
+  "A directory whose files `clj-glob` matches on disk but not by whole path."
   "src/a")
 
 (def ^{:stratum 0} clj-glob
-  "A glob with no slash. ripgrep matches it against a file name at any
-   depth; the cache matches it against a whole path."
+  "A glob ripgrep matches to a name at any depth, the cache to a whole path."
   "*.clj")
 
 (def ^{:stratum 0} src-glob
-  "A glob that matches `reader-file` by its whole path, and not the same
-   file written with a leading `./`."
+  "A glob matching `reader-file` by its whole path, not with a leading `./`."
   "src/*.clj")
 
 (def ^{:stratum 0} other-read
-  "A line that reads a key other than `:task/key`: what a cached copy held
-   before the file on disk changed."
+  "A line reading another key: what a cached copy held before the file changed."
   "(:task/other m)")
 
 (def ^{:stratum 0} early-mtime
-  "An mtime from long before any test writes a file, so the cache entry
-   that records it is out of date."
+  "An mtime older than any file a test writes: its cache entry is out of date."
   1)
 
 (def ^{:stratum 0} no-matches
@@ -267,9 +261,8 @@
   (str path ":1:" text))
 
 (def ^{:stratum 0} cache-and-disk-cases
-  "Files ripgrep and Java's regex engine read alike only as the cache
-   configures them: a name, its content and a pattern matching its first
-   line. A digit outside ASCII, a line ended by CR LF, a name with a colon."
+  "Name, content and first-line pattern of files ripgrep and Java read alike
+   only as the cache sets Java up: a non-ASCII digit, CR LF, a colon in a name."
   [["src/digit.clj" "(:task/key \u0663)\n" "key \\d"]
    ["src/crlf.clj" "(:task/key m)\r\n" "key m\\)$"]
    ["src/a:b.clj" "(:task/key m)\n" ":task/key"]])
@@ -279,15 +272,18 @@
   "src/blob.bin")
 
 (def ^{:stratum 0} binary-content
-  "Content ripgrep reads as binary: a line matching `key-pattern`, then a
-   NUL byte. Searched by name, rg prints a note that the file matched in
-   place of a line."
+  "Content ripgrep reads as binary: a line matching `key-pattern`, then NUL.
+   Searched by name, rg prints a note that the file matched, not the line."
   "(:task/key m)\u0000\n")
 
 (def ^{:stratum 0} dotted-and-dotless-i
   "Lines `i`, `İ` and `ı`. Java's case-insensitive matching folds the last
    two to `i`; ripgrep's folds neither."
   "i\n\u0130\n\u0131\n")
+
+(def ^{:stratum 0} hidden-file
+  "A file ripgrep's walk skips, as its directory's name starts with a dot."
+  ".github/workflows/ci.yml")
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -296,8 +292,7 @@
   (str nested-reader-dir "/reader.clj"))
 
 (defn ^{:stratum 1} with-source-root
-  "Call `f` with an empty temporary directory set as source-root, so a
-   ripgrep search finds only the files the test writes there."
+  "Call `f` with an empty temporary source-root, which holds only what `f` writes."
   [f]
   (with-temp-dir
     (fn [dir]
@@ -305,17 +300,15 @@
       (f dir))))
 
 (defn ^{:stratum 1} grep-lines
-  "The lines context_grep returns for `key-pattern`, with `args` naming a
-   path, a glob or another pattern."
+  "The lines context_grep returns for `key-pattern` and `args`: a path, glob or pattern."
   [args]
   (str/split-lines
    (read-text (cache/handle-context-grep (merge {"pattern" key-pattern} args)))))
 
 (defn ^{:stratum 1} cache-reader-under-two-names!
-  "Write `key-read` to `reader-file` under `dir`, and cache the file under
-   two names: `reader-file` with `other-read` and `early-mtime`, and the
-   name with a leading `./` with `key-read` and the file's own mtime.
-   Returns the `./` name."
+  "Write `key-read` to `reader-file` under `dir` and cache it as `reader-file`
+   with `other-read` and `early-mtime`, and with a leading `./` with `key-read`
+   and its own mtime. Returns the `./` name."
   [dir]
   (let [dot-name (str "./" reader-file)]
     (spit-file dir reader-file key-read)
@@ -728,6 +721,20 @@
           (is (contains? (:files @cache/cache-state) reader-file)
               "the first search cached the file")
           (is (= expected (grep-lines args))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-a-cached-file-the-walk-skips-test
+  (doseq [[given pattern on-disk cached mtime]
+          [["a pattern only ripgrep reads" "(?i):TASK/KEY" key-read key-read :disk]
+           ["a copy recorded before the file changed" key-pattern key-read other-read early-mtime]
+           ["text only the cache holds, and a pattern only ripgrep reads" "(?i):TASK/KEY" nil key-read nil]]]
+    (testing (str "given a cached hidden file, " given " → a search finds its line")
+      (cache/reset-state!)
+      (with-source-root
+        (fn [dir]
+          (some->> on-disk (spit-file dir hidden-file))
+          (swap! cache/cache-state assoc :files {hidden-file cached}
+                 :mtimes (cond-> {} mtime (assoc hidden-file (if (= :disk mtime) (.lastModified (io/file dir hidden-file)) mtime))))
+          (is (= [(first-line-match hidden-file key-read)] (grep-lines {"pattern" pattern}))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-finds-a-line-on-disk-and-in-the-cache-test
   (doseq [[file content pattern] cache-and-disk-cases]

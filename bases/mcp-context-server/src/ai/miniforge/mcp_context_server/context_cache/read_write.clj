@@ -149,6 +149,14 @@
         disk   (file-mtime path)]
     (boolean (and cached disk (> disk cached)))))
 
+(defn ^{:stratum 1} disk-current?
+  "True when source-root's file for `path` is no older than the mtime the
+   cache recorded for it, so it holds the cached text or newer text."
+  [path]
+  (let [cached (get-in @state/cache-state [:mtimes path])
+        disk   (file-mtime path)]
+    (boolean (and cached disk (>= disk cached)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Read-through cache: resolve content from cache or filesystem

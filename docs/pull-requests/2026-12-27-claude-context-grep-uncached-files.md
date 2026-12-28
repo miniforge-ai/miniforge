@@ -31,13 +31,13 @@ Base branch: `main`.
 
 | File | Change |
 |------|--------|
-| `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/search.clj` | `grep-with-fallback` becomes `grep-with-union`. It always runs ripgrep. A path or glob picks the cached files searched in the cache: a path covers the files at or beneath it, comparing canonical paths as ripgrep resolves the path it is given, and a glob given with it must match too. A file the cache holds under several names is searched once, under the name the path gives when it is one of them, else under the shortest. A cached name that `cache-stale?` proves out of date is left out, and ripgrep searches that file on disk. A pattern Java's regex engine rejects, one holding a POSIX class such as `[:digit:]`, or one that turns on case-insensitive matching skips the cache, and ripgrep searches every file. ripgrep's matches are dropped only for those files, comparing canonical paths so a file cached under its absolute path or a link is still recognised. Cached matches come first, then the others by path and line. It returns `{:matches :total}`, with at most `max-grep-results` matches. ripgrep runs with `--null`, so a file name holding a colon is read whole, and with `--crlf`, so a line ends before CR LF as it does in the cache. New `rg-match` reads one line of ripgrep's output. A line with no line number is left out, such as ripgrep's note that a binary file it was given matched; that note used to come back as a match on line 0. It caches the files whose matches it returns that the cache does not hold under any spelling, and records one miss when nothing matches. |
+| `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/search.clj` | `grep-with-fallback` becomes `grep-with-union`. It always runs ripgrep. A path or glob picks the cached files searched in the cache: a path covers the files at or beneath it, comparing canonical paths as ripgrep resolves the path it is given, and a glob given with it must match too. A file the cache holds under several names is searched once, under a name `cache-stale?` does not prove out of date, then the name the path gives, then the shortest. New `search-place` picks how each cached file is searched. It is searched in the cache with Java's regex engine unless its name is out of date or the pattern is one Java reads differently: one Java rejects, one holding a POSIX class such as `[:digit:]`, or one that turns on case-insensitive matching. Otherwise ripgrep searches it: by name when its file on disk is no older than the cached copy, else its cached text on stdin. ripgrep searches a file it is named even when it is hidden or git-ignored. The matches of ripgrep's walk are dropped for the cached files, comparing canonical paths so a file cached under its absolute path or a link is still recognised. Cached matches come first, then the others by path and line. It returns `{:matches :total}`, with at most `max-grep-results` matches. ripgrep runs with `--null`, so a file name holding a colon is read whole, and with `--crlf`, so a line ends before CR LF as it does in the cache. New `rg-match` reads one line of ripgrep's output. A line with no line number is left out, such as ripgrep's note that a binary file it was given matched; that note used to come back as a match on line 0. It caches the files whose matches it returns that the cache does not hold under any spelling, and records one miss when nothing matches. |
 | `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache.clj` | `grep-response` takes `{:matches :total}`. When it shows fewer matches than there were, it adds a line saying how many there were and how to narrow the search. |
 | `bases/mcp-context-server/resources/config/mcp-context-server/messages/en-US.edn` | New message `:context/grep-matches-capped`. |
 | `bases/mcp-context-server/resources/mcp-context-server/tool-registry.edn` | The `context_grep` description no longer says ripgrep runs only on a cache miss, and says which files ripgrep skips. |
-| `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/read_write.clj` | `cache-stale?` becomes public, so the search uses the staleness check reads use. |
+| `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/read_write.clj` | `cache-stale?` becomes public, so the search uses the staleness check reads use. New `disk-current?` says whether the file on disk is no older than the mtime the cache recorded. |
 | `bases/mcp-context-server/src/ai/miniforge/mcp_context_server/context_cache/text.clj` | `grep-file` splits a file into lines as ripgrep does: a blank line at the end of a file is a line, and an empty file has none. New `compile-pattern` compiles a pattern for the cache with Java's Unicode character classes. `grep-file` and the search's pattern check both use it. |
-| `bases/mcp-context-server/test/ai/miniforge/mcp_context_server/context_cache_test.clj` | Sixteen new tests: a match in an uncached file is found beside a cached match, in order and once each; a cached file is searched in the cache, once, when the search names no path; a file cached under two names is searched in the cache once, by its directory, the directory's absolute path or either name, under the name searched or else the shorter; a path that goes up from a link covers the parent of the link's target, and not a cached file outside it; a file whose shorter name is out of date is searched once, under the other name; a glob that covers only the out-of-date name finds the file's text on disk; a file that changed on disk since it was cached is searched there; a repeated search for a pattern Java rejects or reads as other characters finds the file the first one cached; a repeated case-insensitive search finds only the letters ripgrep folds; a blank line at the end of a file is found, and an empty file has no line; a search with no pattern finds nothing, as before; a line with a digit outside ASCII, a line ended by CR LF, and a file whose name holds a colon are each found on disk and then in the cache; a search of a binary file by name finds nothing; a repeated glob search finds a file the first one cached; a file cached under its absolute path is not cached again when a glob search finds it on disk; the result cap and its note. The three existing grep tests now run against an empty temporary source root, so ripgrep cannot search this checkout. The tests share named constants for their line, pattern and paths. |
+| `bases/mcp-context-server/test/ai/miniforge/mcp_context_server/context_cache_test.clj` | Seventeen new tests: a cached hidden file is found when the pattern skips the cache, when its cached name is out of date, and when only the cache holds it; a match in an uncached file is found beside a cached match, in order and once each; a cached file is searched in the cache, once, when the search names no path; a file cached under two names is searched in the cache once, by its directory, the directory's absolute path or either name, under the name searched or else the shorter; a path that goes up from a link covers the parent of the link's target, and not a cached file outside it; a file whose shorter name is out of date is searched once, under the other name; a glob that covers only the out-of-date name finds the file's text on disk; a file that changed on disk since it was cached is searched there; a repeated search for a pattern Java rejects or reads as other characters finds the file the first one cached; a repeated case-insensitive search finds only the letters ripgrep folds; a blank line at the end of a file is found, and an empty file has no line; a search with no pattern finds nothing, as before; a line with a digit outside ASCII, a line ended by CR LF, and a file whose name holds a colon are each found on disk and then in the cache; a search of a binary file by name finds nothing; a repeated glob search finds a file the first one cached; a file cached under its absolute path is not cached again when a glob search finds it on disk; the result cap and its note. The three existing grep tests now run against an empty temporary source root, so ripgrep cannot search this checkout. The tests share named constants for their line, pattern and paths. |
 | `.github/workflows/ci.yml` | The comment on the ripgrep install step no longer says ripgrep is a fallback. |
 
 - A cached name the path and glob cover is searched in the cache unless `cache-stale?` proves it out of date. That
@@ -48,11 +48,12 @@ Base branch: `main`.
   once. A path is resolved as ripgrep resolves it: a link in it is followed, so `link/..` is the parent of the link's
   target.
 - A read refreshes only the name it was given, so another name of the same file can keep its earlier content. That
-  name is then out of date and left out, so text a read just returned is found under any glob.
+  name is then out of date, and the file is searched under another name or on disk. So text a read just returned is
+  found under any glob.
 - The cached files are searched with Java's regex engine and ripgrep with its own. ripgrep reads some patterns Java
   rejects, such as a named group written `(?P<name>...)`. Java compiles a POSIX class such as `[[:digit:]]` but reads
-  it as a set of the characters in `:digit:`. For both, the cache is skipped, so a repeated search still finds what
-  the first one did. A missing pattern counts as one Java rejects, so it still finds nothing.
+  it as a set of the characters in `:digit:`. For both, ripgrep searches the cached files too, so a repeated search
+  still finds what the first one did. A missing pattern counts as one Java rejects, so it still finds nothing.
 - Java's case-insensitive matching folds `İ` and `ı` to `i`, and ripgrep folds neither. So `(?i)^i$` matched all
   three in the cache and only `i` on disk. A pattern that turns on case-insensitive matching, as `(?i)` and
   `(?mi:...)` do, skips the cache. The check reads any flag group holding `i`, so a few patterns reach ripgrep that
@@ -72,8 +73,10 @@ Base branch: `main`.
 - Without the cap, a broad pattern over the whole source root could put thousands of lines in the agent's context.
   It would also cache every file they came from. 250 matches the native Grep tool's default limit. The cap is a
   named constant in `search.clj`; this server has no settings file.
-- ripgrep still skips hidden and git-ignored files, as it did when it was the fallback. `.github/` is one such
-  directory.
+- ripgrep's walk still skips hidden and git-ignored files, as it did when it was the fallback. `.github/` is one such
+  directory. A cached file there is still found, as on main: ripgrep is given its name or its cached text.
+- ripgrep is given the name of each cached file it searches on disk, all in one command. On Windows a command line
+  holds at most 32,767 characters, so a search naming hundreds of cached files there finds none of their matches.
 - A glob is matched against a cached file's whole path, as before. ripgrep matches a glob that has no slash at any
   depth, so `*.clj` reaches `src/a.clj` on disk but not in the cache. That file is searched on disk and found once.
 - A path outside the source root still finds nothing, and ripgrep still gets the pattern after `-e` and the path after
@@ -81,7 +84,7 @@ Base branch: `main`.
 
 ## Testing Plan
 
-- All seven `mcp-context-server` test namespaces and the worktree integration test pass: 93 tests, 488 assertions.
+- All seven `mcp-context-server` test namespaces and the worktree integration test pass: 94 tests, 491 assertions.
   That includes the edit test that caches one file under five names and searches it by each.
 - With main's code, the uncached-file, cap, cache-once, directory-path and line-splitting tests fail: 8 failures in 47
   tests. That
@@ -103,6 +106,7 @@ Base branch: `main`.
   the binary-file test fails. No other test fails.
 - With the seventh `search.clj`, the case-insensitive repeat test fails at its repeated search, and no other test
   fails.
+- With the eighth `search.clj`, the hidden-file test fails for each of its three cases, and no other test fails.
 - Without the check that the pattern is a string, the no-pattern test fails.
 - The first commit's hermetic tests pass on main's code.
 - clj-kondo reports no new findings in the changed files, and stratum-lint leaves them unchanged.
