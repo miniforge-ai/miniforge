@@ -54,7 +54,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} copy-the-baseline-without-copying-mutable-state
+(deftest ^{:stratum 2} test-copy-the-baseline-without-copying-mutable-state
   (paid!
    (fn [{:keys [source destination] :as ports} request read!]
      (let [calls (atom [])
@@ -71,7 +71,7 @@
        (is (anomaly/anomaly? (inspect! request #(assoc (read! %) :orders []))))
        (is (= 1 (:ledger/revision (inspect! request read!))))))))
 
-(deftest ^{:stratum 2} refuse-to-adopt-a-preexisting-delivery
+(deftest ^{:stratum 2} test-refuse-to-adopt-a-preexisting-delivery
   (paid!
    (fn [{:keys [destination] :as ports} request read!]
      (let [target (get-in request [:destination :ticket])]
@@ -79,7 +79,7 @@
        (is (anomaly/anomaly? (clone/deliver! ports request sample/plan (fn [_] (is false)))))
        (is (anomaly/anomaly? (clone/reconcile! ports request sample/plan read!)))))))
 
-(deftest ^{:stratum 2} refuse-reuse-and-recheck-permissions
+(deftest ^{:stratum 2} test-refuse-reuse-and-recheck-permissions
   (paid!
    (fn [ports request read!]
      (let [never (fn [_] (is false))
@@ -102,7 +102,7 @@
          (is (anomaly/anomaly? (clone/reconcile! guarded request sample/plan never)))
          (is (= 1 (:ledger/revision (clone/reconcile! ports request sample/plan read!)))))))))
 
-(deftest ^{:stratum 2} bind-the-destination-and-source-through-observation
+(deftest ^{:stratum 2} test-bind-the-destination-and-source-through-observation
   (paid!
    (fn [ports request read!]
      (let [never (fn [_] (is false))
@@ -123,7 +123,7 @@
          (is (false? @active)))
        (is (= 1 (:ledger/revision (clone/reconcile! ports request sample/plan read!))))))))
 
-(deftest ^{:stratum 2} a-new-source-revision-cannot-adopt-an-earlier-clone
+(deftest ^{:stratum 2} test-a-new-source-revision-cannot-adopt-an-earlier-clone
   (paid!
    (fn [{:keys [source] :as ports} request read!]
      (let [source-scope (scope (get-in request [:source :ticket]))
