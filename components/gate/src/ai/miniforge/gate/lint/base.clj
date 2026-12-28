@@ -22,6 +22,10 @@
    which an edit above them moves, and one the base reports N times
    excuses at most N. Every other line must be one the base run printed
    too, numbers aside, so a tool failure the base lacks still denies.
+   A failed run that names none of its files is compared too: when the
+   base run fails, names none of them and prints each of its lines, the
+   linter cannot run here, and the denial is unfinished. Those lines are
+   compared without each run's own directory (`finding/failure-key`).
    A linter declared `:scope :repository` checks the whole repository, so
    its report names no changed file: the base run must fail too, and print
    every line the change's run does, as often and unchanged. Such a linter
@@ -36,11 +40,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private finding-line
-  "A finding as linters print it, `path:line:message` or
-   `path:line:column:message`, capturing the path and the message."
-  #"(.+?):\d+(?::\d+)?:\s*(.*)")
-
 (def ^{:stratum 0} ^:private export-script
   "POSIX sh: write commit $1's tree into tree/ under a new private temp
    directory, through an index of its own so the checkout's is never
@@ -50,6 +49,14 @@
        "if GIT_INDEX_FILE=\"$d/index\" " (shell-quote/command-line (git-change/git-argv "read-tree")) " \"$1\""
        " && GIT_INDEX_FILE=\"$d/index\" " (shell-quote/command-line (git-change/git-argv "checkout-index" "-a"))
        " --prefix=\"$d/tree/\"; then printf '%s' \"$d\"; else rm -rf -- \"$d\"; exit 1; fi"))
+
+(defn ^{:stratum 0} line-key
+  "LINE as the head and base runs compare it: [path message] when it is a
+   finding on one of the PRINTED paths, else the line with each run of
+   digits as N, so a summary's timing and counts do not tell runs apart."
+  [printed line]
+  (or (finding/positioned-key printed line)
+      (str/replace line #"\d+" "N")))
 
 (defn- ^{:stratum 0} printed-paths
   "FILES as a linter may print them: as given, or with the `./` that
@@ -61,6 +68,12 @@
   "RUN's stdout then stderr as lines, blank ones left out."
   [run]
   (remove str/blank? (str/split-lines (str (get run :out) "\n" (get run :err)))))
+
+(defn- ^{:stratum 0} names-file?
+  "True when LINES hold one of FILES anywhere, in either form
+   `printed-paths` returns: `./path` holds `path`."
+  [files lines]
+  (some (partial str/includes? (str/join "\n" lines)) files))
 
 (defn- ^{:stratum 0} finished?
   "True when RUN ended on its own: it exited, and no signal ended it
@@ -145,16 +158,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} line-key
-  "LINE as the head and base runs compare it: [path message] when it is a
-   finding on one of the PRINTED paths, else the line with each run of
-   digits as N, so a summary's timing and counts do not tell runs apart."
-  [printed line]
-  (let [[_ path message] (re-matches finding-line line)]
-    (if (contains? printed path)
-      [path message]
-      (str/replace line #"\d+" "N"))))
-
 (defn ^{:stratum 1} export!
   "BASE's tree, written where CTX's checkout is, as {:dir d :tree t}: T
    holds the files and D, its parent, is what `remove!` deletes. Nil when
@@ -173,6 +176,52 @@
     (let [run (command/run-linter (tree-ctx ctx tree) linter base-files)]
       (when (finished? run)
         run))))
+
+(defn- ^{:stratum 1} fileless-failure?
+  "True when RUN ended on its own and printed LINES, none of which names
+   one of FILES: nothing shows it read them."
+  [files run lines]
+  (and (finished? run) (seq lines) (not (names-file? files lines))))
+
+(defn- ^{:stratum 1} shared-failure?
+  "True when BASE-RAN, the linter's run in EXPORT's tree, failed, names
+   none of FILES and printed each of LINES, the run's in CTX's checkout,
+   at least as often. Lines are compared as `finding/failure-key` reads
+   them, each without its own run's directory. A digit that differs
+   tells two failures apart: it may be part of a name."
+  [ctx export files lines base-ran]
+  (when base-ran
+    (let [head-key   (partial finding/failure-key (git-change/checkout-path ctx))
+          base-key   (partial finding/failure-key (get @export :tree))
+          base-lines (output-lines base-ran)]
+      (and (not (finding/passed? base-ran))
+           (not (names-file? files base-lines))
+           (empty? (:kept (split-by-base head-key (frequencies (map base-key base-lines)) lines)))))))
+
+(defn- ^{:stratum 1} finding-entries
+  "`outcome`'s entries for a RUN with findings (LINES, keyed by HEAD-KEY),
+   given what the base comparison read."
+  [linter files run head-key lines {:keys [base-files base-ran new-files failed?]}]
+  (let [base-key   (partial line-key (printed-paths base-files))
+        base-lines (output-lines base-ran)
+        base-found (filterv (comp vector? base-key) base-lines)
+        printed?   (set (remove vector? (map base-key base-lines)))
+        {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)
+        [sure other] (if failed? (new-file-split head-key (printed-paths new-files) kept) [[] kept])
+        lint-error (partial finding/run-error finding/lint-kind linter)
+        error      #(let [e (lint-error files (kept-run run %))]
+                      (if (seq base-found) (base-noted :lint/base-had e base-found) e))]
+    (cond
+      (and (seq excused) (every? (comp printed? head-key) kept))
+      [(base-warning :lint/base-findings linter files lines)]
+
+      (empty? sure)
+      [(cond-> (if (seq base-found) (error kept) (lint-error files run))
+         failed? (assoc :check/from-failed-read true))]
+
+      :else
+      (cond-> [(lint-error new-files (kept-run run sure))]
+        (seq other) (conj (assoc (error other) :check/from-failed-read true))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -198,35 +247,32 @@
    line. When the export or a `base-has?` read it needed returned nil, so
    the base was not compared, the error is marked :check/from-failed-read,
    but for the findings on files the base listing showed it lacks: no base
-   run could excuse those, so they are an error of their own, unmarked."
+   run could excuse those, so they are an error of their own, unmarked.
+   A RUN that ended on its own, printed lines and names none of FILES is
+   compared too: when the base run fails the same way (`shared-failure?`),
+   the linter cannot run here, and the error is one of
+   `finding/cannot-run-kind`, which carries :check/unfinished. Any other
+   such RUN keeps its plain error."
   [ctx base export linter files run]
   (let [head-key   (partial line-key (printed-paths files))
         lines      (output-lines run)
         findings?  (and (finished? run) (some (comp vector? head-key) lines))
-        has        (when findings? (mapv (partial base-has? ctx base) files))
+        compare?   (or findings? (fileless-failure? files run lines))
+        has        (when compare? (mapv (partial base-has? ctx base) files))
         base-files (filterv some? (map #(when %2 %1) files has))
         new-files  (filterv some? (map #(when (false? %2) %1) files has))
-        base-key   (partial line-key (printed-paths base-files))
-        base-lines (when (seq base-files) (some-> (base-run ctx export linter base-files) output-lines vec))
-        base-found (filterv (comp vector? base-key) base-lines)
-        printed?   (set (remove vector? (map base-key base-lines)))
-        {:keys [kept excused]} (split-by-base head-key (frequencies (map base-key base-found)) lines)
+        base-ran   (when (seq base-files) (base-run ctx export linter base-files))
         failed?    (or (some nil? has) (and (seq base-files) (nil? (get @export :tree))))
-        [sure other] (if failed? (new-file-split head-key (printed-paths new-files) kept) [[] kept])
-        lint-error (partial finding/run-error finding/lint-kind linter)
-        error      #(let [e (lint-error files (kept-run run %))]
-                      (if (seq base-found) (base-noted :lint/base-had e base-found) e))]
+        compared   {:base-files base-files :base-ran base-ran :new-files new-files :failed? failed?}]
     (cond
-      (and (seq excused) (every? (comp printed? head-key) kept))
-      [(base-warning :lint/base-findings linter files lines)]
+      findings?
+      (finding-entries linter files run head-key lines compared)
 
-      (empty? sure)
-      [(cond-> (if (seq base-found) (error kept) (lint-error files run))
-         failed? (assoc :check/from-failed-read true))]
+      (shared-failure? ctx export files lines base-ran)
+      [(finding/run-error finding/cannot-run-kind linter files run)]
 
       :else
-      (cond-> [(lint-error new-files (kept-run run sure))]
-        (seq other) (conj (assoc (error other) :check/from-failed-read true))))))
+      [(finding/run-error finding/lint-kind linter files run)])))
 
 (defn ^{:stratum 2} repository-outcome
   "The gate entry for the failed RUN of a LINTER declared `:scope

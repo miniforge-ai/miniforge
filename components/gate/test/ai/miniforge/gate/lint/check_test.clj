@@ -159,6 +159,17 @@
     (let [r (shell/sh "sh" "-c" command :dir (get opts :workdir dir))]
       {:ok? true :data {:exit-code (:exit r) :stdout (:out r) :stderr (:err r)}})))
 
+(def ^{:stratum 0} tool-missing-line
+  "What a stand-in prints when the tool behind it is not installed."
+  "missing-plugin")
+
+(defn ^{:stratum 0} exits-printing
+  "A lint.sh that names none of its files: it prints LINE on stderr, when
+   given one, and exits with STATUS."
+  ([status] (exits-printing status nil))
+  ([status line]
+   (str (when line (str "echo " line " >&2\n")) "exit " status "\n")))
+
 (deftest ^{:stratum 0} test-nowhere-to-run-skips-with-a-warning
   (let [result (gate/check-gate :lint {:code/base-refs ["HEAD"]} {})]
     (is (true? (:passed? result)))
@@ -279,6 +290,16 @@
                                "exit $status\n")
    required-file           "(ns narrow)\n"})
 
+(defn ^{:stratum 1} changed-linter-result
+  "The :lint gate's result for `unrelated-edit` in a repo whose base
+   commit holds BASE-FILES with ORIGINAL as lint.sh, and whose worktree
+   has HEAD as lint.sh."
+  [base-files original head]
+  (let [dir  (git-fixture/temp-git-repo (assoc base-files "lint.sh" original))
+        base (git-fixture/head-of dir)]
+    (write! dir (assoc unrelated-edit "lint.sh" head))
+    (check dir base)))
+
 (deftest ^{:stratum 1} test-a-capsule-without-the-linter-denies-as-unfinished
   (let [dir   (git-fixture/temp-git-repo
                {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
@@ -292,6 +313,51 @@
       (is (str/includes? (str (:check/unfinished error)) "could not start")))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-linter-that-fails-the-same-way-at-the-base-cannot-run
+  (let [script  (exits-printing 1 tool-missing-line)
+        result  (changed-linter-result declared-base script script)
+        [error] (:errors result)
+        reason  (:check/unfinished error)]
+    (testing "given a linter that exits 1 with one line, naming no file, at head and base → one error, unfinished"
+      (is (= [false :lint-failed nil] (outcome result)))
+      (is (= 1 (count (:errors result))))
+      (is (str/includes? reason "stratum-lint"))
+      (is (str/includes? reason "cannot run here"))
+      (is (str/includes? reason "base commit")))
+    (testing "given that error → the linter's output is in the message and not in the reason"
+      (is (not (str/includes? reason tool-missing-line)))
+      (is (= (str reason "\n" tool-missing-line) (:message error))))))
+
+(deftest ^{:stratum 2} test-a-failure-the-base-is-not-shown-to-share-keeps-its-plain-error
+  (let [failing (exits-printing 1 tool-missing-line)
+        loading #(exits-printing 1 (str broken-prefix %))]
+    (doseq [[given base-files original head]
+            [["a base run that prints another line" declared-base (exits-printing 1 "another-line") failing]
+             ["a base line that differs only in a digit" declared-base (loading missing-namespace) (loading other-missing-namespace)]
+             ["head and base runs that print nothing" declared-base (exits-printing 1) (exits-printing 1)]
+             ["a base run that exits 0" declared-base (exits-printing 0 tool-missing-line) failing]
+             ["a base that holds none of the files" (dissoc declared-base required-file) failing failing]]]
+      (testing (str "given " given " → one error, not unfinished")
+        (let [result (changed-linter-result base-files original head)]
+          (is (= [false :lint-failed nil] (outcome result)))
+          (is (= 1 (count (:errors result))))
+          (is (not (contains? (first (:errors result)) :check/unfinished))))))))
+
+(deftest ^{:stratum 2} test-a-linter-that-cannot-run-and-a-new-finding-both-deny
+  (let [broken {:id :broken :extensions ["clj"] :command ["sh" "broken.sh"]}
+        debt   {:id :debt :extensions ["clj"] :command ["sh" "lint.sh"]}
+        dir    (git-fixture/temp-git-repo
+                (assoc declared-base
+                       ".miniforge/config.edn" (pr-str {:lint/linters [broken debt]})
+                       "broken.sh" (exits-printing 1 tool-missing-line)))
+        base   (git-fixture/head-of dir)
+        _      (write! dir (assoc unrelated-edit "src/debt.clj" debt-src))
+        errors (:errors (check dir base))]
+    (testing "given one linter that cannot run and one with a new finding → both errors, only the first unfinished"
+      (is (= [:broken :debt] (mapv :linter errors)))
+      (is (= [true false] (mapv #(contains? % :check/unfinished) errors)))
+      (is (str/includes? (:message (second errors)) debt-finding)))))
 
 (deftest ^{:stratum 2} test-an-over-budget-file-denies-with-the-linter-output
   (let [dir  (git-fixture/temp-git-repo declared-base)
