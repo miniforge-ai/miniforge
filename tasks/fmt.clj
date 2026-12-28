@@ -26,8 +26,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} staged-files []
-  (-> (p/sh "git" "diff" "--cached" "--name-only" "--diff-filter=ACM")
+(defn ^{:stratum 0} staged-files
+  "Staged paths that are added, copied, modified or renamed: a rename is
+   listed by its new path, which may carry edits too."
+  []
+  (-> (p/sh "git" "diff" "--cached" "--name-only" "--diff-filter=ACMR")
       :out
       str/split-lines
       (->> (remove str/blank?))))

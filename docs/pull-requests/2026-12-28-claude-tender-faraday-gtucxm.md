@@ -14,14 +14,15 @@ formatted, and one commit formats the whole tree so that check starts green.
 
 **Base branch**: `main` (`f40d702`). **Depends on**: nothing.
 
-Five commits, meant to be read separately:
+The commits, meant to be read separately:
 
 1. `feat(fmt)`: the cljfmt tasks, their configuration and tests.
 2. `build`: the `bb` tasks, the pre-commit step, the CI step and the docs.
 3. `style`: the output of `bb fmt:clj:all`, whitespace only.
 4. `docs(pull-requests)`: this file.
-5. `fix(fmt)`: Copilot's review findings, described under commit 1 below: a partially staged file's staged content is
-   checked, not its working tree, and tracked paths are read with `git ls-files -z`.
+5. The later `fix(fmt)` and `docs` commits: Copilot's review findings, described under commit 1 below. A partially
+   staged file's staged content is checked, not its working tree; tracked paths are read with `git ls-files -z`; a
+   staged rename is formatted under its new path.
 
 The operator asked for the change as one PR. It also cannot be split along `pr-layering` (dewey 722) lines and merge
 in order: with commit 2 and without commit 3, CI's new check fails on every PR; with commit 3 and without the check,
@@ -52,6 +53,10 @@ to the line before, and come back as 166 lines.
 - Merge commits are not exempt, unlike `bb commit-budget` and `bb lint:stratum`. Those exemptions keep incoming
   files that were already gated from blocking a merge. CI keeps `main` formatted, so incoming files pass cljfmt
   unchanged; what it changes in a merge is the branch's own lines, in files both sides changed.
+- `fmt/staged-files` lists renames too (`--diff-filter=ACMR`), by their new path, so a file renamed and edited in
+  one commit is formatted. The hook's prose check already lists renames the same way. `bb fmt:md` shares the listing,
+  so it now formats a renamed Markdown file as well. `lint.clj` keeps its own listing, which leaves renames out
+  (`--diff-filter=ACM`), so clj-kondo and stratum-lint still skip a renamed file; that predates this PR.
 - `fmt/clj-all` runs cljfmt's `:check` or `:fix` over every tracked Clojure file.
 - `fmt/clj-sources` selects paths by cljfmt's own default file pattern (`.clj`, `.cljs`, `.cljc`, `.cljx`, `.bb`)
   outside `.clj-kondo/imports/`, which holds the clj-kondo configs libraries ship.
@@ -63,7 +68,8 @@ to the line before, and come back as 166 lines.
 - `.cljfmt.edn` keeps cljfmt's defaults and adds `:extra-indents` for `try+`, `let-ok`, `when-let-ok` and the test
   guards `when-docker`, `when-task-runner`, `when-clojure-image` and `when-k8s`, indenting them like `try`, `let`,
   `when-let` and `when`. Editors that format with cljfmt read the same file.
-- `development/test/fmt_test.clj` pins the file selection, the NUL-separated tracked listing, the batching, the
+- `development/test/fmt_test.clj` pins the file selection, the NUL-separated tracked listing, a staged rename's new
+  path (in a temporary repository), the batching, the
   fix-or-check split, that the index copy holds the staged content and not the working tree's (in a temporary
   repository), the failing exit, and that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the
   check only with it).
@@ -105,7 +111,7 @@ result.
 
 ## Pre-commit on the reformat commit
 
-Commits 1, 2, 4 and 5 passed `bb pre-commit`, run by hand because this clone has no hooks installed.
+Every commit but 3 passed `bb pre-commit`, run by hand because this clone has no hooks installed.
 
 Commit 3 ran each `bb pre-commit` step separately: `commit-budget` (overridden, with the rationale in
 `MINIFORGE_COMMIT_BUDGET_OVERRIDE`), `poly:check`, `lint:clj`, `fmt:clj`, `fmt:md`, `test:precommit` and
@@ -130,7 +136,7 @@ Behavior: commit 3 is whitespace only, checked file by file against its parent i
 
 The new code:
 
-- `fmt-test` (8 tests) and `task-messages-test` pass, including the run of the real pinned cljfmt.
+- `fmt-test` (9 tests) and `task-messages-test` pass, including the run of the real pinned cljfmt.
 - `bb test:dev` ran 190 tests. Three failed in this session's container for reasons outside this PR: two because the
   JVM's locale was not UTF-8, so paths with non-ASCII names could not be made, and one because
   `ssh-keygen` was not installed. Run again with `LC_ALL=C.UTF-8` and `ssh-keygen` installed, their namespaces pass.

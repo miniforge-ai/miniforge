@@ -106,6 +106,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-staged-files-lists-a-renamed-file-by-its-new-path
+  (testing "given a file renamed and edited, both staged → listed by its new path"
+    (fs/with-temp-dir [repo {:prefix "fmt-test-repo-"}]
+      (git! repo "init" "-q")
+      (spit (str (fs/path repo "a.clj")) "(ns a)\n\n(defn f [x]\n  (inc x))\n\n(defn g [y]\n  (dec y))\n")
+      (git! repo "add" "a.clj")
+      (git! repo "-c" "user.name=test" "-c" "user.email=test@example.invalid" "commit" "-q" "-m" "add a")
+      (git! repo "mv" "a.clj" "b.clj")
+      (spit (str (fs/path repo "b.clj")) "(defn h [z]\n(str z))\n" :append true)
+      (git! repo "add" "b.clj")
+      (let [sh p/sh]
+        (with-redefs [p/sh (fn [& args] (apply sh {:dir (str repo)} args))]
+          (is (= ["b.clj"] (fmt/staged-files))))))))
+
 (deftest ^{:stratum 1} test-copy-index-copies-staged-content-not-the-working-tree
   (testing "given a file changed after staging → the copy holds the staged content, under the same path"
     (fs/with-temp-dir [repo {:prefix "fmt-test-repo-"}]
