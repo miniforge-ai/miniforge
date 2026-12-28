@@ -192,8 +192,8 @@
     (testing "given the first candidate's read times out → no base, and the second candidate is not read"
       (is (nil? (resolve (ended :timed-out))))
       (is (= ["task-base^{commit}"] @reads)))
-    (testing "given the first candidate does not resolve → the second candidate's commit"
-      (is (= "older" (resolve (exited 1 ""))))
+    (testing "given the first candidate names no commit (git's exit 1, given as 3) → the second candidate's commit"
+      (is (= "older" (resolve (exited 3 ""))))
       (is (= ["task-base^{commit}" "older-base^{commit}"] @reads))))
   (testing "given the :lint gate whose task base read times out while an older base resolves and lacks the file a finding is on → the unfinished error alone"
     (with-redefs [declaration/declaration (constantly {:status :declared :linters [kondo]})

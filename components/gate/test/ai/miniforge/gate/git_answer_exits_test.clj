@@ -20,12 +20,15 @@
    `subprocess/run-bounded` stubbed: an exit a caller reads as an answer
    (no such commit, no merge base, not a regular file, no match, no file
    at the base) gives no denial, and any other ending of a watched read
-   does. Nothing runs."
+   does, a bare exit 1 included. Git's exit 1 reaches the stub as 3, the
+   exit `git-change/answer-argv` gives it; only that function's own test
+   runs a program, sh."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.git-fixtures :refer [exited host-ctx]]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [ai.miniforge.subprocess.interface :as subprocess]
+            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -46,21 +49,28 @@
       (let [[answer endings] (watch/watched host-ctx f)]
         [answer endings @seen]))))
 
+(deftest ^{:stratum 0} test-answer-argv-gives-exit-1-as-3
+  (testing "given a command exiting 0, 1, 3 or 128 → 0, 3, 2 and 128; given arguments with spaces, an empty one and a $ → passed as given"
+    (is (= [0 3 2 128] (map #(:exit (apply shell/sh (git-change/answer-argv ["sh" "-c" (str "exit " %)]))) [0 1 3 128])))
+    (is (= "a b||$x|" (:out (apply shell/sh (git-change/answer-argv ["printf" "%s|" "a b" "" "$x"])))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-base-search-takes-exit-1-as-no-commit
-  (testing "given a ref that names no commit, a range with a side that names none, and a range with no merge base → the next candidate, with no failed read"
-    (let [[sha endings argvs] (stubbed [["gone^{commit}" (exited 1 "")]
-                                        ["missing^{commit}" (exited 1 "")]
-                                        ["merge-base" (exited 1 "")]
+  (testing "given a ref that names no commit, a range with a side that names none, and a range with no merge base, each git's exit 1 → the next candidate, with no failed read"
+    (let [[sha endings argvs] (stubbed [["gone^{commit}" (exited 3 "")]
+                                        ["missing^{commit}" (exited 3 "")]
+                                        ["merge-base" (exited 3 "")]
                                         ["HEAD^{commit}" (exited 0 "head\n")]
                                         ["^{commit}" (exited 0 "side\n")]]
                                        #(git-change/resolve-base % ["gone" "a...missing" "c...d" "HEAD"]))]
       (is (= ["head" #{}] [sha endings]))
       (is (= 1 (count (filter #(some #{"merge-base"} %) argvs))) "a range with a side that names no commit runs no merge-base")))
-  (testing "given a ref git cannot read (exit 128) → noted as a failed read"
-    (is (= #{[:exited 128]}
-           (second (stubbed [["^{commit}" (exited 128 "")]] #(git-change/resolve-base % ["base"])))))))
+  (testing "given a ref git cannot read (exit 128), or a bare exit 1, ahead of one that resolves → nil, noted, and no later candidate read"
+    (doseq [result [(exited 128 "") (exited 1 "")]]
+      (let [[sha endings argvs] (stubbed [["base^{commit}" result] ["^{commit}" (exited 0 "later\n")]]
+                                         #(git-change/resolve-base % ["base" "later"]))]
+        (is (= [nil #{[:exited (:exit result)]} 1] [sha endings (count argvs)]))))))
 
 (deftest ^{:stratum 1} test-a-file-that-is-not-regular-is-an-answer
   (testing "given a path that is not a regular file (exit 3) → nil, with no failed read"
@@ -77,8 +87,10 @@
     (is (= "(ns a)\n"
            (first (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")] ["show" (exited 0 "(ns a)\n")]]
                            #(repo/before-content % "/w" "base" "src/a.clj"))))))
-  (testing "given a search that matches no file (git grep exit 1) → nothing found, with no failed read"
-    (is (= [[] #{}] (take 2 (stubbed [["grep" (exited 1 "")]] #(repo/referencing-files % "/w" [] "a.core")))))
-    (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 1 "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))
-  (testing "given a search git cannot run (exit 128) → noted as a failed read"
-    (is (= #{[:exited 128]} (second (stubbed [["grep" (exited 128 "")]] #(repo/referencing-files % "/w" [] "a.core")))))))
+  (testing "given a search that matches no file (git grep's exit 1) → nothing found, with no failed read"
+    (is (= [[] #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/referencing-files % "/w" [] "a.core")))))
+    (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))
+  (testing "given a search git cannot run (exit 128), or a bare exit 1 → noted as a failed read"
+    (doseq [exit [128 1]]
+      (is (= #{[:exited exit]} (second (stubbed [["grep" (exited exit "")]] #(repo/referencing-files % "/w" [] "a.core")))))
+      (is (= #{[:exited exit]} (second (stubbed [["grep" (exited exit "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))))

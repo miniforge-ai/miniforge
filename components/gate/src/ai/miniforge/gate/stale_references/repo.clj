@@ -32,11 +32,11 @@
 (defn ^{:stratum 0} git
   "Stdout of a git command in `dir`, untrimmed, or nil when it exits
    outside `answers`, the exits its caller reads as answers, or gives no
-   answer otherwise. It runs in this process's directory under
-   `git-change/run`'s deadline and interrupt handling, watched by CTX
-   (`git-change/watch-only`)."
+   answer otherwise. It runs by `git-change/answer-argv`, so git's exit 1
+   is 3, in this process's directory under `git-change/run`'s deadline
+   and interrupt handling, watched by CTX (`git-change/watch-only`)."
   [ctx dir answers & args]
-  (git-change/run (git-change/watch-only ctx) (into ["git" "-C" (str dir)] args) answers))
+  (git-change/run (git-change/watch-only ctx) (git-change/answer-argv (into ["git" "-C" (str dir)] args)) answers))
 
 (defn- ^{:stratum 0} grep-hit
   [path line]
@@ -102,7 +102,7 @@
   [ctx worktree changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git ctx worktree #{0 1} "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+  (when-let [out (git ctx worktree git-change/answer-exits "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
     (->> (str/split out #"\u0000")
          (remove empty?)
          (remove (set changed-paths))
@@ -113,7 +113,7 @@
    `token` (`refs/token-referenced?`) -- the evidence an implementer can act
    on without re-running the search. Nil when no line does."
   [ctx worktree token path]
-  (when-let [out (git ctx worktree #{0 1} "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+  (when-let [out (git ctx worktree git-change/answer-exits "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
                      "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)

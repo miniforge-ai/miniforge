@@ -64,6 +64,19 @@
    such as /dev/zero never ends."
   "test -f \"$1\" || exit 3; exec cat -- \"$1\"")
 
+(def ^{:stratum 0} answer-exits
+  "The exits of a read run by `answer-argv` that are answers: 0, and 3
+   for its command's exit 1, which git grep, rev-parse --verify --quiet
+   and merge-base give when they find nothing. An executor can report a
+   failure of its own as exit 1, so a bare 1 is not an answer."
+  #{0 3})
+
+(defn ^{:stratum 0} answer-argv
+  "ARGV run by sh, which exits as ARGV does except for 1, given as 3, and
+   3, given as 2 (`answer-exits`)."
+  [argv]
+  (into ["sh" "-c" "\"$@\"; e=$?; case $e in 1) exit 3;; 3) exit 2;; esac; exit $e" "sh"] argv))
+
 (defn ^{:stratum 0} checkout-file-script
   "A POSIX sh script running READ, a command given the file as its last
    argument, on $1, a path relative to the working directory, only when it
@@ -298,17 +311,19 @@
 (defn ^{:stratum 1} resolve-base
   "The commit the first resolvable candidate names, or nil. A range
    `A...B` (a resumed workspace) resolves to the merge base of A and B,
-   once each side names a commit. Each read runs and is noted as `run`
-   runs it, exit 1 being an answer: no such commit, or no merge base. One
-   that ends without exiting (`watch/unfinished-outcomes`) ends the search
-   with nil, so no later candidate, another commit, becomes the base."
+   once each side names a commit. Each read runs by `answer-argv` and is
+   noted as `run` notes one, git's exit 1 being an answer: no such
+   commit, or no merge base. One that gives no answer (`watch/ending`)
+   ends the search with nil, so no later candidate, another commit,
+   becomes the base."
   [ctx candidates]
   (reduce (fn [_ ref]
             (let [[a b] (str/split ref #"\.\.\." 2)
                   answer (fn [argv]
-                           (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts))
-                                                #{0 1})]
-                             (if (contains? watch/unfinished-outcomes (:outcome r))
+                           (let [r (watch/noted ctx (runner/attempt ctx (answer-argv argv)
+                                                                    (:gate/git-timeout-ms timeouts-config/timeouts))
+                                                answer-exits)]
+                             (if (watch/ending r answer-exits)
                                ::stopped
                                (when (= 0 (:exit r)) (not-empty (str/trim (str (:out r))))))))
                   commit #(answer (git-argv "rev-parse" "--verify" "--quiet" (str % "^{commit}")))
@@ -434,7 +449,7 @@
   "The commit a gate that reads CTX's checkout measures it from: the first
    resolvable of `base-candidates`, then HEAD, so a run with no resolvable
    base still has its uncommitted and untracked changes read. Nil when not
-   even HEAD resolves, or a candidate's read ends without exiting."
+   even HEAD resolves, or a candidate's read gives no answer."
   [artifact ctx]
   (resolve-base ctx (concat (base-candidates artifact ctx) ["HEAD"])))
 

@@ -25,27 +25,35 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
 
 ## Changes in Detail
 
-1. `git-change-watch`:
+1. `git-change-runner/in-capsule` reads an executor result with no exit code, an executor's error, as a call that
+   did not start (`:not-started`).
+2. `git-change-watch`:
    1. `ending` names how a call gave no answer: its outcome when it did not exit, `:not-started` when the executor
       threw, or `[:exited n]` for an exit outside the caller's answers.
    2. `noted` takes the caller's answer exits.
    3. `reason` names an exit ("exited 128") and a call that could not start.
-2. `git-change`:
+3. `git-change`:
    1. `run` notes a call that exits outside its OK-EXITS, the exits it returns output for.
-   2. `resolve-base` reads exit 1 as an answer: no such commit from `rev-parse --verify --quiet`, no merge base from
-      `merge-base`. A range `A...B` checks that each side names a commit before it asks for the merge base, so a side
-      that names none is an answer, not a failed `merge-base`.
-   3. `regular-file-cat` exits 3 for a path that is not a regular file, and `file-text` reads exit 3 as that answer. A
+   2. `answer-argv` runs a read under `sh`, which exits as the read does, except that the read's exit 1 is given as 3
+      and its own 3 as 2. `answer-exits`, 0 and 3, are the answers of a read run this way, so a bare exit 1 is not an
+      answer, whatever gave it.
+   3. `resolve-base` runs its reads by `answer-argv` and takes git's exit 1 as an answer: no such commit from
+      `rev-parse --verify --quiet`, no merge base from `merge-base`. A range `A...B` checks that each side names a
+      commit before it asks for the merge base, so a side that names none is an answer, not a failed `merge-base`. A
+      read that gives no answer ends the search with no base.
+   4. `regular-file-cat` exits 3 for a path that is not a regular file, and `file-text` reads exit 3 as that answer. A
       file that cannot be read exits as `cat` does and is noted.
-   4. `unfinished-denial` sorts the endings by their text, since they are no longer all keywords.
-3. `stale-references.repo`:
-   1. `git` takes the caller's answer exits.
-   2. `referencing-files` and `first-hit` read `git grep`'s exit 1 as no match.
+   5. `unfinished-denial` sorts the endings by their text, since they are no longer all keywords.
+4. `stale-references.repo`:
+   1. `git` takes the caller's answer exits and runs by `git-change/answer-argv`.
+   2. `referencing-files` and `first-hit` read `git grep`'s exit 1, given as 3, as no match.
    3. `before-content` asks `git ls-tree` whether the base holds a file at the path before `git show` reads it, so a
       new file is an answer.
-   4. `check-stale-references`'s probe of the worktree (`rev-parse --git-dir`) denies when it fails.
-4. `config/gate/messages/en-US.edn`: `:lint/git-unfinished`, `:format/git-unfinished` and
-   `:stale-references/git-unfinished` say a command "did not finish or failed".
+   4. `check-stale-references`'s probe of the worktree (`rev-parse --git-dir`) denies when it fails. The branch that
+      passed with a warning after a failed probe is removed: `failing-closed` replaces that result with its denial.
+5. `config/gate/messages/en-US.edn`: `:lint/git-unfinished`, `:format/git-unfinished` and
+   `:stale-references/git-unfinished` say a command "did not finish or failed". `:stale-references/git-unavailable`,
+   the removed branch's warning, is removed.
 
 ## Behavior changes
 
@@ -54,44 +62,66 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    and format gates skipped with a warning when git could not list the base, and denied with their own error type when
    git could not read the declaration or list the changed files; the stale-references gate passed.
 2. A stale-references check in a worktree that is not a git repository denies. It passed with a warning before.
-3. The `:syntax`, `:no-secrets` and policy-pack gates do not run under `failing-closed`, so a failed read there reads
-   as before.
+3. In a governed run, a lint or format git read whose executor result has no exit code denies, as a read that could
+   not start.
+4. A base read or a stale-references search that comes back with exit 1 denies; git's own exit 1 comes back as 3. A
+   base read that gives no answer ends the search, so no later candidate becomes the base.
+5. The `:syntax`, `:no-secrets` and policy-pack gates do not run under `failing-closed`. When their base search gives
+   no base under item 4, the syntax and no-secrets gates deny as unable to read the checkout, and the policy-pack gate
+   judges each changed file whole.
 
 ## Testing Plan
 
 1. `git-answer-exits-test` (new, stubbed `subprocess/run-bounded`):
-   1. `test-a-base-search-takes-exit-1-as-no-commit`: a ref that names no commit, a range with a side that names
+   1. `test-answer-argv-gives-exit-1-as-3` runs `sh`: exits 0, 1, 3 and 128 come back as 0, 3, 2 and 128, and
+      arguments with a space, an empty one and a `$` reach the command as given.
+   2. `test-a-base-search-takes-exit-1-as-no-commit`: a ref that names no commit, a range with a side that names
       none and a range with no merge base each give way to the next candidate with no failed read, and only the range
-      whose sides both resolve runs `merge-base`. Exit 128 is noted.
-   2. `test-a-file-that-is-not-regular-is-an-answer`: exit 3 is nil with nothing noted; exit 1 is noted.
-   3. `test-stale-references-reads-take-their-answers`: a file the base does not hold gives no content and runs no
-      `git show`; one it holds gives its content; `git grep` exit 1 finds nothing with nothing noted, and exit 128 is
-      noted.
+      whose sides both resolve runs `merge-base`. Exit 128 or a bare exit 1 on the first candidate gives no base, is
+      noted, and the next candidate is not read.
+   3. `test-a-file-that-is-not-regular-is-an-answer`: exit 3 is nil with nothing noted; exit 1 is noted.
+   4. `test-stale-references-reads-take-their-answers`: a file the base does not hold gives no content and runs no
+      `git show`; one it holds gives its content; `git grep`'s exit 1 finds nothing with nothing noted, and exit 128
+      or a bare exit 1 is noted.
 2. `git-change-run-test/test-a-check-whose-call-did-not-exit-is-denied`: exit 0, and exit 1 where the caller reads it
    as an answer, keep the check's result; exit 128 and a call that could not start deny, marked unfinished, the reason
    named.
 3. `git-unfinished-gates-test`: with every git call exiting 128, the lint, stale-references and format gates deny,
-   marked unfinished.
-4. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
+   marked unfinished. `test-an-executor-error-or-a-bare-exit-1-denies`: an executor's error with no exit code denies
+   lint and format, the read named as not started; an executor answering exit 1 denies them too, and so does every
+   host read exiting 1 for stale-references, whose reads run on the host.
+4. `stale-references-test/test-a-worktree-that-is-not-a-git-repository-denies`: the gate as registered, on a
+   directory that is not a git repository, denies with `:stale-references-git-unfinished`. It replaces the
+   `check-guards` row that called the check directly and read the removed warning.
+5. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
    `format-test/test-a-link-check-that-fails-denies`: the failed listing, declaration read, changed-files listing and
    link check deny as `:lint-git-unfinished` and `:format-git-unfinished`.
-5. The gate component's 45 test namespaces on the JVM, `*warn-on-reflection*` on: 424 tests, 1966 assertions, 2
-   failures, 0 errors; under Babashka 439 tests, 2005 assertions, 2 failures, 1 error. The failures are
+6. The gate component's 45 test namespaces on the JVM, `*warn-on-reflection*` on: 441 tests, 2012 assertions, 2
+   failures, 0 errors; under Babashka 441 tests, 2011 assertions, 2 failures, 1 error. The failures are
    `format-test/test-a-formatter-is-given-no-path-text-cannot-name`, whose file name APFS refuses on this machine; the
-   error is a stack overflow under Babashka in `git-change-test`. Neither test changes here. The first commit's state
-   gives the same failures and error.
-6. The new and changed tests at their best warm pass of six on the JVM: 0 ms for those of `git-answer-exits-test`,
-   `git-change-run-test` and `git-unfinished-gates-test`; 266 ms for
+   error is a stack overflow under Babashka in `git-change-test`. Neither test changes here. The 13 test namespaces of
+   the miniforge project and phase-software-factory that run these gates, `gate.git-change-integration-test` among
+   them, on the JVM: 73 tests, 281 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
+   changes.
+7. The new and changed tests at their best warm pass of six on the JVM: 51 ms for
+   `git-answer-exits-test/test-answer-argv-gives-exit-1-as-3`, which runs sh; 27 ms for
+   `stale-references-test/test-a-worktree-that-is-not-a-git-repository-denies`; 0 ms for the rest of
+   `git-answer-exits-test`, `git-change-run-test`, `git-failed-read-test` and `git-unfinished-gates-test`. Three older
+   tests whose setup builds a git repository change here without new setup: 261 ms for
+   `stale-references-test/check-guards`, which loses one row, 266 ms for
    `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and 494 ms for
-   `format-test/test-a-link-check-that-fails-denies`, both older tests whose setup builds a git repository and does not
-   change here.
-7. Mutants, 10 of 10 killed.
+   `format-test/test-a-link-check-that-fails-denies`.
+8. Mutants: 17 of 18 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because the
+   reads that then run fail and are noted.
 
 ## Size
 
-313 reportable lines, under the 600-line budget, in two commits: 124 (the base search, the regular-file script and
-the stale-references reads that tell a missing commit or file from a failed read) and 199 (a read that cannot start
-or exits outside its answers is noted and denies). The second changes ten lines the first wrote.
+406 reportable lines, under the 600-line budget, in four commits: 124 (the base search, the regular-file script and
+the stale-references reads that tell a missing commit or file from a failed read), 199 (a read that cannot start or
+exits outside its answers is noted and denies), 21 (the stale-references branch the second commit left unreachable is
+removed) and 128 (a capsule result with no exit code did not start, and base reads and stale-references searches no
+longer take a bare exit 1 as an answer). The second changes ten lines the first wrote, and the fourth changes lines
+the first and second wrote.
 
 ## Deployment Plan
 
