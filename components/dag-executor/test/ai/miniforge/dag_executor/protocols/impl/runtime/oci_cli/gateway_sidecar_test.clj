@@ -22,6 +22,7 @@
    failed start made."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
@@ -37,7 +38,7 @@
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.nio.file Files LinkOption)
-   (java.nio.file.attribute PosixFilePermissions)))
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -242,6 +243,26 @@
         (is (= dir (first (last @calls))) "the directory's own mode is set last")
         (is (every? #(= "rwx------" (second %)) @calls) "no path's mode is set after the directory opens")
         (finally (some-> dir session-files/delete-tree!))))))
+
+(deftest ^{:stratum 1} test-a-program-directory-others-could-change-is-refused-before-any-file
+  (let [root (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+        stage #(with-redefs [sidecar/temp-root (constantly (str root))]
+                 (sidecar/stage-program! program-files {} attempt))]
+    (try
+      (Files/setAttribute root "unix:mode" (int 0777) dir-trust/no-follow)
+      (testing "given a temp root writable by all without the sticky bit → refused, naming it, and nothing is left in it"
+        (let [r (stage)]
+          (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message])
+                             (str (.toRealPath root (make-array LinkOption 0)) ", at or above")))
+          (is (str/includes? (get-in r [:error :message]) "mode 777"))
+          (is (empty? (.list (.toFile root))))))
+      (testing "given a file system with no owner and mode to check → refused, and nothing is left"
+        (let [r (with-redefs [dir-trust/unix-view? (constantly false)] (stage))]
+          (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) "gives no POSIX owner and mode"))
+          (is (empty? (.list (.toFile root))))))
+      (finally (Files/deleteIfExists root)))))
 
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
   (let [limits (atom [])

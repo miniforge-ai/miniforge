@@ -622,7 +622,12 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
    EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
    start without a positive one.
-5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3).
+5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3). The executor
+   stages them in a new directory it makes owner-only under java.io.tmpdir. Before it writes any file there, it
+   checks that directory and each directory above its real path, the file system's root included: each must be
+   owned by uid 0 or the executor's own uid, and not writable by its group or others unless its sticky bit is set.
+   Otherwise, or on a file system that gives no POSIX owner and mode, it deletes the directory and fails the
+   launch with `:egress/gateway-program-dir-unsafe`, before any network or container exists.
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
 7. Its complete mount set is the read-only root, the read-only program directory, and item 1's tmpfs. Nothing
@@ -865,6 +870,8 @@ declares, such as `GET`.
    (measured in babashka 1.13.231).
 10. The provider check (§5.8.1) reads the capsule's env only. A settings file the agent writes inside the capsule
     can still set a `:provider-env` variable, and its run then fails with the provider's error.
+11. On a host whose temp directory has no POSIX attribute view (no `unix:uid` and `unix:mode`), the gateway does
+    not start: staging its program fails with `:egress/gateway-program-dir-unsafe` (§5.8.4 item 5).
 
 ---
 
@@ -1410,6 +1417,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
 | N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
 | N11D2.EG.50 | MUST | Remove the capsule before stopping the sidecar; stop it with a grace longer than `:drain-ms` and read its lines only once it has stopped; end the gateway's output with the drained line and its request count, and count the lines whole only when exactly that many precede it, else record `:not-drained` or `:count-mismatch` (§5.8.9, §5.8.10). |
+| N11D2.EG.51 | MUST | Stage the gateway program in a directory that only uid 0 and the executor's own uid can change, through it or any directory above its real path; otherwise, or with no POSIX owner and mode to check, delete it and fail with `:egress/gateway-program-dir-unsafe` before writing any file (§5.8.4). |
 
 ### Test Obligations
 
@@ -1657,6 +1665,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 51. A sidecar that prints its ready line and then stops fails the start and is removed with its networks. With
     a state read that fails, a ready line is not accepted, and a start whose every state read fails ends at the
     deadline, with no read after it, and is removed with its networks.
+52. A program directory made under a temp root writable by all without the sticky bit fails the launch with
+    `:egress/gateway-program-dir-unsafe`, and the root holds nothing afterwards. So does one on a file system
+    that gives no POSIX owner and mode. With the sticky bit set on that root, the check passes. This host's
+    default temp root passes.
 
 ---
 
@@ -1730,7 +1742,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `ensure-all-images!` does not build it. `ensure-image!` (`oci_cli/gateway_image.clj`) builds it from the Dockerfile
   alone with `--iidfile` and keeps the id the build wrote, per runtime kind, executable and Dockerfile sha256, reusing
   it only while `image inspect` finds that id. `start!` (`oci_cli/gateway_sidecar.clj`) calls it and runs the image as
-  a sidecar (§5.8.9 steps 1 to 3): it stages the program directory, gates the `run` argv, creates the networks, runs
+  a sidecar (§5.8.9 steps 1 to 3): it stages the program directory once `dir-trust/check-made-dir`
+  (`oci_cli/dir_trust.clj`) passes it and its real path's parents, gates the `run` argv, creates the networks, runs
   the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line,
   then for the runtime to report the sidecar running.
   `release!` reads the sidecar's evidence lines, then removes it, the networks that carry the label and the program
