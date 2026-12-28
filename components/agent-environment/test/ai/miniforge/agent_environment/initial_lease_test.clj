@@ -46,7 +46,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} recover-only-the-original-live-request
+(deftest ^{:stratum 1} test-recover-only-the-original-live-request
   (let [{:keys [a b c grant request] :as w} (example)
         id (:grant/id grant)
         lookup #(env/initial-acquisition c a id %)]
@@ -72,7 +72,7 @@
       (is (= 2 (get-in (env/acquire! c a grant request) [:environment/lease :lease/generation])))
       (is (nil? (lookup request))))))
 
-(deftest ^{:stratum 1} recheck-the-grant-and-exclude-worker-placements
+(deftest ^{:stratum 1} test-recheck-the-grant-and-exclude-worker-placements
   (let [{:keys [a c grant grants request]} (example)
         id (:grant/id grant)]
     (is (some? (:environment/lease (env/acquire! c a grant request))))
@@ -85,7 +85,7 @@
     (is (= lease (env/placement-lease c a tagged)))
     (is (nil? (env/initial-acquisition c a (:grant/id grant) tagged)))))
 
-(deftest ^{:stratum 1} observe-replacement-and-concurrent-release
+(deftest ^{:stratum 1} test-observe-replacement-and-concurrent-release
   (let [{:keys [a c grant request]} (example)
         acquired (env/acquire! c a grant request)]
     (is (some? (:environment/lease acquired)))
@@ -104,7 +104,7 @@
       (is (nil? (env/initial-acquisition c a (:grant/id grant) request))))
     (is (= :outcome/applied @released))))
 
-(deftest ^{:stratum 1} require-the-exact-durable-row-after-reopening
+(deftest ^{:stratum 1} test-require-the-exact-durable-row-after-reopening
   (let [{:keys [a c grant request] :as w} (example)
         lease (:environment/lease (env/acquire! c a grant request))
         db (:controller/ledger c)

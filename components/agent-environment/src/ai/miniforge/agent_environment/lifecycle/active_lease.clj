@@ -44,9 +44,16 @@
     (satisfies? store/ConfirmEntry db) (store/confirm-entry! db k row)
     (not (ledger/durable? db)) (store/read-entry db k)))
 
-(defn- ^{:stratum 0} original-token [entry grant-id request]
+(defn- ^{:stratum 0} eligible? [acting request]
+  (and (= :isolation/shared-kernel (:environment/isolation request))
+       (not (contains? request :environment/placement-id))
+       (not (contains? request :environment/namespace-key?))
+       (= (:acting/tenant-id acting) (:environment/tenant-id request))
+       (= (:acting/principal-id acting) (:environment/principal-id request))))
+
+(defn- ^{:stratum 0} original-token [{:ledger/keys [entry revision]} grant-id request]
   (let [token (lease/current-lease entry)]
-    (when (and (= :state/provisioned (:entry/state entry))
+    (when (and (pos-int? revision) (= :state/provisioned (:entry/state entry))
                (= 1 (:entry/generation entry) (:lease/generation token))
                (= grant-id (:entry/grant-id entry))
                (= request (:entry/request entry)) (lease/same-request? entry request)
@@ -54,6 +61,12 @@
       token)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} confirmed-binding! [db k row]
+  (anomaly/let-ok [confirmed (checked k (confirm! db k row))]
+    (when (= row confirmed)
+      (select-keys (get-in row [:ledger/entry :entry/environment])
+                   [:environment/lease :environment/workload-uid]))))
 
 (defn ^{:stratum 1} active-lease
   [c acting lease]
@@ -73,20 +86,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} initial-acquisition [c acting grant-id request]
-  (when (and (= :isolation/shared-kernel (:environment/isolation request))
-             (not (contains? request :environment/placement-id))
-             (not (contains? request :environment/namespace-key?))
-             (= (:acting/tenant-id acting) (:environment/tenant-id request))
-             (= (:acting/principal-id acting) (:environment/principal-id request)))
+  (when (eligible? acting request)
     (let [k (lease/request-key request)
           db (:controller/ledger c)]
       (anomaly/let-ok [row (checked k (store/read-entry db k))
-                       entry (:ledger/entry row)]
-        (when-let [token (and (pos-int? (:ledger/revision row)) (original-token entry grant-id request))]
-          (anomaly/let-ok [live (active-lease c acting token)]
-            (when (= token (:environment/lease live))
-              (anomaly/let-ok [confirmed (checked k (confirm! db k row))]
-                (when (= row confirmed)
-                  (select-keys (:entry/environment entry) [:environment/lease :environment/workload-uid]))))))))))
+                       token (original-token row grant-id request)
+                       live (when token (active-lease c acting token))]
+        (when (and token (= token (:environment/lease live)))
+          (confirmed-binding! db k row))))))
 
 (comment ::active-lease)
