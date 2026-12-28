@@ -47,13 +47,19 @@ as a run with findings does. When the base run fails the same way, the error
 carries `:check/unfinished`. Implement then ends with
 `:implement/check-unfinished` instead of another agent turn.
 
+The same way means three things. The base run exits non-zero. It names none
+of its files. It prints each line of the failed run, as `line-key` compares
+lines that are not findings. A failed run with a line the base run lacks
+stays an ordinary denial, because an edit may be able to repair it.
+
 ## Testing Plan
 
 1. The spec file reads as EDN and holds every key the work-spec rule
    requires.
 2. `bb work:queue` lists it under `dogfood-resilience` at tier high.
 3. Each statement about the code was checked against `main`:
-   `lint.check/linter-entries`, `lint-base/outcome`, `finding/run-error`,
+   `lint.check/linter-entries`, `lint-base/outcome`, `lint-base/line-key`,
+   `lint-base/split-by-base`, `finding/run-error`,
    `finding/lint-kind`, `phase.interface.gate/unfinished-reason` and the
    implement phase's `:implement/check-unfinished` verdict.
 4. The run's numbers and errors come from its log and its
