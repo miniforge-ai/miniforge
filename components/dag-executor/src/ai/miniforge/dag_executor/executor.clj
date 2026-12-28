@@ -38,6 +38,7 @@
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.selector :as selector]
@@ -285,7 +286,9 @@
             summary       (dissoc (get selection :data) :descriptor)]
         (cond
           (not (contains? task-runner-images image-type))
-          (result/err :unknown-image-key {:key image-type :available (keys task-runner-images)})
+          (result/err :unknown-image-key
+                      (messages/t :oci/unknown-image-key {:key image-type :available (vec (sort (keys task-runner-images)))})
+                      {:key image-type :available (keys task-runner-images)})
 
           ensure?
           (let [image-result (ensure-image! runtime image-type)]

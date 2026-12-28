@@ -196,6 +196,16 @@
   (let [repository (image-repository image)]
     (some #(when (= repository (image-repository %)) %) (map :image (vals buildable-images)))))
 
+(defn ^{:stratum 1} sidecar-repository-image
+  "The images.edn reference of the sidecar (an entry marked :sidecar?)
+   whose repository `image` names (`image-repository`), by any tag or
+   digest, or nil. A sidecar runs next to a capsule and never holds a
+   task."
+  [image]
+  (let [repository (image-repository image)]
+    (some (fn [[_ e]] (when (and (:sidecar? e) (= repository (image-repository (:image e)))) (:image e)))
+          buildable-images)))
+
 (defn ^{:stratum 1} pullable-reference?
   "True when `image` may be pulled: a plain, fully qualified
    `host[:port]/path@sha256:<64 hex>` (`qualified-name-pattern`), with no
@@ -285,11 +295,16 @@
    present locally. A task image is never pulled, so a build that fails is
    err :image-not-built, whose message says the image must be built
    locally. A task image given by digest is refused unbuilt
-   (`build-by-digest-refusal`). ok when the image is present, or when it is
-   not a task image, which `resolve-image-digest!` resolves."
+   (`build-by-digest-refusal`). A sidecar's image, by any tag or digest
+   (`sidecar-repository-image`), is refused, built or not: it never holds a
+   task. ok when the image is present, or when it is not a task image,
+   which `resolve-image-digest!` resolves."
   [descriptor image]
   (let [image-key (task-image-key image)]
     (cond
+      (sidecar-repository-image image)
+      (result/err :sidecar-image (messages/t :oci/sidecar-image-refused {:image image}) {:image image})
+
       (nil? image-key)                 (result/ok {:image image})
       (str/includes? image "@")        (build-by-digest-refusal image)
       (image-exists? descriptor image) (result/ok {:image image :existed? true})
@@ -321,5 +336,6 @@
                     :built? false
                     :existed? true})
         :else (build-image! descriptor image dockerfile)))
-    (result/err :unknown-image-key {:key image-key
-                                    :available (keys buildable-images)})))
+    (result/err :unknown-image-key
+                (messages/t :oci/unknown-image-key {:key image-key :available (vec (sort (keys buildable-images)))})
+                {:key image-key :available (keys buildable-images)})))

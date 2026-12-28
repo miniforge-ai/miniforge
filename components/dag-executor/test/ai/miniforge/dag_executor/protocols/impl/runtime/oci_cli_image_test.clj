@@ -317,7 +317,11 @@
         (is (empty? @built))
         (is (:built? (:data (oci-img/ensure-image! (docker) k :force? true))))
         (is (= [image] (map first @built))))
-      (is (= :unknown-image-key (:code (:error (oci-img/ensure-image! (docker) :no-such-key))))))))
+      (let [r (oci-img/ensure-image! (docker) :no-such-key)]
+        (is (= :unknown-image-key (:code (:error r))))
+        (is (string? (:message (:error r))))
+        (is (str/includes? (:message (:error r)) ":no-such-key"))
+        (is (= :no-such-key (get-in r [:error :data :key])))))))
 
 (deftest ^{:stratum 1} test-a-sidecar-image-is-built-here-and-never-pulled
   (testing "given the git helper, a sidecar → ensure-image! builds it, and its reference is a key built here (task-image-key), so never pulled"
@@ -328,6 +332,20 @@
         (is (result/ok? (oci-img/ensure-image! (docker) :git-helper)))
         (is (= [[image "executor/docker/Dockerfile.git-helper"]] @built))
         (is (= :git-helper (oci-img/task-image-key image)))))))
+
+(deftest ^{:stratum 1} test-a-sidecar-image-is-refused-as-a-tasks-image
+  (testing "given the git helper's image by its tag, another tag or a digest, present locally or not →
+            :sidecar-image naming it, with no runtime call"
+    (let [image (get-in oci-img/buildable-images [:git-helper :image])
+          repo  (oci-img/image-repository image)]
+      (doseq [ref     [image (str repo ":v2") (str repo "@" digest)]
+              present [#{} #{ref}]]
+        (let [calls (atom [])]
+          (with-redefs [oci-run/run-runtime (runtime-stub (atom present) calls digest true)]
+            (let [r (oci-img/ensure-task-image! (docker) ref)]
+              (is (= :sidecar-image (get-in r [:error :code])) ref)
+              (is (= (messages/t :oci/sidecar-image-refused {:image ref}) (get-in r [:error :message])) ref)
+              (is (= [] @calls) ref))))))))
 
 (deftest ^{:stratum 1} ensure-task-image-builds-and-never-pulls-test
   (testing "a missing task image is built and never pulled; a present one is

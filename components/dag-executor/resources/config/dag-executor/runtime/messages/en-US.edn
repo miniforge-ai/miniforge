@@ -78,6 +78,8 @@
   :oci/image-ref-not-plain   "Image {image} is not a plain, fully qualified reference (host/path:tag or host/path@sha256:<digest>, with no transport prefix and not both a tag and a digest), so it is never pulled, and it has no local digest: it is not present locally, or the runtime could not inspect it. Give it in one of those forms, or pull it yourself so this exact reference is available locally."
   :oci/pinned-image-not-local "Image {image} is pinned by digest and has no local digest: its pull failed, or the runtime could not inspect it. Check that the digest exists in that registry, and that this host can reach the registry and pull from it."
   :oci/buildable-image-pinned "Image {image} is built from a bundled Dockerfile, so its images.edn entry must name it by tag, not by digest: a build names the image it makes by tag."
+  :oci/unknown-image-key     "Image key {key} is not one of {available}"
+  :oci/sidecar-image-refused "Image {image} is a sidecar's, which runs next to a capsule and never holds a task"
   :oci/image-not-built       "Task image {image} is not present locally and its build from the bundled Dockerfile failed. Task images must be built locally (ensure-image!); they are never pulled from a registry."
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
   :oci/env-name-refused      "Container env names must be plain identifiers ([A-Za-z_][A-Za-z0-9_]*) and not DOCKER_CUSTOM_HEADERS; refused: {names}"

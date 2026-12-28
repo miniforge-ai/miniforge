@@ -19,8 +19,12 @@
   "On a real Podman, the git helper launched from the image
    Dockerfile.git-helper builds (images.edn :git-helper): how it runs,
    what the image holds, what is mounted in it, and that its git refuses a
-   crafted bundle. It runs only where Podman answers and the image is
-   local, never builds or pulls it, and removes the helper it launches."
+   crafted bundle. The mount check is exact outside /proc, /sys and /dev
+   and only requires each other mount point to sit under one of them,
+   since the points the runtime mounts and masks there vary by host
+   (`kernel-mount-roots`). It runs only where Podman answers and the
+   image is local, never builds or pulls it, and removes the helper it
+   launches."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
