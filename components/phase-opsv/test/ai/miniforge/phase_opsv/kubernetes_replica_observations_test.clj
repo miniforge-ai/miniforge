@@ -62,7 +62,7 @@
     (doseq [changed [(assoc-in input (into pod-path ["metadata" "annotations"]) {"example.invalid/owner" "other"})
                      (assoc-in input (into pod-path ["spec" "containers" 0 "resources"]) {"limits" {"cpu" "1"}})
                      (assoc-in input (into pod-path ["spec" "volumes" 0 "projected" "sources" 0
-                                                    "serviceAccountToken" "expirationSeconds"]) 1)]]
+                                                     "serviceAccountToken" "expirationSeconds"]) 1)]]
       (let [observed (phase/project-kubernetes-deployment-replicas changed)]
         (is (not (anomaly/anomaly? observed)))
         (is (= :conflict (:anomaly/type (phase/compare-verification-environment

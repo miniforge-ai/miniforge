@@ -313,9 +313,9 @@
         (try
           (is (true? (runner/write-ready? instance)))
           (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                   (if (= controls (.getParentFile (io/file tmp)))
-                                                     (anomaly/anomaly :fault "fixture root write outage" {})
-                                                     (publish! tmp bytes place!)))]
+                                                    (if (= controls (.getParentFile (io/file tmp)))
+                                                      (anomaly/anomaly :fault "fixture root write outage" {})
+                                                      (publish! tmp bytes place!)))]
             (is (false? (runner/write-ready? instance)))
             (is (anomaly/anomaly? (hosted/environment-runner options))))
           (is (true? (runner/write-ready? instance)))
@@ -338,7 +338,7 @@
             authority (model/hosted-authority (fixture/authority-options options))
             controls (io/file root "grants" "model-controls")
             file (some #(when (and (.isFile %) (str/ends-with? (.getName %) ".edn")
-                                    (str/includes? (slurp %) ":ledger/key [:worker-model/placement-partition]")) %)
+                                   (str/includes? (slurp %) ":ledger/key [:worker-model/placement-partition]")) %)
                        (file-seq controls))
             contents (slurp file)
             {:keys [acting request attempt config spend-grant]} (fixture/plan root (random-uuid) {})]
@@ -362,10 +362,10 @@
             stranded (io/file controls ".placement-marker-stranded.tmp")
             write! durability/write-new-text!]
         (with-redefs [durability/write-new-text! (fn [file text]
-                                                  (if (str/starts-with? (.getName file) ".placement-marker-")
-                                                    (do (spit file "incomplete")
-                                                        (anomaly/anomaly :fault "fixture interrupted marker write" {}))
-                                                    (write! file text)))]
+                                                   (if (str/starts-with? (.getName file) ".placement-marker-")
+                                                     (do (spit file "incomplete")
+                                                         (anomaly/anomaly :fault "fixture interrupted marker write" {}))
+                                                     (write! file text)))]
           (is (anomaly/anomaly? (hosted/environment-runner options))))
         (is (not (.exists marker)))
         (spit stranded "interrupted staging data")
@@ -430,8 +430,8 @@
                       (assoc options :load-workflow identity :run-placed! (constantly :completed)))]
         (try
           (with-redefs [env/acquire! (fn [_ _ _ request]
-                                      (reset! observed [request ((:pending-placements authority))])
-                                      (anomaly/anomaly :fault "fixture lost acquisition reply" {}))]
+                                       (reset! observed [request ((:pending-placements authority))])
+                                       (anomaly/anomaly :fault "fixture lost acquisition reply" {}))]
             (is (= :failed (deref (fixture/submit instance id {} (constantly true)) fixture/deref-wait-ms :timeout))))
           (let [[request [intent]] @observed]
             (is (= id (:environment/run-id request)))

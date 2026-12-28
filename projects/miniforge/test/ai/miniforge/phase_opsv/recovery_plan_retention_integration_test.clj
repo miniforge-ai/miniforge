@@ -112,8 +112,8 @@
         original artifact/publish!
         calls (atom 0)
         output (with-redefs [artifact/publish! (fn [directory value]
-                                               (swap! calls inc)
-                                               (original directory value))]
+                                                 (swap! calls inc)
+                                                 (original directory value))]
                  (fixtures/retain changed))]
     (is (= :allow (get-in admitted [:recovery/plan-decision-envelope :envelope/decision])))
     (is (= revision (get-in admitted [:recovery/plan-decision-envelope :envelope/pins :pins/pack-revision])))

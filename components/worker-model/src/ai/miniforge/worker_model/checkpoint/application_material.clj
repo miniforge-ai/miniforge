@@ -43,8 +43,8 @@
                      permit (authorize! request)
                      _ (when-not (valid-permit? request policy-revision permit) (refused))
                      record (artifact/inspect-candidate artifact-target
-                                                       (merge (select-keys request [:artifact/id :candidate/scope])
-                                                              (select-keys permit [:access/at :access/allowed-labels])))
+                                                        (merge (select-keys request [:artifact/id :candidate/scope])
+                                                               (select-keys permit [:access/at :access/allowed-labels])))
                      actual (artifact/content-digest record)]
       (if (= digest actual)
         (anomaly/let-ok [confirmed (artifact/publish! artifact-target record)

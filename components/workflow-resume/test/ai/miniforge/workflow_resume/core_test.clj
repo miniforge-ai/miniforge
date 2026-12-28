@@ -157,7 +157,7 @@
   (testing "the phase and tier are read from the event the runner publishes"
     (let [stream (es/create-event-stream {:sinks []})
           event (es/workspace-persisted stream (random-uuid) {:phase :implement :branch "b" :commit-sha "c"
-                                                             :persist-tier :worktree})]
+                                                              :persist-tier :worktree})]
       (is (= {:phase :implement :persist-tier :worktree}
              (select-keys (first (core/extract-workspace-checkpoints [event])) [:phase :persist-tier]))))))
 
@@ -175,7 +175,7 @@
 
   (testing "no :dag/paused events → nil"
     (is (nil? (core/extract-dag-pause-info
-                [{:event/type :workflow/started}])))))
+               [{:event/type :workflow/started}])))))
 
 (deftest ^{:stratum 0} find-workflow-spec-test
   (testing "returns :workflow/spec from the first :workflow/started event"
@@ -228,14 +228,14 @@
   (testing "recorded workflow spec wins — fallback-fn not called"
     (is (= {:workflow-type :financial-etl :workflow-version "1.2.3"}
            (core/resolve-workflow-identity
-             {:workflow-spec {:name "financial-etl" :version "1.2.3"}}
-             (fn [] (throw (ex-info "should not be called" {})))))))
+            {:workflow-spec {:name "financial-etl" :version "1.2.3"}}
+            (fn [] (throw (ex-info "should not be called" {})))))))
 
   (testing "no version → \"latest\""
     (is (= {:workflow-type :lean-sdlc :workflow-version "latest"}
            (core/resolve-workflow-identity
-             {:workflow-spec {:name "lean-sdlc"}}
-             (constantly nil))))))
+            {:workflow-spec {:name "lean-sdlc"}}
+            (constantly nil))))))
 
 (deftest ^{:stratum 0} resolve-workflow-identity-from-machine-snapshot-test
   (testing "machine snapshot identity wins when no workflow spec is present"
@@ -257,8 +257,8 @@
   (testing "no spec → fallback-fn result used as :workflow-type"
     (is (= {:workflow-type :default-sdlc :workflow-version "latest"}
            (core/resolve-workflow-identity
-             {}
-             (fn [] :default-sdlc)))))
+            {}
+            (fn [] :default-sdlc)))))
 
   (testing "neither spec nor fallback → :anomalies/not-found"
     (let [result (core/resolve-workflow-identity {} (constantly nil))]
@@ -271,16 +271,16 @@
   (testing ":workflow-type wins over :name when both are present"
     (is (= {:workflow-type :canonical-sdlc :workflow-version "latest"}
            (core/resolve-workflow-identity
-             {:workflow-spec {:workflow-type :canonical-sdlc
-                              :name "human-readable-title"
-                              :version "latest"}}
-             (fn [] (throw (ex-info "fallback should not be called" {})))))))
+            {:workflow-spec {:workflow-type :canonical-sdlc
+                             :name "human-readable-title"
+                             :version "latest"}}
+            (fn [] (throw (ex-info "fallback should not be called" {})))))))
 
   (testing ":workflow/id (config-key shape) is accepted"
     (is (= {:workflow-type :canonical-sdlc :workflow-version "2.0.0"}
            (core/resolve-workflow-identity
-             {:workflow-spec {:workflow/id :canonical-sdlc :version "2.0.0"}}
-             (constantly nil))))))
+            {:workflow-spec {:workflow/id :canonical-sdlc :version "2.0.0"}}
+            (constantly nil))))))
 
 (deftest ^{:stratum 0} resolve-workflow-identity-rejects-non-identifier-name-test
   ;; Regression for workflow a92b2c97, a 2026-05-22 dogfood run of a work
@@ -292,9 +292,9 @@
   (testing "spec :name that is not a valid keyword name falls through to fallback"
     (is (= {:workflow-type :canonical-sdlc :workflow-version "latest"}
            (core/resolve-workflow-identity
-             {:workflow-spec {:name "In-flight PR / branch / task-claim registry"
-                              :version "latest"}}
-             (fn [] :canonical-sdlc)))))
+            {:workflow-spec {:name "In-flight PR / branch / task-claim registry"
+                             :version "latest"}}
+            (fn [] :canonical-sdlc)))))
 
   (testing "machine snapshot identity is consulted when :name is rejected and present"
     (is (= {:workflow-type :canonical-sdlc :workflow-version "2.0.0"}
@@ -371,13 +371,13 @@
   (testing "checkpoint data restores workflow and DAG resume state without requiring event files"
     (let [workflow-id (str (random-uuid))
           checkpoint-data {:machine-snapshot {:execution/id workflow-id
-                                             :execution/workflow-id :canonical-sdlc
-                                             :execution/workflow-version "1.0.0"
-                                             :execution/status :running
-                                             :execution/dag-result {:paused? true
-                                                                    :completed-task-ids ["task-1" "task-2"]
-                                                                    :artifacts [{:artifact/id "art-1"}]
-                                                                    :pause-reason :rate-limit}}
+                                              :execution/workflow-id :canonical-sdlc
+                                              :execution/workflow-version "1.0.0"
+                                              :execution/status :running
+                                              :execution/dag-result {:paused? true
+                                                                     :completed-task-ids ["task-1" "task-2"]
+                                                                     :artifacts [{:artifact/id "art-1"}]
+                                                                     :pause-reason :rate-limit}}
                            :manifest {:workflow/phases-completed [:plan]}
                            :phase-results {:plan {:status :completed}}}]
       (with-redefs [workflow-checkpoints/load-checkpoint-data (fn [_workflow-run-id] checkpoint-data)
@@ -398,9 +398,9 @@
   (testing "a resumed running checkpoint overrides older failed events"
     (let [workflow-id (str (random-uuid))
           checkpoint-data {:machine-snapshot {:execution/id workflow-id
-                                             :execution/workflow-id :canonical-sdlc
-                                             :execution/workflow-version "1.0.0"
-                                             :execution/status :running}
+                                              :execution/workflow-id :canonical-sdlc
+                                              :execution/workflow-version "1.0.0"
+                                              :execution/status :running}
                            :manifest {:workflow/phases-completed [:plan]}
                            :phase-results {:plan {:status :completed}}}
           events [{:event/type :workflow/failed}]]

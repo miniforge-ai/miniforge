@@ -72,7 +72,7 @@
   "Count commits on HEAD not reachable from base-ref."
   [worktree-path base-ref]
   (let [r (worktree/run-git "-C" worktree-path "rev-list" "--count"
-                   (str base-ref "..HEAD"))]
+                            (str base-ref "..HEAD"))]
     (if (zero? (:exit r))
       (try
         (result/ok (Integer/parseInt (str/trim (get r :out "0"))))
@@ -125,7 +125,7 @@
    the work back into the host repo."
   [worktree-path bundle-path branch base-ref]
   (let [r (worktree/run-git "-C" worktree-path "bundle" "create"
-                   bundle-path branch "--not" base-ref)]
+                            bundle-path branch "--not" base-ref)]
     (if (zero? (:exit r))
       (result/ok bundle-path)
       (result/err :archive-bundle-failed

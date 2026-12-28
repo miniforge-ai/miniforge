@@ -196,7 +196,7 @@
 (deftest test-create-generate-fn-with-agent
   (testing "Create generate function with real agent"
     (let [mock-llm (agent/create-mock-llm {:content "test output"
-                                            :usage {:input-tokens 10 :output-tokens 5}})
+                                           :usage {:input-tokens 10 :output-tokens 5}})
           phase-agent (agent/create-planner {:llm-backend mock-llm})
           context {:llm-backend mock-llm}
           generate-fn (factory/create-generate-fn phase-agent context)

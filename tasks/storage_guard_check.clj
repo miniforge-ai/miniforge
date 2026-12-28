@@ -50,15 +50,15 @@
           (when (and (= "ARM64" (System/getenv "RUNNER_ARCH")) (not (#{"aarch64" "arm64"} arch)))
             (throw (ex-info (msg/t :storage-guard-check/wrong-architecture) {:arch arch}))))
         (let [suites '[ai.miniforge.file-durability.first-publication-integration-test
-                        ai.miniforge.file-durability.record-protection-integration-test
-                        ai.miniforge.file-durability.launch-coordinator-test
-                        ai.miniforge.file-durability.launch-handoff-test
-                        ai.miniforge.file-durability.launch-queue-integration-test
-                        ai.miniforge.file-durability.record-guard-integration-test
-                        ai.miniforge.execution-grant.run-attempt-integration-test
-                        ai.miniforge.execution-grant.run-dispatch-test
-                        ai.miniforge.execution-grant.run-dispatch-integration-test
-                        ai.miniforge.phase-opsv.kubernetes-native-attempt-control-integration-test]
+                       ai.miniforge.file-durability.record-protection-integration-test
+                       ai.miniforge.file-durability.launch-coordinator-test
+                       ai.miniforge.file-durability.launch-handoff-test
+                       ai.miniforge.file-durability.launch-queue-integration-test
+                       ai.miniforge.file-durability.record-guard-integration-test
+                       ai.miniforge.execution-grant.run-attempt-integration-test
+                       ai.miniforge.execution-grant.run-dispatch-test
+                       ai.miniforge.execution-grant.run-dispatch-integration-test
+                       ai.miniforge.phase-opsv.kubernetes-native-attempt-control-integration-test]
               _ (clojure.core/run! require suites)
               result (apply clojure.test/run-tests suites)]
           (when-not (and (pos? (:test result)) (pos? (:pass result)) (clojure.test/successful? result))

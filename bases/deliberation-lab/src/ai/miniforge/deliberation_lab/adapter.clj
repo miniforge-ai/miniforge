@@ -89,7 +89,6 @@
        (nat-int? (:output-tokens usage))
        (pos? (:input (metered-usage usage)))))
 
-
 (defn- ^{:stratum 0} failure [subtype message-key]
   (anomaly/sub-anomaly :unavailable subtype (messages/system-t message-key)
                        {:usage-unknown? true}))

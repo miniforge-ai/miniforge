@@ -20,7 +20,7 @@
 
 (defn- ^{:stratum 0} assembly [ctx]
   (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                             (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
+                              (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
 
 (deftest ^{:stratum 0} unavailable-audit-prevents-provider-io-test
   (let [{:keys [ctx runtime calls]} (fixture/setup)
@@ -56,7 +56,7 @@
 
 (deftest ^{:stratum 0} unconfirmed-evidence-accumulation-prevents-mutation-test
   (doseq [accumulate [(constantly nil) (fn [& _] (throw (ex-info "test evidence failure" {})))
-                     (fn [& _] (throw (AssertionError. "test evidence failure")))]]
+                      (fn [& _] (throw (AssertionError. "test evidence failure")))]]
     (let [{:keys [ctx runtime calls]} (fixture/setup)
           result (with-redefs [evidence/accumulate-opsv-evidence! accumulate] (phase/actuate ctx))
           issued (grant/current (:authority-directory runtime) (get-in result [:anomaly/data :grant/id]))]
@@ -104,7 +104,7 @@
   (let [{:keys [ctx calls]} (fixture/setup)
         commit actuation/commit-pr!
         result (with-redefs [actuation/commit-pr!
-                            (fn [& args] (apply commit args) (anomaly/anomaly :unavailable "lost local response" {}))]
+                             (fn [& args] (apply commit args) (anomaly/anomaly :unavailable "lost local response" {}))]
                  (phase/actuate ctx))]
     (is (anomaly/anomaly? result))
     (is (= :succeeded (get-in result [:anomaly/data :effect/transaction :effect/state])))

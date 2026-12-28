@@ -77,10 +77,10 @@
   "Create a mock screen for testing. Takes [cols rows] size."
   [[cols rows]]
   (->MockScreen (atom {:started? false
-                        :cells {}
-                        :size [cols rows]
-                        :refresh-count 0
-                        :input-queue []})))
+                       :cells {}
+                       :size [cols rows]
+                       :refresh-count 0
+                       :input-queue []})))
 
 (defn mock-enqueue-input!
   "Enqueue input events for a mock screen."

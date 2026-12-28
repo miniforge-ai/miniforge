@@ -165,18 +165,18 @@
   (testing "given a governed run whose workflow sets :max-total-time-seconds → that limit"
     (is (= {:time-limit-ms configured-limit-ms :deadline-ms (+ start-ms configured-limit-ms)}
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed} start-ms)))))
+                              configured-workflow {:execution-mode :governed} start-ms)))))
   (testing "given a governed run whose workflow sets none → the runner default, 6 hours"
     (is (= (* 6 60 60) (defaults/governed-time-limit-seconds)))
     (is (= (* 1000 (defaults/governed-time-limit-seconds))
            (get-in (time-limit/with-run-time-limit
-                    {:workflow/id :test} {:execution-mode :governed} start-ms)
+                     {:workflow/id :test} {:execution-mode :governed} start-ms)
                    [:run-time-limit :time-limit-ms]))))
   (testing "given an earlier deadline already in opts, such as the CLI's → it is kept"
     (is (= run-limit
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed :run-time-limit run-limit}
-                             start-ms)))))
+                              configured-workflow {:execution-mode :governed :run-time-limit run-limit}
+                              start-ms)))))
   (testing "given a local run → no limit, whatever its workflow sets"
     (is (= {:execution-mode :local}
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))

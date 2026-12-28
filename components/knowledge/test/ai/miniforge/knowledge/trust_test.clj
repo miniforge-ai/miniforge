@@ -70,7 +70,7 @@
 
   (testing "Creates pack reference with dependencies"
     (let [pack-ref (trust/make-pack-ref "pack-a" :trusted :authority/instruction
-                                       :dependencies ["pack-b" "pack-c"])]
+                                        :dependencies ["pack-b" "pack-c"])]
       (is (= ["pack-b" "pack-c"] (:dependencies pack-ref))))))
 
 (deftest ^{:stratum 0} valid-pack-ref-test

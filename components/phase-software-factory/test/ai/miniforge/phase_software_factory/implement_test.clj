@@ -219,7 +219,7 @@
                      :intent "testing"}
    :execution/metrics {:tokens 0 :duration-ms 0}
    :execution/phase-results {:plan {:result {:status :success
-                                            :output mock-plan-result}}}})
+                                             :output mock-plan-result}}}})
 
 (deftest ^{:stratum 1} retry-instruction-names-no-submit-tool-test
   (testing "given a retry → the instruction asks for files, not a submit call"
@@ -277,15 +277,15 @@
   ;; network-drop, so it's the primary classifier target.
   (testing "[:error :data :timeout :type] = :network-drop → true"
     (is (network-drop?
-          {:status :error
-           :error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"
-                   :data {:type "adaptive_timeout"
-                          :stderr ""
-                          :stdout ""
-                          :timeout {:type :network-drop
-                                    :backend-key :claude
-                                    :elapsed-ms 30000
-                                    :message "Network drop: 3 consecutive probes failed for claude"}}}}))))
+         {:status :error
+          :error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"
+                  :data {:type "adaptive_timeout"
+                         :stderr ""
+                         :stdout ""
+                         :timeout {:type :network-drop
+                                   :backend-key :claude
+                                   :elapsed-ms 30000
+                                   :message "Network drop: 3 consecutive probes failed for claude"}}}}))))
 
 (deftest ^{:stratum 1} network-drop-classifier-matches-raw-timeout-shape-test
   ;; Back-compat for raw stream-exec-fn results that haven't been
@@ -302,7 +302,7 @@
     ;; format-timeout-error produces:
     ;;   "Adaptive timeout: <message> (type: <type-keyword>, elapsed: <n>ms)"
     (is (network-drop?
-          {:error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"}})))
+         {:error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"}})))
 
   (testing "case-insensitive match on the explicit `type:` marker"
     ;; Anchored on the documented format-timeout-error fragment so a
@@ -310,7 +310,7 @@
     ;; in prose does NOT trip the classifier.
     (is (network-drop? {:error {:message "TYPE: NETWORK-DROP at provider"}}))
     (is (network-drop?
-          {:error {:message "...adaptive timeout (type:network-drop, elapsed:...)"}}))))
+         {:error {:message "...adaptive timeout (type:network-drop, elapsed:...)"}}))))
 
 (deftest ^{:stratum 1} network-drop-classifier-ignores-unrelated-results-test
   (testing "successful or non-network errors must NOT classify as network-drop"
@@ -321,7 +321,7 @@
         "hard-limit timeout is a distinct envelope — different recovery strategy")
     (is (not (network-drop? {:timeout {:type :stream-idle :elapsed-ms 120000}})))
     (is (not (network-drop?
-               {:error {:data {:timeout {:type :hard-limit :elapsed-ms 600000}}}}))
+              {:error {:data {:timeout {:type :hard-limit :elapsed-ms 600000}}}}))
         "nested hard-limit envelope is also distinct"))
 
   (testing "prose mentions of 'network drop' without the type marker do NOT match"
@@ -329,9 +329,9 @@
     ;; `type: network-drop` marker emitted by format-timeout-error
     ;; should trip the classifier, not the bare phrase.
     (is (not (network-drop?
-               {:error {:message "Network Drop detected on upstream connection"}})))
+              {:error {:message "Network Drop detected on upstream connection"}})))
     (is (not (network-drop?
-               {:error {:message "Network drop: please retry shortly"}}))))
+              {:error {:message "Network drop: please retry shortly"}}))))
 
   (testing "empty / missing structures classify cleanly as false"
     (is (not (network-drop? {:error {:message nil}})))
@@ -365,18 +365,18 @@
   ;; phase equivalent.
   (testing "[:error :data :timeout :type] = :stream-idle → true"
     (is (backend-timeout?
-          {:status :error
-           :error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"
-                   :data {:type "adaptive_timeout"
-                          :timeout {:type :stream-idle
-                                    :elapsed-ms 360087}}}}))))
+         {:status :error
+          :error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"
+                  :data {:type "adaptive_timeout"
+                         :timeout {:type :stream-idle
+                                   :elapsed-ms 360087}}}}))))
 
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-hard-limit-canonical-shape-test
   (testing "[:error :data :timeout :type] = :hard-limit → true"
     (is (backend-timeout?
-          {:status :error
-           :error {:data {:timeout {:type :hard-limit
-                                    :elapsed-ms 600000}}}}))))
+         {:status :error
+          :error {:data {:timeout {:type :hard-limit
+                                   :elapsed-ms 600000}}}}))))
 
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-raw-timeout-shape-test
   (testing "raw top-level [:timeout :type] for back-compat / test harnesses"
@@ -386,9 +386,9 @@
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-formatted-error-message-test
   (testing "[:error :message] carrying the explicit `type:` marker"
     (is (backend-timeout?
-          {:error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"}}))
+         {:error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"}}))
     (is (backend-timeout?
-          {:error {:message "Adaptive timeout: hard-limit hit (type: hard-limit, elapsed: 600000ms)"}})))
+         {:error {:message "Adaptive timeout: hard-limit hit (type: hard-limit, elapsed: 600000ms)"}})))
 
   (testing "case-insensitive match on the type marker"
     (is (backend-timeout? {:error {:message "TYPE: STREAM-IDLE at provider"}}))
@@ -409,9 +409,9 @@
     ;; timeout branch (or vice versa).
     (is (not (backend-timeout? {:timeout {:type :network-drop :elapsed-ms 30000}})))
     (is (not (backend-timeout?
-               {:error {:data {:timeout {:type :network-drop :elapsed-ms 30000}}}})))
+              {:error {:data {:timeout {:type :network-drop :elapsed-ms 30000}}}})))
     (is (not (backend-timeout?
-               {:error {:message "Adaptive timeout: (type: network-drop, elapsed: 30000ms)"}}))))
+              {:error {:message "Adaptive timeout: (type: network-drop, elapsed: 30000ms)"}}))))
 
   (testing "prose mentions without the type marker do NOT match"
     (is (not (backend-timeout? {:error {:message "Stream idle on UI subscription"}})))
@@ -491,7 +491,7 @@
   (testing "implement phase sets correct phase metadata"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 1000 :duration-ms 2000}))]
+                                 (response/success nil {:tokens 1000 :duration-ms 2000}))]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
             interceptor (phase/get-phase-interceptor {:phase :implement})
@@ -505,7 +505,7 @@
   (testing "leave-implement stores environment-id in result, not serialized :code/files"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 800 :duration-ms 1500}))
+                                 (response/success nil {:tokens 800 :duration-ms 1500}))
                   agent/curate-implement-output mock-curator-success]
       (let [env-id (random-uuid)
             ctx (-> (create-base-context)
@@ -532,7 +532,7 @@
             (every successful DAG-task implement looked undelivered)"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 800 :duration-ms 1500}))
+                                 (response/success nil {:tokens 800 :duration-ms 1500}))
                   agent/curate-implement-output mock-curator-success]
       (let [consultation {:pinned? true :status :delivered
                           :situation "changing-one-side-of-a-boundary"}
@@ -557,7 +557,7 @@
             path) does not NPE in leave — tokens coerce to 0, verdict survives"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens nil :duration-ms 1200}))
+                                 (response/success nil {:tokens nil :duration-ms 1200}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (-> (create-base-context)
                     (assoc :execution/environment-id (random-uuid)))
@@ -579,7 +579,7 @@
             the key only as a number"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 10 :duration-ms 100}))
+                                 (response/success nil {:tokens 10 :duration-ms 100}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (assoc (create-base-context) :execution/environment-id (random-uuid))
             interceptor (phase/get-phase-interceptor {:phase :implement})
@@ -595,7 +595,7 @@
             caught at the phase-input boundary and coerced, not NPE'd"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 10 :duration-ms 100}))
+                                 (response/success nil {:tokens 10 :duration-ms 100}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (-> (create-base-context)
                     (assoc :execution/environment-id (random-uuid)))
@@ -612,7 +612,7 @@
   (testing "a non-map :metrics (wrong shape entirely) is coerced, not thrown"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 10 :duration-ms 100}))
+                                 (response/success nil {:tokens 10 :duration-ms 100}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (assoc (create-base-context) :execution/environment-id (random-uuid))
             interceptor (phase/get-phase-interceptor {:phase :implement})
@@ -628,14 +628,14 @@
       (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                     agent/invoke (fn [_agent task _ctx]
                                   ;; Capture what plan was passed to agent
-                                  (reset! plan-read-atom (:task/plan task))
-                                  (response/success mock-code-artifact
-                                                  {:tokens 500 :duration-ms 1000}))]
+                                   (reset! plan-read-atom (:task/plan task))
+                                   (response/success mock-code-artifact
+                                                     {:tokens 500 :duration-ms 1000}))]
         (let [ctx (create-base-context)
               ctx-with-config (assoc ctx :phase-config {:phase :implement})
               interceptor (phase/get-phase-interceptor {:phase :implement})
               _result ((:enter interceptor) ctx-with-config)]
-          
+
           ;; Verify plan was read from context and passed to agent
           (is (some? @plan-read-atom)
               "Agent should receive plan from context")
@@ -646,7 +646,7 @@
   (testing "implement phase treats nil agent output as success — code is in the environment"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 200 :duration-ms 500}))
+                                 (response/success nil {:tokens 200 :duration-ms 500}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
@@ -858,14 +858,14 @@
   (testing "implement phase handles agent exceptions gracefully"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (throw (ex-info "Implementation failed"
-                                               {:reason :llm-timeout})))
+                                 (throw (ex-info "Implementation failed"
+                                                 {:reason :llm-timeout})))
                   agent/curate-implement-output mock-curator-error]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
             interceptor (phase/get-phase-interceptor {:phase :implement})
             result ((:enter interceptor) ctx-with-config)]
-        
+
         ;; impl-result wins because curator's mock doesn't set :curator/no-files-written
         ;; terminal code, so the cond falls through to (not (succeeded? impl-result)).
         (is (= false (get-in result [:phase :result :success]))
@@ -900,21 +900,21 @@
   (testing "leave-implement records duration and token metrics"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success mock-code-artifact
-                                                {:tokens 1500 :duration-ms 3000}))
+                                 (response/success mock-code-artifact
+                                                   {:tokens 1500 :duration-ms 3000}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
             interceptor (phase/get-phase-interceptor {:phase :implement})
             enter-result ((:enter interceptor) ctx-with-config)
             final-result ((:leave interceptor) enter-result)]
-        
+
         (is (= :completed (get-in final-result [:phase :status]))
             "Phase status should be completed")
-        
+
         (is (number? (get-in final-result [:phase :duration-ms]))
             "Duration should be recorded")
-        
+
         (is (= 1500 (get-in final-result [:phase :metrics :tokens]))
             "Token metrics should be recorded")
 

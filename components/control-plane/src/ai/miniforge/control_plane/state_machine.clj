@@ -109,7 +109,7 @@
                      {:from from-status
                       :to to-status
                       :valid-targets (get (:valid-transitions profile)
-                                         from-status #{})})))
+                                          from-status #{})})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

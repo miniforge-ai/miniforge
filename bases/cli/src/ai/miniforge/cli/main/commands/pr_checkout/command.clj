@@ -43,12 +43,12 @@
    `:err`. When it cannot start, `:exit` is nil and `:err` says why."
   [dir command]
   (try+
-   (apply process/sh {:dir (str dir) :env (release/local-git-env)
+    (apply process/sh {:dir (str dir) :env (release/local-git-env)
                       ;; Also keeps out the variables in `process/*defaults*`.
-                      :extra-env release/pinned-object-env}
-          command)
-   (catch java.io.IOException e
-     {:exit nil :out "" :err (ex-message e)})))
+                       :extra-env release/pinned-object-env}
+           command)
+    (catch java.io.IOException e
+      {:exit nil :out "" :err (ex-message e)})))
 
 (def ^{:stratum 0} ^:private max-links
   "The most links that Linux follows to open one path; macOS follows fewer."

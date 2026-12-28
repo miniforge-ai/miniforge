@@ -86,7 +86,7 @@
         is-current? (= backend-id current-backend)
         icon (status-icon status)
         name-str (str (name backend-id)
-                     (when is-current? (messages/t :backends/current-suffix)))]
+                      (when is-current? (messages/t :backends/current-suffix)))]
     (str/join "\n"
               (remove nil?
                       [(messages/t :backends/name-line
@@ -100,10 +100,10 @@
                          (messages/t :backends/models-line
                                      {:models (str/join ", " models)}))
                        (when (and (not (:available backend-info))
-                                 installation)
+                                  installation)
                          (messages/t :backends/install-line {:installation installation}))
                        (when (and (not (:available backend-info))
-                                 docs-url)
+                                  docs-url)
                          (messages/t :backends/docs-line {:docs-url docs-url}))]))))
 
 ;------------------------------------------------------------------------------ Layer 2

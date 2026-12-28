@@ -166,8 +166,8 @@
         (is (some? (:code task))
             "Reviewer should receive :code from implement phase")
         (response/success {:approved? true
-                          :comments ["LGTM"]}
-                         {:tokens 300 :duration-ms 500}))
+                           :comments ["LGTM"]}
+                          {:tokens 300 :duration-ms 500}))
 
       ;; Default
       (response/success {:result :ok} {:tokens 0 :duration-ms 0}))))

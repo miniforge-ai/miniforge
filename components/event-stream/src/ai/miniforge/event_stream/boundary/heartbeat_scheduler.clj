@@ -17,7 +17,7 @@
 
 (defn- ^{:stratum 0} schedule-future! [^ScheduledExecutorService executor interval-ms task]
   (.scheduleAtFixedRate executor ^Runnable task ^long interval-ms
-                       ^long interval-ms TimeUnit/MILLISECONDS))
+                        ^long interval-ms TimeUnit/MILLISECONDS))
 
 (defn- ^{:stratum 0} shutdown! [handle]
   (when-let [^ScheduledExecutorService executor (:heartbeat/executor handle)]

@@ -29,10 +29,10 @@
 
 (defn ^{:stratum 0} worker-pool [parallelism]
   (ThreadPoolExecutor. 0 (int parallelism) 30 TimeUnit/SECONDS (SynchronousQueue.)
-                        (reify ThreadFactory
-                          (newThread [_ task]
-                            (doto (Thread. task "miniforge-model-observation")
-                              (.setDaemon true))))))
+                       (reify ThreadFactory
+                         (newThread [_ task]
+                           (doto (Thread. task "miniforge-model-observation")
+                             (.setDaemon true))))))
 
 (defn- ^{:stratum 0} submit! [^ThreadPoolExecutor executor ^FutureTask read!]
   (try

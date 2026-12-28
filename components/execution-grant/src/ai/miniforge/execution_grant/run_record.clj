@@ -37,7 +37,7 @@
     (case (:record/status reply)
       (:busy :conflict) (failure id :conflict :run/id-conflict)
       :refused (failure id :fault (if (= :read (:record/operation request))
-                                   :run/read-failed :run/write-failed))
+                                    :run/read-failed :run/write-failed))
       reply)))
 
 ;------------------------------------------------------------------------------ Layer 2

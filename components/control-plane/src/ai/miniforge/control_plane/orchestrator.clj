@@ -160,8 +160,8 @@
                                   task (assoc :task task)
                                   metrics (assoc :metrics metrics))
                       updated-agent (registry/record-heartbeat! registry
-                                                               (:agent/id agent-record)
-                                                               heartbeat)
+                                                                (:agent/id agent-record)
+                                                                heartbeat)
                       new-status (:agent/status updated-agent)]
                   (when (and workflow-id event-stream status)
                     (publish-event! event-stream
@@ -320,8 +320,8 @@
 
     ;; Heartbeat watchdog
     (let [wd (heartbeat/start-watchdog registry
-               {:check-interval-ms poll-interval-ms
-                :on-unreachable on-agent-unreachable})]
+                                       {:check-interval-ms poll-interval-ms
+                                        :on-unreachable on-agent-unreachable})]
       (swap! futures conj (:future wd))
       (assoc orchestrator :watchdog wd))))
 

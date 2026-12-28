@@ -134,7 +134,7 @@
                                               (< (rules/get-confidence v)
                                                  (get (:config this) :confidence-threshold 0.5)))
                                        (assoc v :classification/category :needs-investigation
-                                                :classification/repair-action :reclassified)
+                                              :classification/repair-action :reclassified)
                                        v))
                                    current-violations)
           changes            (vec (keep-indexed

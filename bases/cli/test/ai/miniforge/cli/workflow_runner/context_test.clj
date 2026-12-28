@@ -67,7 +67,7 @@
                     :execution-opts {:create-pr? false :disable-dag-execution true
                                      :release/base-branch "main"}})
           context (workflow-context/create-context
-                    {:workflow/id :test :workflow/pipeline []} {} options)
+                   {:workflow/id :test :workflow/pipeline []} {} options)
           publication (release-publish/build-publish-context context {} nil)]
       (is (false? (:create-pr? publication)))
       (is (= "main" (:base-branch publication)))
@@ -164,7 +164,7 @@
     (with-redefs [worktree/worktree-root (constantly "/tmp/repo-root")
                   context-git/get-git-info (constantly nil)]
       (is (= id (get-in (sut/decorate-spec-with-runtime-context {} {:session-id id})
-                         [:spec/metadata :session-id])))
+                        [:spec/metadata :session-id])))
       (is (uuid? (get-in (sut/decorate-spec-with-runtime-context {} {:session-id nil})
                          [:spec/metadata :session-id])))
       (is (= {:id "attempt"} (get-in (sut/decorate-spec-with-runtime-context

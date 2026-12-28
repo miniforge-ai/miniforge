@@ -74,9 +74,9 @@
           wf-id (workflow/start wf multi-phase-workflow-spec {})]
 
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output {:plan/tasks ["task-1"]}})
+                        {:success? true
+                         :artifacts []
+                         :phase-output {:plan/tasks ["task-1"]}})
 
       (let [state (workflow/get-state wf wf-id)
             context (get-in state [:workflow/phase-contexts :implement])]
@@ -96,9 +96,9 @@
 
       ;; Complete plan phase with output
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output plan-output})
+                        {:success? true
+                         :artifacts []
+                         :phase-output plan-output})
 
       (let [state (workflow/get-state wf wf-id)
             implement-context (get-in state [:workflow/phase-contexts :implement])]
@@ -150,16 +150,16 @@
     (let [wf (workflow/create-workflow)
           wf-id (workflow/start wf multi-phase-workflow-spec {})
           plan-output {:plan/tasks ["Implement feature X"
-                                   "Add tests for feature X"]
+                                    "Add tests for feature X"]
                        :plan/estimated-complexity :medium}
           implement-output {:implement/files-changed ["src/feature_x.clj"]
-                           :implement/lines-added 50}]
+                            :implement/lines-added 50}]
 
       ;; Phase 1: Plan
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output plan-output})
+                        {:success? true
+                         :artifacts []
+                         :phase-output plan-output})
 
       (let [state-after-plan (workflow/get-state wf wf-id)]
         (is (= :implement (:workflow/current-phase state-after-plan))
@@ -167,9 +167,9 @@
 
       ;; Phase 2: Implement
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output implement-output})
+                        {:success? true
+                         :artifacts []
+                         :phase-output implement-output})
 
       (let [state-after-implement (workflow/get-state wf wf-id)]
         (is (= :verify (:workflow/current-phase state-after-implement))
@@ -193,9 +193,9 @@
           wf-id (workflow/start wf multi-phase-workflow-spec {})]
 
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output {:plan/tasks ["task-1"]}})
+                        {:success? true
+                         :artifacts []
+                         :phase-output {:plan/tasks ["task-1"]}})
 
       (let [state (workflow/get-state wf wf-id)]
         ;; Verify state has required fields
@@ -216,14 +216,14 @@
 
       ;; Execute phases
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output plan-output})
+                        {:success? true
+                         :artifacts []
+                         :phase-output plan-output})
 
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output implement-output})
+                        {:success? true
+                         :artifacts []
+                         :phase-output implement-output})
 
       ;; Verify plan output still accessible
       (let [state (workflow/get-state wf wf-id)

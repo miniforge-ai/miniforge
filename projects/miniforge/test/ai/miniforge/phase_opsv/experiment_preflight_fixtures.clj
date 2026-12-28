@@ -54,7 +54,7 @@
    (let [original (native/input)
          namespace (get-in original [:declaration :runtime/target :namespace])
          pack (assoc-in (get-in original [:request :experiment-pack])
-                         [:experiment-pack/guardrails :blast-radius :namespaces] [namespace])
+                        [:experiment-pack/guardrails :blast-radius :namespaces] [namespace])
          bounded (repack original (transform pack))
          [baseline calls] (native/observe-transport (:routes bounded) bounded)]
      (assoc bounded :ctx (context bounded) :baseline baseline :http-calls calls))))

@@ -60,8 +60,8 @@
     {:agent/vendor :miniforge
      :agent/external-id (str wf-id)
      :agent/name (str (control-plane/t :adapter/miniforge-prefix) (or (:workflow/name event)
-                                         (:message event)
-                                         wf-id))
+                                                                      (:message event)
+                                                                      wf-id))
      :agent/capabilities #{:code-generation :test-writing :code-review}
      :agent/metadata metadata}))
 

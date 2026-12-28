@@ -110,8 +110,8 @@
     (grant/with-model-owner! owner id true
       (fn [backend]
         (let [tx (effect/save-signed-proposal! dir nil {:effect-id id :effect-class :effect/spend :grant-id (:grant/id issued)
-                                                       :owner-store-id (:store/id owner) :envelope-id (:envelope/id envelope)
-                                                       :envelope envelope :proposal proposal} now)]
+                                                        :owner-store-id (:store/id owner) :envelope-id (:envelope/id envelope)
+                                                        :envelope envelope :proposal proposal} now)]
           (effect/commit-guarded! dir tx (constantly now)
                                   (fn [claim!]
                                     (claim! issued #(hash-map :admission/backend backend :admission/expires-at expires

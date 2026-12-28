@@ -89,19 +89,19 @@
                        ;; Check if all constraints can be satisfied
                        conflicting (when actual-version
                                      (remove (fn [{:keys [constraint]}]
-                                              (or (nil? constraint)
-                                                  (versions/satisfies-constraint? actual-version constraint)))
-                                            constraints))]
+                                               (or (nil? constraint)
+                                                   (versions/satisfies-constraint? actual-version constraint)))
+                                             constraints))]
                    (when (seq conflicting)
                      {:type :version-conflict
                       :dependency dep-id
                       :actual-version actual-version
                       :conflicts conflicting
                       :message (str "Version conflict for dependency '" dep-id "': "
-                                   "version " actual-version " does not satisfy constraints from "
-                                   (str/join ", " (map #(str "'" (:pack-id %) "' ("
-                                                                (:constraint %) ")")
-                                                              conflicting)))}))))
+                                    "version " actual-version " does not satisfy constraints from "
+                                    (str/join ", " (map #(str "'" (:pack-id %) "' ("
+                                                              (:constraint %) ")")
+                                                        conflicting)))}))))
          vec)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -141,7 +141,7 @@
         missing (dep-graph/detect-missing-dependencies graph by-id)
         version-conflicts (detect-version-conflicts graph versions)
         trust-violations (when check-trust?
-                          (trust/detect-trust-violations graph by-id))
+                           (trust/detect-trust-violations graph by-id))
         depth-violations (dep-graph/detect-depth-violations graph max-depth)
 
         ;; Separate hard failures from warnings
@@ -149,7 +149,7 @@
         warnings depth-violations
 
         valid? (and (empty? failures)
-                   (empty? warnings))]
+                    (empty? warnings))]
 
     {:valid? valid?
      :violations failures
@@ -174,15 +174,15 @@
 
         ;; Filter violations to those involving this pack
         relevant? (fn [v]
-                   (or (= (:pack-id v) pack-id)
-                       (some #(= (:pack-id %) pack-id) (:constraints v))
-                       (some #(= % pack-id) (:cycle v))))
+                    (or (= (:pack-id v) pack-id)
+                        (some #(= (:pack-id %) pack-id) (:constraints v))
+                        (some #(= % pack-id) (:cycle v))))
 
         filtered-violations (filter relevant? (:violations result))
         filtered-warnings (filter relevant? (:warnings result))]
 
     {:valid? (and (empty? filtered-violations)
-                 (empty? filtered-warnings))
+                  (empty? filtered-warnings))
      :violations filtered-violations
      :warnings filtered-warnings}))
 
@@ -227,12 +227,12 @@
   (def pack-1 {:pack/id "pack-1"
                :pack/version "2026.01.25"
                :pack/extends [{:pack-id "shared-dep"
-                              :version-constraint ">=2026.01.01"}]})
+                               :version-constraint ">=2026.01.01"}]})
 
   (def pack-2 {:pack/id "pack-2"
                :pack/version "2026.01.25"
                :pack/extends [{:pack-id "shared-dep"
-                              :version-constraint "<2026.01.20"}]})
+                               :version-constraint "<2026.01.20"}]})
 
   (validate-pack-dependencies [pack-1 pack-2 pack-dep])
   ;; => {:valid? false
@@ -254,7 +254,7 @@
                :pack/extends [{:pack-id "deep-5"}]})
 
   (validate-pack-dependencies [deep-1 deep-2 deep-3 deep-4 deep-5 deep-6]
-                               {:max-depth 5})
+                              {:max-depth 5})
   ;; => {:valid? false
   ;;     :violations []
   ;;     :warnings [{:type :depth-limit

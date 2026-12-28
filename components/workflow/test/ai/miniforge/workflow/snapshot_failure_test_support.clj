@@ -36,6 +36,6 @@
     (is (events/current-event-stream? stream) (pr-str stream))
     (when (events/current-event-stream? stream)
       (try+ (operation root stream)
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 (comment ::authoritative-pending-snapshot-fixtures)

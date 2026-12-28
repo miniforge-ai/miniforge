@@ -450,16 +450,16 @@
 (deftest ^{:stratum 0} code-summary-empty-files-test
   (testing "handles empty file list"
     (let [summary (impl-code/code-summary {:code/id (random-uuid)
-                                       :code/files []})]
+                                           :code/files []})]
       (is (= 0 (:file-count summary)))
       (is (= {} (:actions summary))))))
 
 (deftest ^{:stratum 0} code-summary-nil-optional-fields-test
   (testing "handles nil optional fields gracefully"
     (let [summary (impl-code/code-summary {:code/id (random-uuid)
-                                       :code/files [{:path "a.clj"
-                                                      :content ""
-                                                      :action :create}]})]
+                                           :code/files [{:path "a.clj"
+                                                         :content ""
+                                                         :action :create}]})]
       (is (nil? (:language summary)))
       (is (nil? (:tests-needed? summary)))
       (is (= 0 (:dependencies-added summary))))))
@@ -472,17 +472,17 @@
 (deftest ^{:stratum 0} total-lines-single-line-test
   (testing "single line file counts as 1"
     (is (= 1 (impl-code/total-lines {:code/files [{:path "a.clj"
-                                                :content "single"
-                                                :action :create}]})))))
+                                                   :content "single"
+                                                   :action :create}]})))))
 
 (deftest ^{:stratum 0} total-lines-all-deleted-test
   (testing "all deleted files produce 0 lines"
     (is (= 0 (impl-code/total-lines {:code/files [{:path "a.clj"
-                                                :content "should\nnot\ncount"
-                                                :action :delete}
-                                               {:path "b.clj"
-                                                :content "also\nnot"
-                                                :action :delete}]})))))
+                                                   :content "should\nnot\ncount"
+                                                   :action :delete}
+                                                  {:path "b.clj"
+                                                   :content "also\nnot"
+                                                   :action :delete}]})))))
 
 ;; files-by-action edge cases
 (deftest ^{:stratum 0} files-by-action-empty-test

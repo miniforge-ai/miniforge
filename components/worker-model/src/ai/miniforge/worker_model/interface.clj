@@ -165,8 +165,8 @@
        :begin-supervised-placement! (placement-port owner placements open-placement! placement-index/begin!)
        :supervised-placement! (placement-port owner placements open-placement! placement-index/lookup!)
        :continuation-source! (placement-port owner placements open-placement!
-                                              (fn [placement-options id]
-                                                (successor/continuation-source! placement-options authority-ledger environment id)))
+                                             (fn [placement-options id]
+                                               (successor/continuation-source! placement-options authority-ledger environment id)))
        :reserve-successor! (placement-port owner placements open-placement!
                                            (fn [placement-options & args]
                                              (apply successor/reserve! placement-options authority-ledger environment args)))

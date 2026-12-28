@@ -161,7 +161,7 @@
    :phase phase
    :checked-at (make-timestamp)
    :violations (if passed? [] [{:rule-id "test-rule" :severity :medium
-                                 :message "Test violation"}])
+                                :message "Test violation"}])
    :passed? passed?
    :duration-ms 100})
 

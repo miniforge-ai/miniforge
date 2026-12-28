@@ -75,8 +75,8 @@
     (let [snapshot (read-snapshot path)
           json?    (str/ends-with? path ".json")]
       {:factor-values (get-in snapshot (if json?
-                                        ["metadata" "resolved_run" "factors"]
-                                        [:metadata :resolved_run :factors]))
+                                         ["metadata" "resolved_run" "factors"]
+                                         [:metadata :resolved_run :factors]))
        :source-hashes (get snapshot (if json? "source_hashes" :source_hashes))})))
 
 ;------------------------------------------------------------------------------ Layer 1

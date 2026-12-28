@@ -97,7 +97,7 @@
                                  {:in :pipe :out :pipe :err :inherit})]
           (try
             (is (= "locked" (deref-bounded (future (.readLine ^java.io.BufferedReader
-                                                              (io/reader (:out holder)))))))
+                                                    (io/reader (:out holder)))))))
             (testing "while the old process holds the legacy lock: kept"
               (let [result (with-redefs [checkpoint-lock/lock-timeout-ms 300] (gc!))]
                 (is (empty? (:deleted result)))
@@ -120,7 +120,7 @@
       (let [root (str dir)
             id (random-uuid)]
         (is (= "busy" (checkpoint-lock/with-run-lock
-                       root id #(probe-locks (checkpoint-lock/lock-file root id)))))
+                        root id #(probe-locks (checkpoint-lock/lock-file root id)))))
         (is (= "free" (probe-locks (checkpoint-lock/lock-file root id))))))))
 
 (comment ::checkpoint-lock-process)
