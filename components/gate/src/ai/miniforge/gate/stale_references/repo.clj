@@ -22,7 +22,7 @@
    mention a string, and the first line of a file that references a token.
    `git` is nil when the command fails, git is missing, or it does not
    finish (it runs under `git-change/run`). Each read takes the gate's
-   CTX, so one that does not finish counts against the check."
+   CTX, so one that gives no answer counts against the check."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.stale-references :as refs]
             [clojure.string :as str]))

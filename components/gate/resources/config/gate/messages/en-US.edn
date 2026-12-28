@@ -53,7 +53,7 @@
 
   ;; Stale-references gate — a command it runs ended without exiting
   :stale-references/git-unfinished
-  "A command the stale-references check runs did not finish ({reasons}), so whether this change leaves stale references is unknown."
+  "A command the stale-references check runs did not finish or failed ({reasons}), so whether this change leaves stale references is unknown."
 
   ;; Stale-references gate — changed files carried no readable content
   :stale-references/no-content
@@ -93,7 +93,7 @@
 
   ;; Lint gate — a command it runs ended without exiting
   :lint/git-unfinished
-  "A command the lint check runs did not finish ({reasons}), so whether this change passes the repository's declared linters is unknown."
+  "A command the lint check runs did not finish or failed ({reasons}), so whether this change passes the repository's declared linters is unknown."
 
   ;; Gate commands run through git-change — how one ended without exiting
   :git-change/timed-out
@@ -365,7 +365,7 @@
 
   ;; Format gate — a command it runs ended without exiting
   :format/git-unfinished
-  "A command the format check runs did not finish ({reasons}), so whether this change passes the repository's declared formatters is unknown."
+  "A command the format check runs did not finish or failed ({reasons}), so whether this change passes the repository's declared formatters is unknown."
 
   ;; Format gate — the declaration is read only at the base commit
   :format/no-base

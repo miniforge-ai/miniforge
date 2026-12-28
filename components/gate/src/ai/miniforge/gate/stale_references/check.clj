@@ -21,7 +21,8 @@
    outside the change still references it -- one importing the producer's
    family, neither a test nor in its component. A removed produced keyword
    found the same way (any file for a namespaced one) only warns. A git
-   read that ends without exiting denies (`git-change/failing-closed`)."
+   read that ends without exiting, cannot start or fails denies
+   (`git-change/failing-closed`)."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
@@ -65,8 +66,9 @@
   "The gate's check of `artifact`, the implement phase output: its changed
    files are :code/files ({:path :content :action}), else :code/file-paths,
    and every path the worktree has changed against the base. Passes with a
-   warning when there is no worktree, git cannot read it, or no changed
-   file has content."
+   warning when there is no worktree or no changed file has content. A git
+   read that gives no answer, one in a worktree that is not a git
+   repository included, denies (`git-change/failing-closed`)."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)

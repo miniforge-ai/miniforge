@@ -18,8 +18,8 @@
 (ns ai.miniforge.gate.git-unfinished-gates-test
   "The :lint, :stale-references and :format gates as registered, with
    `subprocess/run-bounded` stubbed: a git read that ends without exiting
-   denies with an error marked :check/unfinished, where a git that exits
-   nonzero still gives the gate's skip."
+   denies with an error marked :check/unfinished, and so does a git that
+   exits outside the exits the gate reads as answers."
   (:require [ai.miniforge.gate.format]
             [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx]]
             [ai.miniforge.gate.lint]
@@ -69,9 +69,9 @@
 
 (deftest ^{:stratum 1} test-lint-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"]}]
-    (testing "given git exits nonzero → the gate's skip, as before"
+    (testing "given git exits 128 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly git-failed)]
-        (is (true? (:passed? (gate-check :lint artifact))))))
+        (is (= [[:lint-git-unfinished true]] (unfinished-errors (gate-check :lint artifact))))))
     (testing "given the base resolution times out → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (answering "--verify" "")]
         (is (= [[:lint-git-unfinished true]] (unfinished-errors (gate-check :lint artifact))))))
@@ -81,9 +81,9 @@
 
 (deftest ^{:stratum 1} test-stale-references-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"] :code/files [{:path "src/a.clj" :content "(ns a)"}]}]
-    (testing "given git exits nonzero → the gate's skip, as before"
+    (testing "given git exits 128 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly git-failed)]
-        (is (true? (:passed? (gate-check :stale-references artifact))))))
+        (is (= [[:stale-references-git-unfinished true]] (unfinished-errors (gate-check :stale-references artifact))))))
     (testing "given its first probe times out → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (answering "--git-dir" "")]
         (is (= [[:stale-references-git-unfinished true]]
@@ -98,9 +98,9 @@
              (unfinished-errors (gate-check :stale-references {:code/file-paths ["src/a.clj"]})))))))
 
 (deftest ^{:stratum 1} test-format-denies-when-a-git-read-does-not-finish
-  (testing "given git exits nonzero → the gate's skip, as before"
+  (testing "given git exits 128 → denied, marked unfinished"
     (with-redefs [subprocess/run-bounded (constantly git-failed)]
-      (is (true? (:passed? (gate-check :format {:code/base-refs ["base"]}))))))
+      (is (= [[:format-git-unfinished true]] (unfinished-errors (gate-check :format {:code/base-refs ["base"]}))))))
   (testing "given the task base's read times out while an older base resolves → denied, the unfinished error alone"
     (with-redefs [subprocess/run-bounded (declaring "task-base^{commit}")]
       (is (= [[:format-git-unfinished true]]

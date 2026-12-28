@@ -37,10 +37,11 @@
    whose read ends without exiting ends the search with no base.
 
    A gate check wrapped by `failing-closed` denies when one of its calls
-   ended without exiting (the deadline, the capture limit, an interrupt),
-   with an error marked :check/unfinished. A cleanup command after the
-   reads runs through `cleanup!`, under its own bound and outside that
-   watch."
+   gave no answer: it ended without exiting (the deadline, the capture
+   limit, an interrupt), could not start, or exited outside the exits its
+   caller reads as answers. The denial's error is marked
+   :check/unfinished. A cleanup command after the reads runs through
+   `cleanup!`, under its own bound and outside that watch."
   (:require [ai.miniforge.gate.git-change-runner :as runner]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.messages :as messages]
@@ -160,7 +161,9 @@
   "Run ARGV where CTX's checkout is and return its stdout, or nil when it
    cannot be run, is still running at :gate/git-timeout-ms
    (config/gate/timeouts.edn), outgrows subprocess's capture limit, or
-   exits outside OK-EXITS (default 0). Through :execution/execute-fn in
+   exits outside OK-EXITS (default 0). A call that ends any of these ways
+   gives no answer, and is noted in a context `failing-closed` gives
+   (`watch/noted`). Through :execution/execute-fn in
    :execution/capsule-workdir (the executor's default when absent) for
    governed runs; otherwise on the host under `subprocess/run-bounded`, in
    :execution/worktree-path when present, with :execution/git-env (a map)
@@ -168,11 +171,10 @@
    starts nothing and returns nil. An interrupt while the call waits ends
    it and returns nil too, unless the command had already exited, when
    its output can still come back. Either way the thread's interrupt flag
-   stays set, so the next call starts nothing. A call that ends without
-   exiting is noted in a context `failing-closed` gives."
+   stays set, so the next call starts nothing."
   ([ctx argv] (run ctx argv #{0}))
   ([ctx argv ok-exits]
-   (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))]
+   (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)) ok-exits)]
      (when (contains? ok-exits (:exit r))
        (str (:out r))))))
 
@@ -195,19 +197,20 @@
   (watch/watch-of ctx))
 
 (defn ^{:stratum 0} unfinished-denial
-  "The denial of a check whose calls ended with OUTCOMES without exiting:
-   one error of TYPE whose MESSAGE-KEY text names the reasons. The text is
-   also its :check/unfinished, so no phase asks the implementer to fix it."
-  [type message-key outcomes]
-  (let [reasons (map (partial watch/reason (:gate/git-timeout-ms timeouts-config/timeouts)) (sort outcomes))
+  "The denial of a check whose calls gave no answer, ending with ENDINGS
+   (`watch/ending`): one error of TYPE whose MESSAGE-KEY text names the
+   reasons. The text is also its :check/unfinished, so no phase asks the
+   implementer to fix it."
+  [type message-key endings]
+  (let [reasons (map (partial watch/reason (:gate/git-timeout-ms timeouts-config/timeouts)) (sort-by str endings))
         text    (messages/t message-key {:reasons (str/join "; " reasons)})]
     {:passed? false
      :errors  [{:type type :message text :check/unfinished text}]}))
 
 (defn ^{:stratum 0} marked-per-run
   "CHECK's result for ARTIFACT on CTX with every error marked
-   :check/from-failed-read when one of the run's watched calls ended
-   without exiting (`watch/unfinished?`): for a check that marks its
+   :check/from-failed-read when one of the run's watched calls gave no
+   answer (`watch/unfinished?`): for a check that marks its
    errors per run, not per read."
   [check artifact ctx]
   (cond-> (check artifact ctx)
@@ -303,7 +306,8 @@
   (reduce (fn [_ ref]
             (let [[a b] (str/split ref #"\.\.\." 2)
                   answer (fn [argv]
-                           (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts)))]
+                           (let [r (watch/noted ctx (runner/attempt ctx argv (:gate/git-timeout-ms timeouts-config/timeouts))
+                                                #{0 1})]
                              (if (contains? watch/unfinished-outcomes (:outcome r))
                                ::stopped
                                (when (= 0 (:exit r)) (not-empty (str/trim (str (:out r))))))))
@@ -336,9 +340,14 @@
 
 (defn ^{:stratum 1} file-text
   "PATH's content in CTX's checkout, or nil when PATH is not a regular file
-   (following links) or cannot be read."
+   (following links) or cannot be read. Not a regular file is an answer;
+   a read that fails is noted as `run` notes one (`watch/noted`)."
   [ctx path]
-  (run ctx ["sh" "-c" regular-file-cat "sh" path]))
+  (let [r (watch/noted ctx (runner/attempt ctx ["sh" "-c" regular-file-cat "sh" path]
+                                           (:gate/git-timeout-ms timeouts-config/timeouts))
+                       #{0 3})]
+    (when (= 0 (:exit r))
+      (str (:out r)))))
 
 (defn ^{:stratum 1} capsule-file-head
   "At most MAX-BYTES plus one byte of PATH in a governed CTX's capsule
@@ -402,7 +411,7 @@
 
 (defn ^{:stratum 1} checked
   "CHECK's result for ARTIFACT on CTX, or, when a call `run` made for it
-   ended without exiting, `unfinished-denial` of TYPE and MESSAGE-KEY with
+   gave no answer, `unfinished-denial` of TYPE and MESSAGE-KEY with
    the result's errors that a completed read found: those without
    :check/from-failed-read, which a check sets on an error a failed or
    unfinished read made."

@@ -19,7 +19,8 @@
   "Which exits a gate's git reads take as answers, with
    `subprocess/run-bounded` stubbed: an exit a caller reads as an answer
    (no such commit, no merge base, not a regular file, no match, no file
-   at the base) gives no denial. Nothing runs."
+   at the base) gives no denial, and any other ending of a watched read
+   does. Nothing runs."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.git-fixtures :refer [exited host-ctx]]
@@ -56,11 +57,16 @@
                                         ["^{commit}" (exited 0 "side\n")]]
                                        #(git-change/resolve-base % ["gone" "a...missing" "c...d" "HEAD"]))]
       (is (= ["head" #{}] [sha endings]))
-      (is (= 1 (count (filter #(some #{"merge-base"} %) argvs))) "a range with a side that names no commit runs no merge-base"))))
+      (is (= 1 (count (filter #(some #{"merge-base"} %) argvs))) "a range with a side that names no commit runs no merge-base")))
+  (testing "given a ref git cannot read (exit 128) → noted as a failed read"
+    (is (= #{[:exited 128]}
+           (second (stubbed [["^{commit}" (exited 128 "")]] #(git-change/resolve-base % ["base"])))))))
 
 (deftest ^{:stratum 1} test-a-file-that-is-not-regular-is-an-answer
   (testing "given a path that is not a regular file (exit 3) → nil, with no failed read"
-    (is (= [nil #{}] (take 2 (stubbed [["sh" (exited 3 "")]] #(git-change/file-text % "src/dir")))))))
+    (is (= [nil #{}] (take 2 (stubbed [["sh" (exited 3 "")]] #(git-change/file-text % "src/dir"))))))
+  (testing "given a regular file that cannot be read (exit 1) → nil, noted as a failed read"
+    (is (= [nil #{[:exited 1]}] (take 2 (stubbed [["sh" (exited 1 "")]] #(git-change/file-text % "src/a.clj")))))))
 
 (deftest ^{:stratum 1} test-stale-references-reads-take-their-answers
   (testing "given a file the base does not hold → no base content, git show not run, and no failed read"
@@ -73,4 +79,6 @@
                            #(repo/before-content % "/w" "base" "src/a.clj"))))))
   (testing "given a search that matches no file (git grep exit 1) → nothing found, with no failed read"
     (is (= [[] #{}] (take 2 (stubbed [["grep" (exited 1 "")]] #(repo/referencing-files % "/w" [] "a.core")))))
-    (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 1 "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj")))))))
+    (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 1 "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))
+  (testing "given a search git cannot run (exit 128) → noted as a failed read"
+    (is (= #{[:exited 128]} (second (stubbed [["grep" (exited 128 "")]] #(repo/referencing-files % "/w" [] "a.core")))))))
