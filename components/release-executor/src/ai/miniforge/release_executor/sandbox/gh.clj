@@ -30,12 +30,15 @@
 
 (defn ^{:stratum 0} repository-name
   "REPOSITORY when it is a `host/owner/repo` name, made only of letters,
-   digits, . _ - and the two /, else nil. It is spliced into a shell
-   command, and on a resume it may come from a checkpoint."
+   digits, . _ - and the two /, else nil: the names the acquire records
+   (`capsule-git/remote-repository`). The owner starts with a letter or
+   digit; the repository is not . or .., which name none. It is spliced
+   into a shell command, and on a resume it may come from a checkpoint."
   [repository]
-  (when (and (string? repository)
-             (re-matches #"[A-Za-z0-9.-]+/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9._-]*" repository))
-    repository))
+  (when-let [[_ repo] (and (string? repository)
+                           (re-matches #"[A-Za-z0-9.-]+/[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9._-]+)" repository))]
+    (when-not (#{"." ".."} repo)
+      repository)))
 
 (defn ^{:stratum 0} with-repository
   "COMMAND, a shell string or an argv vector, with `-R REPOSITORY` added."

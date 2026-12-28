@@ -103,13 +103,22 @@
   (testing "given no repository, or one that is not host/owner/repo, outside the workspace → the
             call fails, and no command runs"
     (doseq [malformed [nil "" "github.com/o" (str repository ";id") (str repository " -R x/y/z")
-                       "github.com/o/$(id)"]]
+                       "github.com/o/$(id)" "github.com/o/." "github.com/o/.." "github.com/-o/r"]]
       (let [calls (atom [])
             r     (gh/run-against-repository (recording-exec calls []) edit-cmd
                                              (assoc outside :gh/repository malformed))]
         (is (= (result/shell-failure (msg/t :gh/repository-unknown) {:type :gh-repository-unknown}) r)
             (pr-str malformed))
         (is (empty? @calls) (pr-str malformed))))))
+
+(deftest ^{:stratum 2} test-a-repository-the-acquire-records-is-named-with-r
+  (testing "given a repository starting with . or -, as the acquire records → the command names it
+            with -R and runs"
+    (doseq [named ["github.com/o/.github" "github.com/o/-r" "github.com/o/r.x_y-z"]]
+      (let [calls (atom [])]
+        (gh/run-against-repository (recording-exec calls [["mktemp" (ok dir)]]) edit-cmd
+                                   (assoc outside :gh/repository named))
+        (is (= (str edit-cmd " -R " named) (first (second @calls))) named)))))
 
 (deftest ^{:stratum 2} test-a-pr-outside-the-workspace-is-opened-against-the-repository
   (testing "given a head branch outside the workspace → gh pr create runs in its own directory
