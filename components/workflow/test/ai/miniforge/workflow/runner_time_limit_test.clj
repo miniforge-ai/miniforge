@@ -71,6 +71,18 @@
 (defn- ^{:stratum 0} timeout-error [result]
   (some #(when (= :pipeline-timeout (:type %)) %) (:execution/errors result)))
 
+(defn- ^{:stratum 0} worktree-env-config
+  "The env-config a local acquisition given OPTS records for its worktree."
+  [opts]
+  (let [seen (atom nil)
+        fns  {:create-registry (constantly :registry)
+              :select-exec     (constantly ::worktree)
+              :executor-type   (constantly :worktree)}]
+    (with-redefs [environment/dag-executor-fns (constantly fns)
+                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
+      (environment/acquire-execution-environment! :wf (assoc opts :execution-mode :local)))
+    @seen))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} loop-through-a-late-checkpoint
@@ -332,6 +344,18 @@
           (is (= :failed (:execution/status result)))
           (is (some? (timeout-error result))))))))
 
+(deftest ^{:stratum 2} test-a-paused-runs-wait-ends-at-the-deadline-not-the-next-poll
+  (testing "given a run paused with 50 ms left and a 10 s pause poll → it leaves the wait
+            at the deadline and fails with its timeout"
+    (let [left-ms 50
+          started (clock/now-ms)
+          limit   {:time-limit-ms left-ms :deadline-ms (+ started left-ms)}]
+      (with-redefs [defaults/pause-poll-interval-ms (constantly 10000)]
+        (let [result (iterate-once (test-context limit) (atom {:paused true :stopped false :adjustments {}}))]
+          (is (< (- (clock/now-ms) started) 5000))
+          (is (= :failed (:execution/status result)))
+          (is (some? (timeout-error result))))))))
+
 (deftest ^{:stratum 2} test-a-capsule-gets-the-runs-deadline
   (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
     (is (= (:deadline-ms run-limit) (outcome/capsule-deadline-ms run-limit))))
@@ -342,17 +366,13 @@
         (is (= :anomalies.executor/timeout (:anomaly/category thrown)))
         (is (= :pipeline-timeout (:execution/error-type thrown)))))))
 
-(deftest ^{:stratum 2} test-a-worktree-gets-no-deadline
-  (let [seen (atom nil)
-        fns  {:create-registry (constantly :registry)
-              :select-exec     (constantly ::worktree)
-              :executor-type   (constantly :worktree)}]
-    (with-redefs [environment/dag-executor-fns (constantly fns)
-                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
-      (environment/acquire-execution-environment! :wf {:execution-mode :local
-                                                       :deadline-ms    (:deadline-ms run-limit)}))
-    (is (some? @seen))
-    (is (not (contains? @seen :deadline-ms)))))
+(deftest ^{:stratum 2} test-a-worktree-gets-the-runs-deadline-only-when-the-run-has-one
+  (testing "given a local run with a deadline, as a DAG task's run inherits → its worktree's env-config carries it"
+    (is (= (:deadline-ms run-limit) (:deadline-ms (worktree-env-config {:deadline-ms (:deadline-ms run-limit)})))))
+  (testing "given a local run with none → the env-config has no :deadline-ms"
+    (let [config (worktree-env-config {})]
+      (is (some? config))
+      (is (not (contains? config :deadline-ms))))))
 
 (deftest ^{:stratum 2} test-a-local-run-has-no-deadline
   (with-redefs [clock/now-ms (constantly Long/MAX_VALUE)
