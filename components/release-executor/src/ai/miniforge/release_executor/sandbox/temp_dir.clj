@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.result :as result]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -74,8 +75,9 @@
    in a directory made for it, with EXEC-OPTS (`in-dir-opts`). mktemp and
    the `rm -rf` after the command get only EXEC-OPTS' :timeout-ms, so no
    credential. The directory is removed even when the command fails or
-   throws. A directory that cannot be made fails the call (`unusable`),
-   and COMMAND does not run."
+   throws, and with an interrupt pending, which is cleared while rm runs
+   and set again after (`cleanup/holding-interrupt`). A directory that
+   cannot be made fails the call (`unusable`), and COMMAND does not run."
   [exec! command exec-opts]
   (let [plain (select-keys exec-opts [:timeout-ms])
         made  (exec! mktemp-argv plain)]
@@ -83,7 +85,7 @@
       (try
         (exec! command (in-dir-opts exec-opts dir))
         (finally
-          (exec! ["rm" "-rf" "--" dir] plain)))
+          (cleanup/holding-interrupt #(exec! ["rm" "-rf" "--" dir] plain))))
       (unusable made))))
 
 (comment

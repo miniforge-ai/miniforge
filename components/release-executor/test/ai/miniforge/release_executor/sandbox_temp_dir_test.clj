@@ -55,6 +55,23 @@
           (is (not (result/succeeded? (run)))))
         (is (= (str "rm -rf -- " dir) (first (last @calls))) (pr-str reply))))))
 
+(deftest ^{:stratum 0} test-a-command-that-returns-interrupted-still-has-its-directory-removed
+  (testing "given the command returning with the thread's interrupt set, as an exec stopped by one
+            does → rm runs with the flag clear, and the flag is set again after"
+    (let [calls (atom [])
+          exec! (fn [command _opts]
+                  (swap! calls conj [command (.isInterrupted (Thread/currentThread))])
+                  (cond
+                    (= temp-dir/mktemp-argv command) (ok dir)
+                    (= auth-cmd command) (do (.interrupt (Thread/currentThread))
+                                             (result/shell-failure "" {:interrupted? true}))
+                    :else (ok "")))
+          r     (temp-dir/run-in-fresh-dir exec! auth-cmd {})
+          set?  (Thread/interrupted)]
+      (is (:interrupted? r))
+      (is (= [[temp-dir/mktemp-argv false] [auth-cmd false] [["rm" "-rf" "--" dir] false]] @calls))
+      (is set?))))
+
 (deftest ^{:stratum 0} test-a-directory-that-cannot-be-made-runs-nothing
   (testing "given mktemp failing, stopped, or printing another path → the call fails as
             :gh-temp-dir-unusable, carries a stop flag, and neither the command nor rm runs"
