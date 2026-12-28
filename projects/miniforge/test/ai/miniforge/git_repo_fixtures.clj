@@ -64,6 +64,13 @@
   (spit (str path) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
   (fs/set-posix-file-permissions path "rwx------"))
 
+(defn ^{:stratum 0} legacy-remote!
+  "Give the remote `named` its `address` in `worktree` where git kept
+   remotes before its config had them."
+  [worktree named address]
+  (fs/create-dirs (fs/path worktree ".git" "remotes"))
+  (spit (str (fs/path worktree ".git" "remotes" named)) (str "URL: " address "\n")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} repo!
