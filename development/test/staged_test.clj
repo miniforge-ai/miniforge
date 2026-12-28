@@ -220,6 +220,34 @@
             (is (zero? exit) err)))
         (finally (delete-tree! tmp))))))
 
+(deftest ^{:stratum 2} test-markdown-is-left-alone-during-a-merge
+  (testing "given a merge in progress that brings a changed Markdown file → the step neither fixes nor checks it, and says it skipped"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-md-merge" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          bin  (io/file tmp "bin")
+          log  (io/file tmp "markdownlint.log")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs bin)
+        (stub-markdownlint! bin log)
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "notes.md") "# Notes\n\nbase\n")
+        (git! repo cfg "add" "-A")
+        (git! repo cfg "commit" "-qm" "base")
+        (git! repo cfg "checkout" "-q" "-b" "other")
+        (spit (io/file repo "notes.md") "# Notes\n\nother\n")
+        (git! repo cfg "commit" "-qam" "other")
+        (git! repo cfg "checkout" "-q" "main")
+        (git! repo cfg "merge" "-q" "--no-ff" "--no-commit" "other")
+        (let [{:keys [exit out]} (md-staged-at repo cfg bin)]
+          (is (zero? exit))
+          (is (str/includes? out "Markdown formatting skipped")))
+        (is (not (.exists log)))
+        (finally (delete-tree! tmp))))))
+
 (deftest ^{:stratum 2} test-a-fixed-file-is-restaged-by-its-literal-path
   (testing "given a fully staged Markdown file whose name is a glob, and another file it matches with unstaged changes → only the first is restaged"
     (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
