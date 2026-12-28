@@ -62,8 +62,8 @@
             replacement (assoc-in published [:effect/observed :receipt] 2)
             confirm! durability/confirm!]
         (with-redefs [durability/confirm! (fn [file]
-                                           (is (= replacement (store/transition! dir published replacement)))
-                                           (confirm! file))]
+                                            (is (= replacement (store/transition! dir published replacement)))
+                                            (confirm! file))]
           (is (anomaly/anomaly? (effect/confirm-unowned! dir published))))
         (is (= replacement (effect/read-record dir (:effect/id record))))))))
 

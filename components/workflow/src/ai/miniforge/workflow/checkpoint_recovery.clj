@@ -53,11 +53,11 @@
 (defn- ^{:stratum 1} read-committed! [root id]
   (let [run-dir (directory/exact-existing! (paths/workflow-checkpoint-dir root id))]
     (anomaly/let-ok [[manifest manifest-hash] (files/read! (fs/path run-dir paths/manifest-filename))
-                    _manifest (if (complete-manifest? id manifest)
-                                manifest (files/refused :conflict))
-                    [generation snapshot snapshot-hash] (load-snapshot! run-dir manifest)
-                    hashes (reduce (partial phase-digest! run-dir manifest)
-                                   [manifest-hash snapshot-hash] (:workflow/phases-completed manifest))]
+                     _manifest (if (complete-manifest? id manifest)
+                                 manifest (files/refused :conflict))
+                     [generation snapshot snapshot-hash] (load-snapshot! run-dir manifest)
+                     hashes (reduce (partial phase-digest! run-dir manifest)
+                                    [manifest-hash snapshot-hash] (:workflow/phases-completed manifest))]
       (if (and (m/validate schemas/MachineSnapshot snapshot)
                (= [id (:workflow/workflow-id manifest) (:workflow/workflow-version manifest)]
                   ((juxt :execution/id :execution/workflow-id :execution/workflow-version) snapshot)))

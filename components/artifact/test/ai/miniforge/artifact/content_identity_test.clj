@@ -17,7 +17,7 @@
     (is (not= (artifact/content-digest {:steps '(1 2)})
               (artifact/content-digest {:steps [1 2]}))))
   (doseq [[left right] [[1 "1"] [:a "a"] [nil false]
-                       [#inst "2026-09-29" (java.time.Instant/parse "2026-09-29T00:00:00Z")]]]
+                        [#inst "2026-09-29" (java.time.Instant/parse "2026-09-29T00:00:00Z")]]]
     (is (string? (artifact/content-digest left)))
     (is (string? (artifact/content-digest right)))
     (is (not= (artifact/content-digest left) (artifact/content-digest right)))))
@@ -35,9 +35,9 @@
   (let [left (array-map :a 1 :b 2)
         right (array-map :b 2 :a 1)]
     (doseq [[first-value second-value] [[{left :value} {right :value}]
-                                       [{[left] :value} {[right] :value}]
-                                       [#{left} #{right}]
-                                       [{#{left} [left]} {#{right} [right]}]]]
+                                        [{[left] :value} {[right] :value}]
+                                        [#{left} #{right}]
+                                        [{#{left} [left]} {#{right} [right]}]]]
       (is (string? (artifact/content-digest first-value)))
       (is (= (artifact/content-digest first-value) (artifact/content-digest second-value))))))
 

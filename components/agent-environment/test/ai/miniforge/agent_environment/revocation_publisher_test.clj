@@ -29,8 +29,8 @@
                    :environment/namespace-key? true}))
   ([{:keys [a now expires-at dir]} scope]
    (grant/register! dir (grant/issue {:principal (str (:acting/principal-id a)) :effect-class :effect/provision
-                                     :scope scope :expires-at expires-at}
-                                    now))))
+                                      :scope scope :expires-at expires-at}
+                                     now))))
 
 (defn- ^{:stratum 0} stored-world
   ([path] (stored-world path {}))

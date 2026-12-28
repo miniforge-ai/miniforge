@@ -50,7 +50,7 @@
   (testing "merged into the :docker slot, over the slot's own keys"
     (is (= {:docker {:image "img" :runtime-kind :podman}}
            (env/with-runtime-config {:docker {:image "img" :runtime-kind :docker}}
-                                    {:runtime-kind :podman}))))
+             {:runtime-kind :podman}))))
   (testing "no :docker slot (local worktree, kubernetes only): unchanged"
     (is (= {:worktree {}} (env/with-runtime-config {:worktree {}} {:runtime-kind :podman})))
     (is (= {:kubernetes {}} (env/with-runtime-config {:kubernetes {}} {:runtime-kind :podman}))))
@@ -62,7 +62,7 @@
     (let [seen (atom nil)]
       (with-redefs [env/acquire-execution-environment! (fn [_ env-opts] (reset! seen env-opts) nil)]
         (prep/acquire-environment {:workflow/id :wf} {} {:execution-mode :governed
-                                                          :runtime-config {:runtime-kind :podman}}))
+                                                         :runtime-config {:runtime-kind :podman}}))
       (is (= {:runtime-kind :podman} (:runtime-config @seen))))))
 
 ;------------------------------------------------------------------------------ Layer 1

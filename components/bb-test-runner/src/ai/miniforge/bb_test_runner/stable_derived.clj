@@ -29,16 +29,17 @@
 
    Layer 0: independent leaves — selector parsing/formatting, stable-tag
    detection and glob constants, the changed-projects argv constant,
-   error-map construction, git-local-env-var/heartbeat-default constants,
-   the expand-start-size default, `shuffle-projects`, and
-   `bisect-project-groups`.
+   error-map construction, the heartbeat-default constant,
+   the expand-start-size default, `shuffle-projects`,
+   `bisect-project-groups`, and `sanitize-git-worktree-env`, over
+   git-env's list.
    Layer 1: `stable-tag-globs`, `changed-projects-command`,
-   `parse-project-list-output`, `sanitize-git-worktree-env`,
-   `heartbeat-seconds`, `order-projects`, `positive-start-size` — each
-   built on exactly one Layer 0 def.
+   `parse-project-list-output`, `heartbeat-seconds`, `order-projects`,
+   `positive-start-size` — each built on exactly one Layer 0 def.
    Layer 2: `changed-projects-since-stable-command` and
    `expand-project-groups`, each built on a Layer 1 def."
-  (:require [clojure.edn :as edn]
+  (:require [ai.miniforge.git-env.interface :as git-env]
+            [clojure.edn :as edn]
             [clojure.string :as str])
   (:import
    [clojure.lang PersistentQueue]
@@ -57,22 +58,6 @@
 
 (def ^{:stratum 0} ^:private default-expand-start-size
   1)
-
-(def ^{:stratum 0} ^:private git-local-env-vars
-  "What `git rev-parse --local-env-vars` prints: the variables that bind
-   a git command to one repository. A child that inherits one acts on the
-   launching repository, not the directory it was pointed at. The 15 names
-   of git 2.40 and later, then `GIT_INTERNAL_SUPER_PREFIX`, which git
-   2.11 through 2.39 also list.
-   A list, not the `GIT_` prefix: the prefix also takes variables that
-   bind to no repository and that a launcher sets on purpose —
-   `GIT_CONFIG_GLOBAL`, the author and committer variables, and
-   `GIT_SSH_COMMAND`, which the Clojure CLI's git-dependency fetch uses."
-  ["GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS"
-   "GIT_CONFIG_COUNT" "GIT_OBJECT_DIRECTORY" "GIT_DIR" "GIT_WORK_TREE"
-   "GIT_IMPLICIT_WORK_TREE" "GIT_GRAFT_FILE" "GIT_INDEX_FILE"
-   "GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_PREFIX"
-   "GIT_SHALLOW_FILE" "GIT_COMMON_DIR" "GIT_INTERNAL_SUPER_PREFIX"])
 
 (def ^{:stratum 0} ^:private changed-or-affected-projects-argv
   ["clojure" "-M:poly" "ws" "get:changes:changed-or-affected-projects"
@@ -154,6 +139,16 @@
                            (> (count right) 1) (conj right))]
           (recur next-queue next-groups))))))
 
+(defn ^{:stratum 0} sanitize-git-worktree-env
+  "`env` without git's repository-binding variables (`git-env/repository-env-vars`).
+
+   Git exports some of them to its hooks, and obeys `GIT_DIR` over
+   `-C <dir>`: a test that inherits them runs its `git init` and
+   `git config` against the repository the hook fired in. A launcher
+   passes a test process's environment through here before starting it."
+  [env]
+  (apply dissoc env git-env/repository-env-vars))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} stable-tag-globs
@@ -192,16 +187,6 @@
                        "Failed to parse project list output."
                        {:output output
                         :cause (.getMessage e)}))))))
-
-(defn ^{:stratum 1} sanitize-git-worktree-env
-  "`env` without git's repository-binding variables (`git-local-env-vars`).
-
-   Git exports some of them to its hooks, and obeys `GIT_DIR` over
-   `-C <dir>`: a test that inherits them runs its `git init` and
-   `git config` against the repository the hook fired in. A launcher
-   passes a test process's environment through here before starting it."
-  [env]
-  (apply dissoc env git-local-env-vars))
 
 (defn ^{:stratum 1} heartbeat-seconds
   "Return the heartbeat interval, defaulting to 30 seconds.

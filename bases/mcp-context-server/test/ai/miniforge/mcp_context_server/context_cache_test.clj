@@ -33,8 +33,8 @@
 
 (defn ^{:stratum 0} with-temp-dir [f]
   (let [dir (str (java.nio.file.Files/createTempDirectory
-                   "ctx-cache-test-"
-                   (into-array java.nio.file.attribute.FileAttribute [])))]
+                  "ctx-cache-test-"
+                  (into-array java.nio.file.attribute.FileAttribute [])))]
     (try
       (f dir)
       (finally
@@ -94,8 +94,8 @@
   (testing "formats as path:line:text"
     (is (= "a.clj:1:hello\nb.clj:5:world"
            (cache/format-grep-results
-             [{:path "a.clj" :line-number 1 :text "hello"}
-              {:path "b.clj" :line-number 5 :text "world"}])))))
+            [{:path "a.clj" :line-number 1 :text "hello"}
+             {:path "b.clj" :line-number 5 :text "world"}])))))
 
 ;; Tool handler tests
 (deftest ^{:stratum 0} handle-context-read-cache-hit-test
@@ -695,11 +695,11 @@
 
 (deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-reads-otherwise-test
   (doseq [[pattern java-reading content line] [["(?P<key>:task/key)" "rejects"]
-                                              ["^[[:punct:]]" "reads as other characters"]
-                                              ["\\<task/" "reads as `<task/`"]
-                                              [":task(?=/key)" "reads, and ripgrep's own engine rejects"]
-                                              ["(?i)^i$" "with Unicode classes on also matches to İ and ı"
-                                               dotted-and-dotless-i "i"]]]
+                                               ["^[[:punct:]]" "reads as other characters"]
+                                               ["\\<task/" "reads as `<task/`"]
+                                               [":task(?=/key)" "reads, and ripgrep's own engine rejects"]
+                                               ["(?i)^i$" "with Unicode classes on also matches to İ and ı"
+                                                dotted-and-dotless-i "i"]]]
     (testing (str "given " pattern ", which Java's regex engine " java-reading
                   " → a repeated search finds the file the first one cached")
       (cache/reset-state!)

@@ -276,8 +276,8 @@
             (if (passed? result)
               result
               (response/throw-anomaly! :anomalies.gate/validation-failed
-                                      (messages/system-t :gate/validation-failed)
-                                      {:errors (:errors result)})))))))
+                                       (messages/system-t :gate/validation-failed)
+                                       {:errors (:errors result)})))))))
    (response/create :gates)
    gate-kws))
 

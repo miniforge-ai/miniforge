@@ -97,12 +97,12 @@
 
 (defn ^{:stratum 2} recover! [root source config ledger record pr]
   (if (or (expired? config record) (previous-run-completed? source config record))
-    (let [recovered (cond-> record pr (assoc :pr_number (:number pr) :pr_url (:url pr))) ]
+    (let [recovered (cond-> record pr (assoc :pr_number (:number pr) :pr_url (:url pr)))]
       (terminal! root source config ledger recovered pr "interrupted_without_review_receipt"))
     (assoc record :observation "previous_run_pending")))
 
 (defn ^{:stratum 2} advance! [root source ledger config record pr]
-  (let [threads (when (attempt/owned-pr? record pr) (github/threads source config (:pr_number record))) ]
+  (let [threads (when (attempt/owned-pr? record pr) (github/threads source config (:pr_number record)))]
     (cond
       (not (attempt/matching-pr? record pr)) (terminal! root source config ledger record pr "head_or_ownership_changed")
       (failed-check? pr) (terminal! root source config ledger record pr "ci_failed")

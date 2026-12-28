@@ -53,7 +53,7 @@
 (deftest ^{:stratum 1} build-initial-context-local-mode-returns-context
   (testing ":local mode produces a context map (not an anomaly)"
     (let [result (runner/build-initial-context workflow input
-                                                {:execution-mode :local})]
+                                               {:execution-mode :local})]
       (is (not (anomaly/anomaly? result)))
       (is (identical? runner/run-pipeline (:execution/run-pipeline-fn result)))
       (is (= :local (:execution/mode result))))))
@@ -62,14 +62,14 @@
 (deftest ^{:stratum 1} build-initial-context-governed-without-capsule
   (testing ":governed mode with no executor + env-id yields :invalid-input anomaly"
     (let [result (runner/build-initial-context workflow input
-                                                {:execution-mode :governed})]
+                                               {:execution-mode :governed})]
       (is (anomaly/anomaly? result))
       (is (= :invalid-input (:anomaly/type result))))))
 
 (deftest ^{:stratum 1} build-initial-context-anomaly-data-carries-flags
   (testing "anomaly data carries enough triage info for the caller"
     (let [result (runner/build-initial-context workflow input
-                                                {:execution-mode :governed})
+                                               {:execution-mode :governed})
           data   (:anomaly/data result)]
       (is (= :governed (:execution-mode data)))
       (is (false? (:has-executor? data)))
@@ -78,8 +78,8 @@
 (deftest ^{:stratum 1} build-initial-context-governed-with-executor-only
   (testing "executor without env-id is still an anomaly — both must be present"
     (let [result (runner/build-initial-context workflow input
-                                                {:execution-mode :governed
-                                                 :executor :some-exec})]
+                                               {:execution-mode :governed
+                                                :executor :some-exec})]
       (is (anomaly/anomaly? result))
       (is (true? (get-in result [:anomaly/data :has-executor?])))
       (is (false? (get-in result [:anomaly/data :has-environment-id?]))))))

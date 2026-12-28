@@ -33,7 +33,7 @@
 (defn ^{:stratum 1} read-line! [^java.io.BufferedReader reader]
   (let [pending (future (.readLine reader))]
     (try+ (deref pending timeout-ms ::timeout)
-         (finally (future-cancel pending)))))
+          (finally (future-cancel pending)))))
 
 (defn- ^{:stratum 1} start! [root expected neutral]
   (let [{:runtime/keys [kind executable classpath]} (runtime/configuration)

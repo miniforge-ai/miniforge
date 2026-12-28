@@ -66,7 +66,7 @@
             held (promise)
             release (promise)
             owner (future (supervisor/with-run! environment run-id nil
-                                               #(do (deliver held true) (deref release fixture/deref-wait-ms nil))))]
+                            #(do (deliver held true) (deref release fixture/deref-wait-ms nil))))]
         (try
           (is (true? (deref held fixture/deref-wait-ms false)))
           (is (= :anomalies.execution-grant/admission-busy
@@ -111,7 +111,7 @@
         _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
         {:placement/keys [id request]} (if supervised?
                                          ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                                          {:prompt (:prompt plan) :profile fixture/profile :gateway-url (:gateway-url options)})
+                                                                                   {:prompt (:prompt plan) :profile fixture/profile :gateway-url (:gateway-url options)})
                                          ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant)))
         lease (:environment/lease (env/acquire! (:environment options) acting provision-grant request))
         binding (worker/bind acting lease spend-grant config attempt)]
@@ -204,7 +204,7 @@
             {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
             _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
             intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+                                                             {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
             tagged (:placement/request intent)
             peer (authority-for options)
             runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan lookup" {}))))]
@@ -213,8 +213,8 @@
         (is (false? (env/placement-absent? environment acting tagged)))
         (reset! now (.plusSeconds ^Instant (:environment/expires-at request) 1))
         (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                          (partial hosted/recover-placement! environment peer)
-                                          (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
+                                            (partial hosted/recover-placement! environment peer)
+                                            (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
         (is (true? (env/placement-absent? environment acting tagged)))
         (is (= {:placement/state :settled :placement/outcome :failed}
                (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
@@ -238,12 +238,12 @@
             (is (= :outcome/applied (:call/outcome (env/release! environment acting lease))))
             (let [next-request (assoc request :environment/expires-at (.plusSeconds ^Instant @now 10))
                   next-intent ((:begin-supervised-placement! peer) acting next-request 2 config (:grant/id spend-grant)
-                               {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})]
+                                                                   {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})]
               (is (:placement/id next-intent))
               (swap! now #(.plusSeconds ^Instant % 20))
               (is (= :failed (supervisor/recover! runtime (constantly nil)
-                                                (partial hosted/recover-placement! environment peer)
-                                                (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 2)))
+                                                  (partial hosted/recover-placement! environment peer)
+                                                  (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 2)))
               (is (true? (env/placement-absent? environment acting (:placement/request next-intent))))
               (is (= lease (env/placement-lease environment acting replacement))))))
         (is (empty? (launches commands)))))))
@@ -305,7 +305,7 @@
               {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
               _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
               intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                      {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+                                                               {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
               tagged (:placement/request intent)
               create-workload? (atom provider-created?)
               interrupted (reify provider/EnvironmentProvider
@@ -338,8 +338,8 @@
                                                    (fn [_] (throw (ex-info "Cleanup before reconciliation" {})))
                                                    (constantly :fixture) run-id {} {} 1))))
             (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                              (partial hosted/recover-placement! environment peer)
-                                              (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
+                                                (partial hosted/recover-placement! environment peer)
+                                                (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
             (is (= {:placement/state :settled :placement/outcome :failed}
                    (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
             (if @create-workload?
@@ -366,7 +366,7 @@
             {:keys [acting request attempt config spend-grant provision-grant prompt]} (fixture/plan root run-id {})
             _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
             intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+                                                             {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
             tagged (:placement/request intent)
             empty-provider (env/fake-provider {:fake/fail-step :step/namespace})
             runtime (assoc options :authority authority :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan" {}))))
@@ -380,10 +380,10 @@
         (is (true? (env/placement-absent? environment acting tagged)))
         (reset! now (.plusSeconds ^Instant (:environment/expires-at request) 1))
         (is (= :pending (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                                (if (str/includes? (String. ^bytes bytes "UTF-8")
-                                                                                   ":entry/abandoned-placements")
-                                                                  (do (reset! lost? true) outage)
-                                                                  (publish! tmp bytes place!)))]
+                                                                  (if (str/includes? (String. ^bytes bytes "UTF-8")
+                                                                                     ":entry/abandoned-placements")
+                                                                    (do (reset! lost? true) outage)
+                                                                    (publish! tmp bytes place!)))]
                           (recover!))))
         (is @lost?)
         (is (not= :settled (:placement/state ((:supervised-placement! authority) run-id 1))))
@@ -405,7 +405,7 @@
             {:keys [acting request attempt config spend-grant provision-grant prompt] :as plan} (fixture/plan root run-id {})
             _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
             intent ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                    {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
+                                                             {:prompt prompt :profile fixture/profile :gateway-url (:gateway-url options)})
             lease (:environment/lease (env/acquire! environment acting provision-grant (:placement/request intent)))
             binding (worker/bind acting lease spend-grant config attempt)
             id (:placement/id intent)
@@ -456,9 +456,9 @@
                (anomaly/subtype (worker/send-input! (:worker-controller started) acting spend-grant (:session started) "No session yet"))))
         (is (= :state/completed (:status/state (worker/inspect (:worker-controller started) acting (:session started)))))
         (is (true? ((:with-worker-record! authority) id binding
-                    (fn [record persist!]
-                      (persist! (assoc record :record/turn-starting? true
-                                       :record/uncertain-turn {:turn/number 2 :turn/text-digest (hash/content-hash "Finish the fixture")}))))))
+                                                     (fn [record persist!]
+                                                       (persist! (assoc record :record/turn-starting? true
+                                                                        :record/uncertain-turn {:turn/number 2 :turn/text-digest (hash/content-hash "Finish the fixture")}))))))
         (is (= :anomalies.agent-worker/native-session-unknown
                (anomaly/subtype (worker/send-input! (:worker-controller started) acting spend-grant (:session started) "Finish the fixture"))))
         (is (= :anomalies.agent-worker/turn-uncertain
@@ -535,7 +535,7 @@
             identity {:submission/binding binding :submission/config config :submission/prompt-digest (hash/content-hash prompt)}
             credential ((:issue-turn-credential! authority) id acting binding fixture/profile)]
         (is (true? ((:with-worker-record! authority) id binding
-                    (fn [_ persist!] (persist! {:record/submission identity :record/result nil})))))
+                                                     (fn [_ persist!] (persist! {:record/submission identity :record/result nil})))))
         (env/write-file! environment acting lease (str turn-dir "/owner") (hash/content-hash {:binding binding :text prompt}))
         (env/write-file! environment acting lease (str turn-dir "/credential-id") (:credential/id credential))
         (env/write-file! environment acting lease (str turn-dir "/launch/pid") (str fixture/pid "\n"))
@@ -574,9 +574,9 @@
           (is @lost?)
           (is (anomaly/anomaly? failed))
           (is (true? ((:with-worker-record! peer) id binding
-                      (fn [retained persist!]
-                        (is (= (when record-written? record) retained))
-                        (persist! record)))))
+                                                  (fn [retained persist!]
+                                                    (is (= (when record-written? record) retained))
+                                                    (persist! record)))))
           (is (= record ((:with-worker-record! peer) id binding (fn [retained _] retained)))))))))
 
 (deftest ^{:stratum 2} test-interrupted-credential-renewal-can-be-withdrawn
@@ -694,10 +694,10 @@
     (fixture/with-root
       (fn [root]
         (let [{:keys [options environment]} (fixture/runtime root
-                                             (fn [command answer]
-                                               (let [script (last (:exec/argv command))]
-                                                 (if (and (not completed?) (str/includes? script "1-2") (str/includes? script "if live; then"))
-                                                   (assoc answer :exec/stdout "1\n") answer))))
+                                                             (fn [command answer]
+                                                               (let [script (last (:exec/argv command))]
+                                                                 (if (and (not completed?) (str/includes? script "1-2") (str/includes? script "if live; then"))
+                                                                   (assoc answer :exec/stdout "1\n") answer))))
               admitted (atom nil)
               authority (authority-for options)
               _ (is (some true? (repeatedly 3 (:placement-ready? authority))))
@@ -772,7 +772,7 @@
                                                    (swap! observed conj [id (:session session)])
                                                    :completed))
                              (assoc :environment (assoc environment :controller/id (random-uuid)
-                                                       :controller/ledger (env/file-ledger (str root "/leases")))))
+                                                        :controller/ledger (env/file-ledger (str root "/leases")))))
             peer (authority-for peer-options)
             claim-count (atom 0)
             launch! (fn [instance]
@@ -798,7 +798,7 @@
                (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
         ;; An acknowledgment of the final service write may also have been lost.
         (let [instance (ready-runner! (assoc peer-options :load-workflow
-                                           (fn [_] (throw (ex-info "Workflow unavailable on restart" {})))))]
+                                             (fn [_] (throw (ex-info "Workflow unavailable on restart" {})))))]
           (try
             (is (= :completed (deref (launch! instance) 30000 :timeout)))
             (finally (runner/shutdown! instance))))
@@ -829,7 +829,7 @@
             input "fixture renewal"
             effect-id (fixture/approve! root authority (:acting plan) (:placement/binding handoff) input)
             expiry (fn [] (some #(when (= digest (second (:ledger/key %)))
-                                  (get-in % [:ledger/entry :credential/expires-at]))
+                                   (get-in % [:ledger/entry :credential/expires-at]))
                                 (fixture/ledger-entries root)))
             renewed? #(when-let [at (expiry)] (.isAfter ^Instant at (.plusSeconds ^Instant initial 11)))
             workflow! (fn [& _]
@@ -866,10 +866,10 @@
             initial @now
             launches-seen (atom 0)
             {:keys [options commands environment]} (fixture/runtime root
-                                                    (fn [command answer]
-                                                      (when (and (:exec/stdin command) (= 2 (swap! launches-seen inc)))
-                                                        (swap! now #(.plusSeconds ^Instant % 5)))
-                                                      answer))
+                                                                    (fn [command answer]
+                                                                      (when (and (:exec/stdin command) (= 2 (swap! launches-seen inc)))
+                                                                        (swap! now #(.plusSeconds ^Instant % 5)))
+                                                                      answer))
             environment (assoc environment :controller/clock #(deref now))
             options (assoc options :environment environment :credential-ttl-seconds 6
                            :load-workflow identity :run-placed! (constantly :failed))
@@ -905,11 +905,11 @@
             initial @now
             on-final (atom nil)
             {:keys [options commands environment]} (fixture/runtime root
-                                                    (fn [command answer]
-                                                      (when (str/includes? (last (:exec/argv command)) "if live; then")
-                                                        (when-let [verify! (first (reset-vals! on-final nil))]
-                                                          (verify!)))
-                                                      answer))
+                                                                    (fn [command answer]
+                                                                      (when (str/includes? (last (:exec/argv command)) "if live; then")
+                                                                        (when-let [verify! (first (reset-vals! on-final nil))]
+                                                                          (verify!)))
+                                                                      answer))
             environment (assoc environment :controller/clock #(deref now))
             options (assoc options :environment environment :credential-ttl-seconds 6
                            :load-workflow identity :run-placed! (constantly :completed))
@@ -920,7 +920,7 @@
             input "final inspection fixture"
             effect-id (fixture/approve! root authority (:acting plan) (:placement/binding handoff) input)
             expiry (fn [] (some #(when (= digest (second (:ledger/key %)))
-                                  (get-in % [:ledger/entry :credential/expires-at]))
+                                   (get-in % [:ledger/entry :credential/expires-at]))
                                 (fixture/ledger-entries root)))
             renewed? #(when-let [at (expiry)] (.isAfter ^Instant at (.plusSeconds ^Instant initial 6)))
             verify! (fn []
@@ -993,7 +993,7 @@
                                                  (constantly :fixture) run-id {} {} 1))))
           (is (nil? (:placement/outcome ((:supervised-placement! authority) run-id 1)))))
         (is (= :completed (supervisor/recover! runtime (constantly started) cleanup!
-                                             (constantly :fixture) run-id {} {} 1)))
+                                               (constantly :fixture) run-id {} {} 1)))
         (is (= :settled (:placement/state ((:supervised-placement! authority) run-id 1))))))))
 
 (deftest ^{:stratum 2} test-unacknowledged-intent-does-not-block-other-runs
@@ -1021,7 +1021,7 @@
                                          (do (reset! lost? true) outage)
                                          :else (publish! tmp bytes place!))))]
                        ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-                        {:prompt (:prompt second-plan) :profile fixture/profile :gateway-url (:gateway-url options)}))
+                                                                 {:prompt (:prompt second-plan) :profile fixture/profile :gateway-url (:gateway-url options)}))
               peer (authority-for options)]
           (is @lost?)
           (is (anomaly/anomaly? failed))
@@ -1033,16 +1033,16 @@
             (is (= {:placement/lookup-required? true} ((:supervised-placement! peer) second-id 1))))
           (let [runtime (assoc options :authority peer :recover-plan! (fn [& _] (throw (ex-info "Unexpected plan lookup" {}))))]
             (is (= :failed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                               (partial hosted/recover-placement! environment peer)
-                                               (fn [] (throw (ex-info "Workflow unavailable" {}))) first-id {} {} 1))))
+                                                (partial hosted/recover-placement! environment peer)
+                                                (fn [] (throw (ex-info "Workflow unavailable" {}))) first-id {} {} 1))))
           (is (= {:placement/absent? true} ((:supervised-placement! peer) (random-uuid) 1)))
           (is (anomaly/anomaly?
                ((:begin-supervised-placement! peer) acting request attempt config (:grant/id spend-grant)
-                {:prompt "changed prompt" :profile fixture/profile :gateway-url (:gateway-url options)})))
+                                                    {:prompt "changed prompt" :profile fixture/profile :gateway-url (:gateway-url options)})))
           (let [runtime (assoc options :authority peer :recover-plan! (fn [& _] second-plan))]
             (is (= :completed (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                                 (partial hosted/recover-placement! environment peer)
-                                                 (constantly :fixture) second-id {} {} 1)))
+                                                   (partial hosted/recover-placement! environment peer)
+                                                   (constantly :fixture) second-id {} {} 1)))
             (is (= {:placement/state :settled :placement/outcome :completed}
                    (select-keys ((:supervised-placement! peer) second-id 1)
                                 [:placement/state :placement/outcome]))))
@@ -1077,8 +1077,8 @@
           (is (contains? (:placement/unresolved ((:supervised-placement! peer) run-id 1)) :outcome))
           (reset! now (.plusSeconds ^Instant (get-in plan [:request :environment/expires-at]) 1))
           (is (= outcome (supervisor/recover! runtime (fn [& _] (throw (ex-info "Unexpected session restart" {})))
-                                             (partial hosted/recover-placement! (:environment options) peer)
-                                             (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
+                                              (partial hosted/recover-placement! (:environment options) peer)
+                                              (fn [] (throw (ex-info "Workflow unavailable" {}))) run-id {} {} 1)))
           (is (= {:placement/state :settled :placement/outcome outcome}
                  (select-keys ((:supervised-placement! peer) run-id 1) [:placement/state :placement/outcome])))
           (is (empty? ((:pending-placements peer)))))))))

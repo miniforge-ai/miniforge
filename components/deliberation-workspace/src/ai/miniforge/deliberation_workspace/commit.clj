@@ -119,7 +119,7 @@
   [workspace operation {:keys [role participant activation version]}]
   (reduce (fn [ws spec]
             (let [linked (cond-> spec (seq (:discriminates operation))
-                           (update-in [:links :discriminates] (fnil into #{}) (:discriminates operation)))
+                                 (update-in [:links :discriminates] (fnil into #{}) (:discriminates operation)))
                   created (-> (object/new-object
                                (assoc linked :role role :activation activation
                                       :version version))

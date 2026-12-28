@@ -96,12 +96,12 @@
         (link! (fs/path worktree ".miniforge" "implement.edn") "../notes/kept.edn")
         (fs/set-posix-file-permissions notes "rw-------")
         (try+
-         (let [saved (readers/role-file-bytes (str worktree))]
-           (fs/set-posix-file-permissions notes "rwx------")
-           (write-role! worktree)
-           (readers/restore-role-files! (str worktree) saved)
-           (is (fs/exists? kept)))
-         (finally (fs/set-posix-file-permissions notes "rwx------")))))))
+          (let [saved (readers/role-file-bytes (str worktree))]
+            (fs/set-posix-file-permissions notes "rwx------")
+            (write-role! worktree)
+            (readers/restore-role-files! (str worktree) saved)
+            (is (fs/exists? kept)))
+          (finally (fs/set-posix-file-permissions notes "rwx------")))))))
 
 (deftest ^{:stratum 1} a-directory-link-into-itself-is-not-followed-forever-test
   (testing "the role file's directory is a link into itself → the link is kept, with no file behind it"
@@ -129,7 +129,7 @@
   (doseq [[behind links] {"a file" {".miniforge/implement.edn" "../notes/kept.edn"}
                           "no file yet" {".miniforge/implement.edn" "../notes/new.edn"}
                           "no file yet, behind a second link" {".miniforge/implement.edn" "../second.edn"
-                                                                "second.edn" "notes/new.edn"}
+                                                               "second.edn" "notes/new.edn"}
                           "a file behind a second link" {".miniforge/implement.edn" "../second.edn"
                                                          "second.edn" "notes/kept.edn"}
                           "a directory" {".miniforge" "notes"}

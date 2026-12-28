@@ -20,8 +20,8 @@
 
 (deftest ^{:stratum 0} shared-rule-schema-retains-all-threshold-variants
   (doseq [[type threshold] [[:phase-gap {:threshold-ms 1}]
-                           [:tool-call-timeout {:threshold-ms 1}]
-                           [:tool-error-rate {:threshold-pct 0.5}]]]
+                            [:tool-call-timeout {:threshold-ms 1}]
+                            [:tool-error-rate {:threshold-pct 0.5}]]]
     (let [rule {:alert/id :fixture/rule :alert/type type :alert/threshold threshold}]
       (is (m/validate spec/AlertRule rule))
       (is (not (m/validate spec/AlertRule (assoc rule :alert/severity :invalid)))))))

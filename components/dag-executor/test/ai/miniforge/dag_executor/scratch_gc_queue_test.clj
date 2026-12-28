@@ -264,8 +264,8 @@
           now            (java.util.Date.)]
       (try
         (with-redefs [scratch-commit/gc-scratch-refs! (fn [_ _]
-                                                         (result/ok {:deleted ["refs/miniforge/scratch/wf-old"]
-                                                                     :retained 0}))]
+                                                        (result/ok {:deleted ["refs/miniforge/scratch/wf-old"]
+                                                                    :retained 0}))]
           (spit tmp-path (pr-str [{:git-dir "/unused" :workflow-id "wf-old"   :finished-at eight-days-ago}
                                   {:git-dir "/unused" :workflow-id "wf-fresh" :finished-at now}]))
           ;; Call the extracted fn directly (no lock thunk) with a 7-day window.
@@ -304,7 +304,7 @@
           stale    (java.util.Date. (- (System/currentTimeMillis) (* 8 24 60 60 1000)))]
       (try
         (with-redefs [scratch-commit/gc-scratch-refs! (fn [_ _]
-                                                         (result/err :scratch-commit/gc-list-failed "boom" {}))]
+                                                        (result/err :scratch-commit/gc-list-failed "boom" {}))]
           (spit tmp-path (pr-str [{:git-dir "/unused" :workflow-id "wf-old" :finished-at stale}]))
           (let [r (sut/prune-stale-queue-entries! tmp-path "/unused" 7)]
             (is (result/err? r) "the GC error must propagate"))

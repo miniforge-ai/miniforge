@@ -47,5 +47,5 @@
     (vector? value) (mapv #(render-value % params) value)
     (map? value) (into {} (map (fn [[key entry]]
                                  [key (render-value entry params)]))
-                     value)
+                       value)
     :else value))

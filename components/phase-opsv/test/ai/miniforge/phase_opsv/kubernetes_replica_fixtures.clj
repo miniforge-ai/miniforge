@@ -39,10 +39,10 @@
 (defn ^{:stratum 1} input []
   (let [raw (inventory/with-outside-resources)
         nodes [(kube/node) (-> (kube/node)
-                              (assoc-in ["metadata" "name"] "worker-b")
-                              (assoc-in ["metadata" "uid"] "node-b-uid"))]]
+                               (assoc-in ["metadata" "name"] "worker-b")
+                               (assoc-in ["metadata" "uid"] "node-b-uid"))]]
     {:kubernetes/inventory (update-in raw [:kubernetes/pod-inventory "items"]
-                                    (partial mapv (partial with-volume "kube-api-access-bcdfg")))
+                                      (partial mapv (partial with-volume "kube-api-access-bcdfg")))
      :kubernetes/node-pool-label kube/pool-label
      :kubernetes/nodes (assoc (kube/resource-list "NodeList" nodes) "metadata"
                               (get-in raw [:kubernetes/pod-inventory "metadata"]))}))

@@ -39,9 +39,9 @@
         configuration (:kubernetes/configuration captured)
         replacement (assoc-in (first configuration) ["metadata" "uid"] "replacement-uid")]
     (doseq [value [(update-in captured [:kubernetes/nodes "items"] conj (fixture/node))
-                  (update-in captured [:kubernetes/pods "items"] conj (fixture/pod))
-                  (update captured :kubernetes/configuration conj replacement)
-                  (assoc-in captured [:kubernetes/pods "items" 0 "metadata" "uid"] "node-uid")]]
+                   (update-in captured [:kubernetes/pods "items"] conj (fixture/pod))
+                   (update captured :kubernetes/configuration conj replacement)
+                   (assoc-in captured [:kubernetes/pods "items" 0 "metadata" "uid"] "node-uid")]]
       (is (anomaly/anomaly? (phase/decode-kubernetes-fingerprint value))))))
 
 (deftest ^{:stratum 0} test-every-container-group-requires-matching-immutable-status
@@ -49,15 +49,15 @@
         container (containers/container "helper")
         status (containers/status "helper" fixture/image-id)]
     (doseq [[spec-field status-field] [["initContainers" "initContainerStatuses"]
-                                     ["ephemeralContainers" "ephemeralContainerStatuses"]]]
+                                       ["ephemeralContainers" "ephemeralContainerStatuses"]]]
       (let [declared (assoc-in captured [:kubernetes/pods "items" 0 "spec" spec-field] [container])
             complete (assoc-in declared [:kubernetes/pods "items" 0 "status" status-field] [status])]
         (is (anomaly/anomaly? (phase/decode-kubernetes-fingerprint declared)))
         (is (= 2 (count (:kubernetes/images (phase/decode-kubernetes-fingerprint complete)))))
         (is (anomaly/anomaly?
-              (phase/decode-kubernetes-fingerprint
-                (assoc-in complete [:kubernetes/pods "items" 0 "status" status-field 0 "imageID"]
-                          "registry.invalid/helper:release"))))))))
+             (phase/decode-kubernetes-fingerprint
+              (assoc-in complete [:kubernetes/pods "items" 0 "status" status-field 0 "imageID"]
+                        "registry.invalid/helper:release"))))))))
 
 (deftest ^{:stratum 0} test-cross-section-identity-and-configuration-conflicts-are-refused
   (let [captured (fixture/snapshot)
@@ -70,11 +70,11 @@
         replacement (assoc-in namespace ["metadata" "uid"] "replacement-namespace")]
     (doseq [resource [changed-pod changed-image changed-node replacement]]
       (is (anomaly/anomaly?
-            (phase/decode-kubernetes-fingerprint
-              (update captured :kubernetes/configuration conj resource)))))
+           (phase/decode-kubernetes-fingerprint
+            (update captured :kubernetes/configuration conj resource)))))
     (is (anomaly/anomaly?
-          (phase/decode-kubernetes-fingerprint
-            (update captured :kubernetes/configuration conj pod))))))
+         (phase/decode-kubernetes-fingerprint
+          (update captured :kubernetes/configuration conj pod))))))
 
 (deftest ^{:stratum 0} test-configuration-payloads-and-scope-must-be-supported
   (let [captured (fixture/snapshot)
@@ -90,15 +90,15 @@
                       (assoc-in (:kubernetes/namespace captured) ["metadata" "namespace"] "staging")
                       deployment]]
       (is (anomaly/anomaly?
-            (phase/decode-kubernetes-fingerprint
-              (assoc captured :kubernetes/configuration [resource])))))))
+           (phase/decode-kubernetes-fingerprint
+            (assoc captured :kubernetes/configuration [resource])))))))
 
 (deftest ^{:stratum 0} test-runtime-observations-cannot-hide-in-configuration
   (let [captured (fixture/snapshot)]
     (doseq [resource [(fixture/pod) (fixture/node) (:kubernetes/namespace captured)]]
       (is (anomaly/anomaly?
-            (phase/decode-kubernetes-fingerprint
-              (update captured :kubernetes/configuration conj resource)))))))
+           (phase/decode-kubernetes-fingerprint
+            (update captured :kubernetes/configuration conj resource)))))))
 
 (deftest ^{:stratum 0} test-non-pod-status-is-not-interpreted-as-container-observations
   (let [captured (fixture/snapshot)
@@ -112,8 +112,8 @@
                             ["immutable" [nil 42 "" {} []]]]
             value values]
       (is (anomaly/anomaly?
-            (phase/decode-kubernetes-fingerprint
-              (assoc-in captured [:kubernetes/configuration 1 field] value)))))
+           (phase/decode-kubernetes-fingerprint
+            (assoc-in captured [:kubernetes/configuration 1 field] value)))))
     (doseq [immutable? [true false]]
       (let [value (-> captured
                       (assoc-in [:kubernetes/configuration 1 "type"] "")

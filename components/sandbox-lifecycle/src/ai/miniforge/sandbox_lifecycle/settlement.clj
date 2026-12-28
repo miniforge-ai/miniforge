@@ -51,7 +51,8 @@
                      (assoc scope "eventId" (event-id facts position attempt) "type" type
                             "position" position "producer" (:producer facts) "occurredAt" at
                             "recordedAt" at "payload" payload)))]
-    (and (= first-event (start/requested scope facts requested))
+    (and (ordered? [requested (get first-event "recordedAt") (get decision "recordedAt")])
+         (= first-event (start/requested scope facts requested (get first-event "recordedAt")))
          (= decision (expected decision 2 "sandbox.decided"
                                {"decision" "allow" "reasonCode" "authorized" "decisionRef" (str (:operation facts))}))
          (= transition (expected transition 3 "sandbox.transition"

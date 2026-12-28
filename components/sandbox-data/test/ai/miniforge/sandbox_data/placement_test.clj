@@ -26,7 +26,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} installation []
+(defn ^{:stratum 0} installation []
   {:limits {:bytes 4096 :depth 12 :lifetime-seconds 3600}
    :text (slurp (io/resource "config/sandbox-definition/orders.edn"))
    :image (str "localhost:5000/sbx/orders@sha256:" (apply str (repeat 64 "a")))

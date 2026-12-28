@@ -142,9 +142,9 @@
   [url env]
   (let [captured (atom nil)]
     (nh/probe-network url {:env env
-                              :http-client (fn [request]
-                                             (reset! captured request)
-                                             (delay {:status 200}))})
+                           :http-client (fn [request]
+                                          (reset! captured request)
+                                          (delay {:status 200}))})
     @captured))
 
 ;------------------------------------------------------------------------------ Layer 1

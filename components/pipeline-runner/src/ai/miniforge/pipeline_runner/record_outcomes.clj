@@ -103,21 +103,35 @@
      :records/by-verdict    (frequencies (map :record/verdict outcomes))
      :records/by-delivery   (update-vals deliveries (comp frequencies vals))}))
 
+(defn- ^{:stratum 0} rules-agree?
+  "Whether `outcome` lists the rules that rejected its record as
+   `with-verdict` leaves them: under :rule/ids, and by stage under
+   :rule/stages, where each stage has at least one and the stages have
+   between them the rules of :rule/ids, each as often. A record that was not
+   rejected has neither."
+  [{:record/keys [verdict] :rule/keys [ids stages]}]
+  (if (= :rejected verdict)
+    (and (sequential? ids)
+         (map? stages)
+         (some? (seq stages))
+         (every? string? (keys stages))
+         (every? #(and (sequential? %) (some? (seq %))) (vals stages))
+         (= (frequencies ids) (frequencies (mapcat val stages))))
+    (and (nil? ids) (nil? stages))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} well-formed?
   "Whether `outcome` names its record and has states `record-outcomes`
-   gives. A rejection lists its rules by the stages that made it."
+   gives. A rejection lists its rules, also by the stages that made it."
   [outcome]
   (and (map? outcome)
-       (let [{:record/keys [id processing verdict deliveries] :delivery/keys [errors] :rule/keys [stages]} outcome]
+       (let [{:record/keys [id processing verdict deliveries] :delivery/keys [errors]} outcome]
          (and (string? id)
               (not (str/blank? id))
               (contains? processing-order processing)
               (contains? #{:accepted :rejected :unchecked} verdict)
-              (or (nil? stages)
-                  (and (map? stages) (every? string? (keys stages)) (every? sequential? (vals stages))))
-              (or (not= :rejected verdict) (boolean (seq stages)))
+              (rules-agree? outcome)
               (map? deliveries)
               (every? string? (keys deliveries))
               (every? #{:delivered :failed :unknown :not-attempted} (vals deliveries))

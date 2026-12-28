@@ -157,7 +157,7 @@
               nil)]
     (if url
       (assoc model :side-effect (effect/open-url url)
-                   :flash-message (msg/t :flash/opening-url {:url url}))
+             :flash-message (msg/t :flash/opening-url {:url url}))
       (assoc model :flash-message (msg/t :flash/no-url-available)))))
 
 (defn ^{:stratum 0} handle-cycle-tab [model]
@@ -308,7 +308,7 @@
     (:visual-anchor model)        (sel/exit-visual-mode model)
     (seq (:selected-ids model))   (sel/clear-selection model)
     (:active-filter model)        (assoc model :filtered-indices nil :selected-idx 0
-                                               :active-filter nil)
+                                         :active-filter nil)
     (:filtered-indices model)     (assoc model :filtered-indices nil :selected-idx 0)
     (seq (:search-matches model)) (assoc model :search-matches [] :search-match-idx nil)
     :else                         (nav/go-back model)))

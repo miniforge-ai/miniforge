@@ -47,9 +47,9 @@
       (if-not (valid-arguments? [ctx input])
         (refused :invalid-input)
         (anomaly/let-ok [admitted (recovery/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                        baseline (original/read! ctx (get-in input [:recovery/input :load :request])
-                                                 (get-in input [:recovery/input :load :comparison/artifact-ref]))
-                        _target (admit-target (:restoration/provider input) (:recovery/plan admitted))]
+                         baseline (original/read! ctx (get-in input [:recovery/input :load :request])
+                                                  (get-in input [:recovery/input :load :comparison/artifact-ref]))
+                         _target (admit-target (:restoration/provider input) (:recovery/plan admitted))]
           (publish! ctx input admitted baseline))))
     (catch InterruptedException interrupted
       (.interrupt (Thread/currentThread)) (throw interrupted))

@@ -274,9 +274,9 @@
                     oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container   (bootstrap-fake calls (fake-git) merge-sha)]
         (let [r     (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                                     {:repo-url "https://github.com/o/r.git"
-                                                      :branch "task/p1"
-                                                      :workspace/merge-parents [p1 p2]})
+                                                      {:repo-url "https://github.com/o/r.git"
+                                                       :branch "task/p1"
+                                                       :workspace/merge-parents [p1 p2]})
               index (fn [pred] (first (keep-indexed (fn [i c] (when (pred c) i)) @calls)))
               clone (first (filter #(some #{"clone"} %) @calls))]
           (is (not-any? #(re-find #"^--(depth|single-branch|shallow-|filter)" %) clone)
@@ -297,8 +297,8 @@
                     oci-ctr/container-git-count (fn [_ _ _] 0)
                     oci-ctr/exec-in-container   (bootstrap-fake (atom []) (fake-git) (sha "f"))]
         (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                                 {:repo-url "https://github.com/o/r.git"
-                                                  :workspace/merge-parents [main p2]})]
+                                                  {:repo-url "https://github.com/o/r.git"
+                                                   :workspace/merge-parents [main p2]})]
           (is (= [main p2] (get-in r [:data :merged-parents])))
           (is (= "main" (get-in r [:data :base-branch]))))))))
 
@@ -310,8 +310,8 @@
                                 oci-ctr/exec-in-container   (bootstrap-fake calls (fake-git) (sha "f")
                                                                             :default "develop")]
                     (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                                     {:repo-url "https://github.com/o/r.git"
-                                                      :workspace/merge-parents parents})))]
+                                                      {:repo-url "https://github.com/o/r.git"
+                                                       :workspace/merge-parents parents})))]
     (testing "given no :branch, a remote whose default is develop, and develop
               as the first parent → the merge runs into develop, the
               :base-branch"
@@ -337,8 +337,8 @@
                                                               (fake-git :merge-result (ok 1 "CONFLICT\n") :unmerged "100644 x 1\tf\u0000")
                                                               (sha "f"))]
       (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                               {:repo-url "https://github.com/o/r.git" :branch "task/p1"
-                                                :workspace/merge-parents [p1 p2]})]
+                                                {:repo-url "https://github.com/o/r.git" :branch "task/p1"
+                                                 :workspace/merge-parents [p1 p2]})]
         (is (= :merge-conflict (get-in r [:error :code])))
         (is (= ["f"] (get-in r [:error :data :merge/conflicts])))))))
 
@@ -351,7 +351,7 @@
       (with-redefs [oci-ctr/exec-in-container (fn [_d _c cmd _opts _started] (swap! calls conj cmd) (ok 0 ""))]
         (doseq [parents [[p1 p2] :task]]
           (let [r (capsule-git/bootstrap-workspace! (descriptor/make-descriptor {}) "c1" "/workspace"
-                                                   {:workspace/merge-parents parents})]
+                                                    {:workspace/merge-parents parents})]
             (is (= :merge-parents-without-repo (get-in r [:error :code])) (pr-str parents))
             (is (= parents (get-in r [:error :data :merge/parents])))))
         (is (empty? @calls))))))

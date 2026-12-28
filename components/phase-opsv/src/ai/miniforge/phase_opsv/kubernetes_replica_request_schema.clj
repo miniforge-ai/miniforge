@@ -10,7 +10,7 @@
 (def ^{:stratum 0} Request
   [:and preparation/Request
    [:map [:experiment-pack [:map [:experiment-pack/guardrails
-                                 [:map [:blast-radius [:map [:replica-delta replica/Count]]]]]]]]])
+                                  [:map [:blast-radius [:map [:replica-delta replica/Count]]]]]]]]])
 
 (def ^{:stratum 0} Baseline
   [:map [:environment/raw-observations

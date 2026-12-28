@@ -27,7 +27,7 @@
     true
     (let [store (:opsv/evidence-assembly-store ctx)
           assembly (when store (evidence/get-opsv-assembly store
-                                 (get-in ctx [:execution/input :opsv/evidence-bundle-id])))]
+                                                           (get-in ctx [:execution/input :opsv/evidence-bundle-id])))]
       (and (= (context/workflow-id ctx) (:evidence-bundle/workflow-id assembly))
            (every? (set (:opsv/artifact-refs assembly)) (:operational-policy/evidence-refs policy))))))
 

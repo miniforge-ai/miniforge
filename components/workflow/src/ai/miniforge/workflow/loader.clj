@@ -133,11 +133,11 @@
         base-path (str "workflows/" (name workflow-id) ".edn")
         ;; Try versioned first, then base, then scan for latest version
         resource-path (or (when (and version (not (latest? version)))
-                           (when (io/resource versioned-path)
-                             versioned-path))
-                         (when (io/resource base-path)
-                           base-path)
-                         (find-latest-versioned-resource workflow-id))]
+                            (when (io/resource versioned-path)
+                              versioned-path))
+                          (when (io/resource base-path)
+                            base-path)
+                          (find-latest-versioned-resource workflow-id))]
     (when-let [resource (when resource-path (io/resource resource-path))]
       (try
         (with-open [rdr (io/reader resource)]
@@ -226,8 +226,8 @@
    anomaly is observed."
   [workflow workflow-id version source skip-validation?]
   (let [validation (if skip-validation?
-                    {:valid? true :errors []}
-                    (validator/validate-workflow workflow))]
+                     {:valid? true :errors []}
+                     (validator/validate-workflow workflow))]
     (if-not (:valid? validation)
       (anomaly/anomaly :invalid-input
                        "Workflow validation failed"

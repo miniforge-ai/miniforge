@@ -207,15 +207,15 @@
                   policy-pack/evaluate-external-pr (fn [_ _] {:evaluation/passed? true})]
       (let [pr {:pr/repo "r" :pr/number 1}
             m (iface/handle-chat-execute-action
-                {:action {:action :review}
-                 :context {:pr pr}})]
+               {:action {:action :review}
+                :context {:pr pr}})]
         (is (= :msg/review-completed (first m)))))))
 
 (deftest ^{:stratum 0} handle-chat-execute-action-review-no-pr-test
   (testing ":review action without PR returns failure"
     (let [m (iface/handle-chat-execute-action
-              {:action {:action :review}
-               :context {}})]
+             {:action {:action :review}
+              :context {}})]
       (is (= :msg/chat-action-result (first m)))
       (is (false? (:success? (second m)))))))
 
@@ -224,24 +224,24 @@
     (let [opened (atom nil)]
       (with-redefs [clojure.java.browse/browse-url (fn [url] (reset! opened url))]
         (let [m (iface/handle-chat-execute-action
-                  {:action {:action :open}
-                   :context {:pr {:pr/url "https://github.com/r/r/pull/1"}}})]
+                 {:action {:action :open}
+                  :context {:pr {:pr/url "https://github.com/r/r/pull/1"}}})]
           (is (= :msg/chat-action-result (first m)))
           (is (true? (:success? (second m)))))))))
 
 (deftest ^{:stratum 0} handle-chat-execute-action-open-no-url-test
   (testing ":open action without URL returns failure"
     (let [m (iface/handle-chat-execute-action
-              {:action {:action :open}
-               :context {:pr {}}})]
+             {:action {:action :open}
+              :context {:pr {}}})]
       (is (= :msg/chat-action-result (first m)))
       (is (false? (:success? (second m)))))))
 
 (deftest ^{:stratum 0} handle-chat-execute-action-unknown-test
   (testing "unknown action type returns failure"
     (let [m (iface/handle-chat-execute-action
-              {:action {:action :foobar}
-               :context {}})]
+             {:action {:action :foobar}
+              :context {}})]
       (is (= :msg/chat-action-result (first m)))
       (is (false? (:success? (second m))))
       (is (str/includes? (:message (second m)) "Unknown action")))))
@@ -250,8 +250,8 @@
   (testing "exception is caught and returned as chat-action-result"
     (with-redefs [persistence-pr/load-policy-packs (fn [] (throw (Exception. "boom")))]
       (let [m (iface/handle-chat-execute-action
-                {:action {:action :review}
-                 :context {:pr {:pr/repo "r" :pr/number 1}}})]
+               {:action {:action :review}
+                :context {:pr {:pr/repo "r" :pr/number 1}}})]
         (is (= :msg/chat-action-result (first m)))
         (is (false? (:success? (second m))))
         (is (str/includes? (:message (second m)) "boom"))))))
@@ -260,8 +260,8 @@
   (testing ":decompose action returns decomposition-started"
     (let [pr {:pr/repo "r" :pr/number 1}
           m (iface/handle-chat-execute-action
-              {:action {:action :decompose}
-               :context {:pr pr}})]
+             {:action {:action :decompose}
+              :context {:pr pr}})]
       (is (= :msg/decomposition-started (first m))))))
 
 (deftest ^{:stratum 0} handle-chat-execute-action-evaluate-test
@@ -270,8 +270,8 @@
                   policy-pack/evaluate-external-pr (fn [_ _] {:evaluation/passed? true})]
       (let [pr {:pr/repo "r" :pr/number 1}
             m (iface/handle-chat-execute-action
-                {:action {:action :evaluate}
-                 :context {:pr pr}})]
+               {:action {:action :evaluate}
+                :context {:pr pr}})]
         (is (= :msg/policy-evaluated (first m)))))))
 
 ;; ---------------------------------------------------------------------------- dispatch-effect routing

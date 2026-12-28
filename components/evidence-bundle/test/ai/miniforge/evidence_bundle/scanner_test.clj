@@ -43,9 +43,9 @@
 
 (deftest ^{:stratum 0} metadata-only-secrets-match-the-shared-redaction-contract
   (doseq [value [(with-meta [] {:note "AKIAIOSFODNN7EXAMPLE"})
-                {:nested [(with-meta [] {:note "AKIAIOSFODNN7EXAMPLE"})]}
-                {(with-meta 'key {:note "AKIAIOSFODNN7EXAMPLE"}) :value}
-                (with-meta [] (with-meta {} {:note "AKIAIOSFODNN7EXAMPLE"}))]]
+                 {:nested [(with-meta [] {:note "AKIAIOSFODNN7EXAMPLE"})]}
+                 {(with-meta 'key {:note "AKIAIOSFODNN7EXAMPLE"}) :value}
+                 (with-meta [] (with-meta {} {:note "AKIAIOSFODNN7EXAMPLE"}))]]
     (let [redacted (redaction/redact value)]
       (is (false? (redaction/clean? value)))
       (is (= [{:finding/type :aws-access-key}] (:scan/findings (scanner/scan-artifact value))))
