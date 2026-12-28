@@ -15,7 +15,10 @@ it. A run started with `--no-pr` opens no pull request for CI to check. The
 `:extra-paths` entries that would put it on the task's classpath.
 
 It builds on #3482, merged, which lets a linter declare that it checks the
-whole repository and gives such a linter its own base comparison.
+whole repository and gives such a linter its own base comparison. It also
+builds on #3510 and #3517, merged. #3510 raised the minimum Babashka to one
+that resolves dependencies without Java. #3517 moved the component's report
+lines into a catalog and kept a killed check's exit code.
 
 ## Motivation
 
@@ -43,7 +46,9 @@ On the round where the doctor command still required the component directly,
    checks every task, because a new require anywhere in a task's load chain can
    break it. The time limit is 120 s. It is declared `:scope :repository`
    (#3482), so a classpath failure already on main warns instead of denying,
-   and it prints the report of item 6.
+   and it prints the report of item 6. Its comment says that the processes it
+   starts resolve `bb.edn`'s `:deps`, without Java from Babashka 1.13.221,
+   which is below the minimum `bb.edn` declares.
 2. **`tasks/lint/bb.edn`** gets the `lint:bb-classpaths` task and puts the
    component's `src` and `resources` on its `:paths`.
 3. **The report names the entry to add.** A new `remedy` namespace reads the
@@ -62,10 +67,8 @@ On the round where the doctor command still required the component directly,
    cause before the cause is escaped onto one line. A message that names a
    file then reads the same whatever backslashes the checkout's path holds,
    as a Windows path does.
-5. **The report's lines come from a system-locale catalog.** The component gets
-   `messages.clj` and `resources/config/bb-task-classpath/messages/system.edn`.
-   Its `deps.edn` adds the `messages` component and `resources`, and the root
-   `deps.edn` adds the `resources` path.
+5. **Two report lines join the system-locale catalog.** The component's
+   `system.edn` gets the cause line and the remedy line.
 6. **The gate's report lists only what fails.** `check-all!` takes
    `:report :findings`, which `lint:bb-classpaths` passes. A task that loads
    prints nothing. A failed task prints its header, its cause lines and the
@@ -103,36 +106,11 @@ On the round where the doctor command still required the component directly,
      failure even when it differs only in a digit.
    - `bb check:bb-classpaths` (`:report :full`, the default) prints the
      output's non-blank lines, with the failure map shown as its cause lines.
-     Its line for a task that loads now comes from the catalog too.
 7. **Each cause line names its task.** Under `:findings`, each cause line
    follows the task's name. Without it, one task's failure at the base could
    excuse another task's failure with the same message. A change that fixes
    `server` and breaks `cli` the way `server` was broken would then pass with
    a warning.
-8. **A check a signal ended keeps its exit code.** `check-all!` returned 1
-   whenever a task failed, so a child Babashka killed with exit 137 looked
-   like a finished check. If the same child was killed in both trees, the
-   gate excused the identical header. It passed with a warning, though
-   neither check finished. `exit-code` now returns the highest exit of 128 or
-   more, which the gate treats as unfinished and denies (#3482).
-9. **The minimum Babashka is 1.13.229.** For each task, the check starts a
-   child `bb -e` in the checkout, and that child resolves `bb.edn`'s `:deps`.
-   Babashka 1.13.221 and later resolve dependencies without Java. Before that
-   release, each child in a fresh checkout started Java to resolve them,
-   inside the linter's 120 s limit. A resolved `:local/root` dependency is
-   cached by its full path, so every new checkout did it again.
-   - `bb.edn`'s `:min-bb-version` goes from 1.12.215 to 1.13.229. CI's
-     minimum-version job reads it from `bb.edn`, so that job now runs on
-     1.13.229. The other jobs run the pinned 1.13.232.
-   - `docs/platform-support.md` follows. Two comments that called 1.12.215
-     the minimum drop that phrase.
-   - Babashka 1.13.229 resolves `StackOverflowError` in a catch clause, which
-     1.12.215 does not. The three places that match it by name could now
-     catch it by class. That is left to a separate change.
-10. **The test that refuses Java also sets `JAVA_CMD`.**
-    `lint_gate_commands_test` put a `java` that fails first on `PATH`.
-    Babashka takes Java from `JAVA_CMD` before `PATH`. With `JAVA_CMD`
-    exported, the test passed on 1.12.215 while each child started Java.
 
 CI still runs `bb check:bb-classpaths` as before; its failures now carry the
 same remedy line.
@@ -141,7 +119,7 @@ same remedy line.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  10 tests in two namespaces, 50 assertions, 0 failures.
+  10 tests in two namespaces, 58 assertions, 0 failures.
 - The new tests cover these cases:
   - the missing-namespace pattern
   - the brick search: a component's `src` without its `resources`, any
@@ -160,14 +138,12 @@ same remedy line.
   - message lines that read like a report section rule or a `Data:` or
     `Location:` field, with a change after or inside them
   - a task that loads, which only the full report names
-  - the exit code of a check a signal ended
   - three checks that start a real `bb` child
     - a namespace no classpath entry holds
     - a file the child cannot read
     - an exception whose data holds its file as a `java.io.File`
 - Each of these changes to the code makes a test fail:
   - the task name taken off the cause line
-  - the killed exit turned back into 1
   - a message cut to its first line
   - a message's own backslashes left as they are
   - the checkout's path taken out after the message is escaped
@@ -189,15 +165,8 @@ same remedy line.
   prints no line for the tasks that load. `bb check:bb-classpaths` prints the
   header and the message.
 - A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 6.6 s.
-- Java starts in two fresh copies of the tree, counted by a `JAVA_CMD` that
-  logs each start: 4 in each on Babashka 1.12.215. On 1.13.229 there were
-  none in either.
-- With `JAVA_CMD` and `JAVA_HOME` pointing at no working Java, and an empty
-  dependency cache, `bb check:bb-classpaths` passes in 7 s on 1.13.229. It
-  fails on 1.12.215.
-- `lint_gate_commands_test` with `JAVA_CMD` exported to a working Java fails
-  on `:bb-classpaths` on 1.12.215, where the test before this change passes.
-  On 1.13.229 it passes.
+- After the merge of main, the component tests, the `failure` tests and
+  `lint_gate_commands_test` pass under the JVM: 11 tests, 64 assertions.
 - `bb check:bb-classpaths` in the workspace exits 0.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.
@@ -212,7 +181,8 @@ access or a cached copy of the git dependency where the checkout is. When the
 base tree fails the same way (main itself broken), the gate warns instead of
 denying.
 
-Hosts that run the gate need Babashka 1.13.229 or later. An older one only
+Hosts that run the gate need Babashka 1.13.229 or later, the minimum #3510
+set. An older one only
 prints a warning, and the check then starts Java in each fresh checkout. The
 Homebrew `mf` launcher takes its floor from `:min-bb-version`. After the next
 release it refuses an older Babashka and says to run `brew upgrade babashka`.
@@ -226,6 +196,9 @@ change. Run miniforge from a checkout that includes #3482.
 
 - #3482: the `:lint` gate's base comparison for a linter of the whole
   repository, which this linter declares. Merged.
+- #3510: the minimum Babashka raised to 1.13.229. Merged.
+- #3517: the component's report lines from a catalog, and a killed check's
+  exit kept. Merged.
 - The `:lint` gate's base comparison for changed files, which excuses findings
   the base tree also reports.
 
@@ -242,9 +215,6 @@ change. Run miniforge from a checkout that includes #3482.
       with a regression test
 - [x] Messages kept whole on one line, and the files the failure's data
       names kept as text, each with a regression test
-- [x] Output with no failure map shown whole, and killed checks keeping
-      their exit, each with a regression test
+- [x] Output with no failure map shown whole, with a regression test
 - [x] Tests for each new function
 - [x] Reproduction against the failing round
-- [x] Minimum Babashka raised to 1.13.229, which resolves dependencies
-      without Java, with the no-Java test covering `JAVA_CMD`
