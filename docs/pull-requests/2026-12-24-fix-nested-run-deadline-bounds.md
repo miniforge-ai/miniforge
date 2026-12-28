@@ -115,6 +115,13 @@ U+FFFD (`unreadable-path`), before the `--check` and the apply, and
 leaves the checkout as it was. A name that really holds U+FFFD is
 refused too, as its listing reads the same.
 
+Its review of bb415c0638 found two more (threads 5073102459 and
+5073102531). `permit!` now reads what a path holds only when its
+recorded state is a directory with permissions, so the restore reads no
+file's bytes a second time. `own-state` keeps a link's target as the
+Path read from the link, not a string, so `write-state!` writes the
+target back as read, byte for byte, when it is not UTF-8.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -214,6 +221,12 @@ finishes, outside that binding.
     `land!` checks it with `submodule-change`, before the `--check`, the
     snapshot and the apply. The one-task probes read no file names, so
     the listing is the only place a name from git becomes a path.
+14. `dag-landing-snapshot/permit!` checks that the recorded state is a
+    directory with permissions before it calls `path-state`, which
+    reads a file's bytes.
+15. `dag-landing-state/own-state` records a link's `:target` as the
+    Path `fs/read-link` returns, and `write-state!` passes it to
+    `fs/create-sym-link` unchanged.
 
 ### Known limit
 
@@ -431,10 +444,34 @@ For the review of 9a79f67b89:
    failures.
 3. clj-kondo: 0 errors, 0 warnings.
 
+For the review of bb415c0638:
+
+1. `dag-landing-snapshot-test`'s new
+   `test-permit-reads-what-a-path-holds-only-for-a-recorded-directory`
+   records each path `path-state` reads while `permit!` runs over a
+   snapshot of a file, a link and a directory. Only the directory is
+   read, and it gets its permissions back. It takes 5 ms warm.
+2. The new `dag-landing-snapshot-integration-test` makes a link whose
+   target holds byte 0xff with `/bin/sh`, re-points it, restores it,
+   and reads the target's bytes back with `readlink` and `od`, so no
+   step turns the target into a Java string. It runs two shell
+   processes, so it is in projects/miniforge/test, not the workflow
+   component. With `dag-landing-snapshot-test`,
+   `verify-settle-deadline-integration-test`,
+   `dag-combined-output-deadline-integration-test`,
+   `dag-combined-output-integration-test` and
+   `dag-merge-deadline-integration-test`, the 61 tests pass with 0
+   failures and 0 errors over three runs.
+3. Each mutant was caught: `permit!` reading the path before it checks
+   the recorded kind, 1 failure; the link target kept as a string, 1.
+   With each restored, 0 failures.
+4. clj-kondo: 0 errors, 0 warnings.
+
 ### Size
 
-This PR is 1055 reportable lines against #3338, over the 600-line
-budget. It was 1020 before the review of 9a79f67b89, whose refusal of a
+This PR is 1106 reportable lines against main, over the 600-line
+budget. It was 1055 before the review of bb415c0638, whose two restore
+fixes and their tests add 51. It was 1020 before the review of 9a79f67b89, whose refusal of a
 name holding U+FFFD and its test add 35. It was 891 before the
 review of 92b1666438. Its restore fix for
 an interrupted apply adds 48, and the probes' deadline 81, each with its
@@ -454,8 +491,8 @@ MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the landing and its restore this P
 
 ## Deployment Plan
 
-No configuration change. Merge after #3338, into the branch it targets
-then. A run with no deadline behaves as before.
+No configuration change. #3338 has merged, so this PR targets main. A
+run with no deadline behaves as before.
 
 ## Related Issues/PRs
 
@@ -469,7 +506,8 @@ then. A run with no deadline behaves as before.
 
 1. [x] Tests for each change, with mutants.
 2. [x] clj-kondo and stratum lint pass on the changed files.
-3. [x] One catalog key added, `:dag/combined-landing-partial`; the
-   deadline refusal reuses `:dag.merge/git-deadline-passed`.
+3. [x] Two catalog keys added, `:dag/combined-landing-partial` and
+   `:dag/combined-unreadable-path`; the deadline refusal reuses
+   `:dag.merge/git-deadline-passed`.
 4. [ ] CI green.
 5. [ ] Copilot review addressed.

@@ -247,6 +247,23 @@
           (is (= "rwx------" (fs/posix->str (fs/posix-file-permissions (fs/path root "private")))))
           (is (= "key\n" (content root "private/key.txt"))))))))
 
+(deftest ^{:stratum 1} test-permit-reads-what-a-path-holds-only-for-a-recorded-directory
+  (testing "given a snapshot of a file, a link and a directory → `permit!` reads only the
+            directory's state now, and gives it back its permissions"
+    (with-root
+      (fn [root]
+        (write! root "bin/run.sh" "#!/bin/sh\n")
+        (fs/set-posix-file-permissions (fs/path root "bin") "rwxr-x---")
+        (fs/create-sym-link (fs/path root "link") "bin/run.sh")
+        (let [before (sut/snapshot root ["bin/run.sh" "link"])
+              read   landing-state/path-state
+              seen   (atom [])]
+          (fs/set-posix-file-permissions (fs/path root "bin") "rwx------")
+          (with-redefs [landing-state/path-state (fn [r p] (swap! seen conj p) (read r p))]
+            (run! #(sut/permit! root %) (sort-by key before)))
+          (is (= ["bin"] @seen))
+          (is (= "rwxr-x---" (fs/posix->str (fs/posix-file-permissions (fs/path root "bin"))))))))))
+
 (deftest ^{:stratum 1} test-a-path-recorded-as-unreadable-is-kept-once-it-can-be-read
   (testing "given a file that could not be read when it was recorded and can be now → the
             restore leaves it, since nothing could write its state back, and names it"

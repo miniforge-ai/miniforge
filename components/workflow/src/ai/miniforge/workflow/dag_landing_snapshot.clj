@@ -48,12 +48,15 @@
 
 (defn ^{:stratum 0} permit!
   "Give PATH, under ROOT, the permissions STATE recorded for it as a
-   directory, when it is a directory now with others."
+   directory, when it is a directory now with others. What PATH holds
+   now is read only when STATE is a directory with permissions, so no
+   file's bytes are read again."
   [root [path {:keys [kind permissions] :as state}]]
-  (let [now (landing-state/path-state root path)]
-    (when (and (= :dir kind (:kind now)) permissions (not= state now))
-      (try+ (fs/set-posix-file-permissions (fs/path root path) permissions)
-            (catch java.io.IOException _ nil)))))
+  (when (and (= :dir kind) permissions)
+    (let [now (landing-state/path-state root path)]
+      (when (and (= :dir (:kind now)) (not= state now))
+        (try+ (fs/set-posix-file-permissions (fs/path root path) permissions)
+              (catch java.io.IOException _ nil))))))
 
 (defn ^{:stratum 0} restored?
   "True when PATH, under ROOT, holds STATE now and it could be read."

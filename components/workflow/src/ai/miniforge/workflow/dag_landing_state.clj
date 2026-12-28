@@ -99,12 +99,14 @@
   "What FILE holds now, without following a link: `{:kind :file :bytes
    :permissions}`, `{:kind :link :target}`, `{:kind :dir :permissions}`,
    `{:kind :absent}`, or `{:kind :other}` for anything else. The bytes
-   are a ByteBuffer, so two states with the same content are equal.
+   are a ByteBuffer, so two states with the same content are equal. A
+   link's target is the Path read from it, not a string, so it is
+   written back as read, byte for byte, when it is not UTF-8.
    Throws an IOException when a read fails."
   [file]
   (let [kind (kind-of file)]
     (case kind
-      :link {:kind :link :target (str (fs/read-link file))}
+      :link {:kind :link :target (fs/read-link file)}
       :file {:kind        :file
              :bytes       (ByteBuffer/wrap (fs/read-all-bytes file))
              :permissions (permissions-of file)}
