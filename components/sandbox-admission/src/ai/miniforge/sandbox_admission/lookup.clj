@@ -49,17 +49,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} indexed! [db context id]
-  ;; Preserve a failed confirmation at either key. No other value permits a partial lookup.
-  (anomaly/let-ok [{pointer :ledger/entry revision :ledger/revision}
-                   (registry/confirmed-read! db (address context id))]
+  ;; Check current read authority before a row-specific confirmation can reveal the operation.
+  (anomaly/let-ok [{pointer :ledger/entry revision :ledger/revision :as index}
+                   (store/read-entry db (address context id))]
     (when (and (= 1 revision) (pointer? pointer))
-      (let [author (assoc context :caller (:caller pointer))]
-        (anomaly/let-ok [{record :ledger/entry version :ledger/revision}
-                         (registry/confirmed-read! db (intent/key-for author pointer))]
+      (let [k (intent/key-for (assoc context :caller (:caller pointer)) pointer)]
+        (anomaly/let-ok [{record :ledger/entry version :ledger/revision :as row} (store/read-entry db k)]
           (when (and (= 1 version) (= id (:operation-id record))
                      (= (:caller pointer) (get-in record [:actor :caller]))
-                     (= (:key pointer) (get-in record [:request :key])))
-            record))))))
+                     (= (:key pointer) (get-in record [:request :key]))
+                     (access/inspectable? context id record))
+            (if (and (= index (store/confirm-entry! db (address context id) index))
+                     (= row (store/confirm-entry! db k row)))
+              record
+              (registry/refusal :unavailable :unavailable))))))))
 
 (defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
   (if (and (uuid? operation-id)
@@ -88,8 +91,7 @@
 
 (defn ^{:stratum 2} view! [db context id]
   (anomaly/let-ok [record (indexed! db context id)]
-    (when (access/inspectable? context id record)
-      (select-keys record [:operation-id :requested-at]))))
+    (when record (select-keys record [:operation-id :requested-at]))))
 
 (defn ^{:stratum 2} provision-input! [db context id]
   (let [r (indexed! db context id)]

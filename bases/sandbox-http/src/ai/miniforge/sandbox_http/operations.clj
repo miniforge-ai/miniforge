@@ -84,9 +84,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} checked [checker reference?]
-  (partial check-access checker reference?))
-
 (defn- ^{:stratum 1} valid-create? [{:keys [body] :as mutation}]
   (and (fields? mutation #{:path :key :body})
        (fields? body #{"version" "arguments"})
@@ -153,11 +150,11 @@
         (not= 4 (count command)) {:status 400}
         (and (response/plain? mutation) (= "/v1/environments" (:path mutation)))
         (if (valid-create? mutation)
-          (create! (update-in ports [:context :checker] checked reference?) mutation reference?)
+          (create! (update-in ports [:context :checker] #(partial check-access % reference?)) mutation reference?)
           {:status 400})
         (and (response/plain? read) (string? (:path read)) (= "1.0" (:version read)))
         (if (valid-read? read)
-          (replay! (update-in ports [:context :checker] checked nil) read)
+          (replay! (update-in ports [:context :checker] #(partial check-access % nil)) read)
           {:status 400})
         :else {:status 404})
       (catch [:type ::unavailable] _ {:status 503}))))

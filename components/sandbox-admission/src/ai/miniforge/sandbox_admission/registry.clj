@@ -46,7 +46,8 @@
       :else (refusal :conflict :conflict))
     ;; Report temporary store outages without exposing diagnostics or damaged records.
     (anomaly/let-ok [_ (store/store-identity! db false)]
-      (if (and (anomaly/anomaly? row) (#{:unavailable :timeout} (:anomaly/type row)))
+      (if (and (anomaly/anomaly? row) (#{:unavailable :timeout} (:anomaly/type row))
+               (not= :decode (get-in row [:anomaly/data :ledger/operation])))
         (refusal :unavailable :unavailable)
         (refusal :not-found :refused)))))
 

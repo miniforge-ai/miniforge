@@ -67,6 +67,11 @@
   (when (delegated/valid? [context root child now])
     (delegation/allocation context root child now)))
 
+(defn- ^{:stratum 0} pinned-view! [expected context id db]
+  (let [view (lookup/view! db context id)]
+    (when (= expected (store/store-identity! db false))
+      (if (= :decode (get-in view [:anomaly/data :ledger/operation])) :not-found (or view :not-found)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} provision-input!
@@ -83,11 +88,7 @@
    available. Missing and denied operations share a refusal."
   [db context id]
   (if (and (uuid? id) (context? context))
-    (let [result (with-store! db
-                   (fn [pinned]
-                     (let [view (lookup/view! pinned context id)]
-                       (when (= (:expected db) (store/store-identity! pinned false))
-                         (or view :not-found)))))]
+    (let [result (with-store! db (partial pinned-view! (:expected db) context id))]
       (if (or (= :not-found result) (= id (:operation-id result))) result :unavailable))
     :not-found))
 
