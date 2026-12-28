@@ -15,6 +15,15 @@ executor delivers, refuses to start without a usable one, and prints one EDN evi
 runtime's stop signal it drains and prints a last line with the request count, so release can tell whether it
 read every line (#3359). It builds on #3329, now merged.
 
+The listener is API surface class 2, first-party cross-language (rule 332, API-001), as `http/server`'s namespace
+docstring states:
+
+1. Wire: the provider's own JSON and SSE protocol, relayed, not defined here. A declared `:local` route is
+   answered `204` with no body, and a refusal with the gateway's own status and text (§5.8.1, §5.8.5).
+2. Consumers: the agent CLI in the capsule, which reaches the listener through its base-URL variable (§5.8.3).
+3. Compatibility: it follows the provider's API for the routes the backend's declaration lists (§5.8.1).
+4. Authentication: the run-scoped gateway token, in the declared client header (§5.8.3, §5.8.5).
+
 ## Motivation
 
 A governed capsule's agent CLI holds a run-scoped token in place of the provider key; a sidecar gateway holds
@@ -23,8 +32,8 @@ babashka in its sidecar. The OCI executor starts it in a later PR.
 
 ### Size
 
-This PR is 1041 reportable lines against main, 441 over the 600-line budget. The reviewed server and entry point
-came to 476. Nine later commits and the Annex A edit added the rest:
+This PR is 1051 reportable lines against main, 451 over the 600-line budget. The reviewed server and entry point
+came to 476. Ten later commits and the Annex A edit added the rest:
 
 1. The drain on the stop signal (N11-delta-2 §5.8.10), 98 lines: `drain!`, the request and line count in
    `start!`, the `:drain-ms` check, and their tests.
@@ -48,13 +57,14 @@ came to 476. Nine later commits and the Annex A edit added the rest:
    sent whole, with their tests and §5.8.7 item 7's text.
 10. The fix for one review finding, 22 lines: a first send that throws gets the gateway's `502`, not a body-only
     `200`, with its test.
+11. The listener's API surface class in `http/server`'s namespace docstring (rule 332), 12 lines.
 
-Tests are 605 of the 1075 lines added under `components`, and the 146 under `projects` are the new test, before the
+Tests are 605 of the 1086 lines added under `components`, and the 146 under `projects` are the new test, before the
 budget's exclusions. Commits 1 to 4 and 6 change `server.clj`, which this PR adds; 2, 3, 4 and 6 fix code the
-earlier ones added; 5 changes only the tests of that code, and 7 tests `-main`, which this PR adds. 9 and 10
-answer this PR's review: 10 fixes `server.clj`'s send wrapper, and in 9 the dependencies are this PR's requires,
-and the `205` fix, though in #3329's relay, needs this PR's server to show and test the fault through the real
-listener. None can move to a PR of its own without the
+earlier ones added; 5 changes only the tests of that code, and 7 tests `-main`, which this PR adds. 9, 10 and 11
+answer this PR's review: 10 fixes `server.clj`'s send wrapper, in 9 the dependencies are this PR's requires, and
+the `205` fix, though in #3329's relay, needs this PR's server to show and test the fault through the real
+listener, and 11 documents the listener this PR adds. None can move to a PR of its own without the
 code it changes or tests. Only the docstrings could have been cut to fit, and they
 say what each path guarantees.
 

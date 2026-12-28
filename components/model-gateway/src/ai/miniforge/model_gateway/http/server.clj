@@ -19,7 +19,18 @@
   "The gateway's listener and upstream client: http-kit on one port for
    the capsule, `java.net.http` to the upstream (N11-delta-2 §5.8.2,
    §5.8.6). Refusals and local routes are answered at once; an accepted
-   request is relayed on its own thread."
+   request is relayed on its own thread.
+
+   API surface class 2 (first-party cross-language).
+   Wire: the provider's own JSON and SSE protocol, relayed, not defined
+   here. A declared `:local` route is answered `204` with no body, and a
+   refusal with the gateway's own status and text (§5.8.1, §5.8.5).
+   Consumers: the agent CLI in the capsule, which reaches the listener
+   through its base-URL variable (§5.8.3).
+   Compatibility: it follows the provider's API for the routes the
+   backend's declaration lists (§5.8.1).
+   Authentication: the run-scoped gateway token, in the declared client
+   header (§5.8.3, §5.8.5)."
   (:require
    [ai.miniforge.model-gateway.http.relay :as relay]
    [ai.miniforge.model-gateway.messages :as messages]
