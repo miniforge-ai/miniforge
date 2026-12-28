@@ -10,8 +10,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} report-revocation! []
-  (throw+ {:grant/revocation-failure :unconfirmed} (msg/ts :effect/revocation-unconfirmed)))
+(defn- ^{:stratum 0} unconfirmed! [fatal reason]
+  (when-let [error @fatal]
+    (let [message (case reason
+                    :opsv/audit-failure :effect/audit-unconfirmed
+                    :grant/revocation-failure :effect/revocation-unconfirmed)]
+      (.addSuppressed ^Throwable error (ex-info (msg/ts message) {reason :unconfirmed})))))
 
 (defn- ^{:stratum 0} account! [operation runtime input fatal]
   (try+ (execution/execute-forward! operation runtime input)
@@ -26,14 +30,11 @@
   (let [interrupted? (volatile! false)
         fatal (volatile! nil)
         permit! (partial dispatch/launch-if-current! runtime)
-        invoke! (partial native interrupted? permit! #(vreset! fatal %))]
+        invoke! (partial native interrupted? permit! #(vreset! fatal %))
+        kind (assoc operation :native invoke! :unconfirmed! (partial unconfirmed! fatal))]
     (try+
-      (let [result (account! (assoc operation :native invoke!) runtime input fatal)]
-        (cond
-          (nil? @fatal) result
-          (get-in result [:anomaly/data :grant/revocation-failure])
-          (cleanup/after-failure! @fatal report-revocation!)
-          :else (throw+ @fatal)))
+      (let [result (account! kind runtime input fatal)]
+        (if-let [error @fatal] (throw+ error) result))
       (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
 
 (comment ::retain-the-original-error-outside-the-durable-record)

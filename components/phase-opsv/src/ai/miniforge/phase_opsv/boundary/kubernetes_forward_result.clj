@@ -20,9 +20,11 @@
                                 (:authority-directory runtime) (:fence runtime)))
     (state/close-forward! (state/record (:control runtime)))))
 
-(defn- ^{:stratum 0} revoke! [runtime issued now]
-  (let [revoked (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)]
-    (when (anomaly/anomaly? revoked) (throw+ revoked))))
+(defn- ^{:stratum 0} revoke! [runtime issued now unconfirmed!]
+  (try+
+    (let [revoked (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)]
+      (when (anomaly/anomaly? revoked) (throw+ revoked)))
+    (catch Object _ (unconfirmed! :grant/revocation-failure) (throw+))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -33,12 +35,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} complete! [runtime input issued now operation]
-  (try+ (finish! runtime input issued now (operation))
-        (catch Object _
-          (fence! runtime input)
-          (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now)))
-        (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
+(defn ^{:stratum 2} complete! [runtime input issued now operation unconfirmed!]
+  (try+
+    (let [result (operation)]
+      (when (get-in result [:anomaly/data :opsv/audit-unconfirmed?]) (unconfirmed! :opsv/audit-failure))
+      (let [finished (finish! runtime input issued now result)]
+        (when (get-in finished [:anomaly/data :grant/revocation-failure]) (unconfirmed! :grant/revocation-failure))
+        finished))
+    (catch Object _
+      (fence! runtime input)
+      (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now unconfirmed!)))
+    (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
 
 (comment
   (fence! {} {}))

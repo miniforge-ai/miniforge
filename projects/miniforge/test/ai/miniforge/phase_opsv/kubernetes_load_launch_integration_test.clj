@@ -101,18 +101,14 @@
     (is (empty? suppressed))
     (is (some? (:grant/revoked-at current)))))
 
-(defn- ^{:stratum 0} failed-revocation! [fixture]
-  (let [id (get-in fixture [:input :load :limits :effect/id])
-        submit! (partial permit/submitted! phase/execute-kubernetes-load-creation! creation/posts id nil)
-        failure (anomaly/anomaly :unavailable "private message" {:private "provider data"})
-        [suppressed current] (with-redefs [grant/revoke-stored! (constantly failure)] (submit! fixture))
-        diagnostic (first suppressed)]
-    (is (some? (:grant/id current)))
-    (is (nil? (:grant/revoked-at current)))
-    (is (= 1 (count suppressed)))
-    (is (= (msg/ts :effect/revocation-unconfirmed) (some-> diagnostic ex-message)))
-    (is (= {:grant/revocation-failure :unconfirmed} (ex-data diagnostic)))
-    (is (nil? (some-> diagnostic ex-cause)))))
+(defn- ^{:stratum 0} revoke! [mode attempts failure original & args]
+  (let [attempt (swap! attempts inc)]
+    (cond
+      (= :return mode) failure
+      (= 1 attempt) (throw (java.io.IOException.))
+      (= :retry-success mode) (apply original args)
+      (= :retry-return mode) failure
+      :else (throw (java.io.IOException.)))))
 
 (defn- ^{:stratum 0} capture-stage! [stage fixture]
   (letfn [(interrupt! [& _] (throw (InterruptedException.)))]
@@ -123,6 +119,23 @@
       (faults/capture-interruption! (partial creation/execute fixture)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} failed-revocation! [mode audit? fixture]
+  (let [id (get-in fixture [:input :load :limits :effect/id])
+        failure (anomaly/anomaly :unavailable "private message" {:private "provider data"})
+        submit! (partial permit/submitted! phase/execute-kubernetes-load-creation! creation/posts id (when audit? failure))
+        attempts (atom 0)
+        revoke (partial revoke! mode attempts failure grant/revoke-stored!)
+        [suppressed current] (with-redefs [grant/revoke-stored! revoke] (submit! fixture))
+        revoked? (= :retry-success mode)
+        keys (cond-> [] audit? (conj :opsv/audit-failure) (not revoked?) (conj :grant/revocation-failure))]
+    (is (some? (:grant/id current)))
+    (is (= revoked? (some? (:grant/revoked-at current))))
+    (is (= (if (= :return mode) 1 2) @attempts))
+    (is (= (mapv #(hash-map % :unconfirmed) keys) (mapv ex-data suppressed)))
+    (when audit? (is (= (msg/ts :effect/audit-unconfirmed) (some-> suppressed first ex-message))))
+    (when-not revoked? (is (= (msg/ts :effect/revocation-unconfirmed) (some-> suppressed last ex-message))))
+    (is (every? (comp nil? ex-cause) suppressed))))
 
 (defn- ^{:stratum 1} expired-start! [{:keys [host/runtime] :as fixture}]
   (let [starts (atom 0)
@@ -170,9 +183,6 @@
 (deftest ^{:stratum 1} test-fatal-release-after-replica-patch
   (trial/with-executable check-replica!))
 
-(deftest ^{:stratum 1} test-returned-revocation-failure-survives-fatal-release-without-provider-data
-  (creation/with-creatable failed-revocation!))
-
 (defn- ^{:stratum 1} interrupted! [stage states posts {:keys [host/runtime] :as fixture}]
   (let [[[result calls] restored?] (capture-stage! stage fixture)
         record (get-in result [:anomaly/data :effect/transaction])]
@@ -186,6 +196,10 @@
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
+  (doseq [mode [:return :retry-throw :retry-return :retry-success] audit? [false true]]
+    (creation/with-creatable (partial failed-revocation! mode audit?))))
 
 (deftest ^{:stratum 2} test-expired-start-stays-unsubmitted-when-permit-release-fails
   (creation/with-creatable expired-start!))

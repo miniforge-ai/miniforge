@@ -19,7 +19,10 @@
   (throw+ failure))
 
 (defn- ^{:stratum 0} audit-until-disposal! [record! pending interruption & args]
-  (if (and interruption (.isCancelled pending)) (throw+ interruption) (apply record! args)))
+  (cond
+    (not (and interruption (.isCancelled pending))) (apply record! args)
+    (instance? InterruptedException interruption) (throw+ interruption)
+    :else interruption))
 
 (defn- ^{:stratum 0} capture! [invoke!]
   (faults/capture-interruption! #(try+ (invoke!) (catch AssertionError error error))))
@@ -40,7 +43,7 @@
         [[error interrupted?] calls] (release-fault! execute! fixture pending fatal interruption)
         record (effect/read-record (:effects-directory runtime) id)]
     (is (identical? fatal error))
-    (is (= (some? interruption) interrupted?))
+    (is (= (instance? InterruptedException interruption) interrupted?))
     (is (= 1 (count (mutations calls))))
     (is (.isCancelled pending))
     (is (= (cond-> [:proposed :committing] (not interruption) (conj :unknown-outcome))

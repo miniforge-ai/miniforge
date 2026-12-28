@@ -17,6 +17,7 @@
   :load/invalid-absence-request "Owned-load absence requires valid context and a retained recovery reference with explicit ownership runtime."
   :load/absence-unconfirmed "Owned-load resource absence could not be confirmed on the original physical target."
   :effect/native-audit-unavailable "Native effect disposition requires a matching durable transaction, allowing decision and active evidence assembly with acknowledged publication."
+  :effect/audit-unconfirmed "The final effect audit was not confirmed after the permit release failed."
   :effect/revocation-unconfirmed "The grant store did not confirm revocation after the permit release failed."
   :effect/registration-unconfirmed "Grant registration did not confirm the exact identity returned by issuance."
   :experiment/native-start-runtime-invalid "Governed native staging effects require valid host runtime, matching run-control handles and retained recovery input."
