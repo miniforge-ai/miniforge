@@ -81,20 +81,34 @@
     (with-redefs [sidecar/start! (constantly (result/err :egress/gateway-start-failed "no"))]
       (testing "given a sidecar that does not start → its failure, and nothing recorded"
         (is (= :egress/gateway-start-failed (fx/code (sut/start! podman gateways {:container-name "d"} 1000))))
-        (is (not (contains? @gateways "d")))))))
+        (is (not (contains? @gateways "d")))))
+    (let [left {:attempt attempt :sidecar "e-gateway"}]
+      (with-redefs [sidecar/start! (constantly (assoc-in (result/err :egress/gateway-start-failed "no")
+                                                         [:error :data :release-record] left))]
+        (testing "given a start whose own removal failed → its failure, and the record it left kept under the name"
+          (is (= :egress/gateway-start-failed (fx/code (sut/start! podman gateways {:container-name "e"} 1000))))
+          (is (= left (get @gateways "e"))))
+        (testing "given another acquisition's record under the name → that record stays"
+          (swap! gateways assoc "f" {:attempt "other"})
+          (sut/start! podman gateways {:container-name "f"} 1000)
+          (is (= {:attempt "other"} (get @gateways "f")))))
+      (with-redefs [sidecar/start! (fn [& _] (throw (doto (ex-info "interrupted" {})
+                                                      (.addSuppressed (ex-info "no" {:release-record left})))))]
+        (testing "given a start that throws with the record it left suppressed → the throw, and the record kept"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"interrupted"
+                                (sut/start! podman gateways {:container-name "g"} 1000)))
+          (is (= left (get @gateways "g"))))))))
 
 (deftest ^{:stratum 1} test-attach-joins-each-network-and-stops-at-the-first-failure
   (let [joined (atom [])]
     (with-redefs [network/connect! (fn [_ net c] (swap! joined conj [net c])
                                      (if (= net "bad") (result/err :egress/network-attach-failed "no") (result/ok {})))]
-      (testing "given no gateway record or no record map → ok, nothing to join"
-        (is (= (result/ok nil) (sut/attach! podman (atom {}) "c")))
-        (is (= (result/ok nil) (sut/attach! podman nil "c"))))
-      (testing "given a record's networks → each joined in order, stopping at the first failure"
-        (is (:ok? (sut/attach! podman (atom {"c" {:capsule-attach ["c-net"]}}) "c")))
-        (is (= :egress/network-attach-failed
-               (fx/code (sut/attach! podman (atom {"c" {:capsule-attach ["bad" "never"]}}) "c"))))
-        (is (= [["c-net" "c"] ["bad" "c"]] @joined))))))
+      (testing "given no record for this launch → ok, nothing to join"
+        (is (= (result/ok nil) (sut/attach! podman nil "id"))))
+      (testing "given this launch's record → the capsule's id joins each network in order, stopping at the first failure"
+        (is (:ok? (sut/attach! podman {:capsule-attach ["c-net"]} "id")))
+        (is (= :egress/network-attach-failed (fx/code (sut/attach! podman {:capsule-attach ["bad" "never"]} "id"))))
+        (is (= [["c-net" "id"] ["bad" "id"]] @joined))))))
 
 (deftest ^{:stratum 1} test-release-forgets-only-a-released-gateway
   (let [gateways (atom {"c" {:sidecar "c-gateway" :attempt attempt}})]
@@ -128,6 +142,10 @@
            (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex) {}))))
     (is (= :egress/credential-not-substitutable
            (fx/code (prepare (atom {}) (dissoc fx/governed :env) {"CLAUDE_CODE_OAUTH_TOKEN" "FAKE-oauth"})))))
+  (testing "given :model-gateway/backend set to nil or false → refused first, not a launch without a gateway"
+    (doseq [v [nil false]]
+      (is (= :egress/credential-not-substitutable
+             (fx/code (prepare nil (assoc fx/governed :model-gateway/backend v) {}))))))
   (testing "given :restricted, :none or :full → each profile's own refusal"
     (is (= :egress/capability-missing (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :restricted) {}))))
     (is (= :egress/gateway-needs-network (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))

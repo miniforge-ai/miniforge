@@ -38,7 +38,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
-   [ai.miniforge.model-gateway.interface :as model-gateway]))
+   [ai.miniforge.model-gateway.interface :as model-gateway]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -71,27 +72,25 @@
     (result/ok? gateway)         (result/ok (merge (:data capsule) (dissoc (:data gateway) :released?)))
     :else                        gateway))
 
-(defn ^{:stratum 0} start!
-  "Starts `launch`'s sidecar (`sidecar/start!`), the image build bounded by
-   `image-wait-ms`, and records it in `gateways` under the capsule's name
-   before the capsule exists. Ok nil without a launch."
-  [descriptor gateways launch image-wait-ms]
-  (if-not launch
-    (result/ok nil)
-    (let [r (sidecar/start! descriptor (assoc launch :image-wait-ms image-wait-ms))]
-      (when (result/ok? r) (swap! gateways assoc (:container-name launch) (:data r)))
-      r)))
+(defn- ^{:stratum 0} keep-left-record!
+  "Records `record`, what a failed start could not remove, under the
+   capsule's `capsule-name` unless another record holds that name."
+  [gateways capsule-name record]
+  (when record
+    (swap! gateways #(if (contains? % capsule-name) % (assoc % capsule-name record)))))
 
 (defn ^{:stratum 0} attach!
-  "Attaches the capsule `container-name` to each network its gateway's
-   record names for it (`:capsule-attach`, §5.8.2), after `create`, on the
-   runtime's default network. Ok with no gateway; else the first failure."
-  [descriptor gateways container-name]
+  "Attaches the capsule `container` (its id) to each network `record`, the
+   record `start!` gave this launch, names for it (`:capsule-attach`,
+   §5.8.2), after `create`, on the runtime's default network. Another
+   acquisition's record of the same name is never read. Ok with no record;
+   else the first failure."
+  [descriptor record container]
   (reduce (fn [ok net]
-            (let [r (network/connect! descriptor net container-name)]
+            (let [r (network/connect! descriptor net container)]
               (if (result/ok? r) ok (reduced r))))
           (result/ok nil)
-          (get-in (some-> gateways deref) [container-name :capsule-attach])))
+          (:capsule-attach record)))
 
 (defn ^{:stratum 0} release!
   "Releases the gateway recorded for `container-name`, after its capsule
@@ -109,6 +108,28 @@
         r))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} start!
+  "Starts `launch`'s sidecar (`sidecar/start!`), the image build bounded by
+   `image-wait-ms`, and records it in `gateways` under the capsule's name
+   before the capsule exists. A start whose own removal failed, returned
+   or thrown, leaves its `:release-record`, which is recorded the same way
+   unless another record holds the name, so a release can try it again.
+   Ok nil without a launch."
+  [descriptor gateways launch image-wait-ms]
+  (if-not launch
+    (result/ok nil)
+    (let [capsule-name (:container-name launch)
+          r (try+ (sidecar/start! descriptor (assoc launch :image-wait-ms image-wait-ms))
+                  (catch Object _
+                    (keep-left-record! gateways capsule-name
+                                       (some #(:release-record (ex-data %))
+                                             (.getSuppressed ^Throwable (:throwable &throw-context))))
+                    (throw+)))]
+      (if (result/ok? r)
+        (swap! gateways assoc capsule-name (:data r))
+        (keep-left-record! gateways capsule-name (get-in r [:error :data :release-record])))
+      r)))
 
 (defn ^{:stratum 1} gateway-env-config
   "env-config with the keys `launch/build-launch-plan` reads for a launch
@@ -133,15 +154,23 @@
 (defn ^{:stratum 2} prepare
   "What the acquisition of capsule `container-name`, launch `attempt`,
    needs for env-config's :model-gateway/backend, before anything exists.
-   Without the key: ok `{:env-config env-config}`, unchanged. With it: ok
+   Without the key: ok `{:env-config env-config}`, unchanged. With it,
+   whatever its value, nil and false included: ok
    `{:env-config e :launch l}`, `e` the env-config the security gate
    checks (`gateway-env-config`) and `l` what `start!` takes, with a new
-   token; or the first refusal: an executor that keeps no gateway records,
+   token; or the first refusal: a value that is not a backend's keyword,
+   an executor that keeps no gateway records,
    `resolve-gateway`'s, the profile's capabilities, then its topology.
    `process-env` is miniforge's own env."
   [descriptor gateways container-name attempt env-config process-env]
-  (if-let [backend (:model-gateway/backend env-config)]
-    (let [profile  (topology/launch-profile env-config)
+  (if (contains? env-config :model-gateway/backend)
+    (let [backend  (:model-gateway/backend env-config)
+          profile  (topology/launch-profile env-config)
+          named    (if (keyword? backend)
+                     (result/ok nil)
+                     (result/err :egress/credential-not-substitutable
+                                 (messages/t :gateway/backend-unnamed {:backend (pr-str backend)})
+                                 {:backend backend}))
           store    (if gateways
                      (result/ok nil)
                      (result/err :egress/gateway-unrecorded
@@ -151,7 +180,7 @@
                                             (llm/backend-credential-env backend) env-config process-env)
           caps     (topology/check-capabilities descriptor profile)
           topo     (topology/topology profile container-name attempt backend)]
-      (or (first (remove result/ok? [store resolved caps topo]))
+      (or (first (remove result/ok? [named store resolved caps topo]))
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
             (result/ok {:env-config (gateway-env-config env-config

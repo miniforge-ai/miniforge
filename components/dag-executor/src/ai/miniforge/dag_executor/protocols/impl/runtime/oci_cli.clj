@@ -140,8 +140,9 @@
                                                 env-config (into {} (System/getenv)))
               env-config (get-in prepared [:data :env-config] env-config)
               built (result/and-then prepared (fn [_] (ensure-task-image! descriptor image)))
-              session-config (session-files/with-session-mount
-                              env-config (some-> session-root deref) (container-name-for task-id))
+              session-config (when (result/ok? built)
+                               (session-files/with-session-mount
+                                env-config (some-> session-root deref) (container-name-for task-id)))
               gate-result (result/and-then built
                                            (fn [_] (security-gate-check descriptor image session-config
                                                                         resolve-image-digest! image-env)))]
@@ -206,7 +207,8 @@
                    ;; The capsule joins its gateway's network, then bootstraps
                    ;; its workspace: clone repo into container if repo-url
                    ;; provided (N11 §4.2)
-                   (let [attached (gateway-acquire/attach! descriptor gateways container-name)
+                   (let [attached (gateway-acquire/attach! descriptor (:data started)
+                                                             (get-in create-result [:data :container-id]))
                          bootstrap-result (if (result/ok? attached)
                                             (bootstrap-workspace! descriptor container-name workdir env-config)
                                             attached)]
