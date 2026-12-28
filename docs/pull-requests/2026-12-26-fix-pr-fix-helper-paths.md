@@ -97,7 +97,7 @@ cannot become the one that runs.
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget. The
 lookup first appeared in #3436 (`fix/pr-fix-helper-rules`); this PR carries the part the next PR's helper check
-uses, based on main.
+uses. Stacked on `fix/pr-fix-command-config-keys` (#3623).
 
 ## Checklist
 
