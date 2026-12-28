@@ -1,0 +1,98 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat: the rules for going on from a run that left deliveries open
+
+## Layer
+
+`pipeline-runner`: the rules of a recovery, as functions of an earlier run's record outcomes. No stage calls them
+yet.
+
+## Overview
+
+A run will be able to go on from an earlier run of the same pipeline: it reads its sources again, and a publish
+stage does not send a record the earlier run delivered. This PR has the rules for that, and their tests. It
+builds on the PR before it, in which a rejected outcome lists its rules by validate stage. The runner follows
+the rules in the next PR, #3023, which both were split from to stay under the PR size limit.
+
+## Motivation
+
+Sixth part of #2423, which asks for a recovery that retries only unresolved deliveries, and leaves confirmed ones
+and the final totals as they were.
+
+## Changes in Detail
+
+1. `recovery`, a new namespace:
+   1. `due` splits a stage's records into those to send and the earlier deliveries that stand. A record is kept
+      when it was delivered. It is also kept when its delivery is unknown, unless the stage's config has
+      `:publish/repeatable? true`.
+   2. `rewrites?` says whether a stage writes its whole target each time: its `:publish-mode` is `:overwrite`, or
+      its sink has the protocol `WholeOutputSink`, as the pipeline-output connector does. Given only the open
+      records, such a stage would lose the others.
+   3. `outcomes-after` joins the outcomes of both runs. An earlier delivery stands wherever this run made none,
+      with what the sink said went wrong, and a record the source no longer returns keeps its earlier outcome.
+      A stage that writes its whole target replaces its earlier deliveries, and their errors, only when it
+      called its sink. An earlier outcome that told only of such stages then goes. It stays when the record was
+      rejected, when no stage finished with it, when it had no delivery, or when another stage delivered it.
+      When the sink gave no account of the write, so that each delivery of the stage is unknown, nothing is
+      known of its target: what the stage delivered before becomes unknown, and no outcome goes.
+   4. A rejection stands until the stage that made it has judged the record again. A stage has judged the
+      records that the stages before it produced, once its run has a quality report. So the rejection also
+      stands when the record was read again but an earlier stage used it up, or when the stage failed.
+      `outcomes-after` keeps such a rejection beside this run's own, with its rules, which the outcome lists by
+      stage name under `:rule/stages`.
+   5. `rejections-not-lifted` gives a publish stage the rejections that stand and concern it: those made by a
+      validate stage before it, and those made by a stage that this run does not have, such as a spawned stage
+      that was not spawned again. One missing stage is enough, whatever the record's other stages are.
+   6. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a
+      record id. It also refuses outcomes that are damaged, as a file's may be. Otherwise a lost delivery state
+      would send the record again.
+2. `publication`:
+   1. `left-open` names the publish stages whose deliveries do not meet the policy.
+   2. `unprocessed` counts the records no stage finished with, when the policy asks for every record.
+   3. `run-status` counts such a record as left out. A run whose stages all completed has none today; only a
+      recovery keeps one, from the run it recovers.
+
+## Testing Plan
+
+1. `recovery-rules-test`, new, calls the rules with outcomes written out in the test:
+   1. Of a delivered, a failed and an unknown record, only the failed one is due. The unknown one is due too
+      when the stage says a repeat does no harm. A record this run did not read keeps its delivery.
+   2. A stage that overwrites, and a sink with `WholeOutputSink`, are given everything.
+   3. Each of the four refusals of `problem` says why.
+   4. A rejection holds for a publish stage after its validate stage, and for a stage the run does not have,
+      also when the record has another stage that the run does have. It holds when the record was read again
+      and a transform before the validate stage used it up, and when the validate stage ran without a report.
+      It does not hold on another branch, even when a transform before the publish stage has the validate
+      stage's name. It is lifted once the stage has judged the record.
+   5. After a recovery: an earlier delivery stands; a rejection goes when its stage judged the record again,
+      and stays for the stage that did not, beside a new rejection; a record that was not read is kept. A sink
+      that wrote its whole output replaces its earlier deliveries, but a record that no stage finished with
+      stays.
+   6. When a stage writes its whole target again: its deliveries and their errors go, while another stage's
+      delivery, a rejection and a record without a delivery stay. A stage that did not get to its sink
+      replaces nothing. A sink that accounted for no record leaves the stage's earlier deliveries unknown; one
+      that accounted for one record of two has written the target. A delivery this run did not attempt keeps
+      the earlier one, with the sink's error.
+   7. `left-open`, `unprocessed` and `run-status` answer for a record that was kept.
+2. I broke the rules in turn, 31 ways. Each time one of these tests failed. Six of the 31 passed unnoticed
+   until test 1.6 covered them.
+3. The runner's other tests pass unchanged.
+
+## Deployment Plan
+
+None. Nothing calls the rules until the runner does, and nothing sets `:pipeline-run/recovers` until the command
+does.
+
+## Related Issues/PRs
+
+Part of #2423 (tracker #2421). #3023 follows with the runner, then #3024 with the command's `--recover` option.
+
+## Checklist
+
+- [x] The rules are pure functions of the earlier run's outcomes.
+- [x] Every rule has a test that fails when the rule is broken.
+- [x] A run without an earlier one returns what it did before.
