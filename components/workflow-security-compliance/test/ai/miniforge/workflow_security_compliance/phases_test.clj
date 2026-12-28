@@ -51,7 +51,7 @@
 (deftest phase-interceptors-are-retrievable-test
   (testing "get-phase-interceptor returns valid interceptor maps for each phase"
     (doseq [phase-kw [:sec-parse-scan :sec-trace-source :sec-verify-docs
-                       :sec-classify :sec-generate-exclusions]]
+                      :sec-classify :sec-generate-exclusions]]
       (let [interceptor (phase/get-phase-interceptor {:phase phase-kw})]
         (is (map? interceptor) (str phase-kw " should return a map"))
         (is (fn? (:enter interceptor)) (str phase-kw " should have an :enter fn"))
@@ -155,7 +155,7 @@
       (is (every? :classification/category classified))
       (is (every? :classification/confidence classified))
       (is (every? #(#{:true-positive :false-positive :needs-investigation}
-                     (:classification/category %))
+                    (:classification/category %))
                   classified)
           "all categories must be in the expected set"))))
 
@@ -205,10 +205,10 @@
     (let [ctx (fixtures/base-ctx)
           ex  (Exception. "test failure")]
       (doseq [error-fn [phases/error-sec-parse-scan
-                         phases/error-sec-trace-source
-                         phases/error-sec-verify-docs
-                         phases/error-sec-classify
-                         phases/error-sec-generate-exclusions]]
+                        phases/error-sec-trace-source
+                        phases/error-sec-verify-docs
+                        phases/error-sec-classify
+                        phases/error-sec-generate-exclusions]]
         (let [result (error-fn ctx ex)]
           (is (= :failed (get-in result [:phase :status])))
           (is (some? (get-in result [:phase :error]))))))))

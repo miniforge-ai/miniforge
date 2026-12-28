@@ -260,10 +260,10 @@
           logged (atom [])
           ctx    (main/context {:declaration fixture/declaration :upstream "http://127.0.0.1:9"
                                 :max-body 1024 :max-event 1024}
-                               {:token fixture/token :value "FAKEvalueFAKEvalueFAKEvalue"}
-                               (fn [_] {:status  205
-                                        :headers {"content-type" ["text/event-stream"]}
-                                        :body    (ByteArrayInputStream. (.getBytes "data: x\n\n" "UTF-8"))}))
+                   {:token fixture/token :value "FAKEvalueFAKEvalueFAKEvalue"}
+                   (fn [_] {:status  205
+                            :headers {"content-type" ["text/event-stream"]}
+                            :body    (ByteArrayInputStream. (.getBytes "data: x\n\n" "UTF-8"))}))
           stop   (server/start! ctx #(swap! logged conj %) tally {:port port :max-body 1024} "127.0.0.1")]
       (try
         (let [resp @(http/request {:method :post :url (str "http://127.0.0.1:" port "/v1/messages")
@@ -326,17 +326,17 @@
           [at-count text]
           (stderr-of
            (fn [sw]
-            (with-redefs-fn {#'hk/as-channel          (fn [_req {:keys [on-open]}] (on-open ::channel) {:status 200})
-                             #'relay/relay!           (fn [_ctx _send! _req] {:status 200 :reason nil})
-                             #'server/evidence-entry  (fn [_routes req _outcome _start]
-                                                        (throw (ex-info (str "FAKE " (:query-string req)) {})))}
-              (fn []
-                ((server/handler {:declaration fixture/declaration :token fixture/token}
-                                 (fn [_] (deliver ended :logged))
-                                 (fn [] (swap! counts inc) (deliver ended (str sw))))
-                 {:request-method :post :uri "/v1/messages" :query-string (str "t=" fixture/token)
-                  :headers fixture/bearer})
-                (deref ended 2000 nil)))))]
+             (with-redefs-fn {#'hk/as-channel          (fn [_req {:keys [on-open]}] (on-open ::channel) {:status 200})
+                              #'relay/relay!           (fn [_ctx _send! _req] {:status 200 :reason nil})
+                              #'server/evidence-entry  (fn [_routes req _outcome _start]
+                                                         (throw (ex-info (str "FAKE " (:query-string req)) {})))}
+               (fn []
+                 ((server/handler {:declaration fixture/declaration :token fixture/token}
+                                  (fn [_] (deliver ended :logged))
+                                  (fn [] (swap! counts inc) (deliver ended (str sw))))
+                  {:request-method :post :uri "/v1/messages" :query-string (str "t=" fixture/token)
+                   :headers fixture/bearer})
+                 (deref ended 2000 nil)))))]
       (is (= 1 @counts))
       (is (str/includes? (str at-count) "clojure.lang.ExceptionInfo") "the line is written before the request counts")
       (is (not (str/includes? text fixture/token)) text))))
@@ -479,7 +479,7 @@
     (let [logged (atom [])
           [status tally text at-count]
           (with-redefs-fn {#'server/evidence-entry (fn [_routes req _outcome _start]
-                                                    (throw (ex-info (str "FAKE " (:uri req)) {})))}
+                                                     (throw (ex-info (str "FAKE " (:uri req)) {})))}
             #(refused-at-boundary (fn [entry] (swap! logged conj entry))))]
       (is (= 500 status))
       (is (= {:started 1 :written 1} tally))

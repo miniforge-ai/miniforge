@@ -59,9 +59,9 @@
 
 (defn ^{:stratum 0} render-footer [flash-message [cols rows]]
   (layout/text [cols rows]
-    (str (msg/t :fleet/footer)
-         (when flash-message (str (msg/t :fleet/flash-prefix) flash-message)))
-    {:fg :default}))
+               (str (msg/t :fleet/footer)
+                    (when flash-message (str (msg/t :fleet/flash-prefix) flash-message)))
+               {:fg :default}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -81,13 +81,13 @@
           visible-count (max 0 (- rows 2))
           offset (auto-scroll-offset selected visible-count)]
       (layout/table [cols rows]
-        {:columns [{:key :title :header (msg/t :fleet/col-title) :width title-width}
-                   {:key :repo :header (msg/t :fleet/col-repo) :width 25}
-                   {:key :readiness :header (msg/t :fleet/col-readiness) :width 18}
-                   {:key :risk :header (msg/t :fleet/col-risk) :width 6}]
-         :data (mapv #(format-pr-row % cols) pr-items)
-         :selected-row selected
-         :offset offset}))))
+                    {:columns [{:key :title :header (msg/t :fleet/col-title) :width title-width}
+                               {:key :repo :header (msg/t :fleet/col-repo) :width 25}
+                               {:key :readiness :header (msg/t :fleet/col-readiness) :width 18}
+                               {:key :risk :header (msg/t :fleet/col-risk) :width 6}]
+                     :data (mapv #(format-pr-row % cols) pr-items)
+                     :selected-row selected
+                     :offset offset}))))
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -100,8 +100,8 @@
         selected (:selected-idx model)
         flash (:flash-message model)]
     (layout/split-v [cols rows] (/ 2.0 rows)
-      (fn [size] (render-title-bar size))
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
-          (fn [size] (render-table pr-items selected size))
-          (fn [size] (render-footer flash size)))))))
+                    (fn [size] (render-title-bar size))
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
+                                      (fn [size] (render-table pr-items selected size))
+                                      (fn [size] (render-footer flash size)))))))

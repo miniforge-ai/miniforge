@@ -27,7 +27,7 @@
    Default gates: []"
   (:require [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
-            
+
             [ai.miniforge.knowledge.interface :as knowledge]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -103,8 +103,8 @@
         ;; Load files from disk (deterministic, no LLM). Only limits the
         ;; phase config sets: a nil would replace the configured limit.
         loaded-files (phase/load-files-in-scope worktree-path files-in-scope
-                                                   (into {} (filter (comp some? val))
-                                                         (select-keys config [:max-files :max-lines-per-file])))
+                                                (into {} (filter (comp some? val))
+                                                      (select-keys config [:max-files :max-lines-per-file])))
 
         ;; Query KB for relevant knowledge based on spec description
         spec-desc (or (:description input) (:title input))
@@ -121,7 +121,7 @@
                       (assoc :exploration/knowledge kb-results))]
 
     (phase/enter-context ctx :explore nil [] (:budget default-config) start-time
-                                {:status :success :output exploration})))
+                         {:status :success :output exploration})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

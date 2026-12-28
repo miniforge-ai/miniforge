@@ -51,6 +51,6 @@
   (testing "caller-supplied message is preserved on the anomaly"
     (let [store  (connector/create-handle-registry)
           result (connector/require-handle store
-                                            "missing"
-                                            {:message "Jira handle not found"})]
+                                           "missing"
+                                           {:message "Jira handle not found"})]
       (is (= "Jira handle not found" (:anomaly/message result))))))

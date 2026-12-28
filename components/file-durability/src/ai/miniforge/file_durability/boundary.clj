@@ -18,8 +18,8 @@
 
 (defn ^{:stratum 1} refuse-directory! [path]
   (throw+ (anomaly/sub-anomaly :unauthorized :anomalies.file-durability/unsafe-directory
-                              (t :file/unsafe-directory {:path (str path)})
-                              {:durability/path (str path)})))
+                               (t :file/unsafe-directory {:path (str path)})
+                               {:durability/path (str path)})))
 
 (defn ^{:stratum 1} invalid-input [operation]
   (anomaly/anomaly :invalid-input (t :file/invalid-input)
@@ -28,8 +28,8 @@
 (defn ^{:stratum 1} refuse-acl! [path]
   (let [location (str path)]
     (throw+ (anomaly/sub-anomaly :unauthorized :anomalies.file-durability/unsafe-acl
-                                (t :file/unsafe-acl {:path location})
-                                {:durability/path location}))))
+                                 (t :file/unsafe-acl {:path location})
+                                 {:durability/path location}))))
 
 (defn ^{:stratum 1} unverified-publication [path]
   (let [location (str path)]

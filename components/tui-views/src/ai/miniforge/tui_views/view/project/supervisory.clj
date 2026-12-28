@@ -131,7 +131,7 @@
     {:attention/id          (random-uuid)
      :attention/severity    :critical
      :attention/summary     (msg/t :attention/workflow-failed
-                                    {:name (or (:name wf) (str (:id wf)))})
+                                   {:name (or (:name wf) (str (:id wf)))})
      :attention/source-type :workflow
      :attention/source-id   (:id wf)
      :attention/created-at  (:last-updated wf)}))
@@ -144,7 +144,7 @@
     {:attention/id          (random-uuid)
      :attention/severity    :critical
      :attention/summary     (msg/t :attention/budget-exhausted
-                                    {:repo (:pr/repo pr) :number (:pr/number pr)})
+                                   {:repo (:pr/repo pr) :number (:pr/number pr)})
      :attention/source-type :pr-monitor
      :attention/source-id   [(:pr/repo pr) (:pr/number pr)]
      :attention/created-at  nil}))
@@ -157,7 +157,7 @@
     {:attention/id          (random-uuid)
      :attention/severity    :warning
      :attention/summary     (msg/t :attention/budget-warning
-                                    {:repo (:pr/repo pr) :number (:pr/number pr)})
+                                   {:repo (:pr/repo pr) :number (:pr/number pr)})
      :attention/source-type :pr-monitor
      :attention/source-id   [(:pr/repo pr) (:pr/number pr)]
      :attention/created-at  nil}))
@@ -170,7 +170,7 @@
     {:attention/id          (random-uuid)
      :attention/severity    :critical
      :attention/summary     (msg/t :attention/escalated
-                                    {:repo (:pr/repo pr) :number (:pr/number pr)})
+                                   {:repo (:pr/repo pr) :number (:pr/number pr)})
      :attention/source-type :pr-monitor
      :attention/source-id   [(:pr/repo pr) (:pr/number pr)]
      :attention/created-at  nil}))
@@ -289,9 +289,9 @@
   ;; => :not-evaluated
 
   (derive-governance-state [:org/repo 42]
-    [{:eval/id (random-uuid) :eval/pr-id [:org/repo 42] :eval/result :pass
-      :eval/evaluated-at (java.util.Date.)}]
-    [])
+                           [{:eval/id (random-uuid) :eval/pr-id [:org/repo 42] :eval/result :pass
+                             :eval/evaluated-at (java.util.Date.)}]
+                           [])
   ;; => :policy-passing
 
   ;; Workflow ticker with empty model

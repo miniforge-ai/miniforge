@@ -126,7 +126,7 @@
                      _ (ready! svc)
                      saved (write-refusal
                             (write/commit! svc #(injected/called :store store/append-event! (:store svc)
-                                                               (:run/id run) (:job-revision expected) queued)))]
+                                                                 (:run/id run) (:job-revision expected) queued)))]
       (status (:job-store/run saved) control-id))))
 
 ;------------------------------------------------------------------------------ Layer 2

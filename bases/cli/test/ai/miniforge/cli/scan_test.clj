@@ -341,8 +341,8 @@
 
   (testing "malformed repo config propagates anomaly through build-scan-opts"
     (let [fake-err (anomaly/sub-anomaly :invalid-input :anomalies.scan/edn-parse-error
-                                       "EOF while reading"
-                                       {:source "test/.miniforge/config.edn"})
+                                        "EOF while reading"
+                                        {:source "test/.miniforge/config.edn"})
           opts     (build-scan-opts {} fake-err)]
       (is (anomaly/anomaly? opts)
           "anomaly repo-config propagates through build-scan-opts"))))

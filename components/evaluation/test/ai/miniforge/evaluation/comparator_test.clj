@@ -55,30 +55,30 @@
   (let [gs (eval/create-golden-set {:id "test-set" :version "1.0.0"})
         gs (-> gs
                (eval/add-entry {:entry/id "e1"
-                                 :entry/input {:task "write tests"}
-                                 :entry/expected-outcome {:tests-pass true}
-                                 :entry/pass-criteria [:has-tests :tests-pass]})
+                                :entry/input {:task "write tests"}
+                                :entry/expected-outcome {:tests-pass true}
+                                :entry/pass-criteria [:has-tests :tests-pass]})
                (eval/add-entry {:entry/id "e2"
-                                 :entry/input {:task "fix bug"}
-                                 :entry/expected-outcome {:bug-fixed true}
-                                 :entry/pass-criteria [:no-regression]}))]
+                                :entry/input {:task "fix bug"}
+                                :entry/expected-outcome {:bug-fixed true}
+                                :entry/pass-criteria [:no-regression]}))]
 
     (testing "entry count"
       (is (= 2 (eval/entry-count gs))))
 
     (testing "run golden set with all passing"
       (let [result (eval/run-golden-set gs
-                                         (fn [_input] {:tests-pass true :has-tests true})
-                                         (fn [_criterion _actual] true))]
+                                        (fn [_input] {:tests-pass true :has-tests true})
+                                        (fn [_criterion _actual] true))]
         (is (= 2 (:total result)))
         (is (= 2 (:passed result)))
         (is (= 1.0 (:pass-rate result)))))
 
     (testing "run golden set with some failing"
       (let [result (eval/run-golden-set gs
-                                         (fn [_input] {})
-                                         (fn [criterion _actual]
-                                           (= criterion :no-regression)))]
+                                        (fn [_input] {})
+                                        (fn [criterion _actual]
+                                          (= criterion :no-regression)))]
         (is (= 2 (:total result)))
         (is (= 1 (:passed result)))
         (is (= 0.5 (:pass-rate result)))))))

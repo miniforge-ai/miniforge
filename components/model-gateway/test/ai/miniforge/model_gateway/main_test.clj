@@ -90,8 +90,8 @@
   (let [ctx   (main/context {:declaration (assoc fixture/declaration :stream-interrupted
                                                  {:event "error" :data {:type "error" :error {:type "api_error"}}})
                              :upstream "https://upstream.invalid" :max-body 10}
-                            {:token fixture/token :value value}
-                            ::transport)
+                {:token fixture/token :value value}
+                ::transport)
         event (String. ^bytes (:interrupted-event ctx) "UTF-8")]
     (is (str/starts-with? event "\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"The miniforge model gateway ended"))
     (is (= fixture/token (redact/redact (:redactor ctx) value)))

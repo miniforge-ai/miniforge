@@ -27,7 +27,7 @@ on:
         required: false
         default: 'Manual refresh'
 
-# GITHUB_TOKEN only checks out. The PR is pushed and opened with a GitHub
+# GITHUB_TOKEN only checks out. The PR is pushed and opened with a ci-bot-write
 # App token (see "Generate GitHub App token"): this repo does not let
 # GITHUB_TOKEN open pull requests, and a PR opened by GITHUB_TOKEN would
 # not trigger the pull_request workflows its required checks come from.
@@ -42,10 +42,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Exact toolchain versions live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
       - name: Install Babashka
         uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
-          bb: latest
+          bb: ${{ steps.tools.outputs.babashka }}
           # This job makes a token that can write, so it downloads Babashka
           # instead of restoring it from a cache.
           invalidate-cache: true
@@ -148,10 +153,12 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.CI_BOT_WRITE_APPID }}
+          private-key: ${{ secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Open pull request
         if: steps.diff.outputs.changed == 'true'

@@ -30,7 +30,7 @@
 
 (defn ^{:stratum 1} with-ready! [root budget ready!]
   (anomaly/let-ok [observation (qualified/checked-observation root)
-                  result (call! observation ready! budget)]
+                   result (call! observation ready! budget)]
     (if (lease/live? root) result (boundary/released-root (:storage/root observation)))))
 
 ;------------------------------------------------------------------------------ Layer 2

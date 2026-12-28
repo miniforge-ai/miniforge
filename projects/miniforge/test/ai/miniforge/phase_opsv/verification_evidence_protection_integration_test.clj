@@ -30,7 +30,7 @@
         observation (assoc-in (fixtures/observations baseline)
                               [:environment/raw-observations :opaque] (Object.))
         result (fixtures/verify ctx (partial fixtures/prepare calls observation)
-                 (partial fixtures/measure calls directory (fixtures/observations baseline)))]
+                                (partial fixtures/measure calls directory (fixtures/observations baseline)))]
     (is (anomaly/any-anomaly? result))
     (is (= [:prepare] (mapv first @calls)))
     (is (redaction/clean? result))))
@@ -76,10 +76,10 @@
     (let [expected "DB_PASSWORD=fake-expected"
           ctx (criterion-context ctx expected)
           measured (assoc (fixtures/observations (merge baseline (environment/changes)))
-                           :observations {"private" observed})
+                          :observations {"private" observed})
           calls (atom [])
           result (fixtures/verify ctx (partial fixtures/prepare calls (fixtures/observations baseline))
-                   (partial fixtures/measure calls directory measured))]
+                                  (partial fixtures/measure calls directory measured))]
       (is (not (anomaly/anomaly? result)))
       (is (= (= expected observed) (get-in result [:opsv/verification-result :passed?])))
       (is (redaction/clean? result)))))
@@ -90,13 +90,13 @@
         measure (partial fixtures/measure calls directory
                          (sensitive-observation (merge baseline (environment/changes))))
         ready (assoc-in (storage/configured ctx) [:execution/opts :opsv/adapter]
-                         (phase/functional-adapter identity identity prepare measure))
+                        (phase/functional-adapter identity identity prepare measure))
         verified (storage/step ready [:opsv/verify phase/verify])
         completed (storage/step verified [:opsv/actuate phase/actuate])
         output (support/phase-output completed :opsv/actuate)
         bundle (:opsv/evidence-bundle output)
         final (artifact/read-published directory
-                (get-in output [:opsv/phase-artifact-ids :verification-environment]))]
+                                       (get-in output [:opsv/phase-artifact-ids :verification-environment]))]
     (is (:valid? (evidence/validate-published-bundle bundle)))
     (is (redaction/clean? output))
     (assert-protected final)))
@@ -104,12 +104,12 @@
 (defn- ^{:stratum 1} verify-protected-readback [ctx directory baseline]
   (let [calls (atom [])
         result (fixtures/verify ctx
-                 (partial fixtures/prepare calls (sensitive-observation baseline))
-                 (partial fixtures/measure calls directory
-                          (sensitive-observation (merge baseline (environment/changes)))))
+                                (partial fixtures/prepare calls (sensitive-observation baseline))
+                                (partial fixtures/measure calls directory
+                                         (sensitive-observation (merge baseline (environment/changes)))))
         [_ request retained] (second @calls)
         final (artifact/read-published directory
-                (get-in result [:opsv/phase-artifact-ids :verification-environment]))]
+                                       (get-in result [:opsv/phase-artifact-ids :verification-environment]))]
     (is (not (anomaly/anomaly? result)))
     (is (= [:prepare :verify] (mapv first @calls)))
     (assert-protected retained)
@@ -127,11 +127,11 @@
         fingerprint (assoc (merge baseline (environment/changes)) :config-hash observed)
         calls (atom [])
         result (fixtures/verify ctx
-                 (partial fixtures/prepare calls (sensitive-observation baseline))
-                 (partial fixtures/measure calls directory (sensitive-observation fingerprint)))
+                                (partial fixtures/prepare calls (sensitive-observation baseline))
+                                (partial fixtures/measure calls directory (sensitive-observation fingerprint)))
         output (get-in result [:anomaly/data :opsv/phase-output])
         report (artifact/read-published directory
-                 (get-in output [:opsv/phase-artifact-ids :verification-environment]))]
+                                        (get-in output [:opsv/phase-artifact-ids :verification-environment]))]
     (is (= (redaction/redact expected) (redaction/redact observed)))
     (is (= :conflict (:anomaly/type result)))
     (is (redaction/clean? result))

@@ -241,7 +241,7 @@
      [path-r  (guard-path worktree-path relative-path)
       exist-r (guard-file-exists (:data path-r))
       range-r (guard-line-in-range (:data exist-r) line-number)]
-     (write-or-skip! (:data range-r) replacement))
+      (write-or-skip! (:data range-r) replacement))
     (catch Throwable e
       (dag/err :policy-eval/io-failed
                (str "failed to apply fix to " relative-path ": " (.getMessage e))

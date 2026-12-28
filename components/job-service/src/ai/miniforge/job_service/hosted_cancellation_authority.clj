@@ -39,7 +39,7 @@
   (refusal/error :conflict :anomalies.job-service/stale-control :stale {}))
 
 (defn- ^{:stratum 0} current? [{:control/keys [scope run-id attempt intent intent-hash observed-job-revision]}
-                              {stored-scope :job-store/scope run :job-store/run}]
+                               {stored-scope :job-store/scope run :job-store/run}]
   (let [entry (get-in run [:run/controls (get-in intent [:intent/request :control-id])])]
     (and (= scope stored-scope) (= run-id (:run/id run))
          (= (first scope) (str (:intent/tenant-id intent)))
@@ -50,7 +50,7 @@
          (= intent (:intent entry)) (= intent-hash (hash/content-hash intent)))))
 
 (defn- ^{:stratum 0} attached? [successor-fencing? {:control/keys [scope run-id attempt]}
-                               {:placement/keys [acting request lease binding state unresolved outcome] :as handoff}]
+                                {:placement/keys [acting request lease binding state unresolved outcome] :as handoff}]
   (and (if (true? successor-fencing?)
          (#{:pending :settled} state)
          (and (= :pending state) (contains? #{nil :cancelled} outcome)))

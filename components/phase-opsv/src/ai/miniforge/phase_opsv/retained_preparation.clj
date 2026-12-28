@@ -35,7 +35,7 @@
          (protected/valid? ctx value)
          (correlated? ctx request content)
          (not (anomaly/anomaly?
-                (environment/compare-observation pin (:comparison/hash pin) :rollback
-                                                 (:comparison/preparation content)))))))
+               (environment/compare-observation pin (:comparison/hash pin) :rollback
+                                                (:comparison/preparation content)))))))
 
 (comment ::original-retained-baseline-never-reconstructed-from-candidate-observations)

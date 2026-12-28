@@ -64,7 +64,7 @@
     (try
       (with-redefs [policy/settings (delay settings)]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"shutdown-timeout"
-              (lifecycle/with-worker!
-                (partial ignore-interrupt! started release)
-                (fn [_] (is (true? (deref started fixtures/startup-ms false))))))))
+                              (lifecycle/with-worker!
+                                (partial ignore-interrupt! started release)
+                                (fn [_] (is (true? (deref started fixtures/startup-ms false))))))))
       (finally (.complete release true)))))

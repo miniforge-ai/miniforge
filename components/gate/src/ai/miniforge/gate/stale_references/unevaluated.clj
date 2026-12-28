@@ -71,7 +71,7 @@
 
 (defn ^{:stratum 0} stack-overflow?
   "Whether E, a thrown value, is a StackOverflowError, matched by class
-   name: Babashka 1.12.215, the minimum version, cannot resolve the class."
+   name: Babashka 1.12.215 cannot resolve the class."
   [e]
   (= "java.lang.StackOverflowError" (.getName (class e))))
 

@@ -39,7 +39,7 @@
   [body-fn]
   (let [run-var (resolve 'ai.miniforge.phase-software-factory.verify/run-tests!)]
     (with-redefs-fn
-      {run-var (fn [& _args] {:passed? true :test-count 1 :fail-count 0 :error-count 0})}
+      {run-var (fn [& _args] {:passed? true :test-count 1 :pass-count 1 :fail-count 0 :error-count 0})}
       body-fn)))
 
 ;------------------------------------------------------------------------------ Mock Data
@@ -166,8 +166,8 @@
         (is (some? (:code task))
             "Reviewer should receive :code from implement phase")
         (response/success {:approved? true
-                          :comments ["LGTM"]}
-                         {:tokens 300 :duration-ms 500}))
+                           :comments ["LGTM"]}
+                          {:tokens 300 :duration-ms 500}))
 
       ;; Default
       (response/success {:result :ok} {:tokens 0 :duration-ms 0}))))

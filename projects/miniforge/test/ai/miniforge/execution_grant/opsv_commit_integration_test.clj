@@ -75,8 +75,8 @@
 
 (deftest ^{:stratum 0} unenforced-path-never-executes-experiments-test
   (doseq [[operation class tagged?] [[:trial-apply :effect/deploy true]
-                                    [:start-load :effect/load-test true]
-                                    [:start-load :effect/load-test false]]]
+                                     [:start-load :effect/load-test true]
+                                     [:start-load :effect/load-test false]]]
     (fs/with-temp-dir [root {:prefix "opsv-no-unenforced-trial-"}]
       (let [dir (str (fs/canonicalize root))
             scope (cond-> (fixtures/scope operation) (not tagged?) (dissoc :opsv/experiment))

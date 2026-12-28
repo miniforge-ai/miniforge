@@ -82,12 +82,12 @@
   ;; Test meta-loop status rendering
   (println (render-meta-loop
             {:signals [{:signal/id #uuid "11111111-1111-1111-1111-111111111111"
-                       :signal/type :workflow-failed
-                       :signal/timestamp 1234567890000}]
+                        :signal/type :workflow-failed
+                        :signal/timestamp 1234567890000}]
              :pending-improvements [{:improvement/id #uuid "22222222-2222-2222-2222-222222222222"
-                                    :improvement/type :rule-addition
-                                    :improvement/confidence 0.85
-                                    :improvement/rationale "Add validation rule"}]
+                                     :improvement/type :rule-addition
+                                     :improvement/confidence 0.85
+                                     :improvement/rationale "Add validation rule"}]
              :recent-improvements []}))
 
   (println (render-meta-loop

@@ -28,7 +28,7 @@
       (nil? bundle) nil
       (anomaly/any-anomaly? bundle) bundle
       :else (evidence/restore-finalized-opsv-bundle!
-              (:opsv/evidence-assembly-store ctx) bundle (:opsv/artifact-refs assembly)))))
+             (:opsv/evidence-assembly-store ctx) bundle (:opsv/artifact-refs assembly)))))
 
 (comment
   ::restore!)

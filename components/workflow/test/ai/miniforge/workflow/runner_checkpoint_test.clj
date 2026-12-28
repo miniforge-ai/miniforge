@@ -33,7 +33,7 @@
           [logger entries] (log/collecting-logger {:min-level :debug})]
       (try+
         (let [ctx (fixture/plan-completed-context (fixture/unwritable-checkpoint-root dir)
-                                                {:event-stream stream :logger logger})
+                                                  {:event-stream stream :logger logger})
               result (with-redefs [phase-step/execute-phase skipped-phase]
                        (runner/execute-single-iteration
                         [] ctx {} (atom {:paused false :stopped false})))
@@ -81,7 +81,7 @@
           (is (= :plan (:phase/name (first written))))
           (is (= "1.1.0" (:event/version (first written))))
           (is (= (es/checkpoint-location (str (fs/real-path root))
-                                        (str (fs/real-path (fs/path root (str (:execution/id ctx))))))
+                                         (str (fs/real-path (fs/path root (str (:execution/id ctx))))))
                  (:checkpoint/location (first written))))
           (is (= (:plan (fixture/recorded-paths root (:execution/id ctx)))
                  (:checkpoint/path (first written))))

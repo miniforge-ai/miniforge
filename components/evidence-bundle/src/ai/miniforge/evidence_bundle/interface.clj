@@ -591,10 +591,10 @@
      :workflow/spec {:intent/type :import
                      :description "Import RDS instance"}
      :workflow/phases {:plan {:agent :planner
-                             :artifacts []
-                             :started-at (java.time.Instant/now)
-                             :completed-at (java.time.Instant/now)
-                             :duration-ms 1000}}})
+                              :artifacts []
+                              :started-at (java.time.Instant/now)
+                              :completed-at (java.time.Instant/now)
+                              :duration-ms 1000}}})
 
   (def bundle (create-bundle evidence-mgr
                              (:workflow/id workflow-state)

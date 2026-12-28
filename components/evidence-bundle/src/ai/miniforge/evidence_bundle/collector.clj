@@ -37,7 +37,7 @@
   [workflow-spec]
   {:intent/type (get workflow-spec :intent/type :update)
    :intent/description (or (:description workflow-spec)
-                            (get workflow-spec :title ""))
+                           (get workflow-spec :title ""))
    :intent/business-reason (get workflow-spec :business-reason
                                 "No business reason provided")
    :intent/constraints (get workflow-spec :constraints [])

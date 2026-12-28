@@ -1,11 +1,11 @@
 # Triggered by miniforge-ai/miniforge-standards push to main via repository_dispatch.
 # Updates the standards submodule and recompiles the policy pack.
 #
-# The PR is pushed and opened with a GitHub App token (HOMEBREW_APP_ID /
-# HOMEBREW_APP_PRIVATE_KEY, shared with release.yml), not GITHUB_TOKEN: this
-# repo does not let GITHUB_TOKEN open pull requests, and a PR opened by
-# GITHUB_TOKEN would not trigger the pull_request workflows its required
-# checks come from.
+# The PR is pushed and opened with a token from the ci-bot-write GitHub App
+# (CI_BOT_WRITE_APPID / CI_BOT_WRITE_PEM), not GITHUB_TOKEN: this repo does
+# not let GITHUB_TOKEN open pull requests, and a PR opened by GITHUB_TOKEN
+# would not trigger the pull_request workflows its required checks come from.
+# The token covers this repo only, with contents and pull request write.
 
 name: Bump Standards
 
@@ -41,11 +41,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # Exact toolchain versions live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
       - name: Install Clojure
         uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
-          cli: latest
-          bb: latest
+          cli: ${{ steps.tools.outputs.clojure-cli }}
+          bb: ${{ steps.tools.outputs.babashka }}
           # This job makes a token that can write, so it downloads its tools
           # and libraries instead of restoring them from a cache.
           invalidate-cache: true
@@ -91,10 +96,12 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.CI_BOT_WRITE_APPID }}
+          private-key: ${{ secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Open pull request
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4

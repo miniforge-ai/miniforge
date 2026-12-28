@@ -49,10 +49,10 @@
         ((:on-phase-start wrapped) ctx (interceptor config))))
     (is (empty? (events/get-events stream)))
     (is (anomaly/any-anomaly?
-          (runner-events/publish-phase-started! stream ctx :verify)))
+         (runner-events/publish-phase-started! stream ctx :verify)))
     (is (= 0 (:event/sequence-number
-               (runner-events/publish-phase-started! stream ctx :verify
-                                                     {:phase/expected-agent :reviewer}))))))
+              (runner-events/publish-phase-started! stream ctx :verify
+                                                    {:phase/expected-agent :reviewer}))))))
 
 (deftest ^{:stratum 1} legacy-phase-entry-call-remains-supported
   (let [stream (events/create-event-stream {:sinks []})]

@@ -64,7 +64,7 @@
   (let [record (fixtures/gate)]
     (doseq [value [[] [record] [(assoc record :gate-execution/outcome :failed)]
                    [(assoc record :gate-execution/outcome :passed
-                                  :gate-execution/violations [] :gate-execution/waivers [])]]]
+                           :gate-execution/violations [] :gate-execution/waivers [])]]]
       (is (accepted? {:evidence/gate-executions value})))
     (is (accepted? {}))))
 

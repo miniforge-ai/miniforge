@@ -214,68 +214,68 @@
                           (not (str/blank? session-id)))]
      (cond
       ;; First stall — check backend health before committing to a resume attempt
-      (= count 1)
-      (let [rate (backend-health/get-backend-success-rate backend-kw)]
-        (cond
-          (and rate (< rate threshold))
-          (do
-            (binding [*out* *err*]
-              (println (pr-str {:event      :stream-recovery/early-failover
-                                :phase-id   phase-id
-                                :backend    backend-kw
-                                :hang-count count
-                                :rate       rate
-                                :threshold  threshold})))
-            (perform-failover backend-kw allowed-failover-backends threshold cooldown-ms))
+       (= count 1)
+       (let [rate (backend-health/get-backend-success-rate backend-kw)]
+         (cond
+           (and rate (< rate threshold))
+           (do
+             (binding [*out* *err*]
+               (println (pr-str {:event      :stream-recovery/early-failover
+                                 :phase-id   phase-id
+                                 :backend    backend-kw
+                                 :hang-count count
+                                 :rate       rate
+                                 :threshold  threshold})))
+             (perform-failover backend-kw allowed-failover-backends threshold cooldown-ms))
 
           ;; No captured session — resume is impossible; failover.
-          (not resumable?)
-          (do
-            (binding [*out* *err*]
-              (println (pr-str {:event      :stream-recovery/failover-no-session
-                                :phase-id   phase-id
-                                :backend    backend-kw
-                                :hang-count count})))
-            (perform-failover backend-kw allowed-failover-backends threshold cooldown-ms))
+           (not resumable?)
+           (do
+             (binding [*out* *err*]
+               (println (pr-str {:event      :stream-recovery/failover-no-session
+                                 :phase-id   phase-id
+                                 :backend    backend-kw
+                                 :hang-count count})))
+             (perform-failover backend-kw allowed-failover-backends threshold cooldown-ms))
 
-          :else
-          (do
-            (binding [*out* *err*]
-              (println (pr-str {:event      :stream-recovery/resume
-                                :phase-id   phase-id
-                                :backend    backend-kw
-                                :hang-count count})))
-            {:action     :resume
-             :session-id session-id
-             :backend    backend-kw})))
+           :else
+           (do
+             (binding [*out* *err*]
+               (println (pr-str {:event      :stream-recovery/resume
+                                 :phase-id   phase-id
+                                 :backend    backend-kw
+                                 :hang-count count})))
+             {:action     :resume
+              :session-id session-id
+              :backend    backend-kw})))
 
       ;; Second or subsequent stall — backend is persistently flaky
-      (>= count 2)
-      (do
-        (binding [*out* *err*]
-          (println (pr-str {:event      :stream-recovery/failover
-                            :phase-id   phase-id
-                            :backend    backend-kw
-                            :hang-count count})))
-        (perform-failover backend-kw allowed-failover-backends threshold cooldown-ms))
+       (>= count 2)
+       (do
+         (binding [*out* *err*]
+           (println (pr-str {:event      :stream-recovery/failover
+                             :phase-id   phase-id
+                             :backend    backend-kw
+                             :hang-count count})))
+         (perform-failover backend-kw allowed-failover-backends threshold cooldown-ms))
 
       ;; Degenerate: hang-count <= 0 (should not occur in normal operation)
-      :else
-      (do
-        (binding [*out* *err*]
-          (println (pr-str {:event      :stream-recovery/degenerate-hang-count
-                            :phase-id   phase-id
-                            :backend    backend-kw
-                            :hang-count count
-                            :anomaly?   true})))
-        (if resumable?
-          {:action     :resume
-           :session-id session-id
-           :backend    backend-kw
-           :anomaly?   true}
-          {:action   :abort
-           :reason   "degenerate hang-count and no resumable session"
-           :anomaly? true}))))))
+       :else
+       (do
+         (binding [*out* *err*]
+           (println (pr-str {:event      :stream-recovery/degenerate-hang-count
+                             :phase-id   phase-id
+                             :backend    backend-kw
+                             :hang-count count
+                             :anomaly?   true})))
+         (if resumable?
+           {:action     :resume
+            :session-id session-id
+            :backend    backend-kw
+            :anomaly?   true}
+           {:action   :abort
+            :reason   "degenerate hang-count and no resumable session"
+            :anomaly? true}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -336,7 +336,7 @@
          {:process    (start-process! cmd)
           :backend    (keyword backend)
           :session-id (str session-id)
-         :command    cmd}
+          :command    cmd}
          (catch java.io.IOException e
            {:anomaly/category :anomalies/fault
             :anomaly/message  (ex-message e)

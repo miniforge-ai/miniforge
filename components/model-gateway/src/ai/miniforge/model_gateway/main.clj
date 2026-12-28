@@ -119,8 +119,8 @@
                                            (await-secret! (:secret-file config) (:secret-wait-ms config)))
         ctx     (when (and (string? token) (seq token) (string? value))
                   (context config secret (server/java-transport (server/http-client)
-                                                              (get config :response-timeout-ms
-                                                                   server/default-response-timeout-ms))))
+                                                                (get config :response-timeout-ms
+                                                                     server/default-response-timeout-ms))))
         problem (cond invalid invalid
                       ctx     (:refusal ctx)
                       :else   :no-secret)]

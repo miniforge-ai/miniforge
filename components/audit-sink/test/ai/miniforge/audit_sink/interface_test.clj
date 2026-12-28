@@ -275,7 +275,7 @@
         claim-same (fn [store _ k revision _]
                      (ledger/write-entry! store k revision
                                           (checkpoint/with-pending (:ledger/entry (ledger/read-entry store k))
-                                                                   {:event/n 1} (random-uuid))))
+                                            {:event/n 1} (random-uuid))))
         link-same (fn [store other & args]
                     (apply claim-same store other args)
                     (entry-store/store-new! (:entries other) 1 (:audit/pending (last args))))

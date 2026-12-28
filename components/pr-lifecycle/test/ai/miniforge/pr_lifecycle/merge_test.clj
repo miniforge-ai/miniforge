@@ -63,7 +63,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (true? (:ready? result)))
         (is (empty? (:blocking result)))))))
 
@@ -78,7 +78,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:ci-not-green} (:blocking result)))))))
 
@@ -93,7 +93,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:not-approved} (:blocking result)))))))
 
@@ -108,7 +108,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:branch-not-up-to-date} (:blocking result)))))))
 
@@ -123,7 +123,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? true}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:unresolved-threads} (:blocking result)))))))
 
@@ -148,7 +148,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? true}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (= 4 (count (:blocking result))))))))
 
@@ -161,7 +161,7 @@
                           :require-branch-up-to-date? false}
           ;; With all checks disabled, nothing should block
           result (merge/evaluate-merge-readiness
-                   "/tmp" 123 relaxed-policy)]
+                  "/tmp" 123 relaxed-policy)]
       (is (true? (:ready? result)))
       (is (empty? (:blocking result))))))
 
@@ -169,8 +169,8 @@
   (testing "Merge blocked without auto-rebase yields error"
     (with-redefs [readiness/evaluate
                   (fn [_ _ _ _] {:ready? false
-                                :checks {}
-                                :blocking [:ci-not-green]})
+                                 :checks {}
+                                 :blocking [:ci-not-green]})
                   merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
       (let [policy (assoc merge/default-merge-policy :auto-rebase-on-stale? false)
             context {:dag-id (random-uuid) :run-id (random-uuid)
@@ -190,7 +190,7 @@
   (with-redefs [readiness/evaluate (constantly {:ready? true :checks {}})
                 merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
     (let [result (merge/attempt-merge "/tmp" 123 merge/default-merge-policy
-                                     {:expected-head-sha "reviewed-head"})]
+                                      {:expected-head-sha "reviewed-head"})]
       (is (= :head-unavailable (get-in result [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Stage 3d: conflict-resolution dispatch

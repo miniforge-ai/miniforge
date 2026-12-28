@@ -199,9 +199,9 @@
         write-cmd (str (or mkdir-cmd "")
                        "cat > " (shell-quote remote-path))
         result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" "-i" container-id "sh" "-c" write-cmd]
-                                         :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
+                                          descriptor
+                                          ["exec" "-i" container-id "sh" "-c" write-cmd]
+                                          :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes (.length source)})
       (result/err :copy-failed (:err result)))))
@@ -210,9 +210,9 @@
   "Copy files from container to host."
   [descriptor container-id remote-path local-path]
   (let [result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" container-id "sh" "-c"
-                                          (str "cat " (shell-quote remote-path))])
+                                          descriptor
+                                          ["exec" container-id "sh" "-c"
+                                           (str "cat " (shell-quote remote-path))])
         dest (clojure.java.io/file local-path)]
     (if (zero? (:exit result))
       (do
@@ -273,11 +273,13 @@
    `attempt-label`. A `run -d` that fails can leave the container it created,
    since the runtime removes one whose start failed only with `--rm`. A
    container of the same name that another attempt made has another label
-   and is left in place. :released? is true when the runtime lists none or
-   removes each it lists, false when the list or a removal fails."
+   and is left in place. The list gives full ids, and each removal names
+   one. :released? is true when the runtime lists none or removes each it
+   lists, false when the list or a removal fails."
   [descriptor attempt]
   (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                  "ps" "-a" "-q" "--filter" (str "label=" attempt-label "=" attempt))
+                                  "ps" "-a" "-q" "--no-trunc"
+                                  "--filter" (str "label=" attempt-label "=" attempt))
         ids    (remove str/blank? (str/split-lines (get listed :out "")))]
     (result/ok {:released? (and (zero? (:exit listed))
                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms

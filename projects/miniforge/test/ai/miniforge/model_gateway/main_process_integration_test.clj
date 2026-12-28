@@ -81,8 +81,8 @@
    ends when stdout closes."
   [^File program ^File config ^File err]
   (let [process (.start (doto (ProcessBuilder. ^java.util.List
-                                               ["bb" "-cp" (str program) "-m" "ai.miniforge.model-gateway.main"
-                                                (str config)])
+                               ["bb" "-cp" (str program) "-m" "ai.miniforge.model-gateway.main"
+                                (str config)])
                           (.redirectError err)))
         lines   (atom [])
         ready   (promise)

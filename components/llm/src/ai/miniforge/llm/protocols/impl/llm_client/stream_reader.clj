@@ -79,15 +79,15 @@
    close through."
   [^Thread reader-thread out-reader]
   (subprocess/daemon-thread! "llm-stream-reader-close"
-                  (fn []
-                    (try+
-                      (.close out-reader)
+                             (fn []
+                               (try+
+                                 (.close out-reader)
                       ;; JVM Errors stay fatal; anything else, ex-info
                       ;; included (`Object`), is a best-effort close.
-                      (catch Error fatal
-                        (throw fatal))
-                      (catch Object _
-                        nil))))
+                                 (catch Error fatal
+                                   (throw fatal))
+                                 (catch Object _
+                                   nil))))
   (.interrupt reader-thread)
   (.join reader-thread subprocess/stream-reader-join-timeout-ms))
 

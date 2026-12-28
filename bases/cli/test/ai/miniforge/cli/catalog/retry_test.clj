@@ -115,8 +115,8 @@
         request {:schema_version 1 :record record :candidate (candidate)}
         opts {:retry-id (:id record) :source "/tmp/source" :run-url retry-run}]
     (doseq [[complete? pr artifact expired?] [[false nil request false] [true (f/pull-request) request false]
-                                            [true nil (assoc-in request [:record :baseline_commit] f/source-sha) false]
-                                            [true nil request true]]]
+                                              [true nil (assoc-in request [:record :baseline_commit] f/source-sha) false]
+                                              [true nil request true]]]
       (let [seen (atom [])
             effects (assoc (operations seen) :find-pr (constantly pr))]
         (with-redefs [runtime/previous-run-completed? (constantly complete?)

@@ -111,7 +111,7 @@
   <text class="s" x="828" y="302">self-healing · progress-detector</text>
   <rect class="ag" x="1336" y="210" width="472" height="110" rx="8"/>
   <text class="h" x="1348" y="232">llm (components/llm)</text>
-  <text class="m" x="1348" y="252">CLI backends (shell-out): claude · codex · cursor · opencode</text>
+  <text class="m" x="1348" y="252">CLI backends (shell-out): claude · codex · opencode</text>
   <text class="m" x="1348" y="268">HTTP: anthropic · openai · gemini · openai-compat · ollama</text>
   <text class="s" x="1348" y="288">model registry/selector + cost tracking; CLI backends stream,</text>
   <text class="s" x="1348" y="302">HTTP falls back to non-streaming</text>

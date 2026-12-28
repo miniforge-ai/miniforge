@@ -47,16 +47,32 @@
         (is (= (type executor) (:executor/type anomaly)))
         (is (re-find #"not a TaskExecutor" (str (:anomaly/message anomaly))))))))
 
+(deftest ^{:stratum 0} test-a-runs-environment-is-its-opts-else-its-checkpoints
+  (let [checkpoint {:execution/environment-id       "env-old"
+                    :execution/environment-metadata {:image-digest "sha256:old"}}]
+    (testing "given opts naming a capsule → its executor, id and metadata, not the checkpoint's"
+      (is (= {:execution/executor             :executor
+              :execution/environment-id       "env-new"
+              :execution/environment-metadata {:image-digest "sha256:new"}}
+             (preparation/environment-context checkpoint {:executor             :executor
+                                                          :environment-id       "env-new"
+                                                          :environment-metadata {:image-digest "sha256:new"}}))))
+    (testing "given opts without metadata → the checkpoint's metadata, and no executor or id"
+      (is (= {:execution/executor             nil
+              :execution/environment-id       nil
+              :execution/environment-metadata {:image-digest "sha256:old"}}
+             (preparation/environment-context checkpoint {}))))))
+
 (deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
   (doseq [[acquired actual accepted?] [[nil nil false]
-                                     [{:executor :fixture :environment-id :fixture :worktree-path "/fixture"} "wrong" false]
-                                     [{:executor :fixture :environment-id :fixture :worktree-path "/fixture"} "expected" true]]]
+                                       [{:executor :fixture :environment-id :fixture :worktree-path "/fixture"} "wrong" false]
+                                       [{:executor :fixture :environment-id :fixture :worktree-path "/fixture"} "expected" true]]]
     (let [released (atom [])]
       (with-redefs [environment/acquire-execution-environment! (constantly acquired)
                     boundary/head-sha (constantly actual)
                     dag-exec/release-environment! (fn [executor id] (swap! released conj [executor id]))]
         (let [invoke #(preparation/acquire-environment {:workflow/id :test} {}
-                                                      {:execution-mode :local :expected-start-commit "expected"})]
+                                                       {:execution-mode :local :expected-start-commit "expected"})]
           (if accepted?
             (is (= acquired (first (invoke))))
             (is (thrown? Exception (invoke))))
