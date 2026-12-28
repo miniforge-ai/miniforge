@@ -208,22 +208,12 @@
 
 (defn- ^{:stratum 0} summary-section
   "The summary section for `body`: `body` itself when it already opens with
-   a `## Summary` heading, the shape the releaser prompt asks of the agent's
-   PR description; otherwise `body` under one."
+   a `## Summary` heading, as the releaser prompt asks the agent's PR
+   description to; otherwise `body` under one."
   [body]
   (if (and (string? body) (re-find #"(?m)\A\s*##\s+Summary\b" body))
     (str body "\n\n")
     (str "## Summary\n\n" body "\n\n")))
-
-(defn- ^{:stratum 0} files-section
-  "The `## Files Changed` section listing `files-md`. Nil when `files-md` is
-   blank, or when `description` already has a `## Files Changed` section:
-   the releaser prompt asks the agent's PR description for one."
-  [description files-md]
-  (when-not (or (str/blank? files-md)
-                (and (string? description)
-                     (re-find #"(?im)^\s*##\s+Files\s+Changed\b" description)))
-    (str "## Files Changed\n\n" files-md "\n\n")))
 
 (defn- ^{:stratum 0} non-blank-section
   "Render `(str header body \"\\n\\n\")` only when `body` is a non-blank string."
@@ -763,7 +753,8 @@
            (str "**PR:** [#" pr-number "](" pr-url ")\n"
                 "**Branch:** `" branch "`\n\n"))
          (summary-section (or pr-description "_No summary available._"))
-         (files-section pr-description files-md)
+         "## Files Changed\n\n"
+         files-md "\n\n"
          "## Test Results\n\n"
          tests-md "\n\n"
          "## Review Decision\n\n"
@@ -827,7 +818,7 @@
         tests-md         (when (seq test-artifacts)   (format-test-results test-artifacts))
         summary-body     (if-not (str/blank? pr-description) pr-description pr-title)]
     (str (summary-section summary-body)
-         (files-section pr-description files-md)
+         (non-blank-section "## Files Changed\n\n" files-md)
          (non-blank-section "## Test Results\n\n"  tests-md)
          (non-blank-section "## Review\n\n"        review-md)
          "🤖 Generated autonomously by [miniforge](https://github.com/miniforge-ai/miniforge).\n")))
